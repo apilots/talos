@@ -66,11 +66,11 @@ export function ComposerDropdown({
         type="button"
       >
         {triggerIcon}
-        <span className="max-w-[120px] truncate">{selectedItem?.label ?? value}</span>
+        <span className="max-w-[min(220px,60vw)] truncate">{selectedItem?.label ?? value}</span>
         <ChevronDown size={11} className="shrink-0 text-muted" />
       </button>
 
-      {open ? (
+      {open && !disabled ? (
         <div
           className={cn(
             "absolute bottom-[calc(100%+6px)] left-0 z-50 min-w-[160px] overflow-hidden rounded-xl border border-border/60 bg-card py-1 shadow-lg",

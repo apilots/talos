@@ -294,6 +294,14 @@ impl AgentProvider for KernelAgentProvider {
         &self.capabilities
     }
 
+    fn default_permission_mode(&self) -> Option<talos_types::UserPermissionMode> {
+        let kernel = self
+            .base_kernel_config
+            .read()
+            .expect("Kernel config lock poisoned");
+        Some((&kernel.tools.sandbox_policy.user_permission_mode).into())
+    }
+
     async fn session(
         &self,
         context: AgentSessionContext,

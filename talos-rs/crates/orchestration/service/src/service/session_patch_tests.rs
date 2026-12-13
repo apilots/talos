@@ -132,16 +132,25 @@ async fn patch_session_updates_permission_mode_when_idle() {
 
     assert_eq!(
         patched.effective_mode,
-        talos_types::UserPermissionMode::AskForApproval
+        Some(talos_types::UserPermissionMode::AskForApproval)
     );
-    let session = service
+    service
+        .patch_session(
+            &actor,
+            "session-patch-permission",
+            SessionPatch {
+                reset_permission_mode: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let inherited = service
         .get_session(&actor, "session-patch-permission")
         .await
-        .expect("patched session should be readable");
-    assert_eq!(
-        session.effective_mode,
-        talos_types::UserPermissionMode::AskForApproval
-    );
+        .unwrap();
+    assert_eq!(inherited.effective_mode, None);
+    assert_eq!(inherited.model_selection, patched.model_selection);
 }
 
 #[tokio::test]

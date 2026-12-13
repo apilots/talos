@@ -80,7 +80,7 @@ export type SessionListEntry = {
  * Includes running, waiting-for-input and cancelling Turns.
  * False does not assert a successful terminal outcome.
  */
-hasActiveTurn: boolean, agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+hasActiveTurn: boolean, agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionListResponse = { sessions: Array<SessionListEntry>, };
 
@@ -88,7 +88,7 @@ export type SessionGetRequest = { sessionId: string, includeAgentIdentity?: bool
 
 export type SessionGetResponse = { session: SessionInfo, };
 
-export type SessionPatchRequest = { sessionId: string, conf: SessionConf | null, currentDirectory: OptionalCurrentDirectoryPatch | null, pinned?: boolean, };
+export type SessionPatchRequest = { resetPermissionMode?: boolean, sessionId: string, conf: SessionConf | null, currentDirectory: OptionalCurrentDirectoryPatch | null, pinned?: boolean, };
 
 export type SessionUpdateResponse = { session: SessionInfo, };
 
@@ -114,7 +114,7 @@ export type SessionRebuildViewRequest = { sessionId: string, };
 
 export type SessionRebuildViewResponse = { session: SessionInfo, };
 
-export type SessionInfo = { agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+export type SessionInfo = { agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionUsage = { tokens: TokenUsage, context: ContextUsage | null, };
 
@@ -595,6 +595,10 @@ nodeId?: string,
 agentId?: string, };
 
 export type ModelListResponse = {
+/**
+ * Present when the target supports the Talos permission modes.
+ */
+defaultPermissionMode?: UserPermissionMode,
 /**
  * Negotiated operations for an Agent-owned Session, independent of model choice.
  */

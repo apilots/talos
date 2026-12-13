@@ -299,8 +299,12 @@ pub struct SessionInfo {
     pub source_type: talos::SessionSourceType,
     pub source_provider: talos::SessionSourceProvider,
     pub model_selection: ModelSelection,
-    pub configured_default_mode: UserPermissionMode,
-    pub effective_mode: UserPermissionMode,
+    // Legacy snapshots may contain a default. Live defaults come from model/list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub configured_default_mode: Option<UserPermissionMode>,
+    // Null inherits the target Agent's current permission policy.
+    pub effective_mode: Option<UserPermissionMode>,
     #[ts(type = "number")]
     pub created_at: u64,
     #[ts(type = "number")]
@@ -414,6 +418,10 @@ pub struct SessionHistoryRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionPatchRequest {
+    // Clear only the permission override. Null fields in conf still mean unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub reset_permission_mode: bool,
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
@@ -428,6 +436,7 @@ pub struct SessionPatchRequest {
 impl SessionPatchRequest {
     pub fn into_patch(self) -> SessionPatch {
         SessionPatch {
+            reset_permission_mode: self.reset_permission_mode,
             conf: self.conf,
             current_directory: self.current_directory,
             pinned: self.pinned,
@@ -479,6 +488,8 @@ pub struct SessionCompactResponse {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 pub struct SessionPatch {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset_permission_mode: bool,
     #[serde(default)]
     pub conf: Option<SessionConf>,
     #[serde(default)]
@@ -489,7 +500,10 @@ pub struct SessionPatch {
 
 impl SessionPatch {
     pub fn is_pin_only(&self) -> bool {
-        self.pinned.is_some() && self.conf.is_none() && self.current_directory.is_none()
+        self.pinned.is_some()
+            && self.conf.is_none()
+            && self.current_directory.is_none()
+            && !self.reset_permission_mode
     }
 }
 

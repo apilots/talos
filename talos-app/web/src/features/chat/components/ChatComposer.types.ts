@@ -54,9 +54,10 @@ export interface ChatComposerProps {
   inputHistory?: SessionInputHistory;
   disabled?: boolean;
   attachmentsDisabled?: boolean;
-  permissionMode?: UserPermissionMode;
+  defaultPermissionMode?: UserPermissionMode;
+  permissionMode?: UserPermissionMode | null;
   permissionModeDisabled?: boolean;
-  onPermissionModeChange?: (mode: UserPermissionMode) => void;
+  onPermissionModeChange?: (mode: UserPermissionMode | null) => void;
   isStreaming?: boolean;
   isCancelling?: boolean;
   contextUsage?: import("@talos/sdk-browser").SessionInfo["usage"]["context"];

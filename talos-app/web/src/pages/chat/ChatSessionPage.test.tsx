@@ -35,13 +35,13 @@ vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: s
 function renderSessionPage(reserved = false) {
   apiMocks.reserved = reserved;
   if (reserved) mocks.sessionError = new TalosApiError({ code: "resourceNotFound", message: "Not materialized.", localization: null });
-  return render(
-      <MemoryRouter initialEntries={["/sessions/sess-1"]}>
-        <Routes>
-          <Route element={<ChatSessionPage />} path="/sessions/:sessionId" />
-        </Routes>
-      </MemoryRouter>,
-    );
+  return render(sessionPage());
+}
+
+function sessionPage() {
+  return <MemoryRouter initialEntries={["/sessions/sess-1"]}>
+    <Routes><Route element={<ChatSessionPage />} path="/sessions/:sessionId" /></Routes>
+  </MemoryRouter>;
 }
 
 describe("ChatSessionPage", () => {
@@ -119,24 +119,14 @@ describe("ChatSessionPage", () => {
   it("keeps permission changes local before the session exists", async () => {
     mocks.session = undefined;
     mocks.sendTurn.mockResolvedValue(undefined);
-    apiMocks.reserved = true;
-    mocks.sessionError = new TalosApiError({ code: "resourceNotFound", message: "Not materialized.", localization: null });
-
-    render(
-      <MemoryRouter
-        initialEntries={["/sessions/sess-1"]}
-      >
-        <Routes>
-          <Route element={<ChatSessionPage />} path="/sessions/:sessionId" />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderSessionPage(true);
 
     expect((mocks.composerProps as {
       permissionMode?: string;
       permissionModeDisabled?: boolean;
     })).toMatchObject({
-      permissionMode: "fullAccess",
+      permissionMode: null,
+      defaultPermissionMode: "fullAccess",
       permissionModeDisabled: false,
     });
 
@@ -154,42 +144,46 @@ describe("ChatSessionPage", () => {
     })));
   });
 
-  it("requires confirmation before enabling full access", () => {
-    mocks.session = {
-      ...mocks.session as object,
-      effectiveMode: "askForApproval",
-    };
+  it.each([
+    ["Full access", "fullAccess"],
+    ["Default · Full access", null],
+  ] as const)("requires confirmation before selecting %s", (name, mode) => {
+    mocks.realComposer = true;
+    mocks.session = { ...mocks.session as object, effectiveMode: "askForApproval" };
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderSessionPage();
-
-    (mocks.composerProps as {
-      onPermissionModeChange: (mode: "fullAccess") => void;
-    }).onPermissionModeChange("fullAccess");
+    function choose() {
+      fireEvent.click(screen.getByRole("button", { name: "Ask for approval" }));
+      fireEvent.click(screen.getByRole("button", { name: new RegExp("^" + name) }));
+    }
+    choose();
     expect(confirm).toHaveBeenCalledOnce();
     expect(mocks.mutatePermissionMode).not.toHaveBeenCalled();
-
     confirm.mockReturnValue(true);
-    (mocks.composerProps as {
-      onPermissionModeChange: (mode: "fullAccess") => void;
-    }).onPermissionModeChange("fullAccess");
-    expect(mocks.mutatePermissionMode).toHaveBeenCalledWith("fullAccess");
+    choose();
+    expect(mocks.mutatePermissionMode).toHaveBeenCalledWith(mode);
+  });
+
+  it("follows the worker default until the user explicitly pins the same mode", () => {
+    mocks.realComposer = true;
+    const view = renderSessionPage();
+    expect(screen.getByRole("button", { name: "Default · Full access" })).toBeTruthy();
+    mocks.catalog.mockReturnValue({
+      models: [], defaultPermissionMode: "askForApproval",
+      defaultModelSelection: { modelRef: { provider: "mock", id: "model-1" }, reasoningEffort: null },
+    });
+    view.rerender(sessionPage());
+    expect(mocks.mutatePermissionMode).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Default · Ask for approval" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ask for approval/ }));
+    expect(mocks.mutatePermissionMode).toHaveBeenCalledWith("askForApproval");
   });
 
   it("uses the persisted effective mode after the session loads", () => {
     mocks.session = undefined;
-    const view = render(
-      <MemoryRouter
-        initialEntries={["/sessions/sess-1"]}
-      >
-        <Routes>
-          <Route element={<ChatSessionPage />} path="/sessions/:sessionId" />
-        </Routes>
-      </MemoryRouter>,
-    );
+    const view = render(sessionPage());
 
-    expect((mocks.composerProps as { permissionMode?: string }).permissionMode).toBe(
-      "fullAccess",
-    );
+    expect(mocks.composerProps).toMatchObject({ permissionMode: null });
 
     mocks.session = {
       effectiveMode: "approveForMe",
@@ -201,15 +195,7 @@ describe("ChatSessionPage", () => {
       projectId: null,
       title: "Session 1",
     };
-    view.rerender(
-      <MemoryRouter
-        initialEntries={["/sessions/sess-1"]}
-      >
-        <Routes>
-          <Route element={<ChatSessionPage />} path="/sessions/:sessionId" />
-        </Routes>
-      </MemoryRouter>,
-    );
+    view.rerender(sessionPage());
 
     expect((mocks.composerProps as { permissionMode?: string }).permissionMode).toBe(
       "approveForMe",

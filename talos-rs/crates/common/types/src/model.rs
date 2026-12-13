@@ -25,6 +25,10 @@ pub struct ModelListRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelListResponse {
+    /// Present when the target supports the Talos permission modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_permission_mode: Option<crate::UserPermissionMode>,
     /// Negotiated operations for an Agent-owned Session, independent of model choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -38,6 +42,22 @@ pub struct ModelListResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
     pub agent_options: Vec<AgentConfigOption>,
+}
+
+impl ModelListResponse {
+    pub fn configured(
+        llm: &LlmConfig,
+        default_permission_mode: Option<crate::UserPermissionMode>,
+    ) -> crate::TalosResult<Self> {
+        Ok(Self {
+            default_permission_mode,
+            agent_capabilities: None,
+            agent_input: Vec::new(),
+            agent_options: Vec::new(),
+            models: resolve_model_catalog(llm),
+            default_model_selection: resolve_default_model_selection(llm)?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

@@ -89,7 +89,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     if (isTaloSession || agentRef) return;
     if (session?.nodeId) selectComputer(scope, session.nodeId);
   }, [isTaloSession, session?.nodeId, sessionId, scope, selectComputer, agentRef]);
-  const { data: modelCatalog, refetch: refreshModels } = useModelsQuery(
+  const { data: modelCatalog, refetch: refreshModels, isError: catalogError } = useModelsQuery(
     agentRef?.nodeId ?? session?.nodeId ?? reservedTalo?.nodeId ?? "",
     agentRef?.agentId ?? session?.agentId ?? undefined,
   );
@@ -150,6 +150,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   const sessionComposer = useChatSessionComposer({
     chat,
     modelCatalog,
+    defaultPermissionMode: catalogError ? undefined : modelCatalog?.defaultPermissionMode,
     projectsView,
     session,
     sessionId,

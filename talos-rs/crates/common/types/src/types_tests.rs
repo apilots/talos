@@ -499,6 +499,7 @@ fn test_session_title_policy_falls_back_to_first_user_text() {
 #[test]
 fn test_session_patch_roundtrip_with_current_directory() {
     let patch = SessionPatch {
+        reset_permission_mode: false,
         conf: None,
         current_directory: Some(OptionalCurrentDirectoryPatch::Set {
             path: std::path::PathBuf::from("/repo"),

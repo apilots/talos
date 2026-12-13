@@ -45,12 +45,13 @@ impl MockGatewayClient {
                 session_id: "sess-test".to_string(),
                 current_model: "qwen-plus".to_string(),
                 current_reasoning_effort: None,
-                current_permission_mode: UserPermissionMode::FullAccess,
+                current_permission_mode: None,
                 submitted_turn_inputs: Vec::new(),
                 current_project_root: None,
                 auth_email: Some("talos@example.com".to_string()),
                 updated_model: None,
                 stream_counter: 0,
+                last_model_request: None,
                 list_models_failures_remaining: 0,
                 connect_delay_ms: 0,
                 stream_failures_remaining: 0,
@@ -173,9 +174,10 @@ impl GatewayClient for MockGatewayClient {
     }
     async fn list_models(
         &self,
-        _: talos_sdk::ModelListRequest,
+        request: talos_sdk::ModelListRequest,
     ) -> TalosResult<talos_sdk::ModelListResponse> {
         let mut state = self.state.lock().unwrap();
+        state.last_model_request = Some(request);
         if state.list_models_failures_remaining > 0 {
             state.list_models_failures_remaining -= 1;
             return Err(TalosError::internal("mock list_models failure"));
@@ -192,6 +194,7 @@ impl GatewayClient for MockGatewayClient {
             })
             .expect("mock default model should exist");
         Ok(talos_sdk::ModelListResponse {
+            default_permission_mode: Some(UserPermissionMode::AskForApproval),
             agent_capabilities: None,
             agent_input: vec![],
             agent_options: vec![],
@@ -502,7 +505,7 @@ impl GatewayClient for MockGatewayClient {
     async fn update_session_permission_mode(
         &self,
         _session_id: &str,
-        mode: UserPermissionMode,
+        mode: Option<UserPermissionMode>,
     ) -> TalosResult<SessionInfo> {
         let mut state = self.state.lock().unwrap();
         state.current_permission_mode = mode;

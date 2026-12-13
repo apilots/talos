@@ -457,6 +457,10 @@ fn effective_kernel_config_comes_from_the_current_agent_context() {
     defaults.tools.sandbox_policy.user_permission_mode =
         talos_config::ToolUserPermissionModeConfig::AskForApproval;
     provider.reload_kernel_config(defaults);
+    assert_eq!(
+        provider.default_permission_mode(),
+        Some(UserPermissionMode::AskForApproval)
+    );
     context.permission_mode = None;
     assert_eq!(
         provider

@@ -12997,6 +12997,17 @@
         "defaultModelSelection": {
           "$ref": "#/definitions/ModelSelection"
         },
+        "defaultPermissionMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when the target supports the Talos permission modes."
+        },
         "models": {
           "items": {
             "$ref": "#/definitions/ModelInfo"
@@ -17193,7 +17204,14 @@
           ]
         },
         "configuredDefaultMode": {
-          "$ref": "#/definitions/UserPermissionMode"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "createdAt": {
           "format": "uint64",
@@ -17208,7 +17226,14 @@
           ]
         },
         "effectiveMode": {
-          "$ref": "#/definitions/UserPermissionMode"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "id": {
           "type": "string"
@@ -17275,9 +17300,7 @@
         }
       },
       "required": [
-        "configuredDefaultMode",
         "createdAt",
-        "effectiveMode",
         "id",
         "lastActivity",
         "messageCount",
@@ -17309,7 +17332,14 @@
           ]
         },
         "configuredDefaultMode": {
-          "$ref": "#/definitions/UserPermissionMode"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "createdAt": {
           "format": "uint64",
@@ -17324,7 +17354,14 @@
           ]
         },
         "effectiveMode": {
-          "$ref": "#/definitions/UserPermissionMode"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "hasActiveTurn": {
           "description": "Includes running, waiting-for-input and cancelling Turns. False does not assert a successful terminal outcome.",
@@ -17395,9 +17432,7 @@
         }
       },
       "required": [
-        "configuredDefaultMode",
         "createdAt",
-        "effectiveMode",
         "hasActiveTurn",
         "id",
         "lastActivity",
@@ -17597,6 +17632,9 @@
             "boolean",
             "null"
           ]
+        },
+        "resetPermissionMode": {
+          "type": "boolean"
         },
         "sessionId": {
           "default": "",

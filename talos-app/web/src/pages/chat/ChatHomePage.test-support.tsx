@@ -46,6 +46,7 @@ vi.mock("@/features/chat", async (importOriginal) => {
   generateSessionId: () => `session-${++composer.nextSession}`,
   useModelsQuery: (nodeId?: string, agentId?: string) => ({
     data: composer.catalog(nodeId, agentId) ?? {
+      defaultPermissionMode: "approveForMe",
       defaultModelSelection: {
         modelRef: { provider: "openrouter", id: "tencent/hy3:free" },
         reasoningEffort: "high",

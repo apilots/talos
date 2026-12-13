@@ -381,9 +381,8 @@ impl TuiApp {
         // Trigger command autocomplete when typing /
         if c == '/' && self.cursor_index == 0 && self.input_buffer.is_empty() {
             self.show_command_autocomplete = true;
-            self.command_suggestions = CommandSuggestion::all();
-            self.command_autocomplete_selected = 0;
             self.command_input_buffer.clear();
+            self.update_command_suggestions();
             self.sync_command_input_to_main_buffer();
             return;
         }
@@ -403,6 +402,10 @@ impl TuiApp {
 
     pub(crate) fn update_command_suggestions(&mut self) {
         self.command_suggestions = CommandSuggestion::filter(&self.command_input_buffer);
+        if self.native_session {
+            self.command_suggestions
+                .retain(|cmd| !matches!(cmd.name.as_str(), "permissions" | "model" | "models"));
+        }
         self.command_autocomplete_selected = 0;
     }
 

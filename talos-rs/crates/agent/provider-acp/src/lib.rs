@@ -240,6 +240,7 @@ impl AgentProvider for AcpProvider {
             agent_input.push(ModelInputKind::File);
         }
         Ok(Some(talos_types::ModelListResponse {
+            default_permission_mode: None,
             agent_capabilities: Some(connection.capabilities()),
             agent_input,
             models: Vec::new(),

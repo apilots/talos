@@ -209,7 +209,7 @@ export function useUpdateSessionPermissionModeMutation(sessionId: string) {
   const connectionKey = useConnectionKey();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (mode: UserPermissionMode) => updateSessionPermissionMode(sessionId, mode),
+    mutationFn: (mode: UserPermissionMode | null) => updateSessionPermissionMode(sessionId, mode),
     onSuccess: (session) => {
       queryClient.setQueryData<SessionDetail>(
         chatKeys.conversation(connectionKey, sessionId),

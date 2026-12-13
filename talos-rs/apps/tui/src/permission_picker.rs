@@ -11,20 +11,18 @@ use crate::{
     render::frame::RenderFrame,
 };
 
-const OPTIONS: [(UserPermissionMode, &str, &str); 3] = [
+const OPTIONS: [(Option<UserPermissionMode>, &str); 4] = [
+    (None, ""),
     (
-        UserPermissionMode::AskForApproval,
-        "Ask for approval",
+        Some(UserPermissionMode::AskForApproval),
         "Ask when an action needs additional permissions",
     ),
     (
-        UserPermissionMode::ApproveForMe,
-        "Approve for me",
+        Some(UserPermissionMode::ApproveForMe),
         "Run safe actions and ask before risky commands",
     ),
     (
-        UserPermissionMode::FullAccess,
-        "Full access",
+        Some(UserPermissionMode::FullAccess),
         "Run without sandbox restrictions",
     ),
 ];
@@ -32,7 +30,8 @@ const OPTIONS: [(UserPermissionMode, &str, &str); 3] = [
 /// Owns transient `/permissions` selection and FullAccess confirmation state.
 #[derive(Debug, Clone)]
 pub(crate) struct PermissionPickerState {
-    current: UserPermissionMode,
+    current: Option<UserPermissionMode>,
+    default: UserPermissionMode,
     selected: usize,
     confirming_full_access: bool,
 }
@@ -42,13 +41,14 @@ pub(crate) struct PermissionPickerState {
 mod tests;
 
 impl PermissionPickerState {
-    pub(crate) fn new(current: UserPermissionMode) -> Self {
+    pub(crate) fn new(current: Option<UserPermissionMode>, default: UserPermissionMode) -> Self {
         let selected = OPTIONS
             .iter()
-            .position(|(mode, _, _)| *mode == current)
+            .position(|(mode, _)| *mode == current)
             .unwrap_or_default();
         Self {
             current,
+            default,
             selected,
             confirming_full_access: false,
         }
@@ -59,16 +59,20 @@ impl PermissionPickerState {
         self.selected = move_selection(self.selected, OPTIONS.len(), direction);
     }
 
-    pub(crate) fn confirm(&mut self) -> Option<UserPermissionMode> {
-        let mode = OPTIONS[self.selected].0;
-        if mode == UserPermissionMode::FullAccess
-            && self.current != UserPermissionMode::FullAccess
+    pub(crate) fn selected_mode(&self) -> Option<UserPermissionMode> {
+        OPTIONS[self.selected].0
+    }
+
+    pub(crate) fn confirm(&mut self) -> bool {
+        let mode = self.selected_mode();
+        if mode != self.current
+            && mode.unwrap_or(self.default) == UserPermissionMode::FullAccess
             && !self.confirming_full_access
         {
             self.confirming_full_access = true;
-            return None;
+            return false;
         }
-        Some(mode)
+        true
     }
 
     pub(crate) fn render(&self, f: &mut impl RenderFrame, area: Rect) {
@@ -84,11 +88,17 @@ impl PermissionPickerState {
 
         let items = OPTIONS
             .iter()
-            .map(|(mode, label, description)| {
-                let current = if *mode == self.current {
+            .map(|&(mode, description)| {
+                let label = mode.map_or("Worker default", permission_mode_label);
+                let current = if mode == self.current {
                     " (current)"
                 } else {
                     ""
+                };
+                let description = if mode.is_none() {
+                    permission_mode_label(self.default)
+                } else {
+                    description
                 };
                 ListItem::new(Line::from(vec![
                     Span::styled(
@@ -111,7 +121,7 @@ impl PermissionPickerState {
         );
         let footer_y = inner.y.saturating_add(list_height + 1);
         let footer = if self.confirming_full_access {
-            "Full access removes sandbox restrictions. Press Enter again to confirm; Esc cancels."
+            "Full access removes sandbox restrictions. Enter confirms. Esc cancels."
         } else {
             "↑/↓ select · Enter confirm · Esc close"
         };

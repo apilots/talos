@@ -306,6 +306,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .list_models(context.clone(), None)
         .await
         .unwrap();
+    assert!(catalog.default_permission_mode.is_some());
     assert_eq!(
         direct.list_models(context.clone(), None).await.unwrap(),
         catalog

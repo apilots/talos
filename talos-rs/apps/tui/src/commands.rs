@@ -177,13 +177,17 @@ impl TuiApp {
                 Ok(false)
             }
             "help" => {
-                self.push_system_notice(
-                    "Commands: /help /model /models /permissions /sessions /status /compact /clear /goal /loop /automation /jobs /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
-                        .to_string(),
-                );
+                let settings = if self.native_session {
+                    ""
+                } else {
+                    " /model /models /permissions"
+                };
+                self.push_system_notice(format!(
+                    "Commands: /help{settings} /sessions /status /compact /clear /goal /loop /automation /jobs /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
+                ));
                 Ok(false)
             }
-            "model" | "models" | "modes" | "permissions" if self.native_model_request.is_some() => {
+            "model" | "models" | "modes" | "permissions" if self.native_session => {
                 self.push_system_notice("This Agent manages its own models and permissions.");
                 Ok(false)
             }
@@ -219,9 +223,15 @@ impl TuiApp {
                     );
                 } else if self.session_id.is_none() {
                     self.push_system_notice("Permissions require an active session.".to_string());
+                } else if let Some(default) = self.default_permission_mode {
+                    self.permission_picker = Some(PermissionPickerState::new(
+                        self.permission_override,
+                        default,
+                    ));
                 } else {
-                    self.permission_picker =
-                        Some(PermissionPickerState::new(self.current_permission_mode));
+                    self.push_system_notice(
+                        "Worker permissions are unavailable. Run /models to refresh.",
+                    );
                 }
                 Ok(false)
             }
@@ -345,7 +355,7 @@ impl TuiApp {
             return Err(TalosError::internal("missing gateway client"));
         };
 
-        let catalog = client.list_models(Default::default()).await?;
+        let catalog = client.list_models(self.model_request.clone()).await?;
         self.apply_model_catalog(catalog)?;
         self.push_right_event(format!("models loaded: {}", self.available_models.len()));
         Ok(())
@@ -358,6 +368,7 @@ impl TuiApp {
         let talos_sdk::ModelListResponse {
             models,
             default_model_selection,
+            default_permission_mode,
             ..
         } = catalog;
         let model_keys = models
@@ -388,6 +399,10 @@ impl TuiApp {
             model.provider == self.current_model_provider && model.model.id == self.current_model
         });
         let reasoning_effort_override = self.reasoning_effort_override;
+        if self.default_permission_mode != default_permission_mode {
+            self.permission_picker = None;
+            self.default_permission_mode = default_permission_mode;
+        }
         self.available_model_info = models;
         self.available_models = model_keys;
         if current_model_retained {
@@ -403,8 +418,9 @@ impl TuiApp {
             return Err(TalosError::internal("missing gateway client"));
         };
 
+        let request = self.model_request.clone();
         self.spawn_command_task("models load started", async move {
-            let result = client.list_models(Default::default()).await;
+            let result = client.list_models(request).await;
             CommandUpdate::ModelsLoaded(result)
         })
     }
@@ -617,15 +633,8 @@ impl TuiApp {
             self.pending_user_action = None;
         }
         self.resumed_session = true;
-        self.native_model_request =
-            session
-                .model_selection
-                .agent_options
-                .is_some()
-                .then(|| talos_sdk::ModelListRequest {
-                    node_id: Some(session.node_id.clone()),
-                    agent_id: session.agent_id.clone(),
-                });
+        self.default_permission_mode = None;
+        self.permission_picker = None;
         self.apply_session_snapshot(&session);
         // Reset chat and input history for the new session
         self.render_runtime.reset_transcript();
@@ -645,8 +654,15 @@ impl TuiApp {
             self.push_system_notice(format!("Session: {}", session_id));
             return;
         };
+        let request = (!self.native_session).then(|| self.model_request.clone());
         let _ = self.spawn_command_task("loading session history", async move {
-            let result = match client.get_session_history(&session_id).await {
+            let (history, catalog) = tokio::join!(client.get_session_history(&session_id), async {
+                match request {
+                    Some(request) => Some(client.list_models(request).await),
+                    None => None,
+                }
+            });
+            let result = match history {
                 Ok(history) => {
                     let live_recovery = match client.get_active_turn(&session_id).await {
                         Ok(Some(_)) => Some(
@@ -659,6 +675,7 @@ impl TuiApp {
                     };
                     Ok(SessionHistoryLoad {
                         history,
+                        catalog,
                         live_recovery,
                     })
                 }

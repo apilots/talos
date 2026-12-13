@@ -228,6 +228,11 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         async { Ok(()) }
     }
 
+    /// None leaves permissions under native Provider control.
+    fn default_permission_mode(&self) -> Option<talos_types::UserPermissionMode> {
+        None
+    }
+
     /// Providers with their own model catalog can discover it without a prompt.
     fn model_catalog(
         &self,

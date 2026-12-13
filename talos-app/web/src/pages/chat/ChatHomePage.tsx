@@ -156,7 +156,7 @@ export function ChatHomeForm({
   const navigate = useNavigate();
   const location = useLocation();
   const locationState = location.state as HomeLocationState | null;
-  const { data: modelCatalog } = useModelsQuery(nodeId, agentRef?.agentId);
+  const { data: modelCatalog, isError: catalogError } = useModelsQuery(nodeId, agentRef?.agentId);
   const models = modelCatalog?.models;
   const [restored] = useState(() => {
     if (local) return local.restored;
@@ -181,11 +181,10 @@ export function ChatHomeForm({
   const [draftSelection, setDraftSelection] = useState(restored?.modelSelection ?? undefined);
   const savedSelection = draftSelection ?? initialModelSelection;
   const nativeSelection = agentModelSelection(modelCatalog, savedSelection);
-  const canSetPermissionMode = !nativeSelection && (!agentRef || Boolean(modelCatalog));
   const selection = nativeSelection ?? savedSelection ?? modelCatalog?.defaultModelSelection;
   const selectedModel = selection?.modelRef;
   const selectedReasoningLevel = reasoningLevelForEffort(selection?.reasoningEffort ?? null);
-  const [permissionMode, setPermissionMode] = useState<UserPermissionMode>(restored?.userPermissionMode ?? "fullAccess");
+  const [permissionMode, setPermissionMode] = useState<UserPermissionMode | null>(restored?.userPermissionMode ?? null);
   const selectedModelInfo = modelInfoForRef(models, selectedModel);
 
   useEffect(() => {
@@ -215,7 +214,7 @@ export function ChatHomeForm({
         nodeId, skillSelection: prepared.skillSelection,
         fileIds: attachments.map(file => file.fileId),
         modelSelection: nativeSelection ?? modelSelectionForRef(models, selectedModel, selectedReasoningLevel),
-        userPermissionMode: canSetPermissionMode ? permissionMode : undefined,
+        userPermissionMode: nativeSelection ? undefined : permissionMode ?? undefined,
       });
     }
     if (agentRef) request.agentId = agentRef.agentId;
@@ -234,13 +233,6 @@ export function ChatHomeForm({
       if (onStarted) onStarted(sessionId);
       else void navigate(local ? sessionPath(sessionId, request.nodeId) : "/talo");
     }
-  }
-
-  function handlePermissionModeChange(mode: UserPermissionMode) {
-    if (mode === permissionMode) return;
-    if (mode === "fullAccess" && !window.confirm(t("chat:fullAccessConfirmation"))) return;
-    editSubmission();
-    setPermissionMode(mode);
   }
 
   return (
@@ -286,7 +278,8 @@ export function ChatHomeForm({
             editSubmission();
             setDraftSelection(modelSelectionForRef(models, modelRef));
           }}
-          onPermissionModeChange={canSetPermissionMode ? handlePermissionModeChange : undefined}
+          defaultPermissionMode={catalogError ? undefined : modelCatalog?.defaultPermissionMode}
+          onPermissionModeChange={(mode) => { editSubmission(); setPermissionMode(mode); }}
           onProjectChange={(projectId) => {
             if (!local || projectId === local.projects.activeProjectId) return;
             editSubmission();

@@ -13,10 +13,8 @@ use crate::render_runtime::render::ratatui::to_ratatui_line;
 use crate::render_runtime::transcript::block::TranscriptBlockKind;
 use crate::render_runtime::transcript::line::TranscriptLineId;
 use crate::types::{ChatRenderCacheKey, RenderedChatLine};
-use crate::utils::{
-    build_welcome_card, line_plain_text, text_display_width, wrap_line_visual, APP_VERSION,
-};
-use crate::{TuiApp, SPINNER_FRAMES, WELCOME_TIP_LINE};
+use crate::utils::{line_plain_text, text_display_width, wrap_line_visual};
+use crate::{TuiApp, SPINNER_FRAMES};
 
 const CHAT_VISIBLE_OVERSCAN: usize = 2;
 const TRANSCRIPT_WRAP_RESERVE: usize = 2;
@@ -176,20 +174,11 @@ impl TuiApp {
     }
 
     fn push_empty_transcript_state_lines(&mut self) {
-        let welcome = build_welcome_card(
-            APP_VERSION,
-            &self.current_model,
-            self.current_project_root.as_deref(),
-            self.current_permission_mode,
-        );
-        for line in welcome.lines() {
+        for line in self.welcome_card().lines() {
             self.rendered_chat_lines.push(RenderedChatLine {
                 display: Line::from(line.to_string()),
             });
         }
-        self.rendered_chat_lines.push(RenderedChatLine {
-            display: Line::from(WELCOME_TIP_LINE),
-        });
     }
 
     fn inline_viewport_needs_leading_history_gap(&self) -> bool {
@@ -254,6 +243,7 @@ impl TuiApp {
         "transcript".hash(&mut hasher);
         self.current_model.hash(&mut hasher);
         self.current_model_provider.hash(&mut hasher);
+        self.permission_label(None).hash(&mut hasher);
         self.current_project_root.hash(&mut hasher);
         format!("{:?}", self.turn_metrics).hash(&mut hasher);
         format!("{:?}", self.render_runtime.store().blocks()).hash(&mut hasher);

@@ -200,11 +200,14 @@ async fn execute_turn(
     let session_id = cmd
         .session
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let native_session = session
+        .as_ref()
+        .is_some_and(|info| info.model_selection.agent_options.is_some());
+    if native_session && cmd.dangerously_skip_permissions {
+        return Err("This Agent manages its own permissions. Omit --dangerously-skip-permissions to resume the session.".into());
+    }
     let model_selection = if let Some(model) = cmd.model.as_deref() {
-        if session
-            .as_ref()
-            .is_some_and(|info| info.model_selection.agent_options.is_some())
-        {
+        if native_session {
             return Err(
                 "This Agent manages its own models. Omit --model to resume the session.".into(),
             );
@@ -245,7 +248,10 @@ async fn execute_turn(
         );
         if session.is_some() {
             client
-                .update_session_permission_mode(&request.session_id, UserPermissionMode::FullAccess)
+                .update_session_permission_mode(
+                    &request.session_id,
+                    Some(UserPermissionMode::FullAccess),
+                )
                 .await?;
         } else {
             request.user_permission_mode = Some(UserPermissionMode::FullAccess);

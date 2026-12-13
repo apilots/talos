@@ -35,6 +35,16 @@ describe("ChatHomePage", () => {
     expect(screen.getByTestId("composer-reasoning").textContent).toBe("high");
   });
 
+  it("shows the worker default and sends no permission override for a new chat", async () => {
+    composer.real = true;
+    render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
+      <ChatHomePage />
+    </MemoryRouter>);
+    expect(screen.getByRole("button", { name: "Default · Approve for me" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ userPermissionMode: null })));
+  });
+
   it.each([false, true])("admits the first Turn before navigating, including HTTP UUID capabilities (http=%s)", async (http) => {
     if (http) vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     render(
@@ -46,7 +56,7 @@ describe("ChatHomePage", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("composer-permission").textContent).toBe("fullAccess");
+    expect(screen.getByTestId("composer-permission")).toBeEmptyDOMElement();
     fireEvent.click(screen.getByRole("button", { name: "Approve for me" }));
     expect(screen.getByTestId("composer-permission").textContent).toBe("approveForMe");
 
@@ -207,7 +217,7 @@ describe("ChatHomePage", () => {
     expect(screen.getByRole("textbox")).toHaveValue("Original task");
     if (edited === "text") fireEvent.change(screen.getByRole("textbox"), { target: { value: "Edited task" } });
     if (edited === "permission") {
-      fireEvent.click(screen.getByRole("button", { name: "Full access" }));
+      fireEvent.click(screen.getByRole("button", { name: "Default · Approve for me" }));
       fireEvent.click(screen.getByRole("button", { name: /^Ask for approval/ }));
     }
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -253,7 +263,7 @@ describe("ChatHomePage", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(["image"], "report.png", { type: "image/png" })] } });
     await screen.findByRole("button", { name: "Remove report.png" });
-    fireEvent.click(screen.getByRole("button", { name: "Full access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Default · Approve for me" }));
     fireEvent.click(screen.getByRole("button", { name: /^Ask for approval/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(await screen.findByRole("button", { name: title }));

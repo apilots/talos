@@ -449,6 +449,7 @@ async fn gateway_patch_session_rejects_missing_session_id() {
         .patch_session(
             &Actor::regular("user-1"),
             SessionPatchRequest {
+                reset_permission_mode: false,
                 session_id: String::new(),
                 conf: None,
                 current_directory: None,

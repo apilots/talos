@@ -19,6 +19,7 @@ import {
   supportedAttachmentKinds,
   useConfiguredSessionModelSelection,
   useUpdateSessionModelMutation,
+  useUpdateSessionPermissionModeMutation,
   type ChatComposerProps,
   type useChatSession,
   type useProjectsView,
@@ -26,12 +27,12 @@ import {
 import { UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import type { ReasoningLevel } from "@/shared/types/ui";
 import { useSessionCommands } from "./useSessionCommands";
-import { useSessionPermissionMode } from "./useSessionPermissionMode";
 import { useSelectedSessionProject } from "./useSelectedSessionProject";
 
 interface UseChatSessionComposerOptions {
   chat: ReturnType<typeof useChatSession>;
   modelCatalog?: ModelListResponse;
+  defaultPermissionMode?: ChatComposerProps["defaultPermissionMode"];
   projectsView: ReturnType<typeof useProjectsView>;
   session?: SessionInfo;
   sessionId: string;
@@ -47,6 +48,7 @@ interface UseChatSessionComposerOptions {
 export function useChatSessionComposer({
   chat,
   modelCatalog,
+  defaultPermissionMode,
   projectsView,
   session,
   sessionId,
@@ -78,12 +80,8 @@ export function useChatSessionComposer({
     : draftReasoningLevel ?? (draftModel
         ? reasoningLevelForModel(models, draftModel)
         : reasoningLevelForEffort(modelCatalog?.defaultModelSelection.reasoningEffort ?? null));
-  const permissionMode = useSessionPermissionMode({
-    blocked: Boolean(chat.isStreaming || chat.pendingUserAction),
-    persistedMode: session?.effectiveMode,
-    sessionExists: Boolean(session),
-    sessionId,
-  });
+  const [draftMode, setDraftMode] = useState<SessionInfo["effectiveMode"]>(null);
+  const updatePermission = useUpdateSessionPermissionModeMutation(sessionId);
   const sessionCommands = useSessionCommands({
     onHistoryCleared: chat.restartTimeline,
     contextCompaction: chat.contextCompaction,
@@ -99,7 +97,6 @@ export function useChatSessionComposer({
   });
   const composerModels = modelPickerOptions(models);
   const nativeSelection = agentModelSelection(modelCatalog, activeSessionModelSelection);
-  const canSetPermissionMode = !nativeSelection && (!session?.agentId || Boolean(modelCatalog));
   const agentOptions = modelCatalog?.agentOptions ?? [];
   const nativeName = nativeSelection
     ? agentModelName({ options: agentOptions, selection: nativeSelection }) ?? nativeSelection.modelRef.provider
@@ -195,7 +192,10 @@ export function useChatSessionComposer({
         });
       }
     },
-    onPermissionModeChange: canSetPermissionMode ? permissionMode.onChange : undefined,
+    onPermissionModeChange: (mode) => {
+      if (session) updatePermission.mutate(mode);
+      else setDraftMode(mode);
+    },
     onProjectChange: (projectId) => {
       if (sessionCommands.compactionStage) {
         return;
@@ -248,7 +248,7 @@ export function useChatSessionComposer({
           modelSelection: modelSelectionForRef(models, currentModelRef, currentReasoningLevel),
           nodeId,
           project: selectedProject,
-          userPermissionMode: canSetPermissionMode ? permissionMode.value : undefined,
+          userPermissionMode: nativeSelection ? undefined : draftMode ?? undefined,
           ...fileOptions,
         };
         if (prepared.prompt !== text) await chat.sendTurn(options, prepared.prompt);
@@ -258,8 +258,9 @@ export function useChatSessionComposer({
       if (prepared.prompt !== text) await chat.sendTurn(fileOptions, prepared.prompt);
       else await chat.sendTurn(fileOptions);
     },
-    permissionMode: permissionMode.value,
-    permissionModeDisabled: permissionMode.disabled,
+    defaultPermissionMode,
+    permissionMode: session ? session.effectiveMode : draftMode,
+    permissionModeDisabled: Boolean(chat.isStreaming || chat.pendingUserAction || updatePermission.isPending),
     projects: projectsView.projects,
     reasoningLevel: currentReasoningLevel,
     selectedModel: currentModel,

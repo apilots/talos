@@ -28,18 +28,15 @@ import { ComposerCommandResponse } from "./command-response";
 export function ChatComposer({
   placeholder, draft, initialMode, initialFileIds, onInputChange,
   nodeId, automationCommands,
-  onDraftChange,
-  onSend,
-  onCommand,
+  onDraftChange, onSend, onCommand,
   commandResponse,
   commandStatus,
   onDismissCommandResponse,
   onCancel,
   inputHistory,
   disabled, attachmentsDisabled = disabled,
-  permissionMode = "fullAccess",
-  permissionModeDisabled = false,
-  onPermissionModeChange,
+  defaultPermissionMode, permissionMode = null,
+  permissionModeDisabled = false, onPermissionModeChange,
   isStreaming,
   isCancelling = false,
   contextUsage,
@@ -226,8 +223,11 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          {onPermissionModeChange && <ComposerPermissionModeSelect
-            disabled={permissionModeDisabled}
+          {agentControls ? (
+            <span className="px-2 text-xs text-muted">{t("chat:agentManaged")}</span>
+          ) : onPermissionModeChange && <ComposerPermissionModeSelect
+            defaultMode={disabled ? undefined : defaultPermissionMode}
+            disabled={permissionModeDisabled || submitting}
             onChange={onPermissionModeChange}
             value={permissionMode}
           />}

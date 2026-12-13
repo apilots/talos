@@ -471,13 +471,18 @@ impl WorkerEnvironment for Manager {
                 }
             }
             let config = self.snapshot();
-            Ok(ModelListResponse {
-                agent_capabilities: None,
-                agent_input: Vec::new(),
-                agent_options: Vec::new(),
-                models: resolve_model_catalog(&config.llm),
-                default_model_selection: resolve_default_model_selection(&config.llm)?,
-            })
+            ModelListResponse::configured(
+                &config.llm,
+                Some(
+                    (&config
+                        .agent
+                        .kernel
+                        .tools
+                        .sandbox_policy
+                        .user_permission_mode)
+                        .into(),
+                ),
+            )
         })
     }
     fn preview_resource(

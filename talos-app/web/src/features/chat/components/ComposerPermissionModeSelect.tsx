@@ -5,22 +5,32 @@ import type { UserPermissionMode } from "@talos/sdk-browser";
 import { ComposerDropdown } from "./ComposerDropdown";
 
 interface ComposerPermissionModeSelectProps {
+  defaultMode?: UserPermissionMode;
   disabled: boolean;
-  onChange?: (mode: UserPermissionMode) => void;
-  value: UserPermissionMode;
+  onChange: (mode: UserPermissionMode | null) => void;
+  value: UserPermissionMode | null;
 }
 
 export function ComposerPermissionModeSelect({
+  defaultMode,
   disabled,
   onChange,
   value,
 }: ComposerPermissionModeSelectProps) {
   const { t } = useTranslation("chat");
+  if (!defaultMode) {
+    return <span className="px-2 text-xs text-muted">{t(value ?? "permissionUnavailable")}</span>;
+  }
   return (
     <ComposerDropdown
       disabled={disabled}
       header={t("agentAccessMode")}
       items={[
+        {
+          value: "default",
+          label: t("defaultPermission", { mode: t(defaultMode) }),
+          icon: <Shield size={13} />,
+        },
         {
           value: "askForApproval",
           label: t("askForApproval"),
@@ -41,8 +51,13 @@ export function ComposerPermissionModeSelect({
         },
       ]}
       menuClassName="w-[320px] max-w-[calc(100vw-2rem)]"
-      onChange={(mode) => onChange?.(mode as UserPermissionMode)}
-      value={value}
+      onChange={(item) => {
+        const mode = item === "default" ? null : item as UserPermissionMode;
+        if (mode === value) return;
+        if ((mode ?? defaultMode) === "fullAccess" && !window.confirm(t("fullAccessConfirmation"))) return;
+        onChange(mode);
+      }}
+      value={value ?? "default"}
     />
   );
 }

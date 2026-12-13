@@ -92,6 +92,7 @@ export async function createChatFeatureMock(
     }),
     useModelsQuery: (nodeId?: string, agentId?: string) => ({
       data: mocks.catalog(nodeId, agentId) ?? {
+        defaultPermissionMode: "fullAccess",
         defaultModelSelection: {
           modelRef: { provider: "mock", id: "model-1" },
           reasoningEffort: "medium",
@@ -157,6 +158,7 @@ export function resetChatSessionPageMocks() {
     context: { session_id: "sess-1" },
     nodeId: "embedded",
     title: "Session 1",
+    effectiveMode: null,
     projectId: null,
     config: { llm: { model: "model-1" } },
     state: { message_count: 0 },
@@ -168,6 +170,7 @@ export function resetChatSessionPageMocks() {
   mocks.realComposer = false;
   mocks.realSessionQuery = false;
   mocks.catalog.mockReset();
+  mocks.mutatePermissionMode.mockReset();
   mocks.draft = "";
   mocks.sendTurn.mockReset();
   mocks.sendTurn.mockResolvedValue(undefined);

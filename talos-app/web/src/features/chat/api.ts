@@ -6,7 +6,6 @@ import type {
   ProjectInfo as ApiProjectInfo,
   RetryTurnRequest,
   StartTurnRequest,
-  SessionInfo,
   SessionEventStreamOptions,
   SessionPatchRequest,
   SubmitTurnInputRequest,
@@ -177,7 +176,7 @@ export async function updateProjectName(projectId: string, name: string) {
 
 async function patchSession(
   sessionId: string,
-  patch: Pick<SessionPatchRequest, "conf"> | { pinned: boolean },
+  patch: Pick<SessionPatchRequest, "conf"> | { pinned: boolean } | { resetPermissionMode: true },
 ) {
   const request: SessionPatchRequest = {
     sessionId,
@@ -196,11 +195,11 @@ export async function updateSessionModel(sessionId: string, modelSelection: Mode
 
 export async function updateSessionPermissionMode(
   sessionId: string,
-  userPermissionMode: NonNullable<SessionInfo["effectiveMode"]>,
+  userPermissionMode: UserPermissionMode | null,
 ) {
-  const response = await patchSession(sessionId, {
-    conf: { modelSelection: null, userPermissionMode },
-  });
+  const response = await patchSession(sessionId, userPermissionMode === null
+    ? { resetPermissionMode: true }
+    : { conf: { modelSelection: null, userPermissionMode } });
   return response.session;
 }
 

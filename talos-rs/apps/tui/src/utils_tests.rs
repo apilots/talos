@@ -7,7 +7,8 @@ fn build_welcome_card_separates_title_and_session_block() {
         "v0.1.5",
         "qwen-plus",
         Some(Path::new("/Users/xujiang/data/ailabs/talos/talos-rs")),
-        talos_sdk::UserPermissionMode::FullAccess,
+        "Full access",
+        /* native_session */ false,
     );
 
     let lines: Vec<&str> = card.lines().collect();

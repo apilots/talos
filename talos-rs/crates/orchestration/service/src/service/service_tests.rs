@@ -610,7 +610,7 @@ async fn first_turn_persists_selected_permission_mode() {
         .expect("created session should be readable");
     assert_eq!(
         session.effective_mode,
-        talos_types::UserPermissionMode::AskForApproval
+        Some(talos_types::UserPermissionMode::AskForApproval)
     );
 }
 
@@ -799,10 +799,7 @@ async fn existing_session_start_turn_does_not_change_permission_mode() {
         .get_session(&actor, "session-existing-permission")
         .await
         .expect("session should remain readable");
-    assert_eq!(
-        session.effective_mode,
-        talos_types::UserPermissionMode::FullAccess
-    );
+    assert_eq!(session.effective_mode, None);
 }
 
 #[tokio::test]

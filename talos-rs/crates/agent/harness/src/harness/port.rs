@@ -40,7 +40,15 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         Box::pin(async move {
             let _permit = self.execution_permit().await?;
             if !self.inner.capabilities.native_sessions {
-                return Ok(None);
+                let Some(binding) = &self.inner.services.binding else {
+                    return Ok(None);
+                };
+                let config = binding.config.read().expect("Worker config lock");
+                return talos_types::ModelListResponse::configured(
+                    &config.llm,
+                    self.inner.provider.default_permission_mode(),
+                )
+                .map(Some);
             }
             let session_id = self
                 .enabled_definition()?

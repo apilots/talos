@@ -179,7 +179,7 @@ pub trait GatewayClient: Send + Sync {
     async fn update_session_permission_mode(
         &self,
         session_id: &str,
-        mode: UserPermissionMode,
+        mode: Option<UserPermissionMode>,
     ) -> TalosResult<SessionInfo>;
     async fn compact_session(&self, session_id: &str) -> TalosResult<SessionInfo>;
     async fn clear_session(&self, session_id: &str) -> TalosResult<SessionInfo>;
@@ -221,13 +221,9 @@ impl<C: SdkGatewayClient> SdkRequest<'_, C> {
         }
     }
 
-    async fn patch_conf(mut self, session_id: &str, conf: SessionConf) -> TalosResult<SessionInfo> {
+    async fn patch_session(mut self, request: SessionPatchRequest) -> TalosResult<SessionInfo> {
         self.client()
-            .patch_session(SessionPatchRequest {
-                session_id: session_id.to_owned(),
-                conf: Some(conf),
-                ..Default::default()
-            })
+            .patch_session(request)
             .await
             .map(|response| response.session)
     }
@@ -393,7 +389,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
             client.client(),
             SessionGetRequest {
                 session_id: session_id.to_string(),
-                include_agent_identity: false,
+                include_agent_identity: true,
             },
         )
         .await
@@ -543,30 +539,33 @@ impl<C: SdkRequestSource> GatewayClient for C {
     ) -> TalosResult<SessionInfo> {
         self.request()
             .await
-            .patch_conf(
-                session_id,
-                SessionConf {
+            .patch_session(SessionPatchRequest {
+                session_id: session_id.to_owned(),
+                conf: Some(SessionConf {
                     model_selection: Some(model_selection.clone()),
                     ..Default::default()
-                },
-            )
+                }),
+                ..Default::default()
+            })
             .await
     }
 
     async fn update_session_permission_mode(
         &self,
         session_id: &str,
-        mode: UserPermissionMode,
+        mode: Option<UserPermissionMode>,
     ) -> TalosResult<SessionInfo> {
         self.request()
             .await
-            .patch_conf(
-                session_id,
-                SessionConf {
+            .patch_session(SessionPatchRequest {
+                session_id: session_id.to_owned(),
+                reset_permission_mode: mode.is_none(),
+                conf: mode.map(|mode| SessionConf {
                     user_permission_mode: Some(mode),
                     ..Default::default()
-                },
-            )
+                }),
+                ..Default::default()
+            })
             .await
     }
 

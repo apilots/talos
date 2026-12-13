@@ -1,5 +1,16 @@
 export const composerResources = {
   en: {
+    agentAccessMode: "Agent access",
+    defaultPermission: "Default · {{mode}}",
+    permissionUnavailable: "Permissions unavailable",
+    agentManaged: "Agent managed",
+    askForApproval: "Ask for approval",
+    askForApprovalDescription: "Approve actions that need additional permissions.",
+    approveForMe: "Approve for me",
+    approveForMeDescription: "Automatically run safe actions and ask before risky commands.",
+    fullAccess: "Full access",
+    fullAccessDescription: "Allow network and file access within Worker policy.",
+    fullAccessConfirmation: "Full access removes sandbox restrictions for this session. Continue?",
     gitSettings: {
       title: "Additional settings",
       newWorktree: "New worktree",
@@ -177,6 +188,17 @@ export const composerResources = {
     queuedMessage: "Queued message",
   },
   zh: {
+    agentAccessMode: "Agent 权限",
+    defaultPermission: "默认 · {{mode}}",
+    permissionUnavailable: "权限信息暂不可用",
+    agentManaged: "由 Agent 管理",
+    askForApproval: "请求审批",
+    askForApprovalDescription: "需要额外权限的操作均由你确认。",
+    approveForMe: "为我审批",
+    approveForMeDescription: "安全操作自动执行，风险命令执行前询问。",
+    fullAccess: "Full access",
+    fullAccessDescription: "允许在 Worker 策略范围内访问网络和文件。",
+    fullAccessConfirmation: "Full access 将移除此会话的沙箱限制，是否继续？",
     gitSettings: {
       title: "\u9644\u52a0\u8bbe\u7f6e",
       newWorktree: "\u65b0\u5efa worktree",

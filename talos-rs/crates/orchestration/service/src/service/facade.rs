@@ -586,7 +586,7 @@ impl TalosService {
         patch: SessionPatch,
     ) -> ServiceResult<SessionRecord> {
         self.turns.settle_pending_if_idle(&session.id).await?;
-        if patch.conf.is_none() && patch.current_directory.is_none() && patch.pinned.is_none() {
+        if patch == SessionPatch::default() {
             return Ok(session);
         }
         if self.turns.session_owner().is_some() {

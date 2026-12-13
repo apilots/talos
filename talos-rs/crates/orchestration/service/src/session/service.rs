@@ -104,20 +104,7 @@ impl SessionService {
     }
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
-        let base_config = self.base_config_snapshot();
         let model_selection = Self::persisted_model_selection(record)?.clone();
-        let configured_default_mode = UserPermissionMode::from(
-            &base_config
-                .agent
-                .kernel
-                .tools
-                .sandbox_policy
-                .user_permission_mode,
-        );
-        let effective_mode = record
-            .conf
-            .user_permission_mode
-            .unwrap_or(configured_default_mode);
         Ok(SessionInfo {
             agent_id: None,
             session_kind: record.session_kind,
@@ -128,8 +115,8 @@ impl SessionService {
             source_type: record.source_type.clone(),
             source_provider: record.source_provider.clone(),
             model_selection,
-            configured_default_mode,
-            effective_mode,
+            configured_default_mode: None,
+            effective_mode: record.conf.user_permission_mode,
             created_at: record.created_at,
             last_activity: record.last_activity,
             message_count: record.message_count,
@@ -669,6 +656,19 @@ impl SessionService {
         mut record: SessionRecord,
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
+        if patch.reset_permission_mode {
+            if patch
+                .conf
+                .as_ref()
+                .is_some_and(|conf| conf.user_permission_mode.is_some())
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Cannot set and reset Session permissions together.",
+                ));
+            }
+            record.conf.user_permission_mode = None;
+        }
         if let Some(conf) = patch.conf.as_ref() {
             SessionConfigOverridePolicy::validate_conf(conf)?;
             Self::validate_permission_override(

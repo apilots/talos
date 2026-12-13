@@ -26,7 +26,7 @@ it("starts the fixed Agent Session with grouped native selections and typed opti
   </MemoryRouter>);
   expect(composer.catalog).toHaveBeenCalledWith("build-worker", "reviewer");
   const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
-  expect(screen.queryByRole("button", { name: "Full access" })).toBeNull();
+  expect(screen.getByText("Agent managed")).toBeVisible();
   expect(document.querySelector('input[type="file"]')).toHaveAttribute("accept", "image/*");
   click("Alpha");
   click("Model Alpha");

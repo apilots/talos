@@ -38,6 +38,7 @@ message ModelCatalog {
   repeated AgentConfigOption agent_options = 3;
   repeated ModelInputKind agent_input = 4;
   AgentSessionCapabilities agent_capabilities = 5;
+  optional PermissionMode default_permission_mode = 6;
 }
 message PreviewOpenParams { string root = 1; string path = 2; int64 expires_at = 3; }
 message PreviewReadParams { string handle = 1; string path = 2; uint64 offset = 3; uint32 limit = 4; }

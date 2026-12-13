@@ -428,8 +428,8 @@ impl TuiApp {
             return;
         };
         // Opening history must not start a native Provider just to check Steer.
-        if let Some(request) = &self.native_model_request {
-            match client.list_models(request.clone()).await {
+        if self.native_session {
+            match client.list_models(self.model_request.clone()).await {
                 Ok(catalog)
                     if catalog
                         .agent_capabilities
