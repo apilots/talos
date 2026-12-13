@@ -18,6 +18,11 @@ fn main() {
     )
     .expect("schema fixture should be written");
     fs::write(
+        ts_path.with_file_name("agents.ts"),
+        talos_app_protocol::schema::generate_agents_typescript(),
+    )
+    .expect("Agent typescript fixture should be written");
+    fs::write(
         ts_path.with_file_name("automation.ts"),
         talos_app_protocol::schema::generate_automation_typescript(),
     )

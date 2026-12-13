@@ -2,6 +2,7 @@ export {
   createInitialTurnRequest,
   createTaloConversationTurnRequest,
   generateSessionId,
+  isSessionNotFound,
   startTimelineTurn,
 } from "./api";
 export { ChatComposer } from "./components/ChatComposer";
@@ -16,6 +17,7 @@ export {
   supportedAttachmentKinds,
   modelInfoForRef,
   modelPickerOptions,
+  agentModelSelection,
   modelRefForKey,
   modelRefKey,
   modelSelectionForRef,

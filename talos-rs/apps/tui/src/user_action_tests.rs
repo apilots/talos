@@ -124,7 +124,11 @@ async fn permissions_command_updates_the_idle_session_through_gateway() {
     let client = Arc::new(MockGatewayClient::new());
     let mut app = TuiApp::new_with_gateway_client(client);
     app.session_id = Some("sess-test".to_string());
-    app.current_permission_mode = talos_sdk::UserPermissionMode::AskForApproval;
+    assert_eq!(app.permission_label(None), "Unknown");
+    app.execute_command("/permissions").await.unwrap();
+    assert!(app.permission_picker.is_none());
+    app.default_permission_mode = Some(talos_sdk::UserPermissionMode::FullAccess);
+    app.permission_override = Some(talos_sdk::UserPermissionMode::AskForApproval);
 
     app.execute_command("/permissions").await.unwrap();
     app.permission_picker
@@ -132,18 +136,26 @@ async fn permissions_command_updates_the_idle_session_through_gateway() {
         .expect("permission picker")
         .move_selection(1);
     app.confirm_permission_picker();
-    for _ in 0..20 {
-        tokio::task::yield_now().await;
-        app.poll_command_updates();
-        if app.current_permission_mode == talos_sdk::UserPermissionMode::ApproveForMe {
-            break;
-        }
-    }
+    app.pending_command_task.take().unwrap().await.unwrap();
+    app.poll_command_updates();
 
     assert_eq!(
-        app.current_permission_mode,
-        talos_sdk::UserPermissionMode::ApproveForMe
+        app.permission_override,
+        Some(talos_sdk::UserPermissionMode::ApproveForMe)
     );
+
+    app.execute_command("/permissions").await.unwrap();
+    let picker = app.permission_picker.as_mut().unwrap();
+    picker.move_selection(-1);
+    picker.move_selection(-1);
+    app.confirm_permission_picker();
+    assert!(app.pending_command_update.is_none());
+    assert!(app.permission_picker.is_some());
+    app.confirm_permission_picker();
+    app.pending_command_task.take().unwrap().await.unwrap();
+    app.poll_command_updates();
+    assert_eq!(app.permission_override, None);
+    assert_eq!(app.permission_label(None), "Full access");
 }
 
 #[tokio::test]
@@ -151,6 +163,7 @@ async fn permissions_command_is_rejected_while_a_turn_is_active() {
     let mut app = TuiApp::build(None);
     app.session_id = Some("sess-test".to_string());
     app.in_flight = true;
+    app.default_permission_mode = Some(talos_sdk::UserPermissionMode::AskForApproval);
 
     app.execute_command("/permissions").await.unwrap();
 
@@ -347,4 +360,37 @@ async fn recovery_restores_the_server_owned_pending_action() {
         Some("action-1")
     );
     app.abort_pending_stream_task();
+}
+
+#[test]
+fn external_permission_keeps_native_option_identity_and_cancel_without_free_form() {
+    let action = pending(UserActionParams::ExternalPermission(
+        talos_sdk::ExternalPermissionParams {
+            title: "Run command".into(),
+            description: None,
+            subject: None,
+            options: vec![talos_sdk::ExternalPermissionOption {
+                id: "native/allow-always:42".into(),
+                label: "Allow for this Session".into(),
+                kind: talos_sdk::ExternalPermissionOptionKind::AllowAlways,
+            }],
+        },
+    ));
+    let mut state = PendingActionState::new("turn-1".into(), action);
+    assert_eq!(
+        state.confirm(),
+        Some(UserActionResponse::ExternalPermission(
+            ExternalPermissionResponse::SelectedOption {
+                option_id: "native/allow-always:42".into()
+            }
+        ))
+    );
+    state.move_selection(1);
+    assert_eq!(
+        state.confirm(),
+        Some(UserActionResponse::ExternalPermission(
+            ExternalPermissionResponse::Cancelled
+        ))
+    );
+    assert!(!state.is_editing_other());
 }

@@ -1,7 +1,8 @@
 //! Committed Worker settlements survive Timeline reads and protect destruction.
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
-use talos_store::{execution::WorkerExecutionStore, session::WorkerProjectionParams};
+use talos_agent_store::WorkerExecutionStore;
+use talos_store::session::WorkerProjectionParams;
 
 #[path = "foreign_worker_ownership_tests.rs"]
 mod foreign_worker_ownership;
@@ -118,7 +119,7 @@ impl Fixture {
                 intent: agent_protocol::AgentRunIntent::Start,
             }),
         };
-        let mut reducer = talos_agent::AgentEventReducer::new(identity.clone());
+        let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
         for event in &events {
             reducer.apply(event.clone()).unwrap();
         }
@@ -287,10 +288,9 @@ async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting(
         let locks = tempfile::tempdir().unwrap();
         fixture
             .service
-            .set_session_owner(talos_agent::SessionOwner::new(
+            .set_session_owner(talos_run_control::SessionOwner::new(
                 locks.path(),
                 talos_error::SessionOwnerKind::Server,
-                talos_agent::SessionScanScope::All,
             ));
         fixture.destroy(id, delete).await.unwrap();
         fixture.assert_source_removed(&source, delete).await;
@@ -326,7 +326,7 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
                 1,
                 true,
             );
-            let mut reducer = talos_agent::AgentEventReducer::new(identity);
+            let mut reducer = agent_protocol::AgentEventReducer::new(identity);
             for event in &events {
                 reducer.apply(event.clone()).unwrap();
             }

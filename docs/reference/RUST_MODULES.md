@@ -15,6 +15,18 @@
 - `crates/common/types/`: shared domain and API objects, including Skill and tool prompt contracts.
 - `crates/common/agent-pb/`: generated protobuf messages and optional gRPC bindings.
 
+- `crates/common/agent-api/`: canonical Agent messages, events and history objects.
+- `crates/common/agent-protocol/` and `agent-pb/`: shared Worker ports and generated wire types.
+- `crates/common/agent-client/`: authenticated protocol clients and transport primitives.
+- `crates/common/run-control/`: cancellation, task cleanup and shared-home runtime Session fences.
+
+## Agent execution
+
+- `crates/agent/harness/`: Provider SPI, Harness lifecycle and event consistency.
+- `crates/agent/kernel/`: private model-driven execution engine.
+- `crates/agent/provider-kernel/`: SPI-to-Kernel adaptation.
+- `crates/agent/store/`: Worker execution journal, recovery and private Memory index.
+
 ## Infrastructure and capabilities
 
 - `crates/infra/`: errors, configuration, logging, storage, authentication, automation, and system metadata.
@@ -26,24 +38,18 @@
 
 ## Orchestration and gateways
 
-- `crates/orchestration/store/`: product Store interfaces, durable Worker fact projection, and the independent Worker execution schema.
+- `crates/orchestration/store/`: management/product Store interfaces and durable Worker fact projections.
 - `crates/orchestration/service/`: product-facing application service facade and cursor-based materialization of Worker facts.
 - `crates/orchestration/control-plane/`: account-authorized node registration, leases, directory publication, shared admission protection and managed Worker lifecycle.
 - `crates/gateway/relay-server/`: optional, bounded personal-product HTTP transport over outbound WSS. Cloud products enter their Server services directly; the Relay retains no product database.
 - `crates/orchestration/router/` and `coordinator/`: Agent binding and dispatch.
-- `crates/orchestration/agent-api/`: public Agent messages, events and history contracts.
-- `crates/orchestration/agent-protocol/` and `agent-client/`: shared Harness wire projection and transport clients.
-- `crates/orchestration/agent/`: Provider SPI, Harness lifecycle and event consistency.
-- `crates/orchestration/run-control/`: cancellation and task cleanup primitives.
-- `crates/orchestration/agent-provider-kernel/`: the SPI-to-Kernel adaptation boundary.
-- `crates/orchestration/agent-kernel/`: private model-driven execution engine.
 - `crates/gateway/`: shared Gateway API, HTTP, JSON-RPC app-server, and protocol definitions.
 - `crates/gateway/sdk/`: Rust client for Gateway and App Server.
 
 ## Composition and entry points
 
 - `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates channel orchestration and cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
-- `crates/app/talos-worker/`: shared Agent execution composition for embedded and standalone hosts.
+- `crates/app/talos-worker/`: Worker Agent/Manager/Metrics APIs, instance composition and shared RPC/Lib ingress for embedded and standalone hosts.
 - `crates/app/talos-upgrade/`: release upgrade capability.
 - `apps/sdk-embedded/`: in-process Rust SDK.
 - `apps/tui/`: the `talos` terminal product.

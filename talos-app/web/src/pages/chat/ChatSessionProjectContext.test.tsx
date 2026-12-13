@@ -10,7 +10,7 @@ import { AppSessionContext } from "@/app/layouts/AppTopBar";
 import { sessionCheckoutKey } from "@/shared/api/product-queries";
 import { chatKeys } from "@/features/chat";
 import { ChatSessionPage } from "./ChatSessionPage";
-import { getChatSessionPageMocks } from "./ChatSessionPage.test-support";
+import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";
 
 const api = vi.hoisted(() => ({ listProjects: vi.fn<typeof import("@/features/chat/api")["listProjects"]>() }));
 vi.mock("@/features/chat/api", async (importOriginal) => ({
@@ -42,10 +42,10 @@ afterEach(cleanup);
 
 it("refreshes an externally created bound Project into the shared header cache without reload", async () => {
   Element.prototype.scrollIntoView = vi.fn();
+  resetChatSessionPageMocks();
   const mocks = getChatSessionPageMocks();
-  mocks.session = { title: "Analyze product", nodeId: "session-computer", projectId: null };
-  mocks.sessionHistoryIsSuccess = true;
-  mocks.sessionHistoryError = undefined;
+  const session = { ...mocks.session as object, title: "Analyze product", nodeId: "session-computer" };
+  mocks.session = session;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const key = chatKeys.projects(JSON.stringify(["test-scope", "session-computer"]));
   queryClient.setQueryData(key, []);
@@ -66,7 +66,7 @@ it("refreshes an externally created bound Project into the shared header cache w
   expect(api.listProjects).not.toHaveBeenCalled();
 
   // A different client creates the Project and its Session on the same Computer.
-  mocks.session = { title: "Analyze product", nodeId: "session-computer", projectId: "external-project" };
+  mocks.session = { ...session, projectId: "external-project" };
   view.rerender(content());
 
   await waitFor(() => expect(screen.getByRole("button", { name: "External Project" })).toBeTruthy());

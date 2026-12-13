@@ -117,7 +117,7 @@ pub trait GatewayClient: Send + Sync {
         &self,
         request: talos_sdk::SkillsListRequest,
     ) -> TalosResult<talos_sdk::SkillsListResponse>;
-    async fn list_models(&self) -> TalosResult<ModelListResponse>;
+    async fn list_models(&self, request: ModelListRequest) -> TalosResult<ModelListResponse>;
     async fn read_auth_session(&self) -> TalosResult<AuthSessionReadResponse>;
     async fn suggest_skills(&self, query: &str) -> TalosResult<Vec<SkillSuggestion>>;
     /// Uploads one composer attachment and returns its stable file metadata.
@@ -179,7 +179,7 @@ pub trait GatewayClient: Send + Sync {
     async fn update_session_permission_mode(
         &self,
         session_id: &str,
-        mode: UserPermissionMode,
+        mode: Option<UserPermissionMode>,
     ) -> TalosResult<SessionInfo>;
     async fn compact_session(&self, session_id: &str) -> TalosResult<SessionInfo>;
     async fn clear_session(&self, session_id: &str) -> TalosResult<SessionInfo>;
@@ -221,13 +221,9 @@ impl<C: SdkGatewayClient> SdkRequest<'_, C> {
         }
     }
 
-    async fn patch_conf(mut self, session_id: &str, conf: SessionConf) -> TalosResult<SessionInfo> {
+    async fn patch_session(mut self, request: SessionPatchRequest) -> TalosResult<SessionInfo> {
         self.client()
-            .patch_session(SessionPatchRequest {
-                session_id: session_id.to_owned(),
-                conf: Some(conf),
-                ..Default::default()
-            })
+            .patch_session(request)
             .await
             .map(|response| response.session)
     }
@@ -335,9 +331,9 @@ impl<C: SdkRequestSource> GatewayClient for C {
         let mut client = self.request().await;
         SdkGatewayClient::list_skills(client.client(), request).await
     }
-    async fn list_models(&self) -> TalosResult<ModelListResponse> {
+    async fn list_models(&self, request: ModelListRequest) -> TalosResult<ModelListResponse> {
         let mut client = self.request().await;
-        SdkGatewayClient::list_models(client.client(), ModelListRequest { node_id: None }).await
+        SdkGatewayClient::list_models(client.client(), request).await
     }
 
     async fn read_auth_session(&self) -> TalosResult<AuthSessionReadResponse> {
@@ -370,15 +366,21 @@ impl<C: SdkRequestSource> GatewayClient for C {
 
     async fn list_sessions(&self) -> TalosResult<Vec<SessionInfo>> {
         let mut client = self.request().await;
-        SdkGatewayClient::list_sessions(client.client(), SessionListRequest::default())
-            .await
-            .map(|response| {
-                response
-                    .sessions
-                    .into_iter()
-                    .map(|entry| entry.session)
-                    .collect()
-            })
+        SdkGatewayClient::list_sessions(
+            client.client(),
+            SessionListRequest {
+                include_agent_identity: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .map(|response| {
+            response
+                .sessions
+                .into_iter()
+                .map(|entry| entry.session)
+                .collect()
+        })
     }
 
     async fn get_session(&self, session_id: &str) -> TalosResult<SessionInfo> {
@@ -387,7 +389,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
             client.client(),
             SessionGetRequest {
                 session_id: session_id.to_string(),
-                include_agent_identity: false,
+                include_agent_identity: true,
             },
         )
         .await
@@ -537,30 +539,33 @@ impl<C: SdkRequestSource> GatewayClient for C {
     ) -> TalosResult<SessionInfo> {
         self.request()
             .await
-            .patch_conf(
-                session_id,
-                SessionConf {
+            .patch_session(SessionPatchRequest {
+                session_id: session_id.to_owned(),
+                conf: Some(SessionConf {
                     model_selection: Some(model_selection.clone()),
                     ..Default::default()
-                },
-            )
+                }),
+                ..Default::default()
+            })
             .await
     }
 
     async fn update_session_permission_mode(
         &self,
         session_id: &str,
-        mode: UserPermissionMode,
+        mode: Option<UserPermissionMode>,
     ) -> TalosResult<SessionInfo> {
         self.request()
             .await
-            .patch_conf(
-                session_id,
-                SessionConf {
+            .patch_session(SessionPatchRequest {
+                session_id: session_id.to_owned(),
+                reset_permission_mode: mode.is_none(),
+                conf: mode.map(|mode| SessionConf {
                     user_permission_mode: Some(mode),
                     ..Default::default()
-                },
-            )
+                }),
+                ..Default::default()
+            })
             .await
     }
 

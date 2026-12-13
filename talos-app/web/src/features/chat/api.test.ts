@@ -7,6 +7,7 @@ import {
   startTimelineTurn,
   subscribeTimelineEvents,
   updateSessionPinned,
+  updateSessionPermissionMode,
 } from "./api";
 import {
   resetTalosClientFactory,
@@ -149,6 +150,15 @@ describe("chat message api", () => {
       signal,
       { persistent: true },
     );
+  });
+
+  it("resets permission without patching the session model", async () => {
+    const patch = vi.fn().mockResolvedValue({ session: { id: "sess-1", effectiveMode: null } });
+    setTalosClientFactory(() => ({ sessions: { patch } }) as unknown as TalosWebClient);
+    await updateSessionPermissionMode("sess-1", null);
+    expect(patch).toHaveBeenCalledWith({
+      sessionId: "sess-1", conf: null, currentDirectory: null, resetPermissionMode: true,
+    });
   });
 
   it("patches only the pinned state via sessions.patch", async () => {

@@ -93,7 +93,7 @@ class ChangeScopeTests(unittest.TestCase):
                      'talos-rs/crates/orchestration/service/src/fs/preview.rs',
                      'talos-rs/crates/orchestration/service/src/service/file_preview.rs',
                      'talos-rs/crates/gateway/http/src/server/file_preview.rs',
-                     'talos-rs/crates/orchestration/agent-client/src/environment.rs']:
+                     'talos-rs/crates/common/agent-client/src/environment.rs']:
             selected = impact([path])
             self.assertIn('case:21_resource_preview/01_web_preview', selected.targets['webui'])
             self.assertIn('case:21_resource_preview/02_desktop_preview', selected.targets['desktop'])
@@ -200,7 +200,7 @@ class ChangeScopeTests(unittest.TestCase):
                      'talos-app/web/src/pages/chat/useChatSessionAutoScroll.ts',
                      'talos-app/web/src/widgets/message-list/MessageTimelineBlock.tsx',
                      'talos-rs/crates/orchestration/service/src/timeline/active_turn_snapshot.rs',
-                     'talos-rs/crates/orchestration/agent-api/src/event.rs',
+                     'talos-rs/crates/common/agent-api/src/event.rs',
                      'talos-e2e/scripts/running_turn.py',
                      'talos-e2e/scenarios/09_app_server/running_turn.sh']:
             selected = impact([path])

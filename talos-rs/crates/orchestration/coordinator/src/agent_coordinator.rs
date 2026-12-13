@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
-use async_trait::async_trait;
-use talos_agent::{
+use agent_protocol::{
     AgentAdmission, AgentContext, AgentHarness, AgentInputParams, AgentInterruptParams,
     AgentRunExecution, AgentRunParams, AgentSessionContext,
 };
+use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
+use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::{TalosError, TalosResult};
 use talos_router::Router;
@@ -237,10 +237,7 @@ impl AgentCoordinator for CoordinatorImpl {
         context: agent_protocol::WorkerEnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         let environment = self.registry.environment(node_id).await?;
-        let inventory = environment
-            .list_agent_definitions(context, agent_protocol::AgentDefinitionListParams {})
-            .await?
-            .data;
+        let inventory = environment.list_agent_definitions(context).await?.data;
         self.registry
             .update_deployments(
                 node_id,

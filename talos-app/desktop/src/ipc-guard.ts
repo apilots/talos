@@ -128,7 +128,11 @@ const agentReadParams = (params: unknown) => isRecord(params) && agentRefParams(
 const agentDefinitionParams = (params: unknown) => agentReadParams(params) && isRecord(params) &&
   hasString(params, "name") && typeof params.enabled === "boolean" && hasString(params, "description") &&
   agentAvatar(params.avatar) && (params.modelSelection === null || isRecord(params.modelSelection));
-const agentCreateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) && params.providerKind === "kernel";
+const agentProviderKinds = {
+  kernel: true, codex: true, antigravity: true, pi: true, claude: true,
+} satisfies Record<AppProtocol.AgentProviderKind, true>;
+const agentCreateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&
+  typeof params.providerKind === "string" && Object.hasOwn(agentProviderKinds, params.providerKind);
 const agentUpdateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&
   Number.isSafeInteger(params.expectedDefinitionRevision) && Number(params.expectedDefinitionRevision) >= 0 &&
   (params.expectedMetadataRevision === undefined || params.expectedMetadataRevision === null || (Number.isSafeInteger(params.expectedMetadataRevision) && Number(params.expectedMetadataRevision) >= 0));
@@ -155,10 +159,15 @@ const turnInput = (value: unknown) => {
   if (value.type === "queuedMessage") {
     return typeof value.messageId === "string";
   }
-  return value.type === "userActionResponse" &&
-    typeof value.actionId === "string" &&
-    isRecord(value.response) &&
-    ["question", "sandboxApproval", "dynamicToolResult"].includes(String(value.response.type));
+  if (value.type !== "userActionResponse" || typeof value.actionId !== "string" || !isRecord(value.response)) {
+    return false;
+  }
+  const { type, response } = value.response;
+  if (type === "externalPermission") {
+    return isRecord(response) && (response.type === "cancelled" ||
+      (response.type === "selectedOption" && hasString(response, "optionId")));
+  }
+  return type === "question" || type === "sandboxApproval" || type === "dynamicToolResult";
 };
 const turnInputParams = (params: unknown) =>
   isRecord(params) && turnIdentity(params.identity) && turnInput(params.input);
@@ -167,6 +176,7 @@ const messageQueueMessageParams = (params: unknown) =>
   messageQueueSessionParams(params) && hasString(params, "messageId");
 
 const DESKTOP_RENDERER_METHOD_GUARDS = {
+  "agentProvider/list": (params) => hasString(params, "nodeId"),
   "agent/list": agentListParams,
   "agent/read": agentReadParams,
   "agent/create": agentCreateParams,
@@ -242,6 +252,13 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/close": sessionParams,
   "session/compact": sessionParams,
   "session/delete": sessionParams,
+  "session/activity": (params) => {
+    if (!isRecord(params) || !sessionParams(params) || !isRecord(params.action)) return false;
+    const { type, kind, id } = params.action;
+    return type === "accountStatus" || type === "nativeHistory" || type === "backgroundWork"
+      || (type === "cancelWork" && (kind === "tool" || kind === "terminal" || kind === "subagent")
+        && typeof id === "string" && id.trim().length > 0);
+  },
   "session/history": sessionParams,
   "session/subagents": sessionParams,
   "session/list": emptyParams,

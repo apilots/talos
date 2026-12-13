@@ -5,8 +5,9 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
 };
 use talos_sdk::{
-    PendingUserAction, QuestionAnswer, SandboxApprovalDecision, SandboxApprovalPresentation,
-    UserActionParams, UserActionResponse, UserActionState,
+    ExternalPermissionResponse, ExternalPermissionSubject, PendingUserAction, QuestionAnswer,
+    SandboxApprovalDecision, SandboxApprovalPresentation, UserActionParams, UserActionResponse,
+    UserActionState,
 };
 
 use crate::render::frame::RenderFrame;
@@ -101,6 +102,14 @@ impl PendingActionState {
                 .get(self.selected)
                 .copied()
                 .map(UserActionResponse::SandboxApproval),
+            UserActionParams::ExternalPermission(params) => Some(
+                UserActionResponse::ExternalPermission(params.options.get(self.selected).map_or(
+                    ExternalPermissionResponse::Cancelled,
+                    |option| ExternalPermissionResponse::SelectedOption {
+                        option_id: option.id.clone(),
+                    },
+                )),
+            ),
             UserActionParams::DynamicToolResult(_) => None,
         }
     }
@@ -131,6 +140,7 @@ impl PendingActionState {
         match &self.action.params {
             UserActionParams::Question(params) => params.options.len() + 1,
             UserActionParams::SandboxApproval(params) => params.available_decisions.len(),
+            UserActionParams::ExternalPermission(params) => params.options.len() + 1,
             UserActionParams::DynamicToolResult(_) => 0,
         }
     }
@@ -179,6 +189,35 @@ impl PendingActionState {
                         "",
                     ));
                 }
+                lines
+            }
+            UserActionParams::ExternalPermission(params) => {
+                let mut lines = vec![Line::from(Span::styled(
+                    params.title.clone(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ))];
+                if let Some(description) = &params.description {
+                    lines.push(Line::from(description.clone()));
+                }
+                if let Some(subject) = params.subject.as_deref() {
+                    match subject {
+                        ExternalPermissionSubject::Command { command, cwd, .. } => {
+                            lines.push(Line::from(format!("{cwd}\n$ {command}")))
+                        }
+                        ExternalPermissionSubject::ToolCall {
+                            title: Some(title), ..
+                        } => lines.push(Line::from(title.clone())),
+                        _ => {}
+                    }
+                }
+                for (index, option) in params.options.iter().enumerate() {
+                    lines.push(option_line(index == self.selected, &option.label, ""));
+                }
+                lines.push(option_line(
+                    self.selected == params.options.len(),
+                    "Cancel",
+                    "",
+                ));
                 lines
             }
             UserActionParams::DynamicToolResult(params) => vec![Line::from(format!(

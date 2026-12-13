@@ -2,47 +2,16 @@
 
 use super::*;
 
-#[derive(Clone)]
-pub(super) struct ProfileTurnContext {
-    execution_node_id: String,
-    user_id: String,
-    request_id: String,
-    model_ref: ModelRef,
-    timezone: String,
-}
-
 impl TurnService {
-    pub(super) fn profile_turn_context(
-        &self,
-        session: &SessionRecord,
-        request_id: String,
-    ) -> ProfileTurnContext {
-        ProfileTurnContext {
-            execution_node_id: session.execution_node_id.clone(),
-            user_id: session.user_id.clone(),
-            request_id,
-            model_ref: session
-                .conf
-                .model_selection
-                .as_ref()
-                .expect("loaded Session must have a model selection")
-                .model_ref
-                .clone(),
-            timezone: self.base_config.agent.kernel.timezone.clone(),
-        }
-    }
-
     pub(super) fn spawn_turn_completion(
         &self,
         identity: AgentTurnRef,
-        profile_context: ProfileTurnContext,
+        execution_node_id: &str,
         auto_dispatch_ready: Option<oneshot::Receiver<()>>,
         completion: oneshot::Receiver<TalosResult<AgentRunSettlement>>,
-        ownership: Option<talos_agent::SessionLease>,
+        ownership: Option<talos_run_control::SessionLease>,
     ) {
-        let observation_stop = self
-            .execution
-            .observation_stop(&profile_context.execution_node_id);
+        let observation_stop = self.execution.observation_stop(execution_node_id);
         let retry_stop = self.execution.delivery_stop();
         let turn_service = self.clone();
         self.execution.spawn_delivery(async move {
@@ -118,7 +87,7 @@ impl TurnService {
                     Ok(lease)
                         if lease
                             .as_ref()
-                            .is_none_or(talos_agent::SessionLease::can_reconcile) =>
+                            .is_none_or(talos_run_control::SessionLease::can_reconcile) =>
                     {
                         lease
                     }
@@ -269,25 +238,20 @@ impl TurnService {
                     }
                     | agent_protocol::AgentExecutionSettlement::Finished { metrics, .. } => metrics,
                 };
-                let mut context = self.profile_turn_context(
-                    &session,
-                    format!(
-                        "worker:{}:{}:{}",
-                        fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
-                    ),
-                );
-                context.model_ref = fact.execution_model.clone().ok_or_else(|| {
-                    TalosError::internal(
+                if fact.execution_model.is_none()
+                    && session
+                        .conf
+                        .model_selection
+                        .as_ref()
+                        .is_some_and(|selection| selection.agent_options.is_none())
+                {
+                    return Err(TalosError::internal(
                         "Worker normal Turn is missing its admitted model selection.",
-                    )
-                })?;
-                let profile_result = Self::record_profile_turn_usage(
-                    self.profile_store.as_ref(),
-                    &context,
-                    event,
-                    metrics,
-                )
-                .await;
+                    ));
+                }
+                let profile_result = self
+                    .record_profile_turn_usage(&session, &fact, metrics)
+                    .await;
                 let memory_result = self
                     .record_worker_memory_usage(&session, &fact.settlement)
                     .await;
@@ -432,11 +396,17 @@ impl TurnService {
     }
 
     async fn record_profile_turn_usage(
-        profile_store: &dyn ProfileStore,
-        context: &ProfileTurnContext,
-        event: &talos_agent_api::AgentEvent,
+        &self,
+        session: &SessionRecord,
+        fact: &talos_store::session::WorkerSettlementRecord,
         metrics: &AgentRunMetrics,
     ) -> TalosResult<()> {
+        // A Provider can manage its own model without reporting its identity.
+        // Keep Session metrics, but never attribute them to a guessed model.
+        let Some(model_ref) = &fact.execution_model else {
+            return Ok(());
+        };
+        let event = &fact.record.event;
         let stop_reason = match &event.payload {
             CanonicalAgentEventPayload::WaitingForInput(_) => {
                 talos_types::talos::StopReason::WaitingUserAction
@@ -458,7 +428,8 @@ impl TurnService {
         {
             return Ok(());
         }
-        let timezone = talos_config::parse_timezone(&context.timezone)?;
+        let timezone_name = &self.base_config.agent.kernel.timezone;
+        let timezone = talos_config::parse_timezone(timezone_name)?;
         let usage_date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
             .ok_or_else(|| {
                 TalosError::internal("Profile usage timestamp is invalid.").context(completed_at_ms)
@@ -467,17 +438,20 @@ impl TurnService {
             .date_naive()
             .format("%Y-%m-%d")
             .to_string();
-        profile_store
+        self.profile_store
             .record_turn_usage(TurnUsageUpdate {
-                user_id: context.user_id.clone(),
+                user_id: session.user_id.clone(),
                 session_id: event.identity.session_id.clone(),
                 turn_id: event.identity.turn_id.clone(),
-                request_id: context.request_id.clone(),
-                model_ref: context.model_ref.clone(),
+                request_id: format!(
+                    "worker:{}:{}:{}",
+                    fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
+                ),
+                model_ref: model_ref.clone(),
                 usage: metrics.usage.clone(),
                 usage_available: metrics.usage.is_available(),
                 stop_reason,
-                timezone: context.timezone.clone(),
+                timezone: timezone_name.clone(),
                 completed_at_ms,
                 usage_date,
             })

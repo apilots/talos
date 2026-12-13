@@ -1,6 +1,6 @@
 //! Live delivery only wakes the single cursor-based product projection path.
 use super::{ActiveTimelineStream, AgentExecutionDriver, ExecutionPurpose, RunningInputCommit};
-use talos_agent::{AgentProgressEventReceiver, AgentRunSettlement, AgentRunSettlementReceiver};
+use agent_protocol::{AgentProgressEventReceiver, AgentRunSettlement, AgentRunSettlementReceiver};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::sync::mpsc;
 

@@ -37,10 +37,10 @@ export function ComposerModelPicker({ disabled, models, selectedModel, reasoning
   const providers = [...new Map(models.map((model) => [model.provider, { id: model.provider, name: model.providerName ?? model.provider, custom: Boolean(model.customProvider) }])).values()];
   const providerName = (provider?: string) => providers.find((item) => item.id === provider)?.name ?? provider ?? t("providerLabel");
   const browsingProviderId = browsingProvider ?? activeModel?.provider ?? providers[0]?.id;
-  const modelName = activeModel?.name ?? t("modelLabel");
+  const modelName = activeModel?.name ?? (models.length ? t("modelLabel") : t("agents:providerDefault"));
   const control = activeModel?.selectionCapabilities?.reasoning ?? "none";
-  const effortLabel = control === "none" || reasoningLevel === "none" ? t("modelPicker.off") : control === "toggle" ? t("modelPicker.on") : t(reasoningLevel === "max" ? "reasoningMax" : reasoningLevel === "extra_high" ? "reasoningExtraHigh" : reasoningLevel === "light" ? "reasoningLight" : reasoningLevel === "medium" ? "reasoningMedium" : "reasoningHigh");
-  const triggerLabel = t(fastPreview ? "modelPicker.fastTrigger" : "modelPicker.trigger", { model: modelName, effort: effortLabel });
+  const effortLabel = control === "none" || reasoningLevel === "none" ? activeModel?.reasoningReset === "inherit" ? t("agents:providerDefault") : t("modelPicker.off") : control === "toggle" ? t("modelPicker.on") : t(reasoningLevel === "max" ? "reasoningMax" : reasoningLevel === "extra_high" ? "reasoningExtraHigh" : reasoningLevel === "light" ? "reasoningLight" : reasoningLevel === "medium" ? "reasoningMedium" : "reasoningHigh");
+  const triggerLabel = !models.length ? modelName : t(fastPreview ? "modelPicker.fastTrigger" : "modelPicker.trigger", { model: modelName, effort: effortLabel });
 
   function navigate(next: View) { didNavigate.current = true; setView(next); }
   useLayoutEffect(() => {
@@ -54,7 +54,7 @@ export function ComposerModelPicker({ disabled, models, selectedModel, reasoning
   return (
     <Popover.Root onOpenChange={(next) => { setOpen(next); setView("overview"); }} open={open}>
       <Popover.Trigger asChild><button aria-label={triggerLabel} className={styles.trigger} disabled={disabled || models.length === 0} ref={modelTriggerRef} title={`${providerName(activeModel?.provider)} · ${modelName}${fastPreview ? ` · ${t("modelPicker.fastIndependent")}` : ""}`} type="button">
-        {fastPreview && <Zap aria-hidden className={styles.triggerFast} fill="currentColor" size={12} strokeWidth={1} />}<span className={styles.triggerName}>{modelName}</span><span className={styles.triggerEffort}>· {effortLabel}</span><ChevronDown aria-hidden size={11} />
+        {fastPreview && <Zap aria-hidden className={styles.triggerFast} fill="currentColor" size={12} strokeWidth={1} />}<span className={styles.triggerName}>{modelName}</span>{models.length > 0 && <><span className={styles.triggerEffort}>· {effortLabel}</span><ChevronDown aria-hidden size={11} /></>}
       </button></Popover.Trigger>
       <Popover.Portal><Popover.Content align="end" aria-label={t("modelPicker.dialog")} className={styles.picker} collisionPadding={12} data-view={view}
         onOpenAutoFocus={(event) => {
@@ -67,7 +67,7 @@ export function ComposerModelPicker({ disabled, models, selectedModel, reasoning
           onEffortChange={onReasoningLevelChange ? (level) => { if (level !== reasoningLevel) onReasoningLevelChange(level); } : undefined}
           onFastChange={(enabled) => setFastState({ model: selectedModel, enabled })} onModels={() => { setBrowsingProvider(activeModel?.provider); navigate("models"); }} providerName={providerName(activeModel?.provider)} />}
         {view === "models" && <ModelPickerModelList models={models.filter((model) => model.provider === browsingProviderId)} onBack={() => navigate("overview")}
-          onProvider={() => navigate("providers")} onSelect={(model) => { if (model.id !== selectedModel) onModelChange?.(model.id); navigate("overview"); }} providerName={providerName(browsingProviderId)} selectedModel={selectedModel} />}
+          onProvider={providers.length > 1 ? () => navigate("providers") : undefined} onSelect={(model) => { if (model.id !== selectedModel) onModelChange?.(model.id); navigate("overview"); }} providerName={providerName(browsingProviderId)} selectedModel={selectedModel} />}
         {view === "providers" && <ModelPickerProviderList onBack={() => navigate("models")} onSelect={(provider: ModelPickerProvider) => { setBrowsingProvider(provider.id); navigate("models"); }} providers={providers} selectedProvider={activeModel?.provider} />}
       </Popover.Content></Popover.Portal>
     </Popover.Root>

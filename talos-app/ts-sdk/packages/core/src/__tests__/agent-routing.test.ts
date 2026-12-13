@@ -5,7 +5,7 @@ import type { HttpAdapter, StreamAdapter } from "../adapters";
 import type { AgentCreateRequest, AgentUpdateRequest } from "../generated/app-protocol";
 import { RecordingTransport } from "./app-server.fixture";
 
-it("keeps Agent CRUD on Server and preserves the public Computer identity in both transports", async () => {
+it("keeps Agent management on Server and preserves the public Computer identity in both transports", async () => {
   const agentRef = { nodeId: "personal/computer", agentId: "reviewer/one" };
   const create: AgentCreateRequest = {
     agentRef, name: "Reviewer", enabled: true, description: "Review",
@@ -21,6 +21,7 @@ it("keeps Agent CRUD on Server and preserves the public Computer identity in bot
   const rpcRequest = vi.spyOn(transport, "request");
   const rpc = new AppServerClient(transport);
   for (const client of [root, root.forComputer("another-computer"), rpc]) {
+    await client.agentProviders.list({ nodeId: agentRef.nodeId });
     await client.agents.list({ nodeId: agentRef.nodeId });
     await client.agents.read(read);
     await client.agents.create(create);
@@ -30,6 +31,7 @@ it("keeps Agent CRUD on Server and preserves the public Computer identity in bot
   const base = "https://talos.test/v1/agents";
   const route = `${base}/reviewer%2Fone`;
   const calls = [
+    ["https://talos.test/v1/computers/personal%2Fcomputer/agent-providers"],
     [`${base}?nodeId=personal%2Fcomputer`, undefined],
     [`${route}?nodeId=personal%2Fcomputer`],
     [base, { method: "POST", body: JSON.stringify(create) }],
@@ -38,6 +40,7 @@ it("keeps Agent CRUD on Server and preserves the public Computer identity in bot
   ];
   expect(request.mock.calls).toEqual([...calls, ...calls]);
   expect(rpcRequest.mock.calls).toEqual([
+    ["agentProvider/list", { nodeId: agentRef.nodeId }],
     ["agent/list", { nodeId: agentRef.nodeId }], ["agent/read", read], ["agent/create", create],
     ["agent/update", update], ["agent/delete", removal],
   ]);

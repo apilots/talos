@@ -36,6 +36,7 @@ export function useChatSession(
   serverMessageCount?: number,
   managedWorkerPhase?: AppProtocol.NodeInfo["managedWorkerPhase"],
   sendPolicy: AppProtocol.SessionMessageSendPolicy = "queue",
+  dynamicInput = true,
 ) {
   useTranslation("errors");
   const scope = useProductScope();
@@ -207,7 +208,7 @@ export function useChatSession(
         if (
           activeTurnId && !isCancelling && !streamState?.pendingUserAction &&
           (streamState?.isStreaming || activeTurn?.state === "running") &&
-          !options?.skillSelection && sendPolicy === "steer"
+          dynamicInput && !options?.skillSelection && sendPolicy === "steer"
         ) {
           await submitTurnInput({
             identity: { sessionId, turnId: activeTurnId },
@@ -255,7 +256,7 @@ export function useChatSession(
       ...messageQueue,
       activeTurnId,
       canStart: !isStreaming && !activeTurnId && !streamState?.pendingUserAction,
-      canSteer: !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
+      canSteer: dynamicInput && !streamState?.pendingUserAction && activeTurn?.state !== "waitingForInput",
       start: async (messageId?: string) => {
         const response = await messageQueue.start(messageId);
         await activeTurnQuery.refetch();

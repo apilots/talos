@@ -20,3 +20,4 @@ export {
   SettingsServerSection,
   SettingsWebSearchSection,
 } from "./components";
+export { SettingsAgentProvidersSection } from "./components/SettingsAgentProvidersSection";

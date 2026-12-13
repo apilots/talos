@@ -14,12 +14,14 @@ use talos_auth::RequestIdentity;
 use talos_types::*;
 
 gateway_http_handlers! {
+    path pub(super) providers => list_agent_providers [node_id];
     query pub(super) list => list_agents;
     json pub(super) create => create_agent;
 }
 
 pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
     axum::Router::new()
+        .route("/v1/computers/:node_id/agent-providers", get(providers))
         .route("/v1/agents", get(list).post(create))
         .route("/v1/agents/:agent_id", get(read).put(update).delete(delete))
 }

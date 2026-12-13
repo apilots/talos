@@ -43,6 +43,7 @@ fn test_config_reload_hook(config: TalosConfig) -> ConfigReloadHook {
             ConfigReloadTrigger::WebSearch(web_search) => {
                 next.agent.kernel.tools.web_search = *web_search;
             }
+            ConfigReloadTrigger::AgentProviders(providers) => next.agent.providers = providers,
             ConfigReloadTrigger::Explicit => {}
         }
         let active = active.clone();
@@ -101,7 +102,7 @@ async fn test_worker_coordinator(
     store: Arc<DatabaseSessionStore>,
     agent_id: &str,
     harness: Arc<dyn AgentHarness>,
-    journal: Arc<talos_store::execution::WorkerExecutionStore>,
+    journal: Arc<talos_agent_store::WorkerExecutionStore>,
 ) -> Arc<CoordinatorImpl> {
     let nodes = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(storage));
     talos_service::AgentNodeService::new(nodes.clone())
@@ -208,7 +209,7 @@ async fn test_gateway() -> ServiceGateway {
     let (storage, store) = test_session_storage().await;
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -449,6 +450,7 @@ async fn gateway_patch_session_rejects_missing_session_id() {
         .patch_session(
             &Actor::regular("user-1"),
             SessionPatchRequest {
+                reset_permission_mode: false,
                 session_id: String::new(),
                 conf: None,
                 current_directory: None,

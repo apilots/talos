@@ -44,7 +44,7 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   const store = useAppStore.getState();
   store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, true);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(chatKeys.session(connectionScope(store.connection), "root"), { session: { id: "root", nodeId: "embedded" } });
+  client.setQueryData(chatKeys.conversation(connectionScope(store.connection), "root"), { session: { id: "root", nodeId: "embedded" } });
   api.subagents.mockResolvedValue({
     data: [{ subagent: { sessionId: "child", path: "/root/Verify" }, status: "completed",
       statusAt: 1, modelSelection: { modelRef: { provider: "deepseek", id: "deepseek-v4-pro" }, reasoningEffort: "high" } }],

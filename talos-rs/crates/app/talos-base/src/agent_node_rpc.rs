@@ -43,7 +43,7 @@ pub struct NodeRpcServer {
     automation_control: NodeAutomationControlRpc,
     tool_images: NodeToolImageRpc,
     remote_publisher: RemoteNodePublisher,
-    worker_adapter: Option<agent_client::AgentHarnessRpcAdapter>,
+    worker_adapter: Option<talos_worker::AgentHarnessRpcAdapter>,
 }
 
 impl NodeRpcServer {
@@ -101,7 +101,7 @@ impl NodeRpcServer {
 
     /// Publish the same embedded Worker on the central TLS ingress. Its personal
     /// node lease still authorizes every direct request; no extra Worker is built.
-    pub fn with_worker_adapter(mut self, adapter: agent_client::AgentHarnessRpcAdapter) -> Self {
+    pub fn with_worker_adapter(mut self, adapter: talos_worker::AgentHarnessRpcAdapter) -> Self {
         self.worker_adapter = Some(adapter);
         self
     }

@@ -1,5 +1,5 @@
 use super::*;
-use talos_agent::AgentInterruptParams;
+use agent_protocol::AgentInterruptParams;
 use talos_agent_api::AgentInterruptOutcome;
 
 impl TurnService {

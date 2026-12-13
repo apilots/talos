@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, HashRouter, Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { useSessionQuery } from "@/features/chat/hooks/useChatQueries";
+import { useModelsQuery, useSessionQuery } from "@/features/chat/hooks/useChatQueries";
 import { getSession, listModels, listProjects, listSessions, updateSessionPermissionMode } from "@/features/chat/api";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
@@ -39,6 +39,21 @@ function account(desktop: boolean) {
   vi.stubGlobal("fetch", http);
   return { scope, invoke, http };
 }
+
+it("isolates model catalogs by bound Agent on the same Computer", async () => {
+  const { http } = account(false);
+  const { result, rerender } = renderHook((agentId: string | undefined) => useModelsQuery("computer-a", agentId), {
+    initialProps: undefined as string | undefined,
+    wrapper: ({ children }) => <QueryClientProvider client={productQueries}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  for (const id of ["reviewer", "writer", "reviewer"]) {
+    rerender(id);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  }
+  const agents = http.mock.calls.map(([url]) => new URL(requestUrl(url), location.href).searchParams.get("agentId"));
+  expect(agents).toEqual([null, "reviewer", "writer"]);
+});
 
 function SessionNavigation({ scope }: { scope: string }) {
   const sessionId = useParams().sessionId!;

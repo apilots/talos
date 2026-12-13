@@ -1,6 +1,6 @@
 use super::{
-    model_readiness_for_llm, ConfigStore, LlmConfig, LlmConfigRead, SessionMessageSendPolicy,
-    WebSearchToolConfig,
+    model_readiness_for_llm, AgentProviderDefaults, AgentProviderKind, ConfigStore, LlmConfig,
+    LlmConfigRead, SessionMessageSendPolicy, WebSearchToolConfig,
 };
 use std::collections::BTreeMap;
 use talos_error::TalosResult;
@@ -8,6 +8,7 @@ use talos_error::TalosResult;
 pub struct InMemoryLlmConfigStore {
     llm: std::sync::RwLock<LlmConfig>,
     web_search: std::sync::RwLock<WebSearchToolConfig>,
+    agent_providers: std::sync::RwLock<BTreeMap<AgentProviderKind, AgentProviderDefaults>>,
     session_message_send_policy: std::sync::RwLock<SessionMessageSendPolicy>,
 }
 
@@ -16,6 +17,7 @@ impl InMemoryLlmConfigStore {
         Self {
             llm: std::sync::RwLock::new(llm),
             web_search: std::sync::RwLock::new(WebSearchToolConfig::default()),
+            agent_providers: std::sync::RwLock::default(),
             session_message_send_policy: std::sync::RwLock::default(),
         }
     }
@@ -57,6 +59,34 @@ impl ConfigStore for InMemoryLlmConfigStore {
             .write()
             .expect("web search config write lock") = web_search.clone();
         Ok(web_search.clone())
+    }
+
+    fn load_agent_providers(
+        &self,
+    ) -> TalosResult<BTreeMap<AgentProviderKind, AgentProviderDefaults>> {
+        Ok(self
+            .agent_providers
+            .read()
+            .expect("agent providers read lock")
+            .clone())
+    }
+
+    fn save_agent_provider(
+        &self,
+        kind: AgentProviderKind,
+        defaults: Option<&AgentProviderDefaults>,
+    ) -> TalosResult<()> {
+        let mut providers = self
+            .agent_providers
+            .write()
+            .expect("agent providers write lock");
+        if let Some(defaults) = defaults {
+            defaults.validate()?;
+            providers.insert(kind, defaults.clone());
+        } else {
+            providers.remove(&kind);
+        }
+        Ok(())
     }
 
     fn load_session_message_send_policy(&self) -> TalosResult<SessionMessageSendPolicy> {

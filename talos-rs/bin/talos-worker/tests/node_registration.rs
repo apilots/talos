@@ -302,12 +302,12 @@ impl talos_agent::SessionHistoryReader for UnexpectedResourceCall {
     }
 }
 
-impl talos_agent::AttachmentReader for UnexpectedResourceCall {
+impl agent_protocol::AttachmentReader for UnexpectedResourceCall {
     fn read<'a>(
         &'a self,
-        _: &'a talos_agent::TurnFileScope,
+        _: &'a agent_protocol::TurnFileScope,
         _: &'a [String],
-    ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<talos_agent::ResolvedAttachment>>> {
+    ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>> {
         unreachable!("registration must not read attachments")
     }
 }

@@ -531,3 +531,105 @@ fn runtime_update_resolution_matches_secret_persistence_semantics() {
         )
     );
 }
+
+#[test]
+fn provider_defaults_replace_and_reset_one_kind_at_a_time() {
+    use crate::{
+        AgentProviderKind::{Codex, Kernel},
+        ModelRef, ReasoningEffort, ToolUserPermissionModeConfig,
+    };
+
+    let file = write_yaml("# Keep header\nllm:\n  model: ${MODEL} # Keep placeholder\n");
+    let yaml = store_for(&file);
+    let memory = InMemoryLlmConfigStore::new(LlmConfig::default());
+    for store in [&yaml as &dyn ConfigStore, &memory] {
+        assert!(store.load_agent_providers().unwrap().is_empty());
+        let mut kernel = AgentProviderDefaults {
+            model: Some(ModelRef {
+                provider: "custom".into(),
+                id: "model: x".into(),
+            }),
+            reasoning_effort: Some(ReasoningEffort::High),
+            permission_mode: None,
+        };
+        let codex = AgentProviderDefaults {
+            permission_mode: Some(ToolUserPermissionModeConfig::AskForApproval),
+            ..Default::default()
+        };
+        store.save_agent_provider(Kernel, Some(&kernel)).unwrap();
+        store.save_agent_provider(Codex, Some(&codex)).unwrap();
+        assert_eq!(
+            store.load_agent_providers().unwrap(),
+            BTreeMap::from([(Kernel, kernel.clone()), (Codex, codex)])
+        );
+        kernel.reasoning_effort = None;
+        store.save_agent_provider(Kernel, Some(&kernel)).unwrap();
+        store.save_agent_provider(Codex, None).unwrap();
+        assert_eq!(
+            store.load_agent_providers().unwrap(),
+            BTreeMap::from([(Kernel, kernel)])
+        );
+        store.save_agent_provider(Kernel, None).unwrap();
+        assert!(store.load_agent_providers().unwrap().is_empty());
+    }
+    let saved = std::fs::read_to_string(file.path()).unwrap();
+    assert!(saved.starts_with("# Keep header\nllm:\n  model: ${MODEL} # Keep placeholder\n"));
+}
+
+#[test]
+fn provider_defaults_require_a_complete_model_for_reasoning() {
+    let file = write_yaml("agent:\n  name: Test\n");
+    let yaml = store_for(&file);
+    let memory = InMemoryLlmConfigStore::new(LlmConfig::default());
+    for entry in [
+        "reasoning_effort: high",
+        "model: { provider: ' ', id: m }",
+        "model: { provider: p, id: '' }",
+    ] {
+        let invalid: AgentProviderDefaults = serde_yaml::from_str(entry).unwrap();
+        for store in [&yaml as &dyn ConfigStore, &memory] {
+            assert!(store
+                .save_agent_provider(AgentProviderKind::Pi, Some(&invalid))
+                .is_err());
+            assert!(store.load_agent_providers().unwrap().is_empty());
+        }
+    }
+    let text = "agent:\n  providers:\n    pi:\n      reasoning_effort: high\n";
+    std::fs::write(file.path(), text).unwrap();
+    assert!(yaml.load_agent_providers().is_err());
+    let config: crate::Config = serde_yaml::from_str(text).unwrap();
+    assert!(config
+        .validate_runtime()
+        .unwrap_err()
+        .diagnostic_message()
+        .contains("reasoning_effort"));
+}
+
+#[test]
+fn provider_defaults_preserve_handwritten_settings() {
+    let initial = "agent:
+  name: 'Handwritten' # Name
+  providers:
+    kernel:
+      model: { provider: custom, id: 'a' } # Keep model
+      permission_mode: full_access # Keep mode
+    claude:
+      permission_mode: approve_for_me # Other Provider
+  agents: []
+";
+    let file = write_yaml(initial);
+    let store = store_for(&file);
+    let mut defaults = store
+        .load_agent_providers()
+        .unwrap()
+        .remove(&AgentProviderKind::Kernel)
+        .unwrap();
+    defaults.permission_mode = Some(crate::ToolUserPermissionModeConfig::AskForApproval);
+    store
+        .save_agent_provider(AgentProviderKind::Kernel, Some(&defaults))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(file.path()).unwrap(),
+        initial.replace("full_access", "ask_for_approval")
+    );
+}

@@ -1,6 +1,6 @@
 use super::*;
-use talos_agent::{SessionOwner, SessionScanScope};
 use talos_error::SessionOwnerKind;
+use talos_run_control::SessionOwner;
 
 #[tokio::test]
 async fn dropped_compaction_request_holds_session_until_background_work_settles() {
@@ -18,16 +18,8 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
         .await
         .unwrap();
     let locks = tempfile::tempdir().unwrap();
-    service.set_session_owner(SessionOwner::new(
-        locks.path(),
-        SessionOwnerKind::Server,
-        SessionScanScope::All,
-    ));
-    let peer = SessionOwner::new(
-        locks.path(),
-        SessionOwnerKind::Tui,
-        SessionScanScope::Selected,
-    );
+    service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Server));
+    let peer = SessionOwner::new(locks.path(), SessionOwnerKind::Tui);
 
     // Selecting the notification drops the request future, not its background task.
     tokio::select! {
@@ -36,6 +28,8 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
             reached.expect("background compaction must reach the coordinator");
         }
     }
+    service.set_session_scan_scope(agent_protocol::SessionScanScope::Selected);
+    service.turns.select_session_for_scan("another-session");
     assert!(peer
         .pin(session_id)
         .err()

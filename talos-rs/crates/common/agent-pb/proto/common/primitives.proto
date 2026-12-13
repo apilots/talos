@@ -48,9 +48,22 @@ enum ReasoningReplay { REASONING_REPLAY_PROTOCOL_DEFAULT = 0; REASONING_REPLAY_O
 
 message Empty {}
 message OptionalStringMap { map<string, string> values = 1; }
-message ModelSelection { string provider = 1; string model_id = 2; optional ReasoningEffort reasoning_effort = 3; }
+message AgentConfigValue { oneof value { string id = 1; bool boolean = 2; } }
+message AgentConfigValues { map<string, AgentConfigValue> values = 1; }
+message ModelSelection {
+  string provider = 1;
+  string model_id = 2;
+  optional ReasoningEffort reasoning_effort = 3;
+  AgentConfigValues agent_options = 4;
+}
 message ModelCost { double input = 1; double output = 2; double cache_read = 3; double cache_write = 4; }
 message ReasoningEfforts { repeated ReasoningEffort values = 1; }
+enum ReasoningReset {
+  REASONING_RESET_UNSPECIFIED = 0;
+  REASONING_RESET_OFF = 1;
+  REASONING_RESET_INHERIT = 2;
+  REASONING_RESET_REQUIRED = 3;
+}
 message ModelInfo {
   string provider = 1; string id = 2; string name = 3; uint32 context_window = 4;
   bool reasoning = 5; ReasoningEffort reasoning_effort = 6; ModelSpeed speed = 7;
@@ -59,4 +72,5 @@ message ModelInfo {
   map<string, string> request_parameters_json = 11;
   ReasoningReplay reasoning_replay = 12;
   ReasoningEfforts reasoning_efforts = 13;
+  optional ReasoningReset reasoning_reset = 14;
 }

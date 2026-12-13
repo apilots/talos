@@ -8,13 +8,13 @@ mod parser;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use talos_agent_store::memory::memory_scope_lock_path;
 use talos_config::TalosTimezone;
 use talos_error::{TalosError, TalosResult};
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryEntry,
     MemoryAgentId, MemoryTimezone, MemoryUserId,
 };
-use talos_store::memory::memory_scope_lock_path;
 
 use self::parser::{legacy_partition_start, parse_legacy_entries};
 const DREAM_MEMORY_MARKER: &str = "talos:dream-memory";

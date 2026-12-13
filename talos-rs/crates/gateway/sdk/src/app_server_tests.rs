@@ -577,7 +577,7 @@ async fn product_http_preserves_typed_request_and_authenticated_computer_scope()
     )
     .unwrap();
     let value = client
-        .request_value("model/list", ModelListRequest { node_id: None })
+        .request_value("model/list", ModelListRequest::default())
         .await
         .unwrap();
     assert_eq!(value["source"], "cloud-product");
@@ -760,7 +760,7 @@ async fn fresh_product_request_bootstraps_central_account_then_replays_the_same_
     )
     .unwrap();
     let data = client
-        .request_value("model/list", ModelListRequest { node_id: None })
+        .request_value("model/list", ModelListRequest::default())
         .await
         .unwrap();
     assert_eq!(data["source"], "fresh-server");
@@ -834,7 +834,7 @@ async fn account_bootstrap_failure_or_second_unauthorized_response_never_loops()
         )
         .unwrap();
         assert!(client
-            .request_value("model/list", ModelListRequest { node_id: None })
+            .request_value("model/list", ModelListRequest::default())
             .await
             .unwrap_err()
             .is_code(talos_error::ErrorCode::Unauthenticated));
@@ -871,6 +871,10 @@ async fn product_http_agent_management_uses_server_without_selected_product_scop
     .unwrap();
     let agent_ref = serde_json::json!({"nodeId":"personal-computer", "agentId":"reviewer"});
     for (method, params) in [
+        (
+            "agentProvider/list",
+            serde_json::json!({"nodeId":"personal-computer"}),
+        ),
         (
             "agent/list",
             serde_json::json!({"nodeId":"personal-computer"}),

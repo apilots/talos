@@ -1,10 +1,12 @@
 use crate::agent_node_resources_rpc::tests::{session_record, TestAttachments};
 
-use agent_client::{AgentNodeClient, AgentNodeRunner, AgentSessionDataClient};
+use agent_client::{AgentNodeClient, AgentSessionDataClient};
 use agent_pb as pb;
 use agent_pb::agent_node_control_server::AgentNodeControl;
 use agent_pb::agent_node_management_server::AgentNodeManagement;
-use talos_agent::{AttachmentReader, TurnFileScope};
+use agent_protocol::{AttachmentReader, TurnFileScope};
+use talos_worker::AgentNodeRunner;
+
 use talos_auth::{RequestIdentity, UserRole};
 use talos_coordinator::AgentCoordinator;
 use talos_error::TalosResult;
@@ -386,7 +388,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let resources_for_lease = resources.clone();
     let lease_events_for_observer = lease_events.clone();
     let worker_home = tempfile::tempdir().unwrap();
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
+    let adapter = talos_worker::AgentHarnessRpcAdapter::new(talos_worker::WorkerExecution::new(
         node_id.clone(),
         Arc::new(std::sync::RwLock::new(
             talos_config::Config::default().with_runtime_paths(
@@ -447,7 +449,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     .unwrap();
     assert_eq!(attachments[0].bytes, bytes::Bytes::from_static(b"content"));
     assert!(AgentControl::list(
-        &resources,
+        &talos_worker::WorkerSessionResources::new(resources.clone()),
         ListSubagentsRequest {
             caller: talos_types::AgentCaller {
                 session_id: "session-1".into(),
@@ -461,7 +463,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     .children
     .is_empty());
     let files = ToolImageStore::save(
-        &resources,
+        &talos_worker::WorkerSessionResources::new(resources.clone()),
         "ignored-by-wire",
         vec![Attachment::new(
             AttachmentKind::Image,

@@ -28,30 +28,24 @@ import { ComposerCommandResponse } from "./command-response";
 export function ChatComposer({
   placeholder, draft, initialMode, initialFileIds, onInputChange,
   nodeId, automationCommands,
-  onDraftChange,
-  onSend,
-  onCommand,
+  onDraftChange, onSend, onCommand,
   commandResponse,
   commandStatus,
   onDismissCommandResponse,
   onCancel,
   inputHistory,
   disabled, attachmentsDisabled = disabled,
-  permissionMode = "fullAccess",
-  permissionModeDisabled = false,
-  onPermissionModeChange,
+  defaultPermissionMode, permissionMode = null,
+  permissionModeDisabled = false, onPermissionModeChange,
   isStreaming,
   isCancelling = false,
   contextUsage,
   sessionTotalTokens,
-  models,
-  selectedModel,
-  onModelChange,
+  models, selectedModel, onModelChange, permissionModes,
   projects,
   activeProjectId,
   onProjectChange,
-  onCreateProject,
-  reasoningLevel: configuredReasoningLevel,
+  onCreateProject, reasoningLevel: configuredReasoningLevel,
   onReasoningLevelChange,
   showProjectSelector = true,
   computerPicker, gitReadError, gitSettings,
@@ -77,10 +71,10 @@ export function ChatComposer({
   const attachmentDraft = useChatComposerAttachmentDraft({
     nodeId, activeProjectId, initialFileIds, onChange: onInputChange,
     supportedKinds: supportedAttachmentKinds,
-    });
+  });
   const commandIds = useMemo(
     () => [...availableComposerCommands({
-      hasModels: !isBusy && models.length > 0 && Boolean(onModelChange),
+      hasModels: !isBusy && (models.length > 0 && Boolean(onModelChange)),
       hasSessionCommands: Boolean(onCommand) && !isBusy,
     }), ...((automationCommands ?? automation?.commands)?.map((entry) => entry.mode) ?? [])],
     [isBusy, models.length, onCommand, onModelChange, automation?.commands, automationCommands],
@@ -228,11 +222,13 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          <ComposerPermissionModeSelect
-            disabled={permissionModeDisabled}
+          {onPermissionModeChange && <ComposerPermissionModeSelect
+            defaultMode={disabled ? undefined : defaultPermissionMode}
+            disabled={permissionModeDisabled || submitting}
             onChange={onPermissionModeChange}
+            modes={permissionModes}
             value={permissionMode}
-          />
+          />}
 
           {pendingMode ? <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} /> : null}
           <ComposerRunControls

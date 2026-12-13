@@ -5,6 +5,7 @@ import type {
   ClientRequestParams,
   AgentDeleteResponse,
   AgentListResponse,
+  AgentProviderListResponse,
   AuthLogoutResponse,
   AuthSessionClearResponse,
   AuthSessionReadResponse,
@@ -76,6 +77,7 @@ import type {
   ProjectReadResponse,
   RecoverTimelineResponse,
   SessionActiveTurnResponse,
+  SessionActivityResponse,
   SessionAutomationSnapshot,
   SessionClearResponse,
   SessionCloseResponse,
@@ -112,6 +114,7 @@ export interface GatewayRpcTransport {
 }
 
 interface GatewayRpcResults {
+  "agentProvider/list": AgentProviderListResponse;
   "agent/list": AgentListResponse;
   "agent/read": PersonalAgentInfo;
   "agent/create": PersonalAgentInfo;
@@ -159,6 +162,7 @@ interface GatewayRpcResults {
   "session/clear": SessionClearResponse;
   "session/fork": SessionInfo;
   "session/rebuildView": SessionRebuildViewResponse;
+  "session/activity": SessionActivityResponse;
   "session/subagents": SessionSubagentsResponse;
   "session/active_turn": SessionActiveTurnResponse;
   "session/history": SessionHistoryResponse;
@@ -279,6 +283,10 @@ type GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `
 
 export abstract class GeneratedGatewayClient {
   protected abstract readonly call: GatewayRpcCall;
+
+  listAgentProviders(request: GatewayRpcMethodMap["agentProvider/list"]["params"]) {
+    return this.call("agentProvider/list", request);
+  }
 
   listAgents(request: GatewayRpcMethodMap["agent/list"]["params"]) {
     return this.call("agent/list", request);
@@ -466,6 +474,10 @@ export abstract class GeneratedGatewayClient {
 
   rebuildSessionView(request: GatewayRpcMethodMap["session/rebuildView"]["params"]) {
     return this.call("session/rebuildView", request);
+  }
+
+  sessionActivity(request: GatewayRpcMethodMap["session/activity"]["params"]) {
+    return this.call("session/activity", request);
   }
 
   getSessionSubagents(request: GatewayRpcMethodMap["session/subagents"]["params"]) {
@@ -796,6 +808,13 @@ export function createAgentRpc(call: GatewayGroupCall<"agent">) {
   };
 }
 
+export function createAgentProviderRpc(call: GatewayGroupCall<"agentProvider">) {
+  return {
+    list: (request: GatewayRpcMethodMap["agentProvider/list"]["params"]) =>
+      call("agentProvider/list", request),
+  };
+}
+
 export function createAutomationRpc(call: GatewayGroupCall<"automation">) {
   return {
     read: (request: GatewayRpcMethodMap["automation/read"]["params"]) =>
@@ -966,6 +985,8 @@ export function createSessionRpc(call: GatewayGroupCall<"session">) {
       call("session/fork", request),
     rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) =>
       call("session/rebuildView", request),
+    activity: (request: GatewayRpcMethodMap["session/activity"]["params"]) =>
+      call("session/activity", request),
     subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) =>
       call("session/subagents", request),
     active_turn: (request: GatewayRpcMethodMap["session/active_turn"]["params"]) =>

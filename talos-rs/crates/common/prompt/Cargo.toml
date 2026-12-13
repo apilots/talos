@@ -8,6 +8,7 @@ description = "Talos - prompt"
 repository.workspace = true
 
 [dependencies]
+talos-memory.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = ["fs"] }
 talos-error = { workspace = true }

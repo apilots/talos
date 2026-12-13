@@ -1,4 +1,4 @@
-use crate::model::{ModelSelection, TalosConfig};
+use crate::model::ModelSelection;
 use crate::talos;
 use crate::user_action::UserPermissionMode;
 use schemars::JsonSchema;
@@ -14,6 +14,81 @@ pub struct SessionWorktreeBinding {
     pub checkout_root: PathBuf,
     pub git_directory: PathBuf,
     pub git_common_directory: PathBuf,
+}
+
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentWorkKind {
+    Tool,
+    Terminal,
+    Subagent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentWorkItem {
+    pub kind: AgentWorkKind,
+    pub id: String,
+    pub title: Option<String>,
+    pub status: Option<crate::TalosToolTaskStatus>,
+    pub cancellable: bool,
+    pub output: Vec<crate::TalosContentItem>,
+}
+
+/// Read-only native transcript, separate from the Talos execution journal.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+pub struct NativeHistoryMessage {
+    pub id: String,
+    pub role: String,
+    pub text: String,
+}
+
+/// Public Session operations never accept a Worker, owner or Agent selector.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionActivityParams {
+    pub session_id: String,
+    pub action: SessionActivityAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub enum SessionActivityAction {
+    AccountStatus,
+    NativeHistory,
+    BackgroundWork,
+    CancelWork {
+        kind: crate::AgentWorkKind,
+        id: String,
+    },
+}
+
+/// Worker request bound to the Agent in the authorized Session record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionActivityRequest {
+    pub agent_id: String,
+    pub session_id: String,
+    pub action: SessionActivityAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SessionActivityResponse {
+    AccountStatus {
+        status: AgentAccountStatus,
+    },
+    NativeHistory {
+        messages: Vec<crate::NativeHistoryMessage>,
+    },
+    BackgroundWork {
+        items: Vec<crate::AgentWorkItem>,
+    },
+    CancelWork {
+        item: crate::AgentWorkItem,
+    },
 }
 
 pub const DEFAULT_SESSION_TITLE: &str = "Untitled Session";
@@ -108,22 +183,17 @@ impl SessionConfigOverridePolicy {
     pub fn validate_conf(conf: &SessionConf) -> crate::TalosResult<()> {
         if let Some(model_selection) = conf.model_selection.as_ref() {
             let model_ref = &model_selection.model_ref;
-            if model_ref.provider.trim().is_empty() || model_ref.id.trim().is_empty() {
+            if model_ref.provider.trim().is_empty()
+                || (model_ref.id.trim().is_empty()
+                    && (!model_ref.id.is_empty() || model_selection.agent_options.is_none()))
+            {
                 return Err(talos_error::TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
-                    "session model selection provider and id must not be empty".to_string(),
+                    "Invalid Session model selection",
                 ));
             }
         }
         Ok(())
-    }
-
-    /// Reads the explicit model and reasoning override stored on a session.
-    pub fn extract_model_selection(
-        conf: &SessionConf,
-    ) -> crate::TalosResult<Option<ModelSelection>> {
-        Self::validate_conf(conf)?;
-        Ok(conf.model_selection.clone())
     }
 
     /// Builds a session override for a concrete model selection.
@@ -144,43 +214,6 @@ impl SessionConfigOverridePolicy {
             merged.user_permission_mode = Some(user_permission_mode);
         }
         merged
-    }
-
-    /// Resolves the effective product permission mode for a loaded Session.
-    pub fn resolve_user_permission_mode(
-        base_config: &TalosConfig,
-        conf: &SessionConf,
-    ) -> UserPermissionMode {
-        conf.user_permission_mode.unwrap_or_else(|| {
-            UserPermissionMode::from(
-                &base_config
-                    .agent
-                    .kernel
-                    .tools
-                    .sandbox_policy
-                    .user_permission_mode,
-            )
-        })
-    }
-
-    /// Applies session overrides on top of the current base runtime config.
-    pub fn apply_to_config(
-        base_config: &TalosConfig,
-        conf: &SessionConf,
-    ) -> crate::TalosResult<TalosConfig> {
-        let mut config = base_config.clone();
-        let model_selection = Self::extract_model_selection(conf)?;
-        if let Some(provider) = model_selection
-            .as_ref()
-            .map(|selection| selection.model_ref.provider.clone())
-        {
-            config.llm.provider = provider;
-        }
-        let model = model_selection
-            .map(|selection| selection.model_ref.id)
-            .unwrap_or_else(|| base_config.llm.model.clone());
-        config.llm.model = model;
-        Ok(config)
     }
 }
 
@@ -264,8 +297,12 @@ pub struct SessionInfo {
     pub source_type: talos::SessionSourceType,
     pub source_provider: talos::SessionSourceProvider,
     pub model_selection: ModelSelection,
-    pub configured_default_mode: UserPermissionMode,
-    pub effective_mode: UserPermissionMode,
+    // Legacy snapshots may contain a default. Live defaults come from model/list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub configured_default_mode: Option<UserPermissionMode>,
+    // Null inherits the target Agent's current permission policy.
+    pub effective_mode: Option<UserPermissionMode>,
     #[ts(type = "number")]
     pub created_at: u64,
     #[ts(type = "number")]
@@ -379,6 +416,10 @@ pub struct SessionHistoryRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionPatchRequest {
+    // Clear only the permission override. Null fields in conf still mean unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub reset_permission_mode: bool,
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
@@ -393,6 +434,7 @@ pub struct SessionPatchRequest {
 impl SessionPatchRequest {
     pub fn into_patch(self) -> SessionPatch {
         SessionPatch {
+            reset_permission_mode: self.reset_permission_mode,
             conf: self.conf,
             current_directory: self.current_directory,
             pinned: self.pinned,
@@ -444,6 +486,8 @@ pub struct SessionCompactResponse {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 pub struct SessionPatch {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset_permission_mode: bool,
     #[serde(default)]
     pub conf: Option<SessionConf>,
     #[serde(default)]
@@ -453,13 +497,11 @@ pub struct SessionPatch {
 }
 
 impl SessionPatch {
-    pub fn model_selection(&self) -> crate::TalosResult<Option<ModelSelection>> {
-        let conf = self.conf.as_ref().cloned().unwrap_or_default();
-        SessionConfigOverridePolicy::extract_model_selection(&conf)
-    }
-
     pub fn is_pin_only(&self) -> bool {
-        self.pinned.is_some() && self.conf.is_none() && self.current_directory.is_none()
+        self.pinned.is_some()
+            && self.conf.is_none()
+            && self.current_directory.is_none()
+            && !self.reset_permission_mode
     }
 }
 
@@ -679,3 +721,52 @@ pub enum SessionTreeIdentity {
 #[cfg(test)]
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;
+
+/// Provider-reported account facts, independent of the current Session's token usage.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccountStatus {
+    /// None when the Provider does not support authentication status.
+    pub authentication: Option<AgentAuthenticationState>,
+    /// None when unsupported. An empty list means the Provider reported no pools.
+    pub quota: Option<Vec<AgentQuotaPool>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentAuthenticationState {
+    /// Credentials are configured. Their validity is not guaranteed.
+    Authenticated,
+    Unauthenticated,
+    NotRequired,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQuotaPool {
+    pub state: Option<AgentQuotaPoolState>,
+    pub meters: Vec<AgentQuotaMeter>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentQuotaPoolState {
+    Available,
+    Exhausted,
+    Unavailable,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQuotaMeter {
+    pub window: Option<String>,
+    pub resets_at: Option<String>,
+    pub used: Option<f64>,
+    pub limit: Option<f64>,
+    pub remaining: Option<f64>,
+    pub unit: Option<String>,
+    /// Directly reported percentage, which may exceed 100.
+    pub used_percent: Option<f64>,
+}

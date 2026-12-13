@@ -27,6 +27,7 @@ pub(crate) struct RenderRuntimeEngine {
     live: LiveReducer,
     store: TranscriptStore,
     message_blocks: HashMap<String, AgentMessageBlock>,
+    message_block_ids: HashMap<String, Vec<String>>,
     tool_call_blocks: HashMap<String, String>,
     local_user_input_block: Option<TranscriptBlockId>,
     automation_inputs: HashMap<(String, String), talos_sdk::AutomationInputOrigin>,
@@ -187,11 +188,37 @@ impl RenderRuntimeEngine {
         match payload {
             AgentEventPayload::TurnStarted(_) => {
                 self.message_blocks.clear();
+                self.message_block_ids.clear();
                 self.tool_call_blocks.clear();
                 self.handle_runtime_event(TuiRuntimeEvent::Stream);
             }
             AgentEventPayload::MessageStarted(_) => {}
+            AgentEventPayload::MessageSnapshot(message) => {
+                for block_id in self
+                    .message_block_ids
+                    .remove(&message.message_id)
+                    .unwrap_or_default()
+                {
+                    self.live.discard(&block_id);
+                    self.message_blocks.remove(&block_id);
+                    self.tool_call_blocks
+                        .retain(|_, existing| *existing != block_id);
+                }
+                for block in message.blocks {
+                    self.apply_agent_event_payload(AgentEventPayload::MessageBlockStarted(
+                        talos_sdk::AgentMessageBlockStarted {
+                            message_id: message.message_id.clone(),
+                            block,
+                        },
+                    ));
+                }
+                self.runtime.handle_event(TuiRuntimeEvent::Stream);
+            }
             AgentEventPayload::MessageBlockStarted(started) => {
+                self.message_block_ids
+                    .entry(started.message_id.clone())
+                    .or_default()
+                    .push(started.block.block_id.clone());
                 if let AgentMessageBlockContent::ToolCall(tool) = &started.block.content {
                     self.tool_call_blocks
                         .insert(tool.call_id.clone(), started.block.block_id.clone());
@@ -270,6 +297,7 @@ impl RenderRuntimeEngine {
                     ))],
                 ));
                 self.message_blocks.clear();
+                self.message_block_ids.clear();
                 self.tool_call_blocks.clear();
             }
         }
@@ -331,6 +359,7 @@ impl RenderRuntimeEngine {
         self.store.clear();
         self.live = LiveReducer::default();
         self.message_blocks.clear();
+        self.message_block_ids.clear();
         self.tool_call_blocks.clear();
         self.local_user_input_block = None;
         self.automation_inputs.clear();

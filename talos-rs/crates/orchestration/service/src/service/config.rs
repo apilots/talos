@@ -27,8 +27,13 @@ impl TalosService {
                 .map(|policy| ConfigResponse::SessionMessageSendPolicy { policy });
         }
         let node = request.node_id.take();
-        self.worker_environment(actor, node.as_deref())
-            .await?
+        let environment = if request.path == ConfigPath::AgentProviders {
+            self.agent_management_environment(actor, node.as_deref().unwrap_or("embedded"))
+                .await?
+        } else {
+            self.worker_environment(actor, node.as_deref()).await?
+        };
+        environment
             .get_config(crate::access::worker_environment_context(actor), request)
             .await
     }
@@ -48,6 +53,10 @@ impl TalosService {
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
+        if matches!(request.value, ConfigValue::AgentProviders { .. }) {
+            self.ensure_agent_definition_management(actor, &node)
+                .await?;
+        }
         let runtime_update = request.value.requires_runtime_reload();
         let _guard = if runtime_update {
             Some(self.execution_gate.for_node(&node).write_owned().await)

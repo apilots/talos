@@ -72,10 +72,9 @@ async fn retry_observes_terminal_committed_by_targeted_worker_state_read() {
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     let locks = tempfile::tempdir().unwrap();
-    service.set_session_owner(talos_agent::SessionOwner::new(
+    service.set_session_owner(talos_run_control::SessionOwner::new(
         locks.path(),
         talos_error::SessionOwnerKind::Server,
-        talos_agent::SessionScanScope::All,
     ));
     create_test_session_record(store.clone()).await;
     let identity = talos_agent_api::AgentTurnRef::new("s1", "original");

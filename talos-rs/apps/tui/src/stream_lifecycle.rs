@@ -40,14 +40,23 @@ impl TuiApp {
             summarize_for_queue(&user_message)
         };
         let display_message = user_input_display(&user_message, &file_ids);
+        let (model_selection, current_directory, project_id) = if self.resumed_session {
+            (None, None, None)
+        } else {
+            (
+                self.current_model_selection(),
+                Some(self.startup_directory.clone()),
+                self.current_project_id.clone(),
+            )
+        };
         let request = TerminalTurnRequest {
             session_id: session_id.clone(),
             message: user_message,
             skills,
             file_ids,
-            model_selection: self.current_model_selection(),
-            current_directory: Some(self.startup_directory.clone()),
-            project_id: self.current_project_id.clone(),
+            model_selection,
+            current_directory,
+            project_id,
             client_request_id: Some(format!("tui-{}", uuid::Uuid::new_v4().simple())),
         }
         .build();

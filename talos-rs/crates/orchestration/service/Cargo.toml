@@ -11,8 +11,9 @@ product = ["dep:talos-coordinator"]
 control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime"]
 
 [dependencies]
+talos-run-control.workspace = true
+talos-agent-api.workspace = true
 talos-file-preview.workspace = true
-talos-browser.workspace = true
 talos-logging = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -31,8 +32,6 @@ sha2 = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 agent-protocol = { workspace = true }
 talos-auth = { workspace = true }
-talos-agent-api = { workspace = true }
-talos-agent = { workspace = true }
 talos-config = { workspace = true }
 talos-coordinator = { path = "../coordinator", optional = true }
 talos-control-plane = { workspace = true, optional = true }
@@ -50,6 +49,8 @@ url = "2"
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
+talos-agent-store.workspace = true
+talos-agent.workspace = true
 talos-store = { workspace = true, features = ["test-support"] }
 talos-worker.workspace = true
 flate2 = "1"

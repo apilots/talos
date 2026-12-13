@@ -23,7 +23,7 @@ import {
   modelRefForKey,
   modelRefKey,
   reasoningLevelForEffort,
-  reasoningLevelForModel,
+  agentModelSelection,
   useCreateProjectMutation,
   useComposerGitPlacement,
   useModelsQuery,
@@ -36,12 +36,10 @@ import type {
   AgentRef,
   AutomationMode,
   FileInfo,
-  ModelRef,
   ModelSelection,
   StartTurnRequest,
   UserPermissionMode,
 } from "@talos/sdk-browser";
-import type { ReasoningLevel } from "@/shared/types/ui";
 
 interface HomeLocationState {
   initialDraft?: string;
@@ -158,13 +156,13 @@ export function ChatHomeForm({
   const navigate = useNavigate();
   const location = useLocation();
   const locationState = location.state as HomeLocationState | null;
-  const { data: modelCatalog } = useModelsQuery(nodeId);
-  const models = modelCatalog?.models;
   const [restored] = useState(() => {
     if (local) return local.restored;
     const pending = readPending();
     return pending ? restoreComposerRequest(pending.body) : undefined;
   });
+  const { data: modelCatalog, isError: catalogError } = useModelsQuery(nodeId, agentRef?.agentId);
+  const models = modelCatalog?.models;
   const restoredFileIds = useMemo(() => restored?.input.content.flatMap(item => item.type === "file" ? [item.fileId] : []) ?? [], [restored]);
   const restoredMode = restored?.input.content.find(item => item.type === "skillSelection")?.name;
   const edits = useRef(0);
@@ -180,18 +178,14 @@ export function ChatHomeForm({
   const saveDraft = useAppStore((state) => state.saveComposerDraft);
   const draft = locationState?.initialDraft ?? savedDraft;
   const setDraft = (text: string) => { edits.current += 1; saveDraft(draftKey, text); };
-  const [selectedModel, setSelectedModel] = useState<ModelRef | undefined>(restored?.modelSelection?.modelRef ?? initialModelSelection?.modelRef);
-  const [selectedReasoningLevel, setSelectedReasoningLevel] = useState<ReasoningLevel>(reasoningLevelForEffort(restored?.modelSelection?.reasoningEffort ?? initialModelSelection?.reasoningEffort ?? null));
-  const [permissionMode, setPermissionMode] = useState<UserPermissionMode>(restored?.userPermissionMode ?? "fullAccess");
+  const [draftSelection, setDraftSelection] = useState(restored?.modelSelection ?? undefined);
+  const savedSelection = draftSelection ?? initialModelSelection;
+  const nativeSelection = agentModelSelection(modelCatalog, savedSelection);
+  const selection = nativeSelection ?? savedSelection ?? modelCatalog?.defaultModelSelection;
+  const selectedModel = selection?.modelRef;
+  const selectedReasoningLevel = reasoningLevelForEffort(selection?.reasoningEffort ?? null);
+  const [permissionMode, setPermissionMode] = useState<UserPermissionMode | null>(restored?.userPermissionMode ?? null);
   const selectedModelInfo = modelInfoForRef(models, selectedModel);
-
-  useEffect(() => {
-    const defaultSelection = modelCatalog?.defaultModelSelection;
-    if (!selectedModel && defaultSelection) {
-      setSelectedModel(defaultSelection.modelRef);
-      setSelectedReasoningLevel(reasoningLevelForEffort(defaultSelection.reasoningEffort));
-    }
-  }, [modelCatalog, selectedModel]);
 
   useEffect(() => {
     if (!locationState?.initialDraft) {
@@ -219,8 +213,8 @@ export function ChatHomeForm({
       request = createRequest(sessionId, prepared.prompt.trim(), {
         nodeId, skillSelection: prepared.skillSelection,
         fileIds: attachments.map(file => file.fileId),
-        modelSelection: modelSelectionForRef(models, selectedModel, selectedReasoningLevel),
-        userPermissionMode: permissionMode,
+        modelSelection: savedSelection,
+        userPermissionMode: permissionMode ?? undefined,
       });
     }
     if (agentRef) request.agentId = agentRef.agentId;
@@ -239,18 +233,6 @@ export function ChatHomeForm({
       if (onStarted) onStarted(sessionId);
       else void navigate(local ? sessionPath(sessionId, request.nodeId) : "/talo");
     }
-  }
-
-  function handlePermissionModeChange(mode: UserPermissionMode) {
-    if (mode === permissionMode) return;
-    if (
-      mode === "fullAccess" &&
-      permissionMode !== "fullAccess" &&
-      !window.confirm(t("chat:fullAccessConfirmation"))
-    ) {
-      return;
-    }
-    editSubmission(); setPermissionMode(mode);
   }
 
   return (
@@ -277,6 +259,7 @@ export function ChatHomeForm({
           draft={draft}
           isStreaming={false}
           models={modelPickerOptions(models)}
+          permissionModes={modelCatalog?.permissionModes}
           onCreateProject={local?.projects.onCreateProject ? async (input) => {
             await local.projects.onCreateProject?.(input);
             editSubmission();
@@ -288,22 +271,22 @@ export function ChatHomeForm({
               return;
             }
             editSubmission();
-            setSelectedModel(modelRef);
-            setSelectedReasoningLevel(reasoningLevelForModel(models, modelRef));
+            setDraftSelection(modelSelectionForRef(models, modelRef, undefined, modelCatalog?.defaultModelSelection));
           }}
-          onPermissionModeChange={handlePermissionModeChange}
+          defaultPermissionMode={catalogError ? undefined : modelCatalog?.defaultPermissionMode}
+          onPermissionModeChange={(mode) => { editSubmission(); setPermissionMode(mode); }}
           onProjectChange={(projectId) => {
             if (!local || projectId === local.projects.activeProjectId) return;
             editSubmission();
             local.projects.onProjectChange(projectId);
           }}
-          onReasoningLevelChange={(level) => { editSubmission(); setSelectedReasoningLevel(level); }}
+          onReasoningLevelChange={(level) => { editSubmission(); setDraftSelection(modelSelectionForRef(models, selectedModel, level, modelCatalog?.defaultModelSelection)); }}
           onSend={(attachments, mode) => handleStartSession(draft, attachments, mode)}
           permissionMode={permissionMode}
           projects={local?.projects.projects ?? []}
           selectedModel={selectedModel ? modelRefKey(selectedModel) : undefined}
           reasoningLevel={selectedReasoningLevel}
-          supportedAttachmentKinds={supportedAttachmentKinds(selectedModelInfo)}
+          supportedAttachmentKinds={supportedAttachmentKinds(modelCatalog?.agentInput ?? selectedModelInfo?.input)}
           showProjectSelector={Boolean(local)}
         />
       </div>

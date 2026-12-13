@@ -36,7 +36,7 @@ export function AppSessionContext() {
   const setActiveProject = useAppStore(state => state.setActiveProjectId);
   const sessionId = location.pathname.startsWith("/sessions/") ? location.pathname.slice("/sessions/".length) : "";
   // The Session page owns loading/admission; navigation only observes its cache.
-  const { data: session } = useSessionQuery(sessionId, false);
+  const { data: session } = useSessionQuery(sessionId, false, { includeAgentIdentity: true });
   const { data: projects } = useProjectsQuery(session?.nodeId);
   const project = session?.projectId ? normalizeProjects(projects).find(entry => entry.id === session.projectId) : undefined;
   const page = location.pathname.startsWith("/settings") ? "settings" : location.pathname.startsWith("/computers") ? "computers"

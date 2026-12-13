@@ -42,7 +42,8 @@ impl TuiApp {
             current_model: String::new(),
             current_model_provider: String::new(),
             reasoning_effort_override: None,
-            current_permission_mode: talos_sdk::UserPermissionMode::FullAccess,
+            permission_override: None,
+            default_permission_mode: None,
             session_usage: TokenUsage::default(),
             session_context_usage: None,
             turn_metrics: None,
@@ -50,6 +51,9 @@ impl TuiApp {
             available_model_info: vec![],
             available_models: vec![],
             session_id: None,
+            resumed_session: false,
+            model_request: Default::default(),
+            native_session: false,
             connection_status: "disconnected".to_string(),
             right_panel_events: vec![],
             rendered_chat_lines: vec![],
@@ -145,6 +149,7 @@ impl TuiApp {
             id: model.model.id.clone(),
         };
         Some(ModelSelection {
+            agent_options: None,
             model_ref,
             reasoning_effort: self.reasoning_effort_override.filter(|_| {
                 model.selection_capabilities.reasoning != talos_sdk::ReasoningControl::None
@@ -311,9 +316,15 @@ impl TuiApp {
     }
 
     pub(crate) fn apply_session_snapshot(&mut self, session: &SessionInfo) {
+        // Patch responses omit the Agent ID. Keep the selected route within this Session.
+        if self.session_id.as_deref() != Some(session.id.as_str()) || session.agent_id.is_some() {
+            self.model_request.agent_id = session.agent_id.clone();
+        }
+        self.model_request.node_id = Some(session.node_id.clone());
         self.session_id = Some(session.id.clone());
         self.set_current_model_selection(&session.model_selection);
-        self.current_permission_mode = session.effective_mode;
+        self.native_session = session.model_selection.agent_options.is_some();
+        self.permission_override = session.effective_mode;
         self.session_usage = session.usage.tokens.clone();
         self.session_context_usage = session.usage.context.clone();
         self.turn_metrics = None;
@@ -343,17 +354,28 @@ impl TuiApp {
         self.rebuild_chat_render_state_if_rect();
     }
 
-    pub(crate) fn sync_session_header(&mut self) {
-        let card = build_welcome_card(
+    pub(crate) fn welcome_card(&self) -> String {
+        let mut card = build_welcome_card(
             APP_VERSION,
             &self.current_model,
             self.current_project_root.as_deref(),
-            self.current_permission_mode,
+            self.permission_label(None),
+            self.native_session,
         );
+        card.push('\n');
+        card.push_str(if self.native_session {
+            " Tip: Type a message, Ctrl+V an image, or use /help /sessions /status /compact /clear /quit"
+        } else {
+            WELCOME_TIP_LINE
+        });
+        card
+    }
+
+    pub(crate) fn sync_session_header(&mut self) {
         self.render_runtime.set_session_header(
-            card.lines()
+            self.welcome_card()
+                .lines()
                 .map(|line| StyledLine::plain(line.to_string()))
-                .chain(std::iter::once(StyledLine::plain(WELCOME_TIP_LINE)))
                 .collect(),
         );
     }

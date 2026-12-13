@@ -5,7 +5,7 @@ use talos_error::ErrorCode;
 async fn cancel_user_turn(
     service: &TalosService,
     store: &DatabaseSessionStore,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
 ) {
     let identity = AgentTurnRef::new("alice", format!("cancelled-{}", uuid::Uuid::new_v4()));
     let input = crate::turn::completed_agent_user_input(

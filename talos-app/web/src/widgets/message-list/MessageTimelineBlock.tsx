@@ -123,15 +123,20 @@ export function MessageTimelineBlock({
                     </TimelineRailRow>
                   ) : null;
                 }
+                const action = pendingUserAction?.itemId === row.itemId ? pendingUserAction : undefined;
+                const panel = action && renderUserAction?.(action);
+                const permission = action?.params.type === "externalPermission" && action.params.params;
+                const repeatedPrompt = panel && permission && row.kind === "tool_call" &&
+                  (row.prompt === permission.title || row.prompt === permission.description);
                 return (
                   <TimelineStep
-                    item={row} itemKey={itemKey} key={itemKey} live={live}
+                    item={repeatedPrompt ? { ...row, prompt: undefined } : row} itemKey={itemKey} key={itemKey} live={live}
                     onToolOpen={row.kind === "tool_call" && activeTools.has(row) ? () => {
                       // Keep the inspected row mounted on settlement without opening a collapsed rail.
                       setInspectedTools((current) => current.has(row.itemId) ? current : new Set([...current, row.itemId]));
                     } : undefined}
                   >
-                    {pendingUserAction?.itemId === row.itemId ? renderUserAction?.(pendingUserAction) : null}
+                    {panel}
                   </TimelineStep>
                 );
               })}

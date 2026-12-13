@@ -130,6 +130,10 @@ pub use talos_types::{
     ManagedWorkerInfo, ManagedWorkerOperation, ManagedWorkerPhase, ManagedWorkerResponse,
 };
 pub use talos_types::{
+    ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionParams,
+    ExternalPermissionResponse, ExternalPermissionSubject,
+};
+pub use talos_types::{
     SkillDocument, SkillLoadError, SkillMetadata, SkillScope, SkillSelector, SkillSuggestion,
     SkillSummary, SkillWarning, SkillsListRequest, SkillsListResponse, SkillsReadRequest,
     SkillsReadResponse, SkillsRefreshRequest, SkillsResolveRequest, SkillsResolveResponse,

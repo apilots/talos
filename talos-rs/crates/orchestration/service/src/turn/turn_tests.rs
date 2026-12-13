@@ -382,7 +382,7 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
         .unwrap();
     let checkpoint = journal.checkpoint(&identity).await.unwrap().unwrap();
     let mut reducer =
-        talos_agent::AgentEventReducer::from_checkpoint(identity.clone(), checkpoint).unwrap();
+        agent_protocol::AgentEventReducer::from_checkpoint(identity.clone(), checkpoint).unwrap();
     let mut events = reducer
         .close_open_lifecycle(
             AgentMessageStatus::Failed,
@@ -420,6 +420,43 @@ async fn complete_held_turn(service: &TurnService, execution: &RecordingAgentExe
     tokio::time::timeout(Duration::from_secs(3), service.drain_execution_delivery())
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn provider_default_without_model_id_settles_the_turn() {
+    let (service, _, store, _) = test_service(Arc::new(RecordingAgentExecution::default())).await;
+    let mut session = test_session();
+    session.conf.model_selection = Some(ModelSelection {
+        model_ref: ModelRef {
+            provider: "external".into(),
+            id: String::new(),
+        },
+        reasoning_effort: None,
+        agent_options: Some(Default::default()),
+    });
+    store.insert_session_record(&session).await.unwrap();
+    let request = crate::test_support::start_turn_request(&session.id, "hello");
+    let accepted = submit_test_start(&service, session, request, None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), service.drain_execution_delivery())
+        .await
+        .unwrap();
+    let terminal = store
+        .get_latest_agent_terminal_event("s1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(terminal.event.identity.turn_id, accepted.turn_id);
+    assert!(matches!(
+        terminal.event.payload,
+        CanonicalAgentEventPayload::TurnCompleted(_)
+    ));
+    assert!(store
+        .pending_worker_settlements("s1")
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
+use agent_protocol::{AttachmentReader, TurnFileScope};
 use base64::Engine;
 use bytes::Bytes;
 use futures_util::stream;
 use opendal::{services::Fs, Operator};
-use talos_agent::{AttachmentReader, TurnFileScope};
 use talos_config::{FileStorageConfig, FileStorageLimits};
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;

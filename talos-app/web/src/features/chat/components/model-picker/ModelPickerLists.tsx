@@ -21,11 +21,11 @@ export function ModelPickerModelList({ models, providerName, selectedModel, onBa
   providerName: string;
   selectedModel?: string;
   onBack: () => void;
-  onProvider: () => void;
+  onProvider?: () => void;
   onSelect: (model: ComposerModelOption) => void;
 }) {
   const { t } = useTranslation("chat");
-  return <><ListHeader onBack={onBack} title={t("modelPicker.chooseModel")}><button aria-label={t("modelPicker.changeProvider", { provider: providerName })} className={styles.providerSwitch} onClick={onProvider} type="button"><span>{providerName}</span><ChevronDown aria-hidden size={11} /></button></ListHeader><div className={styles.listContent}>{models.map((model) => <Option key={model.id} name={model.name} onClick={() => onSelect(model)} selected={selectedModel === model.id} />)}</div></>;
+  return <><ListHeader onBack={onBack} title={t("modelPicker.chooseModel")}>{onProvider ? <button aria-label={t("modelPicker.changeProvider", { provider: providerName })} className={styles.providerSwitch} onClick={onProvider} type="button"><span>{providerName}</span><ChevronDown aria-hidden size={11} /></button> : <span className={styles.providerSwitch}>{providerName}</span>}</ListHeader><div className={styles.listContent}>{models.map((model) => <Option key={model.id} name={model.name} onClick={() => onSelect(model)} selected={selectedModel === model.id} />)}</div></>;
 }
 
 export function ModelPickerProviderList({ providers, selectedProvider, onBack, onSelect }: {

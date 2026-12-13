@@ -19,6 +19,10 @@ export function fileListQueryKey(connectionKey: string) {
   return ["talos", connectionKey, "files"] as const;
 }
 
+export function sessionFileListKey(connectionKey: string, sessionId: string) {
+  return [...fileListQueryKey(connectionKey), "library", sessionId] as const;
+}
+
 export function fileMetadataKey(connectionKey: string, fileId: string | null, owner: { sessionId?: string; nodeId?: string }) {
   return ["talos", connectionKey, "file", fileId, owner] as const;
 }

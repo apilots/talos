@@ -11,6 +11,31 @@ use talos_store::personal_agent::{AgentNameClaim, StorageAgentMetadataStore};
 use talos_types::*;
 
 impl TalosService {
+    pub async fn list_agent_providers(
+        &self,
+        actor: &Actor,
+        request: GetNodeRequest,
+    ) -> TalosResult<AgentProviderListResponse> {
+        self.agent_management_environment(actor, &request.node_id)
+            .await?
+            .list_agent_providers(crate::access::worker_environment_context(actor))
+            .await
+    }
+
+    pub(crate) async fn agent_management_environment(
+        &self,
+        actor: &Actor,
+        node: &str,
+    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+        let (node_id, _) = self.read_computer_with_metadata_node(actor, node).await?;
+        self.ensure_agent_definition_management(actor, &node_id)
+            .await?;
+        self.access
+            .coordinator()
+            .worker_environment(&node_id, &actor.user_id)
+            .await
+    }
+
     /// Install the presentation and inventory projection for Agent management.
     pub fn with_agent_management(mut self, store: Arc<StorageAgentMetadataStore>) -> Self {
         self.agent_metadata = Some(store);
@@ -34,7 +59,7 @@ impl TalosService {
             agent_id: target.agent_id.clone(),
         })
     }
-    async fn ensure_agent_definition_management(
+    pub(super) async fn ensure_agent_definition_management(
         &self,
         actor: &Actor,
         node_id: &str,
@@ -70,9 +95,14 @@ impl TalosService {
         request: AgentReadRequest,
     ) -> TalosResult<PersonalAgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
-        let definition = self
-            .worker_environment(actor, Some(&request.agent_ref.node_id))
-            .await?
+        self.ensure_agent_definition_management(actor, &local.node_id)
+            .await?;
+        let environment = self
+            .access
+            .coordinator()
+            .worker_environment(&local.node_id, &actor.user_id)
+            .await?;
+        let definition = environment
             .read_agent_definition(
                 crate::access::worker_environment_context(actor),
                 AgentDefinitionReadParams {
@@ -80,10 +110,6 @@ impl TalosService {
                 },
             )
             .await?;
-        if !definition.system {
-            self.ensure_agent_definition_management(actor, &local.node_id)
-                .await?;
-        }
         let metadata = self
             .agent_metadata_store()?
             .read(&actor.user_id, &local)
@@ -102,9 +128,8 @@ impl TalosService {
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         self.validate_agent_avatar(actor, &request.avatar).await?;
-        let (_admission, _inventory, environment) = self
-            .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
-            .await?;
+        let (_admission, _inventory, environment) =
+            self.active_agent_environment(actor, &local.node_id).await?;
         let catalog = self.agent_metadata_store()?;
         if let Some(record) = catalog.read(&actor.user_id, &local).await? {
             let definition = environment
@@ -171,9 +196,8 @@ impl TalosService {
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         self.validate_agent_avatar(actor, &request.avatar).await?;
-        let (_admission, _inventory, environment) = self
-            .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
-            .await?;
+        let (_admission, _inventory, environment) =
+            self.active_agent_environment(actor, &local.node_id).await?;
         let catalog = self.agent_metadata_store()?;
         let previous = catalog.read(&actor.user_id, &local).await?;
         if previous
@@ -271,9 +295,8 @@ impl TalosService {
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
         let catalog = self.agent_metadata_store()?;
-        let (_admission, _inventory, environment) = self
-            .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
-            .await?;
+        let (_admission, _inventory, environment) =
+            self.active_agent_environment(actor, &local.node_id).await?;
         environment
             .delete_agent_definition(
                 crate::access::worker_environment_context(actor),
@@ -301,7 +324,10 @@ impl TalosService {
             return result;
         };
         let release = match error.error_code() {
-            ErrorCode::Conflict | ErrorCode::PermissionDenied => true,
+            // The Worker rejects these requests before writing the definition.
+            ErrorCode::Conflict | ErrorCode::PermissionDenied | ErrorCode::ProviderUnavailable => {
+                true
+            }
             // A malformed reply can share these codes with a rejection after dispatch.
             ErrorCode::InvalidRequest | ErrorCode::ResourceNotFound => self
                 .refresh_agent_inventory_locked(&target.node_id)
@@ -337,7 +363,7 @@ fn agent_info(
             definition_revision: definition.definition_revision,
             system: definition.system,
             metadata,
-            available: definition.enabled,
+            available: definition.enabled && definition.provider_available,
         },
         definition,
     }

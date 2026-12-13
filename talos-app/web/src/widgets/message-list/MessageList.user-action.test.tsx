@@ -4,6 +4,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import "@/shared/i18n/setup";
+import { UserActionPanel } from "@/features/chat";
 import { MessageList } from "@/widgets/message-list/MessageList";
 
 describe("MessageList user actions", () => {
@@ -29,6 +30,26 @@ describe("MessageList user actions", () => {
     ).not.toBeNull();
   });
 
+
+  it("shows the native approval prompt once and keeps the individual options", () => {
+    const title = "Write report.txt";
+    const { getByText, getByRole } = render(<MessageList
+      emptyDetail="" emptyTitle=""
+      blocks={[{ id: "turn", kind: "timeline", live: true, items: [{
+        itemId: "write", kind: "tool_call", phase: "acting", status: "waitingForInput",
+        callId: "call", toolName: "Write", arguments: null, progress: [], startedAtMs: 1, prompt: title,
+      }] }]}
+      pendingUserAction={{ actionId: "approve", itemId: "write", callId: "call", state: "pending",
+        params: { type: "externalPermission", params: {
+          title, description: title, subject: { type: "toolCall", title, callId: "call" },
+          options: [{ id: "yes", kind: "allowOnce", label: "Allow once" }],
+        } },
+      }}
+      renderUserAction={action => <UserActionPanel action={action} onSubmit={() => undefined} />}
+    />);
+    expect(getByText(title)).toBeTruthy();
+    expect(getByRole("button", { name: "Allow once" })).toBeTruthy();
+  });
 
   it("attaches a pending user action only to its backend timeline item id", () => {
     const { container } = render(

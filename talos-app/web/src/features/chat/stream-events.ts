@@ -171,7 +171,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
       if (block.content.type === "toolResult") {
         const tool = toolItems.get(block.content.data.callId);
         if (tool) {
-          Object.assign(tool, toolResultUpdate(block.content.data, block.completedAt));
+          Object.assign(tool, toolResultUpdate(block.content.data, block.completedAt, block.status));
         }
         continue;
       }
@@ -263,10 +263,7 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): Se
   let completed: SessionHistoryTurn | undefined;
   if (event.payload.type === "turnCompleted" || event.payload.type === "turnFailed") {
     const messages = accumulator.messages();
-    const metrics = accumulator.metrics() ?? {
-      modelRounds: 0, toolCalls: 0, toolSuccesses: 0, toolErrors: 0, context: null, durationMs: null,
-      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, cache_creation_input_tokens: null, cache_read_input_tokens: null },
-    };
+    const metrics = projectionMetrics(accumulator);
     const result: AgentRunResult = event.payload.type === "turnCompleted"
       ? { status: "completed", result: { messages, metrics, completion: event.payload.data } }
       : { status: "failed", result: { messages, metrics, failure: event.payload.data } };
@@ -323,6 +320,21 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): Se
         event.payload.data.block,
       );
       return;
+    case "messageSnapshot": {
+      const metrics = toChatTurnMetrics(projectionMetrics(accumulator), "running");
+      const notices = accumulator.notices();
+      const content = buildTurnBlocks({
+        identity: event.identity, messages: accumulator.messages(), metrics, live: true,
+        automationInput: chatState().streams[sessionId]?.automationInput,
+        precedingNotices: notices.filter(isPrecedingNotice),
+        notices: notices.filter(notice => !isPrecedingNotice(notice)),
+      });
+      state.restoreTurnContent(sessionId, preserveInputActivationModes(content.blocks, state.streams[sessionId]?.blocks), metrics);
+      if (sameTurn && stream?.pendingUserAction) {
+        applyWaitingForUserAction(sessionId, event.identity.turnId, stream.pendingUserAction, accumulator);
+      }
+      return;
+    }
     case "messageCompleted":
       applyMessageCompleted(
         sessionId,
@@ -364,6 +376,15 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): Se
   }
 }
 
+function preserveInputActivationModes(blocks: ChatRenderBlock[], previousBlocks: ChatRenderBlock[] | undefined) {
+  const previous = new Map(previousBlocks?.map((block) => [block.id, block]));
+  return blocks.map((block) => {
+    const known = previous.get(block.id);
+    return block.kind === "user" && !block.activationMode && known?.kind === "user" && known.activationMode
+      ? { ...block, activationMode: known.activationMode } : block;
+  });
+}
+
 /** Restore the running Turn and its matching offset before receiving later events. */
 export function restoreActiveTurn(sessionId: string, snapshot: ActiveTurnSnapshot) {
   if (snapshot.identity.sessionId !== sessionId) return;
@@ -386,12 +407,7 @@ export function restoreActiveTurn(sessionId: string, snapshot: ActiveTurnSnapsho
       precedingNotices: snapshot.notices.filter(isPrecedingNotice),
       notices: snapshot.notices.filter(notice => !isPrecedingNotice(notice)),
     });
-    const previous = new Map(current?.blocks.map((block) => [block.id, block]));
-    const restored = content.blocks.map((block) => {
-      const known = previous.get(block.id);
-      return block.kind === "user" && !block.activationMode && known?.kind === "user" && known.activationMode
-        ? { ...block, activationMode: known.activationMode } : block;
-    });
+    const restored = preserveInputActivationModes(content.blocks, current?.blocks);
     chatState().restoreTurnContent(sessionId, restored, metrics);
     if (snapshot.pendingInput?.type === "userAction") {
       applyWaitingForUserAction(sessionId, snapshot.identity.turnId, snapshot.pendingInput.action, accumulator);
@@ -546,13 +562,14 @@ function applyBlockDelta(
 function toolResultUpdate(
   result: Extract<AgentMessageBlockContent, { type: "toolResult" }>["data"],
   completedAt: AgentMessageBlock["completedAt"],
+  status: AgentMessageBlock["status"],
 ) {
   return {
     output: outputContentToText(result.content),
     contentItems: result.content,
     executionMetrics: result.metrics,
     isError: result.isError,
-    status: result.isError ? "failed" : "completed",
+    status: status === "completed" && result.isError ? "failed" : status,
     completedAtMs: completedAt === null ? null : completedAt * 1000,
   } as const;
 }
@@ -569,7 +586,7 @@ function applyBlockCompleted(
       return;
     }
     chatState().updateTimelineTool(
-      sessionId, turnId, toolRef.block.blockId, toolResultUpdate(block.content.data, block.completedAt),
+      sessionId, turnId, toolRef.block.blockId, toolResultUpdate(block.content.data, block.completedAt, block.status),
     );
     return;
   }
@@ -759,6 +776,13 @@ function hasUserInput(input: ChatUserInput) {
   return Boolean(input.text.trim() || input.fileIds.length > 0);
 }
 
+function projectionMetrics(accumulator: LiveTurnProjection): AgentRunMetrics {
+  return accumulator.metrics() ?? {
+    modelRounds: 0, toolCalls: 0, toolSuccesses: 0, toolErrors: 0, context: null, durationMs: null,
+    usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, cache_creation_input_tokens: null, cache_read_input_tokens: null },
+  };
+}
+
 function toChatTurnMetrics(
   metrics: AgentRunMetrics,
   state: ChatTurnMetrics["state"],
@@ -804,6 +828,8 @@ function userActionToolName(action: PendingUserAction) {
       return action.params.params.toolName;
     case "question":
       return "AskUserQuestion";
+    case "externalPermission":
+      return action.params.params.title;
     case "sandboxApproval":
       return action.params.params.toolName;
   }
@@ -815,6 +841,8 @@ function userActionPrompt(action: PendingUserAction) {
       return undefined;
     case "question":
       return action.params.params.question;
+    case "externalPermission":
+      return action.params.params.description ?? action.params.params.title;
     case "sandboxApproval":
       return action.params.params.reason;
   }

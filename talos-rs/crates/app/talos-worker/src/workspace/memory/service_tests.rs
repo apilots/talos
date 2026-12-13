@@ -89,7 +89,7 @@ async fn dream_markdown_is_written_to_the_actor_workspace() {
     let service = MemoryService::new(
         config,
         Arc::new(
-            talos_store::memory::MemoryStore::in_memory()
+            talos_agent_store::memory::MemoryStore::in_memory()
                 .await
                 .expect("memory store"),
         ),
@@ -154,7 +154,7 @@ async fn file_list_reads_only_the_requested_latest_files() {
     let service = MemoryService::new(
         config,
         Arc::new(
-            talos_store::memory::MemoryStore::in_memory()
+            talos_agent_store::memory::MemoryStore::in_memory()
                 .await
                 .expect("memory store"),
         ),
@@ -208,7 +208,11 @@ async fn retained_tool_and_dream_readers_follow_worker_configuration_reload() {
         TalosConfig::default().with_runtime_paths(TalosPaths::from_home(home.path().into())),
     ));
     let initial_config = config.read().unwrap().clone();
-    let store = Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap());
+    let store = Arc::new(
+        talos_agent_store::memory::MemoryStore::in_memory()
+            .await
+            .unwrap(),
+    );
     let service = MemoryService::new(initial_config, store)
         .unwrap()
         .with_live_config(config.clone());

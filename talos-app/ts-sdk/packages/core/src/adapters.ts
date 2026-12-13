@@ -270,7 +270,7 @@ export function parseTimelineEvent(value: unknown): TimelineEvent {
   if (payload.type === "messageBlockStarted" || payload.type === "messageBlockCompleted") {
     if (payload.data.block.content.type === "systemNotice") validateSystemNotice(payload.data.block.content.data);
   }
-  if (payload.type === "messageStarted" || payload.type === "messageCompleted") {
+  if (payload.type === "messageStarted" || payload.type === "messageCompleted" || payload.type === "messageSnapshot") {
     const message = payload.type === "messageStarted" ? payload.data.message : payload.data;
     for (const block of message.blocks) {
       if (block.content.type === "systemNotice") validateSystemNotice(block.content.data);

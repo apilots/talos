@@ -10,6 +10,12 @@ pub enum ConfigReloadTrigger {
     Llm(Box<LlmConfig>),
     /// Reloads application components for the supplied web search configuration.
     WebSearch(Box<WebSearchToolConfig>),
+    AgentProviders(
+        std::collections::BTreeMap<
+            talos_config::AgentProviderKind,
+            talos_config::AgentProviderDefaults,
+        >,
+    ),
     /// Reloads application components from the configured source.
     Explicit,
 }

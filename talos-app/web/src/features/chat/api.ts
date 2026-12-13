@@ -6,7 +6,6 @@ import type {
   ProjectInfo as ApiProjectInfo,
   RetryTurnRequest,
   StartTurnRequest,
-  SessionInfo,
   SessionEventStreamOptions,
   SessionPatchRequest,
   SubmitTurnInputRequest,
@@ -24,6 +23,10 @@ const PROJECT_DELETE_CONFLICT_CODE = AppProtocol.ErrorCode.Conflict;
 
 export function isActiveTurnRunningError(error: unknown) {
   return error instanceof TalosApiError && error.code === ACTIVE_TURN_RUNNING_CODE;
+}
+
+export function isSessionNotFound(error: unknown) {
+  return error instanceof TalosApiError && (error.code === "resourceNotFound" || error.code === "sessionNotFound");
 }
 
 function mapProjectView(project: ApiProjectInfo): ProjectView {
@@ -45,9 +48,9 @@ interface CreateProjectInput {
   directory: string;
 }
 
-export async function listModels(nodeId?: string) {
+export async function listModels(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
   const client = nodeId ? await getTalosClient({ nodeId, service: "models" }) : getTalosClient();
-  return client.models.list();
+  return agentId || providerKind ? client.models.list({ agentId, providerKind }) : client.models.list();
 }
 
 export async function listProjects(nodeId: string) {
@@ -177,7 +180,7 @@ export async function updateProjectName(projectId: string, name: string) {
 
 async function patchSession(
   sessionId: string,
-  patch: Pick<SessionPatchRequest, "conf"> | { pinned: boolean },
+  patch: Pick<SessionPatchRequest, "conf"> | { pinned: boolean } | { resetPermissionMode: true },
 ) {
   const request: SessionPatchRequest = {
     sessionId,
@@ -196,11 +199,11 @@ export async function updateSessionModel(sessionId: string, modelSelection: Mode
 
 export async function updateSessionPermissionMode(
   sessionId: string,
-  userPermissionMode: NonNullable<SessionInfo["effectiveMode"]>,
+  userPermissionMode: UserPermissionMode | null,
 ) {
-  const response = await patchSession(sessionId, {
-    conf: { modelSelection: null, userPermissionMode },
-  });
+  const response = await patchSession(sessionId, userPermissionMode === null
+    ? { resetPermissionMode: true }
+    : { conf: { modelSelection: null, userPermissionMode } });
   return response.session;
 }
 

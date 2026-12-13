@@ -67,7 +67,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     file_service.reconcile_incomplete().await?;
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
-    let attachment_reader: Arc<dyn talos_agent::AttachmentReader> = file_service.clone();
+    let attachment_reader: Arc<dyn agent_protocol::AttachmentReader> = file_service.clone();
     let tool_image_store: Arc<dyn ToolImageStore> =
         Arc::new(super::tool_images::ToolImages(file_service.clone()));
     let personal = node_type == talos_types::NodeType::Personal;
@@ -92,25 +92,14 @@ pub(crate) async fn build_application_runtime_with_policy(
         None
     };
     let router: Arc<dyn Router> = Arc::new(RouterImpl::new());
-    let default_agent_id = if let Some(worker) = &worker {
-        worker
-            .deployments()
-            .first()
-            .ok_or_else(|| {
-                talos_error::TalosError::internal("Embedded Worker has no Agent deployment.")
-            })?
-            .agent_id
-            .clone()
-    } else {
-        // Routing policy selects an Agent identity; only Workers instantiate deployments.
-        talos_agent::AgentDefinitionLoader::load(&config.agent)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| {
-                talos_error::TalosError::internal("Product routing has no Agent definition.")
-            })?
-            .id
-    };
+    // A missing Provider must never redirect a default binding to a different Agent.
+    let default_agent_id = talos_agent::AgentDefinitionLoader::load(&config.agent)?
+        .into_iter()
+        .min_by_key(|definition| !definition.enabled)
+        .ok_or_else(|| {
+            talos_error::TalosError::internal("Product routing has no Agent definition.")
+        })?
+        .id;
     router
         .add_binding(Binding {
             id: "default_binding".to_string(),
@@ -126,9 +115,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     ));
     use talos_store::node::AgentNodeStore;
     let (worker_rpc, embedded) = if let Some(worker) = &worker {
-        let (rpc, local_auth) = worker
-            .start_local(session_ownership.kind, session_ownership.scan_scope)
-            .await?;
+        let (rpc, local_auth) = worker.start_local(session_ownership.kind).await?;
         let environment = worker.local_environment(&rpc, local_auth.clone())?;
         let factory_host = rpc.clone();
         let factory_worker = worker.clone();
@@ -234,10 +221,9 @@ pub(crate) async fn build_application_runtime_with_policy(
         ))?;
     service.set_coordinator_id(host_id.as_str().into());
     let loop_scan_enabled = if let Some(rpc) = &worker_rpc {
-        let session_owner = rpc.session_owner();
-        let enabled = session_owner.background_scan_enabled();
-        service.set_session_owner(session_owner);
-        enabled
+        service.set_session_owner(rpc.session_owner());
+        service.set_session_scan_scope(session_ownership.scan_scope);
+        service.background_scan_enabled()
     } else {
         node_type == talos_types::NodeType::Managed
     };

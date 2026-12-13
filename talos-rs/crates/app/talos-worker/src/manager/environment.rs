@@ -33,6 +33,65 @@ macro_rules! plugin_environment_method {
     };
 }
 impl WorkerEnvironment for Manager {
+    fn session_activity(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: SessionActivityRequest,
+    ) -> AgentFuture<'_, TalosResult<SessionActivityResponse>> {
+        Box::pin(async move {
+            actor(&context)?;
+            let agents = self.agents()?;
+            let harness = agents.router().harness(&params.agent_id)?;
+            let workspace = agents.workspace(&context, &params.agent_id)?;
+            let _source = if params.action == SessionActivityAction::NativeHistory {
+                let owner = self.session_owner.as_ref().ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Worker execution is unavailable.",
+                    )
+                })?;
+                Some(owner.pin(&params.session_id)?)
+            } else {
+                None
+            };
+            harness
+                .session_activity(
+                    agent_protocol::AgentSessionContext {
+                        agent_id: params.agent_id,
+                        session_id: params.session_id,
+                        workspace,
+                        definition: None,
+                    },
+                    params.action,
+                )
+                .await
+        })
+    }
+
+    fn list_agent_providers(
+        &self,
+        context: WorkerEnvironmentContext,
+    ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
+        Box::pin(async move {
+            actor(&context)?;
+            Ok(AgentProviderListResponse {
+                data: [
+                    AgentProviderKind::Kernel,
+                    AgentProviderKind::Codex,
+                    AgentProviderKind::Antigravity,
+                    AgentProviderKind::Pi,
+                    AgentProviderKind::Claude,
+                ]
+                .into_iter()
+                .map(|provider_kind| AgentProviderAvailability {
+                    provider_kind,
+                    available: crate::definitions::provider_available(provider_kind),
+                })
+                .collect(),
+            })
+        })
+    }
+
     fn read_session_events(
         &self,
         mut params: agent_protocol::AgentSessionEventsParams,
@@ -64,12 +123,11 @@ impl WorkerEnvironment for Manager {
     fn list_agent_definitions(
         &self,
         context: WorkerEnvironmentContext,
-        params: agent_protocol::AgentDefinitionListParams,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentDefinitionListResult>> {
         Box::pin(async move {
             actor(&context)?;
             let definitions = self.agents()?;
-            definitions.list(context, params).await
+            definitions.list(context).await
         })
     }
 
@@ -251,6 +309,22 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<ConfigResponse>> {
         Box::pin(async move {
             actor(&context)?;
+            if let ConfigValue::AgentProviders {
+                provider_kind,
+                defaults: Some(defaults),
+            } = &params.value
+            {
+                let catalog = self
+                    .list_models(
+                        context,
+                        agent_protocol::ModelListParams {
+                            agent_id: None,
+                            provider_kind: Some(*provider_kind),
+                        },
+                    )
+                    .await?;
+                defaults.validate(&catalog)?;
+            }
             self.config()?.update_config(params).await
         })
     }
@@ -315,35 +389,39 @@ impl WorkerEnvironment for Manager {
         context: WorkerEnvironmentContext,
         params: SkillsListRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
-        self.workspace.list_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.list_with_request(params) })
     }
     fn refresh_skills(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsRefreshRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
-        self.workspace.refresh_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.refresh_with_request(params) })
     }
     fn suggest_skills(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsSuggestRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsSuggestResponse>> {
-        self.workspace.suggest_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.suggest_with_request(params) })
     }
     fn read_skill(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsReadRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsReadResponse>> {
-        self.workspace.read_skill(context, params)
+        Box::pin(async move {
+            Ok(SkillsReadResponse {
+                document: self.skills(&context)?.read_with_request(params)?,
+            })
+        })
     }
     fn resolve_skills(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsResolveRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsResolveResponse>> {
-        self.workspace.resolve_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.resolve_with_request(params) })
     }
 
     fn list_workspace_docs(
@@ -395,14 +473,42 @@ impl WorkerEnvironment for Manager {
     fn list_models(
         &self,
         context: WorkerEnvironmentContext,
+        params: agent_protocol::ModelListParams,
     ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
         Box::pin(async move {
             actor(&context)?;
+            if let Some(kind) = params.provider_kind {
+                if params.agent_id.is_some() {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Select either an Agent or a Provider",
+                    ));
+                }
+                if kind != AgentProviderKind::Kernel {
+                    return self
+                        .definitions
+                        .as_ref()
+                        .ok_or_else(|| {
+                            TalosError::new(
+                                ErrorCode::ServiceUnavailable,
+                                "Agent definitions unavailable",
+                            )
+                        })?
+                        .provider_models(&context, kind)
+                        .await;
+                }
+            }
+            if let (Some(id), Some(agents)) = (params.agent_id, &self.definitions) {
+                let harness = agents.router().harness(&id)?;
+                if let Some(catalog) = harness
+                    .model_catalog(agents.workspace(&context, &id)?)
+                    .await?
+                {
+                    return Ok(catalog);
+                }
+            }
             let config = self.snapshot();
-            Ok(ModelListResponse {
-                models: resolve_model_catalog(&config.llm),
-                default_model_selection: resolve_default_model_selection(&config.llm)?,
-            })
+            ModelListResponse::configured(&config, None)
         })
     }
     fn preview_resource(

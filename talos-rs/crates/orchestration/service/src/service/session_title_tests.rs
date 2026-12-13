@@ -9,6 +9,13 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             agent_protocol::AgentSessionTitleOutcome::Generated {
                 title: "Worker title".into(),
             },
+            false,
+            false,
+        ),
+        (
+            agent_protocol::AgentSessionTitleOutcome::Generated {
+                title: "Worker title".into(),
+            },
             true,
             false,
         ),

@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import "@/shared/i18n/setup";
+import { resetTalosClientFactory, setTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
+import { renderWithQueryClient } from "@/shared/test/query-wrapper";
+import { installRadixTestEnvironment, selectOption } from "./models/settingsTestUtils";
+import { SettingsAgentProvidersSection } from "./SettingsAgentProvidersSection";
+
+installRadixTestEnvironment();
+vi.mock("@/features/computers", () => ({
+  useComputers: () => ({ selectedId: "worker-b", scope: "test", selected: { available: true, displayName: "Worker B" } }),
+  useProductScope: () => "test",
+  useSelectedComputerId: () => "worker-b",
+}));
+
+const config = { get: vi.fn(), update: vi.fn() };
+const list = vi.fn();
+const target = { nodeId: "worker-b" };
+const model = { provider: "openai", id: "a" };
+
+beforeEach(() => {
+  const agentProviders = { list: vi.fn().mockResolvedValue({ data: [
+    { providerKind: "kernel", available: true }, { providerKind: "codex", available: true },
+  ] }) };
+  setTalosClientFactory(() => ({ config, agentProviders, models: { list } }) as unknown as TalosWebClient);
+  config.get.mockResolvedValue({ type: "agentProviders", config: {} });
+  config.update.mockResolvedValue({ type: "agentProviders", config: {} });
+  list.mockResolvedValue({
+    models: ["Alpha", "Beta"].map(name => ({
+      provider: model.provider, id: name[0].toLowerCase(), name,
+      selection_capabilities: { reasoning: "effort", default_reasoning_effort: "medium", reasoning_efforts: ["medium", "high"] },
+    })),
+    defaultModelSelection: { modelRef: model, reasoningEffort: "medium" },
+    permissionModes: ["askForApproval", "fullAccess"], defaultPermissionMode: "askForApproval",
+  });
+});
+
+afterEach(() => { cleanup(); resetTalosClientFactory(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("confirms a permission-only override on the selected Worker without pinning its dynamic model", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("button", { name: /Alpha/ });
+  expect(config.get).toHaveBeenCalledWith("agentProviders", target);
+  await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Codex");
+  await screen.findByRole("button", { name: /Alpha/ });
+  expect(list).toHaveBeenCalledWith({ ...target, providerKind: "codex" });
+  click("Default · Ask for approval");
+  click(/^Full access/);
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  click("Default · Ask for approval");
+  click(/^Full access/);
+  click("Save");
+  await waitFor(() => expect(config.update).toHaveBeenCalledWith({
+    type: "agentProviders", value: { providerKind: "codex", defaults: { permissionMode: "fullAccess" } },
+  }, target));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+});
+
+it("saves the only mapped permission when the native default is unmapped and no model is selectable", async () => {
+  list.mockResolvedValue({
+    models: [], permissionModes: ["askForApproval"],
+    defaultModelSelection: { modelRef: { provider: "codex", id: "" }, reasoningEffort: null, agentOptions: {} },
+  });
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await selectOption(await screen.findByRole("combobox", { name: "Agent Provider" }), "Codex");
+  fireEvent.click(await screen.findByRole("button", { name: "Provider default" }));
+  click(/^Ask for approval/);
+  click("Save");
+  await waitFor(() => expect(config.update).toHaveBeenCalledWith({
+    type: "agentProviders", value: { providerKind: "codex", defaults: { permissionMode: "askForApproval" } },
+  }, target));
+});
+
+it("binds an explicit effort to the displayed model without overriding permissions", async () => {
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  fireEvent.click(await screen.findByRole("button", { name: /Alpha/ }));
+  fireEvent.keyDown(screen.getByRole("slider", { name: "Reasoning depth" }), { key: "End" });
+  fireEvent.keyDown(document, { key: "Escape" });
+  click("Save");
+  await waitFor(() => expect(config.update).toHaveBeenCalledWith({
+    type: "agentProviders", value: { providerKind: "kernel", defaults: { model, reasoningEffort: "high" } },
+  }, target));
+});
+
+it("can reset stale defaults after catalog failure and warns before restoring unknown permissions", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  config.get.mockResolvedValue({ type: "agentProviders", config: { kernel: { model, permissionMode: "askForApproval" } } });
+  list.mockRejectedValueOnce(new Error("Model unavailable"));
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("alert");
+  fireEvent.click(await screen.findByRole("button", { name: "Use provider default" }));
+  click("Save");
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("may enable full access"));
+  expect(config.update).not.toHaveBeenCalled();
+  click("Save");
+  await waitFor(() => expect(config.update).toHaveBeenCalledWith({
+    type: "agentProviders", value: { providerKind: "kernel", defaults: null },
+  }, target));
+});

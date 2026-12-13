@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use talos_agent::AgentContext;
+use agent_protocol::AgentContext;
 use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::ProjectStore;
@@ -81,14 +81,15 @@ impl SessionService {
         self
     }
 
-    async fn validate_persisted_model_selection(&self, record: &SessionRecord) -> TalosResult<()> {
+    fn persisted_model_selection(
+        record: &SessionRecord,
+    ) -> TalosResult<&talos_types::ModelSelection> {
         record.conf.model_selection.as_ref().ok_or_else(|| {
             TalosError::internal("Session uses an incompatible persisted session format: missing modelSelection.").context(format!(
                 "session '{}' uses an incompatible persisted session format: missing modelSelection",
                 record.id
             ))
-        })?;
-        SessionConfigOverridePolicy::validate_conf(&record.conf)
+        })
     }
 
     fn base_config_snapshot(&self) -> TalosConfig {
@@ -103,24 +104,7 @@ impl SessionService {
     }
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
-        let base_config = self.base_config_snapshot();
-        let model_selection = record
-            .conf
-            .model_selection
-            .clone()
-            .ok_or_else(|| TalosError::internal("Session is missing its model selection."))?;
-        let configured_default_mode = UserPermissionMode::from(
-            &base_config
-                .agent
-                .kernel
-                .tools
-                .sandbox_policy
-                .user_permission_mode,
-        );
-        let effective_mode = record
-            .conf
-            .user_permission_mode
-            .unwrap_or(configured_default_mode);
+        let model_selection = Self::persisted_model_selection(record)?.clone();
         Ok(SessionInfo {
             agent_id: None,
             session_kind: record.session_kind,
@@ -131,8 +115,8 @@ impl SessionService {
             source_type: record.source_type.clone(),
             source_provider: record.source_provider.clone(),
             model_selection,
-            configured_default_mode,
-            effective_mode,
+            configured_default_mode: None,
+            effective_mode: record.conf.user_permission_mode,
             created_at: record.created_at,
             last_activity: record.last_activity,
             message_count: record.message_count,
@@ -333,7 +317,7 @@ impl SessionService {
         let records = self.session_store.list_session_records(&query).await?;
         let mut sessions = Vec::with_capacity(records.len());
         for record in &records {
-            self.validate_persisted_model_selection(record).await?;
+            SessionConfigOverridePolicy::validate_conf(&record.conf)?;
             let mut info = self.session_info(record).await?;
             if include_agent_identity {
                 info.agent_id = Some(record.agent_id.clone());
@@ -378,8 +362,7 @@ impl SessionService {
             Some(checkout) => Some(checkout),
             None => self.resolve_working_directory(record).await?,
         };
-        let info = self.session_info(record).await?;
-        let model_selection = info.model_selection;
+        let model_selection = Self::persisted_model_selection(record)?.clone();
         let session_context = self.build_agent_session_context(record).await?;
         Ok(AgentContext {
             tree_identity: record.tree_identity.clone(),
@@ -391,7 +374,7 @@ impl SessionService {
             environment: record.environment.clone(),
             model: None,
             model_selection,
-            permission_mode: info.effective_mode,
+            permission_mode: record.conf.user_permission_mode,
         })
     }
 
@@ -467,7 +450,8 @@ impl SessionService {
                 })
                 .await;
         }
-        self.validate_persisted_model_selection(&record).await?;
+        Self::persisted_model_selection(&record)?;
+        SessionConfigOverridePolicy::validate_conf(&record.conf)?;
         let patch = self.normalize_session_patch(&record, patch).await?;
         self.apply_session_patch(record, patch).await
     }
@@ -567,6 +551,21 @@ impl SessionService {
         Ok(patch)
     }
 
+    fn validate_permission_override(
+        catalog: &talos_types::ModelListResponse,
+        mode: Option<UserPermissionMode>,
+    ) -> TalosResult<()> {
+        if catalog.default_model_selection.agent_options.is_some()
+            && mode.is_some_and(|mode| !catalog.permission_modes.contains(&mode))
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Unsupported Agent permission mode",
+            ));
+        }
+        Ok(())
+    }
+
     async fn build_session_record(
         &self,
         params: CreateSessionParams,
@@ -588,16 +587,18 @@ impl SessionService {
         let session_id = params
             .session_id
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-        let requested_selection = params.model_selection;
-        let effective_selection = match requested_selection {
-            Some(selection) => selection,
-            None => {
-                worker
-                    .list_models(Self::environment_context(&params.user_id, None))
-                    .await?
-                    .default_model_selection
-            }
-        };
+        let catalog = worker
+            .list_models(
+                Self::environment_context(&params.user_id, Some(params.workspace_id.clone())),
+                agent_protocol::ModelListParams {
+                    agent_id: Some(params.target_agent.clone()),
+                    provider_kind: None,
+                },
+            )
+            .await?;
+        let effective_selection = params
+            .model_selection
+            .unwrap_or_else(|| catalog.default_model_selection.clone());
         let base_conf =
             SessionConfigOverridePolicy::single_model_selection_conf(&effective_selection);
         let mut conf = params
@@ -606,20 +607,21 @@ impl SessionService {
             .map(|patch_conf| SessionConfigOverridePolicy::merge_conf(&base_conf, patch_conf))
             .unwrap_or(base_conf);
         SessionConfigOverridePolicy::validate_conf(&conf)?;
+        Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
         let selection = conf.model_selection.get_or_insert(effective_selection);
-        let model = self
-            .model_info_for_selection(&params.execution_node_id, &params.user_id, selection)
-            .await?;
-        // Only an explicit child override gets the new model's default. Inherit the
-        // parent's selection exactly, including disabled reasoning, otherwise.
+        let model = Self::resolve_catalog_selection(catalog, selection)?;
+        // An explicit child override inherits the selected Kernel model's default.
+        // Native Agents own their reasoning options.
         if matches!(tree_identity, SessionTreeIdentity::Subagent { .. })
             && params
                 .conf
                 .is_some_and(|patch| patch.model_selection.is_some())
             && selection.reasoning_effort.is_none()
         {
-            selection.reasoning_effort = model.selection_capabilities.default_reasoning_effort;
-            selection.resolve_reasoning(&model)?;
+            if let Some(model) = model {
+                selection.reasoning_effort = model.selection_capabilities.default_reasoning_effort;
+                selection.resolve_reasoning(&model)?;
+            }
         }
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
@@ -656,15 +658,46 @@ impl SessionService {
         mut record: SessionRecord,
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
+        if patch.reset_permission_mode {
+            if patch
+                .conf
+                .as_ref()
+                .is_some_and(|conf| conf.user_permission_mode.is_some())
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Cannot set and reset Session permissions together.",
+                ));
+            }
+            record.conf.user_permission_mode = None;
+        }
         if let Some(conf) = patch.conf.as_ref() {
             SessionConfigOverridePolicy::validate_conf(conf)?;
-        }
-        let patch_conf = patch.conf.as_ref().cloned().unwrap_or_default();
-        record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, &patch_conf);
-        let next_selection = SessionConfigOverridePolicy::extract_model_selection(&record.conf)?;
-        if let Some(selection) = next_selection.as_ref() {
-            self.model_info_for_selection(&record.execution_node_id, &record.user_id, selection)
-                .await?;
+            let native_override = conf.user_permission_mode.is_some()
+                && Self::persisted_model_selection(&record)?
+                    .agent_options
+                    .is_some();
+            if conf.model_selection.is_some() || native_override {
+                let catalog = self
+                    .worker_environment(&record.execution_node_id, &record.user_id)
+                    .await?
+                    .list_models(
+                        Self::environment_context(
+                            &record.user_id,
+                            Some(record.workspace_id.clone()),
+                        ),
+                        agent_protocol::ModelListParams {
+                            agent_id: Some(record.agent_id.clone()),
+                            provider_kind: None,
+                        },
+                    )
+                    .await?;
+                Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
+                if let Some(selection) = &conf.model_selection {
+                    Self::resolve_catalog_selection(catalog, selection)?;
+                }
+            }
+            record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
         }
         if let Some(current_directory_patch) = &patch.current_directory {
             match current_directory_patch {

@@ -437,7 +437,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         node_id: id.clone(),
         token: registration.lease_token.clone(),
     };
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
+    let adapter = talos_worker::AgentHarnessRpcAdapter::new(talos_worker::WorkerExecution::new(
         id.clone(),
         Arc::new(std::sync::RwLock::new(config.clone())),
         Vec::new(),
@@ -452,9 +452,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     let transport = gateway.clone();
     let stop = worker_stop.clone();
     let worker = tokio::spawn(async move {
-        transport
-            .run_execution_connection(auth, adapter, stop, None)
-            .await
+        talos_worker::run_execution_connection(&transport, auth, adapter, stop, None).await
     });
     wait_for("network Worker published", async || {
         gateway

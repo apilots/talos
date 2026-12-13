@@ -3,7 +3,7 @@ use super::*;
 impl Manager {
     pub(super) fn execution_history(
         &self,
-    ) -> TalosResult<&talos_store::execution::WorkerExecutionStore> {
+    ) -> TalosResult<&talos_agent_store::WorkerExecutionStore> {
         self.history.as_deref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,

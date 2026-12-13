@@ -3,7 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeft,
   Award,
-  Bot,
+  Bot, Users,
   Boxes,
   Brush,
   Cpu,
@@ -53,6 +53,7 @@ const personalNavigation: SettingsNavigationItem[] = [
   { id: "account", icon: UserCircle, external: true },
   { id: "appearance", icon: Brush },
   { id: "models", icon: Bot },
+  { id: "agent-providers", icon: Users },
   { id: "personalization", icon: UserRoundCog },
 ];
 
@@ -75,7 +76,7 @@ export function SettingsNavigation({ activeSection, canManageConfig, canManageRu
   const [accountOpenError, setAccountOpenError] = useState(false);
   const visiblePersonalNavigation = canManageConfig
     ? personalNavigation
-    : personalNavigation.filter((item) => item.id !== "models");
+    : personalNavigation.filter((item) => item.id !== "models" && item.id !== "agent-providers");
   const visibleExtensionNavigation = canManageConfig
     ? extensionNavigation
     : extensionNavigation.filter((item) => item.id !== "web-search");

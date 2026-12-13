@@ -59,6 +59,7 @@ export class LiveTurnProjection {
           event.payload.data.delta,
         );
         break;
+      case "messageSnapshot":
       case "messageCompleted":
         this.upsertMessage(event.payload.data);
         break;

@@ -80,7 +80,7 @@ describe("useUpdateSessionModelMutation", () => {
     );
     const { queryClient, wrapper } = createQueryHarness();
     const connectionKey = useAppStore((state) => connectionScope(state.connection));
-    const sessionKey = chatKeys.session(connectionKey, "session-1");
+    const sessionKey = chatKeys.conversation(connectionKey, "session-1");
     queryClient.setQueryData(sessionKey, { owner: "server", session: {
       modelSelection: {
         modelRef: { provider: "deepseek", id: "deepseek-v4-flash" },
@@ -110,7 +110,7 @@ describe("useUpdateSessionModelMutation", () => {
       () => new Promise<void>((resolve) => resolvers.push(resolve)),
     );
     const { queryClient, wrapper } = createQueryHarness();
-    const sessionKey = chatKeys.session(useAppStore((state) => connectionScope(state.connection)), "session-1");
+    const sessionKey = chatKeys.conversation(useAppStore((state) => connectionScope(state.connection)), "session-1");
     queryClient.setQueryData(sessionKey, { owner: "server", session: {
       modelSelection: {
         modelRef: { provider: "deepseek", id: "deepseek-v4-flash" },
@@ -204,13 +204,13 @@ describe("useSessionActions", () => {
     } as SessionInfo;
     apiMocks.compactSession.mockResolvedValue(compactedSession);
     const { queryClient, wrapper } = createQueryHarness();
-    const sessionKey = chatKeys.session(useAppStore((state) => connectionScope(state.connection)), "session-1");
-    queryClient.setQueryData(sessionKey, { owner: "server", session: previousSession });
+    const sessionKey = chatKeys.conversation(useAppStore((state) => connectionScope(state.connection)), "session-1");
+    queryClient.setQueryData(sessionKey, { owner: "server", session: { ...previousSession, agentId: "reviewer" } });
     const { result } = renderHook(() => useSessionActions("session-1"), { wrapper });
 
     await act(async () => result.current.compact.mutateAsync());
 
-    expect(queryClient.getQueryData(sessionKey)).toEqual({ owner: "server", session: compactedSession });
+    expect(queryClient.getQueryData(sessionKey)).toEqual({ owner: "server", session: { ...compactedSession, agentId: "reviewer" } });
   });
 });
 

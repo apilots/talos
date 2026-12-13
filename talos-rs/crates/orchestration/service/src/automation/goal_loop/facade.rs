@@ -79,9 +79,7 @@ impl TalosService {
         // be used from another CLI while the original owner finishes its turn.
         let _ownership = if start_goal || created_loop {
             let ownership = self.turns.pin_session(&session.id)?;
-            if let Some(owner) = self.turns.session_owner() {
-                owner.select_for_scan(&session.id);
-            }
+            self.turns.select_session_for_scan(&session.id);
             ownership
         } else {
             None
@@ -183,6 +181,9 @@ impl TalosService {
             .collect::<std::collections::BTreeSet<_>>();
         for id in sessions {
             let result: ServiceResult<()> = async {
+                if !self.turns.includes_session_in_scan(&id) {
+                    return Ok(());
+                }
                 let Some(session) = self.sessions.load_record(&id).await? else {
                     return Ok(());
                 };
@@ -193,8 +194,12 @@ impl TalosService {
                     result => result?,
                 }
                 let ownership = if let Some(owner) = owner.as_ref() {
-                    let Some(lease) = owner.try_for_scan(&session.id)? else {
-                        return Ok(());
+                    let lease = match owner.pin(&session.id) {
+                        Ok(lease) => lease,
+                        Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => {
+                            return Ok(());
+                        }
+                        Err(error) => return Err(error),
                     };
                     self.turns.recover_if_orphan(&session).await?;
                     Some(lease)

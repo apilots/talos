@@ -33,7 +33,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
                 .with_worktrees(Arc::new(
                     talos_worker::workspace::WorkerWorktreeService::new(
                         Arc::new(
-                            talos_store::execution::WorkerExecutionStore::open(
+                            talos_agent_store::WorkerExecutionStore::open(
                                 &home.path().join("worker.sqlite"),
                             )
                             .await
@@ -143,6 +143,16 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         std::path::PathBuf::from(workspace().await.unwrap().user_workspace_dir),
         home.path().join("pc-files/user-1")
     );
+    let mut fork = record.clone();
+    fork.id = "retained-namespace".into();
+    service
+        .session_store
+        .insert_session_with_fork_boundary(&fork, "anonymous", 1)
+        .await
+        .unwrap();
+    let scope = service.build_agent_session_context(&fork).await.unwrap();
+    assert_eq!(scope.workspace.user_id, "anonymous");
+    assert!(scope.workspace.root.as_os_str().is_empty());
     config
         .write()
         .unwrap()

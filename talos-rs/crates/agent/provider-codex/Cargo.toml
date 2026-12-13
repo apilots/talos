@@ -1,0 +1,15 @@
+[package]
+name = "talos-agent-provider-codex"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Codex ACP launch profile for Talos"
+
+[dependencies]
+talos-agent-provider-acp.workspace = true
+talos-error.workspace = true
+
+[lints]
+workspace = true

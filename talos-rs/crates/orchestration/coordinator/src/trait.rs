@@ -1,8 +1,8 @@
-use async_trait::async_trait;
-use talos_agent::{
+use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
     AgentRunParams, AgentSessionContext,
 };
+use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::TalosResult;
 
@@ -59,7 +59,7 @@ pub trait AgentCoordinator: Send + Sync {
     async fn session_harness(
         &self,
         context: &AgentSessionContext,
-    ) -> TalosResult<std::sync::Arc<dyn talos_agent::AgentHarness>> {
+    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::AgentHarness>> {
         let _ = context;
         Err(talos_error::TalosError::internal(
             "Coordinator does not provide Session maintenance",

@@ -1,21 +1,9 @@
 //! Worker-owned immutable desktop streams. Account/node routing stays outside this crate.
 use super::*;
 use crate::rfb::RfbInput;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    sync::mpsc,
-};
+use agent_protocol::DesktopTransport;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-pub struct DesktopTransport {
-    pub incoming: mpsc::Receiver<TalosResult<Vec<u8>>>,
-    pub outgoing: mpsc::Sender<Vec<u8>>,
-    pub stopped: CancellationToken,
-}
-impl Drop for DesktopTransport {
-    fn drop(&mut self) {
-        self.stopped.cancel();
-    }
-}
 pub type DesktopConnector =
     Arc<dyn Fn(WorkerDesktopOpen) -> BrowserFuture<'static, DesktopTransport> + Send + Sync>;
 pub(super) struct View {

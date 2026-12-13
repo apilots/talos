@@ -1,13 +1,14 @@
 //! Local two-product acceptance: real product routers over the outbound relay socket.
 use super::*;
 use crate::TalosApplicationRuntime;
-use agent_client::{AgentNodeLeaseUpdate, AgentTlsTrust};
+use agent_client::AgentTlsTrust;
 use agent_protocol::{CreateNodeRequest, Deployment, NodeAuth, RegisterParams};
 use axum::{
     body::{to_bytes, Body},
     http::Request,
 };
 use std::fs;
+use talos_worker::AgentNodeLeaseUpdate;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 

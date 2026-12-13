@@ -73,12 +73,18 @@ describe("ChatComposer controls", () => {
 
   it("changes the current agent access mode", () => {
     const onPermissionModeChange = vi.fn();
-    renderComposer({ permissionMode: "askForApproval", onPermissionModeChange });
+    renderComposer({ defaultPermissionMode: "fullAccess", permissionMode: "askForApproval", onPermissionModeChange });
 
     fireEvent.click(screen.getByRole("button", { name: /ask for approval/i }));
     fireEvent.click(screen.getByRole("button", { name: /approve for me/i }));
 
     expect(onPermissionModeChange).toHaveBeenCalledWith("approveForMe");
+  });
+
+  it("does not present a guessed permission mode while the worker is offline", () => {
+    renderComposer({ disabled: true, defaultPermissionMode: "fullAccess", onPermissionModeChange: vi.fn() });
+    expect(screen.getByText("Permissions unavailable")).toBeVisible();
+    expect(screen.queryByText(/Full access/)).toBeNull();
   });
 
   it("closes the project picker when clicking outside the composer", () => {

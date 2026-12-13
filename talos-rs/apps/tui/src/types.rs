@@ -175,6 +175,7 @@ pub(crate) enum PastedImageState {
 
 pub(crate) struct SessionHistoryLoad {
     pub(crate) history: SessionHistoryResponse,
+    pub(crate) catalog: Option<TalosResult<talos_sdk::ModelListResponse>>,
     pub(crate) live_recovery: Option<TalosResult<RecoverTimelineResponse>>,
 }
 

@@ -16,13 +16,115 @@ pub struct ModelListRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    /// Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
+    #[serde(
+        default,
+        rename = "providerKind",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(rename = "providerKind", optional)]
+    pub provider_kind: Option<crate::AgentProviderKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelListResponse {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::UserPermissionMode>>", optional)]
+    pub permission_modes: Vec<crate::UserPermissionMode>,
+    /// The default when the Session has no explicit permission override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_permission_mode: Option<crate::UserPermissionMode>,
+    /// Negotiated operations for an Agent-owned Session, independent of model choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_capabilities: Option<AgentSessionCapabilities>,
+    /// Input kinds advertised by a Provider that manages its own model catalog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ModelInputKind>>", optional)]
+    pub agent_input: Vec<ModelInputKind>,
     pub models: Vec<ModelInfo>,
     pub default_model_selection: ModelSelection,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
+    pub agent_options: Vec<AgentConfigOption>,
+}
+
+impl ModelListResponse {
+    pub fn configured(
+        config: &TalosConfig,
+        bound_permission_mode: Option<crate::UserPermissionMode>,
+    ) -> crate::TalosResult<Self> {
+        let defaults = config
+            .agent
+            .providers
+            .get(&crate::AgentProviderKind::Kernel);
+        let default_model_selection =
+            match defaults.and_then(ModelSelection::from_provider_defaults) {
+                Some(selection) => selection,
+                None => resolve_default_model_selection(&config.llm)?,
+            };
+        let default_permission_mode = bound_permission_mode.unwrap_or_else(|| {
+            config
+                .agent
+                .default_kernel_permission_mode(&config.agent.kernel)
+                .into()
+        });
+        Ok(Self {
+            permission_modes: crate::UserPermissionMode::ALL.to_vec(),
+            default_permission_mode: Some(default_permission_mode),
+            agent_capabilities: None,
+            agent_input: Vec::new(),
+            agent_options: Vec::new(),
+            models: resolve_model_catalog(&config.llm),
+            default_model_selection,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionCapabilities {
+    pub dynamic_input: bool,
+    pub background_work: bool,
+    pub native_history: bool,
+    pub account_status: bool,
+}
+
+/// Opaque identifiers and booleans are distinct, including identifiers like "false".
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum AgentConfigValue {
+    Id(String),
+    Boolean(bool),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConfigChoice {
+    pub value: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub group_id: Option<String>,
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permission_mode: Option<crate::UserPermissionMode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConfigOption {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub current: AgentConfigValue,
+    pub choices: Vec<AgentConfigChoice>,
 }
 
 /// Selects a model and the reasoning policy applied to requests using it.
@@ -31,14 +133,27 @@ pub struct ModelListResponse {
 pub struct ModelSelection {
     pub model_ref: ModelRef,
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Present only for Provider-managed choices. An empty model ID delegates
+    /// selection to the Provider when it has not advertised a model selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_options: Option<std::collections::BTreeMap<String, AgentConfigValue>>,
 }
 
 impl ModelSelection {
     pub fn new(model_ref: ModelRef, reasoning_effort: Option<ReasoningEffort>) -> Self {
         Self {
+            agent_options: None,
             model_ref,
             reasoning_effort,
         }
+    }
+
+    pub fn from_provider_defaults(defaults: &talos_config::AgentProviderDefaults) -> Option<Self> {
+        Some(Self::new(
+            defaults.model.clone()?,
+            defaults.reasoning_effort,
+        ))
     }
 
     pub fn without_reasoning(model_ref: ModelRef) -> Self {
@@ -49,6 +164,7 @@ impl ModelSelection {
     pub fn from_model(model_ref: ModelRef, model: &ProviderModelConfig) -> Self {
         let capabilities = model.selection_capabilities();
         Self {
+            agent_options: None,
             model_ref,
             reasoning_effort: capabilities.default_reasoning_effort,
         }
@@ -76,7 +192,10 @@ impl ModelSelection {
         &self,
         model: &ModelInfo,
     ) -> crate::TalosResult<Option<ReasoningEffort>> {
-        if self.model_ref.provider != model.provider || self.model_ref.id != model.model.id {
+        if self.agent_options.is_some()
+            || self.model_ref.provider != model.provider
+            || self.model_ref.id != model.model.id
+        {
             return Err(crate::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!(
@@ -93,9 +212,21 @@ impl ModelSelection {
     }
 }
 
+/// Meaning of an omitted reasoning effort for a model with graded reasoning.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ReasoningReset {
+    Off,
+    Inherit,
+    Required,
+}
+
 /// Adds provider identity to canonical configured model metadata.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 pub struct ModelInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reasoning_reset: Option<ReasoningReset>,
     pub provider: String,
     /// Display label only; routing continues to use provider.
     #[serde(default)]
@@ -113,6 +244,7 @@ impl ModelInfo {
         Self {
             provider: provider.into(),
             provider_name: None,
+            reasoning_reset: None,
             selection_capabilities: model.selection_capabilities(),
             model,
         }

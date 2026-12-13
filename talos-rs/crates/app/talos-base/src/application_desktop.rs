@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use agent_client::AgentNodeClient;
 use agent_protocol::AgentFuture;
+use agent_protocol::DesktopTransport;
 use talos_auth::AuthService;
-use talos_browser::DesktopTransport;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{Actor, DesktopIngress};
 use talos_types::{DesktopReservation, DesktopStreamBinding};

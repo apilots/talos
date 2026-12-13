@@ -78,7 +78,7 @@ function AgentDetail({ agent, computerId, back }: { agent: Agent; computerId: st
 }
 
 export function SubagentsPanel({ sessionId, visible }: { sessionId: string; visible: boolean }) {
-  const { data: root } = useSessionQuery(sessionId, false);
+  const { data: root } = useSessionQuery(sessionId, false, { includeAgentIdentity: true });
   return root ? <SubagentBrowser key={root.nodeId} sessionId={sessionId} computerId={root.nodeId} visible={visible} /> : null;
 }
 

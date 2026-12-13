@@ -21,14 +21,15 @@ fn session_info() -> SessionInfo {
         source_type: talos_types::talos::SessionSourceType::Cli,
         source_provider: talos_types::talos::SessionSourceProvider::Cli,
         model_selection: ModelSelection {
+            agent_options: None,
             model_ref: ModelRef {
                 provider: "mock".to_string(),
                 id: "qwen-plus".to_string(),
             },
             reasoning_effort: None,
         },
-        configured_default_mode: talos_types::UserPermissionMode::FullAccess,
-        effective_mode: talos_types::UserPermissionMode::FullAccess,
+        configured_default_mode: None,
+        effective_mode: Some(talos_types::UserPermissionMode::FullAccess),
         created_at: 1,
         last_activity: 2,
         message_count: 3,
@@ -143,4 +144,16 @@ fn status_preserves_explicit_session_reasoning_off_over_model_default() {
     let card = render_status_card(&snapshot);
     assert!(card.contains("reasoning off"));
     assert!(!card.contains("reasoning high"));
+}
+
+#[test]
+fn native_status_uses_agent_permissions_without_kernel_model_metadata() {
+    let app = TuiApp::build(None);
+    let mut session = session_info();
+    session.model_selection.agent_options = Some(Default::default());
+    session.model_selection.model_ref.id.clear();
+    session.effective_mode = None;
+    let snapshot = TuiStatusSnapshot::from_app(&app, Some(&session), &auth_session()).unwrap();
+    let card = render_status_card(&snapshot);
+    assert!(card.contains("Permissions:      Agent managed"));
 }

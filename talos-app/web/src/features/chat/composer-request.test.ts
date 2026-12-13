@@ -4,6 +4,7 @@ import { restoreComposerRequest } from "./composer-request";
 
 it("restores the exact request needed to retry composer admission", () => {
   const request = createInitialTurnRequest("session-1", "Continue", {
+    modelSelection: { modelRef: { provider: "fixture", id: "" }, reasoningEffort: null, agentOptions: { style: "false", fast: false } },
     nodeId: "computer-1", fileIds: ["file-1"], skillSelection: { name: "goal", path: "/skills/goal/SKILL.md" },
   });
   expect(restoreComposerRequest(JSON.stringify(request))).toEqual(request);
@@ -12,6 +13,7 @@ it("restores the exact request needed to retry composer admission", () => {
 it.each([
   null,
   { input: { content: "invalid" } },
+  { modelSelection: { modelRef: { provider: "test", id: "" }, reasoningEffort: null, agentOptions: { fast: 0 } } },
   { input: { content: [{ type: "file", fileId: 7 }] } },
   { modelSelection: { modelRef: { provider: "test" }, reasoningEffort: "high" } },
 ])("rejects corrupt saved requests before rendering or replay", (invalid) => {

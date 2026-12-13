@@ -79,7 +79,7 @@ describe("useToggleSessionPinMutation", () => {
     );
 
     const { queryClient, wrapper, connectionKey, sessionsKey } = createHarness();
-    const detailKeyA = chatKeys.session(connectionKey, "session-a");
+    const detailKeyA = chatKeys.conversation(connectionKey, "session-a");
     queryClient.setQueryData<SessionListEntry[]>(sessionsKey, [
       makeListEntry("session-a", false, true),
       makeListEntry("session-b", false, false),
@@ -138,7 +138,7 @@ describe("useToggleSessionPinMutation", () => {
     );
 
     const { queryClient, wrapper, connectionKey, sessionsKey } = createHarness();
-    const detailKeyA = chatKeys.session(connectionKey, "session-a");
+    const detailKeyA = chatKeys.conversation(connectionKey, "session-a");
     queryClient.setQueryData<SessionListEntry[]>(sessionsKey, [
       makeListEntry("session-a", false, false),
     ]);

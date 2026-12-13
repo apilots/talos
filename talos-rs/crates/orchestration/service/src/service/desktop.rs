@@ -162,7 +162,7 @@ impl TalosService {
         actor: &Actor,
         ticket: String,
         expected_stream: Option<&str>,
-    ) -> TalosResult<talos_browser::DesktopTransport> {
+    ) -> TalosResult<agent_protocol::DesktopTransport> {
         if uuid::Uuid::parse_str(&ticket).is_err() {
             return Err(denied());
         }

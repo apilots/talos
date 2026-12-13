@@ -20,12 +20,13 @@ tracing = "0.1"
 async-trait = "0.1"
 
 [dev-dependencies]
+talos-agent-store.workspace = true
 talos-worker.workspace = true
 talos-service = { workspace = true, features = ["product", "control-plane"] }
 mockall = "0.12"
 opendal = { workspace = true, features = ["services-memory"] }
 agent-protocol = { workspace = true }
-talos-agent = { path = "../../orchestration/agent" }
+talos-agent = { path = "../../agent/harness" }
 talos-agent-kernel = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
 talos-coordinator = { path = "../../orchestration/coordinator" }

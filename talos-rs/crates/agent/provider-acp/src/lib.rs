@@ -1,0 +1,361 @@
+//! Shared ACP SDK-backed Talos Agent Provider.
+
+mod account;
+mod binding;
+mod configuration;
+mod connection;
+mod files;
+mod input;
+mod interaction;
+mod native;
+mod output;
+mod permissions;
+mod session;
+mod v1;
+mod work;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use agent_client_protocol::AcpAgentConfig;
+use talos_agent::{
+    AgentCapabilities, AgentOperationControl, AgentProvider, AgentResult, AgentSessionContext,
+    AgentUserActionKind, AgentUserContentKind,
+};
+use talos_error::{ErrorCode, TalosError};
+use talos_memory::UserWorkspaceMemoryReader;
+use tokio::sync::Mutex;
+
+pub use permissions::PermissionMapping;
+pub use session::AcpSession;
+pub use talos_types::UserPermissionMode;
+
+/// Ordinary launch configuration and authorized Worker collaborators.
+/// ACP SDK objects remain private to this library.
+pub struct AcpProviderParams {
+    pub provider_id: String,
+    pub command: PathBuf,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub state_root: PathBuf,
+    pub attachment_reader: input::AttachmentReaderResolver,
+    pub save_file: files::SaveFile,
+    pub file_limits: talos_config::FileStorageLimits,
+    pub memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
+}
+
+/// Shared ACP implementation used by external Agent launch profiles.
+#[derive(Clone)]
+pub struct AcpProvider {
+    discover_on_new: bool,
+    terminal_stop_grace: Option<std::time::Duration>,
+    inner: Arc<ProviderInner>,
+}
+
+struct ProviderInner {
+    provider_id: String,
+    launch: AcpAgentConfig,
+    allow_v1: bool,
+    permissions: PermissionMapping,
+    state_root: PathBuf,
+    attachment_reader: input::AttachmentReaderResolver,
+    save_file: files::SaveFile,
+    file_limits: talos_config::FileStorageLimits,
+    memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
+    capabilities: AgentCapabilities,
+    started: Mutex<Option<StartedProvider>>,
+}
+
+struct StartedProvider {
+    control: AgentOperationControl,
+    connection: Option<connection::Connection>,
+}
+
+impl ProviderInner {
+    async fn existing_handle(&self) -> Option<connection::Handle> {
+        self.started
+            .lock()
+            .await
+            .as_ref()?
+            .connection
+            .as_ref()
+            .and_then(connection::Connection::handle)
+    }
+
+    async fn handle(&self) -> AgentResult<connection::Handle> {
+        let mut started = self.started.lock().await;
+        let provider = started.as_mut().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                "ACP Provider has not started",
+            )
+        })?;
+        if let Some(handle) = provider
+            .connection
+            .as_ref()
+            .and_then(connection::Connection::handle)
+        {
+            return Ok(handle);
+        }
+        let connection = connection::Connection::start(
+            self.launch.clone(),
+            self.allow_v1,
+            provider.control.clone(),
+        )
+        .await?;
+        provider
+            .connection
+            .insert(connection)
+            .handle()
+            .ok_or_else(connection::disconnected)
+    }
+}
+
+impl AcpProvider {
+    /// Prepare an instance without starting a process or reading native history.
+    pub fn new(params: AcpProviderParams, permissions: PermissionMapping) -> AgentResult<Self> {
+        Self::prepare(params, false, permissions)
+    }
+
+    /// Allow the SDK to negotiate V1 for profiles with a V1-only native endpoint.
+    pub fn with_v1_fallback(
+        params: AcpProviderParams,
+        permissions: PermissionMapping,
+    ) -> AgentResult<Self> {
+        Self::prepare(params, true, permissions)
+    }
+
+    /// Opt in only for adapters that discard an unprompted session on close.
+    pub fn discover_on_new(mut self) -> Self {
+        self.discover_on_new = true;
+        self
+    }
+
+    /// Opt in when closing a Session alone can leave detached shells behind.
+    pub fn with_terminal_stop_grace(mut self, grace: std::time::Duration) -> Self {
+        self.terminal_stop_grace = Some(grace);
+        self
+    }
+
+    /// Supply the existing Harness title hook without invoking a Worker model.
+    pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
+        let provider = self.clone();
+        Arc::new(move |params| {
+            let provider = provider.clone();
+            Box::pin(async move {
+                Ok(provider.session_title(&params.session).await?.map(|title| {
+                    agent_protocol::AgentSessionTitleResult {
+                        outcome: agent_protocol::AgentSessionTitleOutcome::Generated { title },
+                        model_usage: None,
+                    }
+                }))
+            })
+        })
+    }
+
+    async fn session_title(&self, context: &AgentSessionContext) -> AgentResult<Option<String>> {
+        let Some(connection) = self.inner.existing_handle().await else {
+            return Ok(None);
+        };
+        let path = binding::path(&self.inner.state_root, &self.inner.provider_id, context);
+        let Some(binding) = binding::Binding::load(&path)? else {
+            return Ok(None);
+        };
+        Ok(connection.title(&binding.session_id).await)
+    }
+
+    fn prepare(
+        params: AcpProviderParams,
+        allow_v1: bool,
+        permissions: PermissionMapping,
+    ) -> AgentResult<Self> {
+        if params.provider_id.trim().is_empty() || params.command.as_os_str().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP Provider identity and command must not be empty",
+            ));
+        }
+        if !params.state_root.is_absolute() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidPath,
+                "ACP Provider state directory must be absolute",
+            ));
+        }
+        Ok(Self {
+            discover_on_new: false,
+            terminal_stop_grace: None,
+            inner: Arc::new(ProviderInner {
+                provider_id: params.provider_id,
+                allow_v1,
+                permissions,
+                launch: AcpAgentConfig::new(params.command)
+                    .args(params.args)
+                    .envs(params.env),
+                state_root: params.state_root,
+                attachment_reader: params.attachment_reader,
+                save_file: params.save_file,
+                file_limits: params.file_limits,
+                memory_reader: params.memory_reader,
+                capabilities: AgentCapabilities {
+                    rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
+                    dynamic_input: true,
+                    native_sessions: true,
+                    user_actions: vec![
+                        AgentUserActionKind::ExternalPermission,
+                        AgentUserActionKind::Question,
+                    ],
+                    ..AgentCapabilities::default()
+                },
+                started: Mutex::new(None),
+            }),
+        })
+    }
+}
+
+impl AgentProvider for AcpProvider {
+    type Session = AcpSession;
+
+    fn capabilities(&self) -> &AgentCapabilities {
+        &self.inner.capabilities
+    }
+
+    async fn supports_dynamic_input(&self) -> bool {
+        self.inner
+            .existing_handle()
+            .await
+            .is_some_and(|handle| handle.capabilities().dynamic_input)
+    }
+
+    async fn start(&self, control: AgentOperationControl) -> AgentResult<()> {
+        // Cold Session maintenance needs local bindings only. Keep the Provider
+        // task scope for the first operation that needs the SDK connection.
+        self.inner
+            .started
+            .lock()
+            .await
+            .get_or_insert(StartedProvider {
+                control,
+                connection: None,
+            });
+        Ok(())
+    }
+
+    async fn model_catalog(
+        &self,
+        workspace: &talos_config::EffectiveWorkspace,
+        agent_id: &str,
+        session_id: Option<&str>,
+    ) -> AgentResult<Option<talos_types::ModelListResponse>> {
+        let connection = self.inner.handle().await?;
+        let binding = if let Some(session_id) = session_id {
+            let path = binding::path(
+                &self.inner.state_root,
+                &self.inner.provider_id,
+                &AgentSessionContext {
+                    workspace: workspace.clone(),
+                    agent_id: agent_id.into(),
+                    session_id: session_id.into(),
+                    definition: None,
+                },
+            );
+            binding::Binding::load(&path)?
+        } else {
+            None
+        };
+        let live = binding
+            .as_ref()
+            .and_then(|b| connection.options(&b.session_id));
+        let mut agent_options = match live {
+            Some(options) => configuration::project(&options)?,
+            None => {
+                talos_fs::create_directory(&workspace.root, true)?;
+                configuration::discover(&connection, &workspace.root, self.discover_on_new).await?
+            }
+        };
+        let (permission_modes, default_permission_mode) = self.inner.permissions.catalog(
+            &mut agent_options,
+            binding.as_ref().and_then(|b| b.restore_mode.as_deref()),
+        );
+        let id = agent_options
+            .iter()
+            .find_map(|option| match &option.current {
+                talos_types::AgentConfigValue::Id(id)
+                    if option.category.as_deref() == Some("model") =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        use talos_types::ModelInputKind;
+        let prompt = connection.prompt_capabilities();
+        let mut agent_input = vec![ModelInputKind::Text];
+        if prompt.image.is_some() {
+            agent_input.push(ModelInputKind::Image);
+        }
+        if prompt.audio.is_some() {
+            agent_input.push(ModelInputKind::Audio);
+        }
+        if prompt.embedded_context.is_some() {
+            agent_input.push(ModelInputKind::File);
+        }
+        let (models, reasoning_effort) =
+            configuration::models(&self.inner.provider_id, &agent_options, &agent_input);
+        Ok(Some(talos_types::ModelListResponse {
+            permission_modes,
+            default_permission_mode,
+            agent_capabilities: Some(connection.capabilities()),
+            agent_input,
+            models,
+            default_model_selection: talos_types::ModelSelection {
+                model_ref: talos_types::ModelRef {
+                    provider: self.inner.provider_id.clone(),
+                    id,
+                },
+                reasoning_effort,
+                agent_options: Some(BTreeMap::new()),
+            },
+            agent_options,
+        }))
+    }
+
+    async fn session(
+        &self,
+        context: AgentSessionContext,
+        control: AgentOperationControl,
+    ) -> AgentResult<Self::Session> {
+        Ok(AcpSession::new(
+            context,
+            control,
+            self.inner.clone(),
+            self.terminal_stop_grace,
+        ))
+    }
+
+    async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
+        let started = self.inner.started.lock().await.take();
+        if let Some(connection) = started.and_then(|provider| provider.connection) {
+            connection.shutdown().await?;
+        }
+        Ok(())
+    }
+}
+
+fn sdk_error(error: agent_client_protocol::Error) -> TalosError {
+    use agent_client_protocol::ErrorCode as AcpError;
+    let code = match error.code {
+        AcpError::REQUEST_CANCELLED => ErrorCode::Cancelled,
+        AcpError::AUTH_REQUIRED => ErrorCode::Unauthenticated,
+        AcpError::RESOURCE_NOT_FOUND => ErrorCode::ResourceNotFound,
+        AcpError::INVALID_REQUEST | AcpError::INVALID_PARAMS | AcpError::METHOD_NOT_FOUND => {
+            ErrorCode::InvalidRequest
+        }
+        _ => ErrorCode::ProviderUnavailable,
+    };
+    TalosError::from_source(code, format!("ACP Agent operation failed: {error}"), error)
+}
+
+fn cancelled() -> TalosError {
+    TalosError::new(ErrorCode::Cancelled, "ACP Agent operation was cancelled")
+}

@@ -10,10 +10,7 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
         .create(context(), create())
         .await
         .unwrap();
-    let harness = worker
-        .agent_definitions()
-        .harness(&definition.agent_id)
-        .unwrap();
+    let harness = worker.router.harness(&definition.agent_id).unwrap();
     let root = run(&worker, &definition.agent_id, "ignored");
     let root_id = root.context.session.session_id.clone();
     admit(harness.as_ref(), root.clone()).await;
@@ -94,10 +91,7 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
         .create(context(), create())
         .await
         .unwrap();
-    let harness = worker
-        .agent_definitions()
-        .harness(&definition.agent_id)
-        .unwrap();
+    let harness = worker.router.harness(&definition.agent_id).unwrap();
     let root = run(&worker, &definition.agent_id, "ignored");
     admit(harness.as_ref(), root.clone()).await;
     let mut child = root.clone();
@@ -155,7 +149,7 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
 async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_parent() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
-    let harness = worker.agent_definitions().harness("default").unwrap();
+    let harness = worker.router.harness("default").unwrap();
     let mut child = run(&worker, "default", "ordinary-child");
     child.context.working_directory = None;
     child.context.tree_identity = SessionTreeIdentity::Subagent {

@@ -1,4 +1,6 @@
 import type {
+  AgentProviderDefaults,
+  AgentProviderKind,
   ConfigResponse,
   LlmConfig,
   ProfileReadResponse,
@@ -6,6 +8,7 @@ import type {
 } from "@talos/sdk-browser";
 import { getServerTalosClient, getTalosClient } from "@/shared/api/client";
 
+export type AgentProvidersConfigResponse = Extract<ConfigResponse, { type: "agentProviders" }>;
 export type LlmConfigResponse = Extract<ConfigResponse, { type: "llm" }>;
 export type WebSearchConfigResponse = Extract<ConfigResponse, { type: "webSearch" }>;
 
@@ -26,6 +29,22 @@ function expectConfigResponse<T extends ConfigResponse["type"]>(
     throw new Error(`Expected ${label} config response.`);
   }
   return response as Extract<ConfigResponse, { type: T }>;
+}
+
+export async function getAgentProvidersConfig(nodeId: string) {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(await client.config.get("agentProviders"), "agentProviders", "Agent Providers");
+}
+
+export async function updateAgentProviderDefaults(
+  nodeId: string, providerKind: AgentProviderKind, defaults: AgentProviderDefaults | null,
+) {
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(
+    await client.config.update({ type: "agentProviders", value: { providerKind, defaults } }),
+    "agentProviders",
+    "Agent Providers",
+  );
 }
 
 export async function getLlmConfig(nodeId?: string): Promise<LlmConfigResponse> {

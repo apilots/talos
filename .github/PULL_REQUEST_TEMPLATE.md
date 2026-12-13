@@ -29,3 +29,7 @@
 - [ ] I preserved unrelated working-tree changes.
 - [ ] I reported checks using their actual results and identified unverified behavior.
 - [ ] I did not merge, publish, deploy, or make external changes outside the task's authorization.
+
+## After merge
+
+Complete the [after-merge cleanup](../CONTRIBUTING.md#after-merge); do not retain the merged task's worktree, branches or local artifacts.

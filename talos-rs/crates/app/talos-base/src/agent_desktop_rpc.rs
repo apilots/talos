@@ -1,9 +1,9 @@
 //! Authentication and framing adapters for the shared bounded desktop relay.
 use super::*;
 use agent_protocol::desktop_pb;
+use agent_protocol::DesktopTransport;
 use futures_util::{Stream, StreamExt};
 use std::{pin::Pin, time::Duration};
-use talos_browser::DesktopTransport;
 use talos_types::WorkerDesktopOpen;
 use tokio::{sync::mpsc, time::timeout};
 use tokio_stream::wrappers::ReceiverStream;

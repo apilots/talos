@@ -56,6 +56,8 @@ export function restoreComposerRequest(body: string): StartTurnRequest {
   const selection = value.modelSelection;
   if (selection !== null && (!isRecord(selection) || !isRecord(selection.modelRef)
     || typeof selection.modelRef.provider !== "string" || typeof selection.modelRef.id !== "string"
+    || (selection.agentOptions !== undefined && (!isRecord(selection.agentOptions)
+      || Object.values(selection.agentOptions).some(option => typeof option !== "boolean" && typeof option !== "string")))
     || !isNullableEnum(selection.reasoningEffort, reasoningEfforts))) {
     throw new Error("Invalid saved composer model selection.");
   }

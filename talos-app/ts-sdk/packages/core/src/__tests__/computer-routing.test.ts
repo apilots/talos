@@ -48,6 +48,27 @@ describe("Computer routing through both client transports", () => {
     expect(transport.requests).toEqual([{ method: "git/checkout/read", params: selector }]);
   });
 
+  it("targets the same Worker for Agent Provider configuration over HTTP and JSON-RPC", async () => {
+    const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
+    const http = createHttpClient(request);
+    const transport = new RecordingTransport();
+    const rpc = new AppServerClient(transport);
+    const target = { nodeId: "worker-b" };
+    const value = { type: "agentProviders", value: { providerKind: "codex", defaults: null } } as const;
+    await http.config.get("agentProviders", target);
+    await http.config.update(value, target);
+    await rpc.configGet("agentProviders", target);
+    await rpc.configUpdate(value, target);
+    expect(request.mock.calls).toEqual([
+      ["http://localhost:8080/v1/config/agentProviders?nodeId=worker-b"],
+      ["http://localhost:8080/v1/config?nodeId=worker-b", { method: "PUT", body: JSON.stringify(value) }],
+    ]);
+    expect(transport.requests).toEqual([
+      { method: "config/get", params: { path: "agentProviders", ...target } },
+      { method: "config/update", params: { value, ...target } },
+    ]);
+  });
+
   it("uses normalized absolute URLs for workspace info and model requests", async () => {
     const info = { workspaceId: "team", rootPrefix: "/srv/team", userWorkspaceDir: "/srv/team/alice" };
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue(info);

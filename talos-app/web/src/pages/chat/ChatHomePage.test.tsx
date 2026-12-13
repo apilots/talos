@@ -9,7 +9,6 @@ import { createDefaultProjects } from "@/shared/types/domain";
 import { createBrowserTalosClient } from "@talos/sdk-browser";
 import { setTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
 import { render, composer, startTurn, computer, setActiveProjectIdMock } from "./ChatHomePage.test-support";
-import { AgentChatHome } from "./AgentChatHome";
 import { ChatHomePage } from "./ChatHomePage";
 
 function LocationStateProbe() {
@@ -36,6 +35,16 @@ describe("ChatHomePage", () => {
     expect(screen.getByTestId("composer-reasoning").textContent).toBe("high");
   });
 
+  it("shows Worker defaults without pinning a model or permissions for a new chat", async () => {
+    composer.real = true;
+    render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
+      <ChatHomePage />
+    </MemoryRouter>);
+    expect(screen.getByRole("button", { name: "Default · Approve for me" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: null, userPermissionMode: null })));
+  });
+
   it.each([false, true])("admits the first Turn before navigating, including HTTP UUID capabilities (http=%s)", async (http) => {
     if (http) vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     render(
@@ -47,7 +56,7 @@ describe("ChatHomePage", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("composer-permission").textContent).toBe("fullAccess");
+    expect(screen.getByTestId("composer-permission")).toBeEmptyDOMElement();
     fireEvent.click(screen.getByRole("button", { name: "Approve for me" }));
     expect(screen.getByTestId("composer-permission").textContent).toBe("approveForMe");
 
@@ -208,7 +217,7 @@ describe("ChatHomePage", () => {
     expect(screen.getByRole("textbox")).toHaveValue("Original task");
     if (edited === "text") fireEvent.change(screen.getByRole("textbox"), { target: { value: "Edited task" } });
     if (edited === "permission") {
-      fireEvent.click(screen.getByRole("button", { name: "Full access" }));
+      fireEvent.click(screen.getByRole("button", { name: "Default · Approve for me" }));
       fireEvent.click(screen.getByRole("button", { name: /^Ask for approval/ }));
     }
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -254,7 +263,7 @@ describe("ChatHomePage", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(["image"], "report.png", { type: "image/png" })] } });
     await screen.findByRole("button", { name: "Remove report.png" });
-    fireEvent.click(screen.getByRole("button", { name: "Full access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Default · Approve for me" }));
     fireEvent.click(screen.getByRole("button", { name: /^Ask for approval/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(await screen.findByRole("button", { name: title }));
@@ -303,16 +312,4 @@ describe("ChatHomePage", () => {
     expect(useAppStore.getState().composerDrafts[key]).toBeUndefined();
   });
 
-});
-
-it("uses a bot's persisted model and fixed conversation without a project or computer switch", async () => {
-  const onStarted = vi.fn();
-  render(<MemoryRouter initialEntries={[{ pathname: "/agents/build-worker/reviewer", state: { initialDraft: "Review this change" } }]}><AgentChatHome executionAvailable agent={{ activity: null, agentRef: { nodeId: "build-worker", agentId: "reviewer" }, conversationSessionId: "bot-session", name: "Reviewer", enabled: true, available: true, system: false, providerKind: "kernel", definitionRevision: 1, metadata: { agentRef: { nodeId: "build-worker", agentId: "reviewer" }, avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" }, metadataRevision: 1, createdAt: 1, updatedAt: 1 } }} onStarted={onStarted} /></MemoryRouter>);
-  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
-  expect(screen.getByTestId("composer-model")).toHaveTextContent("ollama:llama-3.3");
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "build-worker", agentId: "reviewer", sessionId: "bot-session", modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" } })));
-  expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("projectId");
-  expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("currentDirectory");
-  expect(onStarted).toHaveBeenCalledWith("bot-session");
 });

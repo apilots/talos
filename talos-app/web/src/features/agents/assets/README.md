@@ -7,6 +7,7 @@ Unmodified source artwork used to identify Agent Providers in the product UI.
 - Antigravity: the official full-color icon from
   https://antigravity.google/press, asset
   https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg.
+- Claude Code: the official product icon from https://claude.com/icon.svg.
 - Pi: the official compact badge from https://pi.dev/press-kit,
   https://pi.dev/favicon.svg.
 - Talos: the project's current default `portrait-light` preset, resolved through AppIcon

@@ -131,6 +131,7 @@ impl TuiApp {
             CommandUpdate::ModelsLoaded(result) => match result {
                 Ok(catalog) => match self.apply_model_catalog(catalog) {
                     Ok(()) => {
+                        self.sync_session_header();
                         self.push_system_notice(format!(
                             "Available models: {}",
                             self.available_models.join(", ")
@@ -283,9 +284,7 @@ impl TuiApp {
                     self.permission_picker = None;
                     self.push_command_result(format!(
                         "Permissions changed to {}",
-                        crate::permission_picker::permission_mode_label(
-                            self.current_permission_mode
-                        )
+                        self.permission_label(None)
                     ));
                 }
                 Err(err) => {
@@ -319,6 +318,18 @@ impl TuiApp {
             }
             CommandUpdate::SessionHistoryLoaded { session, result } => match *result {
                 Ok(load) => {
+                    if let Some(catalog) = load.catalog {
+                        if let Err(error) =
+                            catalog.and_then(|catalog| self.apply_model_catalog(catalog))
+                        {
+                            self.push_system_notice(format!(
+                                "Failed to load Worker settings: {}",
+                                error.to_api_error().message
+                            ));
+                        }
+                        self.set_current_model_selection(&session.model_selection);
+                    }
+                    self.sync_session_header();
                     let sid = &session.id;
                     let model = &session.model_selection.model_ref.id;
                     let title = &session.title;

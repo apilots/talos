@@ -7,10 +7,22 @@ license.workspace = true
 description = "Talos Agent execution runtime for embedded and standalone hosts"
 
 [features]
+# Optional third-party execution for personal-computer Workers.
+acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
+acp-codex = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-codex"]
+acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
+acp-pi = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-pi"]
+acp-claude = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-claude"]
 # Runtime inspection used by cross-crate integration tests only.
 test-support = []
 
 [dependencies]
+talos-run-control.workspace = true
+subtle = "2.6"
+tonic.workspace = true
+tokio-stream.workspace = true
+prost.workspace = true
+talos-agent-store.workspace = true
 http = "1"
 talos-file-preview.workspace = true
 talos-auth.workspace = true
@@ -33,6 +45,11 @@ async-trait = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-agent = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
+talos-agent-provider-acp = { workspace = true, optional = true }
+talos-agent-provider-codex = { workspace = true, optional = true }
+talos-agent-provider-antigravity = { workspace = true, optional = true }
+talos-agent-provider-pi = { workspace = true, optional = true }
+talos-agent-provider-claude = { workspace = true, optional = true }
 talos-config = { workspace = true }
 talos-upgrade = { workspace = true }
 talos-error = { workspace = true }
@@ -48,7 +65,6 @@ talos-logging = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
 talos-skills = { workspace = true }
-talos-store = { workspace = true }
 talos-tools = { workspace = true }
 talos-tools-sandbox = { workspace = true }
 talos-types = { workspace = true }
@@ -58,6 +74,8 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+talos-agent = { workspace = true, features = ["test-support"] }
+talos-agent-provider-acp.workspace = true
 flate2 = "1"
 sqlx.workspace = true
 rcgen = "0.14"

@@ -9,6 +9,7 @@ const mocks = {
   sendTurn: vi.fn(),
   setDraft: vi.fn(),
   refetchProjects: vi.fn(),
+  catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | undefined>(),
   mutateModel: vi.fn(),
   mutatePermissionMode: vi.fn(),
   submitUserAction: vi.fn(),
@@ -89,8 +90,9 @@ export async function createChatFeatureMock(
         isSuccess: mocks.sessionHistoryIsSuccess,
       },
     }),
-    useModelsQuery: () => ({
-      data: {
+    useModelsQuery: (nodeId?: string, agentId?: string) => ({
+      data: mocks.catalog(nodeId, agentId) ?? {
+        defaultPermissionMode: "fullAccess",
         defaultModelSelection: {
           modelRef: { provider: "mock", id: "model-1" },
           reasoningEffort: "medium",
@@ -120,9 +122,9 @@ export async function createChatFeatureMock(
       ],
       setActiveProjectId: vi.fn(),
     }),
-    useSessionQuery: (sessionId: string, enabled?: boolean) => {
+    useSessionQuery: (sessionId: string, enabled?: boolean, options?: { includeAgentIdentity?: boolean }) => {
       mocks.sessionQueryEnabled = enabled;
-      if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled);
+      if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled, options);
       return { data: mocks.session, error: mocks.sessionError };
     },
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),
@@ -156,6 +158,7 @@ export function resetChatSessionPageMocks() {
     context: { session_id: "sess-1" },
     nodeId: "embedded",
     title: "Session 1",
+    effectiveMode: null,
     projectId: null,
     config: { llm: { model: "model-1" } },
     state: { message_count: 0 },
@@ -166,6 +169,8 @@ export function resetChatSessionPageMocks() {
   };
   mocks.realComposer = false;
   mocks.realSessionQuery = false;
+  mocks.catalog.mockReset();
+  mocks.mutatePermissionMode.mockReset();
   mocks.draft = "";
   mocks.sendTurn.mockReset();
   mocks.sendTurn.mockResolvedValue(undefined);

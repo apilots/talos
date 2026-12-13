@@ -160,6 +160,7 @@ fn definition(agent: &AgentRef, name: &str, revision: u64) -> AgentDefinitionObs
         name: name.into(),
         enabled: true,
         provider_kind: AgentProviderKind::Kernel,
+        provider_available: true,
         definition_revision: revision,
         system: false,
     }

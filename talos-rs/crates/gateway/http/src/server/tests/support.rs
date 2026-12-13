@@ -132,6 +132,9 @@ pub(crate) fn test_config_reload_hook(
             talos_worker::config::ConfigReloadTrigger::WebSearch(web_search) => {
                 next.agent.kernel.tools.web_search = *web_search;
             }
+            talos_worker::config::ConfigReloadTrigger::AgentProviders(providers) => {
+                next.agent.providers = providers
+            }
             talos_worker::config::ConfigReloadTrigger::Explicit => {}
         }
         let active = active.clone();
@@ -342,7 +345,7 @@ pub(crate) async fn waiting_agent_events(
 
 pub(crate) async fn mock_provider_turn(
     params: talos_agent::SessionTurnParams,
-    worker: Arc<talos_store::execution::WorkerExecutionStore>,
+    worker: Arc<talos_agent_store::WorkerExecutionStore>,
 ) -> TalosResult<talos_agent::SessionTurnResult> {
     let identity = params.context.identity();
     let checkpoint = if params.continuation.is_some() {

@@ -24,7 +24,7 @@ struct DurableCoordinator<P: talos_agent::AgentProvider> {
     delegate: Arc<dyn AgentCoordinator>,
     harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
     provider: P,
-    store: Arc<talos_store::execution::WorkerExecutionStore>,
+    store: Arc<talos_agent_store::WorkerExecutionStore>,
     _directory: tempfile::TempDir,
     admission_fault: Arc<Mutex<AdmissionFault>>,
 }
@@ -215,7 +215,7 @@ pub(crate) async fn durable_with_provider<P: talos_agent::AgentProvider>(
     provider: P,
 ) -> (
     Arc<dyn AgentCoordinator>,
-    Arc<talos_store::execution::WorkerExecutionStore>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     durable_with_provider_and_fault(coordinator, provider, Arc::default()).await
 }
@@ -226,11 +226,11 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
     admission_fault: Arc<Mutex<AdmissionFault>>,
 ) -> (
     Arc<dyn AgentCoordinator>,
-    Arc<talos_store::execution::WorkerExecutionStore>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -251,7 +251,7 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
 pub(crate) async fn seed_worker_events(
     sessions: &crate::session::SessionService,
     product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) -> Vec<talos_store::session::AgentEventRecord> {
@@ -273,9 +273,10 @@ pub(crate) async fn seed_worker_events(
     let last_sequence = existing.as_ref().map(|checkpoint| checkpoint.last_sequence);
     let mut reducer = match existing {
         Some(checkpoint) => {
-            talos_agent::AgentEventReducer::from_checkpoint(identity.clone(), checkpoint).unwrap()
+            agent_protocol::AgentEventReducer::from_checkpoint(identity.clone(), checkpoint)
+                .unwrap()
         }
-        None => talos_agent::AgentEventReducer::new(identity.clone()),
+        None => agent_protocol::AgentEventReducer::new(identity.clone()),
     };
     let split = if last_sequence.is_none() {
         let (index, input) = events
@@ -393,7 +394,7 @@ pub(crate) async fn seed_worker_events(
 pub(crate) async fn seed_running_worker(
     sessions: &crate::session::SessionService,
     product: &talos_store::session::DatabaseSessionStore,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     identity: talos_agent_api::AgentTurnRef,
     message: talos_agent_api::AgentMessage,
 ) {

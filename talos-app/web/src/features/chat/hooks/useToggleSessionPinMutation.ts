@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SessionListEntry } from "@talos/sdk-browser";
 
-import { sessionDetailKey, type SessionDetail } from "@/shared/api/product-queries";
+import type { SessionDetail } from "@/shared/api/product-queries";
 import { updateSessionPinned } from "../api";
 import { chatKeys, useConnectionKey } from "./useChatQueries";
 
@@ -28,7 +28,7 @@ export function useToggleSessionPinMutation() {
     onMutate: async ({ sessionId, pinned }) => {
       const requestToken = ++requestSeqRef.current;
       latestRequestBySessionRef.current.set(sessionId, requestToken);
-      const sessionKey = sessionDetailKey(connectionKey, sessionId);
+      const sessionKey = chatKeys.conversation(connectionKey, sessionId);
       await queryClient.cancelQueries({ queryKey: ["talos"], predicate: sessionsPredicate });
       await queryClient.cancelQueries({ queryKey: sessionKey });
       const matchingLists = queryClient.getQueriesData<SessionListEntry[]>({
@@ -93,8 +93,8 @@ export function useToggleSessionPinMutation() {
           ),
       );
       queryClient.setQueryData<SessionDetail>(
-        chatKeys.session(connectionKey, session.id),
-        (current) => (current ? { ...current, session } : current),
+        chatKeys.conversation(connectionKey, session.id),
+        current => current && { ...current, session: { ...current.session, pinned: session.pinned } },
       );
     },
     onSettled: async (_data, _error, { sessionId }) => {

@@ -33,6 +33,20 @@ fn decodes_typed_request_params() {
 }
 
 #[test]
+fn session_activity_uses_only_the_saved_session_binding() {
+    let request = json!({
+        "sessionId": "s1",
+        "action": { "type": "cancelWork", "kind": "terminal", "id": "job" }
+    });
+    ClientRequest::decode("session/activity", Some(request.clone())).unwrap();
+    for field in ["userId", "workspaceId", "agentId", "nodeId"] {
+        let mut forged = request.clone();
+        forged[field] = json!("other");
+        assert!(ClientRequest::decode("session/activity", Some(forged)).is_err());
+    }
+}
+
+#[test]
 fn session_patch_rejects_immutable_binding_fields() {
     for field in ["userId", "workspaceId", "agentId", "projectId"] {
         let mut params = json!({ "sessionId": "s1" });
@@ -310,7 +324,7 @@ fn automation_notification_is_a_session_invalidation_without_runtime_identity() 
 
 #[test]
 fn product_scope_binds_typed_defaults_and_rejects_conflicting_targets() {
-    let mut request = ClientRequestParams::ModelList(ModelListRequest { node_id: None });
+    let mut request = ClientRequestParams::ModelList(ModelListRequest::default());
     request.bind_computer_target("worker-a").unwrap();
     assert_eq!(request.computer_target(), Some("worker-a"));
     assert!(request.bind_computer_target("worker-b").is_err());

@@ -127,7 +127,8 @@ pub(crate) fn build_welcome_card(
     version: &str,
     model: &str,
     working_directory: Option<&Path>,
-    permission_mode: talos_sdk::UserPermissionMode,
+    permission_label: &str,
+    native_session: bool,
 ) -> String {
     const CARD_WIDTH: usize = 50;
 
@@ -166,12 +167,20 @@ pub(crate) fn build_welcome_card(
         "╭──────────────────────────────────────────────────╮".to_string(),
         card_line(&format!(" >_ Talos TUI ({})", version)),
         card_line(""),
-        info_line_with_suffix("model:", model, "/model to change"),
+        if native_session {
+            info_line(
+                "model:",
+                if model.is_empty() {
+                    "Agent managed"
+                } else {
+                    model
+                },
+            )
+        } else {
+            info_line_with_suffix("model:", model, "/model to change")
+        },
         info_line("directory:", &directory),
-        info_line(
-            "permissions:",
-            crate::permission_picker::permission_mode_label(permission_mode),
-        ),
+        info_line("permissions:", permission_label),
         "╰──────────────────────────────────────────────────╯".to_string(),
     ]
     .join("\n")

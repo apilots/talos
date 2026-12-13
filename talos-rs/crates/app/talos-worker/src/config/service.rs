@@ -34,6 +34,14 @@ impl ConfigService {
         match request.path {
             ConfigPath::Llm => self.config_store.load_llm_read().map(Into::into),
             ConfigPath::WebSearch => self.config_store.load_web_search_read().map(Into::into),
+            ConfigPath::AgentProviders => Ok(ConfigResponse::AgentProviders {
+                config: self
+                    .config_store
+                    .load_agent_providers()?
+                    .into_iter()
+                    .map(|(kind, defaults)| (kind, defaults.into()))
+                    .collect(),
+            }),
             ConfigPath::SessionMessageSendPolicy => Err(product_configuration_request()),
         }
     }
@@ -65,6 +73,29 @@ impl ConfigService {
                 self.config_store.save_web_search(&web_search)?;
                 prepared.publish();
                 self.config_store.load_web_search_read().map(Into::into)
+            }
+            ConfigValue::AgentProviders {
+                provider_kind,
+                defaults,
+            } => {
+                let defaults = defaults
+                    .filter(|d| d != &Default::default())
+                    .map(talos_config::AgentProviderDefaults::from);
+                let mut providers = self.config_store.load_agent_providers()?;
+                if let Some(value) = &defaults {
+                    providers.insert(provider_kind, value.clone());
+                } else {
+                    providers.remove(&provider_kind);
+                }
+                let prepared =
+                    self.prepare_reload(ConfigReloadTrigger::AgentProviders(providers))?;
+                self.config_store
+                    .save_agent_provider(provider_kind, defaults.as_ref())?;
+                prepared.publish();
+                self.get_config(ConfigGetRequest {
+                    node_id: None,
+                    path: ConfigPath::AgentProviders,
+                })
             }
             ConfigValue::SessionMessageSendPolicy(_) => Err(product_configuration_request()),
         }

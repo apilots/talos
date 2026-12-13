@@ -1,12 +1,15 @@
 syntax = "proto3";
 package talos.agent.v1;
 import "common/primitives.proto";
+import "common/agent_definition.proto";
+import "common/execution_types.proto";
 
 enum ConfigPath {
   CONFIG_PATH_UNSPECIFIED = 0;
   CONFIG_PATH_LLM = 1;
   CONFIG_PATH_WEB_SEARCH = 2;
   CONFIG_PATH_SESSION_MESSAGE_SEND_POLICY = 3;
+  CONFIG_PATH_AGENT_PROVIDERS = 4;
 }
 
 enum SessionMessageSendPolicy {
@@ -34,12 +37,23 @@ message LlmConfig {
 }
 message WebSearchProviderConfig { optional string api_key = 1; optional string base_url = 2; uint64 timeout_ms = 3; }
 message WebSearchConfig { WebSearchProvider provider = 1; WebSearchProviderConfig firecrawl = 2; WebSearchProviderConfig brave = 3; WebSearchProviderConfig tavily = 4; }
+message AgentProviderDefaults {
+  ModelSelection model = 1;
+  optional ReasoningEffort reasoning_effort = 2;
+  optional PermissionMode permission_mode = 3;
+}
+message AgentProviderUpdate {
+  AgentProviderKind provider_kind = 1;
+  AgentProviderDefaults defaults = 2;
+}
+message AgentProvidersRead { repeated AgentProviderUpdate config = 1; }
 message ConfigGetParams { ConfigPath path = 1; }
 message ConfigUpdateParams {
   oneof value {
     LlmConfig llm = 1;
     WebSearchConfig web_search = 2;
     SessionMessageSendPolicy session_message_send_policy = 3;
+    AgentProviderUpdate agent_providers = 4;
   }
 }
 message ConfigDeleteParams { string path = 1; }
@@ -52,6 +66,7 @@ message ConfigRead {
     LlmConfigRead llm = 1;
     WebSearchConfig web_search = 2;
     SessionMessageSendPolicy session_message_send_policy = 3;
+    AgentProvidersRead agent_providers = 4;
   }
 }
 message ConfigDeleted { bool success = 1; }

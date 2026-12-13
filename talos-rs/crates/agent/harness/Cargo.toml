@@ -1,0 +1,34 @@
+[package]
+name = "talos-agent"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Talos Agent Harness and Provider SPI"
+
+[features]
+test-support = []
+
+[dependencies]
+talos-agent-store.workspace = true
+talos-fs = { workspace = true }
+talos-memory = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+talos-agent-api = { workspace = true }
+agent-protocol = { workspace = true }
+talos-error = { workspace = true }
+talos-logging = { workspace = true }
+talos-config = { workspace = true }
+talos-types = { workspace = true }
+talos-run-control = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+uuid = { workspace = true, features = ["v4"] }
+dashmap = "5.4"
+
+[dev-dependencies]
+sqlx = { workspace = true }
+tempfile = "3"
+
+[lints]
+workspace = true

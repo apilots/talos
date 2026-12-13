@@ -58,17 +58,14 @@ async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
     let (service, store) = fixture().await;
     let service = service.with_node_type(talos_types::NodeType::Personal);
     let locks = tempfile::tempdir().unwrap();
-    let owner = talos_agent::SessionOwner::new(
-        locks.path(),
-        talos_error::SessionOwnerKind::Desktop,
-        talos_agent::SessionScanScope::All,
-    );
+    let owner =
+        talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Desktop);
     let lease = owner.pin("alice").unwrap();
-    service.set_session_owner(talos_agent::SessionOwner::new(
+    service.set_session_owner(talos_run_control::SessionOwner::new(
         locks.path(),
         talos_error::SessionOwnerKind::Tui,
-        talos_agent::SessionScanScope::Selected,
     ));
+    service.set_session_scan_scope(agent_protocol::SessionScanScope::Selected);
     let original = goal("g", "alice", GoalStatus::Active);
     let automation = store.automation_store();
     automation.create_goal(&original, None).await.unwrap();

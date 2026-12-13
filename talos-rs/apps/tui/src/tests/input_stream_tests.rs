@@ -47,6 +47,11 @@ fn test_model_catalog_uses_explicit_default_instead_of_first_entry() {
     let default = mock_model_info("qwen3.6-flash", 128_000);
 
     app.apply_model_catalog(talos_sdk::ModelListResponse {
+        permission_modes: talos_sdk::UserPermissionMode::ALL.to_vec(),
+        default_permission_mode: Some(talos_sdk::UserPermissionMode::ApproveForMe),
+        agent_capabilities: None,
+        agent_input: vec![],
+        agent_options: vec![],
         models: vec![first, default],
         default_model_selection: talos_sdk::ModelSelection::without_reasoning(
             talos_sdk::ModelRef {
@@ -58,6 +63,7 @@ fn test_model_catalog_uses_explicit_default_instead_of_first_entry() {
     .unwrap();
 
     assert_eq!(app.current_model, "qwen3.6-flash");
+    assert_eq!(app.permission_label(None), "Approve for me");
 }
 
 #[test]
@@ -304,6 +310,68 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
         request.current_directory.as_deref(),
         Some(std::path::Path::new("/tmp/talos-tui"))
     );
+}
+
+#[tokio::test]
+async fn resumed_session_reads_permissions_from_its_worker() {
+    let client = Arc::new(MockGatewayClient::new());
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    let mut session = client.get_session("sess-test").await.unwrap();
+    session.agent_id = Some("reviewer".into());
+    session.node_id = "other".into();
+    app.default_permission_mode = Some(talos_sdk::UserPermissionMode::ApproveForMe);
+    app.load_session_history(session.clone());
+    assert_eq!(app.permission_label(None), "Unknown");
+    app.pending_command_task.take().unwrap().await.unwrap();
+    app.poll_command_updates();
+    assert_eq!(app.permission_label(None), "Ask for approval");
+    session.agent_id = None;
+    app.apply_session_snapshot(&session);
+    assert_eq!(app.model_request.agent_id.as_deref(), Some("reviewer"));
+    assert_eq!(
+        client.state.lock().unwrap().last_model_request,
+        Some(talos_sdk::ModelListRequest {
+            agent_id: Some("reviewer".into()),
+            node_id: Some("other".into()),
+            provider_kind: None,
+        })
+    );
+}
+
+#[tokio::test]
+async fn resumed_session_inherits_its_workspace_and_model() {
+    let client = Arc::new(MockGatewayClient::new());
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.initialize_session().await;
+    let mut session = client.get_session("sess-test").await.unwrap();
+    session.agent_id = Some("reviewer".into());
+    session.model_selection.agent_options = Some(Default::default());
+    app.current_project_id = Some("unrelated".into());
+    app.load_session_history(session);
+    app.pending_command_task.take().unwrap().await.unwrap();
+    app.poll_command_updates();
+    assert_eq!(
+        client.state.lock().unwrap().last_model_request,
+        Some(Default::default())
+    );
+    assert!(app.welcome_card().contains("Agent managed"));
+    assert!(!app.welcome_card().contains("/permissions"));
+    app.input_buffer = "/permissions".into();
+    app.submit_input().await.unwrap();
+    assert!(app.permission_picker.is_none());
+    app.input_buffer = "/model".into();
+    app.submit_input().await.unwrap();
+    assert!(app.model_picker.is_none());
+    app.input_buffer = "continue".into();
+    app.submit_input().await.unwrap();
+    tokio::task::yield_now().await;
+
+    let state = client.state.lock().unwrap();
+    let request = state.sent_requests.last().unwrap();
+    assert_eq!(request.session_id, state.session_id);
+    assert_eq!(request.current_directory, None);
+    assert_eq!(request.project_id, None);
+    assert_eq!(request.model_selection, None);
 }
 
 #[tokio::test]

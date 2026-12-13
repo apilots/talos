@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ModelInfo } from "@talos/sdk-browser";
 
 import {
+  agentModelSelection,
   supportedAttachmentKinds,
   modelRefForKey,
   modelRefKey,
@@ -28,6 +29,20 @@ const models = [
 ] as ModelInfo[];
 
 describe("model selection", () => {
+  it("fills a delegated native model after the first turn without changing saved options", () => {
+    const current = { modelRef: { provider: "pi", id: "mock/one" }, reasoningEffort: "high" as const, agentOptions: {} };
+    const catalog = { models: [], defaultModelSelection: current };
+    const inherited = { modelRef: { provider: "pi", id: "" }, reasoningEffort: null, agentOptions: {} };
+    const saved = { ...inherited, agentOptions: { thought_level: "low" } };
+    const explicit = { ...saved, modelRef: { provider: "pi", id: "mock/two" } };
+
+    expect(agentModelSelection(catalog, inherited)).toEqual(current);
+    expect(agentModelSelection(catalog, { ...inherited, reasoningEffort: "light" })).toEqual({ ...current, reasoningEffort: "light" });
+    expect(agentModelSelection(catalog, saved)).toEqual({ ...saved, modelRef: current.modelRef });
+    expect(agentModelSelection(catalog, explicit)).toEqual(explicit);
+    expect(agentModelSelection(catalog, { ...saved, modelRef: { provider: "other", id: "" } })).toEqual(current);
+  });
+
   it("round trips a provider-qualified model key", () => {
     const modelRef = { provider: "ollama", id: "qwen3:8b" };
 
@@ -57,7 +72,7 @@ describe("model selection", () => {
 
   it("returns only attachment inputs declared by the model", () => {
     expect(
-      supportedAttachmentKinds({ input: ["text", "image", "audio", "file"] } as ModelInfo),
+      supportedAttachmentKinds(["text", "image", "audio", "file"]),
     ).toEqual(["image", "file"]);
     expect(supportedAttachmentKinds(undefined)).toEqual([]);
   });

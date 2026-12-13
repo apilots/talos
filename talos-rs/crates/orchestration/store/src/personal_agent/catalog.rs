@@ -102,7 +102,7 @@ impl StorageAgentMetadataStore {
                     definition_revision: observation.definition_revision,
                     system: observation.system,
                     metadata,
-                    available: text(row, "status")? == "enabled",
+                    available: text(row, "status")? == "enabled" && observation.provider_available,
                 })
             })
             .collect::<TalosResult<Vec<_>>>()?;

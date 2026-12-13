@@ -4,12 +4,12 @@ use std::sync::{Arc, RwLock};
 use crate::manager::plugins::{McpCredentialStore, PluginManagerService};
 use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
 use agent_protocol::AgentHarness;
-use talos_agent::AttachmentReader;
+use agent_protocol::AttachmentReader;
 use talos_agent_provider_kernel::SkillRootsResolver;
+use talos_agent_store::memory::MemoryStore;
 use talos_config::{AgentKernelConfig, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{LlmProviderRouter, ModelRef, ReloadableLlmProviderRouter};
-use talos_store::memory::MemoryStore;
 use talos_tools::{
     register_core_local_tools, register_network_tools, register_subagent_tools, AgentControl,
     ToolImageStore, ToolRegistry, WorkerToolEnvironment,
@@ -44,7 +44,7 @@ pub struct TalosWorker {
     mcp_credentials: McpCredentialStore,
     config_service: crate::config::ConfigService,
     background_tasks: Arc<talos_guard_task::GuardTasks>,
-    pub(crate) execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+    pub(crate) execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
@@ -311,20 +311,35 @@ impl TalosWorker {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn execution_store(&self) -> Arc<talos_store::execution::WorkerExecutionStore> {
+    pub fn execution_store(&self) -> Arc<talos_agent_store::WorkerExecutionStore> {
         self.execution_store.clone()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn environment(&self) -> Arc<dyn agent_protocol::WorkerEnvironment> {
         Arc::new(self.manager())
     }
 
-    /// Concrete node-local management entry shared by in-process and RPC hosts.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn manager(&self) -> crate::manager::Manager {
+        let owner = self
+            .execution_boundary
+            .lock()
+            .expect("Worker boundary lock")
+            .as_ref()
+            .map(|boundary| boundary.host.session_owner());
+        self.build_manager(owner)
+    }
+
+    pub(crate) fn build_manager(
+        &self,
+        owner: Option<talos_run_control::SessionOwner>,
+    ) -> crate::manager::Manager {
         crate::manager::Manager::new(
             self.config.clone(),
             std::env::var_os("HOME").map(std::path::PathBuf::from),
         )
+        .with_session_owner(owner)
         .with_execution_history(self.execution_store.clone())
         .with_agent_definitions(self.agent_definitions())
         .with_worktrees(self.worktrees.clone())

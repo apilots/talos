@@ -136,6 +136,30 @@ async fn queue_selection_updates_reorders_and_deletes_server_messages() {
 }
 
 #[tokio::test]
+async fn native_session_keeps_messages_queued_without_dynamic_input_support() {
+    let (mut app, client) = connected_app().await;
+    let mut session = client.get_session("sess-test").await.unwrap();
+    session.agent_id = Some("reviewer".into());
+    session.model_selection.agent_options = Some(Default::default());
+    app.load_session_history(session);
+    app.in_flight = true;
+    client.state.lock().unwrap().active_turn_id = Some("turn-active".into());
+    assert!(
+        app.enqueue_message("later".into(), Vec::new(), Vec::new())
+            .await
+    );
+    app.select_message_queue();
+    app.start_or_steer_selected_queued_message().await;
+    assert_eq!(app.message_queue.messages.len(), 1);
+    assert!(client
+        .state
+        .lock()
+        .unwrap()
+        .submitted_turn_inputs
+        .is_empty());
+}
+
+#[tokio::test]
 async fn steer_rejects_skill_and_interrupt_keeps_the_queue() {
     let (mut app, client) = connected_app().await;
     app.in_flight = true;

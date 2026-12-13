@@ -47,7 +47,10 @@ describe("desktop Agent and file list IPC guards", () => {
     const definition = { agentRef, name: "Reviewer", enabled: true, description: "Reviews changes", avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: null };
     expect(() => assertDesktopRendererInvoke("agent/list", { nodeId: "computer-1", agentId: "reviewer", query: null, cursor: null, limit: 20 })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("agent/read", { agentRef })).not.toThrow();
-    expect(() => assertDesktopRendererInvoke("agent/create", { ...definition, providerKind: "kernel" })).not.toThrow();
+    for (const providerKind of ["kernel", "codex", "antigravity", "pi", "claude"]) {
+      expect(() => assertDesktopRendererInvoke("agent/create", { ...definition, providerKind })).not.toThrow();
+    }
+    expect(() => assertDesktopRendererInvoke("agent/create", { ...definition, providerKind: "unknown" })).toThrow();
     expect(() => assertDesktopRendererInvoke("agent/update", { ...definition, expectedDefinitionRevision: 2, expectedMetadataRevision: null })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: 2 })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: -1 })).toThrow();

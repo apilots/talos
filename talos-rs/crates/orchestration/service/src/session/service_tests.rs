@@ -1,8 +1,8 @@
 use crate::test_support::test_session_record;
 use std::sync::{Arc, Mutex};
 
+use agent_protocol::{AgentContext, AgentSessionContext};
 use async_trait::async_trait;
-use talos_agent::{AgentContext, AgentSessionContext};
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
@@ -130,7 +130,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
         environment: session.environment.clone(),
         model: None,
         model_selection,
-        permission_mode: UserPermissionMode::FullAccess,
+        permission_mode: None,
     };
 
     assert_eq!(
@@ -188,7 +188,7 @@ async fn create_session_persists_configured_default_reasoning_effort() {
 }
 
 #[tokio::test]
-async fn create_session_resolves_configured_permission_mode() {
+async fn session_without_override_does_not_assume_server_permissions() {
     let mut config = config_with_model("anthropic", "default-model");
     config
         .agent
@@ -206,10 +206,7 @@ async fn create_session_resolves_configured_permission_mode() {
 
     assert_eq!(
         (info.configured_default_mode, info.effective_mode,),
-        (
-            UserPermissionMode::ApproveForMe,
-            UserPermissionMode::ApproveForMe,
-        )
+        (None, None)
     );
 }
 
@@ -243,8 +240,8 @@ async fn create_session_permission_override_wins_over_configured_default() {
         ),
         (
             Some(UserPermissionMode::AskForApproval),
-            UserPermissionMode::ApproveForMe,
-            UserPermissionMode::AskForApproval,
+            None,
+            Some(UserPermissionMode::AskForApproval),
         )
     );
 }

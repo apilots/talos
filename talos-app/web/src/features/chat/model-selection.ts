@@ -1,13 +1,36 @@
 import type {
   ModelInfo,
+  ModelListResponse,
   ModelRef,
   ModelSelection,
   ReasoningEffort,
+  UserPermissionMode,
 } from "@talos/sdk-browser";
 
+import type { TFunction } from "i18next";
 import type { ReasoningLevel } from "@/shared/types/ui";
 
 export type SupportedAttachmentKind = "image" | "file";
+
+export function hasPermissionChoice(modes?: UserPermissionMode[], defaultMode?: UserPermissionMode) {
+  return modes?.some(mode => mode !== defaultMode) ?? Boolean(defaultMode);
+}
+
+export function confirmPermissionMode(mode: UserPermissionMode | undefined, t: TFunction<"chat">, providerDefault = false) {
+  return mode !== "fullAccess" || window.confirm(t(providerDefault ? "providerFullAccessConfirmation" : "fullAccessConfirmation"));
+}
+
+export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSelection) {
+  const fallback = catalog?.defaultModelSelection;
+  if (!fallback) return saved?.agentOptions ? saved : undefined;
+  if (!fallback.agentOptions) return undefined;
+  if (!saved?.agentOptions || saved.modelRef.provider !== fallback.modelRef.provider) return fallback;
+  if (!saved.modelRef.id && fallback.modelRef.id) {
+    if (saved.reasoningEffort === null && Object.keys(saved.agentOptions).length === 0) return fallback;
+    return { ...saved, modelRef: fallback.modelRef };
+  }
+  return saved;
+}
 
 export interface ComposerModelOption {
   id: string;
@@ -16,13 +39,14 @@ export interface ComposerModelOption {
   providerName?: string;
   customProvider?: boolean;
   reasoningEffort?: ReasoningEffort;
+  reasoningReset?: ModelInfo["reasoning_reset"];
   selectionCapabilities?: ModelInfo["selection_capabilities"];
 }
 
 export function supportedAttachmentKinds(
-  model: ModelInfo | undefined,
+  input: ModelInfo["input"] | undefined,
 ): SupportedAttachmentKind[] {
-  return (model?.input ?? []).filter(
+  return (input ?? []).filter(
     (kind): kind is SupportedAttachmentKind => kind === "image" || kind === "file",
   );
 }
@@ -76,6 +100,7 @@ export function modelPickerOptions(models: ModelInfo[] | undefined): ComposerMod
     providerName: model.provider_name ?? model.provider,
     customProvider: model.provider_name != null,
     reasoningEffort: model.reasoning_effort,
+    reasoningReset: model.reasoning_reset,
     selectionCapabilities: model.selection_capabilities,
   }));
 }
@@ -84,6 +109,7 @@ export function modelSelectionForRef(
   models: ModelInfo[] | undefined,
   modelRef: ModelRef | undefined,
   reasoningLevel?: ReasoningLevel,
+  defaults?: ModelSelection,
 ): ModelSelection | undefined {
   const model = modelInfoForRef(models, modelRef);
   if (!model) {
@@ -98,6 +124,7 @@ export function modelSelectionForRef(
   return {
     modelRef: { provider: model.provider, id: model.id },
     reasoningEffort,
+    ...(defaults?.agentOptions && { agentOptions: {} }),
   };
 }
 

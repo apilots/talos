@@ -7,6 +7,7 @@ import { getTalosClient } from "@/shared/api/client";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
 
 import {
+  agentModelSelection,
   modelInfoForRef,
   modelPickerOptions,
   modelRefForKey,
@@ -17,6 +18,7 @@ import {
   supportedAttachmentKinds,
   useConfiguredSessionModelSelection,
   useUpdateSessionModelMutation,
+  useUpdateSessionPermissionModeMutation,
   type ChatComposerProps,
   type useChatSession,
   type useProjectsView,
@@ -24,12 +26,12 @@ import {
 import { UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import type { ReasoningLevel } from "@/shared/types/ui";
 import { useSessionCommands } from "./useSessionCommands";
-import { useSessionPermissionMode } from "./useSessionPermissionMode";
 import { useSelectedSessionProject } from "./useSelectedSessionProject";
 
 interface UseChatSessionComposerOptions {
   chat: ReturnType<typeof useChatSession>;
   modelCatalog?: ModelListResponse;
+  defaultPermissionMode?: ChatComposerProps["defaultPermissionMode"];
   projectsView: ReturnType<typeof useProjectsView>;
   session?: SessionInfo;
   sessionId: string;
@@ -45,6 +47,7 @@ interface UseChatSessionComposerOptions {
 export function useChatSessionComposer({
   chat,
   modelCatalog,
+  defaultPermissionMode,
   projectsView,
   session,
   sessionId,
@@ -59,12 +62,13 @@ export function useChatSessionComposer({
   const [draftReasoningLevel, setDraftReasoningLevel] = useState<ReasoningLevel>();
   const [draftProjectId, setDraftProjectId] = useState<string>();
   const { mutate: updateSessionModel } = useUpdateSessionModelMutation(sessionId);
-  const activeSessionModelSelection = useConfiguredSessionModelSelection({
+  const configuredSelection = useConfiguredSessionModelSelection({
     catalog: modelCatalog,
     selection: session?.modelSelection,
     sessionId,
     updateSelection: updateSessionModel,
   });
+  const activeSessionModelSelection = agentModelSelection(modelCatalog, configuredSelection) ?? configuredSelection;
   const models = modelCatalog?.models;
   const currentModelRef = activeSessionModelSelection?.modelRef
     ?? draftModel
@@ -76,12 +80,8 @@ export function useChatSessionComposer({
     : draftReasoningLevel ?? (draftModel
         ? reasoningLevelForModel(models, draftModel)
         : reasoningLevelForEffort(modelCatalog?.defaultModelSelection.reasoningEffort ?? null));
-  const permissionMode = useSessionPermissionMode({
-    blocked: Boolean(chat.isStreaming || chat.pendingUserAction),
-    persistedMode: session?.effectiveMode,
-    sessionExists: Boolean(session),
-    sessionId,
-  });
+  const [draftMode, setDraftMode] = useState<SessionInfo["effectiveMode"]>(null);
+  const updatePermission = useUpdateSessionPermissionModeMutation(sessionId);
   const sessionCommands = useSessionCommands({
     onHistoryCleared: chat.restartTimeline,
     contextCompaction: chat.contextCompaction,
@@ -141,6 +141,7 @@ export function useChatSessionComposer({
       },
     },
     models: composerModels,
+    permissionModes: modelCatalog?.permissionModes,
     onCancel: () => void chat.stopResponse(),
     onCommand: sessionCommands.execute,
     onDismissCommandResponse: sessionCommands.dismissResponse,
@@ -161,7 +162,7 @@ export function useChatSessionComposer({
         sessionCommands.showModelChanged(modelLabel, reasoningLevel);
         return;
       }
-      const modelSelection = modelSelectionForRef(models, modelRef);
+      const modelSelection = modelSelectionForRef(models, modelRef, undefined, modelCatalog?.defaultModelSelection);
       if (modelSelection) {
         const reasoningLevel = reasoningLevelForEffort(modelSelection.reasoningEffort);
         updateSessionModel(modelSelection, {
@@ -174,7 +175,10 @@ export function useChatSessionComposer({
         });
       }
     },
-    onPermissionModeChange: permissionMode.onChange,
+    onPermissionModeChange: (mode) => {
+      if (session) updatePermission.mutate(mode);
+      else setDraftMode(mode);
+    },
     onProjectChange: (projectId) => {
       if (sessionCommands.compactionStage) {
         return;
@@ -192,7 +196,7 @@ export function useChatSessionComposer({
         setDraftReasoningLevel(level);
         return;
       }
-      const modelSelection = modelSelectionForRef(models, currentModelRef, level);
+      const modelSelection = modelSelectionForRef(models, currentModelRef, level, modelCatalog?.defaultModelSelection);
       if (modelSelection) {
         updateSessionModel(modelSelection, {
           onError: (error) => sessionCommands.showModelChangeFailed(
@@ -227,7 +231,7 @@ export function useChatSessionComposer({
           modelSelection: modelSelectionForRef(models, currentModelRef, currentReasoningLevel),
           nodeId,
           project: selectedProject,
-          userPermissionMode: permissionMode.value,
+          userPermissionMode: draftMode ?? undefined,
           ...fileOptions,
         };
         if (prepared.prompt !== text) await chat.sendTurn(options, prepared.prompt);
@@ -237,15 +241,16 @@ export function useChatSessionComposer({
       if (prepared.prompt !== text) await chat.sendTurn(fileOptions, prepared.prompt);
       else await chat.sendTurn(fileOptions);
     },
-    permissionMode: permissionMode.value,
-    permissionModeDisabled: permissionMode.disabled,
+    defaultPermissionMode,
+    permissionMode: session ? session.effectiveMode : draftMode,
+    permissionModeDisabled: Boolean(chat.isStreaming || chat.pendingUserAction || updatePermission.isPending),
     projects: projectsView.projects,
     reasoningLevel: currentReasoningLevel,
     selectedModel: currentModel,
     sessionTotalTokens: session?.usage?.tokens.total_tokens,
     showProjectSelector: false,
     // Staged files are checked against the selected model again before sending.
-    supportedAttachmentKinds: stageOfflineAttachments && !modelCatalog ? ["image", "file"] : supportedAttachmentKinds(currentModelInfo),
+    supportedAttachmentKinds: stageOfflineAttachments && !modelCatalog ? ["image", "file"] : supportedAttachmentKinds(modelCatalog?.agentInput ?? currentModelInfo?.input),
   };
 
   return {

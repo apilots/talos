@@ -16,7 +16,7 @@ async fn remote_eof_sends_terminal_frame_to_desktop_host() {
             media
                 .reserve(&Actor::regular("alice"), stream_id.clone())
                 .unwrap(),
-            talos_browser::DesktopTransport {
+            agent_protocol::DesktopTransport {
                 incoming,
                 outgoing,
                 stopped: CancellationToken::new(),
@@ -99,7 +99,7 @@ fn pending_viewers_count_toward_capacity_and_close_is_owner_scoped() {
     let error = media
         .start_stream(
             first,
-            talos_browser::DesktopTransport {
+            agent_protocol::DesktopTransport {
                 incoming,
                 outgoing,
                 stopped: CancellationToken::new(),

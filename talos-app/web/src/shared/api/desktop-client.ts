@@ -37,6 +37,7 @@ export function createDesktopTalosClient(
 
   return {
     agents: client.agents,
+    agentProviders: client.agentProviders,
     capabilities: { read: async () => (await getDesktopServerInfo(bridge)).capabilities },
     trajectory: client.trajectory,
     automation: client.automation,
@@ -69,6 +70,7 @@ export function createDesktopTalosClient(
       compact: client.sessions.compact,
       clear: client.sessions.clear,
       fork: client.sessions.fork,
+      activity: client.sessions.activity,
       subagents: client.sessions.subagents,
       history: client.sessions.history,
       list: (query) =>

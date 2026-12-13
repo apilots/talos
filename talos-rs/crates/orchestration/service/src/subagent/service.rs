@@ -81,7 +81,7 @@ impl SubagentService {
                     model_selection: Some(parent_info.model_selection),
                     conf: Some(SessionConf {
                         model_selection: request.model_selection,
-                        user_permission_mode: Some(parent_info.effective_mode),
+                        user_permission_mode: parent.conf.user_permission_mode,
                     }),
                     workspace_id: parent.workspace_id.clone(),
                     project_id: parent.project_id.clone(),

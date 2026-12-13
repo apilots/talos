@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use talos_error::{TalosError, TalosResult};
 use talos_sdk::{
     AgentRunMetrics, AuthSessionReadResponse, ContextUsage, ReasoningControl, ReasoningEffort,
-    SessionInfo, UserPermissionMode,
+    SessionInfo,
 };
 use talos_types::talos::TokenUsage;
 
@@ -18,26 +18,17 @@ const CONTEXT_BAR_WIDTH: usize = 20;
 /// does not mix state collection with terminal presentation logic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TuiStatusSnapshot {
-    model: StatusModel,
+    model: String,
     directory: PathBuf,
     account: String,
     session_id: Option<String>,
     runtime_mode: &'static str,
-    permission_mode: UserPermissionMode,
+    permission_label: &'static str,
     connection_status: String,
     usage: TokenUsage,
     context_usage: Option<ContextUsage>,
     turn: StatusTurn,
     event_count: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct StatusModel {
-    id: String,
-    provider: String,
-    context_window: u32,
-    reasoning_control: ReasoningControl,
-    reasoning_effort: Option<ReasoningEffort>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +40,7 @@ struct StatusTurn {
 impl TuiStatusSnapshot {
     /// Builds a status snapshot from live TUI state and an optional service snapshot.
     ///
-    /// Session data is authoritative when available. Missing model metadata is
+    /// Session data is authoritative when available. Missing Kernel model metadata is
     /// treated as a state synchronization error instead of being rendered as a
     /// placeholder value.
     pub(crate) fn from_app(
@@ -64,29 +55,24 @@ impl TuiStatusSnapshot {
                 provider: app.current_model_provider.clone(),
                 id: app.current_model.clone(),
             });
-        let model_id = model_ref.id.as_str();
-        if model_id.trim().is_empty() {
-            return Err(TalosError::internal("status requires a loaded model"));
-        }
-
-        let model_info = app
-            .available_model_info
-            .iter()
-            .find(|model| model.provider == model_ref.provider && model.model.id == model_id)
-            .ok_or_else(|| {
-                TalosError::internal(
-                    "status model metadata missing for; technical details were withheld.",
-                )
-                .context(format!("status model metadata missing for {model_id}"))
-            })?;
-        if model_info.model.context_window == 0 {
-            return Err(TalosError::internal(
-                "status model context window missing for; technical details were withheld.",
-            )
-            .context(format!(
-                "status model context window missing for {model_id}"
-            )));
-        }
+        let native = session.map_or(app.native_session, |info| {
+            info.model_selection.agent_options.is_some()
+        });
+        let model = if native {
+            if model_ref.id.is_empty() {
+                format!("Agent managed ({})", model_ref.provider)
+            } else {
+                format!("{} ({})", model_ref.id, model_ref.provider)
+            }
+        } else {
+            format_model(
+                app,
+                &model_ref,
+                session.map_or(app.reasoning_effort_override, |session| {
+                    session.model_selection.reasoning_effort
+                }),
+            )?
+        };
 
         let directory = session
             .and_then(|session| session.current_directory.clone())
@@ -110,22 +96,12 @@ impl TuiStatusSnapshot {
         }
 
         Ok(TuiStatusSnapshot {
-            model: StatusModel {
-                id: model_info.model.id.clone(),
-                provider: model_info.provider.clone(),
-                context_window: model_info.model.context_window,
-                reasoning_control: model_info.selection_capabilities.reasoning,
-                reasoning_effort: session.map_or(app.reasoning_effort_override, |session| {
-                    session.model_selection.reasoning_effort
-                }),
-            },
+            model,
             directory,
             account,
             session_id,
             runtime_mode: "embedded",
-            permission_mode: session
-                .map(|session| session.effective_mode)
-                .unwrap_or(app.current_permission_mode),
+            permission_label: app.permission_label(session),
             connection_status: app.connection_status.clone(),
             usage,
             context_usage,
@@ -147,7 +123,7 @@ pub(crate) fn render_status_card(snapshot: &TuiStatusSnapshot) -> String {
     let mut rows = Vec::new();
     rows.push(format!(">_  Talos TUI ({APP_VERSION})"));
     rows.push(String::new());
-    rows.push(status_row("Model:", &format_model(&snapshot.model)));
+    rows.push(status_row("Model:", &snapshot.model));
     rows.push(status_row("Directory:", &format_path(&snapshot.directory)));
     rows.push(status_row("Account:", &snapshot.account));
     rows.push(status_row(
@@ -158,10 +134,7 @@ pub(crate) fn render_status_card(snapshot: &TuiStatusSnapshot) -> String {
         "Runtime:",
         &format_runtime(snapshot.runtime_mode, &snapshot.connection_status),
     ));
-    rows.push(status_row(
-        "Permissions:",
-        crate::permission_picker::permission_mode_label(snapshot.permission_mode),
-    ));
+    rows.push(status_row("Permissions:", snapshot.permission_label));
     rows.push(status_row("Context:", &format_context_bar(snapshot)));
     rows.push(status_row(
         "Context window:",
@@ -195,16 +168,41 @@ fn status_row(label: &str, value: &str) -> String {
     format!("{label:<17} {value}")
 }
 
-fn format_model(model: &StatusModel) -> String {
-    let reasoning = match (model.reasoning_control, model.reasoning_effort) {
+fn format_model(
+    app: &TuiApp,
+    model_ref: &talos_sdk::ModelRef,
+    reasoning_effort: Option<ReasoningEffort>,
+) -> TalosResult<String> {
+    let model_id = model_ref.id.as_str();
+    if model_id.trim().is_empty() {
+        return Err(TalosError::internal("status requires a loaded model"));
+    }
+
+    let model_info = app.model_info_for_ref(model_ref).ok_or_else(|| {
+        TalosError::internal("status model metadata missing for; technical details were withheld.")
+            .context(format!("status model metadata missing for {model_id}"))
+    })?;
+    if model_info.model.context_window == 0 {
+        return Err(TalosError::internal(
+            "status model context window missing for; technical details were withheld.",
+        )
+        .context(format!(
+            "status model context window missing for {model_id}"
+        )));
+    }
+
+    let reasoning = match (
+        model_info.selection_capabilities.reasoning,
+        reasoning_effort,
+    ) {
         (ReasoningControl::None, _) | (_, None) => "off",
         (ReasoningControl::Toggle, Some(_)) => "on",
         (ReasoningControl::Effort, Some(effort)) => format_reasoning_effort(effort),
     };
-    format!(
+    Ok(format!(
         "{} ({}, reasoning {reasoning}, summaries auto)",
-        model.id, model.provider
-    )
+        model_ref.id, model_ref.provider
+    ))
 }
 
 fn format_reasoning_effort(effort: ReasoningEffort) -> &'static str {
