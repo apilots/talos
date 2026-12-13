@@ -29,7 +29,7 @@ vi.mock("@/features/agents", () => ({
   useAgentSummary: () => mocks.summary,
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers, useComputer: (nodeId: string) => ({ data: mocks.computers.nodes.find(node => node.nodeId === nodeId) }) }));
-vi.mock("@/features/chat", () => ({ useSessionQuery: (...args: unknown[]) => { mocks.useSessionQuery(...args); return mocks.session; } }));
+vi.mock("@/features/chat", async () => ({ isSessionNotFound: (await import("@/features/chat/api")).isSessionNotFound, useSessionQuery: (...args: unknown[]) => { mocks.useSessionQuery(...args); return mocks.session; } }));
 vi.mock("@/pages/chat/AgentChatHome", () => ({ AgentChatHome: ({ onStarted }: { onStarted: () => void }) => <button onClick={onStarted}>Send agent message</button> }));
 vi.mock("@/pages/chat/ChatSessionPage", () => ({ ChatSessionContent: () => <div>Bound agent conversation</div> }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: vi.fn() }));

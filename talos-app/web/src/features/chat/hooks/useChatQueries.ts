@@ -15,6 +15,7 @@ import {
   deleteProject,
   deleteSession,
   getActiveTurn,
+  isSessionNotFound,
   submitTurnInput,
   getSession,
   listModels,
@@ -98,6 +99,8 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
       ? chatKeys.conversation(connectionKey, sessionId)
       : chatKeys.session(connectionKey, sessionId, computerId),
     queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
+    // A bound Agent has no stored Session until the first Turn.
+    ...(includeAgentIdentity && { retry: (count, error) => count < 1 && !isSessionNotFound(error) }),
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
   });

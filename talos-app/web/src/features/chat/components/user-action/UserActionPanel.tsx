@@ -49,10 +49,11 @@ export function UserActionPanel({
       break;
     case "externalPermission": {
       const params = action.params.params;
+      const toolTitle = params.subject?.type === "toolCall" ? params.subject.title : null;
       content = (
         <section className="mt-3 border-l-2 border-warning/55 pl-4" data-user-action="external-permission">
-          <p className="text-sm font-semibold text-ink">{params.title}</p>
-          {params.description ? (
+          <p className="break-words text-sm font-semibold text-ink">{params.title}</p>
+          {params.description && params.description !== params.title ? (
             <p className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm text-muted">
               {params.description}
             </p>
@@ -62,8 +63,8 @@ export function UserActionPanel({
               <div className="text-muted">{params.subject.cwd}</div>
               <div>{params.subject.command}</div>
             </div>
-          ) : params.subject?.type === "toolCall" && params.subject.title ? (
-            <p className="mt-2 text-sm text-muted">{params.subject.title}</p>
+          ) : toolTitle && toolTitle !== params.title && toolTitle !== params.description ? (
+            <p className="mt-2 break-words text-sm text-muted">{toolTitle}</p>
           ) : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {params.options.map((option) => (

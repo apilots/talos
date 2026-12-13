@@ -25,6 +25,10 @@ export function isActiveTurnRunningError(error: unknown) {
   return error instanceof TalosApiError && error.code === ACTIVE_TURN_RUNNING_CODE;
 }
 
+export function isSessionNotFound(error: unknown) {
+  return error instanceof TalosApiError && (error.code === "resourceNotFound" || error.code === "sessionNotFound");
+}
+
 function mapProjectView(project: ApiProjectInfo): ProjectView {
   return {
     id: project.project_id,

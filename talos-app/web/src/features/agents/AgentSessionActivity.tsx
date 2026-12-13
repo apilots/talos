@@ -10,13 +10,20 @@ import { ToolResultRenderer } from "@/widgets/message-list/ToolResultRenderer";
 import { useModelsQuery } from "../chat/hooks/useChatQueries";
 import { useProductScope } from "../computers/hooks";
 
+function quotaWindowLabel(value: string | null, locale: string) {
+  const period = value?.match(/^P(?:(\d+)D|T(\d+)H)$/);
+  if (!period) return value;
+  return new Intl.NumberFormat(locale, { style: "unit", unit: period[1] ? "day" : "hour", unitDisplay: "long" })
+    .format(Number(period[1] ?? period[2]));
+}
+
 export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompletedEventSeq }: {
   sessionId: string; nodeId: string; agentId: string; lastCompletedEventSeq?: number;
 }) {
   const { data: catalog } = useModelsQuery(nodeId, agentId);
   const capabilities = catalog?.agentCapabilities;
   const showWork = capabilities?.backgroundWork === true;
-  const { t } = useTranslation("agents");
+  const { t, i18n } = useTranslation("agents");
   const scope = useProductScope();
   const cache = useQueryClient();
   // A short Turn can start and finish between consecutive active-Turn snapshots.
@@ -108,10 +115,10 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
         {account.data?.quota?.map((pool, index) => <div key={index}>
           {pool.state && <p>{t(`quotaState.${pool.state}`)}</p>}
           {pool.meters.map((meter, position) => <p key={position} className="text-muted">
-            {[meter.window, meter.usedPercent != null && t("percentUsed", { value: meter.usedPercent }),
+            {[quotaWindowLabel(meter.window, i18n.language), meter.usedPercent != null && t("percentUsed", { value: meter.usedPercent }),
               meter.remaining != null && t("remaining", { value: meter.remaining, unit: meter.unit ?? "" }),
               meter.used != null && meter.limit != null && `${meter.used} / ${meter.limit} ${meter.unit ?? ""}`,
-              meter.resetsAt && t("resets", { time: new Date(meter.resetsAt).toLocaleString() }),
+              meter.resetsAt && t("resets", { time: new Date(meter.resetsAt).toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" }) }),
             ].filter(Boolean).join(" · ")}
           </p>)}
         </div>)}
@@ -125,10 +132,16 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
         {history.isPending && <p className="text-muted">{t("loading")}</p>}
         {history.error && <p role="alert" className="text-danger">{userVisibleErrorMessage(history.error, t("loadFailed"))}</p>}
         {history.data?.length === 0 && <p className="text-muted">{t("noNativeHistory")}</p>}
-        {history.data?.map(message => <div key={message.role + ":" + message.id}>
-          <p className="text-[11px] text-muted">{message.role}</p>
-          <MarkdownRenderer text={message.text} className="markdown-body prose prose-sm max-w-none break-words text-xs" />
-        </div>)}
+        {history.data?.map(message => {
+          const key = message.role + ":" + message.id;
+          const content = <MarkdownRenderer text={message.text} className="markdown-body prose prose-sm max-w-none break-words text-xs" />;
+          if (message.role === "reasoning") return <details key={key}>
+            <summary className="cursor-pointer text-muted">{t("chat:timelineThinkingDetails")}</summary>
+            {content}
+          </details>;
+          const role = message.role === "user" ? t("historyUser") : message.role === "assistant" ? t("historyAssistant") : t("historySession");
+          return <div key={key}><p className="mb-1 font-medium text-muted">{role}</p>{content}</div>;
+        })}
       </div>
     </details>}
   </>;

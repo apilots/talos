@@ -69,7 +69,7 @@ export function timelineProcessTiming(items: ChatTimelineItem[], { error, metric
   return {
     outcome,
     startedAtMs: Number.isFinite(earliest) ? earliest : null,
-    durationMs: interrupted && durationMs === 0 ? null : durationMs,
+    durationMs: durationMs === 0 ? null : durationMs,
   } as const;
 }
 

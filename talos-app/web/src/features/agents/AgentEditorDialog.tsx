@@ -92,7 +92,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
     },
     onSuccess: onSaved,
   });
-  const error = save.error ?? identityDoc.error ?? (!bindingFixed ? providers.error : null);
+  const error = save.error ?? identityDoc.error ?? (!bindingFixed ? providers.error : null) ?? catalog.error;
   function submit(event: FormEvent) { event.preventDefault(); save.mutate(); }
   return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}><DialogContent aria-describedby={undefined} className="agent-editor-dialog max-w-[520px] max-h-[calc(100dvh-3rem)] overflow-y-auto" onCloseAutoFocus={restoreFocus}>
     <div className="flex items-center justify-between"><DialogTitle className="text-[23px] font-semibold leading-tight">{t(bindingFixed ? "edit" : "newAgent")}</DialogTitle><button aria-label={t("close")} className="agent-control" disabled={save.isPending} onClick={onClose} type="button"><X aria-hidden size={17} /></button></div>
@@ -105,10 +105,10 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
         <div className="agent-field"><label>{t("provider")}</label><AgentProviderSelect disabled={bindingFixed} onChange={next => { setProvider(next); setDraftSelection(undefined); }} providers={available ? providers.data?.data : undefined} value={provider} /></div>
       </div>
       <div className="agent-model-field"><span>{t("model")}</span>
-        <ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined}
+        {catalog.isLoading ? <span role="status">{t("loading")}</span> : <ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined}
           reasoningLevel={effort} disabled={!providerAvailable || (!kernel && !nativeSelection)}
           onModelChange={key => setDraftSelection(modelSelectionForRef(catalog.data?.models, modelRefForKey(key), undefined, catalog.data?.defaultModelSelection))}
-          onReasoningLevelChange={level => setDraftSelection(modelSelectionForRef(catalog.data?.models, model, level, catalog.data?.defaultModelSelection))} />
+          onReasoningLevelChange={level => setDraftSelection(modelSelectionForRef(catalog.data?.models, model, level, catalog.data?.defaultModelSelection))} />}
       </div>
       {nodeId && !available ? <p className="text-xs text-muted">{t("offline")}</p> : null}
       {error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(error, t("saveFailed"))}</p> : null}

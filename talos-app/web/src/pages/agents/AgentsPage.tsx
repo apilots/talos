@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { TalosApiError, type AppProtocol } from "@talos/sdk-core";
+import type { AppProtocol } from "@talos/sdk-core";
 import { ArrowLeft, ChevronRight, Pencil, Plus, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, defaultAgentAvatar, agentPath, useAgent, useAgents, useAgentSummary } from "@/features/agents";
 import { useComputer, useComputers, useProductScope } from "@/features/computers";
-import { useSessionQuery } from "@/features/chat";
+import { isSessionNotFound, useSessionQuery } from "@/features/chat";
 import { AgentChatHome } from "@/pages/chat/AgentChatHome";
 import { ChatSessionContent } from "@/pages/chat/ChatSessionPage";
 import { getTalosClient } from "@/shared/api/client";
@@ -122,7 +122,7 @@ function AgentConversation({ agent, sessionId, executionAvailable }: { agent: Ap
     void session.refetch();
     refreshCatalog();
   }
-  if (session.error instanceof TalosApiError && (session.error.code === "resourceNotFound" || session.error.code === "sessionNotFound")) return <AgentChatHome agent={agent} executionAvailable={executionAvailable} onStarted={refreshStartedConversation} />;
+  if (isSessionNotFound(session.error)) return <AgentChatHome agent={agent} executionAvailable={executionAvailable} onStarted={refreshStartedConversation} />;
   if (session.error) return <p role="alert" className="p-6 text-sm text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>;
   if (!session.data) return <p className="p-6 text-xs text-muted">{t("loading")}</p>;
   if (!matchesAgent) return <p role="alert" className="p-6 text-sm text-danger">{t("bindingMismatch")}</p>;

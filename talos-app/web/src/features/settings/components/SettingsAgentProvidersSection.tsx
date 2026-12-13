@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Monitor } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentProviderDefaults, ModelListResponse } from "@talos/sdk-browser";
@@ -28,9 +29,14 @@ export function SettingsAgentProvidersSection() {
   });
   const error = config.error ?? providers.error ?? catalog.error;
   return <section className="max-w-2xl space-y-5">
-    <div className="flex items-center justify-between gap-4">
-      <span className="text-sm text-muted">{selected?.displayName}</span>
-      <AgentProviderSelect providers={providers.data?.data} value={kind} onChange={setKind} disabled={!selected?.available} />
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <span className="flex min-w-0 items-center gap-2 text-sm text-muted">
+        <Monitor aria-hidden className="size-4 shrink-0" />
+        <span className="truncate" title={selected?.displayName}>{t("settings:providerDefaultsScope", { computer: selected?.displayName })}</span>
+      </span>
+      <div className="w-48 max-w-full">
+        <AgentProviderSelect providers={providers.data?.data} value={kind} onChange={setKind} disabled={!selected?.available} />
+      </div>
     </div>
     {!selected?.available ? <p className="text-sm text-muted">{t("offline")}</p>
       : error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(error, t("providersFailed"))}</p>
@@ -56,6 +62,7 @@ function Defaults({ nodeId, kind, scope, queryKey, config, catalog }: {
   });
   if (!draft || (!catalog && !config[kind])) return null;
   const saved = config[kind];
+  const editable = catalog && (catalog.models.length > 0 || (catalog.permissionModes?.length ?? 0) > 1);
   const defaults = draft[kind] ?? {};
   const inherited = saved?.model ? undefined : catalog?.defaultModelSelection;
   const model = defaults.model ?? inherited?.modelRef;
@@ -75,7 +82,7 @@ function Defaults({ nodeId, kind, scope, queryKey, config, catalog }: {
   }
   return <>
     {catalog && <div className="divide-y divide-border rounded-xl border border-border bg-card px-4 text-sm">
-      <div className="flex min-h-14 items-center justify-between gap-3">
+      <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
         {t("agents:model")}
         {catalog.models.length ? <ComposerModelPicker models={modelPickerOptions(catalog.models)} disabled={mutation.isPending}
           selectedModel={model && modelRefKey(model)}
@@ -84,7 +91,7 @@ function Defaults({ nodeId, kind, scope, queryKey, config, catalog }: {
           onReasoningLevelChange={level => changeModel(modelSelectionForRef(catalog.models, model, level))} />
           : <span className="text-muted">{t("agents:providerDefault")}</span>}
       </div>
-      <div className="flex min-h-14 items-center justify-between gap-3">
+      <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
         {t("chat:agentAccessMode")}
         <ComposerPermissionModeSelect providerDefault modes={catalog.permissionModes}
           defaultMode={saved?.permissionMode ? undefined : catalog.defaultPermissionMode}
@@ -92,11 +99,10 @@ function Defaults({ nodeId, kind, scope, queryKey, config, catalog }: {
           onChange={permission => change({ ...defaults, permissionMode: permission ?? undefined })} />
       </div>
     </div>}
-    <p className="text-xs text-muted">{t("settings:providerDefaultsHint")}</p>
     {mutation.error && <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(mutation.error, t("settings:requestFailed"))}</p>}
-    <div className="flex justify-end gap-2">
-      <Button variant="secondary" disabled={!draft[kind] || mutation.isPending} onClick={() => change({})}>{t("agents:useProviderDefault")}</Button>
+    {(editable || saved) && <div className="flex flex-wrap justify-end gap-2">
+      {draft[kind] && <Button variant="ghost" disabled={mutation.isPending} onClick={() => change({})}>{t("agents:useProviderDefault")}</Button>}
       <Button disabled={!isDirty || mutation.isPending} onClick={save}>{t(mutation.isPending ? "settings:modelsPanel.saving" : "agents:save")}</Button>
-    </div>
+    </div>}
   </>;
 }

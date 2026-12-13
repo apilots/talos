@@ -2,6 +2,7 @@ export {
   createInitialTurnRequest,
   createTaloConversationTurnRequest,
   generateSessionId,
+  isSessionNotFound,
   startTimelineTurn,
 } from "./api";
 export { ChatComposer } from "./components/ChatComposer";
