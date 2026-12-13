@@ -89,6 +89,9 @@ pub struct AgentConfigChoice {
     pub description: Option<String>,
     pub group_id: Option<String>,
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permission_mode: Option<crate::UserPermissionMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

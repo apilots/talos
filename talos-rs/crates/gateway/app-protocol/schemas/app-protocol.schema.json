@@ -323,6 +323,16 @@
         "name": {
           "type": "string"
         },
+        "permissionMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "value": {
           "type": "string"
         }

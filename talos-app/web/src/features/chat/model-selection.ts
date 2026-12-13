@@ -4,8 +4,10 @@ import type {
   ModelRef,
   ModelSelection,
   ReasoningEffort,
+  UserPermissionMode,
 } from "@talos/sdk-browser";
 
+import type { TFunction } from "i18next";
 import type { ReasoningLevel } from "@/shared/types/ui";
 
 export type SupportedAttachmentKind = "image" | "file";
@@ -15,6 +17,10 @@ export interface AgentModelControls {
   selection?: ModelSelection;
   defaultSelection?: ModelSelection;
   onChange: (selection: ModelSelection) => void;
+}
+
+export function confirmPermissionMode(mode: UserPermissionMode | undefined, t: TFunction<"chat">) {
+  return mode !== "fullAccess" || window.confirm(t("fullAccessConfirmation"));
 }
 
 export function canResetAgentModel({ selection, defaultSelection }: AgentModelControls) {

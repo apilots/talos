@@ -17,6 +17,7 @@ message AgentConfigChoice {
   optional string description = 3;
   optional string group_id = 4;
   optional string group = 5;
+  optional PermissionMode permission_mode = 6;
 }
 message AgentConfigOption {
   string id = 1;

@@ -32,7 +32,7 @@ impl PermissionMapping {
             Self::Modes(mapping) => mapping,
         };
         let Some(option) = options
-            .iter()
+            .iter_mut()
             .find(|o| o.id == "mode" && o.category.as_deref() == Some("mode"))
         else {
             return (vec![], None);
@@ -43,7 +43,8 @@ impl PermissionMapping {
         let mut supported = Vec::new();
         let mut default = None;
         for &(mode, id) in mapping {
-            if option.choices.iter().any(|c| c.value == id) {
+            if let Some(choice) = option.choices.iter_mut().find(|c| c.value == id) {
+                choice.permission_mode = Some(mode);
                 supported.push(mode);
                 if id == original.unwrap_or(current) {
                     default = Some(mode);

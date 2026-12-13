@@ -437,7 +437,7 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("BrowserSnapshot", "talos_types::BrowserSnapshot", ENV_INV, true, true),
     // Environment core (environment_pb.rs)
     StructSpec::new("WorkspaceInfo", "talos_types::WorkspaceInfoResponse", ENV_INV, true, true).checks(None, Some("crate::environment_pb::validate_workspace")),
-    StructSpec::new("AgentConfigChoice", "talos_types::AgentConfigChoice", ENV_INV, false, false),
+    StructSpec::new("AgentConfigChoice", "talos_types::AgentConfigChoice", ENV_INV, false, true),
     StructSpec::new("AgentConfigOption", "talos_types::AgentConfigOption", ENV_INV, false, true),
     StructSpec::new("AgentSessionCapabilities", "talos_types::AgentSessionCapabilities", ENV_INV, false, false),
     StructSpec::new("ModelCatalog", "talos_types::ModelListResponse", ENV_INV, true, true).rules(&[("agent_capabilities", FieldRule::Opt)]),

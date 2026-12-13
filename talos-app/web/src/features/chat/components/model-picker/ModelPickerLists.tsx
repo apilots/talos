@@ -2,7 +2,7 @@ import { Check, ChevronRight, ChevronDown, ChevronLeft } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { canResetAgentModel, type AgentModelControls, type ComposerModelOption } from "../../model-selection";
+import { canResetAgentModel, confirmPermissionMode, type AgentModelControls, type ComposerModelOption } from "../../model-selection";
 import styles from "./ModelPicker.module.css";
 
 export interface ModelPickerProvider { id: string; name: string; custom: boolean }
@@ -55,9 +55,19 @@ export function AgentOptionList({ optionId, onBrowse, onBack, ...controls }: Age
     : selection.agentOptions && Object.hasOwn(selection.agentOptions, option.id)
       ? selection.agentOptions[option.id] ?? option.current
       : option.current;
+  function apply(next: NonNullable<AgentModelControls["selection"]>) {
+    for (const option of options) {
+      const value = next.agentOptions?.[option.id] ?? option.current;
+      if (value === selectedValue(option)) continue;
+      const choice = option.choices.find(item => item.value === value);
+      if (!confirmPermissionMode(choice?.permissionMode, t)) return false;
+    }
+    onChange(next);
+    return true;
+  }
   function select(option: OptionInfo, value: boolean | string) {
-    if (!selection || selectedValue(option) === value) return;
-    onChange(option.category === "model" && typeof value === "string"
+    if (!selection || selectedValue(option) === value) return true;
+    return apply(option.category === "model" && typeof value === "string"
       ? { ...selection, modelRef: { ...selection.modelRef, id: value }, agentOptions: {} }
       : { ...selection, agentOptions: { ...selection.agentOptions, [option.id]: value } });
   }
@@ -70,7 +80,7 @@ export function AgentOptionList({ optionId, onBrowse, onBack, ...controls }: Age
       const group = choice.group ?? choice.groupId;
       return <div key={choice.value} title={choice.description ?? undefined}>
         {group && (choice.groupId !== previous?.groupId || choice.group !== previous?.group) && <div className={styles.optionGroup}>{group}</div>}
-        <Option name={choice.name} selected={selectedValue(active) === choice.value} onClick={() => { select(active, choice.value); onBack(); }} />
+        <Option name={choice.name} selected={selectedValue(active) === choice.value} onClick={() => { if (select(active, choice.value)) onBack(); }} />
       </div>;
     })}</div>
   </>;
@@ -88,7 +98,7 @@ export function AgentOptionList({ optionId, onBrowse, onBack, ...controls }: Age
     </button>;
   })}
     {defaultSelection && canResetAgentModel(controls) && (
-      <button type="button" className={styles.option} onClick={() => onChange(defaultSelection)}>
+      <button type="button" className={styles.option} onClick={() => apply(defaultSelection)}>
         {t("agents:useProviderDefault")}
       </button>
     )}

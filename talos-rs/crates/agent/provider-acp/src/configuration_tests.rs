@@ -54,6 +54,7 @@ fn projection_preserves_native_labels_groups_and_current_values() {
                         description: None,
                         group: Some("Models".into()),
                         group_id: Some("fixture".into()),
+                        permission_mode: None,
                     },
                     AgentConfigChoice {
                         value: "opaque-large".into(),
@@ -61,6 +62,7 @@ fn projection_preserves_native_labels_groups_and_current_values() {
                         description: Some("Larger context".into()),
                         group: Some("Models".into()),
                         group_id: Some("fixture".into()),
+                        permission_mode: None,
                     },
                 ],
             },

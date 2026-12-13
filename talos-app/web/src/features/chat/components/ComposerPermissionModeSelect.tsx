@@ -2,6 +2,7 @@ import { Shield, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { UserPermissionMode } from "@talos/sdk-browser";
 
+import { confirmPermissionMode } from "../model-selection";
 import { ComposerDropdown } from "./ComposerDropdown";
 
 interface ComposerPermissionModeSelectProps {
@@ -54,7 +55,7 @@ export function ComposerPermissionModeSelect({
       onChange={(item) => {
         const mode = item === "default" ? null : item as UserPermissionMode;
         if (mode === value) return;
-        if ((mode ?? defaultMode) === "fullAccess" && !window.confirm(t("fullAccessConfirmation"))) return;
+        if (!confirmPermissionMode(mode ?? defaultMode, t)) return;
         onChange(mode);
       }}
       value={value ?? "default"}

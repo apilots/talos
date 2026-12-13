@@ -202,6 +202,21 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             AgentProviderKind::Kernel => unreachable!(),
         };
         assert_eq!(catalog.permission_modes, modes);
+        let full_access = catalog
+            .agent_options
+            .iter()
+            .flat_map(|o| &o.choices)
+            .filter(|choice| choice.permission_mode == Some(FullAccess))
+            .map(|choice| choice.value.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            full_access,
+            match kind {
+                AgentProviderKind::Codex => vec!["agent-full-access"],
+                AgentProviderKind::Claude => vec!["bypassPermissions"],
+                _ => vec![],
+            }
+        );
         assert_eq!(catalog.default_permission_mode, modes.first().copied());
         let mut params = run(&worker, id, "ignored-personal-session");
         params.context.model = None;

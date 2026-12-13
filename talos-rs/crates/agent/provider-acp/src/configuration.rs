@@ -95,6 +95,7 @@ fn choice(
 ) -> AgentConfigChoice {
     AgentConfigChoice {
         value: item.value.to_string(),
+        permission_mode: None,
         name: item.name.clone(),
         description: item.description.clone(),
         group: group.map(|group| group.name.clone()),

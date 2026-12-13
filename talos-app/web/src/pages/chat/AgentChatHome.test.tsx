@@ -17,6 +17,9 @@ it("starts the fixed Agent Session with grouped native selections and typed opti
     agentOptions: [
       { id: "native-model", name: "Model", description: null, category: "model", current: "a", choices: [choice("a", "Alpha"), choice("b:/2", "Beta")] },
       { id: "style", name: "Style", description: null, category: null, current: "auto", choices: [choice("auto", "Auto"), choice("false", "Manual")] },
+      { id: "mode", name: "Mode", description: null, category: "mode", current: "safe", choices: [
+        choice("safe", "Review"), { ...choice("opaque-elevated", "Unrestricted"), permissionMode: "fullAccess" },
+      ] },
       { id: "fast", name: "Fast", description: null, category: null, current: true, choices: [] },
     ],
   });
@@ -35,11 +38,18 @@ it("starts the fixed Agent Session with grouped native selections and typed opti
   click("Style Auto");
   click("Manual");
   click(/^Fast /);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  click("Mode Review");
+  click("Unrestricted");
+  expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-pressed", "true");
+  click("Unrestricted");
+  expect(confirm).toHaveBeenCalledTimes(2);
+  confirm.mockRestore();
   click("Beta");
   click("Send");
   await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
     ...agentRef, sessionId: "bot-session", userPermissionMode: null, modelSelection: {
-      modelRef: { provider: "opaque:provider", id: "b:/2" }, reasoningEffort: null, agentOptions: { style: "false", fast: false },
+      modelRef: { provider: "opaque:provider", id: "b:/2" }, reasoningEffort: null, agentOptions: { style: "false", fast: false, mode: "opaque-elevated" },
     },
   })));
 });
