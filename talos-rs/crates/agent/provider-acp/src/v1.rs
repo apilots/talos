@@ -249,47 +249,15 @@ impl Peer {
         options(response.config_options.unwrap_or_default()).map_err(sdk_error)
     }
 
-    pub(crate) async fn open(
-        &self,
-        routes: &Routes,
-        cwd: &Path,
-        prior: Option<&str>,
-    ) -> AgentResult<NativeSession> {
-        let (id, config) = match prior {
-            None => {
-                let response = self
-                    .connection
-                    .send_request(api::NewSessionRequest::new(cwd.to_owned()))
-                    .block_task()
-                    .await
-                    .map_err(sdk_error)?;
-                (response.session_id.to_string(), response.config_options)
-            }
-            Some(id) if self.capabilities.session_capabilities.resume.is_some() => {
-                let response = self
-                    .connection
-                    .send_request(api::ResumeSessionRequest::new(
-                        id.to_owned(),
-                        cwd.to_owned(),
-                    ))
-                    .block_task()
-                    .await
-                    .map_err(sdk_error)?;
-                (id.to_owned(), response.config_options)
-            }
-            Some(id) => {
-                if !self.capabilities.load_session {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "This Agent cannot reload the bound Session",
-                    ));
-                }
-                let config = self.load(routes, cwd, id, drop).await?;
-                (id.to_owned(), config)
-            }
-        };
-        let id = schema::SessionId::from(id);
-        let config = options(config.unwrap_or_default()).map_err(sdk_error)?;
+    pub(crate) async fn create(&self, routes: &Routes, cwd: &Path) -> AgentResult<NativeSession> {
+        let response = self
+            .connection
+            .send_request(api::NewSessionRequest::new(cwd.to_owned()))
+            .block_task()
+            .await
+            .map_err(sdk_error)?;
+        let id = schema::SessionId::from(response.session_id.0);
+        let config = options(response.config_options.unwrap_or_default()).map_err(sdk_error)?;
         let (incoming, config_options, guard) =
             register(routes, &id, config, None).map_err(sdk_error)?;
         Ok(NativeSession {
@@ -324,43 +292,60 @@ impl Peer {
         Ok(id)
     }
 
-    // In V1 the session/load response terminates replay. Drain it while
-    // waiting, because a transcript can exceed the bounded live queue.
-    pub(crate) async fn load(
+    pub(crate) fn resume(
         &self,
         routes: &Routes,
         cwd: &Path,
-        id: &str,
-        observe: impl FnMut(schema::SessionUpdate),
-    ) -> AgentResult<Option<Vec<api::SessionConfigOption>>> {
-        let (incoming, _, _route) =
-            register(routes, &id.to_owned().into(), vec![], None).map_err(sdk_error)?;
-        let response = self
-            .connection
-            .send_request(api::LoadSessionRequest::new(id.to_owned(), cwd.to_owned()))
-            .block_task();
-        let response = connection::drain_replay(incoming, response, observe)
-            .await
-            .map_err(sdk_error)?;
-        Ok(response.config_options)
+        id: schema::SessionId,
+        replay: bool,
+    ) -> AgentResult<v1::SentRequest<(connection::Session, Vec<schema::SessionConfigOption>)>> {
+        let request = if !replay && self.capabilities.session_capabilities.resume.is_some() {
+            self.connection
+                .send_request(api::ResumeSessionRequest::new(id.0.clone(), cwd.to_owned()))
+                .map(|response| Ok(response.config_options))
+        } else if self.capabilities.load_session {
+            self.connection
+                .send_request(api::LoadSessionRequest::new(id.0.clone(), cwd.to_owned()))
+                .map(|response| Ok(response.config_options))
+        } else {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "This Agent cannot reload the bound Session",
+            ));
+        };
+        let session = connection::Session::V1(Session {
+            id,
+            peer: self.clone(),
+            routes: routes.clone(),
+        });
+        Ok(request.map(move |config| Ok((session, options(config.unwrap_or_default())?))))
     }
 
     pub(crate) fn can_close(&self) -> bool {
         self.capabilities.session_capabilities.close.is_some()
     }
 
-    pub(crate) async fn close(&self, id: &str) -> Result<(), Error> {
-        if self.can_close() {
+    fn close_request(&self, id: &str) -> Option<v1::SentRequest<()>> {
+        self.can_close().then(|| {
             self.connection
                 .send_request(api::CloseSessionRequest::new(id.to_owned()))
-                .block_task()
-                .await?;
+                .map(|_| Ok(()))
+        })
+    }
+
+    async fn close(&self, id: &str) -> Result<(), Error> {
+        if let Some(request) = self.close_request(id) {
+            request.block_task().await?;
         }
         Ok(())
     }
 }
 
 impl Session {
+    pub(crate) fn close_request(&self) -> Option<v1::SentRequest<()>> {
+        self.peer.close_request(&self.id.0)
+    }
+
     pub(crate) fn cancel(&self) -> Result<(), Error> {
         self.peer
             .connection

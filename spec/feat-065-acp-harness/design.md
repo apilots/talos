@@ -395,7 +395,10 @@ must not fabricate canonical Talos provenance.
   revoked capability fails without forking at the latest position.
   Worker pins the source Session during native replay and fork. Replay requires
   an idle Session and leaves canonical history untouched. Both SDK versions
-  stream updates. Preview stops collecting at the 2 MiB activity limit, drains
+  stream updates. A cancelled or overflowing replay reserves its native ID
+  through setup and any supported close. An unconfirmed close blocks reuse of
+  that ID until disconnect. Other Sessions remain available.
+  Preview stops collecting at the 2 MiB activity limit, drains
   the response and reports an oversized result. Fork retains only matching
   cursor permissions. Private bindings under `$TALOS_HOME/data/acp`
   contain native coordinates, cwd and anchors. No credentials or transcripts.

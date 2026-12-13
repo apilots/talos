@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -38,16 +37,19 @@ pub(crate) struct Route {
     config_options: SessionConfigOptions,
 }
 
-// Keep the registration in the awaiting operation until a live Session owns it.
 // The options Arc identifies this attachment even if the driver cleared the map.
 pub(crate) struct RouteGuard {
     routes: Routes,
     id: schema::SessionId,
     options: SessionConfigOptions,
+    release: bool,
 }
 
 impl Drop for RouteGuard {
     fn drop(&mut self) {
+        if !self.release {
+            return;
+        }
         let mut routes = self.routes.lock().unwrap();
         let id = self.id.0.as_ref();
         if routes
@@ -55,6 +57,62 @@ impl Drop for RouteGuard {
             .is_some_and(|route| Arc::ptr_eq(&route.config_options, &self.options))
         {
             routes.remove(id);
+        }
+    }
+}
+
+// Setup owns the route until a live Session takes it or native close finishes.
+// Dropping a replay reader (including overflow) cannot cancel either barrier.
+type AttachmentResult = oneshot::Receiver<Result<Attachment, Error>>;
+
+struct Attachment {
+    session: Session,
+    route: Option<RouteGuard>,
+}
+
+impl Attachment {
+    fn into_live(mut self, incoming: mpsc::Receiver<Incoming>) -> NativeSession {
+        let route = self.route.take().expect("attached Session");
+        NativeSession {
+            session: self.session.clone(),
+            incoming,
+            config_options: route.options.clone(),
+            _route: route,
+        }
+    }
+
+    fn close(&mut self) -> oneshot::Receiver<Result<(), Error>> {
+        let (done, closed) = oneshot::channel();
+        let mut route = self.route.take().expect("attached Session");
+        // If close fails, leave only this ID reserved until driver shutdown.
+        route.release = false;
+        let finish = move |result: Result<(), Error>| {
+            route.release = result.is_ok();
+            drop(route);
+            let _ = done.send(result);
+            std::future::ready(Ok(()))
+        };
+        match &self.session {
+            Session::V2(session) => {
+                let _ = session.close().map(|_| Ok(())).on_receiving_result(finish);
+            }
+            Session::V1(session) => {
+                if let Some(request) = session.close_request() {
+                    let _ = request.on_receiving_result(finish);
+                } else {
+                    // Without native close, the load response itself ends replay.
+                    drop(finish(Ok(())));
+                }
+            }
+        }
+        closed
+    }
+}
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        if self.route.is_some() {
+            drop(self.close());
         }
     }
 }
@@ -433,7 +491,7 @@ impl Handle {
 
     pub(crate) async fn create(&self, cwd: &Path, work: SessionWork) -> AgentResult<NativeSession> {
         match &self.peer {
-            Peer::V1(peer) => peer.open(&self.routes, cwd, None).await,
+            Peer::V1(peer) => peer.create(&self.routes, cwd).await,
             Peer::V2(..) => self.start(cwd, None, work).await,
         }
     }
@@ -503,45 +561,73 @@ impl Handle {
             .map_err(crate::sdk_error)
     }
 
-    /// Drain replay while waiting for the SDK response: a transcript may be
-    /// larger than the live queue. Only the prefix ending at ReplayComplete counts.
+    // The SDK callback, not the caller, owns the reservation during setup.
+    // A cancelled waiter drops the Attachment even if setup completes later.
+    fn attach(
+        &self,
+        id: &str,
+        cwd: &Path,
+        work: Option<SessionWork>,
+    ) -> AgentResult<(mpsc::Receiver<Incoming>, AttachmentResult)> {
+        let id = schema::SessionId::from(id.to_owned());
+        let replay = work.is_none();
+        let work = matches!(self.peer, Peer::V2(..)).then(|| work.unwrap_or_default());
+        let (incoming, options, guard) =
+            register(&self.routes, &id, vec![], work).map_err(crate::sdk_error)?;
+        let (ready_tx, ready) = oneshot::channel();
+        let finish =
+            async move |result: Result<(Session, Vec<schema::SessionConfigOption>), Error>| {
+                let result = result.map(|(session, config)| {
+                    *options.lock().unwrap() = config;
+                    Attachment {
+                        session,
+                        route: Some(guard),
+                    }
+                });
+                let _ = ready_tx.send(result);
+                Ok(())
+            };
+        match &self.peer {
+            Peer::V2(peer, _) => {
+                let mut request = schema::ResumeSessionRequest::new(id, cwd);
+                if replay {
+                    request = request.replay_from(schema::ReplayFrom::Start(Default::default()));
+                }
+                peer.resume_session_from(request)
+                    .start_session()
+                    .map(|setup| Ok((Session::V2(setup.session), setup.response.config_options)))
+                    .on_receiving_result(finish)
+            }
+            Peer::V1(peer) => peer
+                .resume(&self.routes, cwd, id, replay)?
+                .on_receiving_result(finish),
+        }
+        .map_err(crate::sdk_error)?;
+        Ok((incoming, ready))
+    }
+
     pub(crate) async fn replay(
         &self,
         id: &str,
         cwd: &Path,
         mut observe: impl FnMut(schema::SessionUpdate),
     ) -> AgentResult<()> {
-        if let Peer::V1(peer) = &self.peer {
-            peer.load(&self.routes, cwd, id, observe).await?;
-            return peer.close(id).await.map_err(crate::sdk_error);
-        }
-        let id = schema::SessionId::from(id.to_owned());
-        let (incoming, _, _route) = register(&self.routes, &id, vec![], Some(Default::default()))
-            .map_err(crate::sdk_error)?;
-        let request = schema::ResumeSessionRequest::new(id, cwd)
-            .replay_from(schema::ReplayFrom::Start(Default::default()));
-        let response = self
-            .v2()?
-            .resume_session_from(request)
-            .start_session()
-            .block_task();
+        let (mut incoming, ready) = self.attach(id, cwd, None)?;
         let mut complete = false;
-        let setup = drain_replay(incoming, response, |update| {
+        let mut attachment = drain_replay(&mut incoming, ready, |update| {
             if matches!(update, schema::SessionUpdate::ReplayComplete(_)) {
                 complete = true;
             } else if !complete {
                 observe(update);
             }
         })
-        .await
-        .map_err(crate::sdk_error)?;
-        setup
-            .session
+        .await?;
+        attachment
             .close()
-            .block_task()
             .await
+            .map_err(|_| disconnected())?
             .map_err(crate::sdk_error)?;
-        if !complete {
+        if !complete && matches!(self.peer, Peer::V2(..)) {
             return Err(TalosError::new(
                 ErrorCode::ProviderUnavailable,
                 "Incomplete native Session replay",
@@ -556,68 +642,34 @@ impl Handle {
         cwd: &Path,
         work: SessionWork,
     ) -> AgentResult<NativeSession> {
-        if let Peer::V1(peer) = &self.peer {
-            return peer.open(&self.routes, cwd, Some(id)).await;
-        }
-        let session_id = schema::SessionId::from(id.to_owned());
-        let (incoming, config_options, guard) =
-            register(&self.routes, &session_id, Vec::new(), Some(work))
-                .map_err(crate::sdk_error)?;
-        let options = config_options.clone();
-        let (ready_tx, ready) = oneshot::channel();
-        let routes = self.routes.clone();
-        self.v2()?
-            .resume_session(session_id, cwd)
-            .start_session()
-            .on_receiving_result(async move |result| {
-                let result = result.map(|setup| {
-                    *options.lock().unwrap() = setup.response.config_options;
-                    setup.session
-                });
-                if let Err(Ok(session)) = ready_tx.send(result) {
-                    // A cancelled waiter may already have been replaced. Queue
-                    // close only while it cannot target a newer attachment.
-                    let routes = routes.lock().unwrap();
-                    if routes
-                        .get(session.session_id().0.as_ref())
-                        .is_none_or(|route| Arc::ptr_eq(&route.config_options, &options))
-                    {
-                        session.close().detach();
-                    }
-                }
-                Ok(())
-            })
-            .map_err(crate::sdk_error)?;
-        let session = ready
-            .await
-            .map_err(|_| disconnected())?
-            .map_err(crate::sdk_error)?;
-        Ok(NativeSession {
-            session: Session::V2(session),
-            incoming,
-            config_options,
-            _route: guard,
-        })
+        let (mut incoming, ready) = self.attach(id, cwd, Some(work))?;
+        let attachment = match self.peer {
+            Peer::V1(_) => drain_replay(&mut incoming, ready, drop).await?,
+            Peer::V2(..) => ready
+                .await
+                .map_err(|_| disconnected())?
+                .map_err(crate::sdk_error)?,
+        };
+        Ok(attachment.into_live(incoming))
     }
 }
 
 // Both protocols can replay more updates than the bounded Session queue holds.
-pub(crate) async fn drain_replay<T>(
-    mut incoming: mpsc::Receiver<Incoming>,
-    response: impl Future<Output = Result<T, Error>>,
+async fn drain_replay(
+    incoming: &mut mpsc::Receiver<Incoming>,
+    mut ready: AttachmentResult,
     mut observe: impl FnMut(schema::SessionUpdate),
-) -> Result<T, Error> {
-    tokio::pin!(response);
+) -> AgentResult<Attachment> {
     loop {
         tokio::select! {
             biased;
-            event = incoming.recv() => match event.ok_or_else(|| Error::internal_error().data("ACP replay stream closed"))? {
+            Some(event) = incoming.recv() => match event {
                 Incoming::Update(update) => observe(*update),
                 Incoming::Interaction(action) => { let _ = action.cancel(); }
                 Incoming::V1End(_) => {}
-                Incoming::Overflow => return Err(Error::internal_error().data("ACP replay queue overflow")),
+                Incoming::Overflow => return Err(crate::sdk_error(Error::internal_error().data("ACP replay queue overflow"))),
             },
-            result = &mut response => return result,
+            result = &mut ready => return result.map_err(|_| disconnected())?.map_err(crate::sdk_error),
         }
     }
 }
@@ -652,6 +704,7 @@ pub(crate) fn register(
         routes: routes.clone(),
         id: id.clone(),
         options: config_options.clone(),
+        release: true,
     };
     Ok((receiver, config_options, guard))
 }

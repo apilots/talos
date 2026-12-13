@@ -14,6 +14,8 @@ use talos_types::{
 
 #[path = "acp_file_tests.rs"]
 mod files;
+#[path = "acp_replay_tests.rs"]
+mod replay;
 
 struct Fixture {
     _home: tempfile::TempDir,

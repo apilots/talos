@@ -12,6 +12,7 @@ edits = [
     {"type": "diff", "path": "/project/notes", "newText": "enabled\n"},
 ]
 failed = {}
+held_load = None
 
 
 def send(**fields):
@@ -54,6 +55,9 @@ for line in sys.stdin:
         sessions[sid] = {"model": "default", "mode": "default"}
         send(id=rid, result={"sessionId": sid, "configOptions": options(sessions[sid])})
     elif method == "session/load":
+        if sessions[sid].pop("holdReplay", False):
+            held_load = (rid, sid)
+            continue
         text(sid, "prior answer")
         update(sid, "user_message_chunk", content={"type": "text", "text": "question"})
         text(sid, "current ")
@@ -80,6 +84,13 @@ for line in sys.stdin:
             # Simulate an adapter that titles from a flattened prompt prefix.
             title = " ".join(block["text"] for block in params["prompt"] if block["type"] == "text")
             update(sid, "session_info_update", title=" ".join(title.split())[:80])
+        if value == "hold-replay":
+            sessions[sid]["holdReplay"] = True
+        if value == "finish-replay":
+            load_id, old = held_load
+            text(old, "late replay")
+            send(id=load_id, result={"configOptions": options(sessions[old])})
+            held_load = None
         if value == "permissions":
             pending[sid] = rid
             update(sid, "tool_call", toolCallId="run", title="Apply edits", status="in_progress")

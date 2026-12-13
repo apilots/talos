@@ -12,6 +12,8 @@ active = set()
 pending_permissions = {}
 late_echo_prompts = {}
 failed_imports = set()
+held_replay = None
+held_close = None
 prompt_sequence = state.get("prompts", 0)
 
 
@@ -149,6 +151,9 @@ for line in sys.stdin:
         replay_from = params.get("replayFrom")
         if replay_from is not None:
             assert replay_from == {"type": "start"}, request
+            if state["sessions"][session_id].pop("holdReplay", False):
+                held_replay = request
+                continue
             for message_id, value in history:
                 if value == "large-history":
                     for _ in range(8):
@@ -211,6 +216,22 @@ for line in sys.stdin:
             failed_imports.add(session_id)
             tool_image(session_id, "JVBERi0xLjQK")
             continue
+        if value == "hold-replay":
+            session["holdReplay"] = True
+        if value == "flood-replay":
+            for _ in range(300):
+                text(held_replay["params"]["sessionId"], "earlier", "late")
+        if value == "finish-replay":
+            old = held_replay["params"]["sessionId"]
+            update(old, {"sessionUpdate": "replay_complete"})
+            idle(old)
+            respond(held_replay, {"configOptions": options(old)})
+        if value in ("finish-close", "fail-close"):
+            if value == "finish-close":
+                respond(held_close, {})
+            else:
+                send({"id": held_close["id"], "error": {"code": -32603, "message": "Cannot close"}})
+            held_replay = held_close = None
         if value == "flood":
             old = next(iter(failed_imports))
             for _ in range(300):
@@ -323,6 +344,9 @@ for line in sys.stdin:
             update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
             respond(prompt_request, {"messageId": user_id})
     elif method == "session/close":
+        if held_replay and held_replay["params"]["sessionId"] == params["sessionId"]:
+            held_close = request
+            continue
         active.discard(params["sessionId"])
         for request_id, (pending_session, _) in list(pending_permissions.items()):
             if pending_session == params["sessionId"]:
