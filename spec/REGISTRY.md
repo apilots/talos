@@ -8,6 +8,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 
 | ID | Directory | Status |
 | --- | --- | --- |
+| docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
 | refactor-051 | [Architecture upgrade](refactor-051-architecture-upgrade/design.md) | draft |
 | refactor-050 | [代码库去冗余与样板收敛](refactor-050-codebase-simplification/design.md) | draft |
 | refactor-049 | [Worker business modules](refactor-049-worker-business-modules/design.md) | implemented |
