@@ -289,16 +289,27 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
             } else {
                 None
             };
-            self.inner
-                .execution_store
+            let store = &self.inner.execution_store;
+            store
                 .fork_session_history(&source, &target, &params.at_turn_id, async {
-                    if self.inner.capabilities.native_sessions {
-                        let cached = self
-                            .session(source.clone(), &self.inner.provider_control)
-                            .await?;
-                        cached.session.fork(&target, &params.at_turn_id).await?;
+                    if !self.inner.capabilities.native_sessions {
+                        return Ok(());
                     }
-                    Ok(())
+                    // Native forks inherit the cwd, but a checkout belongs to one Session.
+                    if store
+                        .worktree_binding(&source.workspace.user_id, &source.session_id)
+                        .await?
+                        .is_some()
+                    {
+                        return Err(TalosError::new(
+                            ErrorCode::InvalidRequest,
+                            "Cannot fork a native Session bound to a Worker-managed worktree.",
+                        ));
+                    }
+                    let cached = self
+                        .session(source.clone(), &self.inner.provider_control)
+                        .await?;
+                    cached.session.fork(&target, &params.at_turn_id).await
                 })
                 .await
         })

@@ -780,6 +780,48 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
 }
 
 #[tokio::test]
+async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    let mut params = fixture.params("session-1", "source", "snapshot");
+    let checkout = fixture._home.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    params.context.working_directory = Some(checkout.clone());
+    finished(invoke(harness, params).await.1);
+    let mut fork = agent_protocol::AgentSessionForkParams {
+        source: fixture.session.clone(),
+        target: fixture.params("first", "next", "fast").context.session,
+        at_turn_id: "source".into(),
+    };
+    let cutoff = harness.fork_session_history(fork.clone()).await.unwrap();
+    let before = fixture.methods();
+
+    // The source acquired a Worker-owned checkout after the first Fork committed.
+    let binding = talos_types::SessionWorktreeBinding {
+        checkout_root: checkout,
+        git_directory: fixture._home.path().join(".git/worktrees/checkout"),
+        git_common_directory: fixture._home.path().join(".git"),
+    };
+    let source = &fork.source;
+    let journal = &fixture.journal;
+    journal
+        .claim_worktree(&source.workspace.user_id, &source.session_id, &binding)
+        .await
+        .unwrap();
+    let retry = harness.fork_session_history(fork.clone()).await.unwrap();
+    assert_eq!(retry, cutoff);
+    fork.target.session_id = "blocked".into();
+    assert!(harness
+        .fork_session_history(fork)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
+    assert_eq!(fixture.methods(), before);
+    assert!(journal.session_scope("blocked").await.unwrap().is_none());
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
 async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
     let fixture = Fixture::new().await;
     let harness = fixture.harness.as_ref();

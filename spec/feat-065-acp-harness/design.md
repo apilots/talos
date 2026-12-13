@@ -386,7 +386,9 @@ must not fabricate canonical Talos provenance.
   period for the CLI to finish cleanup. After transport loss there is no safe
   way to stop an unreported shell by its former ACP ID.
 - Direct conversations in Agents have no project binding. Fork applies to
-  eligible ordinary Sessions only. It needs the native capability and a verified
+  eligible ordinary Sessions only. A new native fork from a Worker-managed
+  worktree is rejected before creating the child or publishing its history.
+  An existing fork remains retryable. Fork needs the native capability and a verified
   end-of-Turn cursor. V1 and V2 retain the final identified assistant message
   only after a completed Turn. Explicit replay must advertise a forkable cursor
   immediately after that message. An anonymous boundary, missing cursor or
