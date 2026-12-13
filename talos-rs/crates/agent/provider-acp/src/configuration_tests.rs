@@ -106,8 +106,7 @@ fn explicit_model_uses_only_the_unique_advertised_model_selector() {
     }
     assert!(option_request(
         &session,
-        &options,
-        "native-model",
+        &options[0],
         &AgentConfigValue::Id("opaque-large".into())
     )
     .is_err());
@@ -129,9 +128,9 @@ fn native_thought_level_uses_opaque_ids_from_the_latest_snapshot() {
         .category(Category::ThoughtLevel)
     };
     let value = AgentConfigValue::Id("r7".into());
-    assert!(option_request(&session, &[option("r4")], "effort", &value).is_err());
+    assert!(option_request(&session, &option("r4"), &value).is_err());
     assert_eq!(
-        option_request(&session, &[option("r7")], "effort", &value).unwrap(),
+        option_request(&session, &option("r7"), &value).unwrap(),
         Some(schema::SetSessionConfigOptionRequest::new(
             session,
             "effort",
@@ -144,10 +143,9 @@ fn native_thought_level_uses_opaque_ids_from_the_latest_snapshot() {
 fn boolean_changes_require_a_unique_id_and_a_typed_value() {
     let session = schema::SessionId::new("native-1");
     let option = schema::SessionConfigOption::boolean("fast", "Fast", false);
-    let options = std::slice::from_ref(&option);
     let enabled = AgentConfigValue::Boolean(true);
     assert_eq!(
-        option_request(&session, options, "fast", &enabled).unwrap(),
+        option_request(&session, &option, &enabled).unwrap(),
         Some(schema::SetSessionConfigOptionRequest::new(
             session.clone(),
             "fast",
@@ -155,15 +153,9 @@ fn boolean_changes_require_a_unique_id_and_a_typed_value() {
         ))
     );
     assert_eq!(
-        option_request(&session, options, "fast", &AgentConfigValue::Boolean(false)).unwrap(),
+        option_request(&session, &option, &AgentConfigValue::Boolean(false)).unwrap(),
         None
     );
-    assert!(option_request(
-        &session,
-        options,
-        "fast",
-        &AgentConfigValue::Id("true".into())
-    )
-    .is_err());
-    assert!(option_request(&session, &[option.clone(), option], "fast", &enabled).is_err());
+    assert!(option_request(&session, &option, &AgentConfigValue::Id("true".into())).is_err());
+    assert!(unique_option(&[option.clone(), option], "fast").is_err());
 }

@@ -112,20 +112,39 @@ pub(crate) async fn apply(
         .as_ref()
         .filter(|_| selection.model_ref.provider == provider_id)
         .ok_or_else(|| invalid("Model selection belongs to another Provider"))?;
-    let options = native.config_options.lock().unwrap().clone();
-    let model = model_request(native.session.session_id(), &options, selection)?;
+    let session_id = native.session.session_id();
+    let model = model_request(
+        session_id,
+        &native.config_options.lock().unwrap(),
+        selection,
+    )?;
     if let Some(request) = model {
         set_option(native, request).await?;
     }
+    let mut modes = Vec::new();
     for (key, value) in values {
-        let request = option_request(
-            native.session.session_id(),
-            &native.config_options.lock().unwrap(),
-            key,
-            value,
-        )?;
+        let request = {
+            let options = native.config_options.lock().unwrap();
+            let option = unique_option(&options, key)?;
+            if option.category == Some(Category::Mode) {
+                modes.push((key, value));
+            }
+            option_request(session_id, option, value)?
+        };
         if let Some(request) = request {
             set_option(native, request).await?;
+        }
+    }
+    // An agent can acknowledge a change but fall back to a different mode.
+    // Check the final snapshot because later options can also change the mode.
+    let options = native.config_options.lock().unwrap();
+    for (key, value) in modes {
+        let option = unique_option(&options, key)?;
+        if option.category != Some(Category::Mode) || request(session_id, option, value)?.is_some()
+        {
+            return Err(invalid(format!(
+                "ACP Agent did not apply the selected mode `{key}`"
+            )));
         }
     }
     Ok(())
@@ -197,11 +216,9 @@ fn model_request(
 
 fn option_request(
     session_id: &schema::SessionId,
-    options: &[schema::SessionConfigOption],
-    id: &str,
+    option: &schema::SessionConfigOption,
     value: &AgentConfigValue,
 ) -> AgentResult<Option<schema::SetSessionConfigOptionRequest>> {
-    let option = unique_option(options, id)?;
     if option.category == Some(Category::Model) {
         return Err(invalid("Select the ACP model through the model ID"));
     }

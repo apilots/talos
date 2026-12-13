@@ -254,6 +254,12 @@ impl AgentSession for AcpSession {
     }
 
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
+        if turn.context.permission_mode.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "This Agent manages permissions through its own settings.",
+            ));
+        }
         if turn.context.session != self.context {
             return Err(TalosError::new(
                 ErrorCode::Conflict,

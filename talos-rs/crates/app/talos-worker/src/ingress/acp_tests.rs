@@ -8,7 +8,9 @@ use talos_agent_api::{
     AgentMessageBlockStatus, AgentMessageRole, AgentPendingInput,
 };
 use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
-use talos_types::{AgentUserContent, ExternalPermissionResponse, UserActionResponse};
+use talos_types::{
+    AgentConfigValue, AgentUserContent, ExternalPermissionResponse, UserActionResponse,
+};
 
 struct Fixture {
     _home: tempfile::TempDir,
@@ -284,6 +286,29 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
     assert_eq!(page.events.len(), stored.len());
     remote.shutdown(Duration::from_secs(5)).await.unwrap();
     server.close().await;
+}
+
+#[tokio::test]
+async fn acp_mode_fallback_fails_before_sending_the_prompt() {
+    let fixture = Fixture::new().await;
+    let mut params = fixture.params("session-1", "mode-fallback", "must not run");
+    params.context.model_selection.agent_options = Some(BTreeMap::from([(
+        "native-mode".into(),
+        AgentConfigValue::Id("auto".into()),
+    )]));
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    assert!(
+        matches!(settlement, AgentRunSettlement::Finished { result: Err(error), .. }
+        if error.is_code(ErrorCode::InvalidRequest))
+    );
+    let methods = fixture.methods();
+    assert!(methods.iter().any(|m| m == "session/set_config_option"));
+    assert!(!methods.iter().any(|m| m == "session/prompt"));
+    fixture
+        .harness
+        .shutdown(Duration::from_secs(5))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
