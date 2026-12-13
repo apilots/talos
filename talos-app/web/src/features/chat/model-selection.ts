@@ -12,6 +12,10 @@ import type { ReasoningLevel } from "@/shared/types/ui";
 
 export type SupportedAttachmentKind = "image" | "file";
 
+export function hasPermissionChoice(modes?: UserPermissionMode[], defaultMode?: UserPermissionMode) {
+  return modes?.some(mode => mode !== defaultMode) ?? Boolean(defaultMode);
+}
+
 export function confirmPermissionMode(mode: UserPermissionMode | undefined, t: TFunction<"chat">, providerDefault = false) {
   return mode !== "fullAccess" || window.confirm(t(providerDefault ? "providerFullAccessConfirmation" : "fullAccessConfirmation"));
 }
@@ -21,7 +25,10 @@ export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSe
   if (!fallback) return saved?.agentOptions ? saved : undefined;
   if (!fallback.agentOptions) return undefined;
   if (!saved?.agentOptions || saved.modelRef.provider !== fallback.modelRef.provider) return fallback;
-  if (!saved.modelRef.id && fallback.modelRef.id) return { ...saved, modelRef: fallback.modelRef };
+  if (!saved.modelRef.id && fallback.modelRef.id) {
+    if (saved.reasoningEffort === null && Object.keys(saved.agentOptions).length === 0) return fallback;
+    return { ...saved, modelRef: fallback.modelRef };
+  }
   return saved;
 }
 

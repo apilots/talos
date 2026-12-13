@@ -8,7 +8,7 @@ import { AgentProviderSelect, useAgentProviders, type AgentProviderBrand } from 
 import { chatKeys, useModelsQuery } from "@/features/chat";
 import { ComposerModelPicker } from "@/features/chat/components/ComposerModelPicker";
 import { ComposerPermissionModeSelect } from "@/features/chat/components/ComposerPermissionModeSelect";
-import { modelPickerOptions, modelRefForKey, modelRefKey, modelSelectionForRef, reasoningLevelForEffort } from "@/features/chat/model-selection";
+import { hasPermissionChoice, modelPickerOptions, modelRefForKey, modelRefKey, modelSelectionForRef, reasoningLevelForEffort } from "@/features/chat/model-selection";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Button } from "@/shared/ui/Button";
 import { getAgentProvidersConfig, updateAgentProviderDefaults, type AgentProvidersConfigResponse } from "../api";
@@ -62,7 +62,7 @@ function Defaults({ nodeId, kind, scope, queryKey, config, catalog }: {
   });
   if (!draft || (!catalog && !config[kind])) return null;
   const saved = config[kind];
-  const editable = catalog && (catalog.models.length > 0 || (catalog.permissionModes?.length ?? 0) > 1);
+  const editable = catalog && (catalog.models.length > 0 || hasPermissionChoice(catalog.permissionModes, catalog.defaultPermissionMode));
   const defaults = draft[kind] ?? {};
   const inherited = saved?.model ? undefined : catalog?.defaultModelSelection;
   const model = defaults.model ?? inherited?.modelRef;

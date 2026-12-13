@@ -62,6 +62,21 @@ it("confirms a permission-only override on the selected Worker without pinning i
   await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
 });
 
+it("saves the only mapped permission when the native default is unmapped and no model is selectable", async () => {
+  list.mockResolvedValue({
+    models: [], permissionModes: ["askForApproval"],
+    defaultModelSelection: { modelRef: { provider: "codex", id: "" }, reasoningEffort: null, agentOptions: {} },
+  });
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await selectOption(await screen.findByRole("combobox", { name: "Agent Provider" }), "Codex");
+  fireEvent.click(await screen.findByRole("button", { name: "Provider default" }));
+  click(/^Ask for approval/);
+  click("Save");
+  await waitFor(() => expect(config.update).toHaveBeenCalledWith({
+    type: "agentProviders", value: { providerKind: "codex", defaults: { permissionMode: "askForApproval" } },
+  }, target));
+});
+
 it("binds an explicit effort to the displayed model without overriding permissions", async () => {
   renderWithQueryClient(<SettingsAgentProvidersSection />);
   fireEvent.click(await screen.findByRole("button", { name: /Alpha/ }));

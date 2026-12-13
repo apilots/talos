@@ -2,7 +2,7 @@ import { Shield, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { UserPermissionMode } from "@talos/sdk-browser";
 
-import { confirmPermissionMode } from "../model-selection";
+import { confirmPermissionMode, hasPermissionChoice } from "../model-selection";
 import { ComposerDropdown } from "./ComposerDropdown";
 
 interface ComposerPermissionModeSelectProps {
@@ -23,34 +23,36 @@ export function ComposerPermissionModeSelect({
   value,
 }: ComposerPermissionModeSelectProps) {
   const { t } = useTranslation("chat");
-  if ((!defaultMode && !value && !modes?.length) || modes?.length === 1) {
-    return <span className="px-2 text-xs text-muted">{t(value ?? modes?.[0] ?? "permissionUnavailable")}</span>;
+  if ((!value || value === defaultMode) && !hasPermissionChoice(modes, defaultMode)) {
+    return <span className="px-2 text-xs text-muted">{t(defaultMode ?? "permissionUnavailable")}</span>;
   }
+  const supports = (mode: UserPermissionMode) => modes?.includes(mode) ?? Boolean(defaultMode);
   const inherited = defaultMode ? t("defaultPermission", { mode: t(defaultMode) }) : t(providerDefault ? "agents:providerDefault" : "agentAccessMode");
+  const reset = defaultMode || providerDefault ? inherited : t("agents:useProviderDefault");
   return (
     <ComposerDropdown
       triggerLabel={value ? undefined : inherited}
-      resetLabel={value && (defaultMode || providerDefault) ? inherited : undefined}
+      resetLabel={value ? reset : undefined}
       disabled={disabled}
       header={t("agentAccessMode")}
       items={[
         {
           value: "askForApproval",
-          disabled: modes && !modes.includes("askForApproval"),
+          disabled: !supports("askForApproval"),
           label: t("askForApproval"),
           description: t("askForApprovalDescription"),
           icon: <Shield size={13} />,
         },
         {
           value: "approveForMe",
-          disabled: modes && !modes.includes("approveForMe"),
+          disabled: !supports("approveForMe"),
           label: t("approveForMe"),
           description: t("approveForMeDescription"),
           icon: <Shield size={13} />,
         },
         {
           value: "fullAccess",
-          disabled: modes && !modes.includes("fullAccess"),
+          disabled: !supports("fullAccess"),
           label: t("fullAccess"),
           description: t("fullAccessDescription"),
           icon: <TriangleAlert size={13} />,

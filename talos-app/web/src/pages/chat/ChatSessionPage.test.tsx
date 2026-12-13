@@ -152,6 +152,51 @@ describe("ChatSessionPage", () => {
     expect(mocks.mutatePermissionMode).toHaveBeenCalledWith(mode);
   });
 
+  it("can select the only mapped mode and return to an unmapped native default", () => {
+    mocks.realComposer = true;
+    mocks.catalog.mockReturnValue({
+      models: [], permissionModes: ["askForApproval"],
+      defaultModelSelection: { modelRef: { provider: "fixture", id: "" }, reasoningEffort: null, agentOptions: {} },
+    });
+    const view = renderSessionPage();
+    fireEvent.click(screen.getByRole("button", { name: "Agent access" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Ask for approval/ }));
+    expect(mocks.mutatePermissionMode).toHaveBeenCalledWith("askForApproval");
+
+    mocks.session = { ...mocks.session as object, effectiveMode: "askForApproval" };
+    view.rerender(sessionPage());
+    fireEvent.click(screen.getByRole("button", { name: "Ask for approval" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use provider default" }));
+    expect(mocks.mutatePermissionMode).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps fixed access read-only even when the session explicitly saved that mode", () => {
+    mocks.realComposer = true;
+    mocks.session = { ...mocks.session as object, effectiveMode: "fullAccess" };
+    mocks.catalog.mockReturnValue({
+      models: [], permissionModes: ["fullAccess"], defaultPermissionMode: "fullAccess",
+      defaultModelSelection: { modelRef: { provider: "pi", id: "" }, reasoningEffort: null, agentOptions: {} },
+    });
+    renderSessionPage();
+    expect(screen.getByText("Full access")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Full access" })).toBeNull();
+  });
+
+  it("can only clear a stale override when the native catalog maps no permissions", () => {
+    mocks.realComposer = true;
+    mocks.session = { ...mocks.session as object, effectiveMode: "askForApproval" };
+    mocks.catalog.mockReturnValue({
+      models: [],
+      defaultModelSelection: { modelRef: { provider: "fixture", id: "" }, reasoningEffort: null, agentOptions: {} },
+    });
+    renderSessionPage();
+    fireEvent.click(screen.getByRole("button", { name: "Ask for approval" }));
+    expect(screen.getByRole("button", { name: /^Full access/ })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: /^Approve for me/ })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Use provider default" }));
+    expect(mocks.mutatePermissionMode).toHaveBeenCalledWith(null);
+  });
+
   it("follows the worker default until the user explicitly pins the same mode", () => {
     mocks.realComposer = true;
     const view = renderSessionPage();

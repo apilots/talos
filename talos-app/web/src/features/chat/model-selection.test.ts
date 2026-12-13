@@ -30,11 +30,14 @@ const models = [
 
 describe("model selection", () => {
   it("fills a delegated native model after the first turn without changing saved options", () => {
-    const current = { modelRef: { provider: "pi", id: "mock/one" }, reasoningEffort: null, agentOptions: {} };
+    const current = { modelRef: { provider: "pi", id: "mock/one" }, reasoningEffort: "high" as const, agentOptions: {} };
     const catalog = { models: [], defaultModelSelection: current };
-    const saved = { ...current, modelRef: { provider: "pi", id: "" }, agentOptions: { thought_level: "low" } };
+    const inherited = { modelRef: { provider: "pi", id: "" }, reasoningEffort: null, agentOptions: {} };
+    const saved = { ...inherited, agentOptions: { thought_level: "low" } };
     const explicit = { ...saved, modelRef: { provider: "pi", id: "mock/two" } };
 
+    expect(agentModelSelection(catalog, inherited)).toEqual(current);
+    expect(agentModelSelection(catalog, { ...inherited, reasoningEffort: "light" })).toEqual({ ...current, reasoningEffort: "light" });
     expect(agentModelSelection(catalog, saved)).toEqual({ ...saved, modelRef: current.modelRef });
     expect(agentModelSelection(catalog, explicit)).toEqual(explicit);
     expect(agentModelSelection(catalog, { ...saved, modelRef: { provider: "other", id: "" } })).toEqual(current);

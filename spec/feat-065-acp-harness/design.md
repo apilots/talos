@@ -338,6 +338,8 @@ must not fabricate canonical Talos provenance.
   only explicit overrides. An unspecified mode inherits the executing Agent's
   policy, including for child Sessions. A completed Turn with a Provider-managed
   default can settle without a model ID. Skip model attribution in that case.
+  After discovery, display the live model and effort for a fully inherited
+  selection. Preserve explicit effort and options.
 - Settings edits the selected Worker's Agent Provider defaults through the
   existing configuration API. Only creation can bind an Agent Provider.
   No composer changes this binding.
@@ -350,7 +352,9 @@ must not fabricate canonical Talos provenance.
 - Each launcher supplies native IDs. The ACP Provider publishes their
   intersection with advertised Session modes as `model/list.permissionModes`.
   Web uses the Talos permission picker. Unsupported modes stay disabled and
-  a single fixed mode is read-only. Approvals use the existing pending action UI.
+  a single fixed mode is read-only. An unmapped native default remains a
+  reset target even with only one mapped override. Approvals use the existing
+  pending action UI.
   Agy maps only `default` and `auto`. Editing workspace files without a prompt
   (`accept-edits`) does not authorize unrestricted commands. Turbo is a process
   setting. Never add launch flags or change vendor configuration.
