@@ -44,9 +44,9 @@ interface CreateProjectInput {
   directory: string;
 }
 
-export async function listModels(nodeId?: string, agentId?: string) {
+export async function listModels(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
   const client = nodeId ? await getTalosClient({ nodeId, service: "models" }) : getTalosClient();
-  return agentId ? client.models.list({ agentId }) : client.models.list();
+  return agentId || providerKind ? client.models.list({ agentId, providerKind }) : client.models.list();
 }
 
 export async function listProjects(nodeId: string) {

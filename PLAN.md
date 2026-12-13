@@ -51,7 +51,7 @@ A、B 复用现有 Session、审批与任务接口。C 复用模型目录和能�
 
 - 会话只保存显式选择。`effectiveMode: null` 继承执行端默认值，客户端从同一目标的 `model/list.defaultPermissionMode` 读取。离线或旧 Worker 未提供时显示未知。
 - Web 和 TUI 允许恢复默认，`session/patch` 使用 `resetPermissionMode: true`，不影响模型。切换至 Full Access 需要确认。
-- ACP 在 Web 保留原生选项，TUI 查看历史不启动外部进程。两端都不提供 Talos 三档切换。
+- Web 复用 Talos 三档权限和现有审批。未映射项不可选，固定权限只读。TUI 查看历史不启动外部进程。
 
 ### P1 权限映射
 
@@ -71,4 +71,14 @@ A、B 复用现有 Session、审批与任务接口。C 复用模型目录和能�
 
 - 已完成。ACP Provider 接收 V2 和协商后 V1 的 `session_info_update.title`。Workspace 优先用嵌入资源传递，纯文本放在用户输入后，标题剔除上下文。Talos 不为 ACP 追加模型调用。
 - 已完成。Worker 复用现有标题留存与重放，Server 仅更新默认标题。首次查询最多等 500 ms，迟到的标题在同一连接下次成功结算时读取。
-- 已验证。隔离目录中用模拟进程覆盖 V2 回合结束后上报、V1 截断文本、RPC 与本地读取、保留手动标题及无额外用量。各厂商真实上报时机待验。
+- 已验证。隔离目录中用模拟进程覆盖 V2 回合结束后上报、V1 截断文本、RPC 与本地读取、保留手动标题及无额外用量。Codex、Claude Code、Pi 已检查会话标题和历史。原生标题不可用时取注入前的用户正文，不发额外请求。
+
+## Web 模型选择和审批 · 2026-12-13
+
+| 状态 | 场景 | 验收结果 |
+|---|---|---|
+| 已完成 | 目录和选择器 | 复用 ModelInfo、ModelSelection 和同一模型控件。创建前按 Provider 查询，绑定后按 Agent 查询。 |
+| 已完成 | 默认行为 | Settings 按账号、电脑、Provider 在当前浏览器保存偏好。创建时可覆盖模型和思考深度，此后 Provider 锁定。普通对话保留项目入口，Agents 使用固定会话。 |
+| 已验证 | 模型与思考 | Talos 项目会话、Codex Light、Pi Flash 首轮与续轮 Off、Claude Code 已实测。权限和思考档位由执行端公布。 |
+| 已验证 | 交互与历史 | Claude 审批刷新后批准、拒绝、PNG 输入和 Library。重启后检查标题和原生历史。 |
+| 受限 | Agy 和文件 | Agy 未发消息。未登记的原生写盘文件不自动进入 Library。附件沿用现有 MIME 策略。 |

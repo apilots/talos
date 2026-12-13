@@ -24,12 +24,12 @@ export function ModelPickerOverview({ model, modelName, providerName, effort, fa
   const reasoningControl = capabilities?.reasoning ?? "none";
   const supportsFast = Boolean(capabilities?.fast);
   const onLevel = reasoningLevelForEffort(model?.reasoningEffort ?? null);
-  const levels = reasoningControl === "effort" ? ["none" as const, ...(capabilities?.reasoning_efforts ?? []).map(reasoningLevelForEffort)] : reasoningControl === "toggle" ? ["none" as const, onLevel] : ["none" as const];
+  const levels = reasoningControl === "effort" ? [...(model?.reasoningReset === "required" ? [] : ["none" as const]), ...(capabilities?.reasoning_efforts ?? []).map(reasoningLevelForEffort)] : reasoningControl === "toggle" ? ["none" as const, onLevel] : ["none" as const];
   const effectiveEffort = reasoningControl === "none" ? "none" : reasoningControl === "toggle" && effort !== "none" ? onLevel : effort;
   const [preview, setPreview] = useState(effectiveEffort);
   useEffect(() => setPreview(effectiveEffort), [effectiveEffort]);
   const defaultEffort = reasoningLevelForEffort(capabilities?.default_reasoning_effort ?? null);
-  const label = (level: ReasoningLevel) => level === "none" ? t("modelPicker.off") : reasoningControl === "toggle" ? t("modelPicker.on") : t(level === "max" ? "reasoningMax" : level === "extra_high" ? "reasoningExtraHigh" : level === "light" ? "reasoningLight" : level === "medium" ? "reasoningMedium" : "reasoningHigh");
+  const label = (level: ReasoningLevel) => level === "none" ? model?.reasoningReset === "inherit" ? t("agents:providerDefault") : t("modelPicker.off") : reasoningControl === "toggle" ? t("modelPicker.on") : t(level === "max" ? "reasoningMax" : level === "extra_high" ? "reasoningExtraHigh" : level === "light" ? "reasoningLight" : level === "medium" ? "reasoningMedium" : "reasoningHigh");
   const unsupportedEffort = reasoningControl === "effort" && !levels.includes(effort);
   const reasoningDisabled = reasoningControl === "none" || !onEffortChange;
 

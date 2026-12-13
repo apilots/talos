@@ -12,20 +12,8 @@ import type { ReasoningLevel } from "@/shared/types/ui";
 
 export type SupportedAttachmentKind = "image" | "file";
 
-export interface AgentModelControls {
-  options: NonNullable<ModelListResponse["agentOptions"]>;
-  selection?: ModelSelection;
-  defaultSelection?: ModelSelection;
-  onChange: (selection: ModelSelection) => void;
-}
-
 export function confirmPermissionMode(mode: UserPermissionMode | undefined, t: TFunction<"chat">) {
   return mode !== "fullAccess" || window.confirm(t("fullAccessConfirmation"));
-}
-
-export function canResetAgentModel({ selection, defaultSelection }: AgentModelControls) {
-  return Boolean(selection && defaultSelection?.agentOptions &&
-    (selection.modelRef.id !== defaultSelection.modelRef.id || Object.keys(selection.agentOptions ?? {}).length));
 }
 
 export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSelection) {
@@ -37,11 +25,6 @@ export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSe
   return saved;
 }
 
-export function agentModelName({ options, selection }: Pick<AgentModelControls, "options" | "selection">) {
-  const id = selection?.modelRef.id;
-  return id ? options.find(option => option.category === "model")?.choices.find(choice => choice.value === id)?.name ?? id : undefined;
-}
-
 export interface ComposerModelOption {
   id: string;
   name: string;
@@ -49,6 +32,7 @@ export interface ComposerModelOption {
   providerName?: string;
   customProvider?: boolean;
   reasoningEffort?: ReasoningEffort;
+  reasoningReset?: ModelInfo["reasoning_reset"];
   selectionCapabilities?: ModelInfo["selection_capabilities"];
 }
 
@@ -109,6 +93,7 @@ export function modelPickerOptions(models: ModelInfo[] | undefined): ComposerMod
     providerName: model.provider_name ?? model.provider,
     customProvider: model.provider_name != null,
     reasoningEffort: model.reasoning_effort,
+    reasoningReset: model.reasoning_reset,
     selectionCapabilities: model.selection_capabilities,
   }));
 }
@@ -117,6 +102,7 @@ export function modelSelectionForRef(
   models: ModelInfo[] | undefined,
   modelRef: ModelRef | undefined,
   reasoningLevel?: ReasoningLevel,
+  defaults?: ModelSelection,
 ): ModelSelection | undefined {
   const model = modelInfoForRef(models, modelRef);
   if (!model) {
@@ -131,6 +117,7 @@ export function modelSelectionForRef(
   return {
     modelRef: { provider: model.provider, id: model.id },
     reasoningEffort,
+    ...(defaults?.agentOptions && { agentOptions: {} }),
   };
 }
 

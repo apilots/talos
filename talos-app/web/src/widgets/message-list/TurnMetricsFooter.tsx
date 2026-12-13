@@ -23,28 +23,29 @@ export function TurnMetricsFooter({ metrics }: { metrics: ChatTurnMetrics }) {
           key: "tokensPerSecond",
           label: t("tokensPerSecond", { value: formatTokensPerSecond(tokensPerSecond) }),
         },
-    {
+    !metrics.usage.total_tokens ? null : {
       icon: CircleDot,
       key: "tokens",
       label: t("tokens", { value: formatMetricNumber(metrics.usage.total_tokens) }),
     },
-    {
+    !metrics.modelRounds ? null : {
       icon: Repeat2,
       key: "rounds",
       label: t(metrics.modelRounds === 1 ? "round" : "rounds", { value: metrics.modelRounds }),
     },
-    {
+    !metrics.toolCalls && !metrics.modelRounds ? null : {
       icon: Wrench,
       key: "tools",
       label: t(metrics.toolCalls === 1 ? "tool" : "tools", { value: metrics.toolCalls }),
     },
-    {
+    !metrics.toolErrors && !metrics.modelRounds ? null : {
       icon: CircleAlert,
       key: "errors",
       label: t(metrics.toolErrors === 1 ? "error" : "errors", { value: metrics.toolErrors }),
     },
   ].filter((item): item is NonNullable<typeof item> => item !== null);
 
+  if (!items.length) return null;
   return (
     <footer
       aria-label={t("turnAverageMetrics")}

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AppProtocol } from "@talos/sdk-core";
+import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getTalosClient } from "@/shared/api/client";
@@ -74,7 +74,9 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
         </button>
       </div>
       {work.isLoading && <p className="text-muted">{t("loading")}</p>}
-      {work.error ? <p role="alert" className="text-danger">{userVisibleErrorMessage(work.error, t("loadFailed"))}</p>
+      {work.error instanceof TalosApiError && work.error.code === AppProtocol.ErrorCode.ResourceExpired
+        ? <p className="text-muted">{t("workDetached")}</p>
+        : work.error ? <p role="alert" className="text-danger">{userVisibleErrorMessage(work.error, t("loadFailed"))}</p>
         : work.data?.length === 0 && <p className="text-muted">{t("noWork")}</p>}
       {work.data?.map(item => <div key={`${item.kind}:${item.id}`} className="space-y-2 rounded-xl border border-border p-3">
         <div className="flex items-center gap-2">

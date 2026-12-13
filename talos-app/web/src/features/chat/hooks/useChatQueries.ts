@@ -35,13 +35,13 @@ import { useSelectedComputerId, useEnvironmentKey, useProductScope } from "@/fea
 import { normalizeProjects } from "@/shared/store/ui-slice";
 import type { ProjectView } from "@/shared/types/ui";
 
-export function useModelsQuery(nodeId?: string, agentId?: string) {
+export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
   const selected = useSelectedComputerId();
   const scope = useProductScope();
   const target = nodeId ?? selected;
   return useQuery({
-    queryKey: chatKeys.models(JSON.stringify(agentId ? [scope, target, agentId] : [scope, target])),
-    queryFn: () => listModels(target, agentId),
+    queryKey: chatKeys.models(JSON.stringify(providerKind ? [scope, target, "provider", providerKind] : agentId ? [scope, target, agentId] : [scope, target])),
+    queryFn: () => listModels(target, agentId, providerKind),
     enabled: Boolean(target),
     staleTime: 60_000,
   });

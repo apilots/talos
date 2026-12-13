@@ -7,21 +7,20 @@ import "@testing-library/jest-dom/vitest";
 import { render, composer, startTurn } from "./ChatHomePage.test-support";
 import { AgentChatHome } from "./AgentChatHome";
 
-it("starts the fixed Agent Session with grouped native selections and typed options", async () => {
+it("starts a fixed Agent conversation with Talos model and permission controls", async () => {
   composer.real = true;
   const agentRef = { nodeId: "build-worker", agentId: "reviewer" };
-  const selection = { modelRef: { provider: "opaque:provider", id: "a" }, reasoningEffort: null, agentOptions: { previousModelOnly: "high" } };
-  const choice = (value: string, name: string) => ({ value, name, description: null, group: "Pro", groupId: "pro" });
+  const selection = { modelRef: { provider: "fixture", id: "a" }, reasoningEffort: null, agentOptions: {} };
   composer.catalog.mockReturnValue({
-    models: [], agentInput: ["text", "image"], defaultModelSelection: selection,
-    agentOptions: [
-      { id: "native-model", name: "Model", description: null, category: "model", current: "a", choices: [choice("a", "Alpha"), choice("b:/2", "Beta")] },
-      { id: "style", name: "Style", description: null, category: null, current: "auto", choices: [choice("auto", "Auto"), choice("false", "Manual")] },
-      { id: "mode", name: "Mode", description: null, category: "mode", current: "safe", choices: [
-        choice("safe", "Review"), { ...choice("opaque-elevated", "Unrestricted"), permissionMode: "fullAccess" },
-      ] },
-      { id: "fast", name: "Fast", description: null, category: null, current: true, choices: [] },
-    ],
+    models: ["Alpha", "Beta"].map((name): import("@talos/sdk-browser").ModelInfo => ({
+      provider: "fixture", id: name[0].toLowerCase(), name,
+      request_parameters: {}, context_window: 8192, reasoning: false, reasoning_effort: "light",
+      speed: "standard", input: ["text"], cost: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+      selection_capabilities: { reasoning: "none", default_reasoning_effort: null, reasoning_efforts: [], fast: false, default_fast: false },
+    })),
+    defaultModelSelection: selection,
+    defaultPermissionMode: "askForApproval",
+    permissionModes: ["askForApproval", "approveForMe"],
   });
   render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Review this change" } }]}>
     <AgentChatHome executionAvailable agent={{ agentRef, activity: null, name: "Reviewer", conversationSessionId: "bot-session",
@@ -29,27 +28,17 @@ it("starts the fixed Agent Session with grouped native selections and typed opti
   </MemoryRouter>);
   expect(composer.catalog).toHaveBeenCalledWith("build-worker", "reviewer");
   const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
-  expect(screen.getByText("Agent managed")).toBeVisible();
-  expect(document.querySelector('input[type="file"]')).toHaveAttribute("accept", "image/*");
-  click("Alpha");
-  click("Model Alpha");
-  expect(screen.getByText("Pro")).toBeInTheDocument();
+  click(/Alpha/);
+  click(/^Select model:/);
   click("Beta");
-  click("Style Auto");
-  click("Manual");
-  click(/^Fast /);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-  click("Mode Review");
-  click("Unrestricted");
-  expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-pressed", "true");
-  click("Unrestricted");
-  expect(confirm).toHaveBeenCalledTimes(2);
-  confirm.mockRestore();
-  click("Beta");
+  click(/^Beta ·/);
+  click("Default · Ask for approval");
+  expect(screen.getByRole("button", { name: /^Full access/ })).toBeDisabled();
+  click(/^Approve for me/);
   click("Send");
   await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-    ...agentRef, sessionId: "bot-session", userPermissionMode: null, modelSelection: {
-      modelRef: { provider: "opaque:provider", id: "b:/2" }, reasoningEffort: null, agentOptions: { style: "false", fast: false, mode: "opaque-elevated" },
+    ...agentRef, sessionId: "bot-session", userPermissionMode: "approveForMe", modelSelection: {
+      ...selection, modelRef: { provider: "fixture", id: "b" },
     },
   })));
 });

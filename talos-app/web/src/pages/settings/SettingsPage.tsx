@@ -11,6 +11,7 @@ import {
   SettingsGeneralSection,
   SettingsMcpServersSection,
   SettingsModelsSection,
+  SettingsAgentProvidersSection,
   SettingsNavigation,
   SettingsProfileSection,
   SettingsRuntimeSection,
@@ -53,10 +54,10 @@ export function SettingsPage() {
   if (activeSection === "runtime" && !canManageRuntime) {
     return <Navigate replace to="/settings" />;
   }
-  if ((activeSection === "models" || activeSection === "web-search") && managementPermission === undefined) {
+  if ((activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search") && managementPermission === undefined) {
     return <div className="p-8 text-sm text-muted">{t("common:loading")}</div>;
   }
-  if ((activeSection === "models" || activeSection === "web-search") && !canManageConfig) {
+  if ((activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search") && !canManageConfig) {
     return <Navigate replace to="/settings" />;
   }
 
@@ -85,6 +86,7 @@ export function SettingsPage() {
               />
             ) : null}
 
+            {activeSection === "agent-providers" ? <SettingsAgentProvidersSection /> : null}
             {activeSection === "models" ? <SettingsModelsSection /> : null}
 
             {activeSection === "personalization" ? <SettingsPersonalizationSection /> : null}

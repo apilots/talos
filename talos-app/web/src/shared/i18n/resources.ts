@@ -261,6 +261,7 @@ export const resources = {
         appearance: "Appearance",
         server: "Server",
       },
+      providerDefaultsHint: "Defaults for new chats with this provider on this computer, saved in this browser.",
       sections: {
         profile: "Profile",
         general: "General",
@@ -269,6 +270,7 @@ export const resources = {
         account: "Account",
         appearance: "Appearance",
         "mcp-servers": "MCP servers",
+        "agent-providers": "Agent Providers",
         "web-search": "Web Search",
         runtime: "Runtime",
         server: "Server",
@@ -747,6 +749,7 @@ export const resources = {
         appearance: "外观",
         server: "服务端",
       },
+      providerDefaultsHint: "用于这台电脑上此提供方的新对话，保存在当前浏览器。",
       sections: {
         profile: "个人资料",
         general: "通用",
@@ -755,6 +758,7 @@ export const resources = {
         account: "账号",
         appearance: "外观",
         "mcp-servers": "MCP servers",
+        "agent-providers": "Agent 提供方",
         "web-search": "Web Search",
         runtime: "运行时",
         server: "服务端",

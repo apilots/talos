@@ -17,7 +17,6 @@ export {
   modelInfoForRef,
   modelPickerOptions,
   agentModelSelection,
-  agentModelName,
   modelRefForKey,
   modelRefKey,
   modelSelectionForRef,

@@ -141,6 +141,7 @@ export function MessageList({
           </CopyableBlock>
         );
       })}
+      {pendingUserAction && !pendingUserAction.itemId ? renderUserAction?.(pendingUserAction) : null}
     </div>
   );
 }

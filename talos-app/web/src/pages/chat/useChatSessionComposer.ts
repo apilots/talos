@@ -7,7 +7,6 @@ import { getTalosClient } from "@/shared/api/client";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
 
 import {
-  agentModelName,
   agentModelSelection,
   modelInfoForRef,
   modelPickerOptions,
@@ -63,12 +62,13 @@ export function useChatSessionComposer({
   const [draftReasoningLevel, setDraftReasoningLevel] = useState<ReasoningLevel>();
   const [draftProjectId, setDraftProjectId] = useState<string>();
   const { mutate: updateSessionModel } = useUpdateSessionModelMutation(sessionId);
-  const activeSessionModelSelection = useConfiguredSessionModelSelection({
+  const configuredSelection = useConfiguredSessionModelSelection({
     catalog: modelCatalog,
     selection: session?.modelSelection,
     sessionId,
     updateSelection: updateSessionModel,
   });
+  const activeSessionModelSelection = agentModelSelection(modelCatalog, configuredSelection) ?? configuredSelection;
   const models = modelCatalog?.models;
   const currentModelRef = activeSessionModelSelection?.modelRef
     ?? draftModel
@@ -96,12 +96,7 @@ export function useChatSessionComposer({
     sessionProjectId: session?.projectId,
   });
   const composerModels = modelPickerOptions(models);
-  const nativeSelection = agentModelSelection(modelCatalog, activeSessionModelSelection);
-  const agentOptions = modelCatalog?.agentOptions ?? [];
-  const nativeName = nativeSelection
-    ? agentModelName({ options: agentOptions, selection: nativeSelection }) ?? nativeSelection.modelRef.provider
-    : undefined;
-  const currentModelLabel = nativeName ?? composerModels.find((model) => model.id === currentModel)?.name
+  const currentModelLabel = composerModels.find((model) => model.id === currentModel)?.name
     ?? currentModel
     ?? "Unknown";
 
@@ -146,19 +141,7 @@ export function useChatSessionComposer({
       },
     },
     models: composerModels,
-    agentControls: nativeSelection ? {
-      selection: nativeSelection,
-      defaultSelection: modelCatalog?.defaultModelSelection,
-      options: agentOptions,
-      onChange: next => {
-        if (sessionCommands.compactionStage) return;
-        const label = agentModelName({ options: agentOptions, selection: next }) ?? next.modelRef.provider;
-        updateSessionModel(next, {
-          onError: error => sessionCommands.showModelChangeFailed(label, error),
-          onSuccess: () => sessionCommands.showModelChanged(label),
-        });
-      },
-    } : undefined,
+    permissionModes: modelCatalog?.permissionModes,
     onCancel: () => void chat.stopResponse(),
     onCommand: sessionCommands.execute,
     onDismissCommandResponse: sessionCommands.dismissResponse,
@@ -179,7 +162,7 @@ export function useChatSessionComposer({
         sessionCommands.showModelChanged(modelLabel, reasoningLevel);
         return;
       }
-      const modelSelection = modelSelectionForRef(models, modelRef);
+      const modelSelection = modelSelectionForRef(models, modelRef, undefined, modelCatalog?.defaultModelSelection);
       if (modelSelection) {
         const reasoningLevel = reasoningLevelForEffort(modelSelection.reasoningEffort);
         updateSessionModel(modelSelection, {
@@ -213,7 +196,7 @@ export function useChatSessionComposer({
         setDraftReasoningLevel(level);
         return;
       }
-      const modelSelection = modelSelectionForRef(models, currentModelRef, level);
+      const modelSelection = modelSelectionForRef(models, currentModelRef, level, modelCatalog?.defaultModelSelection);
       if (modelSelection) {
         updateSessionModel(modelSelection, {
           onError: (error) => sessionCommands.showModelChangeFailed(
@@ -248,7 +231,7 @@ export function useChatSessionComposer({
           modelSelection: modelSelectionForRef(models, currentModelRef, currentReasoningLevel),
           nodeId,
           project: selectedProject,
-          userPermissionMode: nativeSelection ? undefined : draftMode ?? undefined,
+          userPermissionMode: draftMode ?? undefined,
           ...fileOptions,
         };
         if (prepared.prompt !== text) await chat.sendTurn(options, prepared.prompt);

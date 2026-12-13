@@ -218,8 +218,9 @@ Turn only looks up that instance; it does not reread YAML or select a Provider.
   runs behind the [community adapter](https://github.com/svkozak/pi-acp)
   listed in the [ACP registry](https://github.com/agentclientprotocol/registry/blob/main/pi-acp/agent.json).
   The default command `pi-acp` requires `pi` on PATH. Version 0.0.36 advertises
-  no pre-session options. Let Pi choose the first model, then use the live
-  `model` and `thought_level` selectors from `configOptions`. A saved empty
+  no pre-session options. When close is supported, inspect a temporary
+  unprompted Session and close it to discover `model` and `thought_level`.
+  Apply the selection before sending the first prompt. A saved empty
   model ID may inherit the current model from the same Provider.
   Pi manages its settings, credentials and sessions. Switching the model left
   the isolated Pi 1.10.0 settings file unchanged. The adapter stores its own
@@ -284,7 +285,7 @@ The shared Provider maps the selected client's actual operations to the existing
 Session API. V1 returns a stop reason from the prompt. V2 acknowledges a user
 message ID and reports completion separately. Keep these differences local to
 the Provider. Expose only supported capabilities. Model discovery must not send
-a prompt or start a conversation.
+a prompt or create a Talos conversation.
 
 One question is one Turn. Direct messages to a user-defined Agent reuse its
 fixed Session. Harness passes existing Session/Turn context, input, events and scoped
@@ -326,17 +327,21 @@ must not fabricate canonical Talos provenance.
 - `agentProvider/list` and `GET /v1/computers/:node_id/agent-providers` expose
   Providers compiled into the selected Worker. This check does not run executables
   or certify installation, negotiation, account status or model availability.
-- `model/list` scopes discovery to a Computer and Agent. Worker resolves the
-  definition's conversation Session. Live options take precedence over SDK
-  discovery. Without advertised `session/options`, use the native default
-  until Session creation or reattachment returns actual configuration. The client uses
-  the same selector for typed choices and switches. `ModelSelection.agentOptions`
-  retains opaque IDs and typed values. An empty map requests native defaults.
-  No synthetic LLM entry is required. `agentInput` declares supported attachments
+- `model/list` accepts an Agent ID for the bound conversation or a Provider kind
+  for authorized discovery before creation. The selectors are mutually exclusive.
+  Live options take precedence over discovery. An empty catalog retains the
+  native default. Both Kernel and ACP expose `ModelInfo` and `ModelSelection`.
+  The ACP Provider maps the opaque model ID and reasoning effort to native
+  selectors. The model picker offers source selection only for multiple sources.
+  `agentInput` declares supported attachments
   independently. The Server validates selections against the Worker catalog and forwards
   only explicit overrides. An unspecified mode inherits the executing Agent's
   policy, including for child Sessions. A completed Turn with a Provider-managed
   default can settle without a model ID. Skip model attribution in that case.
+- Settings stores Web defaults locally by product scope, Computer and Agent Provider.
+  An explicit choice overrides the Agent's model, then the saved preference,
+  then the executing Provider's default. A bound Session keeps its selections.
+  Only creation can bind an Agent Provider. No composer changes this binding.
 - On Kernel routes, `model/list.defaultPermissionMode` reports the default
   from the executing Worker. `SessionInfo.effectiveMode` is null for inheritance.
   Clients show the catalog default or unknown while offline. An explicit
@@ -345,7 +350,8 @@ must not fabricate canonical Talos provenance.
   a configuration patch still leaves the override unchanged.
 - Each launcher supplies native IDs. The ACP Provider publishes their
   intersection with advertised Session modes as `model/list.permissionModes`.
-  Web keeps native controls. No Talos permission picker is shown for ACP.
+  Web uses the Talos permission picker. Unsupported modes stay disabled and
+  a single fixed mode is read-only. Approvals use the existing pending action UI.
   Agy maps only `default` and `auto`. Editing workspace files without a prompt
   (`accept-edits`) does not authorize unrestricted commands. Turbo is a process
   setting. Never add launch flags or change vendor configuration.
@@ -403,8 +409,9 @@ These are adapter mappings, not guarantees about an installed binary.
 
 The Provider sends Workspace and Memory as an embedded resource when supported.
 Text-only Agents receive a marked context block after the user input. The Provider
-strips that suffix from native title previews. Only live updates after prompt
-submission count. The first lookup allows 500 ms for updates after idle. Later
+strips injected context from history previews and proposed titles. If no valid
+native title arrives, the first visible input captured before context injection
+supplies a fallback. The first lookup allows 500 ms for updates after idle. Later
 updates can be picked up at the next successful settlement on that attachment.
 The Worker retains the proposal without making a model call. Server applies it
 only to the default title of a Session with the matching visible completed Turn.

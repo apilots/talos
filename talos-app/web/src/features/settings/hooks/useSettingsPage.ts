@@ -7,6 +7,7 @@ export type SettingsSection =
   | "profile"
   | "general"
   | "appearance"
+  | "agent-providers"
   | "models"
   | "personalization"
   | "web-search"
@@ -19,6 +20,7 @@ const settingsSections: SettingsSection[] = [
   "profile",
   "general",
   "appearance",
+  "agent-providers",
   "models",
   "personalization",
   "web-search",

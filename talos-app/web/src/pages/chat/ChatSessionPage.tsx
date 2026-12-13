@@ -158,7 +158,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     managedTalo: workerPhase != null,
     canSend,
     stageOfflineAttachments,
-    taloConversation: Boolean(reservedTalo),
+    taloConversation: Boolean(reservedTalo || agentRef),
     onTurnSubmit: autoScroll.followLatest,
   });
 

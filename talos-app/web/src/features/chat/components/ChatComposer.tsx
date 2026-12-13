@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
 import { Panel } from "@/shared/ui/Panel";
-import { canResetAgentModel, reasoningLevelForEffort } from "../model-selection";
+import { reasoningLevelForEffort } from "../model-selection";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ComposerCompactContext } from "./ComposerCompactContext";
@@ -41,7 +41,7 @@ export function ChatComposer({
   isCancelling = false,
   contextUsage,
   sessionTotalTokens,
-  models, selectedModel, onModelChange, agentControls,
+  models, selectedModel, onModelChange, permissionModes,
   projects,
   activeProjectId,
   onProjectChange,
@@ -55,7 +55,6 @@ export function ChatComposer({
   automation,
 }: Composer.ChatComposerProps) {
   const { t } = useTranslation(["chat", "common", "settings"]);
-  const agentAccess = permissionMode ?? (agentControls?.options.some(o => o.category === "mode") ? undefined : defaultPermissionMode);
   const selectionCapabilities = models.find((model) => model.id === selectedModel)?.selectionCapabilities;
   const reasoningLevel = configuredReasoningLevel ?? reasoningLevelForEffort(selectionCapabilities?.default_reasoning_effort ?? null);
   const commandRunning = commandResponse?.kind === "compact" && commandResponse.state === "running";
@@ -75,10 +74,10 @@ export function ChatComposer({
   });
   const commandIds = useMemo(
     () => [...availableComposerCommands({
-      hasModels: !isBusy && (agentControls ? agentControls.options.length > 0 || canResetAgentModel(agentControls) : models.length > 0 && Boolean(onModelChange)),
+      hasModels: !isBusy && (models.length > 0 && Boolean(onModelChange)),
       hasSessionCommands: Boolean(onCommand) && !isBusy,
     }), ...((automationCommands ?? automation?.commands)?.map((entry) => entry.mode) ?? [])],
-    [isBusy, agentControls, models.length, onCommand, onModelChange, automation?.commands, automationCommands],
+    [isBusy, models.length, onCommand, onModelChange, automation?.commands, automationCommands],
   );
   const composerSuggestions = useComposerSuggestions({
     commands: commandIds,
@@ -148,7 +147,7 @@ export function ChatComposer({
       <Panel className="overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none">
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
-        {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, agentControls, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
+        {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
 
         <ComposerAttachmentTray
           disabled={Boolean(attachmentsDisabled)}
@@ -223,12 +222,11 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          {agentControls ? (
-            <span className="px-2 text-xs text-muted">{t(agentAccess ?? "agentManaged")}</span>
-          ) : onPermissionModeChange && <ComposerPermissionModeSelect
+          {onPermissionModeChange && <ComposerPermissionModeSelect
             defaultMode={disabled ? undefined : defaultPermissionMode}
             disabled={permissionModeDisabled || submitting}
             onChange={onPermissionModeChange}
+            modes={permissionModes}
             value={permissionMode}
           />}
 
@@ -241,7 +239,6 @@ export function ChatComposer({
             isBusy={isBusy}
             isCancelling={isCancelling}
             modelTriggerRef={modelTriggerRef}
-            agentControls={agentControls}
             models={models}
             onCancel={onCancel}
             onModelChange={onModelChange}

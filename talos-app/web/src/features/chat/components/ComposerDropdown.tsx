@@ -16,6 +16,8 @@ interface DropdownItem {
 
 interface ComposerDropdownProps {
   header: string;
+  triggerLabel?: string;
+  resetLabel?: string;
   items: DropdownItem[];
   value: string | undefined;
   onChange: (value: string) => void;
@@ -27,7 +29,7 @@ interface ComposerDropdownProps {
 }
 
 export function ComposerDropdown({
-  header,
+  header, triggerLabel, resetLabel,
   items,
   value,
   onChange,
@@ -66,7 +68,7 @@ export function ComposerDropdown({
         type="button"
       >
         {triggerIcon}
-        <span className="max-w-[min(220px,60vw)] truncate">{selectedItem?.label ?? value}</span>
+        <span className="max-w-[min(220px,60vw)] truncate">{triggerLabel ?? selectedItem?.label ?? value}</span>
         <ChevronDown size={11} className="shrink-0 text-muted" />
       </button>
 
@@ -77,7 +79,9 @@ export function ComposerDropdown({
             menuClassName,
           )}
         >
-          <div className="px-3 pb-1 pt-1.5 text-[11px] font-medium text-muted">{header}</div>
+          <div className="px-3 pb-1 pt-1.5 text-[11px] font-medium text-muted flex justify-between">{header}
+            {resetLabel && <button type="button" className="hover:text-ink" onClick={() => { onChange("default"); setOpen(false); }}>{resetLabel}</button>}
+          </div>
           {items.map((item, index) => (
             <Fragment key={item.value}>
               {item.group && item.group !== items[index - 1]?.group ? (

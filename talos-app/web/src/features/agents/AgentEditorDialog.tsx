@@ -18,7 +18,8 @@ import { Select } from "@/shared/ui/Select";
 import { useDialogFocusReturn } from "@/shared/ui/useDialogFocusReturn";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
-import { AgentProviderLogo, agentProviderOptions } from "./AgentProviderLogo";
+import { providerDefaultsKey, readProviderDefaults } from "./provider-defaults";
+import { AgentProviderSelect } from "./AgentProviderSelect";
 import { defaultAgentAvatar } from "./avatar-options";
 import { useAgentProviders } from "./queries";
 
@@ -40,7 +41,8 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const [confirmed, setConfirmed] = useState<AppProtocol.PersonalAgentInfo>();
   const editing = confirmed ?? (duplicate ? undefined : initial);
   const [id] = useState(() => duplicate || !value ? generateSessionId() : value.summary.agentRef.agentId);
-  const [nodeId, setNodeId] = useState(value?.summary.agentRef.nodeId ?? initialNodeId ?? computers.localNode?.nodeId ?? "");
+  const [chosenNode, setNodeId] = useState(value?.summary.agentRef.nodeId ?? initialNodeId);
+  const nodeId = chosenNode || computers.localNode?.nodeId || (computers.nodes.length === 1 ? computers.nodes[0].nodeId : "");
   const [name, setName] = useState(value ? duplicate ? t("copyName", { name: value.summary.name }) : value.summary.name : "");
   const identityDoc = useWorkspaceDoc("identity", confirmed?.summary.agentRef ?? value?.summary.agentRef ?? { nodeId, agentId: id }, Boolean(confirmed ?? value));
   const [identity, setIdentity] = useState<string>();
@@ -55,11 +57,13 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const providers = useAgentProviders(nodeId || undefined, available);
   const providerAvailable = available && providers.isSuccess && providers.data.data.some(item => item.providerKind === provider && item.available);
   const kernel = provider === "kernel";
-  const catalog = useModelsQuery(available && (kernel || (bindingFixed && providerAvailable)) ? nodeId : "", editing?.summary.agentRef.agentId);
+  const catalog = useModelsQuery(available && (kernel || providerAvailable) ? nodeId : "", editing?.summary.agentRef.agentId,
+    kernel || editing ? undefined : provider);
   const [draftSelection, setDraftSelection] = useState(duplicate && !kernel ? undefined : value?.summary.metadata?.modelSelection ?? undefined);
-  const nativeSelection = editing ? agentModelSelection(catalog.data, draftSelection) : undefined;
-  const selection = draftSelection ?? catalog.data?.defaultModelSelection;
-  const model = kernel ? selection?.modelRef : undefined;
+  const preferred = editing ? undefined : readProviderDefaults(providerDefaultsKey(scope, nodeId, provider), catalog.data).model;
+  const nativeSelection = agentModelSelection(catalog.data, draftSelection ?? preferred);
+  const selection = nativeSelection ?? draftSelection ?? preferred ?? catalog.data?.defaultModelSelection;
+  const model = selection?.modelRef;
   const effort = reasoningLevelForEffort(selection?.reasoningEffort ?? null);
   const save = useMutation({
     mutationFn: async () => {
@@ -67,7 +71,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       const api = client.agents;
       const modelSelection = kernel
         ? modelSelectionForRef(catalog.data?.models, model, effort)
-        : draftSelection;
+        : draftSelection ?? preferred;
       const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: modelSelection ?? null };
       const saved = editing
         ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
@@ -103,14 +107,13 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       <div className="agent-field"><div className="flex items-center justify-between gap-3"><label htmlFor="agent-identity">{t("identity")}</label><EditorModeSwitch mode={identityMode} setMode={setIdentityMode} /></div>{identityMode === "edit" ? <Textarea id="agent-identity" className="min-h-[94px] max-h-40 sm:max-h-56 resize-y" onChange={event => setIdentity(event.target.value)} placeholder={t("instructionsPlaceholder")} value={identityContent} /> : <MarkdownPreview className="mt-0 min-h-[94px] max-h-40 sm:max-h-56 overflow-y-auto rounded-[10px] p-3 font-normal" emptyText={t("workspaceDocs:emptyPreview")} text={identityContent} />}</div>
       <div className="agents-form-grid">
         <div className="agent-field"><label id="agent-computer-label">{t("computer")}</label><Select aria-label={t("computer")} disabled={bindingFixed} onValueChange={next => { setNodeId(next); setDraftSelection(undefined); }} options={computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))} value={nodeId} /></div>
-        <div className="agent-field"><label>{t("provider")}</label><Select aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => { setProvider(value as AppProtocol.AgentProviderKind); setDraftSelection(undefined); }} options={agentProviderOptions.map(item => ({ value: item.kind, label: item.name, icon: <AgentProviderLogo provider={item.kind} />, disabled: !available || !providers.isSuccess || !providers.data.data.some(provider => provider.providerKind === item.kind && provider.available) }))} value={provider} /></div>
+        <div className="agent-field"><label>{t("provider")}</label><AgentProviderSelect disabled={bindingFixed} onChange={next => { setProvider(next); setDraftSelection(undefined); }} providers={available ? providers.data?.data : undefined} value={provider} /></div>
       </div>
       <div className="agent-model-field"><span>{t("model")}</span>
         <ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined}
           reasoningLevel={effort} disabled={!providerAvailable || (!kernel && !nativeSelection)}
-          agentControls={kernel ? undefined : { options: catalog.data?.agentOptions ?? [], selection: nativeSelection, defaultSelection: catalog.data?.defaultModelSelection, onChange: setDraftSelection }}
-          onModelChange={key => setDraftSelection(modelSelectionForRef(catalog.data?.models, modelRefForKey(key)))}
-          onReasoningLevelChange={level => setDraftSelection(modelSelectionForRef(catalog.data?.models, model, level))} />
+          onModelChange={key => setDraftSelection(modelSelectionForRef(catalog.data?.models, modelRefForKey(key), undefined, catalog.data?.defaultModelSelection))}
+          onReasoningLevelChange={level => setDraftSelection(modelSelectionForRef(catalog.data?.models, model, level, catalog.data?.defaultModelSelection))} />
       </div>
       {nodeId && !available ? <p className="text-xs text-muted">{t("offline")}</p> : null}
       {error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(error, t("saveFailed"))}</p> : null}
