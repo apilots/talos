@@ -333,6 +333,7 @@ async fn resumed_session_reads_permissions_from_its_worker() {
         Some(talos_sdk::ModelListRequest {
             agent_id: Some("reviewer".into()),
             node_id: Some("other".into()),
+            provider_kind: None,
         })
     );
 }
