@@ -356,8 +356,8 @@ impl AcpSession {
                     pending: Box::new(AgentPendingInput::UserAction {
                         action: PendingUserAction {
                             action_id: action_id.clone(),
+                            item_id: foreground.output.tool_block_id(&call_id),
                             call_id,
-                            item_id: None,
                             state: UserActionState::Pending,
                             params,
                         },

@@ -303,16 +303,40 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         providers
     );
     let catalog = environment
-        .list_models(context.clone(), None)
+        .list_models(
+            context.clone(),
+            agent_protocol::ModelListParams {
+                agent_id: None,
+                provider_kind: None,
+            },
+        )
         .await
         .unwrap();
     assert!(catalog.default_permission_mode.is_some());
     assert_eq!(
-        direct.list_models(context.clone(), None).await.unwrap(),
+        direct
+            .list_models(
+                context.clone(),
+                agent_protocol::ModelListParams {
+                    agent_id: None,
+                    provider_kind: None
+                }
+            )
+            .await
+            .unwrap(),
         catalog
     );
     assert_eq!(
-        outbound.list_models(context.clone(), None).await.unwrap(),
+        outbound
+            .list_models(
+                context.clone(),
+                agent_protocol::ModelListParams {
+                    agent_id: None,
+                    provider_kind: None
+                }
+            )
+            .await
+            .unwrap(),
         catalog
     );
     let created = outbound

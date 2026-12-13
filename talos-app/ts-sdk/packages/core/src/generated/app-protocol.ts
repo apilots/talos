@@ -590,9 +590,9 @@ export type ModelListRequest = {
  */
 nodeId?: string,
 /**
- * A bound Agent may expose its own selectors instead of the configured LLM catalog.
+ * Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.
  */
-agentId?: string, };
+agentId?: string, providerKind?: AgentProviderKind, };
 
 export type ModelListResponse = { permissionModes?: Array<UserPermissionMode>,
 /**
@@ -608,7 +608,9 @@ agentCapabilities?: AgentSessionCapabilities,
  */
 agentInput?: Array<ModelInputKind>, models: Array<ModelInfo>, defaultModelSelection: ModelSelection, agentOptions?: Array<AgentConfigOption>, };
 
-export type ModelInfo = { provider: string,
+export type ReasoningReset = "off" | "inherit" | "required";
+
+export type ModelInfo = { reasoning_reset?: ReasoningReset, provider: string,
 /**
  * Display label only; routing continues to use provider.
  */

@@ -63,14 +63,6 @@ pub fn encode_session_activity_result(
     Ok(result)
 }
 
-pub fn encode_list_models_params(agent_id: Option<String>) -> TalosResult<pb::ModelListParams> {
-    Ok(pb::ModelListParams { agent_id })
-}
-pub fn decode_list_models_params(
-    value: Option<pb::ModelListParams>,
-) -> TalosResult<Option<String>> {
-    Ok(value.ok_or_else(invalid)?.agent_id)
-}
 pub fn encode_directory(value: PathBuf) -> TalosResult<pb::ProjectDirectoryParams> {
     Ok(pb::ProjectDirectoryParams {
         directory: path(value)?,

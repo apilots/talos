@@ -186,8 +186,6 @@ impl SessionConfigOverridePolicy {
             if model_ref.provider.trim().is_empty()
                 || (model_ref.id.trim().is_empty()
                     && (!model_ref.id.is_empty() || model_selection.agent_options.is_none()))
-                || (model_selection.agent_options.is_some()
-                    && model_selection.reasoning_effort.is_some())
             {
                 return Err(talos_error::TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,

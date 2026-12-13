@@ -205,6 +205,9 @@ pub fn encode_model(value: ModelInfo) -> pb::ModelInfo {
     pb::ModelInfo {
         provider: value.provider,
         provider_name: value.provider_name,
+        reasoning_reset: value
+            .reasoning_reset
+            .map(crate::generated_pb_codecs::encode_reasoning_reset),
         reasoning_replay: crate::generated_pb_codecs::encode_reasoning_replay(
             model.reasoning_replay,
         ),
@@ -274,6 +277,16 @@ pub fn decode_model(value: Option<pb::ModelInfo>) -> TalosResult<ModelInfo> {
         },
     );
     info.provider_name = provider_name;
+    info.reasoning_reset = value
+        .reasoning_reset
+        .map(|v| crate::generated_pb_codecs::decode_reasoning_reset(v, invalid))
+        .transpose()?;
+    if matches!(
+        info.reasoning_reset,
+        Some(talos_types::ReasoningReset::Inherit | talos_types::ReasoningReset::Off)
+    ) {
+        info.selection_capabilities.default_reasoning_effort = None;
+    }
     Ok(info)
 }
 

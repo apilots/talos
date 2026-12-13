@@ -135,6 +135,11 @@ pub(crate) async fn history(
             "Native history exceeds the Session activity size limit.",
         ));
     }
+    for message in &mut messages {
+        if message.role == "user" {
+            crate::input::strip_workspace(&mut message.text);
+        }
+    }
     Ok(messages)
 }
 

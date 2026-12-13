@@ -417,6 +417,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::EventUnsubscribeResponse>());
     output.push_str(&export::<talos_types::ModelListRequest>());
     output.push_str(&export::<talos_types::ModelListResponse>());
+    output.push_str(&export::<talos_types::ReasoningReset>());
     output.push_str(&export::<talos_types::ModelInfo>());
     output.push_str(&export::<talos_types::ModelRef>());
     output.push_str(&export::<talos_types::ModelSelection>());

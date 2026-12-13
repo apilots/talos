@@ -40,6 +40,17 @@ struct Tool {
 }
 
 impl TurnOutput {
+    pub(crate) fn tool_block_id(&self, call_id: &str) -> Option<String> {
+        Some(
+            self.tools
+                .get(call_id)?
+                .blocks
+                .first()?
+                .block_id()
+                .to_owned(),
+        )
+    }
+
     pub(crate) fn new(events: AgentEventSink) -> Self {
         Self {
             events: Some(events),

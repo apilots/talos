@@ -32,19 +32,19 @@ impl PermissionMapping {
             Self::Modes(mapping) => mapping,
         };
         let Some(option) = options
-            .iter_mut()
-            .find(|o| o.id == "mode" && o.category.as_deref() == Some("mode"))
+            .iter()
+            .position(|o| o.id == "mode" && o.category.as_deref() == Some("mode"))
         else {
             return (vec![], None);
         };
+        let option = options.remove(option);
         let AgentConfigValue::Id(current) = &option.current else {
             return (vec![], None);
         };
         let mut supported = Vec::new();
         let mut default = None;
         for &(mode, id) in mapping {
-            if let Some(choice) = option.choices.iter_mut().find(|c| c.value == id) {
-                choice.permission_mode = Some(mode);
+            if option.choices.iter().any(|c| c.value == id) {
                 supported.push(mode);
                 if id == original.unwrap_or(current) {
                     default = Some(mode);
@@ -57,12 +57,12 @@ impl PermissionMapping {
     pub(crate) async fn apply(
         self,
         native: &NativeSession,
-        context: &mut agent_protocol::AgentContext,
+        context: &agent_protocol::AgentContext,
         provider_id: &str,
         binding: &mut Binding,
         path: &Path,
     ) -> AgentResult<()> {
-        let selection = &mut context.model_selection;
+        let selection = &context.model_selection;
         let permission = context.permission_mode;
         let unsupported = || {
             TalosError::new(
@@ -86,24 +86,7 @@ impl PermissionMapping {
             (Self::FixedFullAccess, Some(UserPermissionMode::FullAccess)) | (_, None) => None,
             _ => return Err(unsupported()),
         };
-        if let Some(values) = selection.agent_options.as_mut() {
-            if let Some(id) = target {
-                let mode = AgentConfigValue::Id(id.into());
-                if permission.is_some() && values.get("mode").is_some_and(|v| v != &mode) {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Conflicting Agent permission modes",
-                    ));
-                }
-                values.entry("mode".into()).or_insert(mode);
-            } else if matches!(self, Self::FixedFullAccess)
-                && values.contains_key("mode")
-                && configuration::current_mode(native).is_ok()
-            {
-                return Err(unsupported());
-            }
-        }
-        configuration::apply(native, selection, provider_id).await?;
+        configuration::apply(native, selection, provider_id, target).await?;
         if permission.is_none() && binding.restore_mode.take().is_some() {
             binding.save(path)?;
         }

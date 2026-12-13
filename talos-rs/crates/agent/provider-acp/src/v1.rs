@@ -220,8 +220,21 @@ impl Peer {
     pub(crate) async fn discover(
         &self,
         cwd: &Path,
+        discover_on_new: bool,
     ) -> AgentResult<Vec<schema::SessionConfigOption>> {
         if self.capabilities.session_capabilities.options.is_none() {
+            if discover_on_new && self.can_close() {
+                let response = self
+                    .connection
+                    .send_request(api::NewSessionRequest::new(cwd.to_owned()))
+                    .block_task()
+                    .await
+                    .map_err(sdk_error)?;
+                self.close(&response.session_id.0)
+                    .await
+                    .map_err(sdk_error)?;
+                return options(response.config_options.unwrap_or_default()).map_err(sdk_error);
+            }
             return Ok(Vec::new());
         }
         let response = self

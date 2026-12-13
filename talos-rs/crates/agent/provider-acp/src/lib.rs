@@ -48,6 +48,7 @@ pub struct AcpProviderParams {
 /// Shared ACP implementation used by external Agent launch profiles.
 #[derive(Clone)]
 pub struct AcpProvider {
+    discover_on_new: bool,
     inner: Arc<ProviderInner>,
 }
 
@@ -124,6 +125,12 @@ impl AcpProvider {
         Self::prepare(params, true, permissions)
     }
 
+    /// Opt in only for adapters that discard an unprompted session on close.
+    pub fn discover_on_new(mut self) -> Self {
+        self.discover_on_new = true;
+        self
+    }
+
     /// Supply the existing Harness title hook without invoking a Worker model.
     pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
         let provider = self.clone();
@@ -169,6 +176,7 @@ impl AcpProvider {
             ));
         }
         Ok(Self {
+            discover_on_new: false,
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
                 allow_v1,
@@ -254,7 +262,7 @@ impl AgentProvider for AcpProvider {
             Some(options) => configuration::project(&options)?,
             None => {
                 talos_fs::create_directory(&workspace.root, true)?;
-                configuration::discover(&connection, &workspace.root).await?
+                configuration::discover(&connection, &workspace.root, self.discover_on_new).await?
             }
         };
         let (permission_modes, default_permission_mode) = self.inner.permissions.catalog(
@@ -284,18 +292,20 @@ impl AgentProvider for AcpProvider {
         if prompt.embedded_context.is_some() {
             agent_input.push(ModelInputKind::File);
         }
+        let (models, reasoning_effort) =
+            configuration::models(&self.inner.provider_id, &agent_options, &agent_input);
         Ok(Some(talos_types::ModelListResponse {
             permission_modes,
             default_permission_mode,
             agent_capabilities: Some(connection.capabilities()),
             agent_input,
-            models: Vec::new(),
+            models,
             default_model_selection: talos_types::ModelSelection {
                 model_ref: talos_types::ModelRef {
                     provider: self.inner.provider_id.clone(),
                     id,
                 },
-                reasoning_effort: None,
+                reasoning_effort,
                 agent_options: Some(BTreeMap::new()),
             },
             agent_options,

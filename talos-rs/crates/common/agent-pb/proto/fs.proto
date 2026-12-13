@@ -1,6 +1,7 @@
 syntax = "proto3";
 package talos.agent.v1;
 import "common/primitives.proto";
+import "common/agent_definition.proto";
 import "common/error.proto";
 import "common/auth.proto";
 import "common/execution_types.proto";
@@ -10,7 +11,7 @@ message WorkspaceInfo {
   string root_prefix = 2;
   string user_workspace_dir = 3;
 }
-message ModelListParams { optional string agent_id = 1; }
+message ModelListParams { optional string agent_id = 1; optional AgentProviderKind provider_kind = 2; }
 message AgentConfigChoice {
   string value = 1;
   string name = 2;

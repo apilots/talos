@@ -176,7 +176,13 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         use talos_types::AgentConfigValue;
         let environment = worker.local_environment(&host, auth.clone()).unwrap();
         let catalog = environment
-            .list_models(context(), Some(id.to_owned()))
+            .list_models(
+                context(),
+                agent_protocol::ModelListParams {
+                    agent_id: Some(id.to_owned()),
+                    provider_kind: None,
+                },
+            )
             .await
             .unwrap();
         assert!(catalog
@@ -185,7 +191,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         assert!(catalog
             .agent_input
             .contains(&talos_types::ModelInputKind::Image));
-        assert!(catalog.models.is_empty());
+        assert_eq!(catalog.models.len(), 2);
         use talos_types::UserPermissionMode::{self, *};
         let (modes, expected): (&[_], &[_]) = match kind {
             AgentProviderKind::Codex => (
@@ -202,21 +208,6 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             AgentProviderKind::Kernel => unreachable!(),
         };
         assert_eq!(catalog.permission_modes, modes);
-        let full_access = catalog
-            .agent_options
-            .iter()
-            .flat_map(|o| &o.choices)
-            .filter(|choice| choice.permission_mode == Some(FullAccess))
-            .map(|choice| choice.value.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            full_access,
-            match kind {
-                AgentProviderKind::Codex => vec!["agent-full-access"],
-                AgentProviderKind::Claude => vec!["bypassPermissions"],
-                _ => vec![],
-            }
-        );
         assert_eq!(catalog.default_permission_mode, modes.first().copied());
         let mut params = run(&worker, id, "ignored-personal-session");
         params.context.model = None;
@@ -224,7 +215,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         assert_eq!(selection.model_ref.id, "opaque-small");
         selection.model_ref.id = "opaque-large".into();
         let options = selection.agent_options.as_mut().unwrap();
-        options.insert("native-thinking".into(), AgentConfigValue::Id("r7".into()));
+        selection.reasoning_effort = Some(talos_config::ReasoningEffort::High);
         options.insert("native-fast".into(), AgentConfigValue::Boolean(true));
         params.context.model_selection = selection.clone();
         for index in 1..=2 {
@@ -354,7 +345,13 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             .is_code(ErrorCode::SessionHeld));
         drop(lease);
         let current = environment
-            .list_models(context(), Some(id.to_owned()))
+            .list_models(
+                context(),
+                agent_protocol::ModelListParams {
+                    agent_id: Some(id.to_owned()),
+                    provider_kind: None,
+                },
+            )
             .await
             .unwrap();
         assert_eq!(

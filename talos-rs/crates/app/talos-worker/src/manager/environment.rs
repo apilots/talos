@@ -457,11 +457,32 @@ impl WorkerEnvironment for Manager {
     fn list_models(
         &self,
         context: WorkerEnvironmentContext,
-        agent_id: Option<String>,
+        params: agent_protocol::ModelListParams,
     ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            if let (Some(id), Some(agents)) = (agent_id, &self.definitions) {
+            if let Some(kind) = params.provider_kind {
+                if params.agent_id.is_some() {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Select either an Agent or a Provider",
+                    ));
+                }
+                if kind != AgentProviderKind::Kernel {
+                    return self
+                        .definitions
+                        .as_ref()
+                        .ok_or_else(|| {
+                            TalosError::new(
+                                ErrorCode::ServiceUnavailable,
+                                "Agent definitions unavailable",
+                            )
+                        })?
+                        .provider_models(&context, kind)
+                        .await;
+                }
+            }
+            if let (Some(id), Some(agents)) = (params.agent_id, &self.definitions) {
                 let harness = agents.router().harness(&id)?;
                 if let Some(catalog) = harness
                     .model_catalog(agents.workspace(&context, &id)?)

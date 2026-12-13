@@ -12912,6 +12912,16 @@
           "default": "protocol_default",
           "description": "Only custom Chat providers may override the protocol's reasoning replay."
         },
+        "reasoning_reset": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReasoningReset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "request_parameters": {
           "additionalProperties": true,
           "default": {},
@@ -12961,7 +12971,7 @@
     "ModelListRequest": {
       "properties": {
         "agentId": {
-          "description": "A bound Agent may expose its own selectors instead of the configured LLM catalog.",
+          "description": "Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.",
           "type": [
             "string",
             "null"
@@ -12973,6 +12983,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "providerKind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentProviderKind"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -15728,6 +15748,15 @@
         "omit",
         "reasoning",
         "reasoning_content"
+      ],
+      "type": "string"
+    },
+    "ReasoningReset": {
+      "description": "Meaning of an omitted reasoning effort for a model with graded reasoning.",
+      "enum": [
+        "off",
+        "inherit",
+        "required"
       ],
       "type": "string"
     },

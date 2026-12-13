@@ -409,6 +409,7 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("MemorySearchHit", "talos_types::MemorySearchHit", ENV_INV, true, true),
     StructSpec::new("MemorySearchHits", "talos_types::MemorySearchResponse", ENV_INV, true, true),
     // Agent definitions and native Session activity
+    StructSpec::new("ModelListParams", "crate::ModelListParams", ENV_INV, false, true),
     StructSpec::new("AgentProviderAvailability", "talos_types::AgentProviderAvailability", ENV_INV, false, true),
     StructSpec::new("AgentProviderList", "talos_types::AgentProviderListResponse", ENV_INV, false, true),
     StructSpec::new("SessionActivityParams", "talos_types::SessionActivityRequest", ENV_INV, false, true),

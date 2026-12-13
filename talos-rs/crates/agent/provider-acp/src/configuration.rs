@@ -1,4 +1,4 @@
-//! Discover and apply native ACP options without creating a Session for discovery.
+//! Discover and apply native ACP options.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -8,15 +8,22 @@ use agent_client_protocol::v2::schema::{
 };
 use agent_client_protocol::Agent;
 use talos_agent::AgentResult;
+use talos_config::ReasoningEffort;
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
+use talos_types::{
+    AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection, ReasoningReset,
+};
 use tokio::sync::oneshot;
 
 use crate::connection::{Handle, NativeSession, Peer, Session};
 
-pub(crate) async fn discover(handle: &Handle, cwd: &Path) -> AgentResult<Vec<AgentConfigOption>> {
+pub(crate) async fn discover(
+    handle: &Handle,
+    cwd: &Path,
+    discover_on_new: bool,
+) -> AgentResult<Vec<AgentConfigOption>> {
     let (connection, init) = match &handle.peer {
-        Peer::V1(peer) => return project(&peer.discover(cwd).await?),
+        Peer::V1(peer) => return project(&peer.discover(cwd, discover_on_new).await?),
         Peer::V2(connection, init) => (connection, init),
     };
     if init
@@ -103,6 +110,90 @@ fn choice(
     }
 }
 
+fn reasoning(value: &str) -> Option<ReasoningEffort> {
+    use ReasoningEffort::*;
+    match value {
+        "light" | "low" => Some(Light),
+        "medium" => Some(Medium),
+        "high" => Some(High),
+        "xhigh" | "extra_high" => Some(XHigh),
+        "max" => Some(Max),
+        _ => None,
+    }
+}
+
+fn reset_choice(option: &AgentConfigOption) -> Option<&AgentConfigChoice> {
+    option
+        .choices
+        .iter()
+        .find(|c| matches!(c.value.as_str(), "off" | "none" | "default"))
+}
+
+pub(crate) fn models(
+    provider: &str,
+    options: &[AgentConfigOption],
+    input: &[talos_types::ModelInputKind],
+) -> (Vec<talos_types::ModelInfo>, Option<ReasoningEffort>) {
+    let thought = options
+        .iter()
+        .find(|o| o.category.as_deref() == Some("thought_level"));
+    let efforts: Vec<_> = thought
+        .into_iter()
+        .flat_map(|o| &o.choices)
+        .filter_map(|c| reasoning(&c.value))
+        .collect();
+    let current = thought.and_then(|o| match &o.current {
+        AgentConfigValue::Id(id) => reasoning(id),
+        _ => None,
+    });
+    let reset = thought.map(|o| match reset_choice(o) {
+        Some(choice) if choice.value == "default" => ReasoningReset::Inherit,
+        Some(_) => ReasoningReset::Off,
+        None => ReasoningReset::Required,
+    });
+    let choices = options
+        .iter()
+        .filter(|o| o.category.as_deref() == Some("model"))
+        .flat_map(|o| &o.choices);
+    // Only abbreviate an explicit shared source. Keep the full native model ID for routing.
+    let source = choices
+        .clone()
+        .next()
+        .and_then(|first| first.value.split_once('/'))
+        .map(|(name, _)| name)
+        .filter(|name| {
+            !name.is_empty()
+                && choices.clone().all(|choice| {
+                    let prefix = format!("{name}/");
+                    choice.value.starts_with(&prefix) && choice.name.starts_with(&prefix)
+                })
+        });
+    let models = choices
+        .map(|choice| {
+            let mut model = talos_config::ProviderModelConfig::new(&choice.value);
+            model.name = choice.name.clone();
+            model.input = input.to_vec();
+            model.reasoning = !efforts.is_empty();
+            model.reasoning_efforts = Some(efforts.clone());
+            model.reasoning_effort = current.unwrap_or_default();
+            let mut info = talos_types::ModelInfo::from_provider_model(provider, model);
+            if let Some(name) = source {
+                info.provider_name = Some(name.to_owned());
+                info.model.name = choice.name[name.len() + 1..].to_owned();
+            }
+            info.reasoning_reset = reset;
+            info.selection_capabilities.default_reasoning_effort =
+                if matches!(reset, Some(ReasoningReset::Inherit | ReasoningReset::Off)) {
+                    None
+                } else {
+                    current
+                };
+            info
+        })
+        .collect();
+    (models, current)
+}
+
 pub(crate) fn current_mode(native: &NativeSession) -> AgentResult<String> {
     let options = native.config_options.lock().unwrap();
     let option = unique_option(&options, "mode")?;
@@ -118,6 +209,7 @@ pub(crate) async fn apply(
     native: &NativeSession,
     selection: &ModelSelection,
     provider_id: &str,
+    mode: Option<&str>,
 ) -> AgentResult<()> {
     let values = selection
         .agent_options
@@ -133,13 +225,14 @@ pub(crate) async fn apply(
     if let Some(request) = model {
         set_option(native, request).await?;
     }
-    let mut modes = Vec::new();
     for (key, value) in values {
         let request = {
             let options = native.config_options.lock().unwrap();
             let option = unique_option(&options, key)?;
             if option.category == Some(Category::Mode) {
-                modes.push((key, value));
+                return Err(invalid(
+                    "Select permissions through the Talos permission mode",
+                ));
             }
             option_request(session_id, option, value)?
         };
@@ -147,16 +240,56 @@ pub(crate) async fn apply(
             set_option(native, request).await?;
         }
     }
-    // An agent can acknowledge a change but fall back to a different mode.
-    // Check the final snapshot because later options can also change the mode.
-    let options = native.config_options.lock().unwrap();
-    for (key, value) in modes {
-        let option = unique_option(&options, key)?;
-        if option.category != Some(Category::Mode) || request(session_id, option, value)?.is_some()
-        {
-            return Err(invalid(format!(
-                "ACP Agent did not apply the selected mode `{key}`"
-            )));
+    let effort_request = {
+        let options = native.config_options.lock().unwrap();
+        let projected = project(&options)?;
+        let thought = projected
+            .iter()
+            .find(|o| o.category.as_deref() == Some("thought_level"));
+        match (thought, selection.reasoning_effort) {
+            (Some(option), effort) if !values.contains_key(&option.id) => {
+                let choice = match effort {
+                    Some(level) => Some(
+                        option
+                            .choices
+                            .iter()
+                            .find(|c| reasoning(&c.value) == Some(level))
+                            .ok_or_else(|| invalid("Unsupported reasoning effort"))?,
+                    ),
+                    None if !selection.model_ref.id.is_empty() => reset_choice(option),
+                    None => None,
+                };
+                if let Some(choice) = choice {
+                    request(
+                        session_id,
+                        unique_option(&options, &option.id)?,
+                        &AgentConfigValue::Id(choice.value.clone()),
+                    )?
+                } else {
+                    None
+                }
+            }
+            (_, Some(_)) => return Err(invalid("Missing or conflicting reasoning selector")),
+            _ => None,
+        }
+    };
+    if let Some(request) = effort_request {
+        set_option(native, request).await?;
+    }
+    if let Some(id) = mode {
+        let request = {
+            let options = native.config_options.lock().unwrap();
+            let option = unique_option(&options, "mode")?;
+            if option.category != Some(Category::Mode) {
+                return Err(invalid("Expected an ACP permission selector"));
+            }
+            request(session_id, option, &AgentConfigValue::Id(id.into()))?
+        };
+        if let Some(request) = request {
+            set_option(native, request).await?;
+        }
+        if current_mode(native)? != id {
+            return Err(invalid("ACP Agent did not apply the selected mode"));
         }
     }
     Ok(())
@@ -201,11 +334,6 @@ fn model_request(
     options: &[schema::SessionConfigOption],
     selection: &ModelSelection,
 ) -> AgentResult<Option<schema::SetSessionConfigOptionRequest>> {
-    if selection.reasoning_effort.is_some() {
-        return Err(invalid(
-            "ACP reasoning requires an advertised native option",
-        ));
-    }
     if selection.model_ref.id.is_empty() {
         return Ok(None);
     }

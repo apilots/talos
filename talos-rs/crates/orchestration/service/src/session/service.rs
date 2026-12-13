@@ -590,7 +590,10 @@ impl SessionService {
         let catalog = worker
             .list_models(
                 Self::environment_context(&params.user_id, Some(params.workspace_id.clone())),
-                Some(params.target_agent.clone()),
+                agent_protocol::ModelListParams {
+                    agent_id: Some(params.target_agent.clone()),
+                    provider_kind: None,
+                },
             )
             .await?;
         let effective_selection = params
@@ -683,7 +686,10 @@ impl SessionService {
                             &record.user_id,
                             Some(record.workspace_id.clone()),
                         ),
-                        Some(record.agent_id.clone()),
+                        agent_protocol::ModelListParams {
+                            agent_id: Some(record.agent_id.clone()),
+                            provider_kind: None,
+                        },
                     )
                     .await?;
                 Self::validate_permission_override(&catalog, conf.user_permission_mode)?;

@@ -70,6 +70,33 @@ pub(crate) fn add_workspace(
     }
 }
 
+// Replay may flatten our embedded resource into a URI and a context wrapper.
+// Strip only the injected region after assembling all chunks for this message.
+pub(crate) fn strip_workspace(text: &mut String) {
+    const WRAPPER: &str = "<context ref=\"talos-workspace://context\">";
+    const END: &str = "</talos-workspace>";
+    let Some(start) = text.find(WORKSPACE_MARKER) else {
+        return;
+    };
+    let Some(end) = text.rfind(END).filter(|end| *end > start) else {
+        return;
+    };
+    let prefix = text[..start].trim_end();
+    let mut suffix = &text[end + END.len()..];
+    let mut user = prefix;
+    if let Some(before) = prefix.strip_suffix(WRAPPER) {
+        user = before.trim_end();
+        suffix = suffix
+            .trim_start()
+            .strip_prefix("</context>")
+            .unwrap_or(suffix);
+    }
+    // Some adapters put the URI before the user's text and the body after it.
+    user = user.strip_prefix(WORKSPACE_URI).unwrap_or(user);
+    user = user.strip_suffix(WORKSPACE_URI).unwrap_or(user);
+    *text = format!("{user}{suffix}").trim().to_owned();
+}
+
 pub(crate) fn native_title(title: &str) -> Option<String> {
     let user = title
         .split_once(WORKSPACE_MARKER)

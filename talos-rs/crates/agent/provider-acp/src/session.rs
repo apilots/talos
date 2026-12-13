@@ -348,7 +348,7 @@ impl AgentSession for AcpSession {
                 .permissions
                 .apply(
                     &live.native,
-                    &mut turn.context,
+                    &turn.context,
                     &self.provider.provider_id,
                     &mut live.binding,
                     &self.binding_file,
@@ -362,6 +362,8 @@ impl AgentSession for AcpSession {
                 &capabilities,
             )
             .await?;
+            live.connection
+                .observe_title(&live.binding.session_id, &prompt);
             input::add_workspace(
                 &mut prompt,
                 workspace_context.expect("new Turn Workspace context"),
@@ -384,7 +386,6 @@ impl AgentSession for AcpSession {
             {
                 return Err(crate::cancelled());
             }
-            live.connection.observe_title(&live.binding.session_id);
             live.submit(prompt)?;
             Foreground {
                 output: TurnOutput::new(turn.events.clone()),

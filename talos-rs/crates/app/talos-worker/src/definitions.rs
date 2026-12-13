@@ -123,6 +123,45 @@ impl AgentDefinitions {
         )
     }
 
+    /// Discover a Provider before an Agent exists. Never publish a route or write a definition.
+    pub(crate) async fn provider_models(
+        &self,
+        context: &WorkerEnvironmentContext,
+        kind: AgentProviderKind,
+    ) -> TalosResult<talos_types::ModelListResponse> {
+        let config = self
+            .factory
+            .config
+            .read()
+            .expect("Worker config lock")
+            .clone();
+        let workspace = config.resolve_workspace(
+            context
+                .workspace_id
+                .as_deref()
+                .unwrap_or(config.default_workspace_id()),
+            &context.user_id,
+        )?;
+        let definition = AgentDefinition {
+            id: "catalog".into(),
+            name: String::new(),
+            enabled: true,
+            description: String::new(),
+            conversation_session_id: None,
+            revision: 1,
+            workspace_scope: AgentWorkspaceScope::User,
+            provider: provider_config(kind).ok_or_else(not_found)?,
+        };
+        let harness = self
+            .factory
+            .prepare(definition, &config)?
+            .harness
+            .ok_or_else(not_found)?;
+        let result = harness.model_catalog(workspace).await;
+        harness.shutdown(std::time::Duration::from_secs(5)).await?;
+        result?.ok_or_else(not_found)
+    }
+
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
         let definition = runtime.definition.read().expect("Worker definition lock");
@@ -286,21 +325,7 @@ impl AgentDefinitions {
                 revision: 0,
                 workspace_scope: AgentWorkspaceScope::Agent,
                 conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
-                provider: match params.provider_kind {
-                    AgentProviderKind::Kernel => None,
-                    AgentProviderKind::Codex => Some(AgentProviderConfig::Codex {
-                        launch: Default::default(),
-                    }),
-                    AgentProviderKind::Antigravity => Some(AgentProviderConfig::Antigravity {
-                        launch: Default::default(),
-                    }),
-                    AgentProviderKind::Claude => Some(AgentProviderConfig::Claude {
-                        launch: Default::default(),
-                    }),
-                    AgentProviderKind::Pi => Some(AgentProviderConfig::Pi {
-                        launch: Default::default(),
-                    }),
-                },
+                provider: provider_config(params.provider_kind),
             };
             next.push(definition);
             let plan = self.prepare_definitions(&next)?;
@@ -440,6 +465,24 @@ fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Option<Arc<dyn AgentHarness
         .collect::<Vec<_>>();
     routes.sort_by_key(|(disabled, _)| *disabled);
     routes.into_iter().map(|(_, route)| route).collect()
+}
+
+fn provider_config(kind: AgentProviderKind) -> Option<AgentProviderConfig> {
+    match kind {
+        AgentProviderKind::Kernel => None,
+        AgentProviderKind::Codex => Some(AgentProviderConfig::Codex {
+            launch: Default::default(),
+        }),
+        AgentProviderKind::Antigravity => Some(AgentProviderConfig::Antigravity {
+            launch: Default::default(),
+        }),
+        AgentProviderKind::Claude => Some(AgentProviderConfig::Claude {
+            launch: Default::default(),
+        }),
+        AgentProviderKind::Pi => Some(AgentProviderConfig::Pi {
+            launch: Default::default(),
+        }),
+    }
 }
 
 pub(crate) fn provider_available(provider_kind: AgentProviderKind) -> bool {

@@ -33,6 +33,7 @@ pub(crate) struct Route {
     sender: mpsc::Sender<Incoming>,
     title: Option<watch::Sender<Option<String>>>,
     title_checked: bool,
+    fallback_title: Option<String>,
     config_options: SessionConfigOptions,
 }
 
@@ -366,22 +367,31 @@ impl Handle {
     }
 
     // Start observing only after setup/replay so a fork cannot inherit a replayed title.
-    pub(crate) fn observe_title(&self, id: &str) {
+    pub(crate) fn observe_title(&self, id: &str, prompt: &[schema::ContentBlock]) {
         if let Some(route) = self.routes.lock().unwrap().get_mut(id) {
-            route.title.get_or_insert_with(|| watch::Sender::new(None));
+            if route.title.is_none() {
+                route.fallback_title = prompt.iter().find_map(|block| match block {
+                    schema::ContentBlock::Text(text) => crate::input::native_title(&text.text),
+                    _ => None,
+                });
+                route.title = Some(watch::Sender::new(None));
+            }
         }
     }
 
     pub(crate) async fn title(&self, id: &str) -> Option<String> {
-        let mut title = {
+        let (mut title, fallback) = {
             let mut routes = self.routes.lock().unwrap();
             let route = routes.get_mut(id)?;
             let title = route.title.as_ref()?;
             if route.title_checked {
-                return title.borrow().clone();
+                return title
+                    .borrow()
+                    .clone()
+                    .or_else(|| route.fallback_title.clone());
             }
             route.title_checked = true;
-            title.subscribe()
+            (title.subscribe(), route.fallback_title.clone())
         };
         // Only the first lookup allows a short grace period after idle.
         // Later updates stay available for the next successful settlement.
@@ -390,7 +400,7 @@ impl Handle {
             title.wait_for(Option::is_some),
         )
         .await;
-        let current = title.borrow().clone();
+        let current = title.borrow().clone().or(fallback);
         current
     }
 
@@ -606,6 +616,7 @@ pub(crate) fn register(
             sender,
             title: None,
             title_checked: false,
+            fallback_title: None,
             config_options: config_options.clone(),
         },
     );

@@ -16,16 +16,23 @@ impl TalosService {
         actor: &Actor,
         request: GetNodeRequest,
     ) -> TalosResult<AgentProviderListResponse> {
-        let (node_id, _) = self
-            .read_computer_with_metadata_node(actor, &request.node_id)
-            .await?;
+        self.agent_management_environment(actor, &request.node_id)
+            .await?
+            .list_agent_providers(crate::access::worker_environment_context(actor))
+            .await
+    }
+
+    pub(crate) async fn agent_management_environment(
+        &self,
+        actor: &Actor,
+        node: &str,
+    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+        let (node_id, _) = self.read_computer_with_metadata_node(actor, node).await?;
         self.ensure_agent_definition_management(actor, &node_id)
             .await?;
         self.access
             .coordinator()
             .worker_environment(&node_id, &actor.user_id)
-            .await?
-            .list_agent_providers(crate::access::worker_environment_context(actor))
             .await
     }
 

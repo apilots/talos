@@ -16,10 +16,17 @@ pub struct ModelListRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
-    /// A bound Agent may expose its own selectors instead of the configured LLM catalog.
+    /// Query a bound Agent by ID or discover a Provider by kind before creation. Supply at most one.
     #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
     #[ts(rename = "agentId", optional)]
     pub agent_id: Option<String>,
+    #[serde(
+        default,
+        rename = "providerKind",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(rename = "providerKind", optional)]
+    pub provider_kind: Option<crate::AgentProviderKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
@@ -183,9 +190,21 @@ impl ModelSelection {
     }
 }
 
+/// Meaning of an omitted reasoning effort for a model with graded reasoning.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ReasoningReset {
+    Off,
+    Inherit,
+    Required,
+}
+
 /// Adds provider identity to canonical configured model metadata.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 pub struct ModelInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reasoning_reset: Option<ReasoningReset>,
     pub provider: String,
     /// Display label only; routing continues to use provider.
     #[serde(default)]
@@ -203,6 +222,7 @@ impl ModelInfo {
         Self {
             provider: provider.into(),
             provider_name: None,
+            reasoning_reset: None,
             selection_capabilities: model.selection_capabilities(),
             model,
         }

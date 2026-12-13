@@ -65,6 +65,12 @@ pub use run::{
     AgentRunIntent, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
 };
 
+#[derive(Debug, Default, Clone)]
+pub struct ModelListParams {
+    pub agent_id: Option<String>,
+    pub provider_kind: Option<talos_types::AgentProviderKind>,
+}
+
 pub use environment::{valid_environment_context, WorkerEnvironment, WorkerEnvironmentContext};
 pub use environment_plugin_changes::{
     WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared, WorkerPluginUpdate,
