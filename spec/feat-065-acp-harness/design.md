@@ -337,6 +337,17 @@ must not fabricate canonical Talos provenance.
   only explicit overrides. An unspecified mode inherits the executing Agent's
   policy, including for child Sessions. A completed Turn with a Provider-managed
   default can settle without a model ID. Skip model attribution in that case.
+- On Kernel routes, `model/list.defaultPermissionMode` reports the default
+  from the executing Worker. `SessionInfo.effectiveMode` is null for inheritance.
+  Clients show the catalog default or unknown while offline. An explicit
+  selection persists even if it equals the default. `session/patch` with
+  `resetPermissionMode: true` clears only that override. A null mode inside
+  a configuration patch still leaves the override unchanged.
+- Native catalogs omit the Talos default. No verified Codex, Claude, Agy or
+  Pi mode enforces the same workspace, network and approval rules. Forward
+  advertised choices as opaque values. If a selected mode is absent or changed
+  in the final configuration snapshot, stop before prompting. An approval
+  response applies to the native request and does not change Session policy.
 - Optional `model/list.agentCapabilities` projects negotiated operations onto
   the existing model catalog. `dynamicInput` controls steering versus queueing.
   `backgroundWork`, `accountStatus` and `nativeHistory` gate Session controls.

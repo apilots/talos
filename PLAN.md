@@ -34,8 +34,34 @@ A、B 复用现有 Session、审批与任务接口。C 复用模型目录和能�
 
 测试使用 Nextest 创建的独立 `TALOS_HOME`，日志在工作树 `.tmp/verify-main`。Codex、Agy、Pi、Claude Code 通过模拟进程验证，未连接真实账号。
 
-## 边界与后续
+## PR #285 · 权限整改（2026-12-13）
 
-- 未传权限时，Kernel 按执行端配置运行。Web 新建普通会话仍会提交界面选中的权限，初始为 Full Access。
-- 未显式配置权限的会话，`SessionInfo` 仍按 Server 默认值展示。远端配置不同可能导致显示偏差。后续需单独对齐展示契约，执行不读取该展示值。
-- 本轮仅做本地验证。未验证跨版本 Server 与旧 Worker 混合部署，也未运行远端 CI。
+| 阶段 | 任务与归属 | 状态 | 验收 |
+|---|---|---|---|
+| P0 | Worker / Provider · 权限发现 | 已通过 | 沿用 model/list，默认值与执行使用同一配置，不增加逐会话 RPC |
+| P0 | Service / SDK · 覆盖与恢复 | 已通过 | 只保存显式选择，恢复默认不影响模型，Server 不推算远端权限 |
+| P0 | Web / TUI · 统一交互 | 已通过 | 新建跟随默认，离线不猜权限，显式 Full Access 需确认 |
+| P1 | 独立调研 A · Codex | 已调研 | 对照原生模式、工作区边界、网络和审批 |
+| P1 | 独立调研 B · Claude Code | 已调研 | 核实模式和工具权限能否表达 Talos 策略 |
+| P1 | 独立调研 C · Agy、Pi | 已调研 | 核实 V1 原生能力及实际审批边界 |
+| P1 | Provider 适配 | 已通过 | 只映射行为等价的模式，保留原生设置与单次审批，不改厂商配置 |
+| 验收 | 主会话 · 本地验收 | 已通过 | 隔离 Rust 1,029 项、传输对照 2 项、Web 1,158 项，协议生成、类型检查和 Clippy 通过 |
+
+### P0 行为
+
+- 会话只保存显式选择。`effectiveMode: null` 继承执行端默认值，客户端从同一目标的 `model/list.defaultPermissionMode` 读取。离线或旧 Worker 未提供时显示未知。
+- Web 和 TUI 允许恢复默认，`session/patch` 使用 `resetPermissionMode: true`，不影响模型。切换至 Full Access 需要确认。
+- Web 使用 ACP 返回的原生选项。TUI 标识由 Agent 管理，查看历史不启动外部进程。直接向 ACP 提交 Talos 权限会在执行前被拒绝。
+
+### P1 决策与证据
+
+Talos 三档同时约束目录、网络、命令风险与审批。四个适配器均未验证到等价组合。沿用原生选项和审批 ID，不为同名模式推断权限，不修改外部配置。
+
+| 适配器 | 隔离探测 | 映射决策 |
+|---|---|---|
+| [Codex 2.14.1](https://github.com/agentclientprotocol/codex-acp/blob/56c0e719d02c86999245c9c1a7ebff36a926ad47/src/AgentMode.ts#L56-L112) | V2 会话可切换 read-only、workspace-write、agent、agent-full-access | 沙箱和审批组合与 Talos 不同，保留原生选项 |
+| [Claude Code 0.117.1](https://github.com/agentclientprotocol/claude-agent-acp/blob/b8e62260816aa7dcc0840cc4b2cd2dedc758bb78/src/session-mode.ts#L283-L291) | V2 会话可切换 default、acceptEdits、plan、auto、bypassPermissions | 编辑授权不等于目录限制。发送前核对最终返回的模式 |
+| [Agy 1.5.27](https://antigravity.google/docs/ide/extensions/acp/) | V1 握手，未登录建会话被拒 | 仅采用实际返回的选项和审批，不注入跳过审批的启动参数 |
+| [pi-acp 0.0.36 / Pi 1.10.0](https://github.com/svkozak/pi-acp) | V1 握手，未登录建会话被拒。源码中 Session Mode 调整思考等级 | 不将思考等级当成权限，扩展交互无法保证所有工具均请求审批 |
+
+以上探测未发送模型消息。Agy、Pi 登录后的选项及四家真实工具强制边界未实测。新旧版本混部待验。
