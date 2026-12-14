@@ -3,6 +3,13 @@ use serde::{Deserialize, Serialize};
 use talos_error::{TalosError, TalosResult};
 use ts_rs::TS;
 
+#[path = "user_action_form.rs"]
+mod form;
+pub use form::{
+    UserFormField, UserFormFieldKind, UserFormNumber, UserFormOption, UserFormParams,
+    UserFormResponse, UserFormTextFormat, UserFormValue,
+};
+
 /// Product permission mode selected for a Session.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +53,7 @@ pub struct PendingUserAction {
 pub enum UserActionParams {
     DynamicToolResult(DynamicToolResultParams),
     Question(QuestionParams),
+    Form(UserFormParams),
     SandboxApproval(SandboxApprovalParams),
     ExternalPermission(ExternalPermissionParams),
 }
@@ -56,6 +64,7 @@ pub enum UserActionParams {
 pub enum UserActionResponse {
     DynamicToolResult(DynamicToolResult),
     Question(QuestionAnswer),
+    Form(UserFormResponse),
     SandboxApproval(SandboxApprovalDecision),
     ExternalPermission(ExternalPermissionResponse),
 }
@@ -291,6 +300,9 @@ impl UserActionParams {
                     }
                 }
                 Ok(())
+            }
+            (UserActionParams::Form(params), UserActionResponse::Form(form_response)) => {
+                params.validate_response(form_response)
             }
             (
                 UserActionParams::SandboxApproval(params),

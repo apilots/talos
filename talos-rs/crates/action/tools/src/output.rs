@@ -3,7 +3,7 @@ use serde_json::json;
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::talos::{JsonContentValue, TalosContentItem};
-use talos_types::{QuestionParams, SandboxApprovalParams};
+use talos_types::{QuestionParams, SandboxApprovalParams, UserFormParams};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -174,6 +174,9 @@ pub enum ToolPending {
     },
     Question {
         params: QuestionParams,
+    },
+    Form {
+        params: UserFormParams,
     },
     SandboxApproval {
         params: SandboxApprovalParams,
@@ -557,6 +560,13 @@ impl ToolDispatchOutcome {
         }
     }
 
+    pub fn pending_form(tool_name: impl Into<String>, params: UserFormParams) -> Self {
+        Self::Pending {
+            tool_name: tool_name.into(),
+            pending: ToolPending::Form { params },
+        }
+    }
+
     pub fn pending_sandbox_approval(
         tool_name: impl Into<String>,
         params: SandboxApprovalParams,
@@ -607,7 +617,7 @@ impl ToolDispatchOutcome {
                 text: format!("{tool_name}: waiting for dynamic tool result"),
             }),
             Self::Pending {
-                pending: ToolPending::Question { .. },
+                pending: ToolPending::Question { .. } | ToolPending::Form { .. },
                 ..
             } => Some(ToolRenderMessage {
                 kind: ToolRenderKind::Progress,
@@ -681,6 +691,11 @@ impl ToolDispatchOutcome {
                     ToolPending::Question { params } => ToolResultPendingMeta {
                         pending_kind: "question".to_string(),
                         prompt: Some(params.question.clone()),
+                        arguments: serde_json::to_value(params).ok(),
+                    },
+                    ToolPending::Form { params } => ToolResultPendingMeta {
+                        pending_kind: "form".to_string(),
+                        prompt: Some(params.title.clone()),
                         arguments: serde_json::to_value(params).ok(),
                     },
                     ToolPending::SandboxApproval { params, .. } => ToolResultPendingMeta {

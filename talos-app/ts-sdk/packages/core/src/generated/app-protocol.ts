@@ -18,6 +18,9 @@ export type { FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSo
 import type { AgentPath, AgentTurnRef, SubagentRef, SubagentSpawnResult, SendMessageResult, SubagentOutcome, SubagentUpdateKind, SubagentUpdate, SubagentSnapshot, AgentTreeNode, AgentTreeSnapshot, CollaborationToolResult } from "./subagents";
 export type { AgentPath, AgentTurnRef, SubagentRef, SubagentSpawnResult, SendMessageResult, SubagentOutcome, SubagentUpdateKind, SubagentUpdate, SubagentSnapshot, AgentTreeNode, AgentTreeSnapshot, CollaborationToolResult };
 
+import type { UserActionState, DynamicToolResultParams, DynamicToolResult, QuestionParams, QuestionOption, QuestionAnswer, UserFormParams, UserFormField, UserFormFieldKind, UserFormTextFormat, UserFormOption, UserFormNumber, UserFormResponse, UserFormValue, SandboxApprovalParams, SandboxApprovalReason, SandboxApprovalPresentation, SandboxFileOperation, SandboxApprovalDecision } from "./user-action";
+export type { UserActionState, DynamicToolResultParams, DynamicToolResult, QuestionParams, QuestionOption, QuestionAnswer, UserFormParams, UserFormField, UserFormFieldKind, UserFormTextFormat, UserFormOption, UserFormNumber, UserFormResponse, UserFormValue, SandboxApprovalParams, SandboxApprovalReason, SandboxApprovalPresentation, SandboxFileOperation, SandboxApprovalDecision };
+
 export type ProtocolVersion = { major: number, minor: number, };
 
 export const PROTOCOL_VERSION = {"major":0,"minor":5} as const;
@@ -124,33 +127,11 @@ export type UserPermissionMode = "askForApproval" | "approveForMe" | "fullAccess
 
 export type PendingUserAction = { actionId: string, callId: string, itemId?: string, state: UserActionState, params: UserActionParams, };
 
-export type UserActionParams = { "type": "dynamicToolResult", "params": DynamicToolResultParams } | { "type": "question", "params": QuestionParams } | { "type": "sandboxApproval", "params": SandboxApprovalParams } | { "type": "externalPermission", "params": ExternalPermissionParams };
+export type UserActionParams = { "type": "dynamicToolResult", "params": DynamicToolResultParams } | { "type": "question", "params": QuestionParams } | { "type": "form", "params": UserFormParams } | { "type": "sandboxApproval", "params": SandboxApprovalParams } | { "type": "externalPermission", "params": ExternalPermissionParams };
 
-export type UserActionResponse = { "type": "dynamicToolResult", "response": DynamicToolResult } | { "type": "question", "response": QuestionAnswer } | { "type": "sandboxApproval", "response": SandboxApprovalDecision } | { "type": "externalPermission", "response": ExternalPermissionResponse };
-
-export type UserActionState = "pending" | "responseAccepted" | "resuming" | "resumeFailed" | "executionUnknown" | "resolved" | "cancelled";
+export type UserActionResponse = { "type": "dynamicToolResult", "response": DynamicToolResult } | { "type": "question", "response": QuestionAnswer } | { "type": "form", "response": UserFormResponse } | { "type": "sandboxApproval", "response": SandboxApprovalDecision } | { "type": "externalPermission", "response": ExternalPermissionResponse };
 
 export type TimelineUserActionEvent = { "type": "requested", action: PendingUserAction, } | { "type": "finished", actionId: string, state: UserActionState, response?: UserActionResponse, };
-
-export type DynamicToolResultParams = { toolName: string, };
-
-export type DynamicToolResult = { output: string, success: boolean, };
-
-export type QuestionParams = { header: string, question: string, options: Array<QuestionOption>, };
-
-export type QuestionOption = { id: string, label: string, description: string, };
-
-export type QuestionAnswer = { "type": "selectedOption", optionId: string, } | { "type": "freeForm", text: string, };
-
-export type SandboxApprovalParams = { toolName: string, reason: SandboxApprovalReason, presentation: SandboxApprovalPresentation, availableDecisions: Array<SandboxApprovalDecision>, };
-
-export type SandboxApprovalReason = "networkAccess" | "fileSystemAccessOutsideWorkspace" | "sandboxBypass" | "riskyCommand";
-
-export type SandboxApprovalPresentation = { "type": "command", command: string, cwd: string, riskSummary?: string, } | { "type": "fileSystem", operation: SandboxFileOperation, paths: Array<string>, } | { "type": "network", scope: string, };
-
-export type SandboxFileOperation = "read" | "write";
-
-export type SandboxApprovalDecision = "allowOnce" | "deny" | "cancel";
 
 export type SessionActiveTurnRequest = { sessionId: string, };
 

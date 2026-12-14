@@ -148,6 +148,7 @@ fn collect_bounded_tool_batch(
                     })
                 }
                 ToolPending::Question { params } => UserActionParams::Question(params.clone()),
+                ToolPending::Form { params } => UserActionParams::Form(params.clone()),
                 ToolPending::SandboxApproval { params, .. } => {
                     UserActionParams::SandboxApproval(params.clone())
                 }
@@ -157,7 +158,9 @@ fn collect_bounded_tool_batch(
                     request_fingerprint,
                     ..
                 } => Some(request_fingerprint.clone()),
-                ToolPending::Dynamic { .. } | ToolPending::Question { .. } => None,
+                ToolPending::Dynamic { .. }
+                | ToolPending::Question { .. }
+                | ToolPending::Form { .. } => None,
             };
             let action = PendingUserActionRequest {
                 action_id: format!("ua_{}", uuid::Uuid::now_v7().simple()),

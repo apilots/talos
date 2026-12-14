@@ -159,4 +159,43 @@ describe("timeline user action events", () => {
       }) as unknown,
     ]));
   });
+
+  it("projects form user actions onto the waiting timeline tool item", () => {
+    applyStreamEvent(
+      "sess-1",
+      waitingForUserAction(1, pendingUserAction({
+        actionId: "form-1",
+        itemId: "tool-form-1",
+        callId: "call-form-1",
+        params: {
+          type: "form",
+          params: {
+            title: "Deploy Config",
+            description: "Set rollout targets",
+            fields: [
+              {
+                name: "dryRun",
+                label: "Dry Run",
+                description: null,
+                required: true,
+                kind: { type: "boolean", default: true },
+              },
+            ],
+          },
+        },
+      })),
+    );
+    const stream = useAppStore.getState().streams["sess-1"];
+    expect(stream?.blocks).toEqual([
+      expect.objectContaining({
+        kind: "timeline",
+        items: [expect.objectContaining({
+          itemId: "tool-form-1",
+          toolName: "Deploy Config",
+          prompt: "Set rollout targets",
+          status: "waitingForInput",
+        }) as unknown],
+      }) as unknown,
+    ]);
+  });
 });

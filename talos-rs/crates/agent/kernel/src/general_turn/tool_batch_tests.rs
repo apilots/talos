@@ -333,3 +333,34 @@ fn tool_batch_never_exposes_multiple_pending_user_actions() {
 
     assert!(error.to_string().contains("multiple pending user actions"));
 }
+
+#[test]
+fn tool_batch_projects_pending_form_without_sandbox_fingerprint() {
+    let form = talos_types::UserFormParams {
+        title: "Details".into(),
+        description: None,
+        fields: vec![talos_types::UserFormField {
+            name: "confirm".into(),
+            label: "Confirm".into(),
+            description: None,
+            required: true,
+            kind: talos_types::UserFormFieldKind::Boolean {
+                default: Some(false),
+            },
+        }],
+    };
+    let output = ToolExecutionOutput {
+        metrics: None,
+        call_id: "call-form".to_string(),
+        tool_name: "AskUserForm".to_string(),
+        arguments: serde_json::json!({}),
+        outcome: ToolDispatchOutcome::pending_form("AskUserForm", form.clone()),
+        is_error: false,
+    };
+    let batch = collect_general_turn_tool_batch(vec![output]).expect("collect form batch");
+    let pending = batch
+        .pending_user_action
+        .expect("form should become pending user action");
+    assert_eq!(pending.params, UserActionParams::Form(form));
+    assert_eq!(pending.sandbox_request_fingerprint, None);
+}

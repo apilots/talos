@@ -99,4 +99,44 @@ describe("UserActionPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onSubmit).toHaveBeenLastCalledWith({ type: "externalPermission", response: { type: "cancelled" } });
   });
+
+  it("dispatches form actions and disables controls in finished states", () => {
+    const onSubmit = vi.fn();
+    const formParams = {
+      type: "form" as const,
+      params: {
+        title: "Confirm Release",
+        description: null,
+        fields: [
+          {
+            name: "tag",
+            label: "Release Tag",
+            description: null,
+            required: true,
+            kind: { type: "text" as const, minLength: null, maxLength: null, format: null, default: "v1.0.0" },
+          },
+        ],
+      },
+    };
+    const { rerender } = render(
+      <UserActionPanel
+        action={{ actionId: "form-1", callId: "call-form", state: "pending", params: formParams }}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      type: "form",
+      response: { type: "submitted", values: { tag: { type: "text", value: "v1.0.0" } } },
+    });
+
+    rerender(
+      <UserActionPanel
+        action={{ actionId: "form-1", callId: "call-form", state: "cancelled", params: formParams }}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.getByText("Cancelled.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Submit" }).hasAttribute("disabled")).toBe(true);
+  });
 });

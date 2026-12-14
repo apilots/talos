@@ -102,10 +102,12 @@ pub use talos_types::{
     StartTurnResponse, SubagentOutcome, SubagentRef, SubagentSnapshot, SubagentSpawnResult,
     SubagentUpdate, SubagentUpdateKind, SubscribeTimelineRequest, SubscribeTimelineResponse,
     TimelineUserActionEvent, TurnCommandStatus, UserActionParams, UserActionResponse,
-    UserActionState, UserCurrentRequest, UserCurrentResponse, UserPermissionMode, WorkspaceDocInfo,
-    WorkspaceDocKind, WorkspaceDocListRequest, WorkspaceDocListResponse, WorkspaceDocReadRequest,
-    WorkspaceDocReadResponse, WorkspaceDocSummary, WorkspaceDocWriteRequest,
-    WorkspaceDocWriteResponse, WorkspaceInfoRequest, WorkspaceInfoResponse,
+    UserActionState, UserCurrentRequest, UserCurrentResponse, UserFormField, UserFormFieldKind,
+    UserFormNumber, UserFormOption, UserFormParams, UserFormResponse, UserFormTextFormat,
+    UserFormValue, UserPermissionMode, WorkspaceDocInfo, WorkspaceDocKind, WorkspaceDocListRequest,
+    WorkspaceDocListResponse, WorkspaceDocReadRequest, WorkspaceDocReadResponse,
+    WorkspaceDocSummary, WorkspaceDocWriteRequest, WorkspaceDocWriteResponse, WorkspaceInfoRequest,
+    WorkspaceInfoResponse,
 };
 pub use talos_types::{
     ComputerListRequest, ComputerListResponse, CreateNodeRequest, CreatedNode,

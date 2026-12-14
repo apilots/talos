@@ -167,6 +167,10 @@ const turnInput = (value: unknown) => {
     return isRecord(response) && (response.type === "cancelled" ||
       (response.type === "selectedOption" && hasString(response, "optionId")));
   }
+  if (type === "form") {
+    return isRecord(response) && (response.type === "cancelled" ||
+      (response.type === "submitted" && isRecord(response.values)));
+  }
   return type === "question" || type === "sandboxApproval" || type === "dynamicToolResult";
 };
 const turnInputParams = (params: unknown) =>
