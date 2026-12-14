@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -25,9 +26,8 @@ fn default_timeout_ms() -> u64 {
     DEFAULT_TIMEOUT_MS
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default)]
 pub enum GrepOutputMode {
     Content,
     #[default]
@@ -35,36 +35,58 @@ pub enum GrepOutputMode {
     Count,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct GrepFilesRequest {
+    /// Ripgrep pattern to search for, usually a regex or exact symbol text.
     pub pattern: String,
+    /// Optional file glob filter such as *.rs or src/**/*.ts to narrow searched files.
     #[serde(default)]
     pub include: Option<String>,
+    /// Preferred file glob filter alias.
     #[serde(default)]
     pub glob: Option<String>,
+    /// Optional absolute path or workspace-relative path to limit the search scope.
     #[serde(default)]
     pub path: Option<String>,
+    /// Ripgrep file type filter, such as rust, ts, js, py, or md.
     #[serde(default)]
     pub r#type: Option<String>,
+    /// Maximum number of matches to return.
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1))]
     pub limit: usize,
+    /// Alias for maximum number of matches to return, matching ripgrep-oriented usage.
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub head_limit: Option<usize>,
+    /// Offset into the result set.
     #[serde(default)]
+    #[schemars(range(min = 0))]
     pub offset: usize,
+    /// Controls whether to return matching files, matching content, or only the total count.
     #[serde(default)]
     pub output_mode: GrepOutputMode,
+    /// Number of before and after context lines to include.
     #[serde(default)]
+    #[schemars(range(min = 0, max = 20))]
     pub context: usize,
+    /// Number of context lines before each match.
     #[serde(default)]
+    #[schemars(range(min = 0, max = 20))]
     pub before_context: Option<usize>,
+    /// Number of context lines after each match.
     #[serde(default)]
+    #[schemars(range(min = 0, max = 20))]
     pub after_context: Option<usize>,
+    /// Enable multiline regex mode.
     #[serde(default)]
     pub multiline: bool,
+    /// Perform case-insensitive matching.
     #[serde(default)]
     pub case_insensitive: bool,
+    /// Maximum time to allow ripgrep to run before returning partial output.
     #[serde(default = "default_timeout_ms")]
+    #[schemars(range(min = 1))]
     pub timeout_ms: u64,
 }
 
@@ -78,6 +100,20 @@ pub struct GrepFilesResponse {
     pub total_matches: usize,
     pub more_available: bool,
     pub partial: bool,
+}
+
+impl From<&GrepFilesResponse> for talos_types::talos::TalosContentItem {
+    fn from(response: &GrepFilesResponse) -> Self {
+        crate::runtimes::search_results_item(
+            &response.query,
+            &response.matches,
+            response.offset,
+            response.limit,
+            response.total_matches,
+            response.more_available,
+            response.partial,
+        )
+    }
 }
 
 pub async fn run(

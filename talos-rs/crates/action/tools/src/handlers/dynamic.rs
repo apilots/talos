@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 
 use crate::handlers::ToolHandler;
 use crate::invocation::{ToolCallPayload, ToolDispatchContext, ToolInvocation};
@@ -65,24 +65,16 @@ impl ToolHandler for DynamicToolHandler {
         invocation: ToolInvocation,
         context: ToolDispatchContext,
     ) -> TalosResult<ToolDispatchOutcome> {
-        let ToolCallPayload::Function { arguments } = invocation.payload else {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!(
-                    "Dynamic tool '{}' requires function payload",
-                    invocation.tool_name
-                ),
-            ));
-        };
+        let call_id = invocation.call_id.clone();
+        let tool_name = invocation.tool_name.clone();
+        let arguments = invocation.into_function_arguments("Dynamic tool")?;
         match &self.backend {
             DynamicToolBackend::Inline(func) => {
                 let payload = (func)(arguments, context).await?;
                 Ok(ToolDispatchOutcome::executed(payload))
             }
             DynamicToolBackend::External => {
-                if let Some(result) =
-                    load_dynamic_tool_result(context.tool_context(), invocation.call_id.as_str())?
-                {
+                if let Some(result) = load_dynamic_tool_result(context.tool_context(), &call_id)? {
                     let payload = if result.success {
                         ToolOutputPayload::success_text(result.output)
                     } else {
@@ -90,10 +82,7 @@ impl ToolHandler for DynamicToolHandler {
                     };
                     Ok(ToolDispatchOutcome::executed(payload))
                 } else {
-                    Ok(ToolDispatchOutcome::pending_dynamic(
-                        invocation.tool_name,
-                        arguments,
-                    ))
+                    Ok(ToolDispatchOutcome::pending_dynamic(tool_name, arguments))
                 }
             }
         }

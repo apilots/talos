@@ -5,7 +5,7 @@ use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::fs_glob::{requested_file_system_access, run, GlobFilesRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
 pub struct GlobTool;
@@ -19,30 +19,11 @@ impl Tool for GlobTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["pattern"],
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Glob pattern for file paths. Prefer a pattern relative to the search directory, such as **/*.conf for configuration files under that directory."
-                },
-                "path": {
-                    "type": "string",
-                    "description": "Start from the narrowest directory you know exists. If the target directory might be missing, use a known parent. Provide an absolute or relative path, or omit it to search the project root or configured workspace directory."
-                },
-                "limit": { "type": "integer", "minimum": 1 },
-                "offset": { "type": "integer", "minimum": 0 }
-            }
-        }))
+        Some(json_schema_for::<GlobFilesRequest>())
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            concurrency_safe: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::read_only_parallel()
     }
 
     fn sandbox_operation(&self) -> Option<ToolSandboxOperationKind> {
@@ -67,18 +48,11 @@ impl Tool for GlobTool {
     ) -> TalosResult<ToolOutputPayload> {
         let request: GlobFilesRequest = crate::decode_tool_input(input, "Glob")?;
         let response = run(&request, &context).await?;
+        let item = TalosContentItem::from(&response);
         ToolOutputPayload::success_json_with_content_items(
             &response,
             "serialize Glob response",
-            vec![TalosContentItem::SearchResults {
-                query: Some(response.query.clone()),
-                matches: response.matches.clone(),
-                offset: response.offset,
-                limit: response.limit,
-                total_matches: Some(response.total_matches),
-                more_available: response.more_available,
-                partial: response.partial,
-            }],
+            vec![item],
         )
     }
 }

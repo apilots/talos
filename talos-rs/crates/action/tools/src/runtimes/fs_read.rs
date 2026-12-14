@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use talos_error::{TalosError, TalosResult};
@@ -25,22 +26,49 @@ fn default_limit() -> usize {
     DEFAULT_LIMIT
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReadFileRequest {
+    /// Absolute path or workspace-relative path to the file to read.
     #[serde(default)]
     pub path: Option<String>,
+    /// Legacy alias for path.
     #[serde(default)]
     pub file_path: Option<String>,
+    /// 1-based line number to start reading from. Omit to read from the beginning.
     #[serde(default = "default_offset")]
+    #[schemars(range(min = 1))]
     pub offset: usize,
+    /// Maximum number of lines to return. Omit to use the default read limit.
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1))]
     pub limit: usize,
+    /// Optional page selector reserved for PDF-oriented reads.
     #[serde(default)]
     pub pages: Option<String>,
+    /// Raw byte position; exclusive with line offset/limit.
     #[serde(default)]
+    #[schemars(range(min = 0))]
     pub byte_offset: Option<u64>,
+    /// Maximum bytes of text to return; exclusive with line offset/limit.
     #[serde(default)]
+    #[schemars(range(min = 4))]
     pub max_bytes: Option<usize>,
+}
+
+impl ReadFileRequest {
+    pub(crate) fn validate(&self, code: talos_error::ErrorCode) -> TalosResult<()> {
+        self.required_path(code)?;
+        if self.offset == 0 {
+            return Err(TalosError::new(
+                code,
+                "offset must be a 1-indexed line number",
+            ));
+        }
+        if self.limit == 0 {
+            return Err(TalosError::new(code, "limit must be greater than zero"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,19 +109,7 @@ pub async fn read_text_file(
 }
 
 pub async fn run(request: &ReadFileRequest, context: &ToolContext) -> TalosResult<ReadFileResult> {
-    if request.offset == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            "offset must be a 1-indexed line number".to_string(),
-        ));
-    }
-
-    if request.limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            "limit must be greater than zero".to_string(),
-        ));
-    }
+    request.validate(talos_error::ErrorCode::ToolExecutionFailed)?;
 
     let path = resolve_requested_path(request, context)?;
     let size = context

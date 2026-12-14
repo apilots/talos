@@ -5,7 +5,7 @@ use talos_error::TalosResult;
 use crate::runtimes::fs_diff::{build_file_diff_item, FileDiffInput};
 use crate::runtimes::fs_write::{requested_file_system_access, run, WriteFileRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
 /// Tool for writing content to a file
@@ -20,31 +20,11 @@ impl Tool for WriteTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["path", "content"],
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Absolute path or workspace-relative path to the file to create or overwrite."
-                },
-                "file_path": {
-                    "type": "string",
-                    "description": "Legacy alias for path."
-                },
-                "content": {
-                    "type": "string",
-                    "description": "Full file contents to write. This replaces the entire file."
-                }
-            }
-        }))
+        Some(json_schema_for::<WriteFileRequest>())
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            destructive: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::destructive()
     }
 
     fn sandbox_operation(&self) -> Option<ToolSandboxOperationKind> {

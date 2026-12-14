@@ -19,13 +19,21 @@ pub(crate) fn floor_char_boundary_str(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
-pub fn truncate_text(text: &str, max_bytes: usize) -> String {
+pub(crate) fn truncate_text_with_marker(
+    text: &str,
+    max_bytes: usize,
+    marker: &str,
+) -> (String, bool) {
     if text.len() <= max_bytes {
-        return text.to_owned();
+        return (text.to_owned(), false);
     }
-    let suffix = &MARKER[..MARKER.len().min(max_bytes)];
+    let suffix = floor_char_boundary_str(marker, max_bytes);
     let prefix = floor_char_boundary_str(text, max_bytes.saturating_sub(suffix.len()));
-    format!("{prefix}{suffix}")
+    (format!("{prefix}{suffix}"), true)
+}
+
+pub fn truncate_text(text: &str, max_bytes: usize) -> String {
+    truncate_text_with_marker(text, max_bytes, MARKER).0
 }
 
 fn truncate_tail(text: &str, max_bytes: usize) -> String {

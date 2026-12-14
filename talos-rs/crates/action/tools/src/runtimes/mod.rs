@@ -95,6 +95,26 @@ pub(crate) fn requested_fs_access(
     Ok(vec![access])
 }
 
+pub(crate) fn search_results_item(
+    query: &str,
+    matches: &[talos_types::talos::TalosToolSearchMatch],
+    offset: usize,
+    limit: usize,
+    total_matches: usize,
+    more_available: bool,
+    partial: bool,
+) -> talos_types::talos::TalosContentItem {
+    talos_types::talos::TalosContentItem::SearchResults {
+        query: Some(query.to_owned()),
+        matches: matches.to_vec(),
+        offset,
+        limit,
+        total_matches: Some(total_matches),
+        more_available,
+        partial,
+    }
+}
+
 pub(crate) fn process_environment(path: &ToolSearchPath) -> TalosResult<BTreeMap<String, String>> {
     let mut environment =
         filter_inherited_tool_environment(env::vars_os().filter_map(|(name, value)| {

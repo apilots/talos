@@ -399,11 +399,7 @@ pub async fn run_bash_command(
     run_bash_command_with_policy(
         request,
         context,
-        crate::spec::ToolResultPolicy {
-            max_inline_bytes,
-            persist_large_output: false,
-            preview_lines: usize::MAX,
-        },
+        crate::spec::ToolResultPolicy::inline(max_inline_bytes, usize::MAX),
     )
     .await
 }

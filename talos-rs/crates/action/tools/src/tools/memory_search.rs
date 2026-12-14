@@ -1,10 +1,11 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_types::MemorySearchRequest;
 
+use crate::r#trait::require_non_empty_field;
 use crate::spec::ToolBehaviorFlags;
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 
 pub struct MemorySearchTool;
 
@@ -17,45 +18,17 @@ impl Tool for MemorySearchTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            concurrency_safe: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::read_only_parallel()
     }
 
     output_budget!(32 * 1024, preview_lines = 40, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["query"],
-            "properties": {
-                "query": {"type": "string"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
-                "kinds": {
-                    "type": "array",
-                    "items": {"enum": ["preference", "fact", "decision", "task", "episode"]}
-                },
-                "sinceAt": {"type": "integer"},
-                "untilAt": {"type": "integer"}
-            }
-        }))
+        Some(json_schema_for::<MemorySearchRequest>())
     }
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {
-        let query = input
-            .get("query")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim();
-        if query.is_empty() {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "query is required".to_string(),
-            ));
-        }
-        Ok(())
+        require_non_empty_field(input, "query").map(|_| ())
     }
 
     async fn execute_payload(

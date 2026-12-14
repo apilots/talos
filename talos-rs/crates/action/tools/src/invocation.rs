@@ -22,6 +22,29 @@ impl ToolInvocation {
             payload: ToolCallPayload::Function { arguments },
         }
     }
+
+    pub(crate) fn function_arguments(&self, tool_kind: &str) -> talos_error::TalosResult<&Value> {
+        let ToolCallPayload::Function { arguments } = &self.payload else {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ToolExecutionFailed,
+                format!("{tool_kind} '{}' requires function payload", self.tool_name),
+            ));
+        };
+        Ok(arguments)
+    }
+
+    pub(crate) fn into_function_arguments(
+        self,
+        tool_kind: &str,
+    ) -> talos_error::TalosResult<Value> {
+        let ToolCallPayload::Function { arguments } = self.payload else {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ToolExecutionFailed,
+                format!("{tool_kind} '{}' requires function payload", self.tool_name),
+            ));
+        };
+        Ok(arguments)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
