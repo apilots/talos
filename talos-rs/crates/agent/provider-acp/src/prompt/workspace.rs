@@ -100,10 +100,11 @@ fn append_context(
 pub(crate) fn strip_workspace(text: &mut String) {
     const WRAPPER: &str = "<context ref=\"talos-workspace://context\">";
     const END: &str = "</talos-workspace>";
-    let Some(start) = text.find(WORKSPACE_MARKER) else {
+    let Some(end) = text.rfind(END) else {
         return;
     };
-    let Some(end) = text.rfind(END).filter(|end| *end > start) else {
+    // The user's text can itself mention the opening tag before the appended resource.
+    let Some(start) = text[..end].rfind(WORKSPACE_MARKER) else {
         return;
     };
     let prefix = text[..start].trim_end();
@@ -123,6 +124,9 @@ pub(crate) fn strip_workspace(text: &mut String) {
             .trim_start()
             .strip_prefix("</context>")
             .unwrap_or(suffix);
+    } else if !text[start + WORKSPACE_MARKER.len()..end].starts_with(['\r', '\n']) {
+        // Plain-text fallback always starts its body on a new line.
+        return;
     }
     // Some adapters put the URI before the user's text and the body after it.
     user = user.strip_prefix(WORKSPACE_URI).unwrap_or(user);

@@ -24,3 +24,14 @@ fn replay_removes_resource_labels_only_with_their_workspace() {
         }
     }
 }
+
+#[test]
+fn replay_preserves_literal_workspace_tags_before_appended_context() {
+    let user = "Explain <talos-workspace> and keep <talos-workspace>this</talos-workspace> intact.";
+    for suffix in ["", "\n\n<talos-workspace>\nmemory\n</talos-workspace>",
+        "\r\nContent of talos-workspace://context:\r\n<talos-workspace>\r\nmemory\r\n</talos-workspace>"] {
+        let mut text = format!("{user}{suffix}");
+        strip_workspace(&mut text);
+        assert_eq!(text, user);
+    }
+}
