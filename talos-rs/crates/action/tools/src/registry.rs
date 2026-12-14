@@ -14,7 +14,7 @@ use crate::spec::{
 };
 use crate::state::get_session_tool_state;
 use crate::ToolContext;
-use crate::{AgentControl, AutomationControl, WorkerToolEnvironment};
+use crate::{AgentControl, AutomationControl, SwarmControl, WorkerToolEnvironment};
 use async_trait::async_trait;
 use dashmap::DashMap;
 use serde_json::Value;
@@ -112,6 +112,7 @@ pub struct ToolRegistry {
     agent_control: DashMap<&'static str, Arc<dyn AgentControl>>,
     worktree_control: DashMap<&'static str, Arc<dyn crate::WorktreeControl>>,
     automation_control: DashMap<&'static str, Arc<dyn AutomationControl>>,
+    swarm_control: DashMap<&'static str, Arc<dyn SwarmControl>>,
     mcp_manager: DashMap<&'static str, Arc<McpConnectionManager>>,
     image_store: DashMap<&'static str, Arc<dyn crate::ToolImageStore>>,
     memory_reader: DashMap<&'static str, Arc<dyn MemoryReader>>,
@@ -315,6 +316,11 @@ impl ToolRegistry {
     pub fn select_tools(&self, request: &ToolSelectionRequest) -> ToolSelection {
         let specs = self.build_catalog(true).specs().to_vec();
         let activated_deferred = Self::activated_deferred_names(request);
+        let session_swarm_role = request
+            .session_id
+            .as_deref()
+            .map(get_session_tool_state)
+            .and_then(|state| state.swarm_role());
         let mut active = Vec::new();
         let mut deferred = Vec::new();
         let mut always_loaded = Vec::new();
@@ -322,6 +328,9 @@ impl ToolRegistry {
 
         for spec in specs {
             if matches!(spec.visibility, ToolVisibility::Disabled) {
+                continue;
+            }
+            if session_swarm_role.is_some_and(|role| !role.allows_tool(&spec.definition.name)) {
                 continue;
             }
             if spec.definition.name == "ToolSearch" {
@@ -382,6 +391,7 @@ impl ToolRegistry {
             policy_checker: ToolPolicyChecker::new(policy),
             agent_control: DashMap::new(),
             automation_control: DashMap::new(),
+            swarm_control: DashMap::new(),
             worktree_control: DashMap::new(),
             memory_reader: DashMap::new(),
             mcp_manager: DashMap::new(),
@@ -666,6 +676,15 @@ impl ToolRegistry {
         } else {
             ctx
         };
+        let ctx = if let Some(control) = self
+            .swarm_control
+            .get("default")
+            .map(|entry| entry.value().clone())
+        {
+            ctx.with_swarm_control(control)
+        } else {
+            ctx
+        };
         let ctx = if let Some(reader) = self
             .memory_reader
             .get("default")
@@ -699,6 +718,12 @@ impl ToolRegistry {
     /// Worker invocation composition may override it in ToolContext.
     pub fn set_automation_control(&self, control: Arc<dyn AutomationControl>) {
         self.automation_control.insert("default", control);
+    }
+
+    /// Configures the application-owned Swarm collaboration port.
+    /// Worker invocation composition may override it in ToolContext.
+    pub fn set_swarm_control(&self, control: Arc<dyn SwarmControl>) {
+        self.swarm_control.insert("default", control);
     }
 
     pub fn set_image_store(&self, store: Arc<dyn crate::ToolImageStore>) {

@@ -189,6 +189,19 @@ pub struct SessionToolState {
     pub result_budget: ToolResultBudgetState,
     pub catalog: ToolCatalogState,
     pub content_replacement: ContentReplacementState,
+    swarm_role: std::sync::RwLock<Option<crate::SwarmToolRole>>,
+}
+
+impl SessionToolState {
+    pub fn set_swarm_role(&self, role: Option<crate::SwarmToolRole>) {
+        if let Ok(mut guard) = self.swarm_role.write() {
+            *guard = role;
+        }
+    }
+
+    pub fn swarm_role(&self) -> Option<crate::SwarmToolRole> {
+        self.swarm_role.read().ok().and_then(|guard| *guard)
+    }
 }
 
 pub fn get_session_tool_state(session_id: &str) -> Arc<SessionToolState> {

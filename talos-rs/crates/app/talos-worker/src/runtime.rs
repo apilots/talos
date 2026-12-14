@@ -11,8 +11,8 @@ use talos_config::{AgentKernelConfig, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{LlmProviderRouter, ModelRef, ReloadableLlmProviderRouter};
 use talos_tools::{
-    register_core_local_tools, register_network_tools, register_subagent_tools, AgentControl,
-    ToolImageStore, ToolRegistry, WorkerToolEnvironment,
+    register_core_local_tools, register_network_tools, register_subagent_tools,
+    register_swarm_tools, AgentControl, ToolImageStore, ToolRegistry, WorkerToolEnvironment,
 };
 use talos_tools_sandbox::{SandboxRuntimePaths, ToolSandbox};
 
@@ -146,6 +146,7 @@ impl TalosWorker {
         let collaboration_tools_enabled = config.agent.kernel.tools.enable_collaboration_tools;
         if collaboration_tools_enabled {
             register_subagent_tools(tool_registry.as_ref());
+            register_swarm_tools(tool_registry.as_ref());
             if let Some(agent_control) = resources.agent_control {
                 tool_registry.set_agent_control(agent_control);
             }

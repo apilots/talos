@@ -15,6 +15,8 @@ struct BoundResources {
     invocation_id: String,
     node_id: String,
     product: TalosWorkerResources,
+    swarm_control: Option<Arc<dyn talos_tools::SwarmControl>>,
+    swarm_role: talos_tools::SwarmToolRole,
 }
 
 struct InvocationHistory {
@@ -49,11 +51,22 @@ type LocalResolver = Arc<
         + Send
         + Sync,
 >;
+type LocalSwarmResolver = Arc<
+    dyn Fn(
+            AgentSessionContext,
+        ) -> talos_agent::AgentFuture<
+            'static,
+            TalosResult<Option<Arc<dyn talos_tools::SwarmControl>>>,
+        > + Send
+        + Sync,
+>;
 #[derive(Clone)]
 pub(crate) struct ResourceBindings {
     history: Arc<crate::execution_history::WorkerExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
+    local_swarm: Arc<RwLock<Option<LocalSwarmResolver>>>,
+    swarm_control: Arc<RwLock<Option<Arc<dyn talos_tools::SwarmControl>>>>,
     remote: Arc<RwLock<Option<AgentSessionDataClient>>>,
 }
 impl ResourceBindings {
@@ -62,6 +75,8 @@ impl ResourceBindings {
             history,
             active: Arc::default(),
             local: Arc::default(),
+            local_swarm: Arc::default(),
+            swarm_control: Arc::default(),
             remote: Arc::default(),
         }
     }
@@ -90,6 +105,8 @@ impl ResourceBindings {
                     images: resources.product.tool_image_store,
                     control: resources.product.agent_control,
                     automation: resources.product.automation_control,
+                    swarm: resources.swarm_control,
+                    swarm_role: resources.swarm_role,
                 }),
             }))
         })
@@ -123,6 +140,23 @@ impl ResourceBindings {
             let client = remote.for_invocation(auth.clone(), context, caller.cloned())?;
             client_resources(client)
         };
+        let local_swarm = self
+            .local_swarm
+            .read()
+            .expect("Worker resource lock poisoned")
+            .clone();
+        let swarm_control = if let Some(local_swarm) = local_swarm {
+            local_swarm(context.clone()).await?
+        } else {
+            self.swarm_control
+                .read()
+                .expect("Worker resource lock poisoned")
+                .clone()
+        };
+        let swarm_role = match &swarm_control {
+            Some(control) => control.session_role(&context.session_id).await?,
+            None => talos_tools::SwarmToolRole::Hidden,
+        };
         let key = (context.agent_id.clone(), context.session_id.clone());
         let id = uuid::Uuid::new_v4().to_string();
         let mut active = self.active.write().expect("Worker resource lock poisoned");
@@ -132,12 +166,15 @@ impl ResourceBindings {
                 "Session resource invocation is already active",
             ));
         }
+        talos_tools::get_session_tool_state(&context.session_id).set_swarm_role(Some(swarm_role));
         active.insert(
             key.clone(),
             BoundResources {
                 invocation_id: id.clone(),
                 node_id: auth.node_id.clone(),
                 product: resources,
+                swarm_control,
+                swarm_role,
             },
         );
         Ok(Box::new(ResourceGuard {
@@ -215,6 +252,7 @@ impl Drop for ResourceGuard {
             .is_some_and(|resources| resources.invocation_id == self.id)
         {
             active.remove(&self.key);
+            talos_tools::get_session_tool_state(&self.key.1).set_swarm_role(None);
         }
     }
 }
@@ -271,6 +309,34 @@ impl TalosWorker {
             .write()
             .expect("Worker resource lock poisoned") = Some(Arc::new(resolver));
     }
+
+    /// Install a shared Swarm collaboration port for local Worker invocations.
+    pub fn set_swarm_control(&self, control: Arc<dyn talos_tools::SwarmControl>) {
+        *self
+            .resource_bindings
+            .swarm_control
+            .write()
+            .expect("Worker resource lock poisoned") = Some(control);
+    }
+
+    /// Install an invocation-scoped Swarm collaboration port resolver.
+    pub fn use_local_swarm_control(
+        &self,
+        resolver: impl Fn(
+                AgentSessionContext,
+            ) -> talos_agent::AgentFuture<
+                'static,
+                TalosResult<Option<Arc<dyn talos_tools::SwarmControl>>>,
+            > + Send
+            + Sync
+            + 'static,
+    ) {
+        *self
+            .resource_bindings
+            .local_swarm
+            .write()
+            .expect("Worker resource lock poisoned") = Some(Arc::new(resolver));
+    }
     pub(crate) fn use_remote_resource_rpc(&self, client: AgentSessionDataClient) {
         *self
             .resource_bindings
@@ -290,167 +356,5 @@ fn client_resources(client: AgentSessionDataClient) -> TalosWorkerResources {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::execution_history::tests::{admit_turn, scope};
-    use crate::rpc_host::tests::UnusedFiles;
-    use talos_agent::{SessionHistoryReadParams, SessionHistoryWindow};
-
-    #[tokio::test]
-    async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-                .await
-                .unwrap(),
-        );
-        let context = scope();
-        admit_turn(&store, &context, 0, 16, true).await;
-        let bindings = ResourceBindings::new(Arc::new(
-            crate::execution_history::WorkerExecutionHistory(store.clone()),
-        ));
-        *bindings.local.write().unwrap() = Some(Arc::new(|_| {
-            Box::pin(async {
-                Ok(TalosWorkerResources {
-                    attachment_reader: Arc::new(UnusedFiles),
-                    tool_image_store: Arc::new(UnusedFiles),
-                    agent_control: None,
-                    automation_control: None,
-                })
-            })
-        }));
-        let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
-        let read = SessionHistoryReadParams {
-            session_id: context.session_id.clone(),
-            window: SessionHistoryWindow::Latest,
-            limit: 10,
-            message_limit: 64,
-        };
-        let embedded_guard = bindings
-            .bind(
-                &NodeAuth {
-                    node_id: "embedded".into(),
-                    token: "embedded-boundary".into(),
-                },
-                &context,
-                None,
-            )
-            .await
-            .unwrap();
-        let embedded = resolve(&context).unwrap().unwrap();
-        assert_eq!(
-            embedded.session_history_reader.source_node_id().as_deref(),
-            Some("embedded")
-        );
-        let initial = embedded
-            .session_history_reader
-            .read(read.clone())
-            .await
-            .unwrap();
-        assert_eq!(initial.len(), 1);
-        assert_eq!(
-            initial[0].turn.identity,
-            talos_agent_api::AgentTurnRef::new(&context.session_id, "turn-0")
-        );
-        let first_end = initial[0].turn.completed_event_seq as u64;
-        let talos_agent_api::AgentRunResult::Completed(output) = &initial[0].turn.result else {
-            panic!("expected the seeded completed Turn")
-        };
-        assert_eq!(
-            output
-                .messages
-                .iter()
-                .map(|message| message.message_id.as_str())
-                .collect::<Vec<_>>(),
-            ["message-0", "tool-message-0"]
-        );
-        assert_eq!(
-            output.messages,
-            store
-                .checkpoint(&initial[0].turn.identity)
-                .await
-                .unwrap()
-                .unwrap()
-                .messages
-        );
-        embedded
-            .memory_progress_store
-            .advance_processed_until_event_seq(&context.session_id, 0, first_end)
-            .await
-            .unwrap();
-        drop(embedded_guard);
-        assert!(resolve(&context).unwrap().is_none());
-
-        let registered_guard = bindings
-            .bind(
-                &NodeAuth {
-                    node_id: "registered-worker".into(),
-                    token: "registered-boundary".into(),
-                },
-                &context,
-                None,
-            )
-            .await
-            .unwrap();
-        let registered = resolve(&context).unwrap().unwrap();
-        assert_eq!(
-            registered
-                .session_history_reader
-                .source_node_id()
-                .as_deref(),
-            Some("registered-worker")
-        );
-        assert_eq!(
-            registered
-                .session_history_reader
-                .read(read.clone())
-                .await
-                .unwrap(),
-            initial
-        );
-        assert_eq!(
-            registered
-                .memory_progress_store
-                .processed_until_event_seq(&context.session_id)
-                .await
-                .unwrap(),
-            first_end
-        );
-        admit_turn(&store, &context, 1, 24, true).await;
-        let evolved = registered
-            .session_history_reader
-            .read(read.clone())
-            .await
-            .unwrap();
-        assert_eq!(evolved.len(), 2);
-        assert_eq!(
-            evolved[1].turn.identity,
-            talos_agent_api::AgentTurnRef::new(&context.session_id, "turn-1")
-        );
-        let second_end = evolved[1].turn.completed_event_seq as u64;
-        assert!(second_end > first_end);
-        registered
-            .memory_progress_store
-            .advance_processed_until_event_seq(&context.session_id, first_end, second_end)
-            .await
-            .unwrap();
-        assert_eq!(
-            embedded.session_history_reader.read(read).await.unwrap(),
-            evolved
-        );
-        assert_eq!(
-            embedded
-                .memory_progress_store
-                .processed_until_event_seq(&context.session_id)
-                .await
-                .unwrap(),
-            second_end
-        );
-        assert_eq!(
-            embedded.session_history_reader.source_node_id().as_deref(),
-            Some("embedded")
-        );
-        drop(registered_guard);
-        assert!(resolve(&context).unwrap().is_none());
-    }
-}
+#[path = "resource_binding_tests.rs"]
+mod tests;

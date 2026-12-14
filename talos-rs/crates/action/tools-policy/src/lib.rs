@@ -54,6 +54,9 @@ impl Default for ToolPolicy {
                 "wait_agent".to_string(),
                 "interrupt_agent".to_string(),
                 "list_agents".to_string(),
+                "swarm".to_string(),
+                "board_post".to_string(),
+                "board_read".to_string(),
             ]
             .into_iter()
             .collect(),

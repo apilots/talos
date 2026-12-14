@@ -16,7 +16,7 @@ use crate::state::{
     ToolResultBudgetState,
 };
 use crate::CommandRiskAssessor;
-use crate::{AgentControl, AutomationControl, WorkerToolEnvironment};
+use crate::{AgentControl, AutomationControl, SwarmControl, WorkerToolEnvironment};
 
 /// Classifies best-effort progress emitted while a tool is still running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +99,7 @@ pub struct ToolContext {
     kernel_config: Option<Arc<AgentKernelConfig>>,
     agent_control: Option<Arc<dyn AgentControl>>,
     automation_control: Option<Arc<dyn AutomationControl>>,
+    swarm_control: Option<Arc<dyn SwarmControl>>,
     worktree_control: Option<Arc<dyn crate::WorktreeControl>>,
     memory_reader: Option<Arc<dyn MemoryReader>>,
     image_store: Option<Arc<dyn crate::ToolImageStore>>,
@@ -146,6 +147,7 @@ impl ToolContext {
             kernel_config,
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
             worktree_control: None,
             memory_reader: None,
             image_store: None,
@@ -225,6 +227,12 @@ impl ToolContext {
     /// Attaches the invocation-owned Goal/Loop operation port.
     pub fn with_automation_control(mut self, control: Arc<dyn AutomationControl>) -> Self {
         self.automation_control = Some(control);
+        self
+    }
+
+    /// Attaches the invocation-owned Swarm collaboration port.
+    pub fn with_swarm_control(mut self, control: Arc<dyn SwarmControl>) -> Self {
+        self.swarm_control = Some(control);
         self
     }
 
@@ -366,6 +374,10 @@ impl ToolContext {
 
     pub fn automation_control(&self) -> Option<Arc<dyn AutomationControl>> {
         self.automation_control.clone()
+    }
+
+    pub fn swarm_control(&self) -> Option<Arc<dyn SwarmControl>> {
+        self.swarm_control.clone()
     }
 
     pub fn memory_reader(&self) -> Option<Arc<dyn MemoryReader>> {
