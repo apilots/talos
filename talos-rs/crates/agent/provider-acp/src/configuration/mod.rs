@@ -1,5 +1,7 @@
 //! Discover and apply native ACP options.
 
+mod reasoning;
+
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -11,16 +13,26 @@ use agent_client_protocol::Agent;
 use moka::future::Cache;
 use sha2::{Digest, Sha256};
 use talos_agent::AgentResult;
-use talos_config::ReasoningEffort;
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{
-    AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection, ReasoningReset,
-};
+use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
 use tokio::sync::oneshot;
 
 use crate::connection::{Handle, NativeSession, Peer, Session};
+#[allow(unused_imports)] // Re-exported for Wave 2 AcpProvider/AcpSession boundaries.
+pub(crate) use reasoning::{models, models_for, record_native_options, record_observed_options};
+use reasoning::{reasoning, reset_choice};
 
 pub(crate) async fn discover(
+    handle: &Handle,
+    workspace: &talos_config::EffectiveWorkspace,
+    provider: &crate::AcpProvider,
+) -> AgentResult<Vec<AgentConfigOption>> {
+    let options = discover_raw(handle, workspace, provider).await?;
+    record_observed_options(&provider.inner, workspace, &options);
+    Ok(options)
+}
+
+async fn discover_raw(
     handle: &Handle,
     workspace: &talos_config::EffectiveWorkspace,
     provider: &crate::AcpProvider,
@@ -143,90 +155,6 @@ fn choice(
         group: group.map(|group| group.name.clone()),
         group_id: group.map(|group| group.group_id.to_string()),
     }
-}
-
-fn reasoning(value: &str) -> Option<ReasoningEffort> {
-    use ReasoningEffort::*;
-    match value {
-        "light" | "low" => Some(Light),
-        "medium" => Some(Medium),
-        "high" => Some(High),
-        "xhigh" | "extra_high" => Some(XHigh),
-        "max" => Some(Max),
-        _ => None,
-    }
-}
-
-fn reset_choice(option: &AgentConfigOption) -> Option<&AgentConfigChoice> {
-    option
-        .choices
-        .iter()
-        .find(|c| matches!(c.value.as_str(), "off" | "none" | "default"))
-}
-
-pub(crate) fn models(
-    provider: &str,
-    options: &[AgentConfigOption],
-    input: &[talos_types::ModelInputKind],
-) -> (Vec<talos_types::ModelInfo>, Option<ReasoningEffort>) {
-    let thought = options
-        .iter()
-        .find(|o| o.category.as_deref() == Some("thought_level"));
-    let efforts: Vec<_> = thought
-        .into_iter()
-        .flat_map(|o| &o.choices)
-        .filter_map(|c| reasoning(&c.value))
-        .collect();
-    let current = thought.and_then(|o| match &o.current {
-        AgentConfigValue::Id(id) => reasoning(id),
-        _ => None,
-    });
-    let reset = thought.map(|o| match reset_choice(o) {
-        Some(choice) if choice.value == "default" => ReasoningReset::Inherit,
-        Some(_) => ReasoningReset::Off,
-        None => ReasoningReset::Required,
-    });
-    let choices = options
-        .iter()
-        .filter(|o| o.category.as_deref() == Some("model"))
-        .flat_map(|o| &o.choices);
-    // Only abbreviate an explicit shared source. Keep the full native model ID for routing.
-    let source = choices
-        .clone()
-        .next()
-        .and_then(|first| first.value.split_once('/'))
-        .map(|(name, _)| name)
-        .filter(|name| {
-            !name.is_empty()
-                && choices.clone().all(|choice| {
-                    let prefix = format!("{name}/");
-                    choice.value.starts_with(&prefix) && choice.name.starts_with(&prefix)
-                })
-        });
-    let models = choices
-        .map(|choice| {
-            let mut model = talos_config::ProviderModelConfig::new(&choice.value);
-            model.name = choice.name.clone();
-            model.input = input.to_vec();
-            model.reasoning = !efforts.is_empty();
-            model.reasoning_efforts = Some(efforts.clone());
-            model.reasoning_effort = current.unwrap_or_default();
-            let mut info = talos_types::ModelInfo::from_provider_model(provider, model);
-            if let Some(name) = source {
-                info.provider_name = Some(name.to_owned());
-                info.model.name = choice.name[name.len() + 1..].to_owned();
-            }
-            info.reasoning_reset = reset;
-            info.selection_capabilities.default_reasoning_effort =
-                if matches!(reset, Some(ReasoningReset::Inherit | ReasoningReset::Off)) {
-                    None
-                } else {
-                    current
-                };
-            info
-        })
-        .collect();
-    (models, current)
 }
 
 pub(crate) fn current_mode(native: &NativeSession) -> AgentResult<String> {

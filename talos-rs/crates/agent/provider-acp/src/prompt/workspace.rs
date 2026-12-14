@@ -55,12 +55,10 @@ pub(super) async fn append_updates(
 ) -> AgentResult<ContextRevision> {
     let mut updates = Vec::new();
     let mut revision = ContextRevision::default();
-    if !system_prompt {
-        let text = instructions(session).await?;
-        revision.instructions = Some(talos_prompt::compute_prompt_fingerprint(&[&text]));
-        if revision.instructions != previous.instructions {
-            updates.push(text);
-        }
+    let text = instructions(session).await?;
+    revision.instructions = Some(talos_prompt::compute_prompt_fingerprint(&[&text]));
+    if !system_prompt && revision.instructions != previous.instructions {
+        updates.push(text);
     }
     let snapshot = memory_reader
         .read(&talos_memory::MemoryScope {
@@ -142,10 +140,19 @@ pub(crate) fn strip_workspace(text: &mut String) {
     *text = format!("{user}{suffix}").trim().to_owned();
 }
 
+#[allow(dead_code)] // Wired at AcpSession boundary for Stage 6 idle refresh.
+pub(crate) async fn instructions_changed(
+    session: &AgentSessionContext,
+    previous: &ContextRevision,
+) -> AgentResult<bool> {
+    let text = instructions(session).await?;
+    let fingerprint = talos_prompt::compute_prompt_fingerprint(&[&text]);
+    Ok(previous.instructions.as_deref() != Some(fingerprint.as_str()))
+}
+
 pub(crate) fn native_title(title: &str) -> Option<String> {
-    let user = title
-        .split_once(WORKSPACE_MARKER)
-        .map_or(title, |(user, _)| user);
+    let mut user = title.to_owned();
+    strip_workspace(&mut user);
     // A flattened resource can start with a link before its content.
     if user.contains(WORKSPACE_URI) || user.trim_start().starts_with("# Bootstrap:") {
         return None;

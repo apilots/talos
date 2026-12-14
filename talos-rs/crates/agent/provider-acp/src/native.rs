@@ -1,6 +1,6 @@
 //! Read-only native messages and exact native forks. Neither path emits Talos events.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use agent_client_protocol::schema::MaybeUndefined;
@@ -22,29 +22,40 @@ fn bound(path: &Path) -> AgentResult<Binding> {
     })
 }
 
-pub(crate) async fn history(
-    handle: &Handle,
-    path: &Path,
-) -> AgentResult<Vec<NativeHistoryMessage>> {
-    let binding = bound(path)?;
-    // Reserve one tag and up to three length bytes for each field in the
-    // bounded activity response, including the enclosing history and messages.
-    const FIELD_OVERHEAD: usize = 4;
-    let mut bytes = FIELD_OVERHEAD;
-    let mut messages: Vec<NativeHistoryMessage> = Vec::new();
-    let mut anonymous_role = None;
+// Reserve one tag and up to three length bytes for each field in the
+// bounded activity response, including the enclosing history and messages.
+const FIELD_OVERHEAD: usize = 4;
+
+struct HistoryCollector {
+    bytes: usize,
+    messages: Vec<NativeHistoryMessage>,
+    anonymous_role: Option<&'static str>,
     // ACP message IDs are unique only within a message type.
-    let mut positions = HashMap::new();
-    fn snapshot(content: &MaybeUndefined<Vec<ContentBlock>>) -> (bool, &[ContentBlock]) {
-        (
-            !content.is_undefined(),
-            content.value().map(Vec::as_slice).unwrap_or_default(),
-        )
+    positions: HashMap<(&'static str, schema::MessageId), usize>,
+}
+
+impl Default for HistoryCollector {
+    fn default() -> Self {
+        Self {
+            bytes: FIELD_OVERHEAD,
+            messages: Vec::new(),
+            anonymous_role: None,
+            positions: HashMap::new(),
+        }
     }
-    let project = |update: SessionUpdate| {
+}
+
+impl HistoryCollector {
+    fn observe(&mut self, update: SessionUpdate) {
         // Keep draining through the response and close even on overflow.
-        if bytes > MAX_EXECUTION_PAGE_BYTES {
+        if self.bytes > MAX_EXECUTION_PAGE_BYTES {
             return;
+        }
+        fn snapshot(content: &MaybeUndefined<Vec<ContentBlock>>) -> (bool, &[ContentBlock]) {
+            (
+                !content.is_undefined(),
+                content.value().map(Vec::as_slice).unwrap_or_default(),
+            )
         }
         let (role, id, (replace, content)) = match &update {
             SessionUpdate::UserMessageChunk(c) => (
@@ -76,37 +87,38 @@ pub(crate) async fn history(
         // V1 chunks can omit their ID. Only join adjacent chunks of the
         // same role. A display ID is never used as a native fork cursor.
         let index = if id.0.is_empty() {
-            if anonymous_role == Some(role) {
-                messages.len() - 1
+            if self.anonymous_role == Some(role) {
+                self.messages.len() - 1
             } else {
-                anonymous_role = Some(role);
-                messages.len()
+                self.anonymous_role = Some(role);
+                self.messages.len()
             }
         } else {
-            anonymous_role = None;
-            *positions
+            self.anonymous_role = None;
+            *self
+                .positions
                 .entry((role, id.clone()))
-                .or_insert(messages.len())
+                .or_insert(self.messages.len())
         };
-        if index == messages.len() {
+        if index == self.messages.len() {
             let id = if id.0.is_empty() {
                 format!("anonymous-{index}")
             } else {
                 id.to_string()
             };
-            bytes += 4 * FIELD_OVERHEAD + id.len() + role.len();
-            if bytes > MAX_EXECUTION_PAGE_BYTES {
+            self.bytes += 4 * FIELD_OVERHEAD + id.len() + role.len();
+            if self.bytes > MAX_EXECUTION_PAGE_BYTES {
                 return;
             }
-            messages.push(NativeHistoryMessage {
+            self.messages.push(NativeHistoryMessage {
                 id,
                 role: role.into(),
                 text: String::new(),
             });
         }
-        let text = &mut messages[index].text;
+        let text = &mut self.messages[index].text;
         if replace {
-            bytes -= text.len();
+            self.bytes -= text.len();
             *text = String::new();
         }
         for block in content {
@@ -119,28 +131,42 @@ pub(crate) async fn history(
                 }
                 .into()
             });
-            bytes += value.len();
-            if bytes > MAX_EXECUTION_PAGE_BYTES {
+            self.bytes += value.len();
+            if self.bytes > MAX_EXECUTION_PAGE_BYTES {
                 return;
             }
             text.push_str(&value);
         }
-    };
-    handle
-        .replay(&binding.session_id, &binding.cwd, project)
-        .await?;
-    if bytes > MAX_EXECUTION_PAGE_BYTES {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Native history exceeds the Session activity size limit.",
-        ));
     }
-    for message in &mut messages {
-        if message.role == "user" {
-            crate::prompt::strip_workspace(&mut message.text);
+
+    fn finish(mut self) -> AgentResult<Vec<NativeHistoryMessage>> {
+        if self.bytes > MAX_EXECUTION_PAGE_BYTES {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Native history exceeds the Session activity size limit.",
+            ));
         }
+        for message in &mut self.messages {
+            if message.role == "user" {
+                crate::prompt::strip_workspace(&mut message.text);
+            }
+        }
+        Ok(self.messages)
     }
-    Ok(messages)
+}
+
+pub(crate) async fn history(
+    handle: &Handle,
+    path: &Path,
+) -> AgentResult<Vec<NativeHistoryMessage>> {
+    let binding = bound(path)?;
+    let mut collector = HistoryCollector::default();
+    handle
+        .replay(&binding.session_id, &binding.cwd, |update| {
+            collector.observe(update);
+        })
+        .await?;
+    collector.finish()
 }
 
 /// Only an assistant message at the end of the Turn can be used as an After anchor.
@@ -189,43 +215,169 @@ impl TurnBoundary {
     }
 }
 
+#[derive(Default)]
+struct CursorRecord {
+    anchor: Option<schema::CursorAnchor>,
+    forkable: bool,
+    ambiguous: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Adjacency {
+    BeforeTarget,
+    AtTarget,
+    ProvenUser(String),
+    Invalidated,
+}
+
+/// Proves strict adjacency between target `AgentMessage(M)` and the next
+/// `UserMessage(U)` across a full replay stream before resolving cursors.
+struct ForkCursorResolver<'a> {
+    target_message: &'a str,
+    adjacency: Adjacency,
+    duplicate_target: bool,
+    cursors: BTreeMap<String, (schema::CursorId, CursorRecord)>,
+}
+
+impl<'a> ForkCursorResolver<'a> {
+    fn new(target_message: &'a str) -> Self {
+        Self {
+            target_message,
+            adjacency: Adjacency::BeforeTarget,
+            duplicate_target: false,
+            cursors: BTreeMap::new(),
+        }
+    }
+
+    fn observe(&mut self, update: &SessionUpdate) {
+        if let SessionUpdate::CursorUpdate(cursor) = update {
+            if cursor.cursor_id.0.is_empty() {
+                return;
+            }
+            let (_, record) = self
+                .cursors
+                .entry(cursor.cursor_id.0.to_string())
+                .or_insert_with(|| (cursor.cursor_id.clone(), CursorRecord::default()));
+            if let Some(anchor) = &cursor.anchor {
+                if record.anchor.is_none() {
+                    record.anchor = Some(anchor.clone());
+                } else if record.anchor.as_ref() != Some(anchor) {
+                    record.ambiguous = true;
+                }
+            }
+            if !cursor.capabilities.is_undefined() {
+                record.forkable = cursor
+                    .capabilities
+                    .value()
+                    .is_some_and(|c| c.fork.is_some());
+            }
+            return;
+        }
+        match update {
+            SessionUpdate::AgentMessage(m) => self.observe_agent(&m.message_id),
+            SessionUpdate::AgentMessageChunk(c) => self.observe_agent(&c.message_id),
+            SessionUpdate::UserMessage(u) => self.observe_user(&u.message_id),
+            SessionUpdate::UserMessageChunk(c) => self.observe_user(&c.message_id),
+            SessionUpdate::AgentThought(_)
+            | SessionUpdate::AgentThoughtChunk(_)
+            | SessionUpdate::SessionMessage(_)
+            | SessionUpdate::SessionMessageChunk(_)
+            | SessionUpdate::ToolCallUpdate(_)
+            | SessionUpdate::ToolCallContentChunk(_)
+            | SessionUpdate::CompactionUpdate(_)
+            | SessionUpdate::CompactionSummaryChunk(_) => {
+                if matches!(self.adjacency, Adjacency::AtTarget) {
+                    self.adjacency = Adjacency::Invalidated;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn observe_agent(&mut self, id: &schema::MessageId) {
+        let is_target = !self.target_message.is_empty() && id.0.as_ref() == self.target_message;
+        match self.adjacency {
+            Adjacency::BeforeTarget => {
+                if is_target {
+                    self.adjacency = Adjacency::AtTarget;
+                }
+            }
+            Adjacency::AtTarget => {
+                if !is_target {
+                    self.adjacency = Adjacency::Invalidated;
+                }
+            }
+            Adjacency::ProvenUser(_) | Adjacency::Invalidated => {
+                if is_target {
+                    self.duplicate_target = true;
+                    self.adjacency = Adjacency::Invalidated;
+                }
+            }
+        }
+    }
+
+    fn observe_user(&mut self, id: &schema::MessageId) {
+        if matches!(self.adjacency, Adjacency::AtTarget) {
+            if id.0.is_empty() {
+                self.adjacency = Adjacency::Invalidated;
+            } else {
+                self.adjacency = Adjacency::ProvenUser(id.0.to_string());
+            }
+        }
+    }
+
+    fn resolve(self) -> Option<schema::CursorId> {
+        if self.target_message.is_empty() || self.duplicate_target {
+            return None;
+        }
+        let proven_user = match &self.adjacency {
+            Adjacency::ProvenUser(id) => Some(id.as_str()),
+            _ => None,
+        };
+        let mut after_matches = Vec::new();
+        let mut before_matches = Vec::new();
+        for (_, (id, record)) in self.cursors {
+            if record.ambiguous || !record.forkable {
+                continue;
+            }
+            match &record.anchor {
+                Some(schema::CursorAnchor::AgentMessage(m))
+                    if m.message_id.0.as_ref() == self.target_message
+                        && m.position == schema::CursorAnchorPosition::After =>
+                {
+                    after_matches.push(id);
+                }
+                Some(schema::CursorAnchor::UserMessage(u))
+                    if proven_user == Some(u.message_id.0.as_ref())
+                        && u.position == schema::CursorAnchorPosition::Before =>
+                {
+                    before_matches.push(id);
+                }
+                _ => {}
+            }
+        }
+        if after_matches.len() == 1 {
+            return after_matches.into_iter().next();
+        }
+        if after_matches.is_empty() && before_matches.len() == 1 {
+            return before_matches.into_iter().next();
+        }
+        None
+    }
+}
+
 async fn fork_cursor(
     handle: &Handle,
     binding: &Binding,
     message: &str,
 ) -> AgentResult<Option<schema::CursorId>> {
-    let mut cursors = HashMap::new();
-    let observe = |update| {
-        let SessionUpdate::CursorUpdate(cursor) = update else {
-            return;
-        };
-        if cursor.cursor_id.0.is_empty() {
-            return;
-        }
-        if let Some(anchor) = cursor.anchor {
-            if matches!(anchor, schema::CursorAnchor::AgentMessage(ref m)
-                if m.message_id.0.as_ref() == message && m.position == schema::CursorAnchorPosition::After)
-            {
-                cursors.entry(cursor.cursor_id.clone()).or_insert(false);
-            } else {
-                cursors.remove(&cursor.cursor_id);
-            }
-        }
-        if let Some(enabled) = cursors.get_mut(&cursor.cursor_id) {
-            if !cursor.capabilities.is_undefined() {
-                *enabled = cursor
-                    .capabilities
-                    .value()
-                    .is_some_and(|c| c.fork.is_some());
-            }
-        }
-    };
+    let mut resolver = ForkCursorResolver::new(message);
     handle
-        .replay(&binding.session_id, &binding.cwd, observe)
+        .replay(&binding.session_id, &binding.cwd, |update| {
+            resolver.observe(&update);
+        })
         .await?;
-    Ok(cursors
-        .into_iter()
-        .find_map(|(id, enabled)| enabled.then_some(id)))
+    Ok(resolver.resolve())
 }
 
 pub(crate) async fn fork(
@@ -269,3 +421,7 @@ pub(crate) async fn fork(
     child.forked_from = Some(origin);
     child.create(target)
 }
+
+#[cfg(test)]
+#[path = "native_tests.rs"]
+mod tests;
