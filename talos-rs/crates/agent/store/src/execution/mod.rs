@@ -209,10 +209,10 @@ fn command_metadata(
             return (
                 None,
                 None,
-                matches!(
+                (matches!(
                     event.payload,
                     talos_agent_api::AgentEventPayload::TurnStarted(_)
-                )
+                ) && !context.model_selection.model_ref.id.is_empty())
                 .then(|| context.model_selection.model_ref.clone()),
             )
         }
@@ -233,5 +233,53 @@ fn command_purpose(
             agent_protocol::AgentExecutionPurpose::Compaction
         }
         _ => agent_protocol::AgentExecutionPurpose::Turn,
+    }
+}
+
+#[cfg(test)]
+mod compaction_tests {
+    use super::*;
+
+    fn compaction_command(model_id: &str) -> agent_protocol::AgentExecutionCommand {
+        agent_protocol::AgentExecutionCommand::Compaction {
+            context: Box::new(agent_protocol::AgentContext {
+                tree_identity: talos_types::SessionTreeIdentity::Primary,
+                history_cursor: None,
+                session: test_fixtures::session(),
+                turn_id: "turn".into(),
+                project_id: None,
+                working_directory: None,
+                environment: None,
+                model: None,
+                model_selection: talos_types::ModelSelection {
+                    model_ref: talos_types::ModelRef {
+                        provider: "acp".into(),
+                        id: model_id.into(),
+                    },
+                    reasoning_effort: None,
+                    agent_options: None,
+                },
+                permission_mode: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn compaction_command_metadata_omits_empty_model_id_matching_run() {
+        let started = test_fixtures::event(
+            1,
+            talos_agent_api::AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+        );
+        let (_, _, empty_model) = command_metadata(&compaction_command(""), &started);
+        assert_eq!(empty_model, None);
+
+        let (_, _, explicit_model) = command_metadata(&compaction_command("sonnet"), &started);
+        assert_eq!(
+            explicit_model,
+            Some(talos_types::ModelRef {
+                provider: "acp".into(),
+                id: "sonnet".into(),
+            })
+        );
     }
 }
