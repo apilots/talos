@@ -12,7 +12,7 @@ use talos_tools_sandbox::{FileSystemOperation, RequestedFileSystemAccess};
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct WriteFileRequest {
     /// Absolute path or workspace-relative path to the file to create or overwrite.
-    #[serde(default)]
+    #[schemars(required)]
     pub path: Option<String>,
     /// Legacy alias for path.
     #[serde(default)]

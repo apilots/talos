@@ -387,3 +387,73 @@ fn legacy_budget_models_reject_maximum_effort() {
         .unwrap_err()
         .is_code(ErrorCode::InvalidRequest));
 }
+
+#[tokio::test]
+async fn bailian_stream_model_blocks_enforces_production_boundaries_and_filtering() {
+    use talos_llm_provider::test_support::collect_tool_arguments;
+    use talos_llm_provider::ModelBlockDelta;
+
+    let text_boundary_sse = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"before\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"after\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\"}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"Read\",\"arguments\":\"{}\"}}]}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let reasoning_boundary_sse = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"r1\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"r2\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let filtering_sse = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"role\":\"assistant\",\"reasoning_content\":\" \\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"visible\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"late\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let server = MockHttpServer::start(vec![
+        MockResponse::sse(text_boundary_sse),
+        MockResponse::sse(reasoning_boundary_sse),
+        MockResponse::sse(filtering_sse),
+    ])
+    .await;
+
+    let text_events = collect_model_events(model_stream(server.url()).await).await;
+    assert_block_completed(&text_events, "bailian-choice-0-assistant");
+    assert_text_delta(&text_events, "bailian-choice-0-assistant-1", "after");
+    assert_eq!(
+        collect_tool_arguments(&text_events, Some("bailian-tool-0")),
+        "{}"
+    );
+
+    let reasoning_events = collect_model_events(model_stream(server.url()).await).await;
+    assert_block_completed(&reasoning_events, "bailian-choice-0-reasoning");
+    assert!(reasoning_events.iter().any(|event| matches!(
+        event,
+        ModelBlockStreamEvent::BlockDelta {
+            model_item_id,
+            delta: ModelBlockDelta::ReasoningText { delta }
+        } if model_item_id == "bailian-choice-0-reasoning-1" && delta == "r2"
+    )));
+
+    let filtered_events = collect_model_events(model_stream(server.url()).await).await;
+    assert!(!filtered_events.iter().any(|event| matches!(
+        event,
+        ModelBlockStreamEvent::BlockStarted(started) if started.kind == ModelBlockKind::Reasoning
+    )));
+    let assistant_text: String = filtered_events
+        .iter()
+        .filter_map(|event| match event {
+            ModelBlockStreamEvent::BlockDelta {
+                delta: ModelBlockDelta::AssistantText { delta },
+                ..
+            } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assistant_text, " \nvisible");
+}

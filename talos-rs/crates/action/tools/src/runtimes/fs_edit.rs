@@ -11,7 +11,7 @@ use talos_tools_sandbox::{FileSystemOperation, RequestedFileSystemAccess};
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EditFileRequest {
     /// Absolute path or workspace-relative path to the file to edit.
-    #[serde(default)]
+    #[schemars(required)]
     pub path: Option<String>,
     /// Legacy alias for path.
     #[serde(default)]
@@ -20,13 +20,13 @@ pub struct EditFileRequest {
     #[serde(default)]
     pub find: Option<String>,
     /// Exact text to replace.
-    #[serde(default)]
+    #[schemars(required)]
     pub old_string: Option<String>,
     /// Legacy alias for new_string.
     #[serde(default)]
     pub replace: Option<String>,
     /// Replacement text.
-    #[serde(default)]
+    #[schemars(required)]
     pub new_string: Option<String>,
     /// Replace all occurrences instead of requiring a single exact match.
     #[serde(default)]

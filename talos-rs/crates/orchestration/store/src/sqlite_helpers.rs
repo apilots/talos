@@ -259,6 +259,7 @@ pub(crate) trait StorageRowExt {
     fn req_str(&self, column: &str, message: &'static str) -> TalosResult<String>;
     fn req_non_empty(&self, column: &str, message: &'static str) -> TalosResult<String>;
     fn opt_non_empty(&self, column: &str) -> Option<String>;
+    fn opt_trimmed(&self, column: &str) -> Option<String>;
     fn req_i64(&self, column: &str, message: &'static str) -> TalosResult<i64>;
     fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64>;
     fn bool_col(&self, column: &str) -> bool;
@@ -295,6 +296,10 @@ impl StorageRowExt for Row {
     }
 
     fn opt_non_empty(&self, column: &str) -> Option<String> {
+        self.get_string(column).filter(|raw| !raw.trim().is_empty())
+    }
+
+    fn opt_trimmed(&self, column: &str) -> Option<String> {
         normalized_optional_string(self.get_string(column))
     }
 

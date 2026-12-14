@@ -103,28 +103,60 @@ async fn execute_payload_is_the_required_runtime_contract() {
 
 #[test]
 fn filesystem_and_memory_tool_schemas_preserve_required_fields_and_bounds() {
+    use crate::runtimes::fs_edit::EditFileRequest;
+    use crate::runtimes::fs_read::ReadFileRequest;
+    use crate::runtimes::fs_write::WriteFileRequest;
     use crate::{EditTool, MemoryGetTool, MemorySearchTool, ReadTool, WriteTool};
 
-    let required = |tool: &dyn Tool| -> Vec<String> {
-        tool.parameters_schema()
-            .unwrap()
+    let assert_required_strings = |tool: &dyn Tool, fields: &[&str]| {
+        let schema = tool.parameters_schema().unwrap();
+        let required: Vec<String> = schema
             .get("required")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default()
             .into_iter()
             .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect()
+            .collect();
+        for field in fields {
+            assert!(required.contains(&(*field).to_string()), "missing {field}");
+            assert_eq!(
+                schema["properties"][field]["type"],
+                serde_json::json!("string"),
+                "{field} schema must be non-nullable string: {schema}"
+            );
+            assert!(
+                schema["properties"][field].get("default").is_none(),
+                "{field} schema must not expose default: {schema}"
+            );
+        }
     };
 
-    assert!(required(&ReadTool).contains(&"path".to_string()));
-    let write_req = required(&WriteTool);
-    assert!(write_req.contains(&"path".to_string()));
-    assert!(write_req.contains(&"content".to_string()));
-    let edit_req = required(&EditTool);
-    for field in ["path", "old_string", "new_string"] {
-        assert!(edit_req.contains(&field.to_string()), "missing {field}");
-    }
+    assert_required_strings(&ReadTool, &["path"]);
+    assert_required_strings(&WriteTool, &["path", "content"]);
+    assert_required_strings(&EditTool, &["path", "old_string", "new_string"]);
+
+    assert!(
+        serde_json::from_value::<ReadFileRequest>(serde_json::json!({
+            "file_path": "a.txt"
+        }))
+        .is_ok()
+    );
+    assert!(
+        serde_json::from_value::<WriteFileRequest>(serde_json::json!({
+            "file_path": "a.txt",
+            "content": "hi"
+        }))
+        .is_ok()
+    );
+    assert!(
+        serde_json::from_value::<EditFileRequest>(serde_json::json!({
+            "file_path": "a.txt",
+            "find": "a",
+            "replace": "b"
+        }))
+        .is_ok()
+    );
 
     let get_schema = MemoryGetTool.parameters_schema().unwrap();
     assert_eq!(get_schema["required"], serde_json::json!(["memoryId"]));

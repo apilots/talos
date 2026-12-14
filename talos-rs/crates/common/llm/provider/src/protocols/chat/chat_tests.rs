@@ -393,10 +393,9 @@ fn segmented_chat_options() -> ChatCompletionModelBlocks {
 }
 
 #[tokio::test]
-async fn chat_stream_waits_for_tool_name_and_handles_empty_fields_and_boundaries() {
-    use crate::test_support::{assert_block_completed, assert_text_delta, collect_model_events};
+async fn chat_stream_waits_for_tool_name_before_starting_tool_block() {
+    use crate::test_support::{assert_block_completed, collect_model_events};
 
-    // 1. Waits for tool name before starting tool block, preserves arguments across empty text fields.
     let sse = concat!(
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"role\":\"assistant\",\"reasoning_content\":\"\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\"}]}}]}\n\n",
@@ -427,8 +426,12 @@ async fn chat_stream_waits_for_tool_name_and_handles_empty_fields_and_boundaries
         .collect();
     assert_eq!(tool_arguments, "{\"path\": \"README.md\"}");
     assert_block_completed(&events, "fixture-tool-0");
+}
 
-    // 2. Segments assistant text and reasoning after tool_calls boundary.
+#[tokio::test]
+async fn chat_stream_segments_blocks_across_tool_calls_boundary() {
+    use crate::test_support::{assert_block_completed, assert_text_delta, collect_model_events};
+
     let assistant_boundary_sse = concat!(
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"before\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
@@ -460,8 +463,12 @@ async fn chat_stream_waits_for_tool_name_and_handles_empty_fields_and_boundaries
         ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::ReasoningText { delta } }
             if model_item_id == "fixture-choice-0-reasoning-1" && delta == "r2"
     )));
+}
 
-    // 3. Ignores empty text / whitespace reasoning / late reasoning after assistant text.
+#[tokio::test]
+async fn chat_stream_filters_empty_text_whitespace_and_late_reasoning() {
+    use crate::test_support::collect_model_events;
+
     let filter_sse = concat!(
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" \"}}]}\n\n",

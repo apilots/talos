@@ -93,20 +93,6 @@ fn default_param_expr(wire: &str) -> Option<&'static str> {
     }
 }
 
-fn has_signal_param(wire: &str) -> bool {
-    matches!(
-        wire,
-        "agent/list"
-            | "computer/list"
-            | "computer/read"
-            | "computer/readManagedWorker"
-            | "trajectory/readTurn"
-            | "trajectory/readRequest"
-            | "trajectory/readTool"
-            | "trajectory/readPayload"
-    )
-}
-
 fn http_route_spec(
     wire: &str,
     target: &str,
@@ -224,14 +210,9 @@ fn write_group_method(group: &mut String, wire: &str, method: &str, null_params:
     let default = default_param_expr(wire)
         .map(|e| format!(" = {e}"))
         .unwrap_or_default();
-    let (sig_param, sig_arg) = if has_signal_param(wire) {
-        (", signal?: AbortSignal", ", signal")
-    } else {
-        ("", "")
-    };
     let _ = writeln!(
         group,
-        "    {method}: (request: GatewayRpcMethodMap[{wire:?}][\"params\"]{default}{sig_param}) => call({wire:?}, request{sig_arg}),"
+        "    {method}: (request: GatewayRpcMethodMap[{wire:?}][\"params\"]{default}) => call({wire:?}, request),"
     );
 }
 
@@ -373,9 +354,9 @@ macro_rules! collect_gateway_client_entries {
                 "type OptionalNullableKeys<T> = {\n  [K in keyof T as null extends T[K] ? K : never]?: T[K];\n} & {\n  [K in keyof T as null extends T[K] ? never : K]: T[K];\n};\n\nexport type GatewayRpcParams<M extends GatewayRpcMethod> =\n  GatewayRpcMethodMap[M][\"params\"] extends object\n    ? OptionalNullableKeys<GatewayRpcMethodMap[M][\"params\"]>\n    : GatewayRpcMethodMap[M][\"params\"];\n\nexport function invokeGatewayRpc<M extends GatewayRpcMethod>(\n  transport: GatewayRpcTransport,\n  method: M,\n  params: GatewayRpcParams<M>,\n): Promise<GatewayRpcMethodMap[M][\"result\"]> {\n  return transport.request<GatewayRpcMethodMap[M][\"result\"]>(method, params);\n}\n",
             );
             out.push_str(
-                "\nexport type GatewayRpcCall = <M extends GatewayRpcMethod>(\n  method: M,\n  params: GatewayRpcParams<M>,\n  signal?: AbortSignal,\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n",
+                "\nexport type GatewayRpcCall = <M extends GatewayRpcMethod>(\n  method: M,\n  params: GatewayRpcParams<M>,\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n",
             );
-            out.push_str("\ntype GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `${P}/${string}`>>(\n  method: M,\n  params: GatewayRpcMethodMap[M][\"params\"],\n  signal?: AbortSignal,\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n");
+            out.push_str("\ntype GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `${P}/${string}`>>(\n  method: M,\n  params: GatewayRpcMethodMap[M][\"params\"],\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n");
             out.push_str("\ntype GatewayHttpRoute = readonly [\n  verb: \"GET\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\",\n  path: string,\n  mode: \"none\" | \"query\" | \"queryRest\" | \"json\" | \"jsonRest\" | \"emptyObj\",\n  scope?: \"none\" | \"computer\" | \"root\",\n];\n\nexport const GATEWAY_HTTP_ROUTES = {\n");
             out.push_str(&http_routes);
             out.push_str("} as const satisfies Partial<Record<GatewayRpcMethod, GatewayHttpRoute>>;\n\nexport type GatewayHttpMethod = keyof typeof GATEWAY_HTTP_ROUTES;\n");

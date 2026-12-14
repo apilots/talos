@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use talos_error::TalosResult;
 
-use crate::r#trait::json_schema_with_required;
+use crate::r#trait::json_schema_for;
 use crate::runtimes::fs_diff::{build_file_diff_item, FileDiffInput};
 use crate::runtimes::fs_edit::{run, EditFileRequest};
 use crate::spec::ToolBehaviorFlags;
@@ -21,11 +21,7 @@ impl Tool for EditTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(json_schema_with_required::<EditFileRequest>(&[
-            "path",
-            "old_string",
-            "new_string",
-        ]))
+        Some(json_schema_for::<EditFileRequest>())
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {

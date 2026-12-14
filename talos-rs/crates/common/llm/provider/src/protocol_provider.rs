@@ -214,14 +214,13 @@ impl ProtocolProvider {
             stream,
         };
         self.clients
-            .send_json(
+            .post_json(
                 endpoint_url(&self.base_url, endpoint),
                 self.headers()?,
                 &body,
-                &BTreeMap::new(),
                 context,
-                "Model protocol",
             )
+            .send_accepted("Model protocol")
             .await
             .map_err(|error| error.context(format!("provider={} model={model}", self.name)))
     }

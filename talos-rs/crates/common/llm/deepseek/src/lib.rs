@@ -1,7 +1,5 @@
 //! Talos LLM DeepSeek provider.
 
-use std::collections::BTreeMap;
-
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
@@ -258,14 +256,13 @@ impl DeepSeekProvider {
             stream,
         };
         self.clients
-            .send_json(
+            .post_json(
                 endpoint_url(&self.config.base_url, endpoint),
                 self.build_headers()?,
                 &body,
-                &BTreeMap::new(),
                 context,
-                "DeepSeek",
             )
+            .send_accepted("DeepSeek")
             .await
             .map_err(|error| error.context(format!("DeepSeek {endpoint} request failed")))
     }

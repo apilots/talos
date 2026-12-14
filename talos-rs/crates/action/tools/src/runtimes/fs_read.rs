@@ -29,7 +29,7 @@ fn default_limit() -> usize {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReadFileRequest {
     /// Absolute path or workspace-relative path to the file to read.
-    #[serde(default)]
+    #[schemars(required)]
     pub path: Option<String>,
     /// Legacy alias for path.
     #[serde(default)]

@@ -14,8 +14,8 @@ import {
   createSkillsRpc,
   createTrajectoryRpc,
   type GatewayHttpMethod,
-  type GatewayRpcCall,
   type GatewayRpcMethod,
+  type GatewayRpcMethodMap,
   type GatewayRpcParams,
 } from "./generated/gateway-client";
 import type * as AppProtocol from "./generated/app-protocol";
@@ -87,9 +87,6 @@ export class TalosClient {
   }
 
   private urlWithQuery<T extends object>(path: string, query?: T) {
-    if (this.computerId && /^(?:\/v1\/(?:llm|models|projects|sessions)$|\/v1\/(?:config|skills|mcp|plugin|fs|memory|workspace)\/|\/v1\/skills$)/.test(path)) {
-      query = this.withComputer(query ?? {} as T);
-    }
     if (!query) {
       return this.url(path);
     }
@@ -134,11 +131,11 @@ export class TalosClient {
     return this.http.request<TRes>(this.url(path), options);
   }
 
-  private readonly httpCall: GatewayRpcCall = <M extends GatewayRpcMethod>(
+  private readonly httpCall = <M extends GatewayRpcMethod>(
     method: M,
     params: GatewayRpcParams<M>,
     signal?: AbortSignal,
-  ) => {
+  ): Promise<GatewayRpcMethodMap[M]["result"]> => {
     const route = GATEWAY_HTTP_ROUTES[method as GatewayHttpMethod];
     if (!route) throw new Error(`No HTTP route for ${method}`);
     const [verb, template, mode, scope = "none"] = route;
@@ -168,7 +165,17 @@ export class TalosClient {
     return client.jsonRequest(verb, path, body, signal);
   };
 
-  trajectory = createTrajectoryClient(createTrajectoryRpc(this.httpCall));
+  trajectory = createTrajectoryClient({
+    ...createTrajectoryRpc(this.httpCall),
+    readTurn: (request: AppProtocol.TrajectoryReadTurnRequest, signal?: AbortSignal) =>
+      this.httpCall("trajectory/readTurn", request, signal),
+    readRequest: (request: AppProtocol.TrajectoryReadModelRequestRequest, signal?: AbortSignal) =>
+      this.httpCall("trajectory/readRequest", request, signal),
+    readTool: (request: AppProtocol.TrajectoryReadToolRequest, signal?: AbortSignal) =>
+      this.httpCall("trajectory/readTool", request, signal),
+    readPayload: (request: AppProtocol.TrajectoryReadPayloadRequest, signal?: AbortSignal) =>
+      this.httpCall("trajectory/readPayload", request, signal),
+  });
 
   capabilities = {
     read: (): Promise<AppProtocol.ServerCapabilities> => this.getJson("/v1/capabilities"),
@@ -199,9 +206,9 @@ export class TalosClient {
 
   llm = {
     get: (target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
-      this.getQueryJson("/v1/llm", target),
+      this.getQueryJson("/v1/llm", this.withComputer(target)),
     update: (config: AppProtocol.LlmConfig, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
-      this.http.request<AppProtocol.ConfigResponse>(this.urlWithQuery("/v1/llm", target), {
+      this.http.request<AppProtocol.ConfigResponse>(this.urlWithQuery("/v1/llm", this.withComputer(target)), {
         method: "PUT",
         body: JSON.stringify(config),
       }),
@@ -210,9 +217,9 @@ export class TalosClient {
   config = {
     reload: (target: { nodeId?: string } = {}) => this.httpCall("config/reload", target),
     get: (path: AppProtocol.ConfigPath = "llm", target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
-      this.getQueryJson(`/v1/config/${path}`, target),
+      this.getQueryJson(`/v1/config/${path}`, this.withComputer(target)),
     update: (value: AppProtocol.ConfigValue, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
-      this.http.request<AppProtocol.ConfigResponse>(this.urlWithQuery("/v1/config", target), {
+      this.http.request<AppProtocol.ConfigResponse>(this.urlWithQuery("/v1/config", this.withComputer(target)), {
         method: "PUT",
         body: JSON.stringify(value),
       }),
@@ -313,16 +320,8 @@ export class TalosClient {
 
   agents = {
     ...createAgentRpc(this.httpCall),
-    list: (
-      request: AppProtocol.AgentListRequest = {},
-      signal?: AbortSignal,
-    ): Promise<AppProtocol.AgentListResponse> => {
-      const root = this.routeRoot ?? this;
-      return root.http.request(
-        root.urlWithQuery("/v1/agents", request),
-        signal ? { signal } : undefined,
-      );
-    },
+    list: (request: AppProtocol.AgentListRequest = {}, signal?: AbortSignal) =>
+      this.httpCall("agent/list", request, signal),
     read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> =>
       (this.routeRoot ?? this).getQueryJson(`/v1/agents/${encodeURIComponent(agentRef.agentId)}`, {
         nodeId: agentRef.nodeId,
@@ -333,8 +332,12 @@ export class TalosClient {
 
   computers = {
     ...this.computerRpc,
+    list: (request: AppProtocol.ComputerListRequest = {}, signal?: AbortSignal) =>
+      this.httpCall("computer/list", request, signal),
+    read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal) =>
+      this.httpCall("computer/read", request, signal),
     readManagedWorker: (signal?: AbortSignal) =>
-      this.computerRpc.readManagedWorker({}, signal).then(decodeManagedWorkerResponse),
+      this.httpCall("computer/readManagedWorker", {}, signal).then(decodeManagedWorkerResponse),
     createManagedWorker: () =>
       this.computerRpc.createManagedWorker({}).then(decodeManagedWorkerResponse),
     startManagedWorker: (request: AppProtocol.ManagedWorkerActionRequest) =>
@@ -453,9 +456,9 @@ export class TalosClient {
     info: (request: AppProtocol.WorkspaceInfoRequest = {}) => this.httpCall("workspace/info", request),
     list: (request: AppProtocol.WorkspaceDocListRequest = {}) => this.httpCall("workspace/doc/list", request),
     get: (kind: AppProtocol.WorkspaceDocKind, target: AppProtocol.WorkspaceDocListRequest = {}): Promise<AppProtocol.WorkspaceDocReadResponse> =>
-      this.getQueryJson(`/v1/workspace/docs/${kind}`, target),
+      this.getQueryJson(`/v1/workspace/docs/${kind}`, this.withComputer(target)),
     put: (kind: AppProtocol.WorkspaceDocKind, request: AppProtocol.DocUpdateRequest, target: AppProtocol.WorkspaceDocListRequest = {}): Promise<AppProtocol.WorkspaceDocWriteResponse> =>
-      this.http.request<AppProtocol.WorkspaceDocWriteResponse>(this.urlWithQuery(`/v1/workspace/docs/${kind}`, target), {
+      this.http.request<AppProtocol.WorkspaceDocWriteResponse>(this.urlWithQuery(`/v1/workspace/docs/${kind}`, this.withComputer(target)), {
         method: "PUT",
         body: JSON.stringify(request),
       }),

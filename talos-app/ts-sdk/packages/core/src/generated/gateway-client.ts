@@ -167,13 +167,11 @@ export function invokeGatewayRpc<M extends GatewayRpcMethod>(
 export type GatewayRpcCall = <M extends GatewayRpcMethod>(
   method: M,
   params: GatewayRpcParams<M>,
-  signal?: AbortSignal,
 ) => Promise<GatewayRpcMethodMap[M]["result"]>;
 
 type GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `${P}/${string}`>>(
   method: M,
   params: GatewayRpcMethodMap[M]["params"],
-  signal?: AbortSignal,
 ) => Promise<GatewayRpcMethodMap[M]["result"]>;
 
 type GatewayHttpRoute = readonly [
@@ -800,7 +798,7 @@ export abstract class GeneratedGatewayClient {
 
 export function createAgentRpc(call: GatewayGroupCall<"agent">) {
   return {
-    list: (request: GatewayRpcMethodMap["agent/list"]["params"] = {}, signal?: AbortSignal) => call("agent/list", request, signal),
+    list: (request: GatewayRpcMethodMap["agent/list"]["params"] = {}) => call("agent/list", request),
     read: (request: GatewayRpcMethodMap["agent/read"]["params"]) => call("agent/read", request),
     create: (request: GatewayRpcMethodMap["agent/create"]["params"]) => call("agent/create", request),
     update: (request: GatewayRpcMethodMap["agent/update"]["params"]) => call("agent/update", request),
@@ -834,14 +832,14 @@ export function createBuiltinJobRpc(call: GatewayGroupCall<"builtinJob">) {
 export function createComputerRpc(call: GatewayGroupCall<"computer">) {
   return {
     local: () => call("computer/local", null),
-    list: (request: GatewayRpcMethodMap["computer/list"]["params"] = {}, signal?: AbortSignal) => call("computer/list", request, signal),
-    read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal) => call("computer/read", request, signal),
+    list: (request: GatewayRpcMethodMap["computer/list"]["params"] = {}) => call("computer/list", request),
+    read: (request: GatewayRpcMethodMap["computer/read"]["params"]) => call("computer/read", request),
     create: (request: GatewayRpcMethodMap["computer/create"]["params"]) => call("computer/create", request),
     rename: (request: GatewayRpcMethodMap["computer/rename"]["params"]) => call("computer/rename", request),
     delete: (request: GatewayRpcMethodMap["computer/delete"]["params"]) => call("computer/delete", request),
     setStatus: (request: GatewayRpcMethodMap["computer/setStatus"]["params"]) => call("computer/setStatus", request),
     rotateCredential: (request: GatewayRpcMethodMap["computer/rotateCredential"]["params"]) => call("computer/rotateCredential", request),
-    readManagedWorker: (request: GatewayRpcMethodMap["computer/readManagedWorker"]["params"] = {}, signal?: AbortSignal) => call("computer/readManagedWorker", request, signal),
+    readManagedWorker: (request: GatewayRpcMethodMap["computer/readManagedWorker"]["params"] = {}) => call("computer/readManagedWorker", request),
     createManagedWorker: (request: GatewayRpcMethodMap["computer/createManagedWorker"]["params"] = {}) => call("computer/createManagedWorker", request),
     startManagedWorker: (request: GatewayRpcMethodMap["computer/startManagedWorker"]["params"]) => call("computer/startManagedWorker", request),
     stopManagedWorker: (request: GatewayRpcMethodMap["computer/stopManagedWorker"]["params"]) => call("computer/stopManagedWorker", request),
@@ -943,9 +941,9 @@ export function createSkillsRpc(call: GatewayGroupCall<"skills">) {
 export function createTrajectoryRpc(call: GatewayGroupCall<"trajectory">) {
   return {
     capabilities: () => call("trajectory/capabilities", null),
-    readTurn: (request: GatewayRpcMethodMap["trajectory/readTurn"]["params"], signal?: AbortSignal) => call("trajectory/readTurn", request, signal),
-    readRequest: (request: GatewayRpcMethodMap["trajectory/readRequest"]["params"], signal?: AbortSignal) => call("trajectory/readRequest", request, signal),
-    readTool: (request: GatewayRpcMethodMap["trajectory/readTool"]["params"], signal?: AbortSignal) => call("trajectory/readTool", request, signal),
-    readPayload: (request: GatewayRpcMethodMap["trajectory/readPayload"]["params"], signal?: AbortSignal) => call("trajectory/readPayload", request, signal),
+    readTurn: (request: GatewayRpcMethodMap["trajectory/readTurn"]["params"]) => call("trajectory/readTurn", request),
+    readRequest: (request: GatewayRpcMethodMap["trajectory/readRequest"]["params"]) => call("trajectory/readRequest", request),
+    readTool: (request: GatewayRpcMethodMap["trajectory/readTool"]["params"]) => call("trajectory/readTool", request),
+    readPayload: (request: GatewayRpcMethodMap["trajectory/readPayload"]["params"]) => call("trajectory/readPayload", request),
   };
 }

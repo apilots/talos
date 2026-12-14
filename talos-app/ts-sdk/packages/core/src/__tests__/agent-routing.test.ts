@@ -32,7 +32,7 @@ it("keeps Agent management on Server and preserves the public Computer identity 
   const route = `${base}/reviewer%2Fone`;
   const calls = [
     ["https://talos.test/v1/computers/personal%2Fcomputer/agent-providers"],
-    [`${base}?nodeId=personal%2Fcomputer`, undefined],
+    [`${base}?nodeId=personal%2Fcomputer`],
     [`${route}?nodeId=personal%2Fcomputer`],
     [base, { method: "POST", body: JSON.stringify(create) }],
     [route, { method: "PUT", body: JSON.stringify(update) }],
