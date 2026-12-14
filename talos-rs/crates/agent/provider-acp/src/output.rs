@@ -1,9 +1,12 @@
 //! Preserve ACP update order in the canonical Harness event stream.
 
+mod compaction;
+
 use std::collections::{BTreeMap, HashMap};
 
 use crate::work::{finished, Terminal};
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema};
+pub(crate) use compaction::{unix_timestamp_secs, Compactions, ContextWindowState};
 use talos_agent::{
     AgentEventSink, AgentMessageBlockHandle, AgentMessageHandle, AgentResult, SessionTurnResult,
 };
@@ -13,7 +16,9 @@ use talos_agent_api::{
     AgentReasoning, AgentStopReason, AgentToolCall, AgentToolCallArguments, AgentToolResult,
 };
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{TalosContentItem, TalosToolFileDiff, TokenUsage, ToolArguments};
+use talos_types::{
+    ContextCompactionTrigger, TalosContentItem, TalosToolFileDiff, TokenUsage, ToolArguments,
+};
 
 pub(crate) struct TurnOutput {
     events: Option<AgentEventSink>,
@@ -23,6 +28,9 @@ pub(crate) struct TurnOutput {
     tools: BTreeMap<String, Tool>,
     terminals: BTreeMap<String, Terminal>,
     files: crate::files::TurnFiles,
+    context_window: ContextWindowState,
+    available_commands: Option<Vec<schema::AvailableCommand>>,
+    compactions: Compactions,
 }
 
 struct Message {
@@ -51,7 +59,15 @@ impl TurnOutput {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn new(events: AgentEventSink) -> Self {
+        Self::with_context_window(events, ContextWindowState::default())
+    }
+
+    pub(crate) fn with_context_window(
+        events: AgentEventSink,
+        context_window: ContextWindowState,
+    ) -> Self {
         Self {
             events: Some(events),
             messages: Vec::new(),
@@ -60,7 +76,18 @@ impl TurnOutput {
             tools: BTreeMap::new(),
             terminals: BTreeMap::new(),
             files: Default::default(),
+            context_window,
+            available_commands: None,
+            compactions: Compactions::default(),
         }
+    }
+
+    pub(crate) fn context_window(&self) -> ContextWindowState {
+        self.context_window.clone()
+    }
+
+    pub(crate) fn take_available_commands(&mut self) -> Option<Vec<schema::AvailableCommand>> {
+        self.available_commands.take()
     }
 
     /// Release the finished invocation's event stream while retaining resumable handles.
@@ -89,6 +116,7 @@ impl TurnOutput {
                 *block = events.resume_block(block.message_id(), block.block_id())?;
             }
         }
+        self.compactions.rebind(&events)?;
         self.events = Some(events);
         Ok(())
     }
@@ -156,9 +184,31 @@ impl TurnOutput {
                     .append(&chunk.data)?;
                 self.refresh_terminal(&id).await?;
             }
+            SessionUpdate::UsageUpdate(usage) => {
+                self.context_window.apply(&usage);
+            }
+            SessionUpdate::AvailableCommandsUpdate(commands) => {
+                self.available_commands = Some(commands.available_commands);
+            }
+            SessionUpdate::CompactionUpdate(update) => {
+                let events = self.events().clone();
+                self.compactions
+                    .apply_update(&events, ContextCompactionTrigger::ThresholdExceeded, update)
+                    .await?;
+            }
+            SessionUpdate::CompactionSummaryChunk(chunk) => {
+                let events = self.events().clone();
+                self.compactions
+                    .apply_chunk(&events, ContextCompactionTrigger::ThresholdExceeded, chunk)
+                    .await?;
+            }
             SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)) => {
-                if idle.usage.is_some() || !self.tools.is_empty() {
-                    let mut metrics = talos_agent_api::AgentRunMetrics::default();
+                let context = self.context_window.context_usage(unix_timestamp_secs());
+                if idle.usage.is_some() || context.is_some() || !self.tools.is_empty() {
+                    let mut metrics = talos_agent_api::AgentRunMetrics {
+                        context,
+                        ..Default::default()
+                    };
                     if let Some(usage) = idle.usage {
                         metrics.usage = token_usage(&usage)?;
                     }
@@ -282,6 +332,10 @@ impl TurnOutput {
                 .complete_message(&tool.handle, message_status)
                 .await?;
         }
+        let events = self.events().clone();
+        self.compactions
+            .finish(&events, status, block_status)
+            .await?;
         self.messages.clear();
         self.message_positions.clear();
         self.anonymous_role = None;
@@ -646,7 +700,7 @@ pub(crate) fn tool_content(
     Ok(result)
 }
 
-fn token_usage(usage: &schema::Usage) -> AgentResult<TokenUsage> {
+pub(crate) fn token_usage(usage: &schema::Usage) -> AgentResult<TokenUsage> {
     let count = |n: u64| {
         u32::try_from(n).map_err(|_| {
             TalosError::new(

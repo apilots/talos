@@ -50,6 +50,7 @@ pub struct AcpProviderParams {
 pub struct AcpProvider {
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
+    supports_compaction: bool,
     inner: Arc<ProviderInner>,
 }
 
@@ -138,6 +139,12 @@ impl AcpProvider {
         self
     }
 
+    /// Opt in when the ACP agent supports explicit `/compact` context compaction.
+    pub fn supports_compaction(mut self) -> Self {
+        self.supports_compaction = true;
+        self
+    }
+
     /// Supply the existing Harness title hook without invoking a Worker model.
     pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
         let provider = self.clone();
@@ -185,6 +192,7 @@ impl AcpProvider {
         Ok(Self {
             discover_on_new: false,
             terminal_stop_grace: None,
+            supports_compaction: false,
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
                 allow_v1,
@@ -200,6 +208,7 @@ impl AcpProvider {
                 capabilities: AgentCapabilities {
                     rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
                     dynamic_input: true,
+                    context_compaction: true,
                     native_sessions: true,
                     user_actions: vec![
                         AgentUserActionKind::ExternalPermission,
@@ -330,6 +339,7 @@ impl AgentProvider for AcpProvider {
             control,
             self.inner.clone(),
             self.terminal_stop_grace,
+            self.supports_compaction,
         ))
     }
 
