@@ -587,7 +587,8 @@ impl TuiApp {
                 let turn_id = active.identity.turn_id;
                 let receiver = client
                     .observe_turn(&session_id, Some(turn_id.clone()), None)
-                    .await?;
+                    .await
+                    .map(talos_sdk::TimelineEventStream::into_inner)?;
                 self.abort_pending_stream_task();
                 self.pending_stream_connect = None;
                 self.pending_stream = Some(receiver);

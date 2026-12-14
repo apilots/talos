@@ -1500,11 +1500,11 @@ export type TalosToolProgressKind = "status" | "stdout" | "stderr";
 
 export type ConfigWarningEvent = { code: string, message: string, };
 
-export type SubscriptionTerminatedNotification = { subscriptionId: string, sessionId: string, reason: SubscriptionTerminatedReason, message: string, };
+export type SubscriptionTerminatedNotification = { subscriptionId: string, sessionId: string, reason: SubscriptionTerminatedReason, message: string, error?: ApiError, };
 
 export type TimelineEventNotification = { subscriptionId: string, event: TimelineEvent, };
 
-export type SubscriptionTerminatedEvent = { reason: SubscriptionTerminatedReason, message: string, };
+export type SubscriptionTerminatedEvent = { reason: SubscriptionTerminatedReason, message: string, error?: ApiError, };
 
 export type SubscriptionTerminatedReason = "completed" | "interrupted" | "server_shutdown" | "session_deleted" | "lagged" | "slow_consumer";
 

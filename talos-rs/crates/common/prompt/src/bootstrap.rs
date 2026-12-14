@@ -4,8 +4,8 @@ use talos_error::{TalosError, TalosResult};
 use talos_fs::{FileSystem, WriteOptions};
 
 use crate::{
-    memory, regions, BootstrapFileDiagnostic, PromptBuilder, PromptMode, PromptSection,
-    PromptSectionKind, WorkspaceBootstrapFile,
+    regions, BootstrapFileDiagnostic, PromptBuilder, PromptMode, PromptSection,
+    WorkspaceBootstrapFile,
 };
 
 pub(crate) fn expand_workspace_dir(workspace_dir: &str) -> PathBuf {
@@ -68,22 +68,6 @@ pub(crate) fn workspace_sections(
     }
 
     (sections, diagnostics)
-}
-
-pub(crate) async fn workspace_context(builder: &PromptBuilder<'_>) -> TalosResult<String> {
-    let bootstrap_files = builder.load_bootstrap_files().await?;
-    let (mut sections, _) = workspace_sections(builder, &bootstrap_files);
-    sections.push(PromptSection {
-        kind: PromptSectionKind::UserWorkspaceMemory,
-        payload: memory::prompt_payload(builder),
-        role: None,
-        estimated_tokens: 0,
-    });
-    Ok(sections
-        .iter()
-        .map(crate::renderer::render_section_text)
-        .collect::<Vec<_>>()
-        .join("\n\n"))
 }
 
 fn build_bootstrap_payload(

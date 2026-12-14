@@ -1,6 +1,6 @@
 # Refactor 051 · Architecture upgrade
 
-**In review** · [PR #271](https://github.com/apilots/talos/pull/271) · [Delivery plan](../../PLAN.md)
+**In review** · [PR #271](https://github.com/apilots/talos/pull/271)
 
 ## Decision
 

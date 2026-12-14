@@ -1,6 +1,6 @@
 # Refactor 050 · Codebase simplification and coverage ownership
 
-**Status** In review · **Spec ID** `refactor-050` · [Plan](execution-plan.md) · [Repository plan](../../PLAN.md) · [PR #271](https://github.com/apilots/talos/pull/271)
+**Status** In review · **Spec ID** `refactor-050` · [Plan](execution-plan.md) · [PR #271](https://github.com/apilots/talos/pull/271)
 
 ## Decision
 

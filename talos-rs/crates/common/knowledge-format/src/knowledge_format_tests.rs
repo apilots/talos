@@ -1,6 +1,10 @@
 use super::*;
 
 fn profile() -> KnowledgeDocumentProfile {
+    profile_with_entry_limit(128)
+}
+
+fn profile_with_entry_limit(max_entries: usize) -> KnowledgeDocumentProfile {
     KnowledgeDocumentProfile::builder()
         .frontmatter(
             OkfFrontmatter::builder()
@@ -15,6 +19,7 @@ fn profile() -> KnowledgeDocumentProfile {
         .section("interaction-guidance", "Interaction Guidance")
         .section("key-knowledge", "Key Knowledge")
         .section("active-context", "Active Context")
+        .max_entries(max_entries)
         .max_chars(8_000)
         .build()
         .expect("profile should build")
@@ -517,4 +522,19 @@ fn okf_index_log_and_v01_fallback_remain_consumable() {
         .build()
         .expect("produced bundle should build");
     assert!(produced_bundle.validate().is_conformant());
+}
+
+#[test]
+fn entry_capacity_reports_limit_attempt_and_excess() {
+    let profile = profile_with_entry_limit(1);
+    let error = KnowledgeDocument::builder(&profile)
+        .create_document()
+        .create_entry(entry("a", "key-knowledge", "first"))
+        .create_entry(entry("b", "key-knowledge", "second"))
+        .build()
+        .unwrap_err();
+    assert_eq!(error.kind(), KnowledgeFormatErrorKind::LimitExceeded);
+    assert!(error
+        .to_string()
+        .contains("(entries): limit 1, attempted 2, excess 1"));
 }

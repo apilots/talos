@@ -46,14 +46,20 @@ for line in sys.stdin:
     if method == "initialize":
         if params["protocolVersion"] == 1:
             assert params["clientCapabilities"]["session"]["cursors"] == {}
+        capabilities = {"fork": {}}
+        if "--close" in sys.argv:
+            capabilities["close"] = {}
         send(id=rid, result={"protocolVersion": 1, "agentCapabilities": {
-            "loadSession": True, "sessionCapabilities": {"fork": {}}, "auth": {"status": {}}}})
+            "promptCapabilities": {"embeddedContext": True}, "loadSession": True, "sessionCapabilities": capabilities, "auth": {"status": {}}}})
     elif method == "auth/status":
         send(id=rid, result={"state": "authenticated"})
     elif method == "session/new":
         sid = str(len(sessions) + 1)
         sessions[sid] = {"model": "default", "mode": "default"}
         send(id=rid, result={"sessionId": sid, "configOptions": options(sessions[sid])})
+    elif method == "session/close":
+        del sessions[sid]
+        send(id=rid, result={})
     elif method == "session/load":
         if sessions[sid].pop("holdReplay", False):
             held_load = (rid, sid)

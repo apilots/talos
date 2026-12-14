@@ -5,11 +5,11 @@ mod binding;
 mod configuration;
 mod connection;
 mod files;
-mod input;
 mod interaction;
 mod native;
 mod output;
 mod permissions;
+mod prompt;
 mod session;
 mod v1;
 mod work;
@@ -39,7 +39,7 @@ pub struct AcpProviderParams {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub state_root: PathBuf,
-    pub attachment_reader: input::AttachmentReaderResolver,
+    pub attachment_reader: prompt::AttachmentReaderResolver,
     pub save_file: files::SaveFile,
     pub file_limits: talos_config::FileStorageLimits,
     pub memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
@@ -59,7 +59,7 @@ struct ProviderInner {
     allow_v1: bool,
     permissions: PermissionMapping,
     state_root: PathBuf,
-    attachment_reader: input::AttachmentReaderResolver,
+    attachment_reader: prompt::AttachmentReaderResolver,
     save_file: files::SaveFile,
     file_limits: talos_config::FileStorageLimits,
     memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
@@ -126,7 +126,7 @@ impl AcpProvider {
         Self::prepare(params, true, permissions)
     }
 
-    /// Opt in only for adapters that discard an unprompted session on close.
+    /// Allow cached discovery via a short-lived session when session/options is unavailable.
     pub fn discover_on_new(mut self) -> Self {
         self.discover_on_new = true;
         self
@@ -270,7 +270,7 @@ impl AgentProvider for AcpProvider {
             Some(options) => configuration::project(&options)?,
             None => {
                 talos_fs::create_directory(&workspace.root, true)?;
-                configuration::discover(&connection, &workspace.root, self.discover_on_new).await?
+                configuration::discover(&connection, workspace, self).await?
             }
         };
         let (permission_modes, default_permission_mode) = self.inner.permissions.catalog(

@@ -413,7 +413,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             .map(|call| &call["params"]["prompt"])
             .collect::<Vec<_>>();
         assert_eq!(prompts.len(), 3);
-        assert_eq!(prompts[0][2]["resource"]["text"], "initial");
+        assert_eq!(prompts[0][1]["resource"]["text"], "initial");
         assert_eq!(prompts[2][0]["resource"]["text"], "additional");
         let session = worker
             .execution_store()
@@ -444,5 +444,63 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         .err()
         .unwrap()
         .is_code(ErrorCode::Conflict));
+    worker.shutdown().await.unwrap();
+}
+
+#[cfg(feature = "acp-antigravity")]
+#[tokio::test]
+async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let mut config = worker.config().read().unwrap().clone();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../agent/provider-acp/tests/fixtures/agy.py");
+    let log = home.path().join("agy.jsonl");
+    config.agent.agents.push(AgentDefinitionConfig {
+        id: "agy".into(),
+        name: "Agy".into(),
+        provider: Some(AgentProviderConfig::Antigravity {
+            launch: talos_config::ExternalAgentLaunchConfig {
+                command: Some("python3".into()),
+                args: vec![
+                    script.display().to_string(),
+                    log.display().to_string(),
+                    "--close".into(),
+                ],
+                env: Default::default(),
+            },
+        }),
+        ..Default::default()
+    });
+    worker
+        .agent_definitions()
+        .prepare_config(config)
+        .unwrap()
+        .publish();
+    let discover = async || {
+        worker
+            .environment()
+            .list_models(
+                context(),
+                ModelListParams {
+                    agent_id: Some("agy".into()),
+                    provider_kind: None,
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let (catalog, concurrent) = tokio::join!(discover(), discover());
+    assert_eq!(catalog.models, concurrent.models);
+    assert_eq!(catalog.models, discover().await.models);
+    assert_eq!(catalog.default_model_selection.model_ref.id, "default");
+    assert!(catalog.models.iter().any(|m| m.model.id == "opaque-small"));
+    let methods: Vec<_> = std::fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["method"].clone())
+        .filter(|method| method != "initialize")
+        .collect();
+    assert_eq!(methods, ["session/new", "session/close"]);
     worker.shutdown().await.unwrap();
 }

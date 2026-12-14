@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use agent_client_protocol::v2::schema;
 use agent_client_protocol::Error;
-use agent_protocol::TurnFileScope;
 use talos_agent::{
     AgentFuture, AgentOperationControl, AgentResult, AgentSession, AgentSessionContext,
     SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery, SessionTurnParams,
@@ -20,7 +19,7 @@ use crate::binding::Binding;
 use crate::connection::{Handle, Incoming, NativeSession, Peer, Session};
 use crate::interaction::Interaction;
 use crate::output::TurnOutput;
-use crate::{binding, input, ProviderInner};
+use crate::{binding, prompt, ProviderInner};
 
 /// A Talos Session can maintain its local binding without attaching to ACP.
 pub struct AcpSession {
@@ -59,6 +58,7 @@ struct PendingInteraction {
 /// SDK submission identity and the last observed foreground activity.
 /// Acceptance, user echoes and completion can arrive in either order.
 struct Foreground {
+    context: prompt::ContextRevision,
     output: TurnOutput,
     boundary: crate::native::TurnBoundary,
     delivery: Option<SessionTurnInputDelivery>,
@@ -152,20 +152,31 @@ impl AcpSession {
             _ = cancellation.requested() => return Err(crate::cancelled()),
             connection = self.provider.handle() => connection?,
         };
-        let native = match &prior {
-            Some(binding) => {
-                connection
-                    .resume(&binding.session_id, &cwd, self.work.clone())
-                    .await?
-            }
-            None => connection.create(&cwd, self.work.clone()).await?,
-        };
-        let binding =
-            prior.unwrap_or_else(|| Binding::new(cwd, native.session.session_id().to_string()));
-        if let Err(error) = binding.save(&self.binding_file) {
-            let _ = native.session.close().await;
-            return Err(error);
+        if cwd == self.context.workspace.root {
+            talos_fs::create_directory(&cwd, true)?;
         }
+        let instructions =
+            prompt::session_instructions(&self.context, connection.supports_system_prompt())
+                .await?;
+        let (binding, native) = match prior {
+            Some(binding) => {
+                let native = connection
+                    .resume(&binding.session_id, &cwd, self.work.clone(), instructions)
+                    .await?;
+                (binding, native)
+            }
+            None => {
+                let native = connection
+                    .create(&cwd, self.work.clone(), instructions)
+                    .await?;
+                let binding = Binding::new(cwd, native.session.session_id().to_string());
+                if let Err(error) = binding.save(&self.binding_file) {
+                    let _ = native.session.close().await;
+                    return Err(error);
+                }
+                (binding, native)
+            }
+        };
         Ok(LiveSession::new(connection, binding, native))
     }
 
@@ -194,7 +205,13 @@ impl AcpSession {
         let connection = self.provider.handle().await?;
         connection.v2()?;
         let native = connection
-            .resume(&binding.session_id, &binding.cwd, self.work.clone())
+            .resume(
+                &binding.session_id,
+                &binding.cwd,
+                self.work.clone(),
+                prompt::session_instructions(&self.context, connection.supports_system_prompt())
+                    .await?,
+            )
             .await?;
         *state = Some(LiveSession::new(
             connection.clone(),
@@ -322,15 +339,6 @@ impl AgentSession for AcpSession {
         {
             return Err(crate::cancelled());
         }
-        // Reuse Workspace bootstrap before the native Session receives its cwd.
-        let workspace_context = if turn.continuation.is_none() {
-            Some(
-                input::workspace_context(&turn.context, self.provider.memory_reader.as_ref())
-                    .await?,
-            )
-        } else {
-            None
-        };
         let mut state = self.live.lock().await;
         LiveSession::discard_disconnected(&mut state);
         // Another Worker sharing this home may have cleared or advanced the
@@ -398,21 +406,15 @@ impl AgentSession for AcpSession {
                     &self.binding_file,
                 )
                 .await?;
-            let capabilities = live.connection.prompt_capabilities();
-            let mut prompt = input::prompt(
-                &turn.initial_input,
-                || (self.provider.attachment_reader)(&self.context),
-                &file_scope(&turn),
-                &capabilities,
+            let (blocks, context) = prompt::build_turn(
+                &turn,
+                &self.provider.attachment_reader,
+                self.provider.memory_reader.as_ref(),
+                &live.binding.context,
+                live.connection.supports_system_prompt(),
+                &live.connection.prompt_capabilities(),
             )
             .await?;
-            live.connection
-                .observe_title(&live.binding.session_id, &prompt);
-            input::add_workspace(
-                &mut prompt,
-                workspace_context.expect("new Turn Workspace context"),
-                &capabilities,
-            );
             // Session setup and configuration responses use SDK ordered callbacks.
             // All preceding replay/state updates are already queued here; discard
             // that prefix before publishing this Turn's prompt, not after its echo.
@@ -430,8 +432,11 @@ impl AgentSession for AcpSession {
             {
                 return Err(crate::cancelled());
             }
-            live.submit(prompt)?;
+            live.connection
+                .observe_title(&live.binding.session_id, &blocks);
+            live.submit(blocks)?;
             Foreground {
+                context,
                 output: TurnOutput::new(turn.events.clone()),
                 boundary: Default::default(),
                 delivery: None,
@@ -465,12 +470,15 @@ impl AgentSession for AcpSession {
                     .output
                     .finish(AgentMessageStatus::Completed)
                     .await?;
+                let mut changed = live.binding.context != foreground.context;
+                live.binding.context = foreground.context;
                 if live.connection.can_fork() {
-                    foreground.boundary.record(
-                        &mut live.binding,
-                        &self.binding_file,
-                        &turn.context.turn_id,
-                    )?;
+                    changed |= foreground
+                        .boundary
+                        .record(&mut live.binding, &turn.context.turn_id);
+                }
+                if changed {
+                    live.binding.save(&self.binding_file)?;
                 }
                 cancel_guard.armed = false;
             }
@@ -558,12 +566,5 @@ impl AgentSession for AcpSession {
             state.take();
         }
         Ok(())
-    }
-}
-
-fn file_scope(turn: &SessionTurnParams) -> TurnFileScope {
-    TurnFileScope {
-        owner_user_id: turn.context.session.workspace.user_id.clone(),
-        project_id: turn.context.project_id.clone(),
     }
 }

@@ -19337,6 +19337,16 @@
     },
     "SubscriptionTerminatedNotification": {
       "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "message": {
           "type": "string"
         },

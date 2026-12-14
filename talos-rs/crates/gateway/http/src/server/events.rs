@@ -81,7 +81,7 @@ pub(super) async fn subscribe_timeline_events_handler(
                 .event("automation/changed")
                 .data(serde_json::to_string(&change)?)),
             TimelineSubscriptionMessage::Closed(closed) => {
-                timeline_subscription_closed_sse_event(closed)
+                timeline_subscription_closed_sse_event(*closed)
             }
         }
         .map_err(io::Error::other)
@@ -142,6 +142,7 @@ fn timeline_subscription_closed_sse_event(
     let data = serde_json::to_string(&SubscriptionTerminatedEvent {
         reason: map_subscription_close_reason(closed.reason),
         message: closed.message,
+        error: closed.error,
     })?;
     Ok(Event::default().event("subscription/terminated").data(data))
 }
@@ -151,6 +152,7 @@ fn map_subscription_close_reason(
 ) -> SubscriptionTerminatedReason {
     match reason {
         TimelineSubscriptionCloseReason::Completed => SubscriptionTerminatedReason::Completed,
+        TimelineSubscriptionCloseReason::Interrupted => SubscriptionTerminatedReason::Interrupted,
         TimelineSubscriptionCloseReason::ServerShutdown => {
             SubscriptionTerminatedReason::ServerShutdown
         }

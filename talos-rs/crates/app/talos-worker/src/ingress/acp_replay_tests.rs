@@ -1,6 +1,43 @@
 use super::*;
 
 #[tokio::test]
+async fn native_conversation_receives_only_changed_memory() {
+    let fixture = Fixture::new().await;
+    let memory = fixture.session.workspace.root.join("MEMORY.md");
+    let run = async |turn: &str, text: &str| {
+        invoke(
+            fixture.harness.as_ref(),
+            fixture.params("session-1", turn, text),
+        )
+        .await
+        .1
+    };
+    std::fs::write(&memory, "first note").unwrap();
+    assert!(matches!(
+        run("rejected", "reject").await,
+        AgentRunSettlement::Finished { result: Err(_), .. }
+    ));
+    finished(run("retry", "fast").await);
+    finished(run("unchanged", "fast").await);
+    std::fs::write(&memory, "updated note").unwrap();
+    finished(run("updated", "fast").await);
+    std::fs::remove_file(&memory).unwrap();
+    finished(run("removed", "fast").await);
+    finished(run("missing", "fast").await);
+    let calls = fixture.requests();
+    let prompts = prompt_blocks(&calls);
+    assert_eq!(
+        prompts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+        [2, 2, 1, 2, 2, 1]
+    );
+    assert_eq!(prompts[0][1], prompts[1][1]);
+    assert!(prompts[3][1]["resource"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("updated note"));
+}
+
+#[tokio::test]
 async fn abandoned_v1_load_releases_on_response_without_native_close() {
     check_abandoned_replay("agy.py", "cancel").await;
 }

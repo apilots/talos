@@ -210,6 +210,10 @@ pub(crate) struct Session {
     routes: Routes,
 }
 
+fn system_prompt(text: String) -> api::SystemPrompt {
+    api::SystemPrompt::new(vec![api::ContentBlock::from(text)])
+}
+
 impl Peer {
     pub(crate) fn prompt_capabilities(&self) -> schema::PromptCapabilities {
         let source = &self.capabilities.prompt_capabilities;
@@ -220,26 +224,23 @@ impl Peer {
         result
     }
 
+    pub(crate) async fn probe(&self, cwd: &Path) -> AgentResult<Vec<schema::SessionConfigOption>> {
+        let response = self
+            .connection
+            .send_request(api::NewSessionRequest::new(cwd.to_owned()))
+            .block_task()
+            .await
+            .map_err(sdk_error)?;
+        self.close(&response.session_id.0)
+            .await
+            .map_err(sdk_error)?;
+        options(response.config_options.unwrap_or_default()).map_err(sdk_error)
+    }
+
     pub(crate) async fn discover(
         &self,
         cwd: &Path,
-        discover_on_new: bool,
     ) -> AgentResult<Vec<schema::SessionConfigOption>> {
-        if self.capabilities.session_capabilities.options.is_none() {
-            if discover_on_new && self.can_close() {
-                let response = self
-                    .connection
-                    .send_request(api::NewSessionRequest::new(cwd.to_owned()))
-                    .block_task()
-                    .await
-                    .map_err(sdk_error)?;
-                self.close(&response.session_id.0)
-                    .await
-                    .map_err(sdk_error)?;
-                return options(response.config_options.unwrap_or_default()).map_err(sdk_error);
-            }
-            return Ok(Vec::new());
-        }
         let response = self
             .connection
             .send_request(api::SessionOptionsRequest::new(cwd))
@@ -249,10 +250,18 @@ impl Peer {
         options(response.config_options.unwrap_or_default()).map_err(sdk_error)
     }
 
-    pub(crate) async fn create(&self, routes: &Routes, cwd: &Path) -> AgentResult<NativeSession> {
+    pub(crate) async fn create(
+        &self,
+        routes: &Routes,
+        cwd: &Path,
+        instructions: Option<String>,
+    ) -> AgentResult<NativeSession> {
         let response = self
             .connection
-            .send_request(api::NewSessionRequest::new(cwd.to_owned()))
+            .send_request(
+                api::NewSessionRequest::new(cwd.to_owned())
+                    .system_prompt(instructions.map(system_prompt)),
+            )
             .block_task()
             .await
             .map_err(sdk_error)?;
@@ -298,14 +307,21 @@ impl Peer {
         cwd: &Path,
         id: schema::SessionId,
         replay: bool,
+        instructions: Option<String>,
     ) -> AgentResult<v1::SentRequest<(connection::Session, Vec<schema::SessionConfigOption>)>> {
         let request = if !replay && self.capabilities.session_capabilities.resume.is_some() {
             self.connection
-                .send_request(api::ResumeSessionRequest::new(id.0.clone(), cwd.to_owned()))
+                .send_request(
+                    api::ResumeSessionRequest::new(id.0.clone(), cwd.to_owned())
+                        .system_prompt(instructions.map(system_prompt)),
+                )
                 .map(|response| Ok(response.config_options))
         } else if self.capabilities.load_session {
             self.connection
-                .send_request(api::LoadSessionRequest::new(id.0.clone(), cwd.to_owned()))
+                .send_request(
+                    api::LoadSessionRequest::new(id.0.clone(), cwd.to_owned())
+                        .system_prompt(instructions.map(system_prompt)),
+                )
                 .map(|response| Ok(response.config_options))
         } else {
             return Err(TalosError::new(

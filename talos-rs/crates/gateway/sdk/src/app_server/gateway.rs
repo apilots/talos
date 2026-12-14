@@ -78,39 +78,27 @@ macro_rules! impl_app_server_gateway_client {
                     return self.open_product_timeline(request).await;
                 }
                 let session_id = request.session_id.clone();
-                let response = self.subscribe_timeline(request).await?;
-                let subscription_id = response.subscription_id.clone();
                 let (tx, rx) = mpsc::channel(256);
+                let (close, close_rx) = oneshot::channel();
                 let (message_queue_tx, message_queue_rx) = mpsc::channel(256);
                 let (automation_tx, automation_rx) = mpsc::channel(256);
-                {
-                    let mut streams = self.subscription_senders.lock().await;
-                    let buffered_events = self
-                        .pending_subscription_events
-                        .lock()
-                        .await
-                        .remove(&subscription_id)
-                        .unwrap_or_default();
-                    for event in buffered_events {
-                        if event.event.identity().session_id == session_id
-                            && tx.try_send(event).is_err()
-                        {
-                            break;
-                        }
-                    }
-                    streams.insert(
-                        subscription_id,
-                        SubscriptionStream {
-                            session_id,
-                            sender: tx,
-                            message_queue_sender: message_queue_tx,
-                            automation_sender: automation_tx,
-                        },
-                    );
-                }
+                let route = SubscriptionStream {
+                    close: Some(close),
+                    session_id,
+                    sender: tx,
+                    message_queue_sender: message_queue_tx,
+                    automation_sender: automation_tx,
+                };
+                let value = self.request_stdio("event/subscribe", request, Some(route)).await?;
+                let response = serde_json::from_value(value).map_err(|error| {
+                    TalosError::internal_with_source(
+                        "App-server communication failed; technical details were withheld.",
+                        error,
+                    )
+                })?;
                 Ok(TimelineStreamSubscription {
                     response,
-                    stream: TimelineEventStream::new(rx),
+                    stream: TimelineEventStream::with_close_error(rx, close_rx),
                     message_queue_changes: MessageQueueChangeStream::new(message_queue_rx),
                     automation_changes: AutomationChangeStream::new(automation_rx),
                 })
@@ -139,10 +127,6 @@ macro_rules! impl_app_server_gateway_client {
                     });
                 }
                 self.subscription_senders
-                    .lock()
-                    .await
-                    .remove(&request.subscription_id);
-                self.pending_subscription_events
                     .lock()
                     .await
                     .remove(&request.subscription_id);
