@@ -110,7 +110,7 @@ impl PendingActionState {
                     },
                 )),
             ),
-            UserActionParams::DynamicToolResult(_) => None,
+            UserActionParams::DynamicToolResult(_) | UserActionParams::Form(_) => None,
         }
     }
 
@@ -141,7 +141,7 @@ impl PendingActionState {
             UserActionParams::Question(params) => params.options.len() + 1,
             UserActionParams::SandboxApproval(params) => params.available_decisions.len(),
             UserActionParams::ExternalPermission(params) => params.options.len() + 1,
-            UserActionParams::DynamicToolResult(_) => 0,
+            UserActionParams::DynamicToolResult(_) | UserActionParams::Form(_) => 0,
         }
     }
 
@@ -220,6 +220,10 @@ impl PendingActionState {
                 ));
                 lines
             }
+            UserActionParams::Form(params) => vec![Line::from(format!(
+                "Form \"{}\" requires Web or Desktop input.",
+                params.title
+            ))],
             UserActionParams::DynamicToolResult(params) => vec![Line::from(format!(
                 "{} is waiting for an external tool result.",
                 params.tool_name

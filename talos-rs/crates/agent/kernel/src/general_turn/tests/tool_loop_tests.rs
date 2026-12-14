@@ -850,6 +850,126 @@ async fn live_input_waits_for_the_original_tool_batch_across_user_actions() {
     assert_eq!(result.metrics.model_rounds, 2);
 }
 
+#[tokio::test]
+async fn ask_user_form_suspends_and_resumes_through_kernel_tool_loop() {
+    let tool_registry = Arc::new(ToolRegistry::new());
+    talos_tools::register_core_local_tools(tool_registry.as_ref());
+    let workspace_dir = test_workspace_dir();
+    let memory_store = Arc::new(TestMemoryStore::new());
+    let mut config = workspace_kernel_config(&workspace_dir);
+    config.prompt.bootstrap.enabled = false;
+    let mut ctx = build_ctx_with_stream_for_session("s-form", None);
+    memory_store.set_session_id(ctx.session_id.clone());
+    ctx.session_prompt_context_source = memory_store.clone();
+    ctx.session_artifact_store = memory_store.clone();
+    ctx.memory_progress_store = memory_store.clone();
+    ctx.transcript_service = memory_store.clone();
+    let form_args = json!({
+        "title": "Deploy Form",
+        "fields": [{
+            "name": "replicas",
+            "label": "Replicas",
+            "required": true,
+            "kind": { "type": "number", "integer": true, "minimum": 1, "maximum": 5 }
+        }]
+    });
+    let initial = super::super::run_general_turn_with_resume(
+        &mut ctx,
+        "talos",
+        "assistant",
+        "Collect deployment form.",
+        Arc::new(ScriptedProvider::new("form", move |round, request| {
+            assert_eq!(round, 0);
+            Ok(tool_response(
+                request.model,
+                "",
+                ReasoningOutput::default(),
+                vec![FunctionCall::new(
+                    "call-form",
+                    "AskUserForm",
+                    form_args.clone(),
+                )],
+            ))
+        })),
+        tool_registry.clone(),
+        tool_registry.clone(),
+        memory_store,
+        missing_user_workspace_memory(),
+        &config,
+        None,
+        Some(skill_options_from_config(&workspace_dir, &config)),
+        None,
+        crate::test_run_tasks(),
+    )
+    .await
+    .expect("form should suspend the turn");
+    let initial_metrics = initial.metrics().clone();
+    let GeneralTurnOutcome::Waiting { pending_action, .. } = initial.outcome else {
+        panic!("form should produce one pending user action");
+    };
+    let pending = *pending_action;
+    assert!(matches!(
+        pending.params,
+        talos_types::UserActionParams::Form(ref form) if form.title == "Deploy Form"
+    ));
+
+    let prepared = prepared_general_turn(
+        "s-form",
+        "turn-form",
+        vec![ChatMessage::user("Continue after form.")],
+        "s-form",
+        None,
+    );
+    let resume = AgentKernelContinuation::UserAction(AgentKernelUserActionContinuation {
+        call_id: pending.call_id.clone(),
+        tool_name: pending.tool_name.clone(),
+        response: talos_types::UserActionResponse::Form(talos_types::UserFormResponse::Submitted {
+            values: std::collections::BTreeMap::from([(
+                "replicas".into(),
+                talos_types::UserFormValue::Number(talos_types::UserFormNumber::new(3.0).unwrap()),
+            )]),
+        }),
+        sandbox_request_fingerprint: None,
+        original_call: Some(AgentKernelContinuationToolCall {
+            item_id: None,
+            call_id: pending.call_id,
+            tool_name: pending.tool_name,
+            arguments: pending.arguments.into(),
+            reasoning_continuation: None,
+        }),
+        tool_calls: pending.tool_calls,
+        tool_messages: pending.tool_messages,
+        deferred_tool_calls: pending.deferred_tool_calls,
+        deferred_inputs: crate::DeferredTurnInputs::new(Vec::new(), |_| async { Ok(Vec::new()) }),
+        replay_dynamic_tool_results: HashMap::new(),
+        execution_metrics: initial_metrics,
+    });
+    let resumed = execute_general_turn_loop_with_resume(
+        prepared,
+        Arc::new(ScriptedProvider::new("form", |round, request| {
+            assert_eq!(round, 0);
+            let tool_msg = request
+                .messages
+                .iter()
+                .find(|m| {
+                    m.role == talos_llm_provider::Role::Tool
+                        && m.name.as_deref() == Some("AskUserForm")
+                })
+                .expect("form tool result must be replayed");
+            assert!(tool_msg.content.contains("submitted"));
+            assert!(tool_msg.content.contains("replicas"));
+            Ok(stop_response(request.model, "Deployed with 3 replicas."))
+        })),
+        tool_registry,
+        &config,
+        Some(resume),
+    )
+    .await
+    .expect("form resume should complete the turn");
+    assert_eq!(resumed.output_text, "Deployed with 3 replicas.");
+    assert_eq!(resumed.stop_reason, StopReason::EndTurn);
+}
+
 fn execution_mode_question_args() -> serde_json::Value {
     json!({
         "header": "Execution Mode",

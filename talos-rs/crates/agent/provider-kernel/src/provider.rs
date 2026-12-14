@@ -100,6 +100,7 @@ impl KernelAgentProvider {
             user_actions: vec![
                 AgentUserActionKind::DynamicToolResult,
                 AgentUserActionKind::Question,
+                AgentUserActionKind::Form,
                 AgentUserActionKind::SandboxApproval,
             ],
             durable_continuation: true,

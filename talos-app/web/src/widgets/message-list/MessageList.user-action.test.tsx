@@ -107,4 +107,68 @@ describe("MessageList user actions", () => {
     expect(target?.querySelector('[data-user-action="true"]')).not.toBeNull();
   });
 
+  it("renders a form user action in pending and finished timeline states without duplicating its prompt", () => {
+    const title = "Deploy Config";
+    const formAction = {
+      actionId: "form-1",
+      itemId: "form-item",
+      callId: "call-form",
+      state: "pending" as const,
+      params: {
+        type: "form" as const,
+        params: {
+          title,
+          description: "Set rollout options",
+          fields: [
+            {
+              name: "confirm",
+              label: "Confirm",
+              description: null,
+              required: true,
+              kind: { type: "boolean" as const, default: true },
+            },
+          ],
+        },
+      },
+    };
+    const blocks = [{
+      id: "turn-form",
+      kind: "timeline" as const,
+      live: true,
+      items: [{
+        itemId: "form-item",
+        kind: "tool_call" as const,
+        phase: "acting" as const,
+        status: "waitingForInput" as const,
+        callId: "call-form",
+        toolName: title,
+        arguments: null,
+        progress: [],
+        startedAtMs: 1,
+        prompt: "Set rollout options",
+      }],
+    }];
+    const { getByText, getAllByText, rerender } = render(
+      <MessageList
+        blocks={blocks}
+        emptyDetail=""
+        emptyTitle=""
+        pendingUserAction={formAction}
+        renderUserAction={(action) => <UserActionPanel action={action} onSubmit={() => undefined} />}
+      />,
+    );
+    expect(getAllByText("Set rollout options")).toHaveLength(1);
+
+    rerender(
+      <MessageList
+        blocks={blocks}
+        emptyDetail=""
+        emptyTitle=""
+        pendingUserAction={{ ...formAction, state: "resolved" }}
+        renderUserAction={(action) => <UserActionPanel action={action} onSubmit={() => undefined} />}
+      />,
+    );
+    expect(getByText("Completed.")).toBeTruthy();
+  });
+
 });

@@ -123,6 +123,7 @@ where
                         talos_types::UserActionResponse::Question(_) => {
                             AgentUserActionKind::Question
                         }
+                        talos_types::UserActionResponse::Form(_) => AgentUserActionKind::Form,
                         talos_types::UserActionResponse::ExternalPermission(_) => {
                             AgentUserActionKind::ExternalPermission
                         }
@@ -152,6 +153,7 @@ where
                 AgentUserActionKind::DynamicToolResult
             }
             talos_types::UserActionParams::Question(_) => AgentUserActionKind::Question,
+            talos_types::UserActionParams::Form(_) => AgentUserActionKind::Form,
             talos_types::UserActionParams::ExternalPermission(_) => {
                 AgentUserActionKind::ExternalPermission
             }

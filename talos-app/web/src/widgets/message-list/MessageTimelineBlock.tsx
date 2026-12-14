@@ -125,9 +125,10 @@ export function MessageTimelineBlock({
                 }
                 const action = pendingUserAction?.itemId === row.itemId ? pendingUserAction : undefined;
                 const panel = action && renderUserAction?.(action);
-                const permission = action?.params.type === "externalPermission" && action.params.params;
-                const repeatedPrompt = panel && permission && row.kind === "tool_call" &&
-                  (row.prompt === permission.title || row.prompt === permission.description);
+                const headerParams = (action?.params.type === "externalPermission" || action?.params.type === "form")
+                  ? action.params.params : undefined;
+                const repeatedPrompt = panel && headerParams && row.kind === "tool_call" &&
+                  (row.prompt === headerParams.title || row.prompt === headerParams.description);
                 return (
                   <TimelineStep
                     item={repeatedPrompt ? { ...row, prompt: undefined } : row} itemKey={itemKey} key={itemKey} live={live}

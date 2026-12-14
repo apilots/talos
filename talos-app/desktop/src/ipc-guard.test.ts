@@ -102,6 +102,26 @@ describe("desktop IPC guard", () => {
     expect(() => submit({ type: "unknown" })).toThrow();
   });
 
+  it("accepts form submissions and cancellations through turn input", () => {
+    const submit = (response: unknown) => assertDesktopRendererInvoke("turn/input", {
+      identity: { sessionId: "session-1", turnId: "turn-1" },
+      input: {
+        type: "userActionResponse",
+        actionId: "action-1",
+        response: { type: "form", response },
+      },
+      clientRequestId: null,
+    });
+    for (const response of [
+      { type: "submitted", values: { email: { type: "text", value: "ops@example.com" } } },
+      { type: "cancelled" },
+    ] satisfies AppProtocol.UserFormResponse[]) {
+      expect(() => submit(response)).not.toThrow();
+    }
+    expect(() => submit({ type: "submitted" })).toThrow();
+    expect(() => submit({ type: "declined" })).toThrow();
+  });
+
   it("allows message queue methods with transport-level params", () => {
     expect(() => assertDesktopRendererInvoke("messageQueue/add", {
       sessionId: "session-1",

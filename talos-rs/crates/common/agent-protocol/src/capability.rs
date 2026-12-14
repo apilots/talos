@@ -12,6 +12,7 @@ pub enum AgentUserContentKind {
 pub enum AgentUserActionKind {
     DynamicToolResult,
     Question,
+    Form,
     SandboxApproval,
     ExternalPermission,
 }

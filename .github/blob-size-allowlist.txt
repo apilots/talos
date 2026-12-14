@@ -1,1 +1,2 @@
 # Repository-relative paths for intentional blobs larger than 500 KiB.
+talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json

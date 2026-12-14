@@ -250,6 +250,17 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
     OneofSpec::harness("git_placement_status", "GitPlacementNotice", "talos_agent_api::GitPlacementStatus", &[("started", VariantShape::TrueOnly), ("failed", VariantShape::Named("error"))]),
     OneofSpec::harness("prompt_warning", "PromptWarningNotice", "talos_agent_api::PromptWarning", &[("bootstrap_file_missing", VariantShape::Named("file")), ("bootstrap_file_dropped", VariantShape::Named("file")), ("dynamic_sections_dropped", VariantShape::Named("count"))]),
     OneofSpec::harness("user_action_params", "PendingUserAction", "talos_types::UserActionParams", &[("dynamic_tool_name", VariantShape::Wrapped("DynamicToolResult", "talos_types::DynamicToolResultParams", "tool_name"))]),
+    OneofSpec::harness("user_form_field_kind", "UserFormField", "talos_types::UserFormFieldKind", &[
+        ("text", VariantShape::Struct { rename: None, rules: &[] }),
+        ("single_select", VariantShape::Struct { rename: None, rules: &[] }),
+        ("multi_select", VariantShape::Struct { rename: None, rules: &[("default", FieldRule::Expr { enc: "default.map(|values| pb::UserFormMultiSelectDefault { values })", dec: "value.default.map(|d| d.values)" })] }),
+        ("boolean", VariantShape::Struct { rename: None, rules: &[] }),
+        ("number", VariantShape::Struct { rename: None, rules: &[
+            ("minimum", FieldRule::Expr { enc: "minimum.map(|v| v.get())", dec: "value.minimum.map(talos_types::UserFormNumber::new).transpose()?" }),
+            ("maximum", FieldRule::Expr { enc: "maximum.map(|v| v.get())", dec: "value.maximum.map(talos_types::UserFormNumber::new).transpose()?" }),
+            ("default", FieldRule::Expr { enc: "default.map(|v| v.get())", dec: "value.default.map(talos_types::UserFormNumber::new).transpose()?" }),
+        ] }),
+    ]),
     OneofSpec::harness("block_content", "MessageBlock", "talos_agent_api::AgentMessageBlockContent", &[("reasoning", VariantShape::Wrapped("Reasoning", "talos_agent_api::AgentReasoning", "text")), ("execution_summary", VariantShape::Wrapped("ExecutionSummary", "talos_agent_api::AgentExecutionSummary", "text"))]).fallible_encode(),
     OneofSpec::harness("tool_call_arguments", "ToolCall", "talos_agent_api::AgentToolCallArguments", &[("json_fragment", VariantShape::RenamedNamed("Streaming", "json_fragment")), ("complete", VariantShape::Named("value"))]).fallible_encode(),
     OneofSpec {
@@ -517,6 +528,9 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("GitPlacementNotice", "talos_agent_api::GitPlacementNotice", HARNESS_INV, false, true),
     StructSpec::new("SystemNotice", "talos_agent_api::AgentSystemNotice", HARNESS_INV, false, true),
     StructSpec::new("ExternalPermissionOption", "talos_types::ExternalPermissionOption", HARNESS_INV, false, true),
+    StructSpec::new("UserFormOption", "talos_types::UserFormOption", HARNESS_INV, false, false),
+    StructSpec::new("UserFormField", "talos_types::UserFormField", HARNESS_INV, false, true),
+    StructSpec::new("UserForm", "talos_types::UserFormParams", HARNESS_INV, false, true).named("user_form"),
     StructSpec::new("ExternalPermission", "talos_types::ExternalPermissionParams", HARNESS_INV, false, true)
         .rules(&[("subject", FieldRule::Expr {
             enc: "value.subject.map(|s| encode_external_permission_subject_infallible(*s))",
@@ -570,6 +584,7 @@ pub const ONEOF_SPECS: &[OneofSpec] = &[
     OneofSpec::harness("agent_config_value", "AgentConfigValue", "talos_types::AgentConfigValue", &[]),
     OneofSpec::harness("external_permission_subject", "ExternalPermissionSubject", "talos_types::ExternalPermissionSubject", &[("other_kind", VariantShape::RenamedNamed("Other", "kind"))]),
     OneofSpec::harness("external_permission_response", "ExternalPermissionResponse", "talos_types::ExternalPermissionResponse", &[("option_id", VariantShape::RenamedNamed("SelectedOption", "option_id"))]),
+    OneofSpec::harness("user_form_response", "UserFormResponse", "talos_types::UserFormResponse", &[("submitted", VariantShape::Struct { rename: None, rules: &[] })]),
     OneofSpec::harness("settlement", "Settlement", "crate::AgentRunSettlement", &[
         ("waiting", VariantShape::Struct { rename: Some("WaitingForInput"), rules: &[] }),
         ("finished", VariantShape::Struct { rename: None, rules: &[("result", FieldRule::Expr {

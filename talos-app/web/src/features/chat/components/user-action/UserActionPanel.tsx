@@ -4,6 +4,7 @@ import type {
 } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
 
+import { FormPanel } from "./FormPanel";
 import { QuestionPanel } from "./QuestionPanel";
 import { SandboxApprovalPanel } from "./SandboxApprovalPanel";
 import { Button } from "@/shared/ui/Button";
@@ -31,6 +32,16 @@ export function UserActionPanel({
           disabled={disabled || !isActionable}
           error={error}
           onSubmit={(answer) => onSubmit({ type: "question", response: answer })}
+          params={action.params.params}
+        />
+      );
+      break;
+    case "form":
+      content = (
+        <FormPanel
+          disabled={disabled || !isActionable}
+          error={error}
+          onSubmit={(response) => onSubmit({ type: "form", response })}
           params={action.params.params}
         />
       );

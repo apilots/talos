@@ -436,6 +436,16 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
 }
 
 #[test]
+fn kernel_provider_advertises_form_user_action_capability() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let provider = provider(temp_dir.path());
+    assert!(provider
+        .capabilities()
+        .user_actions
+        .contains(&talos_agent::AgentUserActionKind::Form));
+}
+
+#[test]
 fn kernel_provider_rejects_capabilities_the_adapter_cannot_execute() {
     let temp_dir = tempfile::tempdir().unwrap();
     let mut params = provider_params(temp_dir.path(), Arc::new(FileKernelSessionArtifactStore));

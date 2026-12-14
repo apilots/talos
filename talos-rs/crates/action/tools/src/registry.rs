@@ -308,6 +308,18 @@ impl ToolRegistry {
             "AskUserQuestion" => {
                 Self::input_contains_any(request, &["clarify", "question", "ask", "need info"])
             }
+            "AskUserForm" => Self::input_contains_any(
+                request,
+                &[
+                    "form",
+                    "clarify",
+                    "question",
+                    "ask",
+                    "need info",
+                    "input",
+                    "fill",
+                ],
+            ),
             _ => matches!(spec.visibility, ToolVisibility::DefaultVisible),
         }
     }

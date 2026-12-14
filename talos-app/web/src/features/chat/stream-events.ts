@@ -828,6 +828,8 @@ function userActionToolName(action: PendingUserAction) {
       return action.params.params.toolName;
     case "question":
       return "AskUserQuestion";
+    case "form":
+      return action.params.params.title;
     case "externalPermission":
       return action.params.params.title;
     case "sandboxApproval":
@@ -841,6 +843,8 @@ function userActionPrompt(action: PendingUserAction) {
       return undefined;
     case "question":
       return action.params.params.question;
+    case "form":
+      return action.params.params.description ?? action.params.params.title;
     case "externalPermission":
       return action.params.params.description ?? action.params.params.title;
     case "sandboxApproval":
