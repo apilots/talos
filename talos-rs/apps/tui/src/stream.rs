@@ -324,6 +324,7 @@ impl TuiApp {
             client
                 .observe_turn(&session_id, turn_id, since_event_id)
                 .await
+                .map(talos_sdk::TimelineEventStream::into_inner)
         });
         self.pending_reconnect = Some(PendingReconnect { task, start_error });
     }

@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 
 pub struct TimelineEventStream {
     receiver: mpsc::Receiver<TimelineEvent>,
+    close: Option<tokio::sync::oneshot::Receiver<talos_error::ApiError>>,
 }
 
 pub struct TimelineStreamSubscription {
@@ -42,14 +43,32 @@ pub type MessageQueueChangeStream = ChangeStream<talos_types::MessageQueueChange
 
 impl TimelineEventStream {
     pub fn new(receiver: mpsc::Receiver<TimelineEvent>) -> Self {
-        Self { receiver }
+        Self {
+            receiver,
+            close: None,
+        }
+    }
+
+    pub fn with_close_error(
+        receiver: mpsc::Receiver<TimelineEvent>,
+        close: tokio::sync::oneshot::Receiver<talos_error::ApiError>,
+    ) -> Self {
+        Self {
+            receiver,
+            close: Some(close),
+        }
     }
 
     pub async fn recv(&mut self) -> TalosResult<TimelineEvent> {
-        self.receiver
-            .recv()
-            .await
-            .ok_or_else(|| TalosError::internal("timeline event stream closed"))
+        if let Some(event) = self.receiver.recv().await {
+            return Ok(event);
+        }
+        if let Some(close) = self.close.take() {
+            if let Ok(error) = close.await {
+                return Err(error.into());
+            }
+        }
+        Err(TalosError::internal("timeline event stream closed"))
     }
 
     pub fn into_inner(self) -> mpsc::Receiver<TimelineEvent> {

@@ -15,6 +15,7 @@ impl EmbeddedServerClient {
         let subscription_id = response.subscription_id.clone();
         let mut events = subscription.events;
         let (tx, rx) = tokio::sync::mpsc::channel(256);
+        let (close_tx, close_rx) = tokio::sync::oneshot::channel();
         let (message_queue_tx, message_queue_rx) = tokio::sync::mpsc::channel(256);
         let (automation_tx, automation_rx) = tokio::sync::mpsc::channel(256);
         let mut subscriptions = self
@@ -48,7 +49,12 @@ impl EmbeddedServerClient {
                             return;
                         }
                     }
-                    TimelineSubscriptionMessage::Closed(_) => return,
+                    TimelineSubscriptionMessage::Closed(closed) => {
+                        if let Some(error) = closed.error {
+                            let _ = close_tx.send(error);
+                        }
+                        return;
+                    }
                 }
             }
         });
@@ -57,7 +63,7 @@ impl EmbeddedServerClient {
         }
         Ok(TimelineStreamSubscription {
             response,
-            stream: TimelineEventStream::new(rx),
+            stream: TimelineEventStream::with_close_error(rx, close_rx),
             message_queue_changes: MessageQueueChangeStream::new(message_queue_rx),
             automation_changes: AutomationChangeStream::new(automation_rx),
         })

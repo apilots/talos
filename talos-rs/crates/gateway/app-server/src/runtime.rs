@@ -642,6 +642,7 @@ async fn forward_subscription(
                     &session_id,
                     map_subscription_close_reason(closed.reason),
                     &closed.message,
+                    closed.error,
                     &outgoing_tx,
                 )
                 .await;
@@ -654,6 +655,7 @@ async fn forward_subscription(
         &session_id,
         SubscriptionTerminatedReason::Interrupted,
         "event subscription closed without a close reason",
+        None,
         &outgoing_tx,
     )
     .await;

@@ -125,7 +125,10 @@ async fn waiting_finishes_with_the_latest_usage_while_the_stream_is_still_open()
     let mut observation = ExecObservation::default();
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(1),
-        render_timeline_events(receiver, &mut observation),
+        render_timeline_events(
+            talos_sdk::TimelineEventStream::new(receiver),
+            &mut observation,
+        ),
     )
     .await
     .expect("waiting should stop before the sender is dropped");
@@ -138,9 +141,12 @@ async fn exec_reports_a_stream_that_closes_without_a_terminal_event() {
     let (sender, receiver) = mpsc::channel(1);
     drop(sender);
     let mut observation = ExecObservation::default();
-    assert!(render_timeline_events(receiver, &mut observation)
-        .await
-        .is_err());
+    assert!(render_timeline_events(
+        talos_sdk::TimelineEventStream::new(receiver),
+        &mut observation
+    )
+    .await
+    .is_err());
     assert_eq!(observation.metrics, None);
 }
 
@@ -500,4 +506,49 @@ fn definition_commands_do_not_start_a_second_executor() {
         let command = Cli::try_parse_from(args).unwrap().command.unwrap();
         assert!(!product_only(&command));
     }
+}
+
+#[tokio::test]
+async fn exec_preserves_the_typed_cleanup_error_when_observation_ends() {
+    let (sender, receiver) = mpsc::channel(2);
+    let mut event = timeline_event(AgentEventPayload::MetricsUpdated(AgentRunMetrics::default()));
+    sender.send(event.clone()).await.unwrap();
+    event.event = talos_sdk::TimelineEventPayload::SystemNotice(talos_sdk::TimelineSystemNotice {
+        identity: AgentTurnRef::new("session-1", "turn-1"),
+        occurred_at: 2,
+        notice: talos_sdk::AgentSystemNotice {
+            level: talos_types::TalosTimelineNoticeLevel::Warning,
+            content: talos_sdk::SystemNoticeContent::Error(
+                talos_error::TalosError::new(
+                    ErrorCode::RunCleanupUnconfirmed,
+                    "Worker cleanup remains unconfirmed.",
+                )
+                .to_api_error(),
+            ),
+        },
+    });
+    sender.send(event).await.unwrap();
+    let (close_tx, close_rx) = tokio::sync::oneshot::channel();
+    close_tx
+        .send(
+            talos_error::TalosError::new(
+                ErrorCode::RunCleanupUnconfirmed,
+                "Worker cleanup remains unconfirmed.",
+            )
+            .to_api_error(),
+        )
+        .unwrap();
+    drop(sender);
+
+    let mut observation = ExecObservation::default();
+    let error = render_timeline_events(
+        talos_sdk::TimelineEventStream::with_close_error(receiver, close_rx),
+        &mut observation,
+    )
+    .await
+    .unwrap_err();
+    assert!(error
+        .downcast_ref::<talos_error::TalosError>()
+        .is_some_and(|error| error.is_code(ErrorCode::RunCleanupUnconfirmed)));
+    assert!(observation.metrics.is_some());
 }

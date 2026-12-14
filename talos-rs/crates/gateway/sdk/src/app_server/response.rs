@@ -1,14 +1,10 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+use super::PendingResponses;
 
 use serde_json::Value;
 use talos_app_protocol::events::{SubscriptionTerminatedNotification, TimelineEventNotification};
 use talos_app_protocol::jsonrpc::JsonRpcNotification;
 use talos_error::{ApiError, TalosError, TalosResult};
 use talos_types::ApiResponse;
-use tokio::sync::{oneshot, Mutex};
-
-type PendingResponses = Arc<Mutex<HashMap<i32, oneshot::Sender<TalosResult<Value>>>>>;
 
 pub(super) fn decode_subscription_terminated(
     notification: &JsonRpcNotification,
@@ -87,13 +83,15 @@ fn map_api_error(error: ApiError) -> TalosError {
     error.into()
 }
 
-pub(super) async fn fail_pending_responses(pending_responses: &PendingResponses, message: String) {
+pub(super) fn fail_pending_responses(pending_responses: &PendingResponses, message: String) {
     let pending = {
-        let mut guard = pending_responses.lock().await;
+        let mut guard = pending_responses
+            .lock()
+            .expect("app-server pending responses");
         std::mem::take(&mut *guard)
     };
-    for (_, sender) in pending {
-        let _ = sender.send(Err(TalosError::internal(
+    for (_, response) in pending {
+        let _ = response.sender.send(Err(TalosError::internal(
             "App-server connection stopped before the request completed.",
         )
         .context(&message)));

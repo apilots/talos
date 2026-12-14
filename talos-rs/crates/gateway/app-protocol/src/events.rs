@@ -42,6 +42,9 @@ pub struct SubscriptionTerminatedNotification {
     pub session_id: String,
     pub reason: SubscriptionTerminatedReason,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<talos_error::ApiError>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -54,6 +57,9 @@ pub struct ConfigWarningEvent {
 pub struct SubscriptionTerminatedEvent {
     pub reason: SubscriptionTerminatedReason,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<talos_error::ApiError>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

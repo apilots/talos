@@ -1,7 +1,10 @@
 //! SDK request serialization and response correlation; transport policy stays private.
 
 use super::credentials::actor_credentials_for_method;
-use super::{AppServerClient, APP_SERVER_PLUGIN_REQUEST_TIMEOUT, APP_SERVER_REQUEST_TIMEOUT};
+use super::{
+    AppServerClient, PendingResponse, PendingResponses, SubscriptionStream,
+    APP_SERVER_PLUGIN_REQUEST_TIMEOUT, APP_SERVER_REQUEST_TIMEOUT,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use talos_app_protocol::jsonrpc::{JsonRpcRequest, RequestId};
@@ -9,6 +12,20 @@ use talos_app_protocol::requests::ActorCredentials;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
+
+struct PendingRequest {
+    responses: PendingResponses,
+    id: i32,
+}
+
+impl Drop for PendingRequest {
+    fn drop(&mut self) {
+        self.responses
+            .lock()
+            .expect("app-server pending responses")
+            .remove(&self.id);
+    }
+}
 
 impl AppServerClient {
     pub(super) async fn request_typed<P, T>(&mut self, method: &str, params: P) -> TalosResult<T>
@@ -32,6 +49,18 @@ impl AppServerClient {
         if let Some(http) = &self.product_http {
             return http.request(method, params).await;
         }
+        self.request_stdio(method, params, None).await
+    }
+
+    pub(super) async fn request_stdio<P>(
+        &mut self,
+        method: &str,
+        params: P,
+        stream: Option<SubscriptionStream>,
+    ) -> TalosResult<Value>
+    where
+        P: serde::Serialize,
+    {
         let id = self.next_request_id();
         let params = serde_json::to_value(params).map_err(|error| {
             TalosError::internal_with_source(
@@ -43,11 +72,15 @@ impl AppServerClient {
         request.actor_credentials = self.actor_credentials_for_request(method);
         request.computer_id = self.computer_id.clone();
         let (tx, rx) = oneshot::channel();
-        self.pending_responses.lock().await.insert(id, tx);
-        if let Err(error) = self.write_json(&request).await {
-            self.pending_responses.lock().await.remove(&id);
-            return Err(error);
-        }
+        self.pending_responses
+            .lock()
+            .expect("app-server pending responses")
+            .insert(id, PendingResponse { sender: tx, stream });
+        let _pending = PendingRequest {
+            responses: self.pending_responses.clone(),
+            id,
+        };
+        self.write_json(&request).await?;
         let timeout = match method {
             "plugin/install" | "plugin/update" => APP_SERVER_PLUGIN_REQUEST_TIMEOUT,
             _ => APP_SERVER_REQUEST_TIMEOUT,
@@ -55,7 +88,6 @@ impl AppServerClient {
         let response = match tokio::time::timeout(timeout, rx).await {
             Ok(response) => response,
             Err(_) => {
-                self.pending_responses.lock().await.remove(&id);
                 return Err(TalosError::internal("app-server request timeout"));
             }
         };
@@ -253,7 +285,6 @@ impl AppServerClient {
             next_id: 1,
             pending_responses: Default::default(),
             subscription_senders: Default::default(),
-            pending_subscription_events: Default::default(),
             events,
             notifications,
             actor_credentials: None,

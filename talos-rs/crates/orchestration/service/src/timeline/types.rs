@@ -42,11 +42,13 @@ impl TimelineSubscription {
 pub struct TimelineSubscriptionClosed {
     pub reason: TimelineSubscriptionCloseReason,
     pub message: String,
+    pub error: Option<talos_error::ApiError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimelineSubscriptionCloseReason {
     Completed,
+    Interrupted,
     ServerShutdown,
     Lagged,
 }
@@ -57,5 +59,5 @@ pub enum TimelineSubscriptionMessage {
     Event(Box<TimelineEvent>),
     MessageQueueChanged(MessageQueueChangedNotification),
     AutomationChanged(talos_types::AutomationChangedNotification),
-    Closed(TimelineSubscriptionClosed),
+    Closed(Box<TimelineSubscriptionClosed>),
 }

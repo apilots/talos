@@ -19,7 +19,9 @@ use talos_tui::{
     display_tool_name, selection_for_key, GatewayClient as TerminalGatewayClient,
     TerminalTurnRequest,
 };
-use tokio::sync::{mpsc, Mutex};
+#[cfg(test)]
+use tokio::sync::mpsc;
+use tokio::sync::Mutex;
 
 mod automation;
 mod plugin;
@@ -348,7 +350,7 @@ async fn execute_status_command(
 }
 
 async fn render_timeline_events(
-    mut events: mpsc::Receiver<TimelineEvent>,
+    mut events: talos_sdk::TimelineEventStream,
     observation: &mut ExecObservation,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut output_text = String::new();
@@ -360,15 +362,16 @@ async fn render_timeline_events(
     let terminal_status;
 
     let result = loop {
-        let Some(envelope) = events.recv().await else {
-            terminal_status = Some("failed");
-            break Err("Turn event stream closed before a terminal event.".into());
+        let envelope = match events.recv().await {
+            Ok(envelope) => envelope,
+            Err(error) => {
+                terminal_status = Some("failed");
+                break Err(error.into());
+            }
         };
+        let identity = envelope.event.identity();
+        turn_identity = Some((identity.session_id.clone(), identity.turn_id.clone()));
         if let talos_sdk::TimelineEventPayload::Agent(event) = &envelope.event {
-            turn_identity = Some((
-                event.identity.session_id.clone(),
-                event.identity.turn_id.clone(),
-            ));
             observation.record(event)?;
         }
         match render_event(

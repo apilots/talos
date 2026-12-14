@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { TalosClient } from "../client";
+import { TalosClient, TalosStreamTerminatedError } from "../client";
 import type { HttpAdapter, StreamAdapter } from "../adapters";
 import type { AgentEvent, StartTurnRequest, TimelineEvent } from "../types";
 
@@ -54,7 +54,7 @@ describe("TalosClient streaming", () => {
       clientRequestId: expect.any(String) as unknown,
     });
     expect(stream).toHaveBeenCalledWith(
-      "http://localhost:8080/v1/sessions/session-1/events",
+      "http://localhost:8080/v1/sessions/session-1/events?turn_id=turn-1&close_when_idle=false",
       expect.objectContaining({
         method: "GET",
       }),
@@ -101,6 +101,27 @@ describe("TalosClient streaming", () => {
         payload: { type: "turnCompleted", data: { stopReason: "endTurn" } },
       }) as unknown },
     }));
+  });
+
+  it("propagates a finite Turn observation interruption without claiming completion", async () => {
+    const http: HttpAdapter = { request: vi.fn() };
+    const stream = vi.fn<StreamAdapter["stream"]>().mockImplementation((url, _options, onMessage) => Promise.resolve().then(() => {
+      const params = new URL(url).searchParams;
+      expect(params.get("turn_id")).toBe("turn-1");
+      expect(params.has("close_when_idle")).toBe(false);
+      onMessage(JSON.stringify({
+        reason: "interrupted",
+        message: "Worker cleanup remains unconfirmed.",
+        error: { code: "runCleanupUnconfirmed", message: "Worker cleanup remains unconfirmed." },
+      }), "subscription/terminated");
+    }));
+    const client = new TalosClient(http, { stream }, "http://localhost:8080");
+
+    await expect(client.turns.eventsForTurn("session-1", "turn-1", vi.fn()))
+      .rejects.toMatchObject({
+        name: TalosStreamTerminatedError.name,
+        error: { code: "runCleanupUnconfirmed" },
+      });
   });
 
   it("keeps timeline streams persistent only when explicitly requested", async () => {
