@@ -1,6 +1,6 @@
 # Refactor 050 · Execution plan and measurement
 
-[Design and coverage ownership](design.md#workflow-reuse) · [Root plan](../../PLAN.md) · [PR #271](https://github.com/apilots/talos/pull/271)
+[Design and coverage ownership](design.md#workflow-reuse) · [PR #271](https://github.com/apilots/talos/pull/271)
 
 ## Decision and remaining work
 
@@ -226,7 +226,7 @@ when evaluated.
 
 ## Workflow acceptance
 
-[Coverage decisions](design.md#workflow-reuse) · [Root plan](../../PLAN.md)
+[Coverage decisions](design.md#workflow-reuse)
 
 ### Counting rules
 
