@@ -84,7 +84,10 @@ pub(crate) fn strip_workspace(text: &mut String) {
     let prefix = text[..start].trim_end();
     let mut suffix = &text[end + END.len()..];
     let mut user = prefix;
-    if let Some(before) = prefix.strip_suffix(WRAPPER) {
+    // Agy replays the embedded resource as a labeled text chunk before the prompt.
+    if &text[..start] == "Content of talos-workspace://context:\n" {
+        user = "";
+    } else if let Some(before) = prefix.strip_suffix(WRAPPER) {
         user = before.trim_end();
         suffix = suffix
             .trim_start()

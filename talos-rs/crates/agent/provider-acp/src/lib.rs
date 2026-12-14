@@ -126,7 +126,7 @@ impl AcpProvider {
         Self::prepare(params, true, permissions)
     }
 
-    /// Opt in only for adapters that discard an unprompted session on close.
+    /// Probe options through an unprompted session when the adapter supports close.
     pub fn discover_on_new(mut self) -> Self {
         self.discover_on_new = true;
         self
