@@ -126,7 +126,7 @@ impl AcpProvider {
         Self::prepare(params, true, permissions)
     }
 
-    /// Probe options through an unprompted session when the adapter supports close.
+    /// Allow cached discovery via a short-lived session when session/options is unavailable.
     pub fn discover_on_new(mut self) -> Self {
         self.discover_on_new = true;
         self
@@ -270,7 +270,7 @@ impl AgentProvider for AcpProvider {
             Some(options) => configuration::project(&options)?,
             None => {
                 talos_fs::create_directory(&workspace.root, true)?;
-                configuration::discover(&connection, &workspace.root, self.discover_on_new).await?
+                configuration::discover(&connection, workspace, self).await?
             }
         };
         let (permission_modes, default_permission_mode) = self.inner.permissions.catalog(

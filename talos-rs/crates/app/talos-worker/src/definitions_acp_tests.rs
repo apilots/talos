@@ -477,17 +477,22 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
         .prepare_config(config)
         .unwrap()
         .publish();
-    let catalog = worker
-        .environment()
-        .list_models(
-            context(),
-            ModelListParams {
-                agent_id: Some("agy".into()),
-                provider_kind: None,
-            },
-        )
-        .await
-        .unwrap();
+    let discover = async || {
+        worker
+            .environment()
+            .list_models(
+                context(),
+                ModelListParams {
+                    agent_id: Some("agy".into()),
+                    provider_kind: None,
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let (catalog, concurrent) = tokio::join!(discover(), discover());
+    assert_eq!(catalog.models, concurrent.models);
+    assert_eq!(catalog.models, discover().await.models);
     assert_eq!(catalog.default_model_selection.model_ref.id, "default");
     assert!(catalog.models.iter().any(|m| m.model.id == "opaque-small"));
     let methods: Vec<_> = std::fs::read_to_string(log)
