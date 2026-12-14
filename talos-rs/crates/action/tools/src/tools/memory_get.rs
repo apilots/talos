@@ -5,7 +5,7 @@ use talos_types::MemoryGetRequest;
 
 use crate::r#trait::require_non_empty_field;
 use crate::spec::ToolBehaviorFlags;
-use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
+use crate::{Tool, ToolContext, ToolOutputPayload};
 
 pub struct MemoryGetTool;
 
@@ -24,7 +24,13 @@ impl Tool for MemoryGetTool {
     output_budget!(32 * 1024, preview_lines = 60, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(json_schema_for::<MemoryGetRequest>())
+        Some(serde_json::json!({
+            "type": "object",
+            "required": ["memoryId"],
+            "properties": {
+                "memoryId": {"type": "string"}
+            }
+        }))
     }
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {

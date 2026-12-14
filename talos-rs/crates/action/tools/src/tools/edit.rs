@@ -2,10 +2,11 @@ use async_trait::async_trait;
 use serde_json::Value;
 use talos_error::TalosResult;
 
+use crate::r#trait::json_schema_with_required;
 use crate::runtimes::fs_diff::{build_file_diff_item, FileDiffInput};
 use crate::runtimes::fs_edit::{run, EditFileRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
+use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
 /// Tool for editing file content with exact replacement semantics.
@@ -20,7 +21,11 @@ impl Tool for EditTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(json_schema_for::<EditFileRequest>())
+        Some(json_schema_with_required::<EditFileRequest>(&[
+            "path",
+            "old_string",
+            "new_string",
+        ]))
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {

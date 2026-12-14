@@ -5,7 +5,7 @@ use talos_types::MemorySearchRequest;
 
 use crate::r#trait::require_non_empty_field;
 use crate::spec::ToolBehaviorFlags;
-use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
+use crate::{Tool, ToolContext, ToolOutputPayload};
 
 pub struct MemorySearchTool;
 
@@ -24,7 +24,20 @@ impl Tool for MemorySearchTool {
     output_budget!(32 * 1024, preview_lines = 40, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(json_schema_for::<MemorySearchRequest>())
+        Some(serde_json::json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                "kinds": {
+                    "type": "array",
+                    "items": {"enum": ["preference", "fact", "decision", "task", "episode"]}
+                },
+                "sinceAt": {"type": "integer"},
+                "untilAt": {"type": "integer"}
+            }
+        }))
     }
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {

@@ -120,6 +120,23 @@ pub fn json_schema_for<T: schemars::JsonSchema>() -> Value {
         .expect("statically derived Tool argument schema must serialize")
 }
 
+pub fn json_schema_with_required<T: schemars::JsonSchema>(required: &[&str]) -> Value {
+    let mut schema = json_schema_for::<T>();
+    if let Some(array) = schema.as_object_mut().and_then(|obj| {
+        obj.entry("required")
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+    }) {
+        for field in required {
+            let value = Value::String((*field).to_string());
+            if !array.contains(&value) {
+                array.push(value);
+            }
+        }
+    }
+    schema
+}
+
 pub(crate) fn require_non_empty_field<'a>(input: &'a Value, field: &str) -> TalosResult<&'a str> {
     input
         .get(field)

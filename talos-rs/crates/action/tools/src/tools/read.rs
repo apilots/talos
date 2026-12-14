@@ -3,9 +3,10 @@ use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::talos::TalosContentItem;
 
+use crate::r#trait::json_schema_with_required;
 use crate::runtimes::fs_read::{read_image, requested_file_system_access, run, ReadFileRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
+use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
 pub struct ReadTool;
@@ -19,7 +20,7 @@ impl Tool for ReadTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(json_schema_for::<ReadFileRequest>())
+        Some(json_schema_with_required::<ReadFileRequest>(&["path"]))
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {

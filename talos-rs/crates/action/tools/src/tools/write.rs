@@ -2,10 +2,11 @@ use async_trait::async_trait;
 use serde_json::Value;
 use talos_error::TalosResult;
 
+use crate::r#trait::json_schema_with_required;
 use crate::runtimes::fs_diff::{build_file_diff_item, FileDiffInput};
 use crate::runtimes::fs_write::{requested_file_system_access, run, WriteFileRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
+use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
 /// Tool for writing content to a file
@@ -20,7 +21,9 @@ impl Tool for WriteTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(json_schema_for::<WriteFileRequest>())
+        Some(json_schema_with_required::<WriteFileRequest>(&[
+            "path", "content",
+        ]))
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {

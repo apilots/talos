@@ -100,3 +100,39 @@ async fn execute_payload_is_the_required_runtime_contract() {
         other => panic!("expected function payload, got {other:?}"),
     }
 }
+
+#[test]
+fn filesystem_and_memory_tool_schemas_preserve_required_fields_and_bounds() {
+    use crate::{EditTool, MemoryGetTool, MemorySearchTool, ReadTool, WriteTool};
+
+    let required = |tool: &dyn Tool| -> Vec<String> {
+        tool.parameters_schema()
+            .unwrap()
+            .get("required")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+
+    assert!(required(&ReadTool).contains(&"path".to_string()));
+    let write_req = required(&WriteTool);
+    assert!(write_req.contains(&"path".to_string()));
+    assert!(write_req.contains(&"content".to_string()));
+    let edit_req = required(&EditTool);
+    for field in ["path", "old_string", "new_string"] {
+        assert!(edit_req.contains(&field.to_string()), "missing {field}");
+    }
+
+    let get_schema = MemoryGetTool.parameters_schema().unwrap();
+    assert_eq!(get_schema["required"], serde_json::json!(["memoryId"]));
+    assert!(get_schema["properties"].get("nodeId").is_none());
+
+    let search_schema = MemorySearchTool.parameters_schema().unwrap();
+    assert_eq!(search_schema["required"], serde_json::json!(["query"]));
+    assert!(search_schema["properties"].get("nodeId").is_none());
+    assert_eq!(search_schema["properties"]["limit"]["minimum"], 1);
+    assert_eq!(search_schema["properties"]["limit"]["maximum"], 20);
+}
