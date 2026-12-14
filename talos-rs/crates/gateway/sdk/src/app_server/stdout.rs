@@ -2,9 +2,8 @@ use super::*;
 
 pub(super) fn spawn_stdout_reader(
     stdout: ChildStdout,
-    pending_responses: Arc<Mutex<HashMap<i32, oneshot::Sender<TalosResult<Value>>>>>,
+    pending_responses: PendingResponses,
     subscription_senders: Arc<Mutex<HashMap<String, SubscriptionStream>>>,
-    pending_subscription_events: Arc<Mutex<HashMap<String, PendingTimeline>>>,
     events_tx: mpsc::Sender<TimelineEvent>,
     notifications_tx: mpsc::Sender<TimelineEventNotification>,
 ) {
@@ -16,7 +15,7 @@ pub(super) fn spawn_stdout_reader(
             let bytes = match read_result {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    response::fail_pending_responses(&pending_responses, error.to_string()).await;
+                    response::fail_pending_responses(&pending_responses, error.to_string());
                     break;
                 }
             };
@@ -24,15 +23,14 @@ pub(super) fn spawn_stdout_reader(
                 response::fail_pending_responses(
                     &pending_responses,
                     "app-server stdout closed".to_string(),
-                )
-                .await;
+                );
                 break;
             }
 
             let message = match serde_json::from_str::<JsonRpcMessage>(line.trim_end()) {
                 Ok(message) => message,
                 Err(error) => {
-                    response::fail_pending_responses(&pending_responses, error.to_string()).await;
+                    response::fail_pending_responses(&pending_responses, error.to_string());
                     break;
                 }
             };
@@ -40,15 +38,30 @@ pub(super) fn spawn_stdout_reader(
             match message {
                 JsonRpcMessage::Response(response) => {
                     if let RequestId::Number(id) = response.id {
-                        if let Some(sender) = pending_responses.lock().await.remove(&id) {
-                            let _ = sender.send(response::decode_api_response(response.result));
+                        let pending = pending_responses
+                            .lock()
+                            .expect("app-server pending responses")
+                            .remove(&id);
+                        if let Some(pending) = pending {
+                            complete_response(
+                                pending,
+                                response::decode_api_response(response.result),
+                                &subscription_senders,
+                            )
+                            .await;
                         }
                     }
                 }
                 JsonRpcMessage::Error(error) => {
                     if let Some(RequestId::Number(id)) = error.id {
-                        if let Some(sender) = pending_responses.lock().await.remove(&id) {
-                            let _ = sender.send(Err(response::map_app_server_error(error.error)));
+                        if let Some(pending) = pending_responses
+                            .lock()
+                            .expect("app-server pending responses")
+                            .remove(&id)
+                        {
+                            let _ = pending
+                                .sender
+                                .send(Err(response::map_app_server_error(error.error)));
                         }
                     }
                 }
@@ -61,14 +74,6 @@ pub(super) fn spawn_stdout_reader(
                             if let (Some(close), Some(error)) = (stream.close, terminated.error) {
                                 let _ = close.send(error);
                             }
-                        } else {
-                            let subscription_id = terminated.subscription_id.clone();
-                            pending_subscription_events
-                                .lock()
-                                .await
-                                .entry(subscription_id)
-                                .or_default()
-                                .terminated = Some(terminated);
                         }
                         continue;
                     }
@@ -87,13 +92,8 @@ pub(super) fn spawn_stdout_reader(
                     };
                     let subscription_id = notification.subscription_id.clone();
                     let event = notification.event.clone();
-                    dispatch_timeline_event(
-                        &subscription_senders,
-                        &pending_subscription_events,
-                        &subscription_id,
-                        event.clone(),
-                    )
-                    .await;
+                    dispatch_timeline_event(&subscription_senders, &subscription_id, event.clone())
+                        .await;
                     match notifications_tx.try_send(notification) {
                         Ok(()) => {}
                         Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
@@ -109,7 +109,33 @@ pub(super) fn spawn_stdout_reader(
             }
         }
         subscription_senders.lock().await.clear();
-        pending_subscription_events.lock().await.clear();
     });
 }
+/// Register an owned event route before reading any notifications that follow
+/// its response on stdout. Raw subscriptions never create a route.
+pub(super) async fn complete_response(
+    pending: PendingResponse,
+    result: TalosResult<Value>,
+    subscription_senders: &Arc<Mutex<HashMap<String, SubscriptionStream>>>,
+) {
+    let PendingResponse { sender, stream } = pending;
+    if let (Some(route), Ok(value)) = (stream, &result) {
+        let response = serde_json::from_value::<SubscribeTimelineResponse>(value.clone())
+            .ok()
+            .filter(|response| response.session_id == route.session_id);
+        if let Some(response) = response {
+            let mut streams = subscription_senders.lock().await;
+            if sender.send(result).is_ok() {
+                streams.insert(response.subscription_id, route);
+            }
+            return;
+        }
+        let _ = sender.send(Err(TalosError::internal(
+            "Invalid app-server subscription response.",
+        )));
+    } else {
+        let _ = sender.send(result);
+    }
+}
+
 use talos_app_protocol::jsonrpc::RequestId;

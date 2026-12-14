@@ -90,9 +90,8 @@ pub struct AppServerClient {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     next_id: i32,
-    pending_responses: Arc<Mutex<HashMap<i32, oneshot::Sender<TalosResult<Value>>>>>,
+    pending_responses: PendingResponses,
     subscription_senders: Arc<Mutex<HashMap<String, SubscriptionStream>>>,
-    pending_subscription_events: Arc<Mutex<HashMap<String, PendingTimeline>>>,
     events: mpsc::Receiver<TimelineEvent>,
     notifications: mpsc::Receiver<TimelineEventNotification>,
     actor_credentials: Option<ActorCredentials>,
@@ -129,10 +128,11 @@ impl Drop for ProductHttpTransport {
     }
 }
 
-#[derive(Default)]
-struct PendingTimeline {
-    events: Vec<TimelineEvent>,
-    terminated: Option<talos_app_protocol::events::SubscriptionTerminatedNotification>,
+type PendingResponses = Arc<std::sync::Mutex<HashMap<i32, PendingResponse>>>;
+
+struct PendingResponse {
+    sender: oneshot::Sender<TalosResult<Value>>,
+    stream: Option<SubscriptionStream>,
 }
 
 struct SubscriptionStream {
@@ -180,16 +180,14 @@ impl AppServerClient {
             .stdout
             .take()
             .ok_or_else(|| TalosError::internal("app-server stdout is not piped"))?;
-        let pending_responses = Arc::new(Mutex::new(HashMap::new()));
+        let pending_responses = PendingResponses::default();
         let subscription_senders = Arc::new(Mutex::new(HashMap::new()));
-        let pending_subscription_events = Arc::new(Mutex::new(HashMap::new()));
         let (events_tx, events_rx) = mpsc::channel(1024);
         let (notifications_tx, notifications_rx) = mpsc::channel(1024);
         spawn_stdout_reader(
             stdout,
             pending_responses.clone(),
             subscription_senders.clone(),
-            pending_subscription_events.clone(),
             events_tx,
             notifications_tx,
         );
@@ -202,7 +200,6 @@ impl AppServerClient {
             next_id: 1,
             pending_responses,
             subscription_senders,
-            pending_subscription_events,
             events: events_rx,
             notifications: notifications_rx,
             actor_credentials: config.actor_credentials.clone(),

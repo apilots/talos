@@ -267,6 +267,7 @@ async fn submit_channel_turn(
                     }
                     TimelineSubscriptionMessage::MessageQueueChanged(_) | TimelineSubscriptionMessage::ActiveTurnChanged(_) | TimelineSubscriptionMessage::AutomationChanged(_) => {}
                     TimelineSubscriptionMessage::Closed(closed) => {
+                        let closed = *closed;
                         return Err(closed.error.map_or_else(
                             || TalosError::internal("Turn event stream closed before a terminal event.").context(closed.message),
                             TalosError::from,

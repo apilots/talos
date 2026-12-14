@@ -59,5 +59,5 @@ pub enum TimelineSubscriptionMessage {
     Event(Box<TimelineEvent>),
     MessageQueueChanged(MessageQueueChangedNotification),
     AutomationChanged(talos_types::AutomationChangedNotification),
-    Closed(TimelineSubscriptionClosed),
+    Closed(Box<TimelineSubscriptionClosed>),
 }

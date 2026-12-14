@@ -186,22 +186,13 @@ pub trait GatewayClient: Send + Sync {
     async fn get_session_history(&self, session_id: &str) -> TalosResult<SessionHistoryResponse>;
     async fn get_active_turn(&self, session_id: &str) -> TalosResult<Option<TimelineActiveTurn>>;
     async fn start_turn(&self, request: StartTurnRequest) -> TalosResult<String>;
-    async fn observe_exec_turn(
-        &self,
-        session_id: &str,
-        turn_id: String,
-    ) -> TalosResult<talos_sdk::TimelineEventStream> {
-        self.observe_turn(session_id, Some(turn_id), None)
-            .await
-            .map(talos_sdk::TimelineEventStream::new)
-    }
     /// Resolve the active Turn only when admission did not supply a target.
     async fn observe_turn(
         &self,
         session_id: &str,
         turn_id: Option<String>,
         since_event_id: Option<String>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>>;
+    ) -> TalosResult<talos_sdk::TimelineEventStream>;
     async fn subscribe_session_timeline(
         &self,
         session_id: &str,
@@ -641,23 +632,12 @@ impl<C: SdkRequestSource> GatewayClient for C {
             .turn_id)
     }
 
-    async fn observe_exec_turn(
-        &self,
-        session_id: &str,
-        turn_id: String,
-    ) -> TalosResult<talos_sdk::TimelineEventStream> {
-        self.request()
-            .await
-            .timeline_stream(session_id.into(), Some(turn_id), None)
-            .await
-    }
-
     async fn observe_turn(
         &self,
         session_id: &str,
         turn_id: Option<String>,
         since_event_id: Option<String>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
+    ) -> TalosResult<talos_sdk::TimelineEventStream> {
         let mut client = self.request().await;
         let turn_id = match turn_id {
             Some(id) => id,
@@ -683,7 +663,6 @@ impl<C: SdkRequestSource> GatewayClient for C {
         client
             .timeline_stream(session_id.into(), Some(turn_id), since_event_id)
             .await
-            .map(talos_sdk::TimelineEventStream::into_inner)
     }
 
     async fn subscribe_session_timeline(

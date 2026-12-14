@@ -585,7 +585,7 @@ impl GatewayClient for MockGatewayClient {
         _session_id: &str,
         turn_id: Option<String>,
         since_event_id: Option<String>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
+    ) -> TalosResult<talos_sdk::TimelineEventStream> {
         let request = {
             let mut state = self.state.lock().unwrap();
             state.observed_turn_ids.push(turn_id);
@@ -614,7 +614,7 @@ impl GatewayClient for MockGatewayClient {
                 tx.send(event).await.unwrap();
             }
             drop(tx);
-            return Ok(rx);
+            return Ok(talos_sdk::TimelineEventStream::new(rx));
         };
         if let Some(error) = self.state.lock().unwrap().next_observation_error.take() {
             return Err(error);
@@ -690,7 +690,7 @@ impl GatewayClient for MockGatewayClient {
             .unwrap();
 
         drop(tx);
-        Ok(rx)
+        Ok(talos_sdk::TimelineEventStream::new(rx))
     }
 
     async fn get_session_history(&self, _session_id: &str) -> TalosResult<SessionHistoryResponse> {

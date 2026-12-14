@@ -2,20 +2,12 @@ use super::*;
 
 pub(super) async fn dispatch_timeline_event(
     subscription_senders: &Arc<Mutex<HashMap<String, SubscriptionStream>>>,
-    pending_subscription_events: &Arc<Mutex<HashMap<String, PendingTimeline>>>,
     subscription_id: &str,
     event: TimelineEvent,
 ) {
     let sender = {
         let streams = subscription_senders.lock().await;
         let Some(stream) = streams.get(subscription_id) else {
-            pending_subscription_events
-                .lock()
-                .await
-                .entry(subscription_id.to_string())
-                .or_default()
-                .events
-                .push(event);
             return;
         };
         if event.event.identity().session_id != stream.session_id {

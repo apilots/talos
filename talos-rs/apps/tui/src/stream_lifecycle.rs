@@ -109,6 +109,7 @@ impl TuiApp {
                     client
                         .observe_turn(&session_id, Some(turn_id), since_event_id)
                         .await
+                        .map(talos_sdk::TimelineEventStream::into_inner)
                 }
                 Err(error) => Err(error),
             };

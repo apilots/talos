@@ -261,7 +261,9 @@ async fn execute_turn(
     }
     let session_id = request.session_id.clone();
     let turn_id = client.start_turn(request).await?;
-    let events = client.observe_exec_turn(&session_id, turn_id).await?;
+    let events = client
+        .observe_turn(&session_id, Some(turn_id), None)
+        .await?;
     render_timeline_events(events, observation).await
 }
 

@@ -172,13 +172,13 @@ impl ChannelApplicationService for MockApplicationService {
                 if let Some(reason) = close_before_terminal.filter(|_| event.payload.is_terminal())
                 {
                     if reason != TimelineSubscriptionCloseReason::Interrupted {
-                        tx.send(TimelineSubscriptionMessage::Closed(
+                        tx.send(TimelineSubscriptionMessage::Closed(Box::new(
                             talos_service::TimelineSubscriptionClosed {
                                 reason,
                                 message: "event stream ended".into(),
                                 error: None,
                             },
-                        ))
+                        )))
                         .await
                         .unwrap();
                         return;
@@ -202,13 +202,13 @@ impl ChannelApplicationService for MockApplicationService {
                     tx.send(TimelineSubscriptionMessage::Event(Box::new(notice)))
                         .await
                         .unwrap();
-                    tx.send(TimelineSubscriptionMessage::Closed(
+                    tx.send(TimelineSubscriptionMessage::Closed(Box::new(
                         talos_service::TimelineSubscriptionClosed {
                             reason: TimelineSubscriptionCloseReason::Interrupted,
                             message: error.message.clone(),
                             error: Some(error),
                         },
-                    ))
+                    )))
                     .await
                     .unwrap();
                 } else {

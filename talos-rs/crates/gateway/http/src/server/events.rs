@@ -81,7 +81,7 @@ pub(super) async fn subscribe_timeline_events_handler(
                 .event("automation/changed")
                 .data(serde_json::to_string(&change)?)),
             TimelineSubscriptionMessage::Closed(closed) => {
-                timeline_subscription_closed_sse_event(closed)
+                timeline_subscription_closed_sse_event(*closed)
             }
         }
         .map_err(io::Error::other)

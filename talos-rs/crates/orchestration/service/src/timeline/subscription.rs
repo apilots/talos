@@ -220,10 +220,11 @@ fn spawn_subscription_stream(
         }
 
         if command.close_when_idle && !has_live_turn {
-            let _ = send_subscription_closed(
+            send_subscription_closed(
                 &tx,
                 TimelineSubscriptionCloseReason::Completed,
                 "event subscription completed",
+                None,
             )
             .await;
             return;
@@ -255,7 +256,7 @@ fn spawn_subscription_stream(
                     Ok(records) => records,
                     Err(error) => {
                         talos_logging::report_error(&error);
-                        let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown, "event subscription replay failed").await;
+                        send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown, "event subscription replay failed", None).await;
                         return;
                     }
                 };
@@ -271,7 +272,7 @@ fn spawn_subscription_stream(
                     }
                     Err(error) => {
                         talos_logging::report_error(&error);
-                        let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "active Turn display requires recovery").await;
+                        send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "active Turn display requires recovery", None).await;
                         return;
                     }
                 }
@@ -283,7 +284,7 @@ fn spawn_subscription_stream(
                     }
                     Ok(_) => {}
                     Err(_) => {
-                        let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "active Turn display requires recovery").await;
+                        send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "active Turn display requires recovery", None).await;
                         return;
                     }
                 }
@@ -308,21 +309,17 @@ fn spawn_subscription_stream(
                         skipped,
                         "timeline subscription lagged; closing stream for explicit recovery"
                     );
-                    let _ = send_subscription_closed(
+                    send_subscription_closed(
                         &tx,
                         TimelineSubscriptionCloseReason::Lagged,
-                        "subscription lagged behind retained live events",
-                    )
-                    .await;
+                        "subscription lagged behind retained live events", None).await;
                     return;
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    let _ = send_subscription_closed(
+                    send_subscription_closed(
                         &tx,
                         TimelineSubscriptionCloseReason::ServerShutdown,
-                        "event source closed",
-                    )
-                    .await;
+                        "event source closed", None).await;
                     return;
                 }
             },
@@ -333,11 +330,11 @@ fn spawn_subscription_stream(
                     }
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "automation metadata requires refresh").await;
+                        send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "automation metadata requires refresh", None).await;
                         return;
                     }
                     Err(broadcast::error::RecvError::Closed) => {
-                        let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown, "automation metadata source closed").await;
+                        send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown, "automation metadata source closed", None).await;
                         return;
                     }
                 }
@@ -361,21 +358,17 @@ fn spawn_subscription_stream(
                             skipped,
                             "message queue subscription lagged; closing stream for explicit refresh"
                         );
-                        let _ = send_subscription_closed(
+                        send_subscription_closed(
                             &tx,
                             TimelineSubscriptionCloseReason::Lagged,
-                            "subscription lagged behind message queue changes",
-                        )
-                        .await;
+                            "subscription lagged behind message queue changes", None).await;
                         return;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        let _ = send_subscription_closed(
+                        send_subscription_closed(
                             &tx,
                             TimelineSubscriptionCloseReason::ServerShutdown,
-                            "message queue event source closed",
-                        )
-                        .await;
+                            "message queue event source closed", None).await;
                         return;
                     }
                 }
@@ -403,10 +396,11 @@ async fn send_replay(
                     "timeline subscription could not drain replay backlog for {}",
                     command.session_id
                 )));
-                let _ = send_subscription_closed(
+                send_subscription_closed(
                     tx,
                     TimelineSubscriptionCloseReason::ServerShutdown,
                     "event subscription replay failed",
+                    None,
                 )
                 .await;
                 return ControlFlow::Break(());
@@ -462,10 +456,11 @@ async fn send_record(
         check_observation(subscriptions, command, tx, *last_sent_seq).await?;
     }
     if command.close_on_terminal && terminal {
-        let _ = send_subscription_closed(
+        send_subscription_closed(
             tx,
             TimelineSubscriptionCloseReason::Completed,
             "event subscription completed",
+            None,
         )
         .await;
         return ControlFlow::Break(());
@@ -494,23 +489,23 @@ async fn check_observation(
     match subscriptions.blocked_observation(command, through).await {
         Ok(None) => ControlFlow::Continue(()),
         Ok(Some(error)) => {
-            let _ = tx
-                .send(TimelineSubscriptionMessage::Closed(
-                    TimelineSubscriptionClosed {
-                        reason: TimelineSubscriptionCloseReason::Interrupted,
-                        message: error.message.clone(),
-                        error: Some(error),
-                    },
-                ))
-                .await;
+            let message = error.message.clone();
+            send_subscription_closed(
+                tx,
+                TimelineSubscriptionCloseReason::Interrupted,
+                &message,
+                Some(error),
+            )
+            .await;
             ControlFlow::Break(())
         }
         Err(error) => {
             talos_logging::report_error(&error);
-            let _ = send_subscription_closed(
+            send_subscription_closed(
                 tx,
                 TimelineSubscriptionCloseReason::Lagged,
                 "Turn observation state requires recovery",
+                None,
             )
             .await;
             ControlFlow::Break(())
@@ -536,15 +531,17 @@ async fn send_subscription_closed(
     tx: &mpsc::Sender<TimelineSubscriptionMessage>,
     reason: TimelineSubscriptionCloseReason,
     message: &str,
-) -> Result<(), mpsc::error::SendError<TimelineSubscriptionMessage>> {
-    tx.send(TimelineSubscriptionMessage::Closed(
-        TimelineSubscriptionClosed {
-            reason,
-            message: message.to_string(),
-            error: None,
-        },
-    ))
-    .await
+    error: Option<ApiError>,
+) {
+    let _ = tx
+        .send(TimelineSubscriptionMessage::Closed(Box::new(
+            TimelineSubscriptionClosed {
+                reason,
+                message: message.to_string(),
+                error,
+            },
+        )))
+        .await;
 }
 
 #[cfg(test)]
