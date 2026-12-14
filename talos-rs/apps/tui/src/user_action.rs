@@ -326,7 +326,8 @@ impl TuiApp {
         let handle = tokio::spawn(async move {
             let result = client
                 .observe_turn(&session_id, turn_id, since_event_id)
-                .await;
+                .await
+                .map(talos_sdk::TimelineEventStream::into_inner);
             if tx.send(result).await.is_err() {
                 error!("failed to deliver resumed user-action stream to TUI task");
             }

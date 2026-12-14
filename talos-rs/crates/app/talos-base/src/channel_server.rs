@@ -253,7 +253,7 @@ async fn submit_channel_turn(
             }
             message = subscription.events.recv() => {
                 let Some(message) = message else {
-                    return Ok(collector.finish());
+                    return Err(TalosError::internal("Turn event stream closed before a terminal event."));
                 };
                 match message {
                     TimelineSubscriptionMessage::Event(record) => {
@@ -266,8 +266,12 @@ async fn submit_channel_turn(
                         }
                     }
                     TimelineSubscriptionMessage::MessageQueueChanged(_) | TimelineSubscriptionMessage::ActiveTurnChanged(_) | TimelineSubscriptionMessage::AutomationChanged(_) => {}
-                    TimelineSubscriptionMessage::Closed(_) => {
-                        return Ok(collector.finish());
+                    TimelineSubscriptionMessage::Closed(closed) => {
+                        let closed = *closed;
+                        return Err(closed.error.map_or_else(
+                            || TalosError::internal("Turn event stream closed before a terminal event.").context(closed.message),
+                            TalosError::from,
+                        ));
                     }
                 }
             }

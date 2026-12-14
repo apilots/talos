@@ -1,3 +1,4 @@
+use super::document::capacity_message;
 use super::{validate_entry, KnowledgeDocument};
 use crate::{
     KnowledgeDocumentProfile, KnowledgeEntry, KnowledgeFormatError, KnowledgeFormatErrorKind,
@@ -8,10 +9,12 @@ pub(super) fn parse_document(
     profile: &KnowledgeDocumentProfile,
     content: &str,
 ) -> KnowledgeFormatResult<KnowledgeDocument> {
-    if content.chars().count() > profile.limits.max_chars {
+    let attempted = content.chars().count();
+    let limit = profile.limits.max_chars;
+    if attempted > limit {
         return Err(KnowledgeFormatError::new(
             KnowledgeFormatErrorKind::LimitExceeded,
-            "managed document source exceeds the profile limit",
+            capacity_message("source characters", limit, attempted),
         ));
     }
     let okf = OkfDocument::parse(content)?;

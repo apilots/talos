@@ -120,9 +120,8 @@ impl UserWorkspaceMemoryService {
                     base_version,
                 },
             )?;
-            let document =
-                UserWorkspaceMemoryDocument::parse(&content).map_err(map_format_error)?;
-            let rendered = document.render().map_err(map_format_error)?;
+            let document = UserWorkspaceMemoryDocument::parse(&content).map_err(map_write_error)?;
+            let rendered = document.render().map_err(map_write_error)?;
             talos_fs::write_file(&path, &rendered).await?;
             valid_snapshot(&path, rendered, document).await
         })
@@ -146,8 +145,8 @@ impl UserWorkspaceMemoryService {
                     UserWorkspaceMemoryDocument::parse(content).map_err(map_format_error)?
                 }
             };
-            let document = operation(document).map_err(map_format_error)?;
-            let rendered = document.render().map_err(map_format_error)?;
+            let document = operation(document).map_err(map_write_error)?;
+            let rendered = document.render().map_err(map_write_error)?;
             talos_fs::write_file(&path, &rendered).await?;
             valid_snapshot(&path, rendered, document).await
         })
@@ -338,4 +337,16 @@ fn map_format_error(error: KnowledgeFormatError) -> TalosError {
         | KnowledgeFormatErrorKind::LimitExceeded => talos_error::ErrorCode::InvalidRequest,
     };
     TalosError::new(code, error.to_string())
+}
+
+fn map_write_error(error: KnowledgeFormatError) -> TalosError {
+    if error.kind() != KnowledgeFormatErrorKind::LimitExceeded {
+        return map_format_error(error);
+    }
+    TalosError::new(
+        talos_error::ErrorCode::InvalidRequest,
+        format!(
+            "MEMORY.md was not saved: {error}. Shorten the proposed change, or review and explicitly edit the current MEMORY.md before retrying."
+        ),
+    )
 }

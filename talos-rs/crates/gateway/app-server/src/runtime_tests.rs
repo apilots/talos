@@ -684,12 +684,13 @@ async fn closed_subscription_sends_completed_notification() {
         .cloned()
         .expect("subscription sender");
     sender
-        .send(TimelineSubscriptionMessage::Closed(
+        .send(TimelineSubscriptionMessage::Closed(Box::new(
             TimelineSubscriptionClosed {
+                error: None,
                 reason: TimelineSubscriptionCloseReason::Completed,
                 message: "event subscription completed".to_string(),
             },
-        ))
+        )))
         .await
         .expect("send completed close");
 
@@ -754,12 +755,13 @@ async fn lagged_subscription_close_is_not_reported_as_completed() {
         .cloned()
         .expect("subscription sender");
     sender
-        .send(TimelineSubscriptionMessage::Closed(
+        .send(TimelineSubscriptionMessage::Closed(Box::new(
             TimelineSubscriptionClosed {
+                error: None,
                 reason: TimelineSubscriptionCloseReason::Lagged,
                 message: "subscription lagged behind retained live events".to_string(),
             },
-        ))
+        )))
         .await
         .expect("send lagged close");
 

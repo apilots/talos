@@ -192,7 +192,7 @@ pub trait GatewayClient: Send + Sync {
         session_id: &str,
         turn_id: Option<String>,
         since_event_id: Option<String>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>>;
+    ) -> TalosResult<talos_sdk::TimelineEventStream>;
     async fn subscribe_session_timeline(
         &self,
         session_id: &str,
@@ -230,12 +230,12 @@ impl<C: SdkGatewayClient> SdkRequest<'_, C> {
 
     // Keep the original request handle across active-turn lookup
     // and subscription. Session-wide subscriptions outlive individual Turns.
-    async fn timeline(
+    async fn timeline_stream(
         mut self,
         session_id: String,
         turn_id: Option<String>,
         since_event_id: Option<String>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
+    ) -> TalosResult<talos_sdk::TimelineEventStream> {
         let subscription = self
             .client()
             .open_timeline_stream(SubscribeTimelineRequest {
@@ -247,7 +247,7 @@ impl<C: SdkGatewayClient> SdkRequest<'_, C> {
                 close_when_idle: Some(false),
             })
             .await?;
-        Ok(subscription.stream.into_inner())
+        Ok(subscription.stream)
     }
 }
 
@@ -637,7 +637,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
         session_id: &str,
         turn_id: Option<String>,
         since_event_id: Option<String>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
+    ) -> TalosResult<talos_sdk::TimelineEventStream> {
         let mut client = self.request().await;
         let turn_id = match turn_id {
             Some(id) => id,
@@ -661,7 +661,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
             }
         };
         client
-            .timeline(session_id.into(), Some(turn_id), since_event_id)
+            .timeline_stream(session_id.into(), Some(turn_id), since_event_id)
             .await
     }
 
@@ -672,8 +672,9 @@ impl<C: SdkRequestSource> GatewayClient for C {
     ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
         self.request()
             .await
-            .timeline(session_id.into(), None, since_event_id)
+            .timeline_stream(session_id.into(), None, since_event_id)
             .await
+            .map(talos_sdk::TimelineEventStream::into_inner)
     }
 
     async fn recover_timeline(

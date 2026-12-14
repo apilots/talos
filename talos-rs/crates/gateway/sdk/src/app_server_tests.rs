@@ -143,9 +143,10 @@ async fn rejected_cached_credentials_preserve_the_original_request_error() {
         };
         pending
             .lock()
-            .await
+            .unwrap()
             .remove(&id)
             .expect("pending request")
+            .sender
             .send(Err(response_error))
             .expect("request receiver");
     };
@@ -214,9 +215,10 @@ async fn cold_cached_session_verifies_token_before_sync_status() {
             };
             pending
                 .lock()
-                .await
+                .unwrap()
                 .remove(&id)
                 .unwrap()
+                .sender
                 .send(response)
                 .unwrap();
         }
@@ -259,7 +261,7 @@ async fn slow_plugin_requests_accept_delayed_responses_without_extending_other_r
             .await;
             if method == "session/list" {
                 assert!(matches!(state, std::task::Poll::Ready(Err(_))));
-                assert!(pending.lock().await.is_empty());
+                assert!(pending.lock().unwrap().is_empty());
             } else {
                 assert!(
                     state.is_pending(),
@@ -268,9 +270,10 @@ async fn slow_plugin_requests_accept_delayed_responses_without_extending_other_r
                 let expected = serde_json::json!({"accepted": true});
                 pending
                     .lock()
-                    .await
+                    .unwrap()
                     .remove(&id)
                     .unwrap()
+                    .sender
                     .send(Ok(expected.clone()))
                     .unwrap();
                 assert_eq!(request.await.unwrap(), expected);
@@ -319,9 +322,10 @@ async fn cloud_login_uses_the_returned_token_for_the_next_business_request() {
                 };
                 pending
                     .lock()
-                    .await
+                    .unwrap()
                     .remove(&id)
                     .unwrap()
+                    .sender
                     .send(Ok(response))
                     .unwrap();
             }
@@ -344,7 +348,6 @@ async fn cloud_login_uses_the_returned_token_for_the_next_business_request() {
 #[tokio::test]
 async fn dispatch_timeline_event_routes_only_matching_subscription() {
     let subscription_senders = Arc::new(Mutex::new(HashMap::new()));
-    let pending_subscription_events = Arc::new(Mutex::new(HashMap::new()));
     let (first_tx, mut first_rx) = mpsc::channel(4);
     let (second_tx, mut second_rx) = mpsc::channel(4);
     let (first_queue_tx, _first_queue_rx) = mpsc::channel(4);
@@ -354,6 +357,7 @@ async fn dispatch_timeline_event_routes_only_matching_subscription() {
         streams.insert(
             "sub-1".to_string(),
             SubscriptionStream {
+                close: None,
                 session_id: "session-1".to_string(),
                 sender: first_tx,
                 automation_sender: mpsc::channel(4).0,
@@ -363,6 +367,7 @@ async fn dispatch_timeline_event_routes_only_matching_subscription() {
         streams.insert(
             "sub-2".to_string(),
             SubscriptionStream {
+                close: None,
                 session_id: "session-1".to_string(),
                 sender: second_tx,
                 automation_sender: mpsc::channel(4).0,
@@ -371,38 +376,151 @@ async fn dispatch_timeline_event_routes_only_matching_subscription() {
         );
     }
 
-    dispatch_timeline_event(
-        &subscription_senders,
-        &pending_subscription_events,
-        "sub-1",
-        timeline_event("ev_1", 1),
-    )
-    .await;
+    dispatch_timeline_event(&subscription_senders, "sub-1", timeline_event("ev_1", 1)).await;
 
     assert_eq!(first_rx.recv().await.expect("first event").event_id, "ev_1");
     assert!(second_rx.try_recv().is_err());
 }
 
 #[tokio::test]
-async fn dispatch_timeline_event_buffers_until_stream_registration() {
-    let subscription_senders = Arc::new(Mutex::new(HashMap::new()));
-    let pending_subscription_events = Arc::new(Mutex::new(HashMap::new()));
-
-    dispatch_timeline_event(
-        &subscription_senders,
-        &pending_subscription_events,
-        "sub-1",
-        timeline_event("ev_1", 1),
-    )
-    .await;
-
-    let buffered = pending_subscription_events
-        .lock()
+async fn stdout_delivers_immediate_close_only_to_owned_subscription() {
+    use talos_app_protocol::events::{
+        SubscriptionTerminatedNotification, SubscriptionTerminatedReason,
+    };
+    for owned in [true, false] {
+        let response = SubscribeTimelineResponse {
+            subscription_id: "sub-1".into(),
+            session_id: "session-1".into(),
+            high_water_mark_event_id: None,
+        };
+        let response_frame = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": talos_types::ApiResponse::Success { data: response },
+        });
+        let event_frame = serde_json::to_string(&JsonRpcNotification::new(
+            "timeline/turn/started",
+            Some(
+                serde_json::to_value(TimelineEventNotification {
+                    subscription_id: "sub-1".into(),
+                    event: timeline_event("ev_1", 1),
+                })
+                .unwrap(),
+            ),
+        ))
+        .unwrap();
+        let close_frame = serde_json::to_string(&JsonRpcNotification::new(
+            "subscription/terminated",
+            Some(
+                serde_json::to_value(SubscriptionTerminatedNotification {
+                    subscription_id: "sub-1".into(),
+                    session_id: "session-1".into(),
+                    reason: SubscriptionTerminatedReason::Interrupted,
+                    message: "Worker cleanup remains unconfirmed.".into(),
+                    error: Some(
+                        TalosError::new(
+                            talos_error::ErrorCode::RunCleanupUnconfirmed,
+                            "Worker cleanup remains unconfirmed.",
+                        )
+                        .to_api_error(),
+                    ),
+                })
+                .unwrap(),
+            ),
+        ))
+        .unwrap();
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                r#"IFS= read -r request; printf '%s
+' "$1" "$2" "$3"; IFS= read -r stop"#,
+                "fixture",
+                &response_frame.to_string(),
+                &event_frame,
+                &close_frame,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut client = test_app_server_client(false);
+        client.stdin = child.stdin.take();
+        let (events_tx, events) = mpsc::channel(4);
+        let (notifications_tx, notifications) = mpsc::channel(4);
+        client.events = events;
+        client.notifications = notifications;
+        spawn_stdout_reader(
+            child.stdout.take().unwrap(),
+            client.pending_responses.clone(),
+            client.subscription_senders.clone(),
+            events_tx,
+            notifications_tx,
+        );
+        let request = SubscribeTimelineRequest {
+            session_id: "session-1".into(),
+            turn_id: Some("turn-1".into()),
+            since_event_id: None,
+            replay_limit: None,
+            close_when_idle: None,
+            close_on_terminal: Some(true),
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            if owned {
+                let mut subscription = client.open_timeline_stream(request).await.unwrap();
+                assert_eq!(subscription.stream.recv().await.unwrap().event_id, "ev_1");
+                let error = subscription.stream.recv().await.unwrap_err();
+                assert!(error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed));
+            } else {
+                assert_eq!(
+                    client
+                        .subscribe_timeline(request)
+                        .await
+                        .unwrap()
+                        .subscription_id,
+                    "sub-1"
+                );
+            }
+            assert_eq!(client.events.recv().await.unwrap().event_id, "ev_1");
+            assert!(client.subscription_senders.lock().await.is_empty());
+            assert!(client.pending_responses.lock().unwrap().is_empty());
+        })
         .await
-        .remove("sub-1")
-        .expect("buffered event");
-    assert_eq!(buffered.len(), 1);
-    assert_eq!(buffered[0].event_id, "ev_1");
+        .unwrap();
+        drop(client.stdin.take());
+        child.wait().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cancelling_open_timeline_drops_the_pending_route() {
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut client = test_app_server_client(false);
+    client.stdin = child.stdin.take();
+    let mut requests = BufReader::new(child.stdout.take().unwrap()).lines();
+    {
+        let mut opening = std::pin::pin!(client.open_timeline_stream(SubscribeTimelineRequest {
+            session_id: "session-1".into(),
+            turn_id: None,
+            since_event_id: None,
+            replay_limit: None,
+            close_when_idle: None,
+            close_on_terminal: None,
+        }));
+        tokio::select! {
+            result = &mut opening => panic!("unexpected request completion: {}", result.is_ok()),
+            line = requests.next_line() => assert!(line.unwrap().unwrap().contains("event/subscribe")),
+        }
+    }
+    assert!(client.pending_responses.lock().unwrap().is_empty());
+    assert!(client.subscription_senders.lock().await.is_empty());
+    drop(client.stdin.take());
+    child.wait().await.unwrap();
 }
 
 #[tokio::test]
@@ -419,6 +537,7 @@ async fn message_queue_change_closes_a_lagged_sdk_subscription() {
     subscription_senders.lock().await.insert(
         "sub-1".to_string(),
         SubscriptionStream {
+            close: None,
             session_id: "session-1".to_string(),
             sender: timeline_tx,
             automation_sender: mpsc::channel(4).0,
@@ -463,9 +582,8 @@ fn test_app_server_client(use_cloud_session_cache: bool) -> AppServerClient {
         child: None,
         stdin: None,
         next_id: 1,
-        pending_responses: Arc::new(Mutex::new(HashMap::new())),
+        pending_responses: Default::default(),
         subscription_senders: Arc::new(Mutex::new(HashMap::new())),
-        pending_subscription_events: Arc::new(Mutex::new(HashMap::new())),
         events,
         notifications,
         actor_credentials: None,
@@ -514,6 +632,7 @@ async fn automation_changes_are_scoped_and_close_lagged_subscription() {
     senders.lock().await.insert(
         "sub-1".into(),
         SubscriptionStream {
+            close: None,
             session_id: "session-1".into(),
             sender: timeline_tx,
             message_queue_sender: queue_tx,
