@@ -5,11 +5,11 @@ mod binding;
 mod configuration;
 mod connection;
 mod files;
-mod input;
 mod interaction;
 mod native;
 mod output;
 mod permissions;
+mod prompt;
 mod session;
 mod v1;
 mod work;
@@ -39,7 +39,7 @@ pub struct AcpProviderParams {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub state_root: PathBuf,
-    pub attachment_reader: input::AttachmentReaderResolver,
+    pub attachment_reader: prompt::AttachmentReaderResolver,
     pub save_file: files::SaveFile,
     pub file_limits: talos_config::FileStorageLimits,
     pub memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
@@ -59,7 +59,7 @@ struct ProviderInner {
     allow_v1: bool,
     permissions: PermissionMapping,
     state_root: PathBuf,
-    attachment_reader: input::AttachmentReaderResolver,
+    attachment_reader: prompt::AttachmentReaderResolver,
     save_file: files::SaveFile,
     file_limits: talos_config::FileStorageLimits,
     memory_reader: Arc<dyn UserWorkspaceMemoryReader>,

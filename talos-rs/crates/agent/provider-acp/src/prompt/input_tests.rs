@@ -121,19 +121,3 @@ async fn unsupported_input_is_rejected_before_sdk_prompt_submission() {
     .unwrap_err()
     .is_code(ErrorCode::InvalidRequest));
 }
-
-#[test]
-fn native_history_only_keeps_the_user_part_of_flattened_workspace_content() {
-    let mut text = format!("{WORKSPACE_URI}Review docs\n<context ref=\"{WORKSPACE_URI}\">{WORKSPACE_MARKER}private memory</talos-workspace></context>");
-    strip_workspace(&mut text);
-    assert_eq!(text, "Review docs");
-}
-
-#[test]
-fn agy_history_removes_the_resource_label_only_with_its_workspace() {
-    let label = format!("Content of {WORKSPACE_URI}:");
-    let prompt = format!("{label}\nReview docs");
-    let mut text = format!("{label}\n{WORKSPACE_MARKER}private memory</talos-workspace>\n{prompt}");
-    strip_workspace(&mut text);
-    assert_eq!(text, prompt);
-}

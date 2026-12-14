@@ -93,17 +93,28 @@ impl Fixture {
         params
     }
 
-    fn methods(&self) -> Vec<String> {
+    fn requests(&self) -> Vec<serde_json::Value> {
         std::fs::read_to_string(&self.log)
             .unwrap()
             .lines()
-            .filter_map(|line| {
-                serde_json::from_str::<serde_json::Value>(line).unwrap()["method"]
-                    .as_str()
-                    .map(str::to_owned)
-            })
+            .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+
+    fn methods(&self) -> Vec<String> {
+        self.requests()
+            .iter()
+            .filter_map(|call| call["method"].as_str().map(str::to_owned))
+            .collect()
+    }
+}
+
+fn prompt_blocks(calls: &[serde_json::Value]) -> Vec<&[serde_json::Value]> {
+    calls
+        .iter()
+        .filter(|c| c["method"] == "session/prompt")
+        .map(|c| c["params"]["prompt"].as_array().unwrap().as_slice())
+        .collect()
 }
 
 fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
@@ -261,43 +272,27 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
         .find(|message| message.role == AgentMessageRole::Agent)
         .unwrap();
     assert_eq!(text(answer), "authoritative answer");
-    let requests: Vec<serde_json::Value> = std::fs::read_to_string(&fixture.log)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let prompt = requests
-        .iter()
-        .find(|request| request["method"] == "session/prompt")
-        .unwrap();
-    assert!(prompt["params"]["prompt"][0]["resource"]["text"]
-        .as_str()
-        .unwrap()
-        .contains("Act as the isolated fixture identity."));
+    let requests = fixture.requests();
+    let prompts = prompt_blocks(&requests);
+    assert_eq!(prompts[0].len(), 1);
     let new_session = requests
         .iter()
         .find(|request| request["method"] == "session/new")
         .unwrap();
+    let system = &new_session["params"]["systemPrompt"];
+    assert_eq!(system["mode"], "append");
+    assert!(system["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Act as the isolated fixture identity."));
     assert_eq!(
         new_session["params"]["cwd"].as_str().unwrap(),
         fixture.session.workspace.root.to_str().unwrap()
     );
-    let calls = fixture
-        .methods()
-        .iter()
-        .filter(|method| *method == "session/prompt")
-        .count();
     let (replayed, settlement) = invoke(&remote, params).await;
     finished(settlement);
     assert_eq!(replayed, stored);
-    assert_eq!(
-        fixture
-            .methods()
-            .iter()
-            .filter(|method| *method == "session/prompt")
-            .count(),
-        calls
-    );
+    assert_eq!(prompt_blocks(&fixture.requests()), prompts);
     let local_auth = NodeAuth {
         node_id: "node-1".into(),
         token: "local-process-secret".into(),
@@ -767,11 +762,7 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
         .await
         .unwrap();
     finished(invoke(harness, target).await.1);
-    let log = std::fs::read_to_string(&fixture.log).unwrap();
-    let calls = log
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .collect::<Vec<_>>();
+    let calls = fixture.requests();
     let fork = calls
         .iter()
         .find(|call| call["method"] == "session/fork")
@@ -1186,14 +1177,22 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
             );
         }
     }
+    let calls = fixture.requests();
     assert_eq!(
-        fixture
-            .methods()
+        calls
             .iter()
-            .filter(|m| *m == "session/new")
+            .filter(|c| c["method"] == "session/new")
             .count(),
         1
     );
+    let prompts = prompt_blocks(&calls);
+    let first = prompts[0];
+    assert_eq!(first[0]["text"], "first");
+    assert!(first[1]["resource"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Act as the isolated fixture identity."));
+    assert_eq!(prompts[1].len(), 1);
     fixture
         .harness
         .shutdown(Duration::from_secs(5))

@@ -413,7 +413,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             .map(|call| &call["params"]["prompt"])
             .collect::<Vec<_>>();
         assert_eq!(prompts.len(), 3);
-        assert_eq!(prompts[0][2]["resource"]["text"], "initial");
+        assert_eq!(prompts[0][1]["resource"]["text"], "initial");
         assert_eq!(prompts[2][0]["resource"]["text"], "additional");
         let session = worker
             .execution_store()

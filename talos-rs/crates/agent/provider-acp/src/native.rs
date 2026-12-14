@@ -137,7 +137,7 @@ pub(crate) async fn history(
     }
     for message in &mut messages {
         if message.role == "user" {
-            crate::input::strip_workspace(&mut message.text);
+            crate::prompt::strip_workspace(&mut message.text);
         }
     }
     Ok(messages)
@@ -180,12 +180,12 @@ impl TurnBoundary {
         }
     }
 
-    pub(crate) fn record(&self, binding: &mut Binding, path: &Path, turn: &str) -> AgentResult<()> {
+    pub(crate) fn record(&self, binding: &mut Binding, turn: &str) -> bool {
         if let Some(id) = &self.last {
             binding.turn_ends.insert(turn.to_owned(), id.to_string());
-            binding.save(path)?;
+            return true;
         }
-        Ok(())
+        false
     }
 }
 
@@ -233,6 +233,7 @@ pub(crate) async fn fork(
     source: &Path,
     target: &Path,
     at_turn_id: &str,
+    instructions: Option<String>,
 ) -> AgentResult<()> {
     let binding = bound(source)?;
     let origin = (binding.session_id.clone(), at_turn_id.to_owned());
@@ -256,7 +257,7 @@ pub(crate) async fn fork(
         .await?
         .ok_or_else(unsupported)?;
     let id = handle
-        .fork(&binding.session_id, &binding.cwd, cursor)
+        .fork(&binding.session_id, &binding.cwd, cursor, instructions)
         .await?;
     if id.is_empty() || id == origin.0 {
         return Err(TalosError::new(

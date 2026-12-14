@@ -544,10 +544,7 @@ async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<P
         sections.push(section(PromptSectionKind::PlanningInstruction, payload));
     }
 
-    sections.push(section(
-        PromptSectionKind::UserWorkspaceMemory,
-        memory::prompt_payload(builder),
-    ));
+    sections.push(memory::section(builder.user_workspace_memory.as_ref()));
 
     if let Some(payload) = build_recent_task_continuity_payload(builder) {
         sections.push(section(PromptSectionKind::RecentTaskContinuity, payload));

@@ -109,7 +109,7 @@ for line in sys.stdin:
     log({"method": method, "params": params})
     if method == "initialize":
         respond(request, {"protocolVersion": 2, "info": {"name": "talos-acp-fixture", "version": "1"},
-                          "capabilities": {"auth": {"status": {}}, "quota": {}, "session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}, "fork": {}}}})
+                          "capabilities": {"auth": {"status": {}}, "quota": {}, "session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}, "fork": {}, "systemPrompt": {}}}})
     elif method == "auth/status":
         respond(request, {"state": "authenticated"})
     elif method == "quota/status":

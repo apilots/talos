@@ -235,19 +235,25 @@ async fn workspace_context_reuses_kernel_document_and_memory_rendering() {
     };
     config.prompt.bootstrap.auto_create_missing_files = false;
     config.prompt.bootstrap.max_chars_per_file = 32;
+    let memory = UserWorkspaceMemoryPromptContext {
+        file_state: UserWorkspaceMemoryPromptFileState::Valid,
+        version_token: Some("revision".into()),
+        content: format!(
+            "Memory from the authorized reader. {}",
+            "m".repeat(talos_types::MEMORY_FILE_MAX_CHARS)
+        ),
+    };
     let builder = PromptBuilder::new()
         .config(config)
-        .project_root(Some(project))
-        .user_workspace_memory(UserWorkspaceMemoryPromptContext {
-            file_state: UserWorkspaceMemoryPromptFileState::Valid,
-            version_token: Some("revision".into()),
-            content: format!(
-                "Memory from the authorized reader. {}",
-                "m".repeat(talos_types::MEMORY_FILE_MAX_CHARS)
-            ),
-        });
-    let workspace_context = builder.workspace_context().await.unwrap();
-    let kernel = builder.user_input("question").assemble().await.unwrap();
+        .project_root(Some(project));
+    let instructions = builder.workspace_instructions().await.unwrap();
+    let workspace_context = format!("{instructions}\n\n{}", memory.render());
+    let kernel = builder
+        .user_workspace_memory(memory)
+        .user_input("question")
+        .assemble()
+        .await
+        .unwrap();
     let expected = kernel
         .static_prefix_sections
         .iter()
