@@ -17,11 +17,72 @@ use talos_memory::{
 #[path = "workspace_scope_tests.rs"]
 mod workspace_scope_tests;
 
+const TEST_ID: &str = "mem_0123456789abcdef0123456789abcdef";
+
 async fn test_memory_env() -> (tempfile::TempDir, MemoryStore, MemoryScope) {
     let workspace = tempfile::tempdir().expect("workspace");
     let store = test_store(workspace.path()).await;
     let scope = memory_scope(workspace.path(), "user-1");
     (workspace, store, scope)
+}
+
+async fn seeded_memory_env(
+    date: &str,
+    content: &str,
+) -> (tempfile::TempDir, MemoryStore, MemoryScope) {
+    let workspace = tempfile::tempdir().expect("workspace");
+    write_memory_file(workspace.path(), date, content);
+    let store = test_store(workspace.path()).await;
+    let scope = memory_scope(workspace.path(), "user-1");
+    (workspace, store, scope)
+}
+
+async fn search_len(store: &MemoryStore, scope: &MemoryScope, text: &str) -> usize {
+    store
+        .search(scope, &search_query(text))
+        .await
+        .expect("search")
+        .len()
+}
+
+fn generated_entry<'a>(
+    id: &'a str,
+    title: &'a str,
+    body: &'a str,
+    kind: MemoryKind,
+    importance: MemoryImportance,
+    session_id: &'a str,
+    (from_seq, until_seq): (u64, u64),
+) -> TestMemoryEntry<'a> {
+    TestMemoryEntry {
+        kind,
+        importance,
+        provenance: TestMemoryProvenance::Generated {
+            session_id,
+            from_seq,
+            until_seq,
+        },
+        ..test_entry(id, title, body)
+    }
+}
+
+async fn replace_doc(
+    store: &MemoryStore,
+    scope: &MemoryScope,
+    date: &str,
+    expected: &str,
+    updated: &str,
+) -> talos_error::TalosResult<()> {
+    store
+        .replace_source(DreamMemorySourceReplace {
+            scope,
+            memory_dirname: "memory",
+            source_date: DreamMemoryDate::parse(date).expect("source date"),
+            expected_content: Some(expected),
+            updated,
+            timezone: UTC,
+        })
+        .await
 }
 
 async fn test_store(root: &std::path::Path) -> MemoryStore {
@@ -178,30 +239,23 @@ fn test_entry<'a>(memory_id: &'a str, title: &'a str, body: &'a str) -> TestMemo
 
 #[tokio::test]
 async fn rebuild_rejects_source_sequences_outside_sqlite_integer_bounds() {
-    let workspace = tempfile::tempdir().expect("workspace");
     let content = canonical_memory(
         "2026-07-17",
-        &[TestMemoryEntry {
-            provenance: TestMemoryProvenance::Generated {
-                session_id: "session-1",
-                from_seq: i64::MAX as u64 + 1,
-                until_seq: i64::MAX as u64 + 1,
-            },
-            ..test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "Invalid range",
-                "Invalid range.",
-            )
-        }],
+        &[generated_entry(
+            TEST_ID,
+            "Invalid range",
+            "Invalid range.",
+            MemoryKind::Fact,
+            MemoryImportance::Normal,
+            "session-1",
+            (i64::MAX as u64 + 1, i64::MAX as u64 + 1),
+        )],
     );
-    write_memory_file(workspace.path(), "2026-07-17", &content);
-    let store = test_store(workspace.path()).await;
-
+    let (_workspace, store, scope) = seeded_memory_env("2026-07-17", &content).await;
     let error = store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect_err("out-of-range sequence must fail");
-
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
 }
 
@@ -242,24 +296,18 @@ fn memory_batch(
 
 #[tokio::test]
 async fn rebuild_search_and_get_use_markdown_as_source() {
-    let workspace = tempfile::tempdir().expect("workspace");
     let content = canonical_memory(
         "2026-07-17",
         &[
-            TestMemoryEntry {
-                kind: MemoryKind::Preference,
-                importance: MemoryImportance::High,
-                provenance: TestMemoryProvenance::Generated {
-                    session_id: "session-1",
-                    from_seq: 12,
-                    until_seq: 18,
-                },
-                ..test_entry(
-                    "mem_0123456789abcdef0123456789abcdef",
-                    "Durable preference",
-                    "The user prefers concise architecture proposals.",
-                )
-            },
+            generated_entry(
+                TEST_ID,
+                "Durable preference",
+                "The user prefers concise architecture proposals.",
+                MemoryKind::Preference,
+                MemoryImportance::High,
+                "session-1",
+                (12, 18),
+            ),
             test_entry(
                 "mem_11111111111111111111111111111111",
                 "Existing note",
@@ -275,18 +323,14 @@ async fn rebuild_search_and_get_use_markdown_as_source() {
             },
         ],
     );
-    write_memory_file(workspace.path(), "2026-07-17", &content);
-    let store = test_store(workspace.path()).await;
+    let (workspace, store, scope) = seeded_memory_env("2026-07-17", &content).await;
 
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect("first rebuild");
     let first = store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &search_query("concise architecture"),
-        )
+        .search(&scope, &search_query("concise architecture"))
         .await
         .expect("search");
     assert_eq!(first.len(), 1);
@@ -295,32 +339,26 @@ async fn rebuild_search_and_get_use_markdown_as_source() {
     assert_eq!(first[0].rank, 1);
     assert_eq!(
         store
-            .get(
-                &memory_scope(workspace.path(), "user-1"),
-                first[0].memory.memory_id.as_str()
-            )
+            .get(&scope, first[0].memory.memory_id.as_str())
             .await
             .expect("get memory"),
         Some(first[0].memory.clone())
     );
 
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect("repeat rebuild");
     let rebuild_query = search_query("SQLite");
     let rebuilt_id = store
-        .search(&memory_scope(workspace.path(), "user-1"), &rebuild_query)
+        .search(&scope, &rebuild_query)
         .await
         .expect("rebuild search")[0]
         .memory
         .memory_id
         .clone();
     let untimed = store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &search_query("Midnight default"),
-        )
+        .search(&scope, &search_query("Midnight default"))
         .await
         .expect("user-authored search");
     assert_eq!(
@@ -337,12 +375,12 @@ async fn rebuild_search_and_get_use_markdown_as_source() {
     fs::remove_file(workspace.path().join("memory-index.sqlite")).expect("remove derived index");
     let rebuilt_store = test_store(workspace.path()).await;
     rebuilt_store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect("rebuild deleted index");
     assert_eq!(
         rebuilt_store
-            .search(&memory_scope(workspace.path(), "user-1"), &rebuild_query)
+            .search(&scope, &rebuild_query)
             .await
             .expect("search rebuilt index")[0]
             .memory
@@ -361,7 +399,7 @@ async fn rebuild_uses_the_configured_memory_directory() {
         canonical_memory(
             "2026-07-17",
             &[test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
+                TEST_ID,
                 "Configured source",
                 "The configured directory is canonical.",
             )],
@@ -369,96 +407,49 @@ async fn rebuild_uses_the_configured_memory_directory() {
     )
     .expect("memory file");
     let store = test_store(workspace.path()).await;
+    let scope = memory_scope(workspace.path(), "user-1");
 
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "journal", UTC)
+        .rebuild_scope(&scope, "journal", UTC)
         .await
         .expect("rebuild configured directory");
-
-    assert_eq!(
-        store
-            .search(
-                &memory_scope(workspace.path(), "user-1"),
-                &MemorySearchQuery {
-                    text: "configured directory".to_string(),
-                    limit: 6,
-                    kinds: None,
-                    since_at: None,
-                    until_at: None,
-                },
-            )
-            .await
-            .expect("search configured directory")
-            .len(),
-        1
-    );
+    assert_eq!(search_len(&store, &scope, "configured directory").await, 1);
 }
 
 #[tokio::test]
 async fn search_preview_uses_the_same_case_insensitive_match_as_search() {
-    let workspace = tempfile::tempdir().expect("workspace");
     let body = format!("{} architecture decision", "prefix ".repeat(80));
-    write_memory_file(
-        workspace.path(),
-        "2026-07-17",
-        &canonical_memory(
-            "2026-07-17",
-            &[test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "Long note",
-                &body,
-            )],
-        ),
-    );
-    let store = test_store(workspace.path()).await;
+    let content = canonical_memory("2026-07-17", &[test_entry(TEST_ID, "Long note", &body)]);
+    let (_workspace, store, scope) = seeded_memory_env("2026-07-17", &content).await;
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect("rebuild");
-
     let result = store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &MemorySearchQuery {
-                text: "ARCHITECTURE".to_string(),
-                limit: 1,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
-        )
+        .search(&scope, &search_query_limit("ARCHITECTURE", 1))
         .await
         .expect("search");
-
     assert!(result[0].preview.contains("architecture decision"));
 }
 
 #[tokio::test]
 async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scopes() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let other_workspace = tempfile::tempdir().expect("other workspace");
-    write_memory_file(
-        workspace.path(),
+    let content = canonical_memory(
         "2026-07-17",
-        &canonical_memory(
-            "2026-07-17",
-            &[test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "First note",
-                "alpha memory",
-            )],
-        ),
+        &[test_entry(TEST_ID, "First note", "alpha memory")],
     );
-    let store = test_store(workspace.path()).await;
+    let (workspace, store, user_one) = seeded_memory_env("2026-07-17", &content).await;
+    let user_two = memory_scope(workspace.path(), "user-2");
+    let other_workspace = tempfile::tempdir().expect("other workspace");
     let other_workspace_id_scope =
         memory_scope_for_workspace(workspace.path(), "other-workspace", "user-1");
     let other_root_scope = memory_scope(other_workspace.path(), "user-1");
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&user_one, "memory", UTC)
         .await
         .expect("user one rebuild");
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-2"), "memory", UTC)
+        .rebuild_scope(&user_two, "memory", UTC)
         .await
         .expect("user two rebuild");
     write_memory_file(
@@ -467,11 +458,7 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
         &canonical_memory_for_workspace(
             "other-workspace",
             "2026-07-17",
-            &[test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "First note",
-                "alpha memory",
-            )],
+            &[test_entry(TEST_ID, "First note", "alpha memory")],
         ),
     );
     store
@@ -483,11 +470,7 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
         "2026-07-17",
         &canonical_memory(
             "2026-07-17",
-            &[test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "Workspace note",
-                "gamma memory",
-            )],
+            &[test_entry(TEST_ID, "Workspace note", "gamma memory")],
         ),
     );
     store
@@ -500,78 +483,29 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
         "2026-07-17",
         &canonical_memory(
             "2026-07-17",
-            &[test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "Second note",
-                "beta memory",
-            )],
+            &[test_entry(TEST_ID, "Second note", "beta memory")],
         ),
     );
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&user_one, "memory", UTC)
         .await
         .expect("changed rebuild");
 
-    assert!(store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &search_query("alpha")
-        )
-        .await
-        .expect("removed source search")
-        .is_empty());
+    assert_eq!(search_len(&store, &user_one, "alpha").await, 0);
+    assert_eq!(search_len(&store, &user_one, "beta").await, 1);
     assert_eq!(
-        store
-            .search(
-                &memory_scope(workspace.path(), "user-1"),
-                &search_query("beta")
-            )
-            .await
-            .expect("changed source search")
-            .len(),
+        search_len(&store, &other_workspace_id_scope, "alpha").await,
         1
     );
-    assert_eq!(
-        store
-            .search(&other_workspace_id_scope, &search_query("alpha"))
-            .await
-            .expect("other workspace id search")
-            .len(),
-        1
-    );
-    assert_eq!(
-        store
-            .search(&other_root_scope, &search_query("gamma"))
-            .await
-            .expect("other workspace search")
-            .len(),
-        1
-    );
+    assert_eq!(search_len(&store, &other_root_scope, "gamma").await, 1);
 
     fs::remove_file(workspace.path().join("memory/2026-07-17.md")).expect("remove memory source");
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&user_one, "memory", UTC)
         .await
         .expect("deleted source rebuild");
-    assert!(store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &search_query("beta")
-        )
-        .await
-        .expect("deleted source search")
-        .is_empty());
-    assert_eq!(
-        store
-            .search(
-                &memory_scope(workspace.path(), "user-2"),
-                &search_query("alpha")
-            )
-            .await
-            .expect("other user search")
-            .len(),
-        1
-    );
+    assert_eq!(search_len(&store, &user_one, "beta").await, 0);
+    assert_eq!(search_len(&store, &user_two, "alpha").await, 1);
 }
 
 #[tokio::test]
@@ -783,56 +717,42 @@ async fn write_batch_rejects_an_invalid_source_in_the_same_scope() {
 
 #[tokio::test]
 async fn search_applies_filters_weight_and_stable_rank() {
-    let workspace = tempfile::tempdir().expect("workspace");
     let content = canonical_memory(
         "2026-07-17",
         &[
-            TestMemoryEntry {
-                kind: MemoryKind::Preference,
-                importance: MemoryImportance::High,
-                provenance: TestMemoryProvenance::Generated {
-                    session_id: "session-1",
-                    from_seq: 1,
-                    until_seq: 1,
-                },
-                ..test_entry(
-                    "mem_11111111111111111111111111111111",
-                    "Architecture preference",
-                    "The user prefers concise architecture. 中文架构记忆。 The user said \"concise\".",
-                )
-            },
-            TestMemoryEntry {
-                kind: MemoryKind::Episode,
-                importance: MemoryImportance::Low,
-                provenance: TestMemoryProvenance::Generated {
-                    session_id: "session-2",
-                    from_seq: 2,
-                    until_seq: 2,
-                },
-                ..test_entry(
-                    "mem_22222222222222222222222222222222",
-                    "Architecture episode",
-                    "The user reviewed concise architecture.",
-                )
-            },
+            generated_entry(
+                "mem_11111111111111111111111111111111",
+                "Architecture preference",
+                "The user prefers concise architecture. 中文架构记忆。 The user said \"concise\".",
+                MemoryKind::Preference,
+                MemoryImportance::High,
+                "session-1",
+                (1, 1),
+            ),
+            generated_entry(
+                "mem_22222222222222222222222222222222",
+                "Architecture episode",
+                "The user reviewed concise architecture.",
+                MemoryKind::Episode,
+                MemoryImportance::Low,
+                "session-2",
+                (2, 2),
+            ),
         ],
     );
-    write_memory_file(workspace.path(), "2026-07-17", &content);
-    let store = test_store(workspace.path()).await;
+    let (_workspace, store, scope) = seeded_memory_env("2026-07-17", &content).await;
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect("rebuild");
 
     let ranked = store
         .search(
-            &memory_scope(workspace.path(), "user-1"),
+            &scope,
             &MemorySearchQuery {
-                text: "concise architecture".to_string(),
-                limit: 6,
-                kinds: None,
                 since_at: Some(1784251800),
                 until_at: Some(1784251800),
+                ..search_query("concise architecture")
             },
         )
         .await
@@ -850,13 +770,10 @@ async fn search_applies_filters_weight_and_stable_rank() {
 
     let filtered = store
         .search(
-            &memory_scope(workspace.path(), "user-1"),
+            &scope,
             &MemorySearchQuery {
-                text: "架构".to_string(),
-                limit: 6,
                 kinds: Some(vec![MemoryKind::Preference]),
-                since_at: None,
-                until_at: None,
+                ..search_query("架构")
             },
         )
         .await
@@ -864,50 +781,35 @@ async fn search_applies_filters_weight_and_stable_rank() {
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].memory.kind, MemoryKind::Preference);
     assert!(filtered[0].preview.chars().count() <= 300);
-
-    let escaped = store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &search_query("\"concise\""),
-        )
-        .await
-        .expect("literal quote search");
-    assert_eq!(escaped.len(), 1);
+    assert_eq!(search_len(&store, &scope, "\"concise\"").await, 1);
 }
 
 #[tokio::test]
 async fn rebuild_rejects_noncanonical_plain_headings() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    write_memory_file(
-        workspace.path(),
+    let (_workspace, store, scope) = seeded_memory_env(
         "2026-07-17",
         "## Audit scope\n\n- Preserve existing Markdown memory\n",
-    );
-    let store = test_store(workspace.path()).await;
-
+    )
+    .await;
     let error = store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect_err("runtime must reject noncanonical Markdown");
-
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
 }
 
 #[tokio::test]
 async fn corrupt_index_is_recreated_from_markdown() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    write_memory_file(
-        workspace.path(),
+    let content = canonical_memory(
         "2026-07-17",
-        &canonical_memory(
-            "2026-07-17",
-            &[test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "Recoverable note",
-                "canonical markdown survives",
-            )],
-        ),
+        &[test_entry(
+            TEST_ID,
+            "Recoverable note",
+            "canonical markdown survives",
+        )],
     );
+    let (workspace, store, scope) = seeded_memory_env("2026-07-17", &content).await;
+    drop(store);
     fs::write(workspace.path().join("memory/log.md"), "invalid log").expect("corrupt derived log");
     let database = workspace.path().join("memory-index.sqlite");
     fs::write(&database, b"not a sqlite database").expect("corrupt index");
@@ -916,21 +818,10 @@ async fn corrupt_index_is_recreated_from_markdown() {
         .await
         .expect("corrupt index should be replaced");
     store
-        .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
+        .rebuild_scope(&scope, "memory", UTC)
         .await
         .expect("rebuild from markdown");
-
-    assert_eq!(
-        store
-            .search(
-                &memory_scope(workspace.path(), "user-1"),
-                &search_query("canonical markdown"),
-            )
-            .await
-            .expect("search rebuilt index")
-            .len(),
-        1
-    );
+    assert_eq!(search_len(&store, &scope, "canonical markdown").await, 1);
     let rebuilt_log =
         fs::read_to_string(workspace.path().join("memory/log.md")).expect("read rebuilt log");
     assert!(rebuilt_log.contains("**Recovery**:"));
@@ -938,81 +829,47 @@ async fn corrupt_index_is_recreated_from_markdown() {
 
 #[tokio::test]
 async fn source_edit_keeps_generated_provenance_immutable() {
-    let workspace = tempfile::tempdir().expect("workspace");
     let current = canonical_memory(
         "2026-07-17",
-        &[TestMemoryEntry {
-            kind: MemoryKind::Preference,
-            importance: MemoryImportance::High,
-            provenance: TestMemoryProvenance::Generated {
-                session_id: "session-1",
-                from_seq: 12,
-                until_seq: 18,
-            },
-            ..test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
-                "Durable preference",
-                "The user prefers concise proposals.",
-            )
-        }],
+        &[generated_entry(
+            TEST_ID,
+            "Durable preference",
+            "The user prefers concise proposals.",
+            MemoryKind::Preference,
+            MemoryImportance::High,
+            "session-1",
+            (12, 18),
+        )],
     );
-    write_memory_file(workspace.path(), "2026-07-17", &current);
-    let store = test_store(workspace.path()).await;
+    let (_workspace, store, scope) = seeded_memory_env("2026-07-17", &current).await;
     let updated = current.replace(
         "- **Occurred At:** 1784251800",
         "- **Occurred At:** 1784251801",
     );
-    let scope = memory_scope(workspace.path(), "user-1");
-
-    let error = store
-        .replace_source(DreamMemorySourceReplace {
-            scope: &scope,
-            memory_dirname: "memory",
-            source_date: DreamMemoryDate::parse("2026-07-17").expect("source date"),
-            expected_content: Some(&current),
-            updated: &updated,
-            timezone: UTC,
-        })
+    let error = replace_doc(&store, &scope, "2026-07-17", &current, &updated)
         .await
         .expect_err("generated provenance must be immutable");
-
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
 }
 
 #[tokio::test]
 async fn same_content_source_replace_preserves_scope_and_index_invariants() {
-    let workspace = tempfile::tempdir().expect("workspace");
     let content = canonical_memory(
         "2026-07-17",
         &[test_entry(
-            "mem_0123456789abcdef0123456789abcdef",
+            TEST_ID,
             "Canonical source",
             "Same-content replace must synchronize this source.",
         )],
     );
-    write_memory_file(workspace.path(), "2026-07-17", &content);
-    let store = test_store(workspace.path()).await;
-    let scope = memory_scope(workspace.path(), "user-1");
-    let source_date = DreamMemoryDate::parse("2026-07-17").expect("source date");
+    let (workspace, store, scope) = seeded_memory_env("2026-07-17", &content).await;
 
-    store
-        .replace_source(DreamMemorySourceReplace {
-            scope: &scope,
-            memory_dirname: "memory",
-            source_date,
-            expected_content: Some(&content),
-            updated: &content,
-            timezone: UTC,
-        })
+    replace_doc(&store, &scope, "2026-07-17", &content, &content)
         .await
         .expect("same-content replace synchronizes source");
-
     assert_eq!(
         store
-            .search(
-                &memory_scope(workspace.path(), "user-1"),
-                &search_query_limit("synchronize this source", 1),
-            )
+            .search(&scope, &search_query_limit("synchronize this source", 1))
             .await
             .expect("search synchronized source")
             .len(),
@@ -1024,22 +881,14 @@ async fn same_content_source_replace_preserves_scope_and_index_invariants() {
         &[TestMemoryEntry {
             occurred_at: 1_784_338_200,
             ..test_entry(
-                "mem_0123456789abcdef0123456789abcdef",
+                TEST_ID,
                 "Duplicate source",
                 "The same id must remain unique across dates.",
             )
         }],
     );
     write_memory_file(workspace.path(), "2026-07-18", &duplicate);
-    let conflict = store
-        .replace_source(DreamMemorySourceReplace {
-            scope: &scope,
-            memory_dirname: "memory",
-            source_date,
-            expected_content: Some(&content),
-            updated: &content,
-            timezone: UTC,
-        })
+    let conflict = replace_doc(&store, &scope, "2026-07-17", &content, &content)
         .await
         .expect_err("same-content replace must validate the complete scope");
     assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
@@ -1047,15 +896,7 @@ async fn same_content_source_replace_preserves_scope_and_index_invariants() {
     fs::remove_file(workspace.path().join("memory/2026-07-18.md"))
         .expect("remove conflicting source");
     store.pool.close().await;
-    store
-        .replace_source(DreamMemorySourceReplace {
-            scope: &scope,
-            memory_dirname: "memory",
-            source_date,
-            expected_content: Some(&content),
-            updated: &content,
-            timezone: UTC,
-        })
+    replace_doc(&store, &scope, "2026-07-17", &content, &content)
         .await
         .expect_err("failed same-content index sync must retain stale marker");
     assert!(workspace.path().join(".dream-memory-index-stale").exists());
@@ -1063,7 +904,7 @@ async fn same_content_source_replace_preserves_scope_and_index_invariants() {
     let recovered = test_store(workspace.path()).await;
     let records = recovered
         .search_scope(
-            &memory_scope(workspace.path(), "user-1"),
+            &scope,
             "memory",
             UTC,
             &search_query_limit("synchronize this source", 1),

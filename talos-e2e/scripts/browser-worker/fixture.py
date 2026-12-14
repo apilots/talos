@@ -16,7 +16,17 @@ import time
 import urllib.request
 import urllib.error
 import uuid
-from e2e_net import create_test_server_certificate, JsonFixtureHandler, allocate_ephemeral_port, http_json_response, wait_for
+from e2e_net import (
+    api_data,
+    allocate_ephemeral_port,
+    caddy_env,
+    create_test_server_certificate,
+    http_json_response,
+    JsonFixtureHandler,
+    require as net_require,
+    wait_for,
+    write_ingress_caddyfile,
+)
 from lifecycle import container_args, docker_create, stop_processes
 
 _fixture_parents = Path(__file__).resolve().parents
@@ -61,8 +71,7 @@ def auxiliary_response(request):
     raise ValueError('Unsupported auxiliary workload')
 
 def require(value, reason):
-    if not value:
-        raise AssertionError(reason)
+    net_require(value, reason)
 
 def free_port():
     return allocate_ephemeral_port()
@@ -75,8 +84,7 @@ def http_response(url, body=None, token=TOKEN, *, method=None):
     return http_json_response(url, body=body, token=token, timeout=30.0, method=method)
 
 def data(response):
-    require(response.get('status') == 'success', 'Public API failed: ' + str(response.get('error')))
-    return response['data']
+    return api_data(response, 'Public API failed', use_error_field=True)
 
 TERMINAL_EVENTS = ('turnCompleted', 'turnFailed', 'turnCancelled')
 
@@ -497,14 +505,24 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         require(stopped['State']['ExitCode']==0,'Worker did not stop cleanly on SIGTERM')
         subprocess.run(['docker','rm',name],check=True,capture_output=True)
         subprocess.run(worker_command,check=True,capture_output=True)
-        def replaced():
-            response=http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}})
-            if response.get('error',{}).get('code')=='serviceUnavailable':return None
-            value=data(response)
-            return value if value['control']['generation']!=before['control']['generation'] else None
-        after=wait(replaced,'Replacement Worker registration')
-        require(after['control']['owner']['kind']=='suspended','Replacement lost persisted manual pause')
-        data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'resume','expectedRevision':after['control']['revision']}}))
+        def browser_generation(previous_generation):
+            response = http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'read'}})
+            if response.get('error', {}).get('code') == 'serviceUnavailable':
+                return None
+            value = data(response)
+            return value if value['control']['generation'] != previous_generation else None
+
+        def resume_if_suspended(snapshot):
+            if snapshot['control']['owner']['kind'] == 'suspended':
+                data(http(url + '/v1/browser', {'nodeId': node, 'operation': {'kind': 'resume', 'expectedRevision': snapshot['control']['revision']}}))
+
+        def ready_browser(previous_generation):
+            value = browser_generation(previous_generation)
+            return value if value and value['targets'][0]['readiness']['status'] in ('stopped', 'ready') else None
+
+        after = wait(lambda: browser_generation(before['control']['generation']), 'Replacement Worker registration')
+        require(after['control']['owner']['kind'] == 'suspended', 'Replacement lost persisted manual pause')
+        resume_if_suspended(after)
         browser_task(url,node,attachment,'replacement-task',verify_cookie=True)
         require(official_delivery(name)==delivery,'Replacement changed its official install or prepared another environment')
         # Exercise the original remote Plugin update and preserve the bound environment.
@@ -514,12 +532,7 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         data(http(url+'/v1/plugin/disable',{'nodeId':node,'install_id':delivery['installId']}))
         disabled_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))['control']['generation']
         subprocess.run(['docker','restart','--time','15',name],check=True,capture_output=True)
-        def restarted_from(generation):
-            response=http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}})
-            if response.get('error',{}).get('code')=='serviceUnavailable':return None
-            value=data(response)
-            return value if value['control']['generation']!=generation else None
-        disabled=wait(lambda:restarted_from(disabled_generation),'Disabled Worker restart')
+        disabled = wait(lambda: browser_generation(disabled_generation), 'Disabled Worker restart')
         require(not disabled['enabled'],'Worker restart enabled a disabled Plugin')
         require(official_delivery(name)==delivery,'Disabled restart changed its official installation')
         data(http(url+'/v1/plugin/enable',{'nodeId':node,'install_id':delivery['installId']}))
@@ -528,15 +541,10 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         repair_generation=data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'read'}}))['control']['generation']
         subprocess.run(['docker','exec','--user','0',name,'rm','/opt/talos/browser/environment.json'],check=True,capture_output=True)
         subprocess.run(['docker','restart','--time','15',name],check=True,capture_output=True)
-        def repaired():
-            value=restarted_from(repair_generation)
-            if not value:return None
-            return value if value['targets'][0]['readiness']['status'] in ('stopped','ready') else None
-        wait(lambda:restarted_from(repair_generation),'Worker available during dependency repair',seconds=45)
-        repaired_snapshot=wait(repaired,'Online exact-lock Browser environment repair',seconds=360)
+        wait(lambda: browser_generation(repair_generation), 'Worker available during dependency repair', seconds=45)
+        repaired_snapshot = wait(lambda: ready_browser(repair_generation), 'Online exact-lock Browser environment repair', seconds=360)
         # Registration loss preserves manual hold; resuming remains an explicit user action.
-        if repaired_snapshot['control']['owner']['kind']=='suspended':
-            data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'resume','expectedRevision':repaired_snapshot['control']['revision']}}))
+        resume_if_suspended(repaired_snapshot)
         probe="""import json,subprocess,hashlib
 from pathlib import Path
 root=Path('/home/talos/.talos')
@@ -565,16 +573,12 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
         offline_command[-1]='while test -f /opt/talos/browser/environment.json; do sleep 0.1; done; '+offline_command[-1]
         subprocess.run(offline_command,check=True,capture_output=True)
         subprocess.run(['docker','exec','--user','0',name,'rm','/opt/talos/browser/environment.json'],check=True,capture_output=True)
-        def cached_ready():
-            value=restarted_from(cached_generation)
-            return value if value and value['targets'][0]['readiness']['status'] in ('stopped','ready') else None
-        cached_snapshot=wait(cached_ready,'Prepared Browser cache without package DNS',seconds=45)
+        cached_snapshot = wait(lambda: ready_browser(cached_generation), 'Prepared Browser cache without package DNS', seconds=45)
         dns_probe="import socket\ntry: socket.getaddrinfo('pypi.org',443)\nexcept socket.gaierror: print('unavailable')"
         require(subprocess.check_output(['docker','exec',name,'python3','-c',dns_probe],text=True,timeout=15).strip()=='unavailable','Package DNS was not actually disabled')
         cached=json.loads(subprocess.check_output(['docker','exec',name,'python3','-c',probe],text=True))
         require(cached['python']==repair['python'],'Cache restart prepared another environment')
-        if cached_snapshot['control']['owner']['kind']=='suspended':
-            data(http(url+'/v1/browser',{'nodeId':node,'operation':{'kind':'resume','expectedRevision':cached_snapshot['control']['revision']}}))
+        resume_if_suspended(cached_snapshot)
         browser_task(url,node,attachment,'cached-task',verify_cookie=True)
         (REPORT/'offline-browser-cache.json').write_text(json.dumps({**cached,'packageDnsUnavailable':True,'sameEnvironmentReused':True},indent=2))
         print('PASS prepared environment reused with package DNS disabled and another real Browser task',flush=True)
@@ -597,42 +601,14 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
 
 
 def start_ingress(stack, directory, ingress, web, rpc_port, cert, key):
-    caddy_config = directory / 'Caddyfile'
-    caddy_config.write_text(f'''{{
-    admin off
-    auto_https off
-}}
-{ingress} {{
-    bind 127.0.0.1
-    tls {cert} {key}
-    @grpc path /talos.agent.v1.*
-    handle @grpc {{
-        reverse_proxy https://127.0.0.1:{rpc_port} {{
-            transport http {{
-                tls_trusted_ca_certs {cert}
-            }}
-        }}
-    }}
-    @worker path /talos/worker/*
-    handle @worker {{
-        reverse_proxy https://127.0.0.1:{rpc_port} {{
-            flush_interval -1
-            transport http {{
-                versions 1.1
-                tls_trusted_ca_certs {cert}
-            }}
-        }}
-    }}
-    handle {{
-        reverse_proxy {web}
-    }}
-}}
-''')
+    caddy_config = write_ingress_caddyfile(
+        directory, ingress, web, rpc_port, cert, key, bind_loopback=True,
+    )
     log = stack.enter_context((REPORT / 'ingress.log').open('wb'))
-    caddy = subprocess.Popen([os.environ.get('TALOS_E2E_CADDY_BIN', 'caddy'), 'run',
-                             '--config', str(caddy_config)], stdout=log, stderr=subprocess.STDOUT,
-                             env=dict(os.environ, XDG_CONFIG_HOME=str(directory / 'caddy-config'),
-                                      XDG_DATA_HOME=str(directory / 'caddy-data')))
+    caddy = subprocess.Popen(
+        [os.environ.get('TALOS_E2E_CADDY_BIN', 'caddy'), 'run', '--config', str(caddy_config)],
+        stdout=log, stderr=subprocess.STDOUT, env=caddy_env(directory),
+    )
     stack.callback(stop, caddy)
 
 

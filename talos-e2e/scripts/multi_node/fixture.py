@@ -23,13 +23,19 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "talos-e2e/scripts"))
 from lifecycle import stop_processes
-from e2e_net import create_test_server_certificate, allocate_ephemeral_port, http_json_response, wait_for as net_wait_for
+from e2e_net import (
+    allocate_ephemeral_port,
+    api_data,
+    create_test_server_certificate,
+    http_json_response,
+    require as net_require,
+    wait_for as net_wait_for,
+)
 REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
 
 
 def require(condition, message):
-    if not condition:
-        raise AssertionError(message)
+    net_require(condition, message)
 
 
 def wait_for(probe, description, seconds=40):
@@ -58,8 +64,7 @@ def http(url, body=None, token=None, timeout=30, *, method=None):
 
 
 def data(response):
-    require(response.get('status') == 'success', f'HTTP API failed: {response}')
-    return response['data']
+    return api_data(response, 'HTTP API failed')
 
 
 class Cluster:
