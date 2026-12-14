@@ -4,13 +4,14 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::TalosResult;
 use talos_llm_provider::http::{
-    insert_talos_headers, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
+    build_json_headers, endpoint_url, AuthHeaderMode, ClientHeaders, ModelHttpContext,
+    ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
-    protocols::messages as messages_protocol, standard_reasoning_budget_tokens,
-    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatRequest,
-    ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, PromptCacheSupport,
-    ProviderHttpTimeouts, ReasoningEffort,
+    protocols::{decode_messages, messages as messages_protocol, wire_effort},
+    standard_reasoning_budget_tokens, validate_inline_attachments, Attachment, AttachmentKind,
+    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
+    ModelBlockStream, PromptCacheSupport, ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -34,17 +35,9 @@ impl AnthropicConfig {
             default_model: None,
         }
     }
-
-    pub fn with_base_url(mut self, url: impl Into<String>) -> Self {
-        self.base_url = url.into();
-        self
-    }
-
-    pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
-        self.default_model = Some(model.into());
-        self
-    }
 }
+
+talos_llm_provider::impl_http_config_builders!(AnthropicConfig, base_url, default_model_option);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnthropicEndpointKind {
@@ -76,39 +69,18 @@ impl AnthropicProvider {
         Self::endpoint_kind_for_base_url(&self.config.base_url)
     }
 
-    pub(crate) fn build_headers(&self) -> header::HeaderMap {
-        let mut headers = header::HeaderMap::new();
-
-        match self.endpoint_kind() {
-            AnthropicEndpointKind::Official => {
-                if !self.config.api_key.is_empty() {
-                    headers.insert(
-                        "x-api-key",
-                        header::HeaderValue::from_str(&self.config.api_key).unwrap(),
-                    );
-                }
-                headers.insert(
-                    "anthropic-version",
-                    header::HeaderValue::from_static("2023-06-01"),
-                );
-            }
-            AnthropicEndpointKind::Compatible => {
-                if !self.config.api_key.is_empty() {
-                    headers.insert(
-                        header::AUTHORIZATION,
-                        header::HeaderValue::from_str(&format!("Bearer {}", self.config.api_key))
-                            .unwrap(),
-                    );
-                }
-            }
-        }
-
-        headers.insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        insert_talos_headers(&mut headers, env!("CARGO_PKG_VERSION"));
-        headers
+    pub(crate) fn build_headers(&self) -> TalosResult<header::HeaderMap> {
+        let auth_mode = match self.endpoint_kind() {
+            AnthropicEndpointKind::Official => AuthHeaderMode::AnthropicMessages,
+            AnthropicEndpointKind::Compatible => AuthHeaderMode::Bearer,
+        };
+        build_json_headers(
+            auth_mode,
+            Some(&self.config.api_key),
+            "Anthropic",
+            env!("CARGO_PKG_VERSION"),
+            ClientHeaders::Talos,
+        )
     }
 
     pub(crate) fn build_request(
@@ -140,7 +112,7 @@ impl AnthropicProvider {
             request
                 .reasoning_effort
                 .map(|effort| messages_protocol::MessagesOutputConfig {
-                    effort: talos_llm_provider::protocols::chat::reasoning_effort(effort),
+                    effort: wire_effort(effort).to_owned(),
                 })
         } else {
             None
@@ -164,8 +136,7 @@ impl AnthropicProvider {
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_request(request, /*stream*/ false).await?;
-        let anthropic_resp = response.json("Anthropic response decoding").await?;
-        messages_protocol::chat_response(anthropic_resp)
+        decode_messages(response, "Anthropic response decoding").await
     }
 
     async fn send_request(
@@ -176,8 +147,6 @@ impl AnthropicProvider {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let anthropic_req = Self::build_request(request, stream.then_some(true))?;
-        let body =
-            talos_llm_provider::serialize_with_parameters(&anthropic_req, &request_parameters)?;
         let context = ModelHttpContext {
             provider: self.name(),
             model: &anthropic_req.model,
@@ -185,16 +154,17 @@ impl AnthropicProvider {
             stream,
         };
         self.clients
-            .post_json(
-                format!("{}/messages", self.config.base_url),
-                self.build_headers(),
-                &body,
+            .send_json_with_quota_check(
+                endpoint_url(&self.config.base_url, "messages"),
+                self.build_headers()?,
+                &anthropic_req,
+                &request_parameters,
                 context,
+                "Anthropic",
+                Some(|body| {
+                    body["error"]["details"]["error_code"] == "enforced_spend_limit_reached"
+                }),
             )
-            .with_quota_check(|body| {
-                body["error"]["details"]["error_code"] == "enforced_spend_limit_reached"
-            })
-            .send_accepted("Anthropic")
             .await
     }
 }
@@ -234,11 +204,6 @@ impl LlmProvider for AnthropicProvider {
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         info!("Sending chat request to Anthropic API");
-        self.send_chat(request).await
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        info!("Sending tool-aware chat request to Anthropic API");
         self.send_chat(request).await
     }
 

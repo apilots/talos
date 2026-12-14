@@ -1,12 +1,14 @@
 //! HTTP deadlines and per-attempt diagnostics shared by model connections.
 //! These warnings include retried attempts and byte/timing telemetry. They
 //! complement the handling owner's terminal error reporting.
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use reqwest::{header::HeaderMap, Client, ClientBuilder, IntoUrl, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
@@ -16,6 +18,59 @@ use crate::error::{
 };
 use talos_types::LlmProtocol;
 pub use talos_types::ProviderHttpTimeouts;
+
+/// Implement builder setters shared by model adapter config structs.
+#[macro_export]
+macro_rules! impl_http_config_builders {
+    ($config:ident $(,)?) => {};
+    ($config:ident, base_url $(, $($rest:tt)*)?) => {
+        impl $config {
+            pub fn with_base_url(mut self, url: impl Into<String>) -> Self {
+                self.base_url = url.into();
+                self
+            }
+        }
+        $crate::impl_http_config_builders!($config $(, $($rest)*)?);
+    };
+    ($config:ident, default_model $(, $($rest:tt)*)?) => {
+        impl $config {
+            pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
+                self.default_model = model.into();
+                self
+            }
+        }
+        $crate::impl_http_config_builders!($config $(, $($rest)*)?);
+    };
+    ($config:ident, default_model_option $(, $($rest:tt)*)?) => {
+        impl $config {
+            pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
+                self.default_model = Some(model.into());
+                self
+            }
+        }
+        $crate::impl_http_config_builders!($config $(, $($rest)*)?);
+    };
+    ($config:ident, api_key_option $(, $($rest:tt)*)?) => {
+        impl $config {
+            pub fn with_api_key(mut self, api_key: impl Into<String>) -> Self {
+                self.api_key = Some(api_key.into());
+                self
+            }
+        }
+        $crate::impl_http_config_builders!($config $(, $($rest)*)?);
+    };
+    ($config:ident, protocol($protocol:ty) $(, $($rest:tt)*)?) => {
+        impl $config {
+            pub fn with_protocol(mut self, protocol: $protocol) -> Self {
+                self.protocol = protocol;
+                self
+            }
+        }
+        $crate::impl_http_config_builders!($config $(, $($rest)*)?);
+    };
+}
+
+pub use crate::impl_http_config_builders;
 
 /// Implement the transport constructor and configuration shared by model adapters.
 #[macro_export]
@@ -164,6 +219,48 @@ impl ProviderHttpClients {
             quota_check: |_| false,
         }
     }
+
+    /// Serialize request parameters, build the JSON request, and send via `send_accepted`.
+    pub async fn send_json(
+        &self,
+        url: impl IntoUrl,
+        headers: HeaderMap,
+        body: impl Serialize,
+        parameters: &BTreeMap<String, Value>,
+        context: ModelHttpContext<'_>,
+        provider_label: &'static str,
+    ) -> TalosResult<ModelHttpResponse> {
+        self.send_json_with_quota_check(
+            url,
+            headers,
+            body,
+            parameters,
+            context,
+            provider_label,
+            None,
+        )
+        .await
+    }
+
+    /// Serialize request parameters, attach an optional quota classifier, and send via `send_accepted`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_json_with_quota_check(
+        &self,
+        url: impl IntoUrl,
+        headers: HeaderMap,
+        body: impl Serialize,
+        parameters: &BTreeMap<String, Value>,
+        context: ModelHttpContext<'_>,
+        provider_label: &'static str,
+        quota_check: Option<fn(&Value) -> bool>,
+    ) -> TalosResult<ModelHttpResponse> {
+        let payload = crate::serialize_with_parameters(body, parameters)?;
+        let mut request = self.post_json(url, headers, &payload, context);
+        if let Some(check) = quota_check {
+            request = request.with_quota_check(check);
+        }
+        request.send_accepted(provider_label).await
+    }
 }
 
 /// Shared timeout construction helper for `*Config::with_timeout(secs)`.
@@ -207,32 +304,63 @@ pub fn insert_talos_headers(headers: &mut HeaderMap, pkg_version: &'static str) 
     );
 }
 
-/// Build standard JSON + User-Agent + optional checked Bearer Authorization headers.
-pub fn checked_bearer_json_headers(
+/// Authentication header convention for outgoing JSON model requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthHeaderMode {
+    Bearer,
+    AnthropicMessages,
+}
+
+/// Client identification header set included on outgoing JSON model requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientHeaders {
+    Standard,
+    Talos,
+}
+
+/// Build JSON + client identification + checked authentication headers.
+pub fn build_json_headers(
+    auth_mode: AuthHeaderMode,
     api_key: Option<&str>,
     provider_label: &str,
     pkg_version: &'static str,
+    client_headers: ClientHeaders,
 ) -> TalosResult<HeaderMap> {
     use reqwest::header;
     let mut headers = HeaderMap::new();
     if let Some(key) = api_key.filter(|key| !key.is_empty()) {
-        let auth = header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|error| {
+        let (name, raw) = match auth_mode {
+            AuthHeaderMode::Bearer => (header::AUTHORIZATION, format!("Bearer {key}")),
+            AuthHeaderMode::AnthropicMessages => {
+                (header::HeaderName::from_static("x-api-key"), key.to_owned())
+            }
+        };
+        let auth = header::HeaderValue::from_str(&raw).map_err(|error| {
             TalosError::new(
                 ErrorCode::InvalidRequest,
                 format!("{provider_label} API key cannot be encoded as an HTTP header: {error}"),
             )
         })?;
-        headers.insert(header::AUTHORIZATION, auth);
+        headers.insert(name, auth);
+    }
+    if auth_mode == AuthHeaderMode::AnthropicMessages {
+        headers.insert(
+            "anthropic-version",
+            header::HeaderValue::from_static("2023-06-01"),
+        );
     }
     headers.insert(
         header::CONTENT_TYPE,
         header::HeaderValue::from_static("application/json"),
     );
-    insert_header_value(
-        &mut headers,
-        header::USER_AGENT.as_str(),
-        format!("talos/{pkg_version}"),
-    );
+    match client_headers {
+        ClientHeaders::Standard => insert_header_value(
+            &mut headers,
+            header::USER_AGENT.as_str(),
+            format!("talos/{pkg_version}"),
+        ),
+        ClientHeaders::Talos => insert_talos_headers(&mut headers, pkg_version),
+    }
     Ok(headers)
 }
 

@@ -4,11 +4,13 @@ use async_trait::async_trait;
 use reqwest::Client;
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::http::{
-    checked_bearer_json_headers, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
+    build_json_headers, AuthHeaderMode, ClientHeaders, ModelHttpContext, ModelHttpResponse,
+    ProviderHttpClients,
 };
 use talos_llm_provider::{
-    protocols::chat as chat_protocol, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
-    LlmProvider, ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::{chat as chat_protocol, decode_chat},
+    ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream,
+    ProviderHttpTimeouts, ReasoningEffort,
 };
 
 /// Ollama API configuration.
@@ -31,12 +33,9 @@ impl OllamaConfig {
             default_model: default_model.into(),
         }
     }
-
-    pub fn with_api_key(mut self, api_key: impl Into<String>) -> Self {
-        self.api_key = Some(api_key.into());
-        self
-    }
 }
+
+talos_llm_provider::impl_http_config_builders!(OllamaConfig, api_key_option);
 
 /// Ollama LLM provider.
 pub struct OllamaProvider {
@@ -57,10 +56,12 @@ impl OllamaProvider {
     }
 
     fn build_headers(&self) -> TalosResult<reqwest::header::HeaderMap> {
-        checked_bearer_json_headers(
+        build_json_headers(
+            AuthHeaderMode::Bearer,
             self.config.api_key.as_deref(),
             "Ollama",
             env!("CARGO_PKG_VERSION"),
+            ClientHeaders::Standard,
         )
     }
 
@@ -107,13 +108,14 @@ impl OllamaProvider {
             stream,
         };
         self.clients
-            .post_json(
+            .send_json(
                 self.endpoint_url(),
                 self.build_headers()?,
-                &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
+                &body,
+                &request_parameters,
                 context,
+                "Ollama",
             )
-            .send_accepted("Ollama")
             .await
     }
 }
@@ -130,14 +132,7 @@ impl LlmProvider for OllamaProvider {
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send(request, false).await?;
-        let response = response
-            .json::<chat_protocol::ChatCompletionResponse>("Ollama Chat response parsing")
-            .await?;
-        chat_protocol::chat_response(response, "Ollama")
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.chat(request).await
+        decode_chat(response, "Ollama Chat response parsing", "Ollama").await
     }
 
     async fn stream(&self, request: ChatRequest) -> TalosResult<ChatStream> {

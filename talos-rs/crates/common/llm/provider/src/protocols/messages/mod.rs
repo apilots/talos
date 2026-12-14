@@ -1,14 +1,14 @@
+use super::{drive_sse_json_stream, SseJsonControl, SseJsonInput};
 use crate::http::ModelHttpResponse;
 use crate::{
-    ChatChunk, ChatMessage, ChatRequest, ChatStream, FunctionCall, ModelBlockCompleted,
-    ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent,
-    ModelOutputPhase, ModelToolCallStart, ReasoningBlock, ReasoningContinuation,
-    ReasoningEncryptedBlock, ReasoningOutput, ReasoningTextBlock, Role, ToolChoice, ToolDefinition,
+    ChatMessage, ChatRequest, ChatStream, FunctionCall, ModelBlockCompleted, ModelBlockDelta,
+    ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent, ModelOutputPhase,
+    ModelToolCallStart, ReasoningBlock, ReasoningContinuation, ReasoningEncryptedBlock,
+    ReasoningOutput, ReasoningTextBlock, Role, ToolChoice, ToolDefinition,
 };
 use serde_json::Value;
 use std::collections::HashMap;
 use talos_error::{TalosError, TalosResult};
-use tokio::sync::mpsc;
 mod attachments;
 mod types;
 mod usage;
@@ -74,25 +74,18 @@ pub fn messages(
                 if !msg.content.is_empty() {
                     blocks.push(text_block(msg.content, msg.cache_control));
                 }
-                if let Some(tool_calls) = msg.tool_calls {
-                    for call in tool_calls {
-                        blocks.push(serde_json::json!({
-                            "type": "tool_use",
-                            "id": call.id,
-                            "name": call.name,
-                            "input": call.arguments,
-                        }));
-                    }
-                    protocol_messages.push(MessagesMessage {
-                        role: "assistant".to_string(),
-                        content: Value::Array(blocks),
-                    });
-                } else {
-                    protocol_messages.push(MessagesMessage {
-                        role: "assistant".to_string(),
-                        content: Value::Array(blocks),
-                    });
+                for call in msg.tool_calls.into_iter().flatten() {
+                    blocks.push(serde_json::json!({
+                        "type": "tool_use",
+                        "id": call.id,
+                        "name": call.name,
+                        "input": call.arguments,
+                    }));
                 }
+                protocol_messages.push(MessagesMessage {
+                    role: "assistant".to_string(),
+                    content: Value::Array(blocks),
+                });
             }
             Role::Tool => {
                 let tool_use_id = msg.tool_call_id.unwrap_or_default();
@@ -231,78 +224,12 @@ pub fn request(
 mod tests;
 
 pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> ChatStream {
-    let (tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(100);
     let provider_name = provider_name.into();
-
-    tokio::spawn(async move {
-        let request_context = response.request_context();
-        let mut stream = super::response_lines(response, &request_context);
-        let mut stop_reason: Option<String> = None;
-        while let Some(line) = super::next_sse_line(&mut stream, &tx).await {
-            let Some(data) = super::sse_data(&line) else {
-                continue;
-            };
-            let event = match serde_json::from_str::<Value>(data) {
-                Ok(event) => event,
-                Err(error) => {
-                    let _ = tx
-                                    .send(Err({ let diagnostic = format!(
-                                        "{provider_name} stream invalid SSE JSON: {error}"
-                                    ); TalosError::internal_with_source("Model response stream invalid SSE JSON; technical details were withheld.", error).context(diagnostic) }))
-                                    .await;
-                    return;
-                }
-            };
-
-            let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
-            match event_type {
-                "error" => {
-                    if let Some(error) = crate::error::stream_event_error(&event, &request_context)
-                    {
-                        let _ = tx.send(Err(error)).await;
-                    }
-                    return;
-                }
-                "content_block_delta" => {
-                    if let Some(delta) = event
-                        .get("delta")
-                        .and_then(|d| d.get("text"))
-                        .and_then(Value::as_str)
-                    {
-                        let _ = tx
-                            .send(Ok(ChatChunk {
-                                delta: delta.to_string(),
-                                finish_reason: None,
-                            }))
-                            .await;
-                    }
-                }
-                "message_delta" => {
-                    if let Some(reason) = event
-                        .get("delta")
-                        .and_then(|d| d.get("stop_reason"))
-                        .and_then(Value::as_str)
-                    {
-                        stop_reason = Some(reason.to_string());
-                    }
-                }
-                "message_stop" => {
-                    let _ = tx
-                        .send(Ok(ChatChunk {
-                            delta: String::new(),
-                            finish_reason: Some(
-                                stop_reason.take().unwrap_or_else(|| "stop".to_string()),
-                            ),
-                        }))
-                        .await;
-                    return;
-                }
-                _ => {}
-            }
-        }
-    });
-
-    ChatStream::new(rx)
+    super::chat_stream_from_model_blocks(model_blocks(
+        response,
+        provider_name.clone(),
+        provider_name,
+    ))
 }
 
 pub fn model_blocks(
@@ -310,76 +237,57 @@ pub fn model_blocks(
     provider_name: impl Into<String>,
     item_prefix: impl Into<String>,
 ) -> ModelBlockStream {
-    let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(100);
     let provider_name = provider_name.into();
     let item_prefix = item_prefix.into();
+    let mut active_blocks: HashMap<usize, ActiveMessagesBlock> = HashMap::new();
+    let mut next_tool_index = 0;
+    let mut reasoning_blocks: Vec<(usize, ReasoningBlock)> = Vec::new();
+    let mut stop_reason: Option<String> = None;
+    let mut input_usage: Option<MessagesUsage> = None;
+    let mut output_tokens: Option<u32> = None;
 
-    tokio::spawn(async move {
-        let request_context = response.request_context();
-        let mut stream = super::response_lines(response, &request_context);
-        let mut active_blocks: HashMap<usize, ActiveMessagesBlock> = HashMap::new();
-        let mut next_tool_index = 0;
-        let mut reasoning_blocks: Vec<(usize, ReasoningBlock)> = Vec::new();
-        let mut stop_reason: Option<String> = None;
-        let mut input_usage: Option<MessagesUsage> = None;
-        let mut output_tokens: Option<u32> = None;
-
-        while let Some(line) = super::next_sse_line(&mut stream, &tx).await {
-            let Some(data) = super::sse_data(&line) else {
-                continue;
-            };
-            let event = match serde_json::from_str::<Value>(data) {
-                Ok(event) => event,
-                Err(error) => {
-                    let _ = tx
-                                    .send(Err({ let diagnostic = format!(
-                                        "{provider_name} model block stream invalid SSE JSON: {error}"
-                                    ); TalosError::internal_with_source("Model response model block stream invalid SSE JSON; technical details were withheld.", error).context(diagnostic) }))
-                                    .await;
-                    return;
+    drive_sse_json_stream(
+        response,
+        provider_name.clone(),
+        move |input, request_context| {
+            let mut events = Vec::new();
+            let event = match input {
+                SseJsonInput::Event(event) => event,
+                SseJsonInput::Done | SseJsonInput::Eof => {
+                    return Ok(SseJsonControl::Stop(events));
                 }
             };
 
             let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
             match event_type {
                 "error" => {
-                    if let Some(error) = crate::error::stream_event_error(&event, &request_context)
-                    {
-                        let _ = tx.send(Err(error)).await;
+                    if let Some(error) = crate::error::stream_event_error(&event, request_context) {
+                        return Err(error);
                     }
-                    return;
+                    return Ok(SseJsonControl::Stop(events));
                 }
-                "message_start" => match stream_input_usage(&event) {
-                    Ok(usage) => input_usage = usage,
-                    Err(error) => {
-                        let _ = tx.send(Err(error)).await;
-                        return;
-                    }
-                },
+                "message_start" => {
+                    input_usage = stream_input_usage(&event)?;
+                }
                 "content_block_start" => {
-                    if !start_content_block(
-                        &tx,
+                    start_content_block(
+                        &mut events,
                         &mut active_blocks,
                         &mut next_tool_index,
                         &event,
                         &item_prefix,
-                    )
-                    .await
-                    {
-                        return;
-                    }
+                    );
                 }
                 "content_block_delta" => {
-                    if !send_content_block_delta(&tx, &mut active_blocks, &event).await {
-                        return;
-                    }
+                    send_content_block_delta(&mut events, &mut active_blocks, &event);
                 }
                 "content_block_stop" => {
-                    if !stop_content_block(&tx, &mut active_blocks, &mut reasoning_blocks, &event)
-                        .await
-                    {
-                        return;
-                    }
+                    stop_content_block(
+                        &mut events,
+                        &mut active_blocks,
+                        &mut reasoning_blocks,
+                        &event,
+                    );
                 }
                 "message_delta" => {
                     if let Some(reason) = event
@@ -399,24 +307,15 @@ pub fn model_blocks(
                 }
                 "message_stop" => {
                     if !active_blocks.is_empty() {
-                        let _ = tx
-                            .send(Err(TalosError::internal(
-                                "Model response stream stopped with active content blocks.",
-                            )
-                            .context(format!(
-                                "{provider_name} stream stopped with active content blocks"
-                            ))))
-                            .await;
-                        return;
+                        return Err(TalosError::internal(
+                            "Model response stream stopped with active content blocks.",
+                        )
+                        .context(format!(
+                            "{provider_name} stream stopped with active content blocks"
+                        )));
                     }
                     let usage = match (input_usage.take(), output_tokens) {
-                        (Some(input), Some(output)) => match usage_from_messages(&input, output) {
-                            Ok(usage) => Some(usage),
-                            Err(error) => {
-                                let _ = tx.send(Err(error)).await;
-                                return;
-                            }
-                        },
+                        (Some(input), Some(output)) => Some(usage_from_messages(&input, output)?),
                         _ => None,
                     };
                     if !reasoning_blocks.is_empty() {
@@ -431,34 +330,24 @@ pub fn model_blocks(
                                 ReasoningBlock::Encrypted(_) => None,
                             })
                             .collect();
-                        if !send_model_block_event(
-                            &tx,
-                            ModelBlockStreamEvent::ReasoningCompleted {
-                                output: ReasoningOutput {
-                                    display_text,
-                                    continuation: Some(ReasoningContinuation::Blocks(blocks)),
-                                },
+                        events.push(ModelBlockStreamEvent::ReasoningCompleted {
+                            output: ReasoningOutput {
+                                display_text,
+                                continuation: Some(ReasoningContinuation::Blocks(blocks)),
                             },
-                        )
-                        .await
-                        {
-                            return;
-                        }
+                        });
                     }
-                    let _ = tx
-                        .send(Ok(ModelBlockStreamEvent::Done {
-                            finish_reason: stop_reason.take().or_else(|| Some("stop".to_string())),
-                            usage,
-                        }))
-                        .await;
-                    return;
+                    events.push(ModelBlockStreamEvent::Done {
+                        finish_reason: stop_reason.take().or_else(|| Some("stop".to_string())),
+                        usage,
+                    });
+                    return Ok(SseJsonControl::Stop(events));
                 }
                 _ => {}
             }
-        }
-    });
-
-    ModelBlockStream::new(rx)
+            Ok(SseJsonControl::Continue(events))
+        },
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -485,20 +374,13 @@ fn block_model_item_id(item_prefix: &str, index: usize, kind: &str) -> String {
     format!("{item_prefix}-block-{index}-{kind}")
 }
 
-async fn send_model_block_event(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
-    event: ModelBlockStreamEvent,
-) -> bool {
-    tx.send(Ok(event)).await.is_ok()
-}
-
-async fn start_content_block(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
+fn start_content_block(
+    events: &mut Vec<ModelBlockStreamEvent>,
     active_blocks: &mut HashMap<usize, ActiveMessagesBlock>,
     next_tool_index: &mut usize,
     event: &Value,
     item_prefix: &str,
-) -> bool {
+) {
     let index = event.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let block = event.get("content_block");
     let block_type = block
@@ -550,7 +432,7 @@ async fn start_content_block(
                         .to_string(),
                 },
             );
-            return true;
+            return;
         }
         "text" => {
             let model_item_id = block_model_item_id(item_prefix, index, "text");
@@ -597,17 +479,17 @@ async fn start_content_block(
                 },
             )
         }
-        _ => return true,
+        _ => return,
     };
     active_blocks.insert(index, active);
-    send_model_block_event(tx, ModelBlockStreamEvent::BlockStarted(started)).await
+    events.push(ModelBlockStreamEvent::BlockStarted(started));
 }
 
-async fn send_content_block_delta(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
+fn send_content_block_delta(
+    events: &mut Vec<ModelBlockStreamEvent>,
     active_blocks: &mut HashMap<usize, ActiveMessagesBlock>,
     event: &Value,
-) -> bool {
+) {
     let index = event.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let delta = event.get("delta");
     let delta_type = delta
@@ -615,7 +497,7 @@ async fn send_content_block_delta(
         .and_then(Value::as_str)
         .unwrap_or("");
     let Some(active_block) = active_blocks.get_mut(&index) else {
-        return true;
+        return;
     };
     let mapped_delta = match (delta_type, active_block) {
         (
@@ -672,28 +554,22 @@ async fn send_content_block_delta(
     };
 
     if let Some((model_item_id, delta)) = mapped_delta {
-        send_model_block_event(
-            tx,
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id,
-                delta,
-            },
-        )
-        .await
-    } else {
-        true
+        events.push(ModelBlockStreamEvent::BlockDelta {
+            model_item_id,
+            delta,
+        });
     }
 }
 
-async fn stop_content_block(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
+fn stop_content_block(
+    events: &mut Vec<ModelBlockStreamEvent>,
     active_blocks: &mut HashMap<usize, ActiveMessagesBlock>,
     reasoning_blocks: &mut Vec<(usize, ReasoningBlock)>,
     event: &Value,
-) -> bool {
+) {
     let index = event.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let Some(active_block) = active_blocks.remove(&index) else {
-        return true;
+        return;
     };
     let model_item_id = match active_block {
         ActiveMessagesBlock::Reasoning {
@@ -727,14 +603,12 @@ async fn stop_content_block(
                     format: Some("anthropic-claude-v1".to_string()),
                 }),
             ));
-            return true;
+            return;
         }
         ActiveMessagesBlock::AssistantText { model_item_id }
         | ActiveMessagesBlock::ToolCall { model_item_id } => model_item_id,
     };
-    send_model_block_event(
-        tx,
-        ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted { model_item_id }),
-    )
-    .await
+    events.push(ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
+        model_item_id,
+    }));
 }

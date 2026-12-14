@@ -378,3 +378,165 @@ fn chat_usage_preserves_reported_cache_write_and_missing_values() {
         assert_eq!(mapped.total_tokens, 110);
     }
 }
+
+fn segmented_chat_options() -> ChatCompletionModelBlocks {
+    ChatCompletionModelBlocks {
+        provider_name: "ChatFixture".to_owned(),
+        item_prefix: "fixture".to_owned(),
+        reasoning_keys: &["reasoning_content", "thinking", "reasoning"],
+        segment_after_boundary: true,
+        ignore_empty_text: true,
+        ignore_whitespace_reasoning: true,
+        ignore_reasoning_after_assistant: true,
+        reasoning_format: ChatReasoningStreamFormat::TextAliases,
+    }
+}
+
+#[tokio::test]
+async fn chat_stream_waits_for_tool_name_and_handles_empty_fields_and_boundaries() {
+    use crate::test_support::{assert_block_completed, assert_text_delta, collect_model_events};
+
+    // 1. Waits for tool name before starting tool block, preserves arguments across empty text fields.
+    let sse = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"role\":\"assistant\",\"reasoning_content\":\"\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\"}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"Read\",\"arguments\":\"\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"path\\\": \\\"\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"README.md\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let response = crate::http::ModelHttpResponse::test_response(http::Response::new(sse));
+    let events = collect_model_events(model_blocks(response, segmented_chat_options())).await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ModelBlockStreamEvent::BlockStarted(started)
+            if started.model_item_id == "fixture-tool-0"
+                && started.provider_item_id.as_deref() == Some("call_1")
+                && started.tool_call.as_ref().and_then(|c| c.tool_name.as_deref()) == Some("Read")
+    )));
+    let tool_arguments: String = events
+        .iter()
+        .filter_map(|event| match event {
+            ModelBlockStreamEvent::BlockDelta {
+                model_item_id,
+                delta: ModelBlockDelta::ToolArguments { delta },
+            } if model_item_id == "fixture-tool-0" => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tool_arguments, "{\"path\": \"README.md\"}");
+    assert_block_completed(&events, "fixture-tool-0");
+
+    // 2. Segments assistant text and reasoning after tool_calls boundary.
+    let assistant_boundary_sse = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"before\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"after\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let events = collect_model_events(model_blocks(
+        crate::http::ModelHttpResponse::test_response(http::Response::new(assistant_boundary_sse)),
+        segmented_chat_options(),
+    ))
+    .await;
+    assert_block_completed(&events, "fixture-choice-0-assistant");
+    assert_text_delta(&events, "fixture-choice-0-assistant-1", "after");
+
+    let reasoning_boundary_sse = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"r1\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"r2\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let events = collect_model_events(model_blocks(
+        crate::http::ModelHttpResponse::test_response(http::Response::new(reasoning_boundary_sse)),
+        segmented_chat_options(),
+    ))
+    .await;
+    assert_block_completed(&events, "fixture-choice-0-reasoning");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::ReasoningText { delta } }
+            if model_item_id == "fixture-choice-0-reasoning-1" && delta == "r2"
+    )));
+
+    // 3. Ignores empty text / whitespace reasoning / late reasoning after assistant text.
+    let filter_sse = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"visible\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"late\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let response = crate::http::ModelHttpResponse::test_response(http::Response::new(filter_sse));
+    let events = collect_model_events(model_blocks(response, segmented_chat_options())).await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                ModelBlockStreamEvent::BlockStarted(started) if started.kind == ModelBlockKind::AssistantText
+            ))
+            .count(),
+        1
+    );
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        ModelBlockStreamEvent::BlockStarted(started) if started.kind == ModelBlockKind::Reasoning
+    )));
+    assert_eq!(
+        events
+            .iter()
+            .filter_map(|event| match event {
+                ModelBlockStreamEvent::BlockDelta {
+                    delta: ModelBlockDelta::AssistantText { delta },
+                    ..
+                } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        vec![" ", "\n", "visible"]
+    );
+}
+
+#[tokio::test]
+async fn chat_stream_buffers_split_sse_lines_and_rejects_invalid_json() {
+    use crate::test_support::{
+        assert_invalid_sse_json, assert_text_delta, collect_model_events, post_test_json,
+        MockHttpServer, MockResponse,
+    };
+
+    let server = MockHttpServer::start(vec![MockResponse::sse_chunks(vec![
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"he".to_string(),
+        "llo\"}}]}\n\n".to_string(),
+        "data: [DONE]\n\n".to_string(),
+    ])])
+    .await;
+    let response = post_test_json(server.url(), crate::LlmProtocol::Chat, true).await;
+    let events = collect_model_events(model_blocks(response, segmented_chat_options())).await;
+    assert_text_delta(&events, "fixture-choice-0-assistant", "hello");
+
+    assert_invalid_sse_json(|url| async move {
+        let response = post_test_json(url, crate::LlmProtocol::Chat, true).await;
+        model_blocks(response, segmented_chat_options())
+    })
+    .await;
+}
+
+#[test]
+fn reasoning_delta_reads_structured_reasoning_content_fragments() {
+    let delta = serde_json::json!({
+        "reasoning_content": [
+            {"text": "first "},
+            {"content": "second"}
+        ]
+    });
+    assert_eq!(
+        reasoning_delta(&delta, &["reasoning_content", "thinking", "reasoning"]).as_deref(),
+        Some("first second")
+    );
+}

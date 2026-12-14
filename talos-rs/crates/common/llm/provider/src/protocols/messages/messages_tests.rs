@@ -53,8 +53,8 @@ fn request_encodes_ordered_text_image_and_document_blocks() {
     );
 }
 use crate::{
-    ReasoningBlock, ReasoningContinuation, ReasoningEffort, ReasoningEncryptedBlock,
-    ReasoningTextBlock,
+    CacheControl, CacheControlKind, ReasoningBlock, ReasoningContinuation, ReasoningEffort,
+    ReasoningEncryptedBlock, ReasoningTextBlock,
 };
 
 #[test]
@@ -260,4 +260,69 @@ async fn thinking_and_text_content_indices_do_not_create_gaps_in_tool_ordinals()
     };
     assert_eq!(block.provider_index, Some(0));
     assert_eq!(block.signature.as_deref(), Some("signature"));
+}
+
+#[test]
+fn messages_encodes_roles_tool_results_tools_and_system_cache_control() {
+    let mut first = ChatMessage::system("System text");
+    first.cache_control = Some(CacheControl {
+        kind: CacheControlKind::Ephemeral,
+    });
+    let (system_blocks, converted) = messages(vec![
+        first,
+        ChatMessage::system("Workspace context"),
+        ChatMessage::user("Hello"),
+        ChatMessage::assistant("Hi there!"),
+        ChatMessage::tool("call_1", "read", "done"),
+    ])
+    .expect("messages should map");
+    let system_json = serde_json::to_value(system_blocks.unwrap()).unwrap();
+    assert_eq!(system_json.as_array().map(Vec::len), Some(2));
+    assert_eq!(system_json[0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(system_json[1]["text"], "Workspace context");
+    assert_eq!(converted.len(), 3);
+    assert_eq!(converted[0].role, "user");
+    assert_eq!(converted[1].role, "assistant");
+    assert_eq!(converted[2].role, "user");
+    assert!(converted[0].content.is_array());
+    assert!(converted[1].content.is_array());
+    assert!(converted[2].content.is_array());
+
+    let tool = tools(Some(vec![ToolDefinition::new(
+        "search",
+        "Search docs",
+        Some(serde_json::json!({"type": "object"})),
+    )]))
+    .unwrap();
+    assert_eq!(serde_json::to_value(&tool[0]).unwrap()["name"], "search");
+
+    let text_json = serde_json::to_string(&text_block("hello".into(), None)).unwrap();
+    assert!(!text_json.contains("cache_control") && !text_json.contains("null"));
+}
+
+#[tokio::test]
+async fn messages_stream_buffers_split_sse_lines_and_rejects_invalid_json() {
+    use crate::test_support::{
+        assert_invalid_sse_json, assert_text_delta, collect_model_events, post_test_json,
+        MockHttpServer, MockResponse,
+    };
+
+    let server = MockHttpServer::start(vec![MockResponse::sse_chunks(vec![
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n"
+            .to_string(),
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"he".to_string(),
+        "llo\"}}\n\n".to_string(),
+        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n".to_string(),
+        "data: {\"type\":\"message_stop\"}\n\n".to_string(),
+    ])])
+    .await;
+    let response = post_test_json(server.url(), crate::LlmProtocol::Messages, true).await;
+    let events = collect_model_events(model_blocks(response, "fixture", "fixture")).await;
+    assert_text_delta(&events, "fixture-block-0-text", "hello");
+
+    assert_invalid_sse_json(|url| async move {
+        let response = post_test_json(url, crate::LlmProtocol::Messages, true).await;
+        model_blocks(response, "fixture", "fixture")
+    })
+    .await;
 }

@@ -1,18 +1,23 @@
 //! Talos LLM DeepSeek provider.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_llm_provider::http::{
-    endpoint_url, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
+    build_json_headers, endpoint_url, AuthHeaderMode, ClientHeaders, ModelHttpContext,
+    ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
-    protocols::{chat as chat_protocol, messages as messages_protocol},
-    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatMessage,
-    ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider, MessageInputKind,
-    MessageInputOrigin, MessageInputSource, ModelBlockStream, ProviderHttpTimeouts,
-    ReasoningEffort, Role,
+    protocols::{
+        chat as chat_protocol, decode_response, messages as messages_protocol, stream_protocol,
+    },
+    serialize_with_parameters, validate_inline_attachments, Attachment, AttachmentKind,
+    AttachmentUsage, ChatMessage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
+    MessageInputKind, MessageInputOrigin, MessageInputSource, ModelBlockStream,
+    ProviderHttpTimeouts, ReasoningEffort, Role,
 };
 use tracing::info;
 
@@ -57,22 +62,14 @@ impl DeepSeekConfig {
             protocol: DeepSeekProtocol::Chat,
         }
     }
-
-    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
-        self.base_url = base_url.into();
-        self
-    }
-
-    pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
-        self.default_model = model.into();
-        self
-    }
-
-    pub fn with_protocol(mut self, protocol: DeepSeekProtocol) -> Self {
-        self.protocol = protocol;
-        self
-    }
 }
+
+talos_llm_provider::impl_http_config_builders!(
+    DeepSeekConfig,
+    base_url,
+    default_model,
+    protocol(DeepSeekProtocol)
+);
 
 /// DeepSeek LLM provider.
 pub struct DeepSeekProvider {
@@ -149,47 +146,25 @@ impl DeepSeekProvider {
         })
     }
 
-    fn endpoint_url(&self, endpoint: &str) -> String {
-        endpoint_url(&self.config.base_url, endpoint)
+    fn llm_protocol(&self) -> LlmProtocol {
+        match self.config.protocol {
+            DeepSeekProtocol::Chat => LlmProtocol::Chat,
+            DeepSeekProtocol::Messages => LlmProtocol::Messages,
+        }
     }
 
     fn build_headers(&self) -> TalosResult<header::HeaderMap> {
-        let mut headers = header::HeaderMap::new();
-        let key = match self.config.protocol {
-            DeepSeekProtocol::Chat => format!("Bearer {}", self.config.api_key),
-            DeepSeekProtocol::Messages => self.config.api_key.clone(),
+        let auth_mode = match self.config.protocol {
+            DeepSeekProtocol::Chat => AuthHeaderMode::Bearer,
+            DeepSeekProtocol::Messages => AuthHeaderMode::AnthropicMessages,
         };
-        let key = header::HeaderValue::from_str(&key).map_err(|error| {
-            TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("DeepSeek API key cannot be encoded as an HTTP header: {error}"),
-            )
-        })?;
-        match self.config.protocol {
-            DeepSeekProtocol::Chat => {
-                if !self.config.api_key.is_empty() {
-                    headers.insert(header::AUTHORIZATION, key);
-                }
-            }
-            DeepSeekProtocol::Messages => {
-                if !self.config.api_key.is_empty() {
-                    headers.insert("x-api-key", key);
-                }
-                headers.insert(
-                    "anthropic-version",
-                    header::HeaderValue::from_static("2023-06-01"),
-                );
-            }
-        }
-        headers.insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        headers.insert(
-            header::USER_AGENT,
-            header::HeaderValue::from_static(concat!("talos/", env!("CARGO_PKG_VERSION"))),
-        );
-        Ok(headers)
+        build_json_headers(
+            auth_mode,
+            Some(&self.config.api_key),
+            "DeepSeek",
+            env!("CARGO_PKG_VERSION"),
+            ClientHeaders::Standard,
+        )
     }
 
     fn prepare_request(&self, mut request: ChatRequest) -> ChatRequest {
@@ -244,74 +219,29 @@ impl DeepSeekProvider {
         let (endpoint, body) = match self.config.protocol {
             DeepSeekProtocol::Chat => (
                 "chat/completions",
-                serde_json::to_value(Self::build_chat_request(request, stream)?),
+                serialize_with_parameters(
+                    Self::build_chat_request(request, stream)?,
+                    &request_parameters,
+                )?,
             ),
             DeepSeekProtocol::Messages => (
                 "anthropic/v1/messages",
-                serde_json::to_value(Self::build_messages_request(
-                    request,
-                    stream.then_some(true),
-                )?),
+                serialize_with_parameters(
+                    Self::build_messages_request(request, stream.then_some(true))?,
+                    &request_parameters,
+                )?,
             ),
         };
-        let body = body.map_err(|error| {
-            TalosError::internal_with_source(
-                "DeepSeek request serialization failed; technical details were withheld.",
-                error,
-            )
-        })?;
-        let body = talos_llm_provider::serialize_with_parameters(body, &request_parameters)?;
         Ok((endpoint, body))
-    }
-
-    async fn post(
-        &self,
-        endpoint: &str,
-        model: &str,
-        body: Value,
-        stream: bool,
-    ) -> TalosResult<ModelHttpResponse> {
-        let protocol = match self.config.protocol {
-            DeepSeekProtocol::Chat => LlmProtocol::Chat,
-            DeepSeekProtocol::Messages => LlmProtocol::Messages,
-        };
-        let context = ModelHttpContext {
-            provider: self.name(),
-            model,
-            protocol,
-            stream,
-        };
-        self.clients
-            .post_json(
-                self.endpoint_url(endpoint),
-                self.build_headers()?,
-                &body,
-                context,
-            )
-            .send_accepted("DeepSeek")
-            .await
-            .map_err(|error| error.context(format!("DeepSeek {endpoint} request failed")))
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_request(request, false).await?;
-        match self.config.protocol {
-            DeepSeekProtocol::Chat => {
-                talos_llm_provider::protocols::decode_chat(
-                    response,
-                    "DeepSeek Chat response parsing",
-                    "DeepSeek",
-                )
-                .await
-            }
-            DeepSeekProtocol::Messages => {
-                talos_llm_provider::protocols::decode_messages(
-                    response,
-                    "DeepSeek Messages response parsing",
-                )
-                .await
-            }
-        }
+        let operation = match self.config.protocol {
+            DeepSeekProtocol::Chat => "DeepSeek Chat response parsing",
+            DeepSeekProtocol::Messages => "DeepSeek Messages response parsing",
+        };
+        decode_response(self.llm_protocol(), response, operation, "DeepSeek").await
     }
 
     async fn send_request(
@@ -321,7 +251,23 @@ impl DeepSeekProvider {
     ) -> TalosResult<ModelHttpResponse> {
         let model = request.model.clone();
         let (endpoint, body) = self.request_body(request, stream)?;
-        self.post(endpoint, &model, body, stream).await
+        let context = ModelHttpContext {
+            provider: self.name(),
+            model: &model,
+            protocol: self.llm_protocol(),
+            stream,
+        };
+        self.clients
+            .send_json(
+                endpoint_url(&self.config.base_url, endpoint),
+                self.build_headers()?,
+                &body,
+                &BTreeMap::new(),
+                context,
+                "DeepSeek",
+            )
+            .await
+            .map_err(|error| error.context(format!("DeepSeek {endpoint} request failed")))
     }
 }
 
@@ -358,16 +304,9 @@ impl LlmProvider for DeepSeekProvider {
         self.send_chat(request).await
     }
 
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.send_chat(request).await
-    }
-
     async fn stream(&self, request: ChatRequest) -> TalosResult<ChatStream> {
         let response = self.send_request(request, true).await?;
-        match self.config.protocol {
-            DeepSeekProtocol::Chat => Ok(chat_protocol::stream(response, "DeepSeek")),
-            DeepSeekProtocol::Messages => Ok(messages_protocol::stream(response, "DeepSeek")),
-        }
+        Ok(stream_protocol(self.llm_protocol(), response, "DeepSeek"))
     }
 
     async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {

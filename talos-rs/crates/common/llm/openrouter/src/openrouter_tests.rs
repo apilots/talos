@@ -1,5 +1,7 @@
 use super::*;
-use talos_llm_provider::test_support::{collect_model_events as collect_events, spawn_sse_server};
+use talos_llm_provider::test_support::{
+    collect_model_events as collect_events, MockHttpServer, MockResponse,
+};
 use talos_llm_provider::{
     Attachment, AttachmentKind, ChatMessage, FunctionCall, LlmProvider, ModelBlockStreamEvent,
     ReasoningBlock, ReasoningContinuation, ReasoningEffort, ReasoningTextBlock,
@@ -124,10 +126,10 @@ async fn chat_stream_reasoning_details_replay_after_tool_call() {
         "data: [DONE]\n\n"
     )
     .to_string();
-    let base_url = spawn_sse_server(body).await;
+    let server = MockHttpServer::start(vec![MockResponse::sse(body)]).await;
     let provider = OpenRouterProvider::new(
         OpenRouterConfig::new("test-key")
-            .with_base_url(base_url)
+            .with_base_url(server.url())
             .with_default_model("provider/model"),
     );
 
@@ -179,10 +181,11 @@ async fn responses_stream_maps_terminal_snapshot_through_the_openrouter_adapter(
             "usage": {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5}
         }
     });
-    let base_url = spawn_sse_server(format!("data: {snapshot}\n\n")).await;
+    let server =
+        MockHttpServer::start(vec![MockResponse::sse(format!("data: {snapshot}\n\n"))]).await;
     let provider = OpenRouterProvider::new(
         OpenRouterConfig::new("test-key")
-            .with_base_url(base_url)
+            .with_base_url(server.url())
             .with_protocol(OpenRouterProtocol::Responses),
     );
     let stream = provider
