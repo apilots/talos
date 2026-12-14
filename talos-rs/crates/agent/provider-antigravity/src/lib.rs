@@ -24,5 +24,5 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     } else {
         PermissionMapping::Modes(&[(AskForApproval, "default"), (ApproveForMe, "auto")])
     };
-    AcpProvider::with_v1_fallback(params, permissions)
+    AcpProvider::with_v1_fallback(params, permissions).map(AcpProvider::discover_on_new)
 }

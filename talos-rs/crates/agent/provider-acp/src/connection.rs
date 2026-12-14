@@ -364,6 +364,10 @@ impl Connection {
     }
 }
 
+fn system_prompt(text: String) -> schema::SystemPrompt {
+    schema::SystemPrompt::new(vec![schema::ContentBlock::from(text)])
+}
+
 impl Handle {
     // The SDK can still be reaping the process after its transport is lost.
     pub(crate) fn disconnected(&self) -> bool {
@@ -404,6 +408,21 @@ impl Handle {
                         || init.capabilities.quota.is_some()
                 }
             },
+        }
+    }
+
+    pub(crate) fn supports_system_prompt(&self) -> bool {
+        match &self.peer {
+            Peer::V1(peer) => peer
+                .capabilities
+                .session_capabilities
+                .system_prompt
+                .is_some(),
+            Peer::V2(_, init) => init
+                .capabilities
+                .session
+                .as_ref()
+                .is_some_and(|s| s.system_prompt.is_some()),
         }
     }
 
@@ -448,7 +467,7 @@ impl Handle {
         if let Some(route) = self.routes.lock().unwrap().get_mut(id) {
             if route.title.is_none() {
                 route.fallback_title = prompt.iter().find_map(|block| match block {
-                    schema::ContentBlock::Text(text) => crate::input::native_title(&text.text),
+                    schema::ContentBlock::Text(text) => crate::prompt::native_title(&text.text),
                     _ => None,
                 });
                 route.title = Some(watch::Sender::new(None));
@@ -489,10 +508,15 @@ impl Handle {
             .map(|route| route.config_options.lock().unwrap().clone())
     }
 
-    pub(crate) async fn create(&self, cwd: &Path, work: SessionWork) -> AgentResult<NativeSession> {
+    pub(crate) async fn create(
+        &self,
+        cwd: &Path,
+        work: SessionWork,
+        instructions: Option<String>,
+    ) -> AgentResult<NativeSession> {
         match &self.peer {
-            Peer::V1(peer) => peer.create(&self.routes, cwd).await,
-            Peer::V2(..) => self.start(cwd, None, work).await,
+            Peer::V1(peer) => peer.create(&self.routes, cwd, instructions).await,
+            Peer::V2(..) => self.start(cwd, None, work, instructions).await,
         }
     }
 
@@ -506,7 +530,9 @@ impl Handle {
             return peer.fork(source, cwd, cursor).await;
         }
         let request = schema::ForkSessionRequest::new(source.to_owned(), cwd).cursor_id(cursor);
-        let native = self.start(cwd, Some(request), Default::default()).await?;
+        let native = self
+            .start(cwd, Some(request), Default::default(), None)
+            .await?;
         native.session.close().await.map_err(crate::sdk_error)?;
         Ok(native.session.session_id().to_string())
     }
@@ -516,6 +542,7 @@ impl Handle {
         cwd: &Path,
         fork: Option<schema::ForkSessionRequest>,
         work: SessionWork,
+        instructions: Option<String>,
     ) -> AgentResult<NativeSession> {
         let routes = self.routes.clone();
         let (ready_tx, ready) = oneshot::channel();
@@ -529,7 +556,10 @@ impl Handle {
                 .map(|setup| Ok((setup.session, setup.response.config_options))),
             None => self
                 .v2()?
-                .build_session(cwd)
+                .build_session_from(
+                    schema::NewSessionRequest::new(cwd)
+                        .system_prompt(instructions.map(system_prompt)),
+                )
                 .start_session()
                 .map(|setup| Ok((setup.session, setup.response.config_options))),
         };
@@ -568,6 +598,7 @@ impl Handle {
         id: &str,
         cwd: &Path,
         work: Option<SessionWork>,
+        instructions: Option<String>,
     ) -> AgentResult<(mpsc::Receiver<Incoming>, AttachmentResult)> {
         let id = schema::SessionId::from(id.to_owned());
         let replay = work.is_none();
@@ -589,7 +620,8 @@ impl Handle {
             };
         match &self.peer {
             Peer::V2(peer, _) => {
-                let mut request = schema::ResumeSessionRequest::new(id, cwd);
+                let mut request = schema::ResumeSessionRequest::new(id, cwd)
+                    .system_prompt(instructions.map(system_prompt));
                 if replay {
                     request = request.replay_from(schema::ReplayFrom::Start(Default::default()));
                 }
@@ -599,7 +631,7 @@ impl Handle {
                     .on_receiving_result(finish)
             }
             Peer::V1(peer) => peer
-                .resume(&self.routes, cwd, id, replay)?
+                .resume(&self.routes, cwd, id, replay, instructions)?
                 .on_receiving_result(finish),
         }
         .map_err(crate::sdk_error)?;
@@ -612,7 +644,7 @@ impl Handle {
         cwd: &Path,
         mut observe: impl FnMut(schema::SessionUpdate),
     ) -> AgentResult<()> {
-        let (mut incoming, ready) = self.attach(id, cwd, None)?;
+        let (mut incoming, ready) = self.attach(id, cwd, None, None)?;
         let mut complete = false;
         let mut attachment = drain_replay(&mut incoming, ready, |update| {
             if matches!(update, schema::SessionUpdate::ReplayComplete(_)) {
@@ -641,8 +673,9 @@ impl Handle {
         id: &str,
         cwd: &Path,
         work: SessionWork,
+        instructions: Option<String>,
     ) -> AgentResult<NativeSession> {
-        let (mut incoming, ready) = self.attach(id, cwd, Some(work))?;
+        let (mut incoming, ready) = self.attach(id, cwd, Some(work), instructions)?;
         let attachment = match self.peer {
             Peer::V1(_) => drain_replay(&mut incoming, ready, drop).await?,
             Peer::V2(..) => ready
@@ -728,7 +761,7 @@ pub(crate) async fn route(
                     title.send_replace(
                         info.title
                             .value()
-                            .and_then(|s| crate::input::native_title(s)),
+                            .and_then(|s| crate::prompt::native_title(s)),
                     );
                 }
                 return Ok(());

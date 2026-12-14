@@ -199,11 +199,10 @@ impl AcpSession {
                             delivery.reject(TalosError::new(ErrorCode::InvalidRequest, "This ACP Agent does not support mid-Turn input"));
                             continue;
                         }
-                        let scope = file_scope(turn);
-                        match input::prompt(
+                        match prompt::user_input(
                             delivery.input(),
-                            || (self.provider.attachment_reader)(&self.context),
-                            &scope,
+                            &turn.context,
+                            &self.provider.attachment_reader,
                             &live.connection.prompt_capabilities(),
                         ).await {
                             Ok(prompt) => {

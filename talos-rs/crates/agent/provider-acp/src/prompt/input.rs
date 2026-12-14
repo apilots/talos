@@ -6,7 +6,7 @@ use std::sync::Arc;
 use agent_client_protocol::v2::schema;
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use base64::Engine;
-use talos_agent::{AgentContext, AgentResult, AgentSessionContext};
+use talos_agent::{AgentResult, AgentSessionContext};
 use talos_agent_api::{AgentMessage, AgentMessageBlockContent, AgentMessageRole};
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentMediaSource, AgentUserContent};
@@ -15,100 +15,7 @@ use talos_types::{AgentMediaSource, AgentUserContent};
 pub(crate) type AttachmentReaderResolver =
     Arc<dyn Fn(&AgentSessionContext) -> AgentResult<Arc<dyn AttachmentReader>> + Send + Sync>;
 
-/// Bind the same trusted Workspace documents and Memory projection used by Kernel.
-pub(crate) async fn workspace_context(
-    context: &AgentContext,
-    memory_reader: &dyn talos_memory::UserWorkspaceMemoryReader,
-) -> AgentResult<String> {
-    let memory = talos_prompt::load_user_workspace_memory(
-        memory_reader,
-        &talos_memory::MemoryScope {
-            workspace_id: context.session.workspace.workspace_id.clone(),
-            user_id: context.session.workspace.user_id.clone(),
-            workspace_root: context.session.workspace.root.clone(),
-        },
-    )
-    .await?;
-    talos_prompt::PromptBuilder::new()
-        .config(talos_prompt::PromptBuildConfig {
-            workspace_dir: context
-                .session
-                .workspace
-                .root
-                .to_string_lossy()
-                .into_owned(),
-            ..talos_prompt::PromptBuildConfig::default()
-        })
-        .project_root(context.working_directory.clone())
-        .user_workspace_memory(memory)
-        .workspace_context()
-        .await
-}
-
-// Some Agents derive a title by concatenating only text blocks. Keep the
-// Workspace out of that stream where supported, and behind the user otherwise.
-const WORKSPACE_MARKER: &str = "<talos-workspace>";
-const WORKSPACE_URI: &str = "talos-workspace://context";
-
-pub(crate) fn add_workspace(
-    prompt: &mut Vec<schema::ContentBlock>,
-    workspace: String,
-    capabilities: &schema::PromptCapabilities,
-) {
-    let workspace = format!("{WORKSPACE_MARKER}\n{workspace}\n</talos-workspace>");
-    if capabilities.embedded_context.is_some() {
-        let contents = schema::TextResourceContents::new(workspace, WORKSPACE_URI)
-            .mime_type(schema::MediaType::from("text/markdown"));
-        prompt.insert(
-            0,
-            schema::ContentBlock::Resource(schema::EmbeddedResource::new(
-                schema::EmbeddedResourceResource::TextResourceContents(contents),
-            )),
-        );
-    } else {
-        prompt.push(schema::ContentBlock::from(format!("\n\n{workspace}")));
-    }
-}
-
-// Replay may flatten our embedded resource into a URI and a context wrapper.
-// Strip only the injected region after assembling all chunks for this message.
-pub(crate) fn strip_workspace(text: &mut String) {
-    const WRAPPER: &str = "<context ref=\"talos-workspace://context\">";
-    const END: &str = "</talos-workspace>";
-    let Some(start) = text.find(WORKSPACE_MARKER) else {
-        return;
-    };
-    let Some(end) = text.rfind(END).filter(|end| *end > start) else {
-        return;
-    };
-    let prefix = text[..start].trim_end();
-    let mut suffix = &text[end + END.len()..];
-    let mut user = prefix;
-    if let Some(before) = prefix.strip_suffix(WRAPPER) {
-        user = before.trim_end();
-        suffix = suffix
-            .trim_start()
-            .strip_prefix("</context>")
-            .unwrap_or(suffix);
-    }
-    // Some adapters put the URI before the user's text and the body after it.
-    user = user.strip_prefix(WORKSPACE_URI).unwrap_or(user);
-    user = user.strip_suffix(WORKSPACE_URI).unwrap_or(user);
-    *text = format!("{user}{suffix}").trim().to_owned();
-}
-
-pub(crate) fn native_title(title: &str) -> Option<String> {
-    let user = title
-        .split_once(WORKSPACE_MARKER)
-        .map_or(title, |(user, _)| user);
-    // A flattened resource can start with a link before its content.
-    if user.contains(WORKSPACE_URI) || user.trim_start().starts_with("# Bootstrap:") {
-        return None;
-    }
-    talos_types::normalize_session_title(user.trim())
-}
-
-pub(crate) async fn prompt(
+pub(super) async fn prompt(
     message: &AgentMessage,
     reader: impl FnOnce() -> AgentResult<Arc<dyn AttachmentReader>>,
     scope: &TurnFileScope,

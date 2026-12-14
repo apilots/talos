@@ -7,10 +7,14 @@ use talos_agent::{AgentResult, AgentSessionContext};
 use talos_error::{ErrorCode, TalosError};
 use talos_fs::{FilePermissions, FileSystem, WriteOptions};
 
+use crate::prompt::ContextRevision;
+
 /// Native identity, permission baseline and exact fork coordinates. Message content stays in the Agent.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Binding {
+    #[serde(default, skip_serializing_if = "ContextRevision::is_empty")]
+    pub(crate) context: ContextRevision,
     pub(crate) cwd: PathBuf,
     pub(crate) session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,6 +28,7 @@ pub(crate) struct Binding {
 impl Binding {
     pub(crate) fn new(cwd: PathBuf, session_id: String) -> Self {
         Self {
+            context: ContextRevision::default(),
             cwd,
             session_id,
             restore_mode: None,

@@ -137,7 +137,7 @@ pub(crate) async fn history(
     }
     for message in &mut messages {
         if message.role == "user" {
-            crate::input::strip_workspace(&mut message.text);
+            crate::prompt::strip_workspace(&mut message.text);
         }
     }
     Ok(messages)
@@ -180,12 +180,12 @@ impl TurnBoundary {
         }
     }
 
-    pub(crate) fn record(&self, binding: &mut Binding, path: &Path, turn: &str) -> AgentResult<()> {
+    pub(crate) fn record(&self, binding: &mut Binding, turn: &str) -> bool {
         if let Some(id) = &self.last {
             binding.turn_ends.insert(turn.to_owned(), id.to_string());
-            binding.save(path)?;
+            return true;
         }
-        Ok(())
+        false
     }
 }
 

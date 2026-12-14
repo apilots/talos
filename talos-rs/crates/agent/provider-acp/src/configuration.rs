@@ -1,12 +1,15 @@
 //! Discover and apply native ACP options.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::sync::LazyLock;
+use std::time::Duration;
 
 use agent_client_protocol::v2::schema::{
     self, SessionConfigKind, SessionConfigOptionCategory as Category, SessionConfigSelectOptions,
 };
 use agent_client_protocol::Agent;
+use moka::future::Cache;
+use sha2::{Digest, Sha256};
 use talos_agent::AgentResult;
 use talos_config::ReasoningEffort;
 use talos_error::{ErrorCode, TalosError};
@@ -19,11 +22,43 @@ use crate::connection::{Handle, NativeSession, Peer, Session};
 
 pub(crate) async fn discover(
     handle: &Handle,
-    cwd: &Path,
-    discover_on_new: bool,
+    workspace: &talos_config::EffectiveWorkspace,
+    provider: &crate::AcpProvider,
 ) -> AgentResult<Vec<AgentConfigOption>> {
+    let cwd = &workspace.root;
     let (connection, init) = match &handle.peer {
-        Peer::V1(peer) => return project(&peer.discover(cwd, discover_on_new).await?),
+        Peer::V1(peer) if peer.capabilities.session_capabilities.options.is_some() => {
+            return project(&peer.discover(cwd).await?);
+        }
+        Peer::V1(peer) => {
+            if !provider.discover_on_new || !peer.can_close() {
+                return Ok(Vec::new());
+            }
+            // Pre-creation lookups use disposable Providers. Coalesce probes across them:
+            // some adapters keep a database even after a successful session/close.
+            static PROBES: LazyLock<Cache<[u8; 32], Vec<AgentConfigOption>>> =
+                LazyLock::new(|| {
+                    Cache::builder()
+                        .max_capacity(128)
+                        .time_to_live(Duration::from_secs(600))
+                        .build()
+                });
+            let scope = serde_json::to_vec(&(
+                &provider.inner.state_root,
+                &provider.inner.provider_id,
+                &provider.inner.launch,
+                &workspace.workspace_id,
+                &workspace.user_id,
+                cwd,
+            ))
+            .map_err(|err| TalosError::internal_with_source("Invalid ACP probe scope", err))?;
+            return PROBES
+                .try_get_with(Sha256::digest(scope).into(), async {
+                    project(&peer.probe(cwd).await?)
+                })
+                .await
+                .map_err(|err| (*err).clone());
+        }
         Peer::V2(connection, init) => (connection, init),
     };
     if init

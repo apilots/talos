@@ -199,9 +199,15 @@ impl<'a> PromptBuilder<'a> {
         assembler::assemble(&self).await
     }
 
-    /// Render the shared Workspace documents and bounded Memory without execution policy.
-    pub async fn workspace_context(&self) -> TalosResult<String> {
-        bootstrap::workspace_context(self).await
+    /// Render stable Workspace instructions independently of mutable Memory.
+    pub async fn workspace_instructions(&self) -> TalosResult<String> {
+        let files = self.load_bootstrap_files().await?;
+        let (sections, _) = bootstrap::workspace_sections(self, &files);
+        Ok(sections
+            .iter()
+            .map(renderer::render_section_text)
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
 
     pub(crate) async fn load_bootstrap_files(&self) -> TalosResult<Vec<WorkspaceBootstrapFile>> {

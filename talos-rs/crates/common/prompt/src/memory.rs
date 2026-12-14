@@ -1,7 +1,7 @@
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_memory::{MemoryScope, UserWorkspaceMemoryReader, UserWorkspaceMemorySnapshot};
 
-use crate::{bootstrap, PromptBuilder};
+use crate::{bootstrap, renderer, PromptSection, PromptSectionKind};
 use crate::{UserWorkspaceMemoryPromptContext, UserWorkspaceMemoryPromptFileState};
 
 pub(super) fn policy_payload() -> String {
@@ -16,8 +16,17 @@ pub(super) fn policy_payload() -> String {
     .join("\n\n")
 }
 
-pub(super) fn prompt_payload(builder: &PromptBuilder<'_>) -> String {
-    let Some(context) = builder.user_workspace_memory.as_ref() else {
+pub(super) fn section(context: Option<&UserWorkspaceMemoryPromptContext>) -> PromptSection {
+    PromptSection {
+        kind: PromptSectionKind::UserWorkspaceMemory,
+        payload: prompt_payload(context),
+        role: None,
+        estimated_tokens: 0,
+    }
+}
+
+fn prompt_payload(context: Option<&UserWorkspaceMemoryPromptContext>) -> String {
+    let Some(context) = context else {
         return "file_state: missing\nversion_token: none".to_string();
     };
     let content = bootstrap::truncate_chars(&context.content, talos_types::MEMORY_FILE_MAX_CHARS);
@@ -41,47 +50,47 @@ pub async fn load_user_workspace_memory(
     reader: &dyn UserWorkspaceMemoryReader,
     scope: &MemoryScope,
 ) -> TalosResult<UserWorkspaceMemoryPromptContext> {
-    let snapshot = reader.read(scope).await?;
-    let (file_state, version_token, content) = match snapshot {
-        UserWorkspaceMemorySnapshot::Missing { template } => (
-            UserWorkspaceMemoryPromptFileState::Missing,
-            None,
-            template.prompt_view().map_err(|error| {
-                TalosError::from_source(
-                    ErrorCode::InternalError,
-                    "render missing User Workspace Memory",
-                    error,
-                )
-            })?,
-        ),
-        UserWorkspaceMemorySnapshot::Valid {
+    UserWorkspaceMemoryPromptContext::from_snapshot(reader.read(scope).await?)
+}
+
+impl UserWorkspaceMemoryPromptContext {
+    /// Project an already authorized snapshot without reading the Workspace again.
+    pub fn from_snapshot(snapshot: UserWorkspaceMemorySnapshot) -> TalosResult<Self> {
+        use UserWorkspaceMemoryPromptFileState as State;
+        let (file_state, version_token, document) = match snapshot {
+            UserWorkspaceMemorySnapshot::Missing { template } => (State::Missing, None, template),
+            UserWorkspaceMemorySnapshot::Valid {
+                version_token,
+                document,
+                ..
+            } => (State::Valid, Some(version_token), document),
+            UserWorkspaceMemorySnapshot::Invalid {
+                raw_content,
+                version_token,
+                ..
+            } => {
+                return Ok(Self {
+                    file_state: State::Invalid,
+                    version_token: Some(version_token),
+                    content: raw_content,
+                });
+            }
+        };
+        let content = document.prompt_view().map_err(|error| {
+            TalosError::from_source(
+                ErrorCode::InternalError,
+                "render User Workspace Memory",
+                error,
+            )
+        })?;
+        Ok(Self {
+            file_state,
             version_token,
-            document,
-            ..
-        } => (
-            UserWorkspaceMemoryPromptFileState::Valid,
-            Some(version_token),
-            document.prompt_view().map_err(|error| {
-                TalosError::from_source(
-                    ErrorCode::InternalError,
-                    "render User Workspace Memory",
-                    error,
-                )
-            })?,
-        ),
-        UserWorkspaceMemorySnapshot::Invalid {
-            raw_content,
-            version_token,
-            ..
-        } => (
-            UserWorkspaceMemoryPromptFileState::Invalid,
-            Some(version_token),
-            raw_content,
-        ),
-    };
-    Ok(UserWorkspaceMemoryPromptContext {
-        file_state,
-        version_token,
-        content,
-    })
+            content,
+        })
+    }
+
+    pub fn render(&self) -> String {
+        renderer::render_section_text(&section(Some(self)))
+    }
 }
