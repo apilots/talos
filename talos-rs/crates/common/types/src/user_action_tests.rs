@@ -275,7 +275,10 @@ fn form_validation_accepts_valid_submission_and_cancellation_and_rejects_violati
         ("email", "not-an-email"),
         ("homepage", "not a uri"),
         ("releaseDate", "2026-02-29"),
+        ("releaseDate", "2026-01-🚀"),
         ("windowStart", "2026-01-15 10:30:00"),
+        ("windowStart", "2026-01-15T1🚀23456"),
+        ("windowStart", "2026-01-15T10:30:00🚀"),
     ] {
         let mut bad = valid_values.clone();
         bad.insert(field.into(), UserFormValue::Text(text.into()));
@@ -349,4 +352,23 @@ fn form_definition_validation_rejects_unsatisfiable_or_empty_schemas() {
         },
     }];
     assert!(bad_int_bounds.validate().is_err());
+
+    let mut required_zero_max = sample_form_params();
+    required_zero_max.fields = vec![UserFormField {
+        name: "tags".into(),
+        label: "Tags".into(),
+        description: None,
+        required: true,
+        kind: UserFormFieldKind::MultiSelect {
+            options: vec![UserFormOption {
+                id: "a".into(),
+                label: "A".into(),
+                description: None,
+            }],
+            min_items: None,
+            max_items: Some(0),
+            default: None,
+        },
+    }];
+    assert!(required_zero_max.validate().is_err());
 }

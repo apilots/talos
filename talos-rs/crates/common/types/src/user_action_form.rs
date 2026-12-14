@@ -311,6 +311,12 @@ fn validate_field_definition(field: &UserFormField) -> TalosResult<()> {
                     )));
                 }
             }
+            if field.required && min_items.is_none() && *max_items == Some(0) {
+                return Err(invalid_request(format!(
+                    "form field `{}` is required but max_items is 0",
+                    field.name
+                )));
+            }
             if let Some(default) = default {
                 validate_multi_value(&field.name, false, &ids, *min_items, *max_items, default)?;
             }
@@ -592,6 +598,9 @@ fn is_valid_uri(value: &str) -> bool {
 }
 
 fn is_valid_date(value: &str) -> bool {
+    if !value.is_ascii() {
+        return false;
+    }
     let bytes = value.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
@@ -629,6 +638,9 @@ fn days_in_month(year: u32, month: u32) -> Option<u32> {
 }
 
 fn is_valid_date_time(value: &str) -> bool {
+    if !value.is_ascii() {
+        return false;
+    }
     let Some(sep_idx) = value.find(['T', 't']) else {
         return false;
     };
