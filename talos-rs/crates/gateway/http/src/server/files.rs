@@ -4,15 +4,14 @@ use std::sync::Arc;
 
 use axum::extract::multipart::{Field, MultipartRejection};
 use axum::extract::{Multipart, Path, RawQuery, State};
-use axum::response::Json;
 use bytes::Bytes;
 use serde::Deserialize;
 use talos_auth::RequestIdentity;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::FileByteStream;
 use talos_types::{
-    FileListRequest, FileListResponse, FileReadRequest, FileScope, FileUpdateRequest,
-    FileUpdateResponse, FileUploadRequest, FileUploadResponse,
+    FileListRequest, FileListResponse, FileReadRequest, FileScope, FileUploadRequest,
+    FileUploadResponse,
 };
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -188,6 +187,7 @@ pub(super) async fn list_files_handler(
 gateway_http_handlers! {
     path pub(super) read_file_handler => read_file [file_id];
     path pub(super) delete_file_handler => delete_file [file_id];
+    path_json_fields pub(super) update_file_handler => update_file [FileUpdateBody, file_id, tags, metadata];
 }
 
 /// Transport projection of the existing bounded FileService preview range.
@@ -226,20 +226,6 @@ pub(super) async fn read_file_content_handler(
         }));
     }
     gateway_http_handler!(@respond state, auth, read_file_content, FileReadRequest { file_id })
-}
-
-pub(super) async fn update_file_handler(
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(file_id): Path<String>,
-    Json(body): Json<FileUpdateBody>,
-) -> Result<JsonResponse<FileUpdateResponse>, ApiError> {
-    let request = FileUpdateRequest {
-        file_id,
-        tags: body.tags,
-        metadata: body.metadata,
-    };
-    gateway_http_handler!(@respond state, auth, update_file, request)
 }
 
 async fn read_metadata(mut field: Field<'_>) -> Result<FileUploadRequest, ApiError> {
