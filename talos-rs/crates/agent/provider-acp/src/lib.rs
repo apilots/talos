@@ -51,6 +51,7 @@ pub struct AcpProvider {
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
     supports_compaction: bool,
+    v1_concurrent_prompt: bool,
     inner: Arc<ProviderInner>,
 }
 
@@ -84,7 +85,7 @@ impl ProviderInner {
             .and_then(connection::Connection::handle)
     }
 
-    async fn handle(&self) -> AgentResult<connection::Handle> {
+    async fn handle(&self, v1_concurrent_prompt: bool) -> AgentResult<connection::Handle> {
         let mut started = self.started.lock().await;
         let provider = started.as_mut().ok_or_else(|| {
             TalosError::new(
@@ -102,6 +103,7 @@ impl ProviderInner {
         let connection = connection::Connection::start(
             self.launch.clone(),
             self.allow_v1,
+            v1_concurrent_prompt,
             provider.control.clone(),
         )
         .await?;
@@ -142,6 +144,12 @@ impl AcpProvider {
     /// Opt in when the ACP agent supports explicit `/compact` context compaction.
     pub fn supports_compaction(mut self) -> Self {
         self.supports_compaction = true;
+        self
+    }
+
+    /// Opt in when a V1 ACP agent accepts concurrent prompts for mid-Turn steering.
+    pub fn with_v1_concurrent_prompt(mut self) -> Self {
+        self.v1_concurrent_prompt = true;
         self
     }
 
@@ -193,6 +201,7 @@ impl AcpProvider {
             discover_on_new: false,
             terminal_stop_grace: None,
             supports_compaction: false,
+            v1_concurrent_prompt: false,
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
                 allow_v1,
@@ -213,6 +222,7 @@ impl AcpProvider {
                     user_actions: vec![
                         AgentUserActionKind::ExternalPermission,
                         AgentUserActionKind::Question,
+                        AgentUserActionKind::Form,
                     ],
                     ..AgentCapabilities::default()
                 },
@@ -256,7 +266,7 @@ impl AgentProvider for AcpProvider {
         agent_id: &str,
         session_id: Option<&str>,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
-        let connection = self.inner.handle().await?;
+        let connection = self.inner.handle(self.v1_concurrent_prompt).await?;
         let binding = if let Some(session_id) = session_id {
             let path = binding::path(
                 &self.inner.state_root,
@@ -276,7 +286,11 @@ impl AgentProvider for AcpProvider {
             .as_ref()
             .and_then(|b| connection.options(&b.session_id));
         let mut agent_options = match live {
-            Some(options) => configuration::project(&options)?,
+            Some(options) => {
+                let projected = configuration::project(&options)?;
+                configuration::record_observed_options(&self.inner, workspace, &projected);
+                projected
+            }
             None => {
                 talos_fs::create_directory(&workspace.root, true)?;
                 configuration::discover(&connection, workspace, self).await?
@@ -310,7 +324,7 @@ impl AgentProvider for AcpProvider {
             agent_input.push(ModelInputKind::File);
         }
         let (models, reasoning_effort) =
-            configuration::models(&self.inner.provider_id, &agent_options, &agent_input);
+            configuration::models_for(&self.inner, workspace, &agent_options, &agent_input);
         Ok(Some(talos_types::ModelListResponse {
             permission_modes,
             default_permission_mode,
@@ -340,6 +354,7 @@ impl AgentProvider for AcpProvider {
             self.inner.clone(),
             self.terminal_stop_grace,
             self.supports_compaction,
+            self.v1_concurrent_prompt,
         ))
     }
 

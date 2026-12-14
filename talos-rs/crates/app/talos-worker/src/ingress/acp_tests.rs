@@ -12,6 +12,8 @@ use talos_types::{
     AgentUserContent, ExternalPermissionResponse, UserActionResponse, UserPermissionMode,
 };
 
+#[path = "acp_capability_tests.rs"]
+mod capability;
 #[path = "acp_file_tests.rs"]
 mod files;
 #[path = "acp_replay_tests.rs"]

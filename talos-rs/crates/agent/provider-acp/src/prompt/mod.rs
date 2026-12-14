@@ -8,7 +8,10 @@ use talos_agent::{AgentContext, AgentResult, SessionTurnParams};
 use talos_agent_api::AgentMessage;
 
 pub(crate) use input::AttachmentReaderResolver;
-pub(crate) use workspace::{native_title, session_instructions, strip_workspace, ContextRevision};
+pub(crate) use workspace::{
+    instructions_changed, instructions_fingerprint, native_title, session_instructions,
+    strip_workspace, ContextRevision,
+};
 
 pub(crate) async fn build_turn(
     turn: &SessionTurnParams,

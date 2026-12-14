@@ -58,7 +58,7 @@ impl PermissionMapping {
         self,
         native: &NativeSession,
         context: &agent_protocol::AgentContext,
-        provider_id: &str,
+        provider: &crate::ProviderInner,
         binding: &mut Binding,
         path: &Path,
     ) -> AgentResult<()> {
@@ -86,7 +86,14 @@ impl PermissionMapping {
             (Self::FixedFullAccess, Some(UserPermissionMode::FullAccess)) | (_, None) => None,
             _ => return Err(unsupported()),
         };
-        configuration::apply(native, selection, provider_id, target).await?;
+        configuration::apply(
+            native,
+            selection,
+            provider,
+            &context.session.workspace,
+            target,
+        )
+        .await?;
         if permission.is_none() && binding.restore_mode.take().is_some() {
             binding.save(path)?;
         }

@@ -56,16 +56,25 @@ pub(super) type AttachmentResult = oneshot::Receiver<Result<Attachment, Error>>;
 
 pub(super) struct Attachment {
     pub(super) session: Session,
+    pub(super) available_commands: Vec<schema::AvailableCommand>,
     pub(super) route: Option<RouteGuard>,
 }
 
 impl Attachment {
-    pub(super) fn into_live(mut self, incoming: mpsc::Receiver<Incoming>) -> NativeSession {
+    pub(super) fn into_live(
+        mut self,
+        incoming: mpsc::Receiver<Incoming>,
+        replayed_commands: Option<Vec<schema::AvailableCommand>>,
+        initial_usage: Option<schema::UsageUpdate>,
+    ) -> NativeSession {
         let route = self.route.take().expect("attached Session");
         NativeSession {
             session: self.session.clone(),
             incoming,
             config_options: route.options.clone(),
+            available_commands: replayed_commands
+                .unwrap_or_else(|| std::mem::take(&mut self.available_commands)),
+            initial_usage,
             _route: route,
         }
     }

@@ -4,7 +4,7 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::{schema, ConnectionTo, Responder};
 use agent_client_protocol::{Agent, Client, ConnectTo, Error};
 
-use crate::interaction::Interaction;
+use crate::interaction::{form, Interaction};
 
 use super::{route, ClientSetup, Incoming, Peer};
 
@@ -57,19 +57,14 @@ impl ConnectTo<Agent> for V2Client {
                             Error::invalid_params().data("Expected a Session for ACP elicitation"),
                         );
                     };
-                    let Some((field, boolean, question)) = crate::interaction::question(&request)
-                    else {
-                        return responder.respond_with_error(
-                            Error::invalid_params()
-                                .data("Expected one text, choice or boolean field"),
-                        );
+                    let form_interaction = match form::from_v2(&request) {
+                        Ok(parsed) => parsed,
+                        Err(error) => return responder.respond_with_error(error),
                     };
                     let interaction = Interaction::Form {
-                        field,
-                        boolean,
-                        question,
+                        interaction: Box::new(form_interaction),
                         call_id: scope.tool_call_id.as_ref().map(ToString::to_string),
-                        responder,
+                        responder: form::FormResponder::V2(responder),
                     };
                     route(
                         &form_routes,

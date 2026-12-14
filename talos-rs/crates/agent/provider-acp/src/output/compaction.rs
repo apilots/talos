@@ -18,6 +18,10 @@ pub(crate) struct ContextWindowState {
 }
 
 impl ContextWindowState {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.used.is_none() && self.size.is_none()
+    }
+
     pub(crate) fn apply(&mut self, update: &schema::UsageUpdate) {
         match update.used {
             MaybeUndefined::Value(used) => self.used = Some(used),

@@ -152,7 +152,6 @@ pub(crate) fn record_observed_options(
         .insert(key, extract_thought(options));
 }
 
-#[allow(dead_code)] // Called at AcpSession boundary post-set_option in Wave 2.
 pub(crate) fn record_native_options(
     provider: &crate::ProviderInner,
     workspace: &talos_config::EffectiveWorkspace,
@@ -163,6 +162,7 @@ pub(crate) fn record_native_options(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn models(
     provider: &str,
     options: &[AgentConfigOption],
@@ -171,7 +171,6 @@ pub(crate) fn models(
     models_scoped(None, provider, options, input)
 }
 
-#[allow(dead_code)] // Called at AcpProvider::model_catalog boundary in Wave 2.
 pub(crate) fn models_for(
     provider: &crate::ProviderInner,
     workspace: &talos_config::EffectiveWorkspace,

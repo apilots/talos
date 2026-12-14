@@ -100,6 +100,17 @@ for line in sys.stdin:
             text(session_id, message_id, "color:r")
             idle(session_id)
             continue
+        if request_id.startswith("multi-form-"):
+            action = request["result"]["action"]
+            payload = json.dumps(request["result"].get("content", {}), sort_keys=True, separators=(",", ":")) if action == "accept" else action
+            text(session_id, message_id, "multi-form:" + payload)
+            idle(session_id)
+            continue
+        if request_id.startswith("ask-custom-"):
+            payload = json.dumps(request["result"].get("content", {}), sort_keys=True, separators=(",", ":"))
+            text(session_id, message_id, "ask-custom:" + payload)
+            idle(session_id)
+            continue
         outcome = request.get("result", {}).get("outcome", {})
         selected = outcome.get("optionId", outcome.get("outcome", "error"))
         text(session_id, message_id, "permission:" + selected)
@@ -117,7 +128,8 @@ for line in sys.stdin:
                                      "meters": [{"meterId": "week", "window": "P7D", "usedPercent": 36.5}]}]})
     elif method == "session/options":
         assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
-        respond(request, {"configOptions": options()})
+        cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
+        respond(request, {"configOptions": options(), "availableCommands": cmds})
     elif method == "session/new":
         assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
         state["next"] += 1
@@ -125,7 +137,8 @@ for line in sys.stdin:
         state["sessions"][session_id] = {"cwd": params["cwd"], "model": "opaque-small", "history": []}
         active.add(session_id)
         persist()
-        respond(request, {"sessionId": session_id, "configOptions": options(session_id)})
+        cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
+        respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/fork":
         source = state["sessions"][params["sessionId"]]
         assert params["cwd"] == source["cwd"]
@@ -135,7 +148,8 @@ for line in sys.stdin:
         state["sessions"][session_id] = {**source, "history": source["history"][:boundary + 1]}
         active.add(session_id)
         persist()
-        respond(request, {"sessionId": session_id, "configOptions": options(session_id)})
+        cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
+        respond(request, {"sessionId": session_id, "configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/resume":
         session_id = params["sessionId"]
         if session_id not in state["sessions"]:
@@ -168,7 +182,8 @@ for line in sys.stdin:
             report_watch(session_id)
         else:
             idle(session_id)
-        respond(request, {"configOptions": options(session_id)})
+        cmds = [] if "--no-compact" in sys.argv else [{"type": "command", "name": "compact", "description": "Compact context"}]
+        respond(request, {"configOptions": options(session_id), "availableCommands": cmds})
     elif method == "session/set_config_option":
         session_id = params["sessionId"]
         assert session_id in active, request
@@ -208,6 +223,16 @@ for line in sys.stdin:
             session["history"].append([message_id, "before user echo"])
             persist()
             continue
+        if value == "steer-race-input":
+            idle(session_id)
+            respond(request, {"messageId": user_id})
+            update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
+            update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": []})
+            text(session_id, message_id, "race-steered")
+            session["history"].append([message_id, "race-steered"])
+            persist()
+            idle(session_id)
+            continue
         if value != "fast":
             respond(request, {"messageId": user_id})
         update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
@@ -245,6 +270,64 @@ for line in sys.stdin:
             idle(old, "cancelled")
         if value == "cancel":
             text(session_id, message_id, "waiting for cancellation")
+            continue
+        if value in ("steer-hold", "steer-race-hold", "steer-cancel"):
+            text(session_id, message_id, value + "-ok")
+            continue
+        if value == "multi-form":
+            request_id = "multi-form-" + str(prompt_sequence)
+            pending_permissions[request_id] = (session_id, message_id)
+            send({"id": request_id, "method": "elicitation/create", "params": {
+                "mode": "form",
+                "sessionId": session_id,
+                "message": "Configure service",
+                "requestedSchema": {
+                    "type": "object",
+                    "title": "Service Setup",
+                    "properties": {
+                        "name": {"type": "string", "title": "Service Name", "minLength": 2, "maxLength": 20, "format": "slug"},
+                        "port": {"type": "integer", "title": "Port", "minimum": 1, "maximum": 65535, "default": 8080},
+                        "rate": {"type": "number", "title": "Sample Rate", "minimum": 0.0, "maximum": 1.0},
+                        "tls": {"type": "boolean", "title": "Enable TLS", "default": True},
+                        "scopes": {"type": "array", "title": "Scopes", "minItems": 1, "maxItems": 9999999999,
+                                   "items": {"anyOf": [{"const": "read", "title": "Read"}, {"const": "write", "title": "Write"}]}},
+                    },
+                    "required": ["name", "port", "tls", "scopes"],
+                }}})
+            update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
+            continue
+        if value == "ask-custom":
+            request_id = "ask-custom-" + str(prompt_sequence)
+            pending_permissions[request_id] = (session_id, message_id)
+            send({"id": request_id, "method": "elicitation/create", "params": {
+                "mode": "form",
+                "sessionId": session_id,
+                "message": "Select region",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "answer": {"type": "string", "title": "Region", "oneOf": [
+                            {"const": "us", "title": "US"}, {"const": "eu", "title": "EU"}]},
+                        "custom": {"type": "string", "title": "Other"},
+                    },
+                }}})
+            update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
+            continue
+        if value == "/compact":
+            update(session_id, {"sessionUpdate": "compaction_update", "compactionId": "c-1", "status": "in_progress"})
+            update(session_id, {"sessionUpdate": "compaction_summary_chunk", "compactionId": "c-1", "content": {"type": "text", "text": "Compacted "}})
+            update(session_id, {"sessionUpdate": "compaction_summary_chunk", "compactionId": "c-1", "content": {"type": "text", "text": "history"}})
+            update(session_id, {"sessionUpdate": "compaction_update", "compactionId": "c-1", "status": "completed"})
+            update(session_id, {"sessionUpdate": "usage_update", "used": 500, "size": 10000})
+            update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn",
+                                "usage": {"totalTokens": 12, "inputTokens": 8, "outputTokens": 4}, "background": []})
+            continue
+        if value == "usage-turn":
+            update(session_id, {"sessionUpdate": "usage_update", "used": 2500, "size": 8000})
+            text(session_id, message_id, "usage-ok")
+            session["history"].append([message_id, "usage-ok"])
+            persist()
+            idle(session_id)
             continue
         if value == "form":
             request_id = "form-" + str(prompt_sequence)

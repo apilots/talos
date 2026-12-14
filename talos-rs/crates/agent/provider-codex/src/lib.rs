@@ -19,5 +19,5 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
         (ApproveForMe, "agent"),
         (FullAccess, "agent-full-access"),
     ]);
-    AcpProvider::new(params, permissions)
+    AcpProvider::new(params, permissions).map(AcpProvider::supports_compaction)
 }

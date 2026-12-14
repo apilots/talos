@@ -37,8 +37,9 @@ impl Handle {
 
     pub(crate) fn capabilities(&self) -> talos_types::AgentSessionCapabilities {
         let v2 = matches!(self.peer, Peer::V2(..));
+        let dynamic_input = v2 || matches!(&self.peer, Peer::V1(peer) if peer.concurrent_prompt);
         talos_types::AgentSessionCapabilities {
-            dynamic_input: v2,
+            dynamic_input,
             background_work: v2,
             native_history: match &self.peer {
                 Peer::V1(peer) => peer.capabilities.load_session,
@@ -199,7 +200,13 @@ impl Handle {
                 .v2()?
                 .fork_session_from(request)
                 .start_session()
-                .map(|setup| Ok((setup.session, setup.response.config_options))),
+                .map(|setup| {
+                    Ok((
+                        setup.session,
+                        setup.response.config_options,
+                        setup.response.available_commands,
+                    ))
+                }),
             None => self
                 .v2()?
                 .build_session_from(
@@ -207,17 +214,25 @@ impl Handle {
                         .system_prompt(instructions.map(system_prompt)),
                 )
                 .start_session()
-                .map(|setup| Ok((setup.session, setup.response.config_options))),
+                .map(|setup| {
+                    Ok((
+                        setup.session,
+                        setup.response.config_options,
+                        setup.response.available_commands,
+                    ))
+                }),
         };
         pending
             .on_receiving_result(async move |result| {
-                let result = result.and_then(|(session, options)| {
+                let result = result.and_then(|(session, options, available_commands)| {
                     let (incoming, config_options, guard) =
                         register(&routes, session.session_id(), options, Some(work))?;
                     Ok(NativeSession {
                         session: Session::V2(session),
                         incoming,
                         config_options,
+                        available_commands,
+                        initial_usage: None,
                         _route: guard,
                     })
                 });
@@ -252,18 +267,25 @@ impl Handle {
         let (incoming, options, guard) =
             register(&self.routes, &id, vec![], work).map_err(crate::sdk_error)?;
         let (ready_tx, ready) = oneshot::channel();
-        let finish =
-            async move |result: Result<(Session, Vec<schema::SessionConfigOption>), Error>| {
-                let result = result.map(|(session, config)| {
-                    *options.lock().unwrap() = config;
-                    Attachment {
-                        session,
-                        route: Some(guard),
-                    }
-                });
-                let _ = ready_tx.send(result);
-                Ok(())
-            };
+        let finish = async move |result: Result<
+            (
+                Session,
+                Vec<schema::SessionConfigOption>,
+                Vec<schema::AvailableCommand>,
+            ),
+            Error,
+        >| {
+            let result = result.map(|(session, config, available_commands)| {
+                *options.lock().unwrap() = config;
+                Attachment {
+                    session,
+                    available_commands,
+                    route: Some(guard),
+                }
+            });
+            let _ = ready_tx.send(result);
+            Ok(())
+        };
         match &self.peer {
             Peer::V2(peer, _) => {
                 let mut request = schema::ResumeSessionRequest::new(id, cwd)
@@ -273,11 +295,18 @@ impl Handle {
                 }
                 peer.resume_session_from(request)
                     .start_session()
-                    .map(|setup| Ok((Session::V2(setup.session), setup.response.config_options)))
+                    .map(|setup| {
+                        Ok((
+                            Session::V2(setup.session),
+                            setup.response.config_options,
+                            setup.response.available_commands,
+                        ))
+                    })
                     .on_receiving_result(finish)
             }
             Peer::V1(peer) => peer
                 .resume(&self.routes, cwd, id, replay, instructions)?
+                .map(|(session, config)| Ok((session, config, Vec::new())))
                 .on_receiving_result(finish),
         }
         .map_err(crate::sdk_error)?;
@@ -322,13 +351,32 @@ impl Handle {
         instructions: Option<String>,
     ) -> AgentResult<NativeSession> {
         let (mut incoming, ready) = self.attach(id, cwd, Some(work), instructions)?;
+        let mut replayed_commands = None;
+        let mut initial_usage = None;
         let attachment = match self.peer {
-            Peer::V1(_) => drain_replay(&mut incoming, ready, drop).await?,
+            Peer::V1(_) => {
+                drain_replay(&mut incoming, ready, |update| match update {
+                    schema::SessionUpdate::AvailableCommandsUpdate(commands) => {
+                        replayed_commands = Some(commands.available_commands);
+                    }
+                    schema::SessionUpdate::UsageUpdate(usage) => {
+                        let current = initial_usage.get_or_insert_with(schema::UsageUpdate::new);
+                        if !usage.used.is_undefined() {
+                            current.used = usage.used;
+                        }
+                        if !usage.size.is_undefined() {
+                            current.size = usage.size;
+                        }
+                    }
+                    _ => {}
+                })
+                .await?
+            }
             Peer::V2(..) => ready
                 .await
                 .map_err(|_| disconnected())?
                 .map_err(crate::sdk_error)?,
         };
-        Ok(attachment.into_live(incoming))
+        Ok(attachment.into_live(incoming, replayed_commands, initial_usage))
     }
 }

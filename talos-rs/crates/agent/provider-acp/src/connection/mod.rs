@@ -71,6 +71,8 @@ pub(crate) struct NativeSession {
     pub(crate) session: Session,
     pub(crate) incoming: mpsc::Receiver<Incoming>,
     pub(crate) config_options: SessionConfigOptions,
+    pub(crate) available_commands: Vec<schema::AvailableCommand>,
+    pub(crate) initial_usage: Option<schema::UsageUpdate>,
     pub(crate) _route: RouteGuard,
 }
 
@@ -85,12 +87,14 @@ pub(crate) struct Connection {
 pub(crate) struct ClientSetup {
     pub(crate) routes: Routes,
     pub(crate) ready: mpsc::Sender<Peer>,
+    pub(crate) v1_concurrent_prompt: bool,
 }
 
 impl Connection {
     pub(crate) async fn start(
         launch: AcpAgentConfig,
         allow_v1: bool,
+        v1_concurrent_prompt: bool,
         control: AgentOperationControl,
     ) -> AgentResult<Self> {
         let (ready_tx, mut ready) = mpsc::channel(1);
@@ -99,6 +103,7 @@ impl Connection {
         let client = ClientSetup {
             routes: routes.clone(),
             ready: ready_tx,
+            v1_concurrent_prompt,
         };
         let driver_routes = routes.clone();
         let mut driver = control

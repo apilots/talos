@@ -536,11 +536,14 @@ impl AcpSession {
             biased;
             _ = cancellation.requested() => return Err(crate::cancelled()),
             _ = session_cancellation.requested() => return Err(crate::cancelled()),
-            connection = self.provider.handle() => connection?,
+            connection = self.handle() => connection?,
         };
         let instructions =
             prompt::session_instructions(&self.context, connection.supports_system_prompt())
                 .await?;
+        let delivered_instructions = instructions
+            .as_deref()
+            .map(prompt::instructions_fingerprint);
         let native = connection
             .resume(
                 &binding.session_id,
@@ -549,7 +552,12 @@ impl AcpSession {
                 instructions,
             )
             .await?;
-        Ok(LiveSession::new(connection, binding.clone(), native))
+        Ok(LiveSession::new(
+            connection,
+            binding.clone(),
+            native,
+            delivered_instructions,
+        ))
     }
 }
 

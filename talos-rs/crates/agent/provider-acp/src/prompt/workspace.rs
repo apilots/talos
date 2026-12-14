@@ -140,13 +140,16 @@ pub(crate) fn strip_workspace(text: &mut String) {
     *text = format!("{user}{suffix}").trim().to_owned();
 }
 
-#[allow(dead_code)] // Wired at AcpSession boundary for Stage 6 idle refresh.
+pub(crate) fn instructions_fingerprint(text: &str) -> String {
+    talos_prompt::compute_prompt_fingerprint(&[text])
+}
+
 pub(crate) async fn instructions_changed(
     session: &AgentSessionContext,
     previous: &ContextRevision,
 ) -> AgentResult<bool> {
     let text = instructions(session).await?;
-    let fingerprint = talos_prompt::compute_prompt_fingerprint(&[&text]);
+    let fingerprint = instructions_fingerprint(&text);
     Ok(previous.instructions.as_deref() != Some(fingerprint.as_str()))
 }
 

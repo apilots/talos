@@ -47,7 +47,15 @@ impl LiveSession {
     fn observe_prompt(&mut self, incoming: &Incoming) -> bool {
         match incoming {
             Incoming::Overflow => {}
-            Incoming::V1End(_) => self.prompt = PromptState::Idle,
+            Incoming::V1End(_) => {
+                if self.v1_in_flight == 0 {
+                    return false;
+                }
+                self.v1_in_flight -= 1;
+                if self.v1_in_flight == 0 {
+                    self.prompt = PromptState::Idle;
+                }
+            }
             Incoming::Update(update) => match update.as_ref() {
                 schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)) => {
                     if self.prompt != PromptState::Active {
@@ -67,8 +75,12 @@ impl LiveSession {
 
     fn discard(&mut self, incoming: Incoming) -> AgentResult<()> {
         self.observe_prompt(&incoming);
-        if let Incoming::Interaction(interaction) = incoming {
-            interaction.cancel().map_err(crate::sdk_error)?;
+        match incoming {
+            Incoming::Update(update) => self.observe_update(&update),
+            Incoming::Interaction(interaction) => {
+                interaction.cancel().map_err(crate::sdk_error)?;
+            }
+            Incoming::V1End(_) | Incoming::Overflow => {}
         }
         Ok(())
     }
@@ -84,6 +96,7 @@ impl LiveSession {
             Session::V1(session) => {
                 session.submit(prompt).map_err(crate::sdk_error)?;
                 self.prompt = PromptState::Active;
+                self.v1_in_flight += 1;
             }
         }
         Ok(())
@@ -183,6 +196,21 @@ impl AcpSession {
                 }
             };
             tokio::select! {
+                biased;
+                _ = cancellation.requested(), if !cancel_sent => {
+                    live.native.session.cancel_active_work().map_err(crate::sdk_error)?;
+                    if let Some(delivery) = foreground.delivery.take() {
+                        delivery.reject(crate::cancelled());
+                    }
+                    cancel_sent = true;
+                }
+                _ = session_cancellation.requested(), if !cancel_sent => {
+                    live.native.session.cancel_active_work().map_err(crate::sdk_error)?;
+                    if let Some(delivery) = foreground.delivery.take() {
+                        delivery.reject(crate::cancelled());
+                    }
+                    cancel_sent = true;
+                }
                 result = response => {
                     live.response = None;
                     foreground.acknowledge(live, result)?;
@@ -196,8 +224,14 @@ impl AcpSession {
                 delivery = turn.input.receive(), if accept_input => {
                     if let Some(delivery) = delivery {
                         if matches!(live.native.session, Session::V1(_)) {
-                            delivery.reject(TalosError::new(ErrorCode::InvalidRequest, "This ACP Agent does not support mid-Turn input"));
-                            continue;
+                            if !live.connection.capabilities().dynamic_input {
+                                delivery.reject(TalosError::new(ErrorCode::InvalidRequest, "This ACP Agent does not support mid-Turn input"));
+                                continue;
+                            }
+                            if live.v1_in_flight == 0 || live.prompt == PromptState::Idle {
+                                delivery.reject(TalosError::new(ErrorCode::Conflict, "ACP Turn has already settled"));
+                                continue;
+                            }
                         }
                         match prompt::user_input(
                             delivery.input(),
@@ -206,27 +240,36 @@ impl AcpSession {
                             &live.connection.prompt_capabilities(),
                         ).await {
                             Ok(prompt) => {
-                                foreground.completion = None;
                                 if cancellation.is_requested() || session_cancellation.is_requested() {
                                     delivery.reject(crate::cancelled());
                                     continue;
                                 }
-                                live.submit(prompt)?;
-                                foreground.delivery = Some(delivery);
+                                if matches!(live.native.session, Session::V1(_)) {
+                                    if live.v1_in_flight == 0 || live.prompt == PromptState::Idle {
+                                        delivery.reject(TalosError::new(ErrorCode::Conflict, "ACP Turn has already settled"));
+                                        continue;
+                                    }
+                                    match live.submit(prompt) {
+                                        Ok(()) => {
+                                            foreground.completion = None;
+                                            delivery.accept();
+                                        }
+                                        Err(error) => {
+                                            delivery.reject(error.clone());
+                                            return Err(error);
+                                        }
+                                    }
+                                } else {
+                                    foreground.completion = None;
+                                    live.submit(prompt)?;
+                                    foreground.delivery = Some(delivery);
+                                }
                             }
                             Err(error) => delivery.reject(error),
                         }
                     } else {
                         input_open = false;
                     }
-                }
-                _ = cancellation.requested(), if !cancel_sent => {
-                    live.native.session.cancel_active_work().map_err(crate::sdk_error)?;
-                    cancel_sent = true;
-                }
-                _ = session_cancellation.requested(), if !cancel_sent => {
-                    live.native.session.cancel_active_work().map_err(crate::sdk_error)?;
-                    cancel_sent = true;
                 }
             }
         }
@@ -250,7 +293,14 @@ impl AcpSession {
                 ));
             }
             Incoming::V1End(result) => {
-                let idle = result.map_err(crate::sdk_error)?;
+                foreground.record_v1_end(result.map_err(crate::sdk_error));
+                if live.v1_in_flight > 0 {
+                    return Ok(None);
+                }
+                let idle = foreground
+                    .v1_terminal
+                    .take()
+                    .expect("V1 terminal outcome")?;
                 return foreground
                     .output
                     .update(
@@ -272,6 +322,10 @@ impl AcpSession {
                     _ => None,
                 };
                 if let Some(id) = echoed {
+                    if foreground.awaiting_steer_echo.as_deref() == Some(id.as_str()) {
+                        foreground.awaiting_steer_echo = None;
+                        foreground.completion = None;
+                    }
                     foreground.echoes.insert(id);
                 }
                 if live.prompt == PromptState::Active {
@@ -317,16 +371,10 @@ impl AcpSession {
                         )
                     }
                     Interaction::Form {
-                        question,
+                        interaction: form,
                         call_id,
                         responder,
-                        ..
-                    } => (
-                        responder.id().to_string(),
-                        call_id.clone(),
-                        UserActionParams::Question(question.clone()),
-                        None,
-                    ),
+                    } => (responder.id(), call_id.clone(), form.action_params(), None),
                 };
                 if let Some(update) = update {
                     foreground.boundary.observe(&update);
@@ -372,6 +420,28 @@ impl AcpSession {
 }
 
 impl Foreground {
+    fn record_v1_end(&mut self, outcome: AgentResult<schema::IdleStateUpdate>) {
+        match (&mut self.v1_terminal, outcome) {
+            (None, next) => self.v1_terminal = Some(next),
+            (Some(Err(_)), _) => {}
+            (Some(Ok(_)), Err(err)) => self.v1_terminal = Some(Err(err)),
+            (Some(Ok(prev)), Ok(next)) => {
+                let usage = next.usage.or_else(|| prev.usage.take());
+                let keep_prev_reason = matches!(
+                    prev.stop_reason,
+                    Some(schema::StopReason::Error(_) | schema::StopReason::Cancelled)
+                ) && matches!(
+                    next.stop_reason,
+                    None | Some(schema::StopReason::EndTurn | schema::StopReason::Refusal)
+                );
+                if !keep_prev_reason {
+                    prev.stop_reason = next.stop_reason;
+                }
+                prev.usage = usage;
+            }
+        }
+    }
+
     fn acknowledge(
         &mut self,
         live: &mut LiveSession,
@@ -380,8 +450,12 @@ impl Foreground {
         match result {
             Ok(accepted) => {
                 let id = accepted.message_id.to_string();
-                self.latest_message = Some(id);
+                self.latest_message = Some(id.clone());
                 if let Some(delivery) = self.delivery.take() {
+                    if !self.echoes.contains(&id) {
+                        self.completion = None;
+                        self.awaiting_steer_echo = Some(id);
+                    }
                     delivery.accept();
                 }
             }

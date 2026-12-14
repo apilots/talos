@@ -18,8 +18,9 @@ use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelS
 use tokio::sync::oneshot;
 
 use crate::connection::{Handle, NativeSession, Peer, Session};
-#[allow(unused_imports)] // Re-exported for Wave 2 AcpProvider/AcpSession boundaries.
-pub(crate) use reasoning::{models, models_for, record_native_options, record_observed_options};
+#[cfg(test)]
+pub(crate) use reasoning::models;
+pub(crate) use reasoning::{models_for, record_native_options, record_observed_options};
 use reasoning::{reasoning, reset_choice};
 
 pub(crate) async fn discover(
@@ -171,13 +172,14 @@ pub(crate) fn current_mode(native: &NativeSession) -> AgentResult<String> {
 pub(crate) async fn apply(
     native: &NativeSession,
     selection: &ModelSelection,
-    provider_id: &str,
+    provider: &crate::ProviderInner,
+    workspace: &talos_config::EffectiveWorkspace,
     mode: Option<&str>,
 ) -> AgentResult<()> {
     let values = selection
         .agent_options
         .as_ref()
-        .filter(|_| selection.model_ref.provider == provider_id)
+        .filter(|_| selection.model_ref.provider == provider.provider_id)
         .ok_or_else(|| invalid("Model selection belongs to another Provider"))?;
     let session_id = native.session.session_id();
     let model = model_request(
@@ -186,7 +188,7 @@ pub(crate) async fn apply(
         selection,
     )?;
     if let Some(request) = model {
-        set_option(native, request).await?;
+        set_option(native, provider, workspace, request).await?;
     }
     for (key, value) in values {
         let request = {
@@ -200,7 +202,7 @@ pub(crate) async fn apply(
             option_request(session_id, option, value)?
         };
         if let Some(request) = request {
-            set_option(native, request).await?;
+            set_option(native, provider, workspace, request).await?;
         }
     }
     let effort_request = {
@@ -237,7 +239,7 @@ pub(crate) async fn apply(
         }
     };
     if let Some(request) = effort_request {
-        set_option(native, request).await?;
+        set_option(native, provider, workspace, request).await?;
     }
     if let Some(id) = mode {
         let request = {
@@ -249,7 +251,7 @@ pub(crate) async fn apply(
             request(session_id, option, &AgentConfigValue::Id(id.into()))?
         };
         if let Some(request) = request {
-            set_option(native, request).await?;
+            set_option(native, provider, workspace, request).await?;
         }
         if current_mode(native)? != id {
             return Err(invalid("ACP Agent did not apply the selected mode"));
@@ -260,36 +262,43 @@ pub(crate) async fn apply(
 
 async fn set_option(
     native: &NativeSession,
+    provider: &crate::ProviderInner,
+    workspace: &talos_config::EffectiveWorkspace,
     request: schema::SetSessionConfigOptionRequest,
 ) -> AgentResult<()> {
     let options = native.config_options.clone();
-    let session = match &native.session {
-        Session::V2(session) => session,
+    let result = match &native.session {
+        Session::V2(session) => {
+            let (ready_tx, ready) = oneshot::channel();
+            session
+                .connection()
+                .send_request_to(Agent, request)
+                .on_receiving_result(async move |result| {
+                    let result = result.map(|response| {
+                        *options.lock().unwrap() = response.config_options;
+                    });
+                    let _ = ready_tx.send(result);
+                    Ok(())
+                })
+                .map_err(crate::sdk_error)?;
+            ready
+                .await
+                .map_err(|_| crate::connection::disconnected())?
+                .map_err(crate::sdk_error)
+        }
         Session::V1(session) => {
             let updated = session
                 .set_option(request)
                 .await
                 .map_err(crate::sdk_error)?;
             *options.lock().unwrap() = updated;
-            return Ok(());
+            Ok(())
         }
     };
-    let (ready_tx, ready) = oneshot::channel();
-    session
-        .connection()
-        .send_request_to(Agent, request)
-        .on_receiving_result(async move |result| {
-            let result = result.map(|response| {
-                *options.lock().unwrap() = response.config_options;
-            });
-            let _ = ready_tx.send(result);
-            Ok(())
-        })
-        .map_err(crate::sdk_error)?;
-    ready
-        .await
-        .map_err(|_| crate::connection::disconnected())?
-        .map_err(crate::sdk_error)
+    if result.is_ok() {
+        record_native_options(provider, workspace, &native.config_options.lock().unwrap());
+    }
+    result
 }
 
 fn model_request(
