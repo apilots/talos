@@ -428,3 +428,208 @@ fn session_work_keeps_final_output_and_rechecks_item_capabilities_across_turns()
     assert!(matches!(&term.output[0], TalosContentItem::BashOutput {stdout, ..} if stdout == "a"));
     assert!(!work.observe(&ToolCallUpdate(schema::ToolCallUpdate::new("fresh"))));
 }
+
+#[tokio::test]
+async fn usage_update_applies_patch_clear_zero_size_and_saturation_semantics() {
+    use schema::SessionUpdate::*;
+
+    // 1. Patch `used` (leaving `size` unchanged) and emit context even without `idle.usage`.
+    let (pipeline, events, _receiver) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn-1"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    output
+        .update(
+            None,
+            UsageUpdate(schema::UsageUpdate::new().used(400_u64).size(1_000_u64)),
+        )
+        .await
+        .unwrap();
+    output
+        .update(None, UsageUpdate(schema::UsageUpdate::new().used(650_u64)))
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            StateUpdate(schema::StateUpdate::Idle(schema::IdleStateUpdate::new())),
+        )
+        .await
+        .unwrap();
+    let context = pipeline.checkpoint().await.metrics.context.unwrap();
+    assert_eq!(context.used_tokens, 650);
+    assert_eq!(context.context_window_tokens, 1_000);
+    assert_eq!(context.effective_prompt_budget_tokens, 1_000);
+
+    // 2. Clearing `used` via Null omits context.
+    let (pipeline, events, _receiver) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn-2"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    output
+        .update(
+            None,
+            UsageUpdate(schema::UsageUpdate::new().used(400_u64).size(1_000_u64)),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            UsageUpdate(schema::UsageUpdate::new().used(MaybeUndefined::Null)),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            StateUpdate(schema::StateUpdate::Idle(schema::IdleStateUpdate::new())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pipeline.checkpoint().await.metrics.context, None);
+
+    // 3. `size == 0` omits context.
+    let (pipeline, events, _receiver) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn-3"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    output
+        .update(
+            None,
+            UsageUpdate(schema::UsageUpdate::new().used(10_u64).size(0_u64)),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            StateUpdate(schema::StateUpdate::Idle(schema::IdleStateUpdate::new())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pipeline.checkpoint().await.metrics.context, None);
+
+    // 4. Values exceeding u32::MAX saturate cleanly.
+    let (pipeline, events, _receiver) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn-4"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    output
+        .update(
+            None,
+            UsageUpdate(
+                schema::UsageUpdate::new()
+                    .used(u64::from(u32::MAX) + 10)
+                    .size(u64::from(u32::MAX) + 20),
+            ),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            StateUpdate(schema::StateUpdate::Idle(schema::IdleStateUpdate::new())),
+        )
+        .await
+        .unwrap();
+    let saturated = pipeline.checkpoint().await.metrics.context.unwrap();
+    assert_eq!(saturated.used_tokens, u32::MAX);
+    assert_eq!(saturated.context_window_tokens, u32::MAX);
+}
+
+#[tokio::test]
+async fn compaction_updates_and_summary_chunks_map_to_canonical_lifecycle() {
+    use schema::SessionUpdate::*;
+    use talos_types::{ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger};
+
+    let identity = AgentTurnRef::new("session", "turn");
+    let (pipeline, events, mut receiver) = AgentEventPipeline::fresh(identity.clone());
+    let admission = pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+
+    for update in [
+        CompactionUpdate(
+            schema::CompactionUpdate::new("cmp-1").status(schema::CompactionStatus::InProgress),
+        ),
+        CompactionSummaryChunk(schema::CompactionSummaryChunk::new(
+            "cmp-1",
+            schema::ContentBlock::from("Part 1 "),
+        )),
+        CompactionSummaryChunk(schema::CompactionSummaryChunk::new(
+            "cmp-1",
+            schema::ContentBlock::from("Part 2"),
+        )),
+        CompactionUpdate(
+            schema::CompactionUpdate::new("cmp-1").status(schema::CompactionStatus::Completed),
+        ),
+        CompactionUpdate(
+            schema::CompactionUpdate::new("cmp-2")
+                .status(schema::CompactionStatus::Failed)
+                .error("window full"),
+        ),
+        AgentMessageChunk(schema::ContentChunk::new(
+            schema::ContentBlock::from("After compaction"),
+            "msg-1",
+        )),
+    ] {
+        output.update(None, update).await.unwrap();
+    }
+    output
+        .update(
+            None,
+            StateUpdate(schema::StateUpdate::Idle(schema::IdleStateUpdate::new())),
+        )
+        .await
+        .unwrap();
+    output.finish(AgentMessageStatus::Completed).await.unwrap();
+
+    let checkpoint = pipeline.checkpoint().await;
+    assert_eq!(checkpoint.messages.len(), 3);
+    let AgentMessageBlockContent::ContextCompaction(cmp1) =
+        &checkpoint.messages[0].blocks[0].content
+    else {
+        panic!("expected first block to be ContextCompaction");
+    };
+    assert_eq!(cmp1.trigger, ContextCompactionTrigger::ThresholdExceeded);
+    assert_eq!(cmp1.stage, ContextCompactionStage::Completed);
+    assert_eq!(cmp1.outcome, Some(ContextCompactionOutcome::Applied));
+    assert_eq!(cmp1.message.as_deref(), Some("Part 1 Part 2"));
+    assert_eq!(checkpoint.messages[0].status, AgentMessageStatus::Completed);
+
+    let AgentMessageBlockContent::ContextCompaction(cmp2) =
+        &checkpoint.messages[1].blocks[0].content
+    else {
+        panic!("expected second block to be ContextCompaction");
+    };
+    assert_eq!(cmp2.trigger, ContextCompactionTrigger::ThresholdExceeded);
+    assert_eq!(cmp2.stage, ContextCompactionStage::Failed);
+    assert_eq!(
+        cmp2.outcome,
+        Some(ContextCompactionOutcome::FailedProviderError)
+    );
+    assert_eq!(cmp2.message.as_deref(), Some("window full"));
+    assert_eq!(checkpoint.messages[1].status, AgentMessageStatus::Failed);
+
+    let mut replay = AgentEventReducer::new(identity);
+    replay.apply(admission).unwrap();
+    while let Ok(event) = receiver.try_recv() {
+        replay.apply(event).unwrap();
+    }
+    assert_eq!(replay.checkpoint(), checkpoint);
+}

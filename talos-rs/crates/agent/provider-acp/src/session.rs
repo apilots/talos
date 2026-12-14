@@ -1,3 +1,4 @@
+mod compact;
 mod turn;
 
 use std::collections::BTreeSet;
@@ -28,6 +29,7 @@ pub struct AcpSession {
     provider: Arc<ProviderInner>,
     binding_file: PathBuf,
     terminal_stop_grace: Option<std::time::Duration>,
+    supports_compaction: bool,
     live: Mutex<Option<LiveSession>>,
     work: crate::connection::SessionWork,
 }
@@ -41,6 +43,8 @@ struct LiveSession {
     prompt: PromptState,
     // Keep the V2 acceptance across a forced drop. Rejection may be the only reply.
     response: Option<AgentFuture<'static, Result<schema::PromptResponse, Error>>>,
+    context_window: crate::output::ContextWindowState,
+    available_commands: Vec<schema::AvailableCommand>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -92,6 +96,7 @@ impl AcpSession {
         control: AgentOperationControl,
         provider: Arc<ProviderInner>,
         terminal_stop_grace: Option<std::time::Duration>,
+        supports_compaction: bool,
     ) -> Self {
         let binding_file = binding::path(&provider.state_root, &provider.provider_id, &context);
         Self {
@@ -100,6 +105,7 @@ impl AcpSession {
             provider,
             binding_file,
             terminal_stop_grace,
+            supports_compaction,
             live: Mutex::new(None),
             work: Default::default(),
         }
@@ -232,6 +238,25 @@ impl LiveSession {
             pending: None,
             prompt: PromptState::Idle,
             response: None,
+            context_window: Default::default(),
+            available_commands: Vec::new(),
+        }
+    }
+
+    #[allow(dead_code)] // Wave 2 wiring feeds initial/updated commands from connection and v1.rs.
+    pub(crate) fn set_available_commands(&mut self, commands: Vec<schema::AvailableCommand>) {
+        self.available_commands = commands;
+    }
+
+    pub(crate) fn observe_update(&mut self, update: &schema::SessionUpdate) {
+        match update {
+            schema::SessionUpdate::UsageUpdate(usage) => {
+                self.context_window.apply(usage);
+            }
+            schema::SessionUpdate::AvailableCommandsUpdate(commands) => {
+                self.available_commands = commands.available_commands.clone();
+            }
+            _ => {}
         }
     }
 }
@@ -419,12 +444,16 @@ impl AgentSession for AcpSession {
             // All preceding replay/state updates are already queued here; discard
             // that prefix before publishing this Turn's prompt, not after its echo.
             while let Ok(incoming) = live.native.incoming.try_recv() {
-                if let Incoming::Interaction(interaction) = incoming {
-                    interaction.cancel().map_err(crate::sdk_error)?;
-                    return Err(TalosError::new(
-                        ErrorCode::ResourceExpired,
-                        "ACP resumed an interaction without a live Talos continuation",
-                    ));
+                match incoming {
+                    Incoming::Update(update) => live.observe_update(&update),
+                    Incoming::Interaction(interaction) => {
+                        interaction.cancel().map_err(crate::sdk_error)?;
+                        return Err(TalosError::new(
+                            ErrorCode::ResourceExpired,
+                            "ACP resumed an interaction without a live Talos continuation",
+                        ));
+                    }
+                    Incoming::V1End(_) | Incoming::Overflow => {}
                 }
             }
             if turn.control.cancellation().is_requested()
@@ -437,7 +466,10 @@ impl AgentSession for AcpSession {
             live.submit(blocks)?;
             Foreground {
                 context,
-                output: TurnOutput::new(turn.events.clone()),
+                output: TurnOutput::with_context_window(
+                    turn.events.clone(),
+                    live.context_window.clone(),
+                ),
                 boundary: Default::default(),
                 delivery: None,
                 latest_message: None,
@@ -450,6 +482,10 @@ impl AgentSession for AcpSession {
             armed: true,
         };
         let result = self.execute(live, &mut foreground, &mut turn).await;
+        live.context_window = foreground.output.context_window();
+        if let Some(commands) = foreground.output.take_available_commands() {
+            live.set_available_commands(commands);
+        }
         cancel_guard.armed = live.prompt != PromptState::Idle;
         match &result {
             Ok(SessionTurnResult::WaitingForInput { .. }) => {
@@ -498,12 +534,9 @@ impl AgentSession for AcpSession {
 
     async fn compact(
         &self,
-        _params: SessionCompactionParams,
+        params: SessionCompactionParams,
     ) -> AgentResult<SessionCompactionResult> {
-        Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "This ACP Agent does not support explicit context compaction",
-        ))
+        self.compact_session(params).await
     }
 
     async fn cancel_waiting(
