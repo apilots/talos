@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 680" role="img" aria-labelledby="title desc" lang="zh-CN">
-<title id="title">Swarm · M2 编排，M3 执行与隔离</title>
-<desc id="desc">TUI/Desktop 与云端复用 talos-service::SwarmService；Worker 仅扩展 SessionTreeIdentity::Swarm 准入与 Worktree 隔离/Land。</desc>
+<title id="title">Swarm · 模块化隔离与 6 处最小接入点</title>
+<desc id="desc">新增逻辑全部收拢于独立 swarm/ 模块并复用 GuardTasks 与 Subagent 树；核心代码仅留极窄接入点。</desc>
 <style>
 text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#eff4f9;font-size:20px}
-.title{font-size:36px;font-weight:650}.head{font-size:24px;font-weight:650}.small{font-size:17px;fill:#a9b9ca}
+.title{font-size:34px;font-weight:650}.head{font-size:23px;font-weight:650}.small{font-size:17px;fill:#a9b9ca}
 .blue{fill:#93c6ff}.green{fill:#7be0bd}.orange{fill:#f1c17c}
 .panel{fill:#172430;stroke:#334555}.card{fill:#20354a;stroke:#40566a}.owner{fill:#19363a;stroke:#47746d}
 .wire,.fact{fill:none;stroke-width:2.5}.wire{stroke:#93c6ff;marker-end:url(#arrow-blue)}.fact{stroke:#7be0bd;marker-end:url(#arrow-green)}
@@ -13,49 +13,41 @@ text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;f
 <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#7be0bd"/></marker>
 </defs>
 <rect width="1320" height="680" fill="#10171f"/>
-<text x="32" y="52" class="title">Swarm · M2 编排，M3 执行与隔离</text>
-<text x="32" y="84" class="small">绿框：产品编排与看板权威（talos-service / talos-store）；蓝灰框：客户端或 Worker 执行与工作区隔离。</text>
-<rect x="32" y="112" width="464" height="460" rx="15" class="panel"/>
-<rect x="520" y="112" width="768" height="460" rx="15" class="panel"/>
-<text x="52" y="149" class="head blue">一期 · 本机嵌入式（0 云端往返）</text>
-<text x="540" y="149" class="head blue">云端 / 独立 Worker 演进</text>
-<rect x="52" y="170" width="424" height="84" rx="15" class="card"/>
-<text x="70" y="202" class="head">TUI / Desktop（源 Session）</text>
-<text x="70" y="231" class="small">/swarm 确认 · Swarm 卡 · 面板 · 审批跳转</text>
-<path d="M264 254V278" class="wire"/>
-<rect x="52" y="278" width="424" height="128" rx="15" class="owner"/>
-<text x="70" y="310" class="head">本地 SwarmService（M2 · talos-service）</text>
-<text x="70" y="339" class="small">Swarm / Member / Board 持久化（talos-store）</text>
-<text x="70" y="365" class="small">@mention 唤醒 · Monitor · Quota · 审批聚合</text>
-<text x="70" y="391" class="small">复用 SessionService / TurnService / Timeline</text>
-<path d="M264 406V430" class="wire"/>
-<rect x="52" y="430" width="424" height="118" rx="15" class="card"/>
-<text x="70" y="462" class="head">内嵌 TalosWorker（M3 · 进程内直调）</text>
-<text x="70" y="491" class="small">SessionTreeIdentity::Swarm 独立执行准入</text>
-<text x="70" y="517" class="small">独立 worktree 认领 · Land · land-before-remove</text>
-<rect x="540" y="170" width="728" height="84" rx="15" class="card"/>
-<text x="558" y="202" class="head">任意已授权客户端（Web / Desktop / 移动端）</text>
-<text x="558" y="231" class="small">复用 app-protocol 与 Session Timeline 查看板、干预、审批</text>
-<path d="M904 254V278" class="wire"/>
-<path d="M962 278V254" class="fact"/>
-<rect x="540" y="278" width="728" height="104" rx="15" class="owner"/>
-<text x="558" y="310" class="head">TalosServer::SwarmService（M2）</text>
-<text x="558" y="339" class="small">持有 Swarm 与看板唯一权威；仅向执行 Worker 派发</text>
-<text x="558" y="365" class="small">轻量增量板事件与目标成员指令（不接管执行历史）</text>
-<path d="M684 382V418" class="wire"/>
-<path d="M729 418V382" class="fact"/>
-<path d="M1090 382V418" class="wire"/>
-<path d="M1135 418V382" class="fact"/>
-<rect x="540" y="418" width="352" height="130" rx="15" class="card"/>
-<text x="558" y="450" class="head">执行 Worker A（M3）</text>
-<text x="558" y="479" class="small">本地执行历史 / 上下文 / 检查点</text>
-<text x="558" y="505" class="small">Kernel 工具或本地受权 MCP（二期 ACP）</text>
-<text x="558" y="531" class="small">各自 worktree 隔离与 Land</text>
-<rect x="916" y="418" width="352" height="130" rx="15" class="card"/>
-<text x="934" y="450" class="head">执行 Worker B（M3）</text>
-<text x="934" y="479" class="small">只保存自身 Turn 事实与产物</text>
-<text x="934" y="505" class="small">跨机验证固定 commit / 产物引用（二期）</text>
-<text x="934" y="531" class="small">不回传全量历史到中心</text>
-<text x="32" y="616" class="small">蓝：控制与派单；绿：已提交执行事实与板事件。不修改 AgentProvider trait，不复用 Personal Agent 固定私聊。</text>
-<text x="32" y="651" class="orange">注意：本机嵌入模式 0 云端往返；成员进入 waiting 态 0 token 休眠，Quota 耗尽暂停仅显式触发恢复。</text>
+<text x="32" y="52" class="title">Swarm · 模块化隔离与极小侵入架构</text>
+<text x="32" y="84" class="small">绿框：新增独立 swarm/ 模块；蓝灰框：复用的现有底座与极窄接入点。零改 SessionTreeIdentity 与 sessions 表。</text>
+<rect x="32" y="112" width="610" height="460" rx="15" class="panel"/>
+<rect x="678" y="112" width="610" height="460" rx="15" class="panel"/>
+<text x="52" y="149" class="head blue">新增独立模块（高内聚 · 小文件）</text>
+<text x="698" y="149" class="head blue">既有底座与最小接入点</text>
+<rect x="52" y="170" width="570" height="118" rx="15" class="owner"/>
+<text x="70" y="202" class="head">talos-service/src/swarm/</text>
+<text x="70" y="231" class="small">service.rs (门面) · settlement.rs (结算落库)</text>
+<text x="70" y="257" class="small">reconciler.rs (GuardTask 水平对账 + Monitor) · facade.rs</text>
+<path d="M337 288V312" class="wire"/>
+<rect x="52" y="312" width="570" height="106" rx="15" class="owner"/>
+<text x="70" y="344" class="head">talos-store/src/swarm/（3 张新表）</text>
+<text x="70" y="373" class="small">swarms · swarm_members · swarm_board_posts</text>
+<text x="70" y="399" class="small">仅存协作用最小元状态，session_id 指向既有 Subagent</text>
+<path d="M337 418V442" class="wire"/>
+<rect x="52" y="442" width="570" height="106" rx="15" class="owner"/>
+<text x="70" y="474" class="head">工具、Land 与前端独立目录</text>
+<text x="70" y="503" class="small">tools/swarm.rs · talos-base/swarm_control.rs</text>
+<text x="70" y="529" class="small">worktree_land.rs (Land/防误删) · apps/tui/src/swarm/</text>
+<rect x="698" y="170" width="570" height="122" rx="15" class="card"/>
+<text x="716" y="202" class="head">复用现有编排底座（几乎零改动）</text>
+<text x="716" y="231" class="small">SubagentService · SessionService · TurnService</text>
+<text x="716" y="257" class="small">TimelineEventService · GuardTasks · RespondUserAction</text>
+<text x="716" y="283" class="small">零改区：SessionTreeIdentity / sessions / agent-pb / Harness</text>
+<path d="M622 229H698" class="wire"/>
+<path d="M698 250H622" class="fact"/>
+<rect x="698" y="312" width="570" height="236" rx="15" class="card"/>
+<text x="716" y="344" class="head">6 处最小 API 接入点</text>
+<text x="716" y="376" class="small">1. service/facade.rs：挂载 swarm_api</text>
+<text x="716" y="404" class="small">2. completion &amp; user_action_resume：回调 wake()</text>
+<text x="716" y="432" class="small">3. access/service.rs：放行 Subagent 审批与直发消息</text>
+<text x="716" y="460" class="small">4. worktree_service &amp; provider-kernel：子 session_id 优先</text>
+<text x="716" y="488" class="small">5. ResourceTools &amp; talos-base：按角色过滤并注入工具</text>
+<text x="716" y="516" class="small">6. app-protocol / SDK / TUI：窄 RPC + SwarmCard 投影</text>
+<text x="32" y="616" class="small">事件驱动流：任意写库 -&gt; guard_task_handle.wake() -&gt; GuardTask 线性幂等对账 -&gt; 组合 Session/Turn 唤醒。</text>
+<text x="32" y="651" class="orange">本机嵌入式 100% 离线 0 云端往返；二期仅放开成员 agent_id 委派即可直接接入 Personal Agent 团队。</text>
 </svg>
