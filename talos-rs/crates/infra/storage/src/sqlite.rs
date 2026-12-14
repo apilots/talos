@@ -12,7 +12,7 @@ use std::str::FromStr;
 use std::time::Duration;
 use talos_error::{TalosError, TalosResult};
 use tokio::sync::OwnedMutexGuard;
-use tracing::{debug, error, info};
+use tracing::{debug, info};
 
 #[path = "sqlite_read_transaction.rs"]
 mod read_transaction;
@@ -111,10 +111,7 @@ impl SqliteStorage {
             }
             Err(err) => {
                 if let Err(rollback_err) = tx.rollback().await {
-                    error!(
-                        error = %rollback_err.diagnostic_message(),
-                        "Failed to roll back SQLite write transaction after operation error"
-                    );
+                    talos_logging::report_error(&rollback_err);
                 }
                 Err(err)
             }

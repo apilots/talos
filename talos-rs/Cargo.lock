@@ -7184,6 +7184,7 @@ dependencies = [
  "sqlx",
  "talos-config",
  "talos-error",
+ "talos-logging",
  "tempfile",
  "tokio",
  "tracing",
