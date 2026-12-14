@@ -501,3 +501,35 @@ fn definition_commands_do_not_start_a_second_executor() {
         assert!(!product_only(&command));
     }
 }
+
+#[tokio::test]
+async fn exec_preserves_the_typed_cleanup_error_when_observation_ends() {
+    let (sender, receiver) = mpsc::channel(2);
+    let mut event = timeline_event(AgentEventPayload::MetricsUpdated(AgentRunMetrics::default()));
+    sender.send(event.clone()).await.unwrap();
+    event.event = talos_sdk::TimelineEventPayload::SystemNotice(talos_sdk::TimelineSystemNotice {
+        identity: AgentTurnRef::new("session-1", "turn-1"),
+        occurred_at: 2,
+        notice: talos_sdk::AgentSystemNotice {
+            level: talos_types::TalosTimelineNoticeLevel::Warning,
+            content: talos_sdk::SystemNoticeContent::Error(
+                talos_error::TalosError::new(
+                    ErrorCode::RunCleanupUnconfirmed,
+                    "Worker cleanup remains unconfirmed.",
+                )
+                .to_api_error(),
+            ),
+        },
+    });
+    sender.send(event).await.unwrap();
+    drop(sender);
+
+    let mut observation = ExecObservation::default();
+    let error = render_timeline_events(receiver, &mut observation)
+        .await
+        .unwrap_err();
+    assert!(error
+        .downcast_ref::<talos_error::TalosError>()
+        .is_some_and(|error| error.is_code(ErrorCode::RunCleanupUnconfirmed)));
+    assert!(observation.metrics.is_some());
+}

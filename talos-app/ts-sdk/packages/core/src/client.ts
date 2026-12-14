@@ -140,6 +140,7 @@ interface RequestControlOptions {
 
 export interface SessionEventStreamOptions {
   persistent?: boolean;
+  turnId?: string;
   onOpen?: () => void;
   onAutomationChanged?: (notification: AutomationProtocol.AutomationChangedNotification) => void;
   onMessageQueueChanged?: (notification: MessageQueueChangedNotification) => void;
@@ -721,7 +722,10 @@ export class TalosClient {
       if (afterEventId) {
         query.set("after_event_id", afterEventId);
       }
-      if (options?.persistent) {
+      if (options?.turnId) {
+        query.set("turn_id", options.turnId);
+      }
+      if (options?.persistent || options?.turnId) {
         query.set("close_when_idle", "false");
       }
       const serializedQuery = query.toString();
@@ -794,6 +798,7 @@ export class TalosClient {
             }
           },
           controller.signal,
+          { turnId },
         );
       } catch (error) {
         if (!completed) {

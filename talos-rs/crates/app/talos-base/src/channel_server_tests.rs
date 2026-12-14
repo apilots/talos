@@ -99,7 +99,10 @@ impl Channel for MockChannel {
     }
 }
 
-struct MockApplicationService;
+#[derive(Default)]
+struct MockApplicationService {
+    cleanup_blocked: bool,
+}
 
 impl ChannelApplicationService for MockApplicationService {
     async fn start_turn(
@@ -123,6 +126,7 @@ impl ChannelApplicationService for MockApplicationService {
     ) -> TalosResult<TimelineSubscription> {
         let (tx, rx) = tokio::sync::mpsc::channel(4);
         let session_id = request.session_id.clone();
+        let cleanup_blocked = self.cleanup_blocked;
         tokio::spawn(async move {
             let identity = AgentTurnRef::new(session_id, "turn-mock");
             let events = [
@@ -165,11 +169,41 @@ impl ChannelApplicationService for MockApplicationService {
                 },
             ];
             for event in events {
-                let _ = tx
-                    .send(TimelineSubscriptionMessage::Event(Box::new(
-                        timeline_event(event),
-                    )))
-                    .await;
+                if cleanup_blocked && event.payload.is_terminal() {
+                    let error = TalosError::new(
+                        talos_error::ErrorCode::RunCleanupUnconfirmed,
+                        "Worker cleanup remains unconfirmed.",
+                    )
+                    .to_api_error();
+                    let mut notice = timeline_event(event.clone());
+                    notice.event = talos_agent_api::TimelineEventPayload::SystemNotice(
+                        talos_agent_api::TimelineSystemNotice {
+                            identity: event.identity,
+                            occurred_at: event.occurred_at,
+                            notice: talos_agent_api::AgentSystemNotice {
+                                level: talos_types::TalosTimelineNoticeLevel::Warning,
+                                content: talos_agent_api::SystemNoticeContent::Error(error.clone()),
+                            },
+                        },
+                    );
+                    tx.send(TimelineSubscriptionMessage::Event(Box::new(notice)))
+                        .await
+                        .unwrap();
+                    tx.send(TimelineSubscriptionMessage::Closed(
+                        talos_service::TimelineSubscriptionClosed {
+                            reason: TimelineSubscriptionCloseReason::Interrupted,
+                            message: error.message,
+                        },
+                    ))
+                    .await
+                    .unwrap();
+                } else {
+                    let _ = tx
+                        .send(TimelineSubscriptionMessage::Event(Box::new(
+                            timeline_event(event),
+                        )))
+                        .await;
+                }
             }
         });
         Ok(TimelineSubscription {
@@ -221,7 +255,7 @@ fn test_normalize_channel_response() {
 #[tokio::test]
 async fn test_channel_server_registers_channels() {
     let config = Arc::new(Config::default());
-    let application = Arc::new(MockApplicationService);
+    let application = Arc::new(MockApplicationService::default());
     let mut server = ChannelServer::new(config, application);
     server.register(Box::new(MockChannel::new()));
 
@@ -276,7 +310,7 @@ impl Channel for MockChannelWithOutbound {
 #[tokio::test]
 async fn test_channel_server_processes_events_and_replies() {
     let config = Arc::new(Config::default());
-    let application = Arc::new(MockApplicationService);
+    let application = Arc::new(MockApplicationService::default());
     let outbound_messages = Arc::new(Mutex::new(Vec::new()));
     let channel = MockChannelWithOutbound {
         outbound: MockOutboundAdapter {
@@ -323,4 +357,29 @@ fn timeline_event(event: AgentEvent) -> TimelineEvent {
         persisted_at: event.occurred_at,
         event: talos_agent_api::TimelineEventPayload::Agent(event),
     }
+}
+
+#[tokio::test]
+async fn interrupted_channel_observation_does_not_return_a_partial_success() {
+    let (source, request) = build_start_turn_request(
+        "telegram",
+        "bot-a",
+        "user-1",
+        "chat-1",
+        None,
+        "session-1".into(),
+        MessageContent::Text("hello".into()),
+    );
+    let result = submit_channel_turn(
+        &MockApplicationService {
+            cleanup_blocked: true,
+        },
+        &Actor::regular("user-1"),
+        source,
+        request,
+    )
+    .await;
+    assert!(
+        matches!(result, Err(error) if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed))
+    );
 }

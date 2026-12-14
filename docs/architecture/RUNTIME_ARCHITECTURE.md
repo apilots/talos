@@ -222,6 +222,13 @@ Provider artifacts remain private execution material.
 | Orphaned nonterminal execution without continuation | Recover from durable facts and fail after confirmed cleanup |
 | Cleanup is still in flight in this process | `RunCleanupUnconfirmed`. Retain active isolation; do not fabricate completion |
 
+A finite, Turn-scoped Timeline subscription may end as interrupted after a
+current cleanup-unconfirmed notice. This ends the observation only: the Worker
+retains admission, the Session stream stays open, and the warning is not a
+terminal fact. A later Worker fact supersedes the old warning during replay.
+CLI and channel callers must not report a successful reply merely because the
+observation stream closed.
+
 The Kernel keeps live text and File IDs in the pending tool continuation until
 the original tool batch finishes. Another user action carries the same input
 forward without reading attachments and retains live input queued during the

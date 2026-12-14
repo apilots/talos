@@ -47,6 +47,7 @@ pub struct TimelineSubscriptionClosed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimelineSubscriptionCloseReason {
     Completed,
+    Interrupted,
     ServerShutdown,
     Lagged,
 }

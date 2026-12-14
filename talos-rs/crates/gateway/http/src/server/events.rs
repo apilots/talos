@@ -151,6 +151,7 @@ fn map_subscription_close_reason(
 ) -> SubscriptionTerminatedReason {
     match reason {
         TimelineSubscriptionCloseReason::Completed => SubscriptionTerminatedReason::Completed,
+        TimelineSubscriptionCloseReason::Interrupted => SubscriptionTerminatedReason::Interrupted,
         TimelineSubscriptionCloseReason::ServerShutdown => {
             SubscriptionTerminatedReason::ServerShutdown
         }

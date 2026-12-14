@@ -357,12 +357,16 @@ async fn render_timeline_events(
     let mut item_texts = HashMap::new();
     let mut written_final_items = HashSet::new();
     let mut turn_identity = None;
+    let mut blocker = None;
     let terminal_status;
 
     let result = loop {
         let Some(envelope) = events.recv().await else {
             terminal_status = Some("failed");
-            break Err("Turn event stream closed before a terminal event.".into());
+            break Err(blocker.map_or_else(
+                || "Turn event stream closed before a terminal event.".into(),
+                |error: talos_error::ApiError| talos_error::TalosError::from(error).into(),
+            ));
         };
         if let talos_sdk::TimelineEventPayload::Agent(event) = &envelope.event {
             turn_identity = Some((
@@ -370,6 +374,11 @@ async fn render_timeline_events(
                 event.identity.turn_id.clone(),
             ));
             observation.record(event)?;
+            blocker = None;
+        } else if let Some(error) = envelope.event.observation_blocker() {
+            let identity = envelope.event.identity();
+            turn_identity = Some((identity.session_id.clone(), identity.turn_id.clone()));
+            blocker = Some(error.clone());
         }
         match render_event(
             &envelope,

@@ -68,6 +68,8 @@ impl TimelineSubscriptionService {
             .map(TimelineEventId::event_seq)
             .transpose()?
             .unwrap_or_default();
+        self.check_resumed_observation(&params, last_consumed_seq)
+            .await?;
         let mut replay = self
             .replay_after_through(
                 &params.session_id,
@@ -217,7 +219,7 @@ fn spawn_subscription_stream(
                     peer_commits.reset_immediately();
                 }
                 for record in records {
-                    if send_record(&tx, record, &command, &mut last_sent_seq).await.is_break() { return; }
+                    if send_record(&subscriptions, &tx, record, &command, &mut last_sent_seq).await.is_break() { return; }
                 }
                 match subscriptions.inner.active_turn_change(session_id).await {
                     Ok(change) => {
@@ -248,7 +250,7 @@ fn spawn_subscription_stream(
                         continue;
                     }
                     if record.event_seq == last_sent_seq + 1 {
-                        if send_record(&tx, record, &command, &mut last_sent_seq).await.is_break() { return; }
+                        if send_record(&subscriptions, &tx, record, &command, &mut last_sent_seq).await.is_break() { return; }
                         continue;
                     }
                     // Independent product writers may publish out of order; the durable log owns order.
@@ -367,7 +369,7 @@ async fn send_replay(
             }
         };
         for record in replay.events {
-            send_record(tx, record, command, last_sent_seq).await?;
+            send_record(subscriptions, tx, record, command, last_sent_seq).await?;
         }
         let Some(cursor) = replay.next_cursor else {
             return ControlFlow::Continue(());
@@ -387,6 +389,7 @@ async fn send_replay(
 }
 
 async fn send_record(
+    subscriptions: &TimelineSubscriptionService,
     tx: &mpsc::Sender<TimelineSubscriptionMessage>,
     record: TimelineEvent,
     command: &TimelineSubscribeCommand,
@@ -403,11 +406,47 @@ async fn send_record(
         .event
         .agent_event()
         .is_some_and(|agent| agent.payload.is_terminal());
+    let interruption = match record.event.observation_blocker() {
+        Some(error) if command.close_on_terminal && command.turn_id.is_some() => {
+            // Replay may contain an old warning followed by progress or a
+            // committed terminal. Current execution facts outrank the warning.
+            match subscriptions
+                .inner
+                .get_active_turn(&command.session_id)
+                .await
+            {
+                Ok(Some(active))
+                    if &active.identity == record.event.identity()
+                        && active.last_event_seq <= record.event_seq =>
+                {
+                    Some(error.message.clone())
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    talos_logging::report_error(&error);
+                    let _ = send_subscription_closed(
+                        tx,
+                        TimelineSubscriptionCloseReason::Lagged,
+                        "Turn observation state requires recovery",
+                    )
+                    .await;
+                    return ControlFlow::Break(());
+                }
+            }
+        }
+        _ => None,
+    };
     if tx
         .send(TimelineSubscriptionMessage::Event(Box::new(record)))
         .await
         .is_err()
     {
+        return ControlFlow::Break(());
+    }
+    if let Some(message) = interruption {
+        let _ =
+            send_subscription_closed(tx, TimelineSubscriptionCloseReason::Interrupted, &message)
+                .await;
         return ControlFlow::Break(());
     }
     if command.close_on_terminal && terminal {
