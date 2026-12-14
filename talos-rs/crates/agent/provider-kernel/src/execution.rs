@@ -29,17 +29,7 @@ pub(crate) async fn execute(
         Some(kernel_config.clone().into()),
     );
     if let Some(control) = tool_context.worktree_control() {
-        let owner = match &turn.context.tree_identity {
-            talos_types::SessionTreeIdentity::Primary => &turn.context.session.session_id,
-            talos_types::SessionTreeIdentity::Subagent {
-                tree_root_session_id,
-                ..
-            } => tree_root_session_id,
-        };
-        if let Some(checkout) = control
-            .current_checkout(&turn.context.session.workspace.user_id, owner)
-            .await?
-        {
+        if let Some(checkout) = resolve_turn_checkout(control.as_ref(), &turn.context).await? {
             turn.context.working_directory = Some(checkout);
         }
     }
@@ -383,5 +373,150 @@ fn map_stop_reason(reason: talos_agent_kernel::StopReason) -> AgentResult<AgentS
             talos_error::ErrorCode::InternalError,
             "Kernel completed result cannot use waiting stop reason",
         )),
+    }
+}
+
+async fn resolve_turn_checkout(
+    control: &dyn talos_tools::WorktreeControl,
+    context: &AgentContext,
+) -> AgentResult<Option<std::path::PathBuf>> {
+    let user_id = &context.session.workspace.user_id;
+    match &context.tree_identity {
+        talos_types::SessionTreeIdentity::Primary => {
+            control
+                .current_checkout(user_id, &context.session.session_id)
+                .await
+        }
+        talos_types::SessionTreeIdentity::Subagent {
+            tree_root_session_id,
+            ..
+        } => match control
+            .current_checkout(user_id, &context.session.session_id)
+            .await?
+        {
+            Some(checkout) => Ok(Some(checkout)),
+            None => {
+                control
+                    .current_checkout(user_id, tree_root_session_id)
+                    .await
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use talos_agent::AgentSessionContext;
+    use talos_config::EffectiveWorkspace;
+    use talos_tools::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
+    use talos_types::{
+        AgentPath, AgentTurnRef, ModelRef, ModelSelection, SessionTreeIdentity, UserPermissionMode,
+    };
+
+    struct MockWorktreeControl {
+        bindings: HashMap<String, PathBuf>,
+    }
+
+    impl WorktreeControl for MockWorktreeControl {
+        fn execute(
+            &self,
+            _user_id: String,
+            _request: talos_types::WorktreeRequest,
+        ) -> WorktreeUpdateStream {
+            unimplemented!("execute is not used in resolve_turn_checkout tests")
+        }
+
+        fn current_checkout<'a>(
+            &'a self,
+            _user_id: &'a str,
+            session_id: &'a str,
+        ) -> CheckoutFuture<'a> {
+            let found = self.bindings.get(session_id).cloned();
+            Box::pin(async move { Ok(found) })
+        }
+    }
+
+    fn test_context(session_id: &str, tree_identity: SessionTreeIdentity) -> AgentContext {
+        AgentContext {
+            tree_identity,
+            history_cursor: Default::default(),
+            session: AgentSessionContext {
+                definition: None,
+                session_id: session_id.into(),
+                agent_id: "default".into(),
+                workspace: EffectiveWorkspace {
+                    workspace_id: "default".into(),
+                    user_id: "alice".into(),
+                    root: PathBuf::from("/workspace"),
+                },
+            },
+            turn_id: "turn-1".into(),
+            project_id: None,
+            working_directory: Some(PathBuf::from("/fallback")),
+            environment: None,
+            model: None,
+            model_selection: ModelSelection::without_reasoning(ModelRef {
+                provider: "anthropic".into(),
+                id: "claude".into(),
+            }),
+            permission_mode: Some(UserPermissionMode::default()),
+        }
+    }
+
+    #[tokio::test]
+    async fn child_first_worktree_resolution_prefers_subagent_binding_and_falls_back_to_root() {
+        let control = MockWorktreeControl {
+            bindings: HashMap::from([
+                ("root-1".to_string(), PathBuf::from("/worktrees/root")),
+                (
+                    "child-isolated".to_string(),
+                    PathBuf::from("/worktrees/child"),
+                ),
+            ]),
+        };
+
+        let isolated = test_context(
+            "child-isolated",
+            SessionTreeIdentity::Subagent {
+                parent: AgentTurnRef::new("root-1", "t0"),
+                tree_root_session_id: "root-1".into(),
+                path: AgentPath::root().join("worker").unwrap(),
+            },
+        );
+        assert_eq!(
+            resolve_turn_checkout(&control, &isolated).await.unwrap(),
+            Some(PathBuf::from("/worktrees/child"))
+        );
+
+        let inherited = test_context(
+            "child-inherit",
+            SessionTreeIdentity::Subagent {
+                parent: AgentTurnRef::new("root-1", "t0"),
+                tree_root_session_id: "root-1".into(),
+                path: AgentPath::root().join("verifier").unwrap(),
+            },
+        );
+        assert_eq!(
+            resolve_turn_checkout(&control, &inherited).await.unwrap(),
+            Some(PathBuf::from("/worktrees/root"))
+        );
+
+        let unbound_child = test_context(
+            "orphan-child",
+            SessionTreeIdentity::Subagent {
+                parent: AgentTurnRef::new("root-2", "t0"),
+                tree_root_session_id: "root-2".into(),
+                path: AgentPath::root().join("reader").unwrap(),
+            },
+        );
+        assert_eq!(
+            resolve_turn_checkout(&control, &unbound_child)
+                .await
+                .unwrap(),
+            None
+        );
     }
 }

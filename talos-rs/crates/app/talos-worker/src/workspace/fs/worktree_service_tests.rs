@@ -109,6 +109,8 @@ async fn removal_recovers_after_git_succeeds_before_the_receipt_commits() {
         WorktreeCommand::Remove {
             checkout: checkout.clone(),
             delete_branch: false,
+            target_rev: None,
+            force_discard: false,
         },
     );
     request.directory = Some(checkout.clone());
@@ -219,6 +221,8 @@ async fn removal_checks_occupancy_and_dirty_state_and_preserves_the_branch() {
     let remove = || WorktreeCommand::Remove {
         checkout: checkout.clone(),
         delete_branch: false,
+        target_rev: None,
+        force_discard: false,
     };
     assert!(execute(&f.owner, f.request("other", remove()))
         .await
@@ -348,6 +352,8 @@ async fn peer_cannot_claim_checkout_between_removal_check_and_git_remove() {
                 command: WorktreeCommand::Remove {
                     checkout: root.join("checkout"),
                     delete_branch: false,
+                    target_rev: None,
+                    force_discard: false,
                 },
             },
         )

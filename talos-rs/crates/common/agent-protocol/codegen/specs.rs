@@ -236,7 +236,8 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
         fn_stem: "worktree_command", pb_msg: "WorkerWorktreeOperation", domain_ty: "talos_types::WorktreeCommand",
         invalid_fn: ENV_INV, enc_fallible: true, dec_fallible: true, post_decode: None,
         variants: &[("read", VariantShape::TrueOnly), ("list", VariantShape::TrueOnly), ("verify", VariantShape::TrueOnly),
-            ("place", VariantShape::Named("placement")), ("remove", VariantShape::Struct { rename: None, rules: &[("checkout", FieldRule::Path)] })],
+            ("place", VariantShape::Named("placement")), ("remove", VariantShape::Struct { rename: None, rules: &[("checkout", FieldRule::Path)] }),
+            ("land", VariantShape::Struct { rename: None, rules: &[("checkout", FieldRule::Path)] })],
     },
     OneofSpec::harness("event_payload", "AgentEvent", "talos_agent_api::AgentEventPayload", &[
         ("turn_started", VariantShape::Record("talos_agent_api::AgentTurnStarted")),
@@ -470,7 +471,8 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("GitCheckoutContext", "talos_types::GitCheckoutContext", ENV_INV, false, true),
     StructSpec::new("GitCheckoutResult", "talos_types::GitCheckoutResponse", ENV_INV, false, true).rules(&[("checkout", FieldRule::Opt)]),
     StructSpec::new("WorktreeEntry", "talos_types::WorktreeEntry", ENV_INV, true, false).rules(&[("checkout", FieldRule::Path)]),
-    StructSpec::new("WorktreeResult", "talos_types::WorktreeResult", ENV_INV, true, true).rules(&[("binding", FieldRule::Opt)]),
+    StructSpec::new("WorktreeLandResult", "talos_types::WorktreeLandResult", ENV_INV, false, false),
+    StructSpec::new("WorktreeResult", "talos_types::WorktreeResult", ENV_INV, true, true).rules(&[("binding", FieldRule::Opt), ("land", FieldRule::Opt)]),
     // Resources (resources_pb.rs)
     StructSpec::new("AgentCaller", "talos_types::AgentCaller", "crate::resources_pb::invalid", false, true).checks(None, Some("crate::resources_pb::validate_caller")),
     StructSpec::new("SpawnSubagentParams", "talos_types::SpawnSubagentRequest", "crate::resources_pb::invalid", false, true).rules(&[("model_selection", FieldRule::Opt)]),

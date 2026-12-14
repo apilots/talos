@@ -91,11 +91,28 @@ fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
         command: WorktreeCommand::Remove {
             checkout: "/linked".into(),
             delete_branch: true,
+            target_rev: Some("refs/heads/main".into()),
+            force_discard: true,
         },
     };
     let encoded = encode_worktree_request(request.clone()).unwrap();
     let encoded = pb::WorkerWorktreeOperation::decode(encoded.encode_to_vec().as_slice()).unwrap();
     assert_eq!(decode_worktree_request(encoded).unwrap(), request);
+
+    let land_request = WorktreeRequest {
+        session_id: "session".into(),
+        operation_id: "land".into(),
+        directory: Some("/repo".into()),
+        caller: None,
+        command: WorktreeCommand::Land {
+            checkout: "/linked".into(),
+            target_branch_or_rev: Some("main".into()),
+        },
+    };
+    let encoded = encode_worktree_request(land_request.clone()).unwrap();
+    let encoded = pb::WorkerWorktreeOperation::decode(encoded.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decode_worktree_request(encoded).unwrap(), land_request);
+
     let result = WorktreeUpdate::Completed(WorktreeResult {
         binding: Some(SessionWorktreeBinding {
             checkout_root: "/linked".into(),
@@ -107,6 +124,13 @@ fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
             branch: Some("refs/heads/feature".into()),
             session_id: Some("session".into()),
         }],
+        land: Some(WorktreeLandResult {
+            source_rev: "abc123".into(),
+            target_rev: "def456".into(),
+            files_changed: 3,
+            insertions: 12,
+            deletions: 4,
+        }),
     });
     for result in [
         result,

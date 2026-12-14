@@ -74,6 +74,15 @@ impl WorkerExecutionStore {
         tx.commit().await.map_err(database_error)
     }
 
+    pub async fn release_worktree(&self, session_id: &str) -> TalosResult<()> {
+        sqlx::query("DELETE FROM worktree_bindings WHERE session_id=?")
+            .bind(session_id)
+            .execute(&self.pool)
+            .await
+            .map_err(database_error)?;
+        Ok(())
+    }
+
     /// Read the first command of each current invocation through its owning schema.
     pub async fn active_worktree_contexts(&self) -> TalosResult<Vec<agent_protocol::AgentContext>> {
         let rows: Vec<String> = sqlx::query_scalar(

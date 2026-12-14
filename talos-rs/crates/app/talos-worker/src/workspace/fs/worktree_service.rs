@@ -11,6 +11,8 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 use tokio::sync::{mpsc, Mutex};
 
+#[path = "worktree_land.rs"]
+mod land;
 #[path = "worktree_service_remove.rs"]
 mod removal;
 
@@ -48,18 +50,27 @@ impl WorkerWorktreeService {
         &self,
         context: &agent_protocol::AgentContext,
     ) -> TalosResult<()> {
-        let owner = match &context.tree_identity {
-            SessionTreeIdentity::Primary => &context.session.session_id,
+        let user = &context.session.workspace.user_id;
+        let has_binding = match &context.tree_identity {
+            SessionTreeIdentity::Primary => self
+                .binding(user, &context.session.session_id)
+                .await?
+                .is_some(),
             SessionTreeIdentity::Subagent {
                 tree_root_session_id,
                 ..
-            } => tree_root_session_id,
+            } => {
+                self.binding(user, &context.session.session_id)
+                    .await?
+                    .is_some()
+                    || self.binding(user, tree_root_session_id).await?.is_some()
+            }
         };
-        let user = &context.session.workspace.user_id;
-        if self.binding(user, owner).await?.is_some() {
+        if has_binding {
             return Ok(());
         }
         if matches!(context.tree_identity, SessionTreeIdentity::Primary) {
+            let owner = &context.session.session_id;
             if let Some(directory) = &context.working_directory {
                 let checkout = super::worktree::inspect(directory).await?.checkout;
                 if let Some(checkout) = checkout {
@@ -101,7 +112,11 @@ impl WorkerWorktreeService {
                             .is_some_and(|turn| turn.turn_id == caller.turn_id) => {}
                 None if matches!(
                     request.command,
-                    WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
+                    WorktreeCommand::Read
+                        | WorktreeCommand::Verify
+                        | WorktreeCommand::List
+                        | WorktreeCommand::Land { .. }
+                        | WorktreeCommand::Remove { .. }
                 ) || state
                     .as_ref()
                     .is_none_or(|state| state.active_turn.is_none()) => {}
@@ -115,23 +130,28 @@ impl WorkerWorktreeService {
         } else if request.caller.is_some() {
             return Err(TalosError::authorization_denied());
         }
-        if !matches!(
-            request.command,
-            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
-        ) {
-            for active in self.store.active_worktree_contexts().await? {
-                match active.tree_identity {
-                    SessionTreeIdentity::Subagent {
-                        tree_root_session_id,
-                        ..
-                    } if tree_root_session_id == request.session_id
-                        || active.session.session_id == request.session_id =>
-                    {
-                        return Err(TalosError::new(ErrorCode::ActiveTurnRunning,
-                            "Worktree mutation requires the primary Session and finished child Turns."));
+        match &request.command {
+            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {}
+            WorktreeCommand::Place { .. } => {
+                for active in self.store.active_worktree_contexts().await? {
+                    match active.tree_identity {
+                        SessionTreeIdentity::Subagent {
+                            tree_root_session_id,
+                            ..
+                        } if tree_root_session_id == request.session_id
+                            || active.session.session_id == request.session_id =>
+                        {
+                            return Err(TalosError::new(
+                                ErrorCode::ActiveTurnRunning,
+                                "Worktree mutation requires the primary Session and finished child Turns.",
+                            ));
+                        }
+                        SessionTreeIdentity::Primary | SessionTreeIdentity::Subagent { .. } => {}
                     }
-                    SessionTreeIdentity::Primary | SessionTreeIdentity::Subagent { .. } => {}
                 }
+            }
+            WorktreeCommand::Land { .. } | WorktreeCommand::Remove { .. } => {
+                land::authorize_land_or_remove(&self.store, user, request).await?;
             }
         }
         self.store
@@ -175,6 +195,7 @@ impl WorkerWorktreeService {
                 WorktreeUpdate::Completed(WorktreeResult {
                     binding,
                     worktrees: vec![],
+                    land: None,
                 }),
             )
             .await?;
@@ -191,6 +212,7 @@ impl WorkerWorktreeService {
                 WorktreeUpdate::Completed(WorktreeResult {
                     binding,
                     worktrees: entries,
+                    land: None,
                 }),
             )
             .await?;
@@ -252,6 +274,7 @@ impl WorkerWorktreeService {
                         placement: GitPlacement::BindWorktree { .. },
                     } => GitPlacementAction::Bind,
                     WorktreeCommand::Remove { .. } => GitPlacementAction::Remove,
+                    WorktreeCommand::Land { .. } => GitPlacementAction::Worktree,
                     WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {
                         unreachable!()
                     }
@@ -340,7 +363,7 @@ impl WorkerWorktreeService {
     ) -> TalosResult<WorktreeResult> {
         let source = &record.source;
         let directory = &source.checkout_root;
-        let binding = match &request.command {
+        let (binding, land) = match &request.command {
             WorktreeCommand::Place {
                 placement: operation,
             } => {
@@ -367,7 +390,7 @@ impl WorkerWorktreeService {
                     operation.clone(),
                 )
                 .await?;
-                if matches!(
+                let binding = if matches!(
                     operation,
                     GitPlacement::CreateWorktree { .. } | GitPlacement::BindWorktree { .. }
                 ) {
@@ -376,24 +399,61 @@ impl WorkerWorktreeService {
                     self.store
                         .worktree_binding(user, &request.session_id)
                         .await?
-                }
+                };
+                (binding, None)
             }
-            WorktreeCommand::Remove { delete_branch, .. } => {
+            WorktreeCommand::Remove {
+                delete_branch,
+                target_rev,
+                force_discard,
+                ..
+            } => {
                 let target = record
                     .removal
                     .as_ref()
                     .ok_or_else(|| TalosError::internal("The removal target is missing."))?;
-                self.ensure_available(&target.binding.checkout_root, None)
+                let owner = self
+                    .store
+                    .worktree_owner(&target.binding.checkout_root.to_string_lossy())
                     .await?;
+                land::ensure_removable(
+                    &self.store,
+                    user,
+                    &request.session_id,
+                    owner.as_deref(),
+                    target_rev.is_some() || *force_discard,
+                )
+                .await?;
+                if let (Some(rev), false) = (target_rev.as_deref(), *force_discard) {
+                    land::ensure_landed_before_remove(&target.binding.checkout_root, rev).await?;
+                }
                 removal::remove(
                     &source.git_common_directory,
                     target,
                     /*delete_branch*/ *delete_branch,
+                    /*force_discard*/ *force_discard,
                 )
                 .await?;
-                self.store
+                if let Some(owner_session_id) = owner {
+                    self.store.release_worktree(&owner_session_id).await?;
+                }
+                let binding = self
+                    .store
                     .worktree_binding(user, &request.session_id)
-                    .await?
+                    .await?;
+                (binding, None)
+            }
+            WorktreeCommand::Land {
+                checkout,
+                target_branch_or_rev,
+            } => {
+                let land_result =
+                    land::land(source, checkout, target_branch_or_rev.as_deref()).await?;
+                let binding = self
+                    .store
+                    .worktree_binding(user, &request.session_id)
+                    .await?;
+                (binding, Some(land_result))
             }
             WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {
                 unreachable!()
@@ -402,6 +462,7 @@ impl WorkerWorktreeService {
         Ok(WorktreeResult {
             binding,
             worktrees: vec![],
+            land,
         })
     }
 
@@ -505,3 +566,7 @@ async fn send(
 #[cfg(test)]
 #[path = "worktree_service_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "worktree_land_tests.rs"]
+mod land_tests;
