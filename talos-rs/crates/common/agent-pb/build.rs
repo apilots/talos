@@ -54,6 +54,11 @@ const PUBLIC_MESSAGES: &[&str] = &[
     "Question",
     "ConfigDeleted",
     "ConfigReloaded",
+    "AgentSessionCapabilities",
+    "PreviewMetadata",
+    "MemoryRecordSource",
+    "GetNodeRequest",
+    "RotateCredentialRequest",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -99,6 +104,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("Question", "QuestionParams"),
         ("ConfigDeleted", "ConfigDeleteResponse"),
         ("ConfigReloaded", "ConfigReloadResponse"),
+        ("PreviewMetadata", "FilePreviewMetadata"),
+        ("MemoryRecordSource", "MemorySourceInfo"),
     ] {
         config.type_attribute(
             format!(".talos.agent.v1.{wire}"),
@@ -106,6 +113,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     config.type_attribute(".talos.agent.v1.Question", "#[derive(Eq)]");
+    config.type_attribute(
+        ".talos.agent.v1.AgentSessionCapabilities",
+        "#[serde(rename_all = \"camelCase\")]",
+    );
+    config.type_attribute(
+        ".talos.agent.v1.PreviewMetadata",
+        "#[serde(rename_all = \"camelCase\", deny_unknown_fields)]",
+    );
+    config.field_attribute(
+        ".talos.agent.v1.PreviewMetadata.size_bytes",
+        "#[ts(type = \"number\")]",
+    );
+    config.type_attribute(
+        ".talos.agent.v1.MemoryRecordSource",
+        "#[serde(rename_all = \"camelCase\")]",
+    );
+    for field in ["from_seq", "until_seq"] {
+        config.field_attribute(
+            format!(".talos.agent.v1.MemoryRecordSource.{field}"),
+            "#[ts(type = \"number | null\")]",
+        );
+    }
+    for msg in ["GetNodeRequest", "RotateCredentialRequest"] {
+        config.type_attribute(
+            format!(".talos.agent.v1.{msg}"),
+            "#[serde(rename_all = \"camelCase\")] #[ts(rename_all = \"camelCase\")]",
+        );
+    }
+    config.field_attribute(
+        ".talos.agent.v1.RotateCredentialRequest.expires_at",
+        "#[ts(type = \"number\")]",
+    );
     config.type_attribute(
         ".talos.agent.v1.ToolExecutionMetrics",
         "#[serde(rename_all = \"camelCase\", deny_unknown_fields)]",

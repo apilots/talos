@@ -27,7 +27,6 @@ pub use dream::{DreamMemoryCursor, DreamMemoryFormation, DreamMemoryParams, Drea
 mod environment;
 mod environment_browser_pb;
 mod environment_config_pb;
-mod environment_docs_pb;
 mod environment_oauth;
 mod environment_oauth_pb;
 pub mod environment_pb;
