@@ -124,19 +124,54 @@ pub(super) enum SseJsonInput {
     Eof,
 }
 
-pub(super) enum SseJsonControl {
-    Continue(Vec<ModelBlockStreamEvent>),
-    Stop(Vec<ModelBlockStreamEvent>),
+pub(super) enum SseJsonControl<T = ModelBlockStreamEvent> {
+    Continue(Vec<T>),
+    Stop(Vec<T>),
 }
 
 /// Drive a byte-level SSE stream into JSON frames and forward emitted model block events.
 pub(super) fn drive_sse_json_stream<F>(
     response: ModelHttpResponse,
     provider_name: impl Into<String>,
-    mut on_frame: F,
+    on_frame: F,
 ) -> ModelBlockStream
 where
     F: FnMut(SseJsonInput, &str) -> TalosResult<SseJsonControl> + Send + 'static,
+{
+    ModelBlockStream::new(drive_sse_json_rx(
+        response,
+        provider_name,
+        "model block stream",
+        on_frame,
+    ))
+}
+
+/// Drive a byte-level SSE stream into JSON frames and forward plain-text chat chunks.
+pub(super) fn drive_sse_chat_stream<F>(
+    response: ModelHttpResponse,
+    provider_name: impl Into<String>,
+    on_frame: F,
+) -> ChatStream
+where
+    F: FnMut(SseJsonInput, &str) -> TalosResult<SseJsonControl<ChatChunk>> + Send + 'static,
+{
+    ChatStream::new(drive_sse_json_rx(
+        response,
+        provider_name,
+        "stream",
+        on_frame,
+    ))
+}
+
+fn drive_sse_json_rx<T, F>(
+    response: ModelHttpResponse,
+    provider_name: impl Into<String>,
+    stream_label: &'static str,
+    mut on_frame: F,
+) -> mpsc::Receiver<TalosResult<T>>
+where
+    T: Send + 'static,
+    F: FnMut(SseJsonInput, &str) -> TalosResult<SseJsonControl<T>> + Send + 'static,
 {
     let (tx, rx) = mpsc::channel(100);
     let provider_name = provider_name.into();
@@ -190,7 +225,7 @@ where
                                 "Model response stream invalid SSE JSON; technical details were withheld.",
                                 error,
                             )
-                            .context(format!("{provider_name} model block stream invalid SSE JSON"))
+                            .context(format!("{provider_name} {stream_label} invalid SSE JSON"))
                             .context(&request_context);
                             let _ = tx.send(Err(failure)).await;
                             return;
@@ -203,12 +238,12 @@ where
                 };
                 match on_frame(input, &request_context) {
                     Ok(SseJsonControl::Continue(events)) => {
-                        if !forward_model_events(&tx, events).await {
+                        if !forward_stream_items(&tx, events).await {
                             return;
                         }
                     }
                     Ok(SseJsonControl::Stop(events)) => {
-                        let _ = forward_model_events(&tx, events).await;
+                        let _ = forward_stream_items(&tx, events).await;
                         return;
                     }
                     Err(error) => {
@@ -220,20 +255,17 @@ where
         }
         match on_frame(SseJsonInput::Eof, &request_context) {
             Ok(SseJsonControl::Continue(events) | SseJsonControl::Stop(events)) => {
-                let _ = forward_model_events(&tx, events).await;
+                let _ = forward_stream_items(&tx, events).await;
             }
             Err(error) => {
                 let _ = tx.send(Err(error)).await;
             }
         }
     });
-    ModelBlockStream::new(rx)
+    rx
 }
 
-async fn forward_model_events(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
-    events: Vec<ModelBlockStreamEvent>,
-) -> bool {
+async fn forward_stream_items<T>(tx: &mpsc::Sender<TalosResult<T>>, events: Vec<T>) -> bool {
     for event in events {
         if tx.send(Ok(event)).await.is_err() {
             return false;

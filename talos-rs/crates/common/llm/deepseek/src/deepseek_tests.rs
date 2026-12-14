@@ -1,10 +1,12 @@
 use super::*;
+use serde_json::Value;
 use talos_llm_provider::test_support::{
-    collect_model_events as collect_events, collect_tool_arguments, MockHttpServer, MockResponse,
+    capture_logs, collect_model_events as collect_events, collect_tool_arguments, MockHttpServer,
+    MockResponse,
 };
 use talos_llm_provider::{
     ChatMessage, FunctionCall, LlmProvider, ModelBlockDelta, ModelBlockKind, ModelBlockStreamEvent,
-    ReasoningContinuation, ReasoningEffort, ReasoningOutput, ToolDefinition,
+    ProviderHttpTimeouts, ReasoningContinuation, ReasoningEffort, ReasoningOutput, ToolDefinition,
 };
 
 #[tokio::test]
@@ -516,5 +518,104 @@ async fn empty_reasoning_stream_completes_without_rewriting_tool_arguments() {
             .expect("empty reasoning must not prevent terminal completion");
         assert_eq!(finish_reason, Some(stop_reason));
         assert_eq!(usage.unwrap().total_tokens, 3);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_stream_reports_stalls_and_leaves_success_unreported() {
+    let (log, _guard) = capture_logs();
+    for (protocol, wire_protocol, request_id_header, done) in [
+        (
+            DeepSeekProtocol::Chat,
+            "chat",
+            "x-ds-trace-id",
+            "data: [DONE]\n\n",
+        ),
+        (
+            DeepSeekProtocol::Messages,
+            "messages",
+            "request-id",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        ),
+    ] {
+        for (body, stalled) in [("", true), ("data: {\"incomplete\":", true), (done, false)] {
+            log.clear();
+            let mut reply = MockResponse::sse(body).with_header(request_id_header, "fixture-123");
+            if stalled {
+                reply = reply.wait_for_disconnect();
+            }
+            let server = MockHttpServer::start(vec![reply]).await;
+            let provider = DeepSeekProvider::new(
+                DeepSeekConfig::new("fixture-key")
+                    .with_base_url(server.url())
+                    .with_protocol(protocol)
+                    .with_http_timeouts(Some(ProviderHttpTimeouts {
+                        connect_secs: 1,
+                        response_secs: 1,
+                        stream_idle_secs: 1,
+                        stream_total_secs: 3,
+                    })),
+            );
+            let mut stream = provider
+                .stream_model_blocks(ChatRequest::new_user("fixture-prompt", "requested-model"))
+                .await
+                .unwrap();
+            assert_eq!(server.requests()[0].1["model"], "requested-model");
+            let event = stream.next().await.unwrap();
+            if stalled {
+                assert_eq!(
+                    event.unwrap_err().error_code(),
+                    talos_error::ErrorCode::Timeout
+                );
+            } else {
+                assert!(matches!(event.unwrap(), ModelBlockStreamEvent::Done { .. }));
+            }
+            assert!(stream.next().await.is_none());
+
+            let raw = log.take_string();
+            let failures = raw
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap()["fields"].clone())
+                .filter(|fields| fields["event"] == "stream_failure")
+                .collect::<Vec<_>>();
+            assert_eq!(
+                failures.len(),
+                usize::from(stalled),
+                "{wire_protocol}: {raw}"
+            );
+            if !stalled {
+                continue;
+            }
+            let fields = &failures[0];
+            for (field, expected) in [
+                ("provider", serde_json::json!("deepseek")),
+                ("model", serde_json::json!("requested-model")),
+                ("protocol", serde_json::json!(wire_protocol)),
+                ("http_status", serde_json::json!(200)),
+                ("upstream_request_id", serde_json::json!("fixture-123")),
+                ("received_bytes", serde_json::json!(body.len())),
+                ("failure", serde_json::json!("timeout")),
+                ("will_retry", serde_json::json!(false)),
+            ] {
+                assert_eq!(fields[field], expected, "{field}");
+            }
+            let elapsed = fields["elapsed_ms"].as_u64().unwrap();
+            let headers = fields["response_headers_ms"].as_u64().unwrap();
+            let idle = fields["idle_ms"].as_u64().unwrap();
+            let last_progress = if body.is_empty() {
+                assert!(fields["first_byte_ms"].is_null());
+                assert!(fields["last_byte_ms"].is_null());
+                headers
+            } else {
+                let first = fields["first_byte_ms"].as_u64().unwrap();
+                let last = fields["last_byte_ms"].as_u64().unwrap();
+                assert!(headers <= first && first <= last);
+                last
+            };
+            assert!(last_progress <= elapsed);
+            assert!(idle.abs_diff(elapsed - last_progress) <= 1);
+            assert!(!raw.contains(&server.url()));
+            assert!(!raw.contains("fixture-key") && !raw.contains("fixture-prompt"));
+        }
     }
 }

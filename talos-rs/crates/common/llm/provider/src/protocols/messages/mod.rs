@@ -1,10 +1,10 @@
-use super::{drive_sse_json_stream, SseJsonControl, SseJsonInput};
+use super::{drive_sse_chat_stream, drive_sse_json_stream, SseJsonControl, SseJsonInput};
 use crate::http::ModelHttpResponse;
 use crate::{
-    ChatMessage, ChatRequest, ChatStream, FunctionCall, ModelBlockCompleted, ModelBlockDelta,
-    ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent, ModelOutputPhase,
-    ModelToolCallStart, ReasoningBlock, ReasoningContinuation, ReasoningEncryptedBlock,
-    ReasoningOutput, ReasoningTextBlock, Role, ToolChoice, ToolDefinition,
+    ChatChunk, ChatMessage, ChatRequest, ChatStream, FunctionCall, ModelBlockCompleted,
+    ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent,
+    ModelOutputPhase, ModelToolCallStart, ReasoningBlock, ReasoningContinuation,
+    ReasoningEncryptedBlock, ReasoningOutput, ReasoningTextBlock, Role, ToolChoice, ToolDefinition,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -224,12 +224,54 @@ pub fn request(
 mod tests;
 
 pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> ChatStream {
-    let provider_name = provider_name.into();
-    super::chat_stream_from_model_blocks(model_blocks(
-        response,
-        provider_name.clone(),
-        provider_name,
-    ))
+    let mut stop_reason: Option<String> = None;
+    drive_sse_chat_stream(response, provider_name, move |input, request_context| {
+        let event = match input {
+            SseJsonInput::Event(event) => event,
+            SseJsonInput::Done | SseJsonInput::Eof => {
+                return Ok(SseJsonControl::Stop(Vec::new()));
+            }
+        };
+
+        let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+        match event_type {
+            "error" => {
+                if let Some(error) = crate::error::stream_event_error(&event, request_context) {
+                    return Err(error);
+                }
+                Ok(SseJsonControl::Stop(Vec::new()))
+            }
+            "content_block_delta" => {
+                let mut chunks = Vec::new();
+                if let Some(delta) = event
+                    .get("delta")
+                    .and_then(|d| d.get("text"))
+                    .and_then(Value::as_str)
+                {
+                    chunks.push(ChatChunk {
+                        delta: delta.to_string(),
+                        finish_reason: None,
+                    });
+                }
+                Ok(SseJsonControl::Continue(chunks))
+            }
+            "message_delta" => {
+                if let Some(reason) = event
+                    .get("delta")
+                    .and_then(|d| d.get("stop_reason"))
+                    .and_then(Value::as_str)
+                {
+                    stop_reason = Some(reason.to_string());
+                }
+                Ok(SseJsonControl::Continue(Vec::new()))
+            }
+            "message_stop" => Ok(SseJsonControl::Stop(vec![ChatChunk {
+                delta: String::new(),
+                finish_reason: Some(stop_reason.take().unwrap_or_else(|| "stop".to_string())),
+            }])),
+            _ => Ok(SseJsonControl::Continue(Vec::new())),
+        }
+    })
 }
 
 pub fn model_blocks(

@@ -326,3 +326,45 @@ async fn messages_stream_buffers_split_sse_lines_and_rejects_invalid_json() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn messages_text_stream_ignores_null_usage_and_streams_split_frames() {
+    use crate::test_support::{post_test_json, MockHttpServer, MockResponse};
+
+    let server = MockHttpServer::start(vec![
+        MockResponse::sse_chunks(vec![
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":null}}\n\n"
+                .to_string(),
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"he".to_string(),
+            "llo\"}}\n\n".to_string(),
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"
+                .to_string(),
+            "data: {\"type\":\"message_stop\"}\n\n".to_string(),
+        ]),
+        MockResponse::sse("data: {not-json}\n\n"),
+    ])
+    .await;
+
+    let response = post_test_json(server.url(), crate::LlmProtocol::Messages, true).await;
+    let mut chat_stream = stream(response, "fixture");
+    let mut text = String::new();
+    let mut finish_reason = None;
+    while let Some(chunk) = chat_stream.next().await {
+        let chunk = chunk.expect("plain-text stream should ignore null usage");
+        text.push_str(&chunk.delta);
+        if chunk.finish_reason.is_some() {
+            finish_reason = chunk.finish_reason;
+        }
+    }
+    assert_eq!(text, "hello");
+    assert_eq!(finish_reason.as_deref(), Some("end_turn"));
+
+    let invalid_response = post_test_json(server.url(), crate::LlmProtocol::Messages, true).await;
+    let err = stream(invalid_response, "fixture")
+        .next()
+        .await
+        .expect("invalid JSON frame should yield error")
+        .unwrap_err();
+    assert_eq!(err.error_code(), talos_error::ErrorCode::InternalError);
+    assert!(err.to_string().contains("invalid SSE JSON"), "{err}");
+}

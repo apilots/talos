@@ -13,7 +13,10 @@ mod subagents;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
-pub use gateway_client::generate_typescript as generate_gateway_client_typescript;
+pub use gateway_client::{
+    generate_typescript as generate_gateway_client_typescript,
+    http_route_specs as gateway_http_route_specs, GatewayHttpRouteSpec,
+};
 pub use subagents::generate_typescript as generate_subagents_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
