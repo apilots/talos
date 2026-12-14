@@ -71,7 +71,10 @@ validated snapshot               write source -> sync bundle -> sync DB
 ```
 
 Typed entry mutations lock and read the latest document before applying their
-operation. Whole-file edits use the expected version to reject lost updates.
+operation. A write that exceeds capacity leaves the file unchanged and reports
+the limit, attempted size or entry count, and excess. Shorten the proposed
+change or explicitly edit the current file and retry. Whole-file edits use the
+expected version to reject lost updates.
 Invalid existing memory is surfaced, not silently replaced. File writes reuse
 the filesystem owner's atomic-write primitive.
 

@@ -66,13 +66,12 @@ impl KnowledgeDocument {
             .body(body)
             .build()?
             .render();
-        if rendered.chars().count() > self.profile.limits.max_chars {
+        let attempted = rendered.chars().count();
+        let limit = self.profile.limits.max_chars;
+        if attempted > limit {
             return Err(KnowledgeFormatError::new(
                 KnowledgeFormatErrorKind::LimitExceeded,
-                format!(
-                    "managed document exceeds {} characters",
-                    self.profile.limits.max_chars
-                ),
+                capacity_message("rendered characters", limit, attempted),
             ));
         }
         Ok(rendered)
@@ -257,10 +256,12 @@ fn apply_command(document: &mut KnowledgeDocument, command: Command) -> Knowledg
 }
 
 fn validate_document(document: &KnowledgeDocument) -> KnowledgeFormatResult<()> {
-    if document.entries.len() > document.profile.limits.max_entries {
+    let attempted = document.entries.len();
+    let limit = document.profile.limits.max_entries;
+    if attempted > limit {
         return Err(KnowledgeFormatError::new(
             KnowledgeFormatErrorKind::LimitExceeded,
-            "managed document entry count exceeds the profile limit",
+            capacity_message("entries", limit, attempted),
         ));
     }
     let mut keys = BTreeSet::new();
@@ -343,4 +344,11 @@ fn sort_entries_by_section(document: &mut KnowledgeDocument) {
             .position(|section| section.key == entry.section)
             .unwrap_or(usize::MAX)
     });
+}
+
+pub(super) fn capacity_message(unit: &str, limit: usize, attempted: usize) -> String {
+    format!(
+        "managed document capacity exceeded ({unit}): limit {limit}, attempted {attempted}, excess {}",
+        attempted - limit
+    )
 }
