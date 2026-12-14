@@ -17,7 +17,6 @@ export function WebPagePreview({ url, onNavigate }: { url: string; onNavigate: (
   return (
     <section aria-label={t("title")} className="flex h-full min-h-0 flex-col bg-background">
       <BrowserToolbar source={{ kind: "webpage", url, onNavigate, inputRef: addressInput }} surface={surface} onRefresh={() => surface.native ? surface.command("reload") : setRevision(value => value + 1)} refreshDisabled={!destination} />
-      {destination ? <p className="shrink-0 border-b border-border/50 bg-surface/20 px-4 py-1.5 text-[11px] leading-4 text-muted">{t("previewHint")}</p> : null}
       {!url ? (
         <div className="min-h-0 flex-1 overflow-y-auto bg-background px-7 py-10">
           <div className="mx-auto flex min-h-full max-w-[280px] flex-col items-center justify-center text-center">

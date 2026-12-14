@@ -21,7 +21,6 @@ export const webPreviewResources = {
     operationFailed: "The preview operation failed. Retry or open it in another application.",
     openHint: "Separate from the Agent’s browser. Local addresses use this device.",
     invalidAddress: "Enter a website or local service address without a username or password.",
-    previewHint: "Some sites limit embedded previews; open externally if needed. Local addresses use this device.",
     frameTitle: "Web preview: {{url}}",
   },
   zh: {
@@ -46,7 +45,6 @@ export const webPreviewResources = {
     operationFailed: "预览操作失败，请重试或使用其他应用打开。",
     openHint: "独立于 Agent 浏览器。本地地址从当前设备访问。",
     invalidAddress: "请输入网站或本地服务地址，不包含用户名或密码。",
-    previewHint: "网站限制内嵌时，可在外部打开。本地地址指当前设备。",
     frameTitle: "网页预览：{{url}}",
   },
 } as const;

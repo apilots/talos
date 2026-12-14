@@ -86,7 +86,6 @@ it("contains preview scripts, preserves the address, refreshes, and opens extern
   expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms");
   expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
   fireEvent.load(frame);
-  expect(screen.getByText(/Some sites limit embedded previews/)).toBeInTheDocument();
   expect(screen.queryByText(/connected|loaded successfully/i)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Refresh webpage" }));
   expect(container.querySelector("iframe")).not.toBe(frame);
