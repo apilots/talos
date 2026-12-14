@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 425" role="img" aria-labelledby="title desc" lang="zh-CN">
+<title id="title">Swarm · 从方案讨论到团队交付</title>
+<desc id="desc">用户在源 Session 启动固定 Agent 团队，主 Agent 整合交付，Job 看板保留过程。</desc>
+<style>
+text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#eff4f9;font-size:20px}
+.title{font-size:38px;font-weight:650}.head{font-size:25px;font-weight:650}.small{font-size:17px;fill:#a9b9ca}
+.blue{fill:#93c6ff}.green{fill:#7be0bd}.orange{fill:#f1c17c}
+.panel{fill:#172430;stroke:#334555}.card{fill:#20354a;stroke:#40566a}.owner{fill:#19363a;stroke:#47746d}
+.wire,.fact{fill:none;stroke-width:2.5}.wire{stroke:#93c6ff;marker-end:url(#arrow-blue)}.fact{stroke:#7be0bd;marker-end:url(#arrow-green)}
+</style>
+<defs>
+<marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#93c6ff"/></marker>
+<marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#7be0bd"/></marker>
+</defs>
+<rect width="1320" height="425" fill="#10171f"/>
+<text x="32" y="52" class="title">Swarm · 从方案讨论到团队交付</text>
+<text x="32" y="84" class="small">团队跟主 Agent；一次工作归一个 Job；用户始终能回到原对话。</text>
+<rect x="32" y="124" width="302" height="108" rx="15" class="card"/>
+<text x="50" y="156" class="head">01 · 谈定方案</text>
+<text x="50" y="185" class="small">源 Session 内明确目标</text>
+<text x="50" y="211" class="small">小修复仍然用 Subagent</text>
+<rect x="350" y="124" width="302" height="108" rx="15" class="card"/>
+<text x="368" y="156" class="head">02 · 启动 Job</text>
+<text x="368" y="185" class="small">/swarm @主Agent</text>
+<text x="368" y="211" class="small">固定名单按本次任务取用</text>
+<rect x="668" y="124" width="302" height="108" rx="15" class="owner"/>
+<text x="686" y="156" class="head">03 · 并行执行</text>
+<text x="686" y="185" class="small">Task 各有执行 Session</text>
+<text x="686" y="211" class="small">在同一个 Job 看板协作</text>
+<rect x="986" y="124" width="302" height="108" rx="15" class="card"/>
+<text x="1004" y="156" class="head">04 · 整合交付</text>
+<text x="1004" y="185" class="small">主 Agent 验收并总结</text>
+<text x="1004" y="211" class="small">结果回到源 Session</text>
+<path d="M334 178H349" class="wire"/>
+<path d="M652 178H667" class="wire"/>
+<path d="M970 178H985" class="wire"/>
+<rect x="32" y="268" width="1256" height="98" rx="15" class="panel"/>
+<text x="52" y="302" class="head green">可追踪、可干预</text>
+<text x="52" y="337" class="small">源 Session → Job 卡片 → Task / 协作消息 / 证据；在原对话向主 Agent 提出调整。</text>
+<text x="32" y="400" class="small">同一个团队可同时接两个 Job，但看板、Task、执行会话和上下文分别归属各自 Job。</text>
+</svg>
