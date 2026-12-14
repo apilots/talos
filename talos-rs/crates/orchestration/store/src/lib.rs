@@ -6,6 +6,7 @@ pub mod personal_agent;
 pub mod profile;
 pub mod project;
 pub mod session;
+pub mod swarm;
 
 mod sqlite_helpers;
 
