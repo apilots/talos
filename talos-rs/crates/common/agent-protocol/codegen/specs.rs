@@ -517,6 +517,7 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("PendingUserAction", "talos_types::PendingUserAction", HARNESS_INV, false, true),
     StructSpec::new("PromptWarningNotice", "talos_agent_api::PromptWarningNotice", HARNESS_INV, false, true),
     StructSpec::new("GitPlacementNotice", "talos_agent_api::GitPlacementNotice", HARNESS_INV, false, true),
+    StructSpec::new("SwarmCardNotice", "talos_types::SwarmCardNotice", HARNESS_INV, false, true),
     StructSpec::new("SystemNotice", "talos_agent_api::AgentSystemNotice", HARNESS_INV, false, true),
     StructSpec::new("ExternalPermissionOption", "talos_types::ExternalPermissionOption", HARNESS_INV, false, true),
     StructSpec::new("ExternalPermission", "talos_types::ExternalPermissionParams", HARNESS_INV, false, true)

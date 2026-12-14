@@ -313,3 +313,69 @@ async fn member_state_transitions_and_conflicts_are_persisted() {
     assert_eq!(removed.removed_at, Some(1_700_000_500));
     assert_eq!(store.list_members("swarm-1").await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn list_swarms_for_session_orders_newest_first_and_scopes_to_session() {
+    let (_, store) = setup_store().await;
+    let mut first = swarm_params("swarm-1", "coord-a", "req-1");
+    first.created_at = 1_700_000_001;
+    let mut second = swarm_params("swarm-2", "coord-a", "req-2");
+    second.created_at = 1_700_000_005;
+    let mut other = swarm_params("swarm-3", "coord-b", "req-3");
+    other.created_at = 1_700_000_010;
+
+    store.create_swarm(first).await.unwrap();
+    store.create_swarm(second).await.unwrap();
+    store.create_swarm(other).await.unwrap();
+
+    let listed = store.list_swarms_for_session("coord-a").await.unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|s| s.swarm_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["swarm-2", "swarm-1"]
+    );
+    assert!(store
+        .list_swarms_for_session("coord-none")
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn delete_member_removes_only_the_named_row() {
+    let (_, store) = setup_store().await;
+    store
+        .create_swarm(swarm_params("swarm-1", "coord-a", "req-1"))
+        .await
+        .unwrap();
+    store
+        .add_member(member_params("swarm-1", "w-1", "child-1"))
+        .await
+        .unwrap();
+    store
+        .add_member(member_params("swarm-1", "w-2", "child-2"))
+        .await
+        .unwrap();
+
+    assert!(store.delete_member("swarm-1", "w-2").await.unwrap());
+    assert!(!store.delete_member("swarm-1", "w-2").await.unwrap());
+    let names: Vec<_> = store
+        .list_members("swarm-1")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.member_name)
+        .collect();
+    assert_eq!(names, vec!["w-1"]);
+    assert!(store
+        .get_member_by_session("child-2")
+        .await
+        .unwrap()
+        .is_none());
+    store
+        .add_member(member_params("swarm-1", "w-2", "child-2"))
+        .await
+        .unwrap();
+}

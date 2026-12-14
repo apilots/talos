@@ -33,6 +33,8 @@ use crate::{
 mod automation_api;
 #[path = "../automation/native_jobs_facade.rs"]
 mod native_jobs_api;
+#[path = "../swarm/facade.rs"]
+mod swarm_api;
 
 #[path = "management_host.rs"]
 mod management_host;
@@ -829,12 +831,7 @@ impl TalosService {
         actor: &Actor,
         request: SubmitTurnInputRequest,
     ) -> ServiceResult<SubmitTurnInputResponse> {
-        let identity = request.identity.clone();
-        let session = self
-            .access
-            .load_session(actor, &identity.session_id)
-            .await?;
-
+        let session = self.load_turn_input_session(actor, &request).await?;
         self.turns.submit_turn_input(session, request).await
     }
 }

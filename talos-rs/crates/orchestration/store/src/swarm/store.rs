@@ -75,8 +75,21 @@ impl SwarmStore {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<SwarmRecord>> {
-        let sql = "SELECT * FROM swarms WHERE coordinator_session_id = ? AND status IN ('pending_confirmation', 'active') ORDER BY created_at DESC LIMIT 1";
+        let sql = "SELECT * FROM swarms WHERE coordinator_session_id = ? AND status IN ('pending_confirmation', 'active') ORDER BY created_at DESC, rowid DESC LIMIT 1";
         self.query_one_swarm(sql, &[session_id]).await
+    }
+
+    pub async fn list_swarms_for_session(
+        &self,
+        coordinator_session_id: &str,
+    ) -> TalosResult<Vec<SwarmRecord>> {
+        let sql = "SELECT * FROM swarms WHERE coordinator_session_id = ? ORDER BY created_at DESC, rowid DESC";
+        self.storage
+            .query(sql, &[coordinator_session_id])
+            .await?
+            .iter()
+            .map(parse_swarm_row)
+            .collect()
     }
 
     pub async fn list_swarms_by_status(
@@ -220,6 +233,12 @@ impl SwarmStore {
             .ok_or_else(|| TalosError::internal("Inserted swarm member is missing."))?;
         tx.commit().await?;
         Ok(member)
+    }
+
+    /// Deletes a member row; only used to roll back a partially spawned `add` batch.
+    pub async fn delete_member(&self, swarm_id: &str, member_name: &str) -> TalosResult<bool> {
+        let sql = "DELETE FROM swarm_members WHERE swarm_id = ? AND member_name = ?";
+        Ok(self.storage.execute(sql, &[swarm_id, member_name]).await? > 0)
     }
 
     pub async fn get_member(

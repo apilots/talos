@@ -71,8 +71,14 @@ impl TimelineEventService {
             )
             .await?;
         notices.extend(preceding.into_iter().filter(|event| {
-            matches!(&event.event, TimelineEventPayload::SystemNotice(notice)
-                if matches!(notice.notice.content, SystemNoticeContent::GitPlacement(_)))
+            matches!(
+                &event.event,
+                TimelineEventPayload::SystemNotice(notice)
+                    if matches!(
+                        notice.notice.content,
+                        SystemNoticeContent::GitPlacement(_) | SystemNoticeContent::SwarmCard(_)
+                    )
+            )
         }));
         notices.sort_by_key(|notice| notice.event_seq);
         Ok(ActiveTurnSnapshot {

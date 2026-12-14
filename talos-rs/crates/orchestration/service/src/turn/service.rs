@@ -55,6 +55,7 @@ pub(crate) struct TurnService {
     pub(super) execution: AgentExecutionDriver,
     automation:
         Arc<std::sync::OnceLock<Arc<crate::automation::goal_loop::SessionAutomationService>>>,
+    pub(crate) swarm: Arc<std::sync::OnceLock<Arc<crate::swarm::SwarmService>>>,
     profile_store: Arc<dyn ProfileStore>,
     message_queue: SessionMessageQueueService,
     base_config: TalosConfig,
@@ -114,6 +115,7 @@ impl TurnService {
         Self {
             execution: execution.with_message_queue(message_queue.clone()),
             automation: Default::default(),
+            swarm: Default::default(),
             profile_store,
             message_queue,
             base_config,
@@ -123,6 +125,10 @@ impl TurnService {
             session_owner: Default::default(),
             scan_policy: Default::default(),
         }
+    }
+
+    pub(crate) fn max_active_subagent_turns(&self) -> std::num::NonZeroU32 {
+        self.base_config.agent.subagent_admission.max_active_turns
     }
 
     pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {

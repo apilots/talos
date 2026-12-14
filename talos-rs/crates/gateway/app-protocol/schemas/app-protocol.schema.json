@@ -19379,6 +19379,81 @@
       ],
       "type": "string"
     },
+    "SwarmCardNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "latestSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "memberCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "pausedApprovalCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "planConfirmed": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/definitions/SwarmStatus"
+        },
+        "summary": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "waitingCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "workingCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "latestSeq",
+        "memberCount",
+        "objective",
+        "pausedApprovalCount",
+        "planConfirmed",
+        "status",
+        "swarmId",
+        "title",
+        "waitingCount",
+        "workingCount"
+      ],
+      "type": "object"
+    },
+    "SwarmStatus": {
+      "enum": [
+        "pendingConfirmation",
+        "active",
+        "completed",
+        "cancelled",
+        "failed"
+      ],
+      "type": "string"
+    },
     "SystemNoticeContent": {
       "description": "Notice presentation retains text, nonfatal prompt warnings, or the shared error contract. Add variants only for distinct presentation semantics, never domain error categories.",
       "oneOf": [
@@ -19444,6 +19519,24 @@
             "type": {
               "enum": [
                 "gitPlacement"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/SwarmCardNotice"
+            },
+            "type": {
+              "enum": [
+                "swarmCard"
               ],
               "type": "string"
             }

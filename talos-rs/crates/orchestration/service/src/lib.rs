@@ -27,6 +27,8 @@ mod session;
 #[cfg(feature = "product")]
 mod subagent;
 #[cfg(feature = "product")]
+pub mod swarm;
+#[cfg(feature = "product")]
 mod timeline;
 #[cfg(feature = "product")]
 pub mod turn;
@@ -59,6 +61,8 @@ pub use native_jobs::{
 pub use profile::{ProfileService, ProfileUsageRetention};
 #[cfg(feature = "product")]
 pub use service::{McpPersonalCallback, ServiceResult, TalosService};
+#[cfg(feature = "product")]
+pub use swarm::{RoleCardinality, SwarmRoleTemplate, SwarmService, SwarmToolVisibility};
 #[cfg(feature = "product")]
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,

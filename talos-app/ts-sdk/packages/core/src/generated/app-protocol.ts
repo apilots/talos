@@ -1291,7 +1291,7 @@ export type GitPlacementStatus = { "kind": "started" } | { "kind": "succeeded", 
 
 export type GitPlacementNotice = { operationId: string, action: GitPlacementAction, status: GitPlacementStatus, };
 
-export type SystemNoticeContent = { "type": "text", "data": string } | { "type": "error", "data": ApiError } | { "type": "promptWarning", "data": PromptWarningNotice } | { "type": "gitPlacement", "data": GitPlacementNotice };
+export type SystemNoticeContent = { "type": "text", "data": string } | { "type": "error", "data": ApiError } | { "type": "promptWarning", "data": PromptWarningNotice } | { "type": "gitPlacement", "data": GitPlacementNotice } | { "type": "swarmCard", "data": SwarmCardNotice };
 
 export type PromptWarningNotice = { message: string, warning: PromptWarning, };
 

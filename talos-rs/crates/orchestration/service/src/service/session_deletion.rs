@@ -96,6 +96,9 @@ impl TalosService {
     }
 
     async fn ensure_deletion_idle(&self, session_id: &str) -> ServiceResult<()> {
+        if let Some(swarm) = self.installed_swarm() {
+            swarm.ensure_session_deletable(session_id).await?;
+        }
         if self.events.has_live_turn(session_id).await? {
             return Err(TalosError::new(
                 ErrorCode::ActiveTurnRunning,
