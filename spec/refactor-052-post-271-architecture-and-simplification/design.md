@@ -1,7 +1,7 @@
 # Post-271 架构升级与深度去冗余设计
 
 - **Spec ID**：`refactor-052`
-- **状态**：`draft`
+- **状态**：`implemented`
 - **基线提交**：`origin/main` @ `88fe9030c`（合入 PR `#271` @ `4f10cc5cb`、PR `#285` @ `420fa779e` 与 PR `#286` @ `88fe9030c` 之后）
 - **关联设计**：[代码库去冗余与样板收敛](../refactor-050-codebase-simplification/design.md)（`refactor-050`）· [Architecture upgrade](../refactor-051-architecture-upgrade/design.md)（`refactor-051`）· [Third-party Agent Providers through ACP](../feat-065-acp-harness/design.md)（`feat-065`）
 
