@@ -13,7 +13,7 @@ use crate::prompt::ContextRevision;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Binding {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "ContextRevision::is_empty")]
     pub(crate) context: ContextRevision,
     pub(crate) cwd: PathBuf,
     pub(crate) session_id: String,

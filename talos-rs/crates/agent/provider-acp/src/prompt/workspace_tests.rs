@@ -35,3 +35,27 @@ fn replay_preserves_literal_workspace_tags_before_appended_context() {
         assert_eq!(text, user);
     }
 }
+
+#[test]
+fn binding_omits_empty_revisions_and_reads_legacy_nulls() {
+    use crate::binding::Binding;
+    use serde_json::{from_value, json, to_value};
+
+    let mut binding: Binding = from_value(json!({
+        "cwd": "/work", "session_id": "native",
+        "context": {"instructions": null, "memory": null}
+    }))
+    .unwrap();
+    assert!(to_value(&binding).unwrap().get("context").is_none());
+    binding.context.memory = Some("v1".into());
+    let saved = to_value(binding).unwrap();
+    assert_eq!(saved["context"], json!({"memory": "v1"}));
+    assert_eq!(
+        from_value::<Binding>(saved)
+            .unwrap()
+            .context
+            .memory
+            .as_deref(),
+        Some("v1")
+    );
+}
