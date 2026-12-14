@@ -5,7 +5,7 @@ use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::web_search::{run_with_config, WebSearchRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 
 pub struct WebSearchTool;
 
@@ -18,47 +18,13 @@ impl Tool for WebSearchTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            concurrency_safe: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::read_only_parallel()
     }
 
     output_budget!(48 * 1024, preview_lines = 50, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["query"],
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query text."
-                },
-                "allowed_domains": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Optional domain allowlist."
-                },
-                "blocked_domains": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Optional domain blocklist."
-                },
-                "recency_days": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Requested freshness window in days. The structured response reports whether the selected provider applied it."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 20,
-                    "description": "Maximum number of hits to return."
-                }
-            }
-        }))
+        Some(json_schema_for::<WebSearchRequest>())
     }
 
     async fn execute_payload(

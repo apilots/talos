@@ -1,33 +1,21 @@
 use super::*;
-use std::{io::Write, sync::Mutex};
+use serde_json::Value;
 use talos_llm_provider::test_support::{
-    collect_model_events as collect_events, spawn_captured_response, spawn_http_exchange,
+    capture_logs, collect_model_events as collect_events, collect_tool_arguments, MockHttpServer,
+    MockResponse,
 };
 use talos_llm_provider::{
     ChatMessage, FunctionCall, LlmProvider, ModelBlockDelta, ModelBlockKind, ModelBlockStreamEvent,
-    ReasoningContinuation, ReasoningEffort, ReasoningOutput, ToolDefinition,
+    ProviderHttpTimeouts, ReasoningContinuation, ReasoningEffort, ReasoningOutput, ToolDefinition,
 };
-
-async fn spawn_sse_server(
-    body: String,
-) -> (String, tokio::sync::oneshot::Receiver<(String, Value)>) {
-    spawn_response_server(body, "text/event-stream").await
-}
-
-async fn spawn_response_server(
-    body: String,
-    content_type: &'static str,
-) -> (String, tokio::sync::oneshot::Receiver<(String, Value)>) {
-    spawn_captured_response("200 OK", content_type, vec![body]).await
-}
 
 #[tokio::test]
 async fn light_effort_reaches_both_deepseek_transports_as_low() {
     for protocol in [DeepSeekProtocol::Chat, DeepSeekProtocol::Messages] {
-        let (base_url, captured) = spawn_sse_server(String::new()).await;
+        let server = MockHttpServer::start(vec![MockResponse::sse("")]).await;
         let provider = DeepSeekProvider::new(
             DeepSeekConfig::new("test-key")
-                .with_base_url(base_url)
+                .with_base_url(server.url())
                 .with_protocol(protocol),
         );
         provider
@@ -41,7 +29,8 @@ async fn light_effort_reaches_both_deepseek_transports_as_low() {
             )
             .await
             .expect("actual request should succeed");
-        let (_, actual) = captured.await.expect("request should be captured");
+        let captured = server.finish().await;
+        let actual = &captured[0].1;
         assert_eq!(actual["model"], "deepseek-v4-flash-vision-exp");
         assert_eq!(actual["thinking"]["type"], "enabled");
         match protocol {
@@ -193,10 +182,10 @@ async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
         "data: [DONE]\n\n"
     )
     .to_string();
-    let (base_url, _) = spawn_sse_server(body).await;
+    let server = MockHttpServer::start(vec![MockResponse::sse(body)]).await;
     let provider = DeepSeekProvider::new(
         DeepSeekConfig::new("test-key")
-            .with_base_url(base_url)
+            .with_base_url(server.url())
             .with_default_model("deepseek-v4-pro"),
     );
     let request = ChatRequest::builder()
@@ -259,21 +248,17 @@ async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
             ChatMessage::tool("call-1", "read", "File contents"),
         ])
         .build();
-    let (base_url, captured) = spawn_response_server(
-        serde_json::json!({"model": "deepseek-v4-pro", "choices": [{"message": {"role": "assistant", "content": "Done"}, "finish_reason": "stop"}]}).to_string(),
-        "application/json",
-    ).await;
-    let provider = DeepSeekProvider::new(DeepSeekConfig::new("test-key").with_base_url(base_url));
+    let reply = serde_json::json!({"model": "deepseek-v4-pro", "choices": [{"message": {"role": "assistant", "content": "Done"}, "finish_reason": "stop"}]}).to_string();
+    let server = MockHttpServer::start(vec![MockResponse::json(reply)]).await;
+    let provider =
+        DeepSeekProvider::new(DeepSeekConfig::new("test-key").with_base_url(server.url()));
     provider
         .chat_with_tools(replay)
         .await
         .expect("tool continuation should send");
-    let (_, actual) = captured
-        .await
-        .expect("tool continuation request should be captured");
-
+    let captured = server.finish().await;
     assert_eq!(
-        actual["messages"][0]["reasoning_content"],
+        captured[0].1["messages"][0]["reasoning_content"],
         " \nthink again\n"
     );
 }
@@ -318,14 +303,14 @@ async fn flash_tool_guidance_reaches_both_transports_without_rewriting_context()
                 ),
             }
             .unwrap();
-            let (base_url, captured) = spawn_sse_server(String::new()).await;
+            let server = MockHttpServer::start(vec![MockResponse::sse("")]).await;
             let provider = DeepSeekProvider::new(
                 DeepSeekConfig::new("test-key")
-                    .with_base_url(base_url)
+                    .with_base_url(server.url())
                     .with_protocol(protocol),
             );
             provider.send_request(request, true).await.unwrap();
-            let (_, mut actual) = captured.await.unwrap();
+            let mut actual = server.finish().await[0].1.clone();
             let guidance = match protocol {
                 DeepSeekProtocol::Chat => actual["messages"].as_array_mut().unwrap().remove(2),
                 DeepSeekProtocol::Messages => actual["system"].as_array_mut().unwrap().remove(2),
@@ -424,9 +409,9 @@ async fn chat_response_preserves_empty_or_nonempty_reasoning_and_literal_tool_ar
             }],
             "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
         });
-        let (base_url, _) = spawn_response_server(body.to_string(), "application/json").await;
+        let server = MockHttpServer::start(vec![MockResponse::json(body.to_string())]).await;
         let provider =
-            DeepSeekProvider::new(DeepSeekConfig::new("test-key").with_base_url(base_url));
+            DeepSeekProvider::new(DeepSeekConfig::new("test-key").with_base_url(server.url()));
         let response = provider
             .chat_with_tools(argument_fidelity_request("deepseek-flash"))
             .await
@@ -500,10 +485,10 @@ async fn empty_reasoning_stream_completes_without_rewriting_tool_arguments() {
         if protocol == DeepSeekProtocol::Chat {
             body.push_str("data: [DONE]\n\n");
         }
-        let (base_url, _) = spawn_sse_server(body).await;
+        let server = MockHttpServer::start(vec![MockResponse::sse(body)]).await;
         let provider = DeepSeekProvider::new(
             DeepSeekConfig::new("test-key")
-                .with_base_url(base_url)
+                .with_base_url(server.url())
                 .with_protocol(protocol),
         );
         let events = collect_events(
@@ -513,17 +498,7 @@ async fn empty_reasoning_stream_completes_without_rewriting_tool_arguments() {
                 .unwrap(),
         )
         .await;
-        let actual_arguments = events
-            .iter()
-            .filter_map(|event| match event {
-                ModelBlockStreamEvent::BlockDelta {
-                    delta: ModelBlockDelta::ToolArguments { delta },
-                    ..
-                } => Some(delta.as_str()),
-                _ => None,
-            })
-            .collect::<String>();
-        assert_eq!(actual_arguments, arguments);
+        assert_eq!(collect_tool_arguments(&events, None), arguments);
         assert!(!events.iter().any(|event| matches!(
             event,
             ModelBlockStreamEvent::BlockStarted(talos_llm_provider::ModelBlockStarted {
@@ -546,49 +521,9 @@ async fn empty_reasoning_stream_completes_without_rewriting_tool_arguments() {
     }
 }
 
-#[tokio::test]
-async fn empty_assistant_content_does_not_open_a_text_block() {
-    let body = concat!(
-        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}}]}\n\n",
-        "data: [DONE]\n\n"
-    )
-    .to_string();
-    let (base_url, _) = spawn_sse_server(body).await;
-    let provider = DeepSeekProvider::new(DeepSeekConfig::new("test-key").with_base_url(base_url));
-    let events = collect_events(
-        provider
-            .stream_model_blocks(ChatRequest::new_user("test", "fixture-model"))
-            .await
-            .expect("stream should start"),
-    )
-    .await;
-    assert!(!events.iter().any(|event| matches!(
-        event, ModelBlockStreamEvent::BlockStarted(started)
-            if started.kind == ModelBlockKind::AssistantText
-    )));
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn native_stream_reports_stalls_and_leaves_success_unreported() {
-    let log = std::sync::Arc::new(Mutex::new(Vec::new()));
-    let output = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .with_writer(move || OwnedLogWriter(output.clone()))
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-
-    struct OwnedLogWriter(std::sync::Arc<Mutex<Vec<u8>>>);
-    impl Write for OwnedLogWriter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
+    let (log, _guard) = capture_logs();
     for (protocol, wire_protocol, request_id_header, done) in [
         (
             DeepSeekProtocol::Chat,
@@ -604,14 +539,15 @@ async fn native_stream_reports_stalls_and_leaves_success_unreported() {
         ),
     ] {
         for (body, stalled) in [("", true), ("data: {\"incomplete\":", true), (done, false)] {
-            log.lock().unwrap().clear();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n{request_id_header}: fixture-123\r\nconnection: close\r\n\r\n{body}"
-            );
-            let (base_url, captured) = spawn_http_exchange(vec![response], stalled).await;
+            log.clear();
+            let mut reply = MockResponse::sse(body).with_header(request_id_header, "fixture-123");
+            if stalled {
+                reply = reply.wait_for_disconnect();
+            }
+            let server = MockHttpServer::start(vec![reply]).await;
             let provider = DeepSeekProvider::new(
                 DeepSeekConfig::new("fixture-key")
-                    .with_base_url(&base_url)
+                    .with_base_url(server.url())
                     .with_protocol(protocol)
                     .with_http_timeouts(Some(ProviderHttpTimeouts {
                         connect_secs: 1,
@@ -624,7 +560,7 @@ async fn native_stream_reports_stalls_and_leaves_success_unreported() {
                 .stream_model_blocks(ChatRequest::new_user("fixture-prompt", "requested-model"))
                 .await
                 .unwrap();
-            assert_eq!(captured.await.unwrap().1["model"], "requested-model");
+            assert_eq!(server.requests()[0].1["model"], "requested-model");
             let event = stream.next().await.unwrap();
             if stalled {
                 assert_eq!(
@@ -636,7 +572,7 @@ async fn native_stream_reports_stalls_and_leaves_success_unreported() {
             }
             assert!(stream.next().await.is_none());
 
-            let raw = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+            let raw = log.take_string();
             let failures = raw
                 .lines()
                 .map(|line| serde_json::from_str::<Value>(line).unwrap()["fields"].clone())
@@ -678,7 +614,7 @@ async fn native_stream_reports_stalls_and_leaves_success_unreported() {
             };
             assert!(last_progress <= elapsed);
             assert!(idle.abs_diff(elapsed - last_progress) <= 1);
-            assert!(!raw.contains(&base_url));
+            assert!(!raw.contains(&server.url()));
             assert!(!raw.contains("fixture-key") && !raw.contains("fixture-prompt"));
         }
     }

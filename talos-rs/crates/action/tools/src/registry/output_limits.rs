@@ -16,27 +16,13 @@ pub(super) fn resolve_max_output_bytes(context: &ToolContext) -> usize {
 
 fn truncate_text(input: &str, max_bytes: usize) -> (String, bool, usize, usize) {
     let raw_size = input.len();
-    if raw_size <= max_bytes {
-        return (input.to_string(), false, raw_size, raw_size);
-    }
-
-    if max_bytes == 0 {
-        return (String::new(), true, raw_size, 0);
-    }
-
-    if max_bytes <= TOOL_OUTPUT_TRUNCATED_SUFFIX.len() {
-        let suffix = &TOOL_OUTPUT_TRUNCATED_SUFFIX[..max_bytes];
-        return (suffix.to_string(), true, raw_size, suffix.len());
-    }
-
-    let cutoff = max_bytes - TOOL_OUTPUT_TRUNCATED_SUFFIX.len();
-    let prefix = crate::output_budget::floor_char_boundary_str(input, cutoff);
-    let mut output = String::with_capacity(prefix.len() + TOOL_OUTPUT_TRUNCATED_SUFFIX.len());
-    output.push_str(prefix);
-    output.push_str(TOOL_OUTPUT_TRUNCATED_SUFFIX);
-    let returned_size = output.len();
-
-    (output, true, raw_size, returned_size)
+    let (limited, truncated) = crate::output_budget::truncate_text_with_marker(
+        input,
+        max_bytes,
+        TOOL_OUTPUT_TRUNCATED_SUFFIX,
+    );
+    let returned_size = limited.len();
+    (limited, truncated, raw_size, returned_size)
 }
 
 fn truncate_structured_error(

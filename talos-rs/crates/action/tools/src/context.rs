@@ -116,6 +116,62 @@ pub struct ToolContext {
     parallel_execution: bool,
 }
 
+macro_rules! option_accessors {
+    (
+        clone { $($(#[$c_meta:meta])* $c_field:ident => $c_set:ident : $c_ty:ty;)* }
+        ref { $($(#[$r_meta:meta])* $r_field:ident => $r_set:ident : $r_ty:ty;)* }
+        str { $($(#[$s_meta:meta])* $s_field:ident => $s_set:ident;)* }
+    ) => {
+        $(
+            $(#[$c_meta])*
+            pub fn $c_set(mut self, value: $c_ty) -> Self {
+                self.$c_field = Some(value);
+                self
+            }
+
+            pub fn $c_field(&self) -> Option<$c_ty> {
+                self.$c_field.clone()
+            }
+        )*
+        $(
+            $(#[$r_meta])*
+            pub fn $r_set(mut self, value: $r_ty) -> Self {
+                self.$r_field = Some(value);
+                self
+            }
+
+            pub fn $r_field(&self) -> Option<&$r_ty> {
+                self.$r_field.as_ref()
+            }
+        )*
+        $(
+            $(#[$s_meta])*
+            pub fn $s_set(mut self, value: impl Into<String>) -> Self {
+                self.$s_field = Some(value.into());
+                self
+            }
+
+            pub fn $s_field(&self) -> Option<&str> {
+                self.$s_field.as_deref()
+            }
+        )*
+    };
+}
+
+macro_rules! dashmap_accessors {
+    ($($field:ident : $val:ty => $set:ident / $get:ident;)*) => {
+        $(
+            pub fn $set(&self, call_id: impl Into<String>, value: impl Into<$val>) {
+                self.$field.insert(call_id.into(), value.into());
+            }
+
+            pub fn $get(&self, call_id: &str) -> Option<$val> {
+                self.$field.get(call_id).map(|entry| entry.value().clone())
+            }
+        )*
+    };
+}
+
 impl ToolContext {
     pub fn new(session_id: impl Into<String>, user_id: impl Into<String>) -> Self {
         Self::new_with_kernel_config(session_id, user_id, None)
@@ -208,47 +264,45 @@ impl ToolContext {
         self.parallel_execution
     }
 
-    pub fn with_worktree_control(mut self, control: Arc<dyn crate::WorktreeControl>) -> Self {
-        self.worktree_control = Some(control);
-        self
-    }
-    pub fn worktree_control(&self) -> Option<Arc<dyn crate::WorktreeControl>> {
-        self.worktree_control.clone()
-    }
-
-    /// Attaches the application-owned child Session control port.
-    pub fn with_agent_control(mut self, control: Arc<dyn AgentControl>) -> Self {
-        self.agent_control = Some(control);
-        self
-    }
-
-    /// Attaches the invocation-owned Goal/Loop operation port.
-    pub fn with_automation_control(mut self, control: Arc<dyn AutomationControl>) -> Self {
-        self.automation_control = Some(control);
-        self
-    }
-
-    pub fn with_turn_id(mut self, turn_id: impl Into<String>) -> Self {
-        self.turn_id = Some(turn_id.into());
-        self
-    }
-
-    /// Attaches the trusted identity of the Agent executing this Tool.
-    pub fn with_agent_id(mut self, agent_id: impl Into<String>) -> Self {
-        self.agent_id = Some(agent_id.into());
-        self
+    option_accessors! {
+        clone {
+            worktree_control => with_worktree_control : Arc<dyn crate::WorktreeControl>;
+            /// Attaches the application-owned child Session control port.
+            agent_control => with_agent_control : Arc<dyn AgentControl>;
+            /// Attaches the invocation-owned Goal/Loop operation port.
+            automation_control => with_automation_control : Arc<dyn AutomationControl>;
+            memory_reader => with_memory_reader : Arc<dyn MemoryReader>;
+            /// Attaches the application-owned User Workspace Memory mutation capability.
+            user_workspace_memory_writer => with_user_workspace_memory_writer : Arc<dyn UserWorkspaceMemoryWriter>;
+            progress_emitter => with_progress_emitter : ToolProgressEmitter;
+            command_risk_assessor => with_command_risk_assessor : Arc<dyn CommandRiskAssessor>;
+            /// Attach cancellation scoped to the owning Agent Run.
+            cancellation => with_cancellation : InvocationCancellation;
+        }
+        ref {
+            memory_scope => with_memory_scope : MemoryScope;
+            /// Attaches the Runtime-resolved filesystem and execution boundary for Sandbox policy.
+            sandbox_environment => with_sandbox_environment : ToolSandboxEnvironment;
+        }
+        str {
+            turn_id => with_turn_id;
+            /// Attaches the trusted identity of the Agent executing this Tool.
+            agent_id => with_agent_id;
+        }
     }
 
     pub fn with_browser_uploads(mut self, files: Vec<talos_types::ToolInputFile>) -> Self {
         self.browser_uploads = files;
         self
     }
+
     pub fn browser_upload(&self, id: &str) -> Option<talos_types::ToolInputFile> {
         self.browser_uploads
             .iter()
             .find(|file| file.file_id == id)
             .cloned()
     }
+
     pub fn with_image_store(mut self, store: Arc<dyn crate::ToolImageStore>) -> Self {
         self.image_store = Some(store);
         self
@@ -263,70 +317,19 @@ impl ToolContext {
         })
     }
 
-    pub fn with_memory_reader(mut self, reader: Arc<dyn MemoryReader>) -> Self {
-        self.memory_reader = Some(reader);
-        self
-    }
-
-    /// Attaches the application-owned User Workspace Memory mutation capability.
-    pub fn with_user_workspace_memory_writer(
-        mut self,
-        writer: Arc<dyn UserWorkspaceMemoryWriter>,
-    ) -> Self {
-        self.user_workspace_memory_writer = Some(writer);
-        self
-    }
-
-    pub fn with_memory_scope(mut self, scope: MemoryScope) -> Self {
-        self.memory_scope = Some(scope);
-        self
-    }
-
     pub fn with_project_root(mut self, project_root: impl Into<PathBuf>) -> Self {
         self.project_root = Some(project_root.into());
         self
     }
 
-    pub fn with_progress_emitter(mut self, emitter: ToolProgressEmitter) -> Self {
-        self.progress_emitter = Some(emitter);
-        self
+    pub fn project_root(&self) -> Option<PathBuf> {
+        self.project_root.clone()
     }
 
     /// Overrides the configured sandbox permission mode for this tool invocation context.
     pub fn with_sandbox_user_permission_mode(mut self, mode: UserPermissionMode) -> Self {
         self.sandbox_user_permission_mode = mode;
         self
-    }
-
-    /// Attaches the Runtime-resolved filesystem and execution boundary for Sandbox policy.
-    pub fn with_sandbox_environment(mut self, environment: ToolSandboxEnvironment) -> Self {
-        self.sandbox_environment = Some(environment);
-        self
-    }
-
-    /// Returns the Runtime-resolved Sandbox boundary without deriving paths locally.
-    pub fn sandbox_environment(&self) -> Option<&ToolSandboxEnvironment> {
-        self.sandbox_environment.as_ref()
-    }
-
-    pub fn with_command_risk_assessor(mut self, assessor: Arc<dyn CommandRiskAssessor>) -> Self {
-        self.command_risk_assessor = Some(assessor);
-        self
-    }
-
-    /// Attach cancellation scoped to the owning Agent Run.
-    pub fn with_cancellation(mut self, cancellation: InvocationCancellation) -> Self {
-        self.cancellation = Some(cancellation);
-        self
-    }
-
-    /// Return cancellation scoped to the owning Agent Run when available.
-    pub fn cancellation(&self) -> Option<InvocationCancellation> {
-        self.cancellation.clone()
-    }
-
-    pub fn command_risk_assessor(&self) -> Option<Arc<dyn CommandRiskAssessor>> {
-        self.command_risk_assessor.clone()
     }
 
     pub fn with_catalog_snapshot(self, entries: Vec<CatalogToolEntry>) -> Self {
@@ -346,39 +349,27 @@ impl ToolContext {
         &self.user_id
     }
 
-    pub fn turn_id(&self) -> Option<&str> {
-        self.turn_id.as_deref()
-    }
-
-    /// Returns the trusted executing Agent identity when this is an Agent Tool call.
-    pub fn agent_id(&self) -> Option<&str> {
-        self.agent_id.as_deref()
-    }
-
     pub fn kernel_config(&self) -> Option<&AgentKernelConfig> {
         self.kernel_config.as_deref()
     }
 
-    /// Returns the application-owned child Session control port when configured.
-    pub fn agent_control(&self) -> Option<Arc<dyn AgentControl>> {
-        self.agent_control.clone()
-    }
-
-    pub fn automation_control(&self) -> Option<Arc<dyn AutomationControl>> {
-        self.automation_control.clone()
-    }
-
-    pub fn memory_reader(&self) -> Option<Arc<dyn MemoryReader>> {
-        self.memory_reader.clone()
-    }
-
-    /// Returns the scoped User Workspace Memory mutation capability.
-    pub fn user_workspace_memory_writer(&self) -> Option<Arc<dyn UserWorkspaceMemoryWriter>> {
-        self.user_workspace_memory_writer.clone()
-    }
-
-    pub fn memory_scope(&self) -> Option<&MemoryScope> {
-        self.memory_scope.as_ref()
+    pub(crate) fn trusted_caller(
+        &self,
+        code: talos_error::ErrorCode,
+        message: &'static str,
+    ) -> talos_error::TalosResult<talos_types::AgentCaller> {
+        let turn_id = self.turn_id().filter(|value| !value.trim().is_empty());
+        let agent_id = self.agent_id().filter(|value| !value.trim().is_empty());
+        match (turn_id, agent_id) {
+            (Some(turn_id), Some(agent_id)) if !self.session_id.trim().is_empty() => {
+                Ok(talos_types::AgentCaller {
+                    session_id: self.session_id.clone(),
+                    turn_id: turn_id.to_owned(),
+                    agent_id: agent_id.to_owned(),
+                })
+            }
+            _ => Err(talos_error::TalosError::new(code, message)),
+        }
     }
 
     pub(crate) fn require_memory_reader_and_scope(
@@ -400,51 +391,10 @@ impl ToolContext {
         Ok((reader, scope))
     }
 
-    pub fn project_root(&self) -> Option<PathBuf> {
-        self.project_root.clone()
-    }
-
-    pub fn set_dynamic_tool_result(
-        &self,
-        call_id: impl Into<String>,
-        result: StoredDynamicToolResult,
-    ) {
-        self.dynamic_tool_results.insert(call_id.into(), result);
-    }
-
-    pub fn get_dynamic_tool_result(&self, call_id: &str) -> Option<StoredDynamicToolResult> {
-        self.dynamic_tool_results
-            .get(call_id)
-            .map(|result| result.value().clone())
-    }
-
-    pub fn set_user_action_response(
-        &self,
-        call_id: impl Into<String>,
-        response: UserActionResponse,
-    ) {
-        self.user_action_responses.insert(call_id.into(), response);
-    }
-
-    pub fn get_user_action_response(&self, call_id: &str) -> Option<UserActionResponse> {
-        self.user_action_responses
-            .get(call_id)
-            .map(|response| response.value().clone())
-    }
-
-    pub fn set_sandbox_approval_fingerprint(
-        &self,
-        call_id: impl Into<String>,
-        fingerprint: impl Into<String>,
-    ) {
-        self.sandbox_approval_fingerprints
-            .insert(call_id.into(), fingerprint.into());
-    }
-
-    pub fn get_sandbox_approval_fingerprint(&self, call_id: &str) -> Option<String> {
-        self.sandbox_approval_fingerprints
-            .get(call_id)
-            .map(|fingerprint| fingerprint.value().clone())
+    dashmap_accessors! {
+        dynamic_tool_results: StoredDynamicToolResult => set_dynamic_tool_result / get_dynamic_tool_result;
+        user_action_responses: UserActionResponse => set_user_action_response / get_user_action_response;
+        sandbox_approval_fingerprints: String => set_sandbox_approval_fingerprint / get_sandbox_approval_fingerprint;
     }
 
     pub(crate) fn clear_sandbox_approval(&self, call_id: &str) {
@@ -500,11 +450,6 @@ impl ToolContext {
                 text: text.into(),
             });
         }
-    }
-
-    /// Returns the optional progress emitter attached by the execution runtime.
-    pub fn progress_emitter(&self) -> Option<ToolProgressEmitter> {
-        self.progress_emitter.clone()
     }
 
     pub(crate) fn bind_sandbox_permit(&mut self, permit: ToolSandboxPermit) {

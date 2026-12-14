@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use talos_error::{TalosError, TalosResult};
@@ -8,12 +9,15 @@ use crate::state::sha256_hex;
 use crate::ToolContext;
 use talos_tools_sandbox::{FileSystemOperation, RequestedFileSystemAccess};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct WriteFileRequest {
-    #[serde(default)]
+    /// Absolute path or workspace-relative path to the file to create or overwrite.
+    #[schemars(required)]
     pub path: Option<String>,
+    /// Legacy alias for path.
     #[serde(default)]
     pub file_path: Option<String>,
+    /// Full file contents to write. This replaces the entire file.
     pub content: String,
 }
 

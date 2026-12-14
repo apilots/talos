@@ -1,5 +1,6 @@
+use super::{drive_sse_json_stream, SseJsonControl, SseJsonInput};
 use crate::{
-    http::ModelHttpResponse, ChatChunk, ChatMessage, ChatRequest, ChatResponse, ChatStream,
+    http::ModelHttpResponse, ChatMessage, ChatRequest, ChatResponse, ChatStream,
     ModelBlockCompleted, ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream,
     ModelBlockStreamEvent, ModelOutputPhase, ModelToolCallStart, ReasoningContinuation,
     ReasoningOutput, Role, ToolChoice, Usage,
@@ -8,7 +9,6 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashMap;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use tokio::sync::mpsc;
 
 mod content;
 mod reasoning;
@@ -26,11 +26,14 @@ pub use tool_definitions::tools;
 pub use types::*;
 
 #[derive(Debug, Default)]
+struct ChoiceBlockProgress {
+    started: bool,
+    segment: usize,
+}
+
+#[derive(Debug, Default)]
 struct ModelBlockState {
-    reasoning_started: HashMap<usize, bool>,
-    reasoning_segment: HashMap<usize, usize>,
-    assistant_started: HashMap<usize, bool>,
-    assistant_segment: HashMap<usize, usize>,
+    choices: HashMap<(ChoiceBlockKind, usize), ChoiceBlockProgress>,
     tool_started: HashMap<usize, bool>,
     reasoning_text: String,
     reasoning_details: Vec<ChatCompletionReasoningDetail>,
@@ -291,34 +294,33 @@ fn accumulate_reasoning_detail(
         }
         (
             ChatCompletionReasoningDetail::Summary {
-                summary,
+                summary: target,
                 id,
                 format,
                 ..
             },
             ChatCompletionReasoningDetail::Summary {
-                summary: incoming_summary,
+                summary: source,
+                id: incoming_id,
+                format: incoming_format,
+                ..
+            },
+        )
+        | (
+            ChatCompletionReasoningDetail::Encrypted {
+                data: target,
+                id,
+                format,
+                ..
+            },
+            ChatCompletionReasoningDetail::Encrypted {
+                data: source,
                 id: incoming_id,
                 format: incoming_format,
                 ..
             },
         ) => {
-            summary.push_str(&incoming_summary);
-            merge_reasoning_metadata(id, incoming_id, "id", index)?;
-            merge_reasoning_metadata(format, incoming_format, "format", index)
-        }
-        (
-            ChatCompletionReasoningDetail::Encrypted {
-                data, id, format, ..
-            },
-            ChatCompletionReasoningDetail::Encrypted {
-                data: incoming_data,
-                id: incoming_id,
-                format: incoming_format,
-                ..
-            },
-        ) => {
-            data.push_str(&incoming_data);
+            target.push_str(&source);
             merge_reasoning_metadata(id, incoming_id, "id", index)?;
             merge_reasoning_metadata(format, incoming_format, "format", index)
         }
@@ -349,66 +351,20 @@ fn merge_reasoning_metadata(
 }
 
 pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> ChatStream {
-    let (tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(100);
     let provider_name = provider_name.into();
-
-    tokio::spawn(async move {
-        let request_context = response.request_context();
-        let mut stream = super::response_lines(response, &request_context);
-        let mut final_finish_reason: Option<String> = None;
-        while let Some(line) = super::next_sse_line(&mut stream, &tx).await {
-            let Some(data) = super::sse_data(&line) else {
-                continue;
-            };
-            if data == "[DONE]" {
-                let _ = tx
-                    .send(Ok(ChatChunk {
-                        delta: String::new(),
-                        finish_reason: final_finish_reason
-                            .clone()
-                            .or_else(|| Some("stop".to_string())),
-                    }))
-                    .await;
-                return;
-            }
-
-            let event = match serde_json::from_str::<Value>(data) {
-                Ok(event) => event,
-                Err(error) => {
-                    let _ = tx
-                                    .send(Err({ let diagnostic = format!(
-                                        "{provider_name} stream invalid SSE JSON: {error}"
-                                    ); TalosError::internal_with_source("Model response stream invalid SSE JSON; technical details were withheld.", error).context(diagnostic) }))
-                                    .await;
-                    return;
-                }
-            };
-            if let Some(error) = crate::error::stream_event_error(&event, &request_context) {
-                let _ = tx.send(Err(error)).await;
-                return;
-            }
-            let choice = first_choice(&event);
-
-            if let Some(delta) = choice
-                .and_then(|c| c.get("delta"))
-                .and_then(|d| d.get("content"))
-                .and_then(|t| t.as_str())
-            {
-                let _ = tx
-                    .send(Ok(ChatChunk {
-                        delta: delta.to_string(),
-                        finish_reason: None,
-                    }))
-                    .await;
-            }
-
-            if let Some(finish_reason) = finish_reason(choice) {
-                final_finish_reason = Some(finish_reason.to_string());
-            }
-        }
-    });
-
-    ChatStream::new(rx)
+    super::chat_stream_from_model_blocks(model_blocks(
+        response,
+        ChatCompletionModelBlocks {
+            item_prefix: provider_name.clone(),
+            provider_name,
+            reasoning_keys: &[],
+            segment_after_boundary: false,
+            ignore_empty_text: false,
+            ignore_whitespace_reasoning: false,
+            ignore_reasoning_after_assistant: false,
+            reasoning_format: ChatReasoningStreamFormat::TextAliases,
+        },
+    ))
 }
 
 pub fn model_blocks(
@@ -424,303 +380,219 @@ pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
     options: ChatCompletionModelBlocks,
     map_usage: fn(U) -> TalosResult<Usage>,
 ) -> ModelBlockStream {
-    let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(100);
+    let provider_name = options.provider_name.clone();
+    let mut state = ModelBlockState::default();
+    let mut tool_acc: HashMap<usize, ModelToolAcc> = HashMap::new();
+    let mut final_finish_reason: Option<String> = None;
+    let mut final_usage: Option<Usage> = None;
 
-    tokio::spawn(async move {
-        let request_context = response.request_context();
-        let mut stream = super::response_lines(response, &request_context);
-        let mut state = ModelBlockState::default();
-        let mut tool_acc: HashMap<usize, ModelToolAcc> = HashMap::new();
-        let mut final_finish_reason: Option<String> = None;
-        let mut final_usage: Option<Usage> = None;
-
-        while let Some(line) = super::next_sse_line(&mut stream, &tx).await {
-            let Some(data) = super::sse_data(&line) else {
-                continue;
-            };
-
-            if data == "[DONE]" {
-                if !complete_open_model_blocks(&tx, &mut state, &options).await {
-                    return;
-                }
-                if !complete_reasoning_output(&tx, &mut state).await {
-                    return;
-                }
-                let _ = tx
-                    .send(Ok(ModelBlockStreamEvent::Done {
-                        finish_reason: final_finish_reason
-                            .clone()
-                            .or_else(|| Some("stop".to_string())),
-                        usage: final_usage.clone(),
-                    }))
-                    .await;
-                return;
+    drive_sse_json_stream(response, provider_name, move |input, request_context| {
+        let mut events = Vec::new();
+        let event = match input {
+            SseJsonInput::Done => {
+                complete_open_model_blocks(&mut events, &mut state, &options);
+                complete_reasoning_output(&mut events, &mut state);
+                events.push(ModelBlockStreamEvent::Done {
+                    finish_reason: final_finish_reason
+                        .clone()
+                        .or_else(|| Some("stop".to_string())),
+                    usage: final_usage.clone(),
+                });
+                return Ok(SseJsonControl::Stop(events));
             }
+            SseJsonInput::Eof => return Ok(SseJsonControl::Stop(events)),
+            SseJsonInput::Event(event) => event,
+        };
 
-            let event = match serde_json::from_str::<Value>(data) {
-                Ok(event) => event,
-                Err(error) => {
-                    let _ = tx
-                                    .send(Err({ let diagnostic = format!(
-                                        "{} model block stream invalid SSE JSON: {error}",
-                                        options.provider_name
-                                    ); TalosError::internal_with_source("Model response model block stream invalid SSE JSON; technical details were withheld.", error).context(diagnostic) }))
-                                    .await;
-                    return;
-                }
-            };
+        if let Some(error) = crate::error::stream_event_error(&event, request_context) {
+            return Err(error);
+        }
+        if let Some(result) = event
+            .get("usage")
+            .and_then(|value| serde_json::from_value::<U>(value.clone()).ok())
+            .map(map_usage)
+        {
+            final_usage = Some(result?);
+        }
 
-            if let Some(error) = crate::error::stream_event_error(&event, &request_context) {
-                let _ = tx.send(Err(error)).await;
-                return;
-            }
-            let mapped_usage = event
-                .get("usage")
-                .and_then(|value| serde_json::from_value::<U>(value.clone()).ok())
-                .map(map_usage);
-            if let Some(result) = mapped_usage {
-                match result {
-                    Ok(mapped_usage) => final_usage = Some(mapped_usage),
-                    Err(err) => {
-                        let _ = tx.send(Err(err)).await;
-                        return;
-                    }
-                }
-            }
+        let choice = first_choice(&event);
+        let choice_index = choice_index(choice);
+        let delta_object = choice.and_then(|c| c.get("delta"));
 
-            let choice = first_choice(&event);
-            let choice_index = choice_index(choice);
-            let delta_object = choice.and_then(|c| c.get("delta"));
-
-            let details = (options.reasoning_format != ChatReasoningStreamFormat::TextAliases)
-                .then(|| delta_object.and_then(|delta| delta.get("reasoning_details")))
-                .flatten()
-                .and_then(Value::as_array)
-                .filter(|details| !details.is_empty());
-            if let Some(details) = details {
-                // Auto may discover structured continuation after a plain
-                // prelude. Retain that text before the structured blocks.
-                if options.reasoning_format == ChatReasoningStreamFormat::Auto
-                    && state.reasoning_details.is_empty()
-                    && !state.reasoning_text.is_empty()
-                {
-                    state
-                        .reasoning_details
-                        .push(plain_reasoning_detail(state.reasoning_text.clone()));
-                }
-                for raw_detail in details {
-                    let detail = match serde_json::from_value::<ChatCompletionReasoningDetail>(
-                        raw_detail.clone(),
-                    ) {
-                        Ok(detail) => detail,
-                        Err(error) => {
-                            let _ = tx
-                                .send(Err(TalosError::new(
-                                    ErrorCode::InvalidRequest,
-                                    format!(
-                                        "{} reasoning detail is invalid: {error}",
-                                        options.provider_name
-                                    ),
-                                )))
-                                .await;
-                            return;
-                        }
-                    };
-                    let display_delta = reasoning_detail_display(&detail);
-                    if let Err(error) =
-                        accumulate_reasoning_detail(&mut state.reasoning_details, detail)
-                    {
-                        let _ = tx.send(Err(error)).await;
-                        return;
-                    }
-                    if let Some(display_delta) = display_delta {
-                        state.reasoning_text.push_str(&display_delta);
-                        if !ensure_reasoning_model_block(&tx, &mut state, choice_index, &options)
-                            .await
-                            || !send_model_block_event(
-                                &tx,
-                                ModelBlockStreamEvent::BlockDelta {
-                                    model_item_id: current_reasoning_model_item_id(
-                                        &state,
-                                        choice_index,
-                                        &options,
-                                    ),
-                                    delta: ModelBlockDelta::ReasoningText {
-                                        delta: display_delta,
-                                    },
-                                },
-                            )
-                            .await
-                        {
-                            return;
-                        }
-                    }
-                }
-            }
-
-            let read_aliases = match options.reasoning_format {
-                ChatReasoningStreamFormat::TextAliases => true,
-                ChatReasoningStreamFormat::StructuredDetails => false,
-                ChatReasoningStreamFormat::Auto => details.is_none(),
-            };
-            if read_aliases {
-                if let Some(reasoning_delta) = delta_object
-                    .and_then(|delta| reasoning_delta(delta, options.reasoning_keys))
-                    .filter(|delta| {
-                        !options.ignore_whitespace_reasoning || !delta.trim().is_empty()
-                    })
-                {
-                    if !options.ignore_reasoning_after_assistant
-                        || !has_seen_assistant_text(&state, choice_index)
-                    {
-                        if options.reasoning_format == ChatReasoningStreamFormat::Auto
-                            && !state.reasoning_details.is_empty()
-                        {
-                            state
-                                .reasoning_details
-                                .push(plain_reasoning_detail(reasoning_delta.clone()));
-                        }
-                        state.reasoning_text.push_str(&reasoning_delta);
-                        if !ensure_reasoning_model_block(&tx, &mut state, choice_index, &options)
-                            .await
-                            || !send_model_block_event(
-                                &tx,
-                                ModelBlockStreamEvent::BlockDelta {
-                                    model_item_id: current_reasoning_model_item_id(
-                                        &state,
-                                        choice_index,
-                                        &options,
-                                    ),
-                                    delta: ModelBlockDelta::ReasoningText {
-                                        delta: reasoning_delta,
-                                    },
-                                },
-                            )
-                            .await
-                        {
-                            return;
-                        }
-                    }
-                }
-            }
-
-            if let Some(delta) = delta_object
-                .and_then(|d| d.get("content"))
-                .and_then(|t| t.as_str())
+        let details = (options.reasoning_format != ChatReasoningStreamFormat::TextAliases)
+            .then(|| delta_object.and_then(|delta| delta.get("reasoning_details")))
+            .flatten()
+            .and_then(Value::as_array)
+            .filter(|details| !details.is_empty());
+        if let Some(details) = details {
+            // Auto may discover structured continuation after a plain
+            // prelude. Retain that text before the structured blocks.
+            if options.reasoning_format == ChatReasoningStreamFormat::Auto
+                && state.reasoning_details.is_empty()
+                && !state.reasoning_text.is_empty()
             {
-                if (!options.ignore_empty_text || !delta.is_empty())
-                    && (!ensure_assistant_model_block(&tx, &mut state, choice_index, &options)
-                        .await
-                        || !send_model_block_event(
-                            &tx,
-                            ModelBlockStreamEvent::BlockDelta {
-                                model_item_id: current_assistant_model_item_id(
-                                    &state,
-                                    choice_index,
-                                    &options,
+                state
+                    .reasoning_details
+                    .push(plain_reasoning_detail(state.reasoning_text.clone()));
+            }
+            for raw_detail in details {
+                let detail =
+                    serde_json::from_value::<ChatCompletionReasoningDetail>(raw_detail.clone())
+                        .map_err(|error| {
+                            TalosError::new(
+                                ErrorCode::InvalidRequest,
+                                format!(
+                                    "{} reasoning detail is invalid: {error}",
+                                    options.provider_name
                                 ),
-                                delta: ModelBlockDelta::AssistantText {
-                                    delta: delta.to_string(),
-                                },
-                            },
-                        )
-                        .await)
-                {
-                    return;
-                }
-            }
-
-            if let Some(tool_calls) = delta_object
-                .and_then(|d| d.get("tool_calls"))
-                .and_then(|t| t.as_array())
-            {
-                for tool_call_delta in tool_calls {
-                    let index = tool_call_delta
-                        .get("index")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0) as usize;
-                    let mut should_start = false;
-                    {
-                        let entry = tool_acc.entry(index).or_default();
-                        if let Some(id) = tool_call_delta
-                            .get("id")
-                            .and_then(|v| v.as_str())
-                            .filter(|value| !value.trim().is_empty())
-                            .map(str::to_string)
-                        {
-                            entry.id = Some(id);
-                        }
-                        if let Some(name) = tool_call_delta
-                            .get("function")
-                            .and_then(|f| f.get("name"))
-                            .and_then(|v| v.as_str())
-                            .filter(|value| !value.trim().is_empty())
-                            .map(str::to_string)
-                        {
-                            entry.name = Some(name);
-                            should_start = true;
-                        }
-                    }
-
-                    let arguments_delta = tool_call_delta
-                        .get("function")
-                        .and_then(|f| f.get("arguments"))
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string);
-                    let entry_has_name = tool_acc
-                        .get(&index)
-                        .and_then(|entry| entry.name.as_deref())
-                        .is_some();
-                    should_start = should_start || entry_has_name;
-
-                    if should_start {
-                        let entry = tool_acc.entry(index).or_default();
-                        if !ensure_tool_model_block(&tx, &mut state, index, entry, &options).await {
-                            return;
-                        }
-                    }
-
-                    if let Some(arguments_delta) = arguments_delta {
-                        let entry = tool_acc.entry(index).or_default();
-                        entry.arguments.push_str(&arguments_delta);
-                    }
-
-                    let Some(entry) = tool_acc.get_mut(&index) else {
-                        continue;
-                    };
-                    if state.tool_started.get(&index) == Some(&true)
-                        && entry.emitted_arguments_len < entry.arguments.len()
-                    {
-                        let delta = entry.arguments[entry.emitted_arguments_len..].to_string();
-                        entry.emitted_arguments_len = entry.arguments.len();
-                        if !send_model_block_event(
-                            &tx,
-                            ModelBlockStreamEvent::BlockDelta {
-                                model_item_id: tool_model_item_id(index, &options),
-                                delta: ModelBlockDelta::ToolArguments { delta },
-                            },
-                        )
-                        .await
-                        {
-                            return;
-                        }
-                    }
-                }
-            }
-
-            if let Some(finish_reason) = finish_reason(choice) {
-                final_finish_reason = Some(finish_reason.to_string());
-                if !complete_open_model_blocks(&tx, &mut state, &options).await {
-                    return;
-                }
-                if !complete_reasoning_output(&tx, &mut state).await {
-                    return;
+                            )
+                        })?;
+                let display_delta = reasoning_detail_display(&detail);
+                accumulate_reasoning_detail(&mut state.reasoning_details, detail)?;
+                if let Some(display_delta) = display_delta {
+                    push_reasoning_delta(
+                        &mut events,
+                        &mut state,
+                        choice_index,
+                        &options,
+                        display_delta,
+                    );
                 }
             }
         }
-    });
 
-    ModelBlockStream::new(rx)
+        let read_aliases = match options.reasoning_format {
+            ChatReasoningStreamFormat::TextAliases => true,
+            ChatReasoningStreamFormat::StructuredDetails => false,
+            ChatReasoningStreamFormat::Auto => details.is_none(),
+        };
+        if read_aliases {
+            if let Some(reasoning_delta) = delta_object
+                .and_then(|delta| reasoning_delta(delta, options.reasoning_keys))
+                .filter(|delta| !options.ignore_whitespace_reasoning || !delta.trim().is_empty())
+                .filter(|_| {
+                    !options.ignore_reasoning_after_assistant
+                        || !has_seen_assistant_text(&state, choice_index)
+                })
+            {
+                if options.reasoning_format == ChatReasoningStreamFormat::Auto
+                    && !state.reasoning_details.is_empty()
+                {
+                    state
+                        .reasoning_details
+                        .push(plain_reasoning_detail(reasoning_delta.clone()));
+                }
+                push_reasoning_delta(
+                    &mut events,
+                    &mut state,
+                    choice_index,
+                    &options,
+                    reasoning_delta,
+                );
+            }
+        }
+
+        if let Some(delta) = delta_object
+            .and_then(|d| d.get("content"))
+            .and_then(|t| t.as_str())
+            .filter(|delta| !options.ignore_empty_text || !delta.is_empty())
+        {
+            push_choice_delta(
+                &mut events,
+                &mut state,
+                ChoiceBlockKind::Assistant,
+                choice_index,
+                &options,
+                ModelBlockDelta::AssistantText {
+                    delta: delta.to_string(),
+                },
+            );
+        }
+
+        if let Some(tool_calls) = delta_object
+            .and_then(|d| d.get("tool_calls"))
+            .and_then(|t| t.as_array())
+        {
+            apply_tool_call_deltas(&mut events, &mut state, &mut tool_acc, tool_calls, &options);
+        }
+
+        if let Some(finish_reason) = finish_reason(choice) {
+            final_finish_reason = Some(finish_reason.to_string());
+            complete_open_model_blocks(&mut events, &mut state, &options);
+            complete_reasoning_output(&mut events, &mut state);
+        }
+
+        Ok(SseJsonControl::Continue(events))
+    })
+}
+
+fn push_reasoning_delta(
+    events: &mut Vec<ModelBlockStreamEvent>,
+    state: &mut ModelBlockState,
+    choice_index: usize,
+    options: &ChatCompletionModelBlocks,
+    delta: String,
+) {
+    state.reasoning_text.push_str(&delta);
+    push_choice_delta(
+        events,
+        state,
+        ChoiceBlockKind::Reasoning,
+        choice_index,
+        options,
+        ModelBlockDelta::ReasoningText { delta },
+    );
+}
+
+fn apply_tool_call_deltas(
+    events: &mut Vec<ModelBlockStreamEvent>,
+    state: &mut ModelBlockState,
+    tool_acc: &mut HashMap<usize, ModelToolAcc>,
+    tool_calls: &[Value],
+    options: &ChatCompletionModelBlocks,
+) {
+    for tool_call_delta in tool_calls {
+        let index = tool_call_delta
+            .get("index")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+        let entry = tool_acc.entry(index).or_default();
+        if let Some(id) = tool_call_delta
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|value| !value.trim().is_empty())
+        {
+            entry.id = Some(id.to_owned());
+        }
+        if let Some(name) = tool_call_delta
+            .get("function")
+            .and_then(|f| f.get("name"))
+            .and_then(|v| v.as_str())
+            .filter(|value| !value.trim().is_empty())
+        {
+            entry.name = Some(name.to_owned());
+        }
+        if entry.name.is_some() {
+            ensure_tool_model_block(events, state, index, entry, options);
+        }
+        if let Some(arguments_delta) = tool_call_delta
+            .get("function")
+            .and_then(|f| f.get("arguments"))
+            .and_then(|v| v.as_str())
+        {
+            entry.arguments.push_str(arguments_delta);
+        }
+        if state.tool_started.get(&index) == Some(&true)
+            && entry.emitted_arguments_len < entry.arguments.len()
+        {
+            let delta = entry.arguments[entry.emitted_arguments_len..].to_string();
+            entry.emitted_arguments_len = entry.arguments.len();
+            events.push(ModelBlockStreamEvent::BlockDelta {
+                model_item_id: tool_model_item_id(index, options),
+                delta: ModelBlockDelta::ToolArguments { delta },
+            });
+        }
+    }
 }
 
 fn first_choice(event: &Value) -> Option<&Value> {
@@ -743,205 +615,133 @@ fn finish_reason(choice: Option<&Value>) -> Option<&str> {
         .and_then(|r| r.as_str())
 }
 
-fn reasoning_model_item_id(
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum ChoiceBlockKind {
+    Reasoning,
+    Assistant,
+}
+
+impl ChoiceBlockKind {
+    fn item_suffix(self) -> &'static str {
+        match self {
+            Self::Reasoning => "reasoning",
+            Self::Assistant => "assistant",
+        }
+    }
+
+    fn provider_suffix(self) -> &'static str {
+        match self {
+            Self::Reasoning => "reasoning",
+            Self::Assistant => "message",
+        }
+    }
+
+    fn model_kind(self) -> ModelBlockKind {
+        match self {
+            Self::Reasoning => ModelBlockKind::Reasoning,
+            Self::Assistant => ModelBlockKind::AssistantText,
+        }
+    }
+}
+
+fn choice_model_item_id(
+    kind: ChoiceBlockKind,
     choice_index: usize,
     segment: usize,
     options: &ChatCompletionModelBlocks,
 ) -> String {
+    let suffix = kind.item_suffix();
     if !options.segment_after_boundary || segment == 0 {
-        format!("{}-choice-{choice_index}-reasoning", options.item_prefix)
+        format!("{}-choice-{choice_index}-{suffix}", options.item_prefix)
     } else {
         format!(
-            "{}-choice-{choice_index}-reasoning-{segment}",
+            "{}-choice-{choice_index}-{suffix}-{segment}",
             options.item_prefix
         )
     }
 }
 
-fn current_reasoning_model_item_id(
-    state: &ModelBlockState,
+fn push_choice_delta(
+    events: &mut Vec<ModelBlockStreamEvent>,
+    state: &mut ModelBlockState,
+    kind: ChoiceBlockKind,
     choice_index: usize,
     options: &ChatCompletionModelBlocks,
-) -> String {
-    let segment = state
-        .reasoning_segment
-        .get(&choice_index)
-        .copied()
-        .unwrap_or(0);
-    reasoning_model_item_id(choice_index, segment, options)
-}
-
-fn assistant_model_item_id(
-    choice_index: usize,
-    segment: usize,
-    options: &ChatCompletionModelBlocks,
-) -> String {
-    if !options.segment_after_boundary || segment == 0 {
-        format!("{}-choice-{choice_index}-assistant", options.item_prefix)
-    } else {
-        format!(
-            "{}-choice-{choice_index}-assistant-{segment}",
-            options.item_prefix
-        )
+    delta: ModelBlockDelta,
+) {
+    let entry = state.choices.entry((kind, choice_index)).or_default();
+    let model_item_id = choice_model_item_id(kind, choice_index, entry.segment, options);
+    if !entry.started {
+        entry.started = true;
+        events.push(ModelBlockStreamEvent::BlockStarted(ModelBlockStarted {
+            model_item_id: model_item_id.clone(),
+            provider_item_id: Some(format!("choice:{choice_index}:{}", kind.provider_suffix())),
+            kind: kind.model_kind(),
+            output_phase: ModelOutputPhase::Unknown,
+            tool_call: None,
+        }));
     }
-}
-
-fn current_assistant_model_item_id(
-    state: &ModelBlockState,
-    choice_index: usize,
-    options: &ChatCompletionModelBlocks,
-) -> String {
-    let segment = state
-        .assistant_segment
-        .get(&choice_index)
-        .copied()
-        .unwrap_or(0);
-    assistant_model_item_id(choice_index, segment, options)
+    events.push(ModelBlockStreamEvent::BlockDelta {
+        model_item_id,
+        delta,
+    });
 }
 
 fn has_seen_assistant_text(state: &ModelBlockState, choice_index: usize) -> bool {
-    state.assistant_started.get(&choice_index) == Some(&true)
-        || state
-            .assistant_segment
-            .get(&choice_index)
-            .copied()
-            .unwrap_or(0)
-            > 0
+    state
+        .choices
+        .get(&(ChoiceBlockKind::Assistant, choice_index))
+        .is_some_and(|progress| progress.started || progress.segment > 0)
 }
 
 fn tool_model_item_id(index: usize, options: &ChatCompletionModelBlocks) -> String {
     format!("{}-tool-{index}", options.item_prefix)
 }
 
-async fn send_model_block_event(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
-    event: ModelBlockStreamEvent,
-) -> bool {
-    tx.send(Ok(event)).await.is_ok()
-}
-
-async fn ensure_reasoning_model_block(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
-    state: &mut ModelBlockState,
-    choice_index: usize,
-    options: &ChatCompletionModelBlocks,
-) -> bool {
-    if state.reasoning_started.get(&choice_index) == Some(&true) {
-        return true;
-    }
-    state.reasoning_started.insert(choice_index, true);
-    send_model_block_event(
-        tx,
-        ModelBlockStreamEvent::BlockStarted(ModelBlockStarted {
-            model_item_id: current_reasoning_model_item_id(state, choice_index, options),
-            provider_item_id: Some(format!("choice:{choice_index}:reasoning")),
-            kind: ModelBlockKind::Reasoning,
-            output_phase: ModelOutputPhase::Unknown,
-            tool_call: None,
-        }),
-    )
-    .await
-}
-
-async fn ensure_assistant_model_block(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
-    state: &mut ModelBlockState,
-    choice_index: usize,
-    options: &ChatCompletionModelBlocks,
-) -> bool {
-    if state.assistant_started.get(&choice_index) == Some(&true) {
-        return true;
-    }
-    state.assistant_started.insert(choice_index, true);
-    send_model_block_event(
-        tx,
-        ModelBlockStreamEvent::BlockStarted(ModelBlockStarted {
-            model_item_id: current_assistant_model_item_id(state, choice_index, options),
-            provider_item_id: Some(format!("choice:{choice_index}:message")),
-            kind: ModelBlockKind::AssistantText,
-            output_phase: ModelOutputPhase::Unknown,
-            tool_call: None,
-        }),
-    )
-    .await
-}
-
-async fn ensure_tool_model_block(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
+fn ensure_tool_model_block(
+    events: &mut Vec<ModelBlockStreamEvent>,
     state: &mut ModelBlockState,
     index: usize,
     acc: &ModelToolAcc,
     options: &ChatCompletionModelBlocks,
-) -> bool {
+) {
     if state.tool_started.get(&index) == Some(&true) {
-        return true;
+        return;
     }
     state.tool_started.insert(index, true);
-    send_model_block_event(
-        tx,
-        ModelBlockStreamEvent::BlockStarted(ModelBlockStarted {
-            model_item_id: tool_model_item_id(index, options),
-            provider_item_id: acc.id.clone(),
-            kind: ModelBlockKind::ToolCall,
-            output_phase: ModelOutputPhase::Unknown,
-            tool_call: Some(ModelToolCallStart {
-                index,
-                call_id: acc.id.clone(),
-                tool_name: acc.name.clone(),
-            }),
+    events.push(ModelBlockStreamEvent::BlockStarted(ModelBlockStarted {
+        model_item_id: tool_model_item_id(index, options),
+        provider_item_id: acc.id.clone(),
+        kind: ModelBlockKind::ToolCall,
+        output_phase: ModelOutputPhase::Unknown,
+        tool_call: Some(ModelToolCallStart {
+            index,
+            call_id: acc.id.clone(),
+            tool_name: acc.name.clone(),
         }),
-    )
-    .await
+    }));
 }
 
-async fn complete_open_model_blocks(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
+fn complete_open_model_blocks(
+    events: &mut Vec<ModelBlockStreamEvent>,
     state: &mut ModelBlockState,
     options: &ChatCompletionModelBlocks,
-) -> bool {
-    let reasoning_ids: Vec<_> = state
-        .reasoning_started
+) {
+    let mut keys: Vec<_> = state
+        .choices
         .iter()
-        .filter_map(|(index, started)| started.then_some(*index))
+        .filter_map(|(&key, progress)| progress.started.then_some(key))
         .collect();
-    for index in reasoning_ids {
-        let segment = state.reasoning_segment.get(&index).copied().unwrap_or(0);
-        state.reasoning_started.insert(index, false);
-        if !send_model_block_event(
-            tx,
-            ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
-                model_item_id: reasoning_model_item_id(index, segment, options),
-            }),
-        )
-        .await
-        {
-            return false;
-        }
+    // Complete reasoning blocks before assistant text blocks, preserving index order.
+    keys.sort_by_key(|&(kind, index)| (matches!(kind, ChoiceBlockKind::Assistant), index));
+    for (kind, index) in keys {
+        let progress = state.choices.get_mut(&(kind, index)).unwrap();
+        progress.started = false;
+        events.push(ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
+            model_item_id: choice_model_item_id(kind, index, progress.segment, options),
+        }));
         if options.segment_after_boundary {
-            state.reasoning_segment.insert(index, segment + 1);
-        }
-    }
-
-    let assistant_ids: Vec<_> = state
-        .assistant_started
-        .iter()
-        .filter_map(|(index, started)| started.then_some(*index))
-        .collect();
-    for index in assistant_ids {
-        let segment = state.assistant_segment.get(&index).copied().unwrap_or(0);
-        state.assistant_started.insert(index, false);
-        if !send_model_block_event(
-            tx,
-            ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
-                model_item_id: assistant_model_item_id(index, segment, options),
-            }),
-        )
-        .await
-        {
-            return false;
-        }
-        if options.segment_after_boundary {
-            state.assistant_segment.insert(index, segment + 1);
+            progress.segment += 1;
         }
     }
 
@@ -952,28 +752,17 @@ async fn complete_open_model_blocks(
         .collect();
     for index in tool_ids {
         state.tool_started.insert(index, false);
-        if !send_model_block_event(
-            tx,
-            ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
-                model_item_id: tool_model_item_id(index, options),
-            }),
-        )
-        .await
-        {
-            return false;
-        }
+        events.push(ModelBlockStreamEvent::BlockCompleted(ModelBlockCompleted {
+            model_item_id: tool_model_item_id(index, options),
+        }));
     }
-    true
 }
 
-async fn complete_reasoning_output(
-    tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
-    state: &mut ModelBlockState,
-) -> bool {
+fn complete_reasoning_output(events: &mut Vec<ModelBlockStreamEvent>, state: &mut ModelBlockState) {
     if state.reasoning_completed
         || (state.reasoning_text.is_empty() && state.reasoning_details.is_empty())
     {
-        return true;
+        return;
     }
     state.reasoning_completed = true;
     let reasoning_text = state.reasoning_text.clone();
@@ -988,14 +777,10 @@ async fn complete_reasoning_output(
                 .collect(),
         )
     };
-    send_model_block_event(
-        tx,
-        ModelBlockStreamEvent::ReasoningCompleted {
-            output: ReasoningOutput {
-                display_text: display_text.into_iter().collect(),
-                continuation: Some(continuation),
-            },
+    events.push(ModelBlockStreamEvent::ReasoningCompleted {
+        output: ReasoningOutput {
+            display_text: display_text.into_iter().collect(),
+            continuation: Some(continuation),
         },
-    )
-    .await
+    });
 }

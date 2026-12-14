@@ -80,36 +80,26 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
         )
         .await
         .unwrap();
+    let roundtrip = |page: &agent_protocol::AgentSessionEventsResult| {
+        agent_protocol::execution_events_pb::decode_page(
+            agent_protocol::execution_events_pb::encode_page(page.clone()).unwrap(),
+        )
+        .unwrap()
+    };
+    let sess = session();
+    let read_one = |after_cursor| read_page(&store, &sess, after_cursor, 1);
     let mut before = None;
     for _ in 0..4 {
-        let page = store
-            .read_events(AgentSessionEventsParams {
-                session: session(),
-                after_cursor: before,
-                limit: 1,
-            })
-            .await
-            .unwrap();
+        let page = read_one(before).await;
         assert_eq!(page.events.len(), 1);
         before = Some(page.next_cursor);
     }
     let before = before.unwrap();
-    let page = store
-        .read_events(AgentSessionEventsParams {
-            session: session(),
-            after_cursor: Some(before.clone()),
-            limit: 1,
-        })
-        .await
-        .unwrap();
+    let page = read_one(Some(before.clone())).await;
     assert!(page.next_cursor.offset > before.offset);
     assert_eq!(page.events.len(), 1);
     assert!(!page.has_more);
-    let decoded = agent_protocol::execution_events_pb::decode_page(
-        agent_protocol::execution_events_pb::encode_page(page.clone()).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(decoded, page);
+    assert_eq!(roundtrip(&page), page);
 
     let talos_agent_api::AgentMessageBlockContent::UserContent(
         talos_agent_api::AgentUserContent::Text { text },
@@ -128,14 +118,7 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::InvalidRequest);
-    let after = store
-        .read_events(AgentSessionEventsParams {
-            session: session(),
-            after_cursor: Some(page.next_cursor),
-            limit: 1,
-        })
-        .await
-        .unwrap();
+    let after = read_one(Some(page.next_cursor)).await;
     assert!(after.events.is_empty());
     assert!(!after.has_more);
     assert_eq!(

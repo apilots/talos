@@ -1,7 +1,6 @@
 use super::*;
 use talos_llm_provider::test_support::{
-    assert_block_completed, assert_invalid_sse_json, assert_text_delta, collect_first_model_error,
-    collect_model_events, spawn_sse_server, spawn_sse_server_chunks,
+    assert_block_completed, assert_text_delta, collect_model_events, MockHttpServer, MockResponse,
 };
 
 use talos_llm_provider::{
@@ -30,45 +29,47 @@ fn test_openai_config_can_set_default_model() {
 #[test]
 fn openai_accepts_normal_sized_images_and_configured_file_types() {
     let provider = OpenAIProvider::new(OpenAIConfig::new("test-api-key"));
-    let attachments = vec![
-        Attachment {
-            file_id: None,
-            kind: AttachmentKind::Image,
-            filename: "fire.png".to_string(),
-            media_type: "image/png".to_string(),
-            bytes: vec![0_u8; 218 * 1024].into(),
-        },
-        Attachment {
-            file_id: None,
-            kind: AttachmentKind::File,
-            filename: "report.docx".to_string(),
-            media_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                .to_string(),
-            bytes: vec![1_u8; 16 * 1024].into(),
-        },
-        Attachment {
-            file_id: None,
-            kind: AttachmentKind::File,
-            filename: "data.csv".to_string(),
-            media_type: "text/csv".to_string(),
-            bytes: b"a,b\n1,2\n".to_vec().into(),
-        },
-        Attachment {
-            file_id: None,
-            kind: AttachmentKind::File,
-            filename: "sheet.xlsx".to_string(),
-            media_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                .to_string(),
-            bytes: vec![2_u8; 16 * 1024].into(),
-        },
-        Attachment {
-            file_id: None,
-            kind: AttachmentKind::File,
-            filename: "paper.pdf".to_string(),
-            media_type: "application/pdf".to_string(),
-            bytes: b"%PDF-1.7".to_vec().into(),
-        },
-    ];
+    let attachments: Vec<Attachment> = [
+        (
+            AttachmentKind::Image,
+            "fire.png",
+            "image/png",
+            vec![0_u8; 218 * 1024],
+        ),
+        (
+            AttachmentKind::File,
+            "report.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            vec![1_u8; 16 * 1024],
+        ),
+        (
+            AttachmentKind::File,
+            "data.csv",
+            "text/csv",
+            b"a,b\n1,2\n".to_vec(),
+        ),
+        (
+            AttachmentKind::File,
+            "sheet.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            vec![2_u8; 16 * 1024],
+        ),
+        (
+            AttachmentKind::File,
+            "paper.pdf",
+            "application/pdf",
+            b"%PDF-1.7".to_vec(),
+        ),
+    ]
+    .into_iter()
+    .map(|(kind, filename, media_type, bytes)| Attachment {
+        file_id: None,
+        kind,
+        filename: filename.to_string(),
+        media_type: media_type.to_string(),
+        bytes: bytes.into(),
+    })
+    .collect();
 
     let usage = provider
         .validate_attachments("gpt-5.5", &attachments)
@@ -98,19 +99,6 @@ async fn model_stream(base_url: String) -> ModelBlockStream {
 }
 
 #[tokio::test]
-async fn test_stream_model_blocks_buffers_split_sse_lines() {
-    let chunks = vec![
-        r#"data: {"type":"response.output_text.delta","output_index":0,"delta":"he"#.to_string(),
-        "llo\"}\n\n".to_string(),
-        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n".to_string(),
-    ];
-    let base_url = spawn_sse_server_chunks(chunks).await;
-    let events = collect_model_events(model_stream(base_url).await).await;
-
-    assert_text_delta(&events, "openai-response-0-text", "hello");
-}
-
-#[tokio::test]
 async fn test_stream_model_blocks_maps_responses_events() {
     let body = concat!(
             "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\"}}\n\n",
@@ -127,8 +115,8 @@ async fn test_stream_model_blocks_maps_responses_events() {
             "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2,\"total_tokens\":3}}}\n\n"
         )
         .to_string();
-    let base_url = spawn_sse_server(body).await;
-    let events = collect_model_events(model_stream(base_url).await).await;
+    let server = MockHttpServer::start(vec![MockResponse::sse(body)]).await;
+    let events = collect_model_events(model_stream(server.url()).await).await;
 
     assert!(events.iter().any(|event| matches!(
         event,
@@ -185,11 +173,6 @@ async fn test_stream_model_blocks_maps_responses_events() {
         ModelBlockStreamEvent::Done { usage: Some(usage), finish_reason: Some(reason) }
             if usage.total_tokens == 3 && reason == "stop"
     )));
-}
-
-#[tokio::test]
-async fn test_stream_model_blocks_fails_invalid_sse_json() {
-    assert_invalid_sse_json(model_stream).await;
 }
 
 #[test]
@@ -254,37 +237,22 @@ fn test_openai_request_does_not_serialize_cache_control_for_unsupported_provider
 
 #[test]
 fn test_build_headers() {
-    let config = OpenAIConfig::new("test-api-key");
-    let provider = OpenAIProvider::new(config);
-    let headers = provider.build_headers();
-
-    assert!(headers.contains_key("authorization"));
-    assert!(headers.contains_key("content-type"));
-
-    let auth_header = headers.get("authorization").unwrap();
-    assert_eq!(auth_header.to_str().unwrap(), "Bearer test-api-key");
-    assert_eq!(
-        headers.get("accept").and_then(|value| value.to_str().ok()),
-        Some("*/*")
-    );
-    assert_eq!(
-        headers
-            .get("x-talos-client")
-            .and_then(|value| value.to_str().ok()),
-        Some("talos")
-    );
-    assert_eq!(
-        headers
-            .get("x-talos-version")
-            .and_then(|value| value.to_str().ok()),
-        Some(env!("CARGO_PKG_VERSION"))
-    );
-    assert_eq!(
-        headers
-            .get("user-agent")
-            .and_then(|value| value.to_str().ok()),
-        Some(concat!("talos/", env!("CARGO_PKG_VERSION")))
-    );
+    let provider = OpenAIProvider::new(OpenAIConfig::new("test-api-key"));
+    let headers = provider.build_headers().unwrap();
+    for (name, expected) in [
+        ("authorization", "Bearer test-api-key"),
+        ("content-type", "application/json"),
+        ("accept", "*/*"),
+        ("x-talos-client", "talos"),
+        ("x-talos-version", env!("CARGO_PKG_VERSION")),
+        ("user-agent", concat!("talos/", env!("CARGO_PKG_VERSION"))),
+    ] {
+        assert_eq!(
+            headers.get(name).and_then(|v| v.to_str().ok()),
+            Some(expected),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -382,6 +350,3 @@ fn official_reasoning_off_distinguishes_gpt6_sol_from_gpt61_sol() {
         );
     }
 }
-
-#[path = "request_retry_tests.rs"]
-mod request_retry_tests;

@@ -78,12 +78,7 @@ impl WorkerExecutionStore {
     ) -> TalosResult<DreamMemoryCursor> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         // Reserve the writer before reading its binding, as for execution append.
-        sqlx::query("UPDATE sessions SET generation=generation WHERE session_id=?")
-            .bind(&session.session_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
-        let (generation, active) = Self::binding(&mut tx, session).await?;
+        let (generation, active) = Self::reserve_writer_binding(&mut tx, session).await?;
         if active.is_some() {
             return Err(conflict());
         }
@@ -109,12 +104,7 @@ impl WorkerExecutionStore {
     ) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         // Reserve the writer before reading its binding, as for execution append.
-        sqlx::query("UPDATE sessions SET generation=generation WHERE session_id=?")
-            .bind(&session.session_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
-        let (generation, active) = Self::binding(&mut tx, session).await?;
+        let (generation, active) = Self::reserve_writer_binding(&mut tx, session).await?;
         if active.is_some() || generation != cursor.generation {
             return Err(conflict());
         }

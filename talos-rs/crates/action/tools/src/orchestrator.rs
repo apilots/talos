@@ -22,7 +22,7 @@ use crate::command_risk::{
     EffectivePermissionSummary,
 };
 use crate::context::ToolContext;
-use crate::invocation::{ToolCallPayload, ToolDispatchContext, ToolInvocation};
+use crate::invocation::{ToolDispatchContext, ToolInvocation};
 use crate::spec::RegisteredToolSpec;
 
 pub struct RegistryOrchestrator {
@@ -309,12 +309,7 @@ impl RegistryOrchestrator {
         match governance.argument_override {
             ToolGovernanceArgumentOverride::None => {}
             ToolGovernanceArgumentOverride::BashCommandPermissions => {
-                let ToolCallPayload::Function { arguments } = &invocation.payload else {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::ToolExecutionFailed,
-                        "shell tool requires function payload".to_string(),
-                    ));
-                };
+                let arguments = invocation.function_arguments("shell tool")?;
                 let requested_escalation = arguments
                     .get("dangerously_disable_sandbox")
                     .and_then(Value::as_bool)
@@ -430,12 +425,7 @@ fn bash_command<'a>(
     if spec.internal_name != "bash" {
         return Ok(None);
     }
-    let ToolCallPayload::Function { arguments } = &invocation.payload else {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            "shell tool requires function payload",
-        ));
-    };
+    let arguments = invocation.function_arguments("shell tool")?;
     arguments
         .get("command")
         .and_then(Value::as_str)

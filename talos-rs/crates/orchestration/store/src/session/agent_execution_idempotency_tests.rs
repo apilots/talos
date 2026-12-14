@@ -312,3 +312,20 @@ async fn pre_admission_failure_releases_only_its_exact_lease() {
 
     assert!(matches!(next, IdempotencyReservation::Reserved(_)));
 }
+
+#[tokio::test]
+async fn expired_reservation_preserves_idempotency_key_with_surrounding_spaces() {
+    let store = store().await;
+    let spaced = " spaced ";
+    let mut first = reservation("hash-1", "request-1", "turn-1", "message-1", "lease-1", 10);
+    first.idempotency_key = spaced.to_string();
+    let initial = expect_lease(store.reserve_command(first).await.unwrap());
+    assert_eq!(initial.idempotency_key, spaced);
+
+    let mut second = reservation("hash-1", "request-2", "turn-2", "message-2", "lease-2", 21);
+    second.idempotency_key = spaced.to_string();
+    let reclaimed = expect_lease(store.reserve_command(second).await.unwrap());
+    assert!(reclaimed.reclaimed);
+    assert_eq!(reclaimed.idempotency_key, spaced);
+    assert_eq!(reclaimed.lease_id, "lease-2");
+}

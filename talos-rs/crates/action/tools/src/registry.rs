@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use talos_config::AgentKernelConfig;
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::ToolDefinition;
@@ -102,6 +102,27 @@ pub trait ToolExecutorPort: ToolDefinitionProvider + Send + Sync {
 
 pub trait ToolRuntime: ToolDefinitionProvider + ToolExecutorPort + Send + Sync {}
 
+struct CapabilitySlot<T>(RwLock<Option<T>>);
+
+impl<T> Default for CapabilitySlot<T> {
+    fn default() -> Self {
+        Self(RwLock::new(None))
+    }
+}
+
+impl<T: Clone> CapabilitySlot<T> {
+    fn set(&self, value: T) {
+        *self.0.write().expect("capability slot lock poisoned") = Some(value);
+    }
+
+    fn get(&self) -> Option<T> {
+        self.0
+            .read()
+            .expect("capability slot lock poisoned")
+            .clone()
+    }
+}
+
 /// Registry for managing tools with security policies.
 pub struct ToolRegistry {
     subagent_models: Option<Arc<dyn Fn() -> Vec<talos_types::ModelInfo> + Send + Sync>>,
@@ -109,13 +130,13 @@ pub struct ToolRegistry {
     handlers: DashMap<String, Arc<dyn ToolHandler>>,
     router: ToolRouter,
     policy_checker: ToolPolicyChecker,
-    agent_control: DashMap<&'static str, Arc<dyn AgentControl>>,
-    worktree_control: DashMap<&'static str, Arc<dyn crate::WorktreeControl>>,
-    automation_control: DashMap<&'static str, Arc<dyn AutomationControl>>,
-    mcp_manager: DashMap<&'static str, Arc<McpConnectionManager>>,
-    image_store: DashMap<&'static str, Arc<dyn crate::ToolImageStore>>,
-    memory_reader: DashMap<&'static str, Arc<dyn MemoryReader>>,
-    user_workspace_memory_writer: DashMap<&'static str, Arc<dyn UserWorkspaceMemoryWriter>>,
+    agent_control: CapabilitySlot<Arc<dyn AgentControl>>,
+    worktree_control: CapabilitySlot<Arc<dyn crate::WorktreeControl>>,
+    automation_control: CapabilitySlot<Arc<dyn AutomationControl>>,
+    mcp_manager: CapabilitySlot<Arc<McpConnectionManager>>,
+    image_store: CapabilitySlot<Arc<dyn crate::ToolImageStore>>,
+    memory_reader: CapabilitySlot<Arc<dyn MemoryReader>>,
+    user_workspace_memory_writer: CapabilitySlot<Arc<dyn UserWorkspaceMemoryWriter>>,
     sandbox: ToolSandbox,
     worker_environment: Arc<WorkerToolEnvironment>,
 }
@@ -380,13 +401,13 @@ impl ToolRegistry {
             handlers: DashMap::new(),
             router: ToolRouter,
             policy_checker: ToolPolicyChecker::new(policy),
-            agent_control: DashMap::new(),
-            automation_control: DashMap::new(),
-            worktree_control: DashMap::new(),
-            memory_reader: DashMap::new(),
-            mcp_manager: DashMap::new(),
-            image_store: DashMap::new(),
-            user_workspace_memory_writer: DashMap::new(),
+            agent_control: CapabilitySlot::default(),
+            automation_control: CapabilitySlot::default(),
+            worktree_control: CapabilitySlot::default(),
+            memory_reader: CapabilitySlot::default(),
+            mcp_manager: CapabilitySlot::default(),
+            image_store: CapabilitySlot::default(),
+            user_workspace_memory_writer: CapabilitySlot::default(),
             sandbox,
             worker_environment: Arc::new(WorkerToolEnvironment::inherited()),
         }
@@ -504,11 +525,10 @@ impl ToolRegistry {
         invocation: ToolInvocation,
         mut context: ToolDispatchContext,
     ) -> ToolDispatchResult<ToolDispatchOutcome> {
-        let mcp = self
+        let resolved_mcp = self
             .mcp_manager
-            .get("default")
-            .map(|entry| entry.value().clone());
-        let resolved_mcp = mcp.and_then(|manager| manager.resolve(&invocation.tool_name));
+            .get()
+            .and_then(|manager| manager.resolve(&invocation.tool_name));
         let (spec, handler) = if let Some((spec, handler)) = resolved_mcp {
             (spec, handler)
         } else {
@@ -622,96 +642,74 @@ impl ToolRegistry {
         user_id: impl Into<String>,
         kernel_config: Option<Arc<AgentKernelConfig>>,
     ) -> ToolContext {
-        let ctx = ToolContext::new_with_kernel_config(session_id, user_id, kernel_config);
-        let ctx = match self.worktree_control.get("default") {
-            Some(control) => ctx.with_worktree_control(control.value().clone()),
-            None => ctx,
-        };
-        let ctx = match self.image_store.get("default") {
-            Some(store) => ctx.with_image_store(store.value().clone()),
-            None => ctx,
-        };
-        let ctx = ctx.with_catalog_snapshot(
-            self.tool_catalog()
-                .specs()
-                .iter()
-                .map(|spec| crate::CatalogToolEntry {
-                    public_name: spec.definition.name.clone(),
-                    description: spec.definition.description.clone(),
-                    deferred: matches!(spec.visibility, crate::spec::ToolVisibility::Deferred),
-                    available: !matches!(spec.visibility, crate::spec::ToolVisibility::Disabled),
-                    unavailable_reason: matches!(
-                        spec.visibility,
-                        crate::spec::ToolVisibility::Disabled
-                    )
-                    .then(|| "tool is currently unavailable in this environment".to_string()),
-                })
-                .collect(),
-        );
-        let ctx = if let Some(control) = self
-            .agent_control
-            .get("default")
-            .map(|entry| entry.value().clone())
-        {
-            ctx.with_agent_control(control)
-        } else {
-            ctx
-        };
-        let ctx = if let Some(control) = self
-            .automation_control
-            .get("default")
-            .map(|entry| entry.value().clone())
-        {
-            ctx.with_automation_control(control)
-        } else {
-            ctx
-        };
-        let ctx = if let Some(reader) = self
-            .memory_reader
-            .get("default")
-            .map(|entry| entry.value().clone())
-        {
-            ctx.with_memory_reader(reader)
-        } else {
-            ctx
-        };
-        if let Some(writer) = self
-            .user_workspace_memory_writer
-            .get("default")
-            .map(|entry| entry.value().clone())
-        {
-            ctx.with_user_workspace_memory_writer(writer)
-        } else {
-            ctx
+        let mut ctx = ToolContext::new_with_kernel_config(session_id, user_id, kernel_config)
+            .with_catalog_snapshot(
+                self.tool_catalog()
+                    .specs()
+                    .iter()
+                    .map(|spec| crate::CatalogToolEntry {
+                        public_name: spec.definition.name.clone(),
+                        description: spec.definition.description.clone(),
+                        deferred: matches!(spec.visibility, crate::spec::ToolVisibility::Deferred),
+                        available: !matches!(
+                            spec.visibility,
+                            crate::spec::ToolVisibility::Disabled
+                        ),
+                        unavailable_reason: matches!(
+                            spec.visibility,
+                            crate::spec::ToolVisibility::Disabled
+                        )
+                        .then(|| "tool is currently unavailable in this environment".to_string()),
+                    })
+                    .collect(),
+            );
+        if let Some(control) = self.worktree_control.get() {
+            ctx = ctx.with_worktree_control(control);
         }
+        if let Some(store) = self.image_store.get() {
+            ctx = ctx.with_image_store(store);
+        }
+        if let Some(control) = self.agent_control.get() {
+            ctx = ctx.with_agent_control(control);
+        }
+        if let Some(control) = self.automation_control.get() {
+            ctx = ctx.with_automation_control(control);
+        }
+        if let Some(reader) = self.memory_reader.get() {
+            ctx = ctx.with_memory_reader(reader);
+        }
+        if let Some(writer) = self.user_workspace_memory_writer.get() {
+            ctx = ctx.with_user_workspace_memory_writer(writer);
+        }
+        ctx
     }
 
     /// Configures the Worker-local worktree owner.
     pub fn set_worktree_control(&self, control: Arc<dyn crate::WorktreeControl>) {
-        self.worktree_control.insert("default", control);
+        self.worktree_control.set(control);
     }
 
     pub fn set_agent_control(&self, control: Arc<dyn AgentControl>) {
-        self.agent_control.insert("default", control);
+        self.agent_control.set(control);
     }
 
     /// Configures the application-owned Goal/Loop operation port.
     /// Worker invocation composition may override it in ToolContext.
     pub fn set_automation_control(&self, control: Arc<dyn AutomationControl>) {
-        self.automation_control.insert("default", control);
+        self.automation_control.set(control);
     }
 
     pub fn set_image_store(&self, store: Arc<dyn crate::ToolImageStore>) {
-        self.image_store.insert("default", store);
+        self.image_store.set(store);
     }
 
     pub fn set_memory_reader(&self, reader: Arc<dyn MemoryReader>) {
-        self.memory_reader.insert("default", reader);
+        self.memory_reader.set(reader);
     }
 
     /// Configures the application-owned User Workspace Memory mutation capability.
     pub fn set_user_workspace_memory_writer(&self, writer: Arc<dyn UserWorkspaceMemoryWriter>) {
-        self.user_workspace_memory_writer.insert("default", writer);
+        self.user_workspace_memory_writer.set(writer);
     }
 
     /// Update the policy for the registry.
@@ -773,9 +771,7 @@ impl ToolExecutorPort for ToolRegistry {
     }
 
     fn image_store(&self) -> Option<Arc<dyn crate::ToolImageStore>> {
-        self.image_store
-            .get("default")
-            .map(|entry| entry.value().clone())
+        self.image_store.get()
     }
 
     fn tool_is_mutating(&self, name: &str) -> bool {

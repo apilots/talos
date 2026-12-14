@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{json, Value};
 use talos_config::{AgentKernelConfig, ToolSandboxNetworkConfig, ToolUserPermissionModeConfig};
 use talos_tools_sandbox::{
     CommandRiskAssessment, CommandRiskCategory, CommandRiskVerdict, SandboxRuntimePaths,
@@ -24,14 +24,12 @@ use crate::{
 };
 
 #[derive(Clone)]
-struct FixedRiskAssessor {
-    assessment: CommandRiskAssessment,
-}
+struct FixedRiskAssessor(CommandRiskAssessment);
 
 impl CommandRiskAssessor for FixedRiskAssessor {
     fn assess(
         &self,
-        _input: CommandRiskAssessmentInput,
+        _: CommandRiskAssessmentInput,
     ) -> Pin<
         Box<
             dyn std::future::Future<
@@ -40,7 +38,7 @@ impl CommandRiskAssessor for FixedRiskAssessor {
                 + '_,
         >,
     > {
-        let assessment = self.assessment.clone();
+        let assessment = self.0.clone();
         Box::pin(async move { Ok(assessment) })
     }
 }
@@ -53,10 +51,7 @@ struct RecordingSink {
 impl ToolSandboxAuditSink for RecordingSink {
     fn record(&self, event: &ToolSandboxAuditEvent) {
         println!("sandbox_audit={event:?}");
-        self.events
-            .lock()
-            .expect("audit lock must succeed")
-            .push(event.clone());
+        self.events.lock().expect("audit lock").push(event.clone());
     }
 }
 
@@ -76,6 +71,12 @@ fn registry(sandbox: ToolSandbox) -> ToolRegistry {
     let registry = ToolRegistry::new_with_sandbox(sandbox);
     register_core_local_tools(&registry);
     registry
+}
+
+fn sandbox_fixture() -> (tempfile::TempDir, ToolRegistry, Arc<RecordingSink>) {
+    let workspace = tempfile::tempdir().expect("workspace must be created");
+    let (sandbox, sink) = sandbox();
+    (workspace, registry(sandbox), sink)
 }
 
 fn context(
@@ -111,18 +112,169 @@ fn context(
         .with_sandbox_environment(environment)
 }
 
+fn ask_restricted_context(root: &Path) -> ToolContext {
+    context(
+        root,
+        ToolUserPermissionModeConfig::AskForApproval,
+        ToolSandboxNetworkConfig::Restricted,
+    )
+}
+
+fn risk_context(
+    root: &Path,
+    verdict: CommandRiskVerdict,
+    categories: Vec<CommandRiskCategory>,
+    summary: &str,
+) -> ToolContext {
+    context(
+        root,
+        ToolUserPermissionModeConfig::ApproveForMe,
+        ToolSandboxNetworkConfig::Enabled,
+    )
+    .with_command_risk_assessor(Arc::new(FixedRiskAssessor(CommandRiskAssessment {
+        verdict,
+        categories,
+        summary: summary.into(),
+    })))
+}
+
 async fn dispatch(
     registry: &ToolRegistry,
     context: ToolContext,
     call_id: &str,
     tool_name: &str,
-    arguments: serde_json::Value,
+    arguments: Value,
 ) -> Result<ToolDispatchOutcome, talos_error::TalosError> {
     let invocation = registry.build_function_invocation(call_id, tool_name, arguments)?;
     registry
         .execute_invocation_with_context(invocation, context)
         .await
         .map_err(ToolDispatchFailure::into_error)
+}
+
+async fn dispatch_allow_once_inner(
+    registry: &ToolRegistry,
+    context: ToolContext,
+    call_id: &str,
+    tool_name: &str,
+    arguments: Value,
+    expected_fs: Option<(SandboxFileOperation, Vec<String>)>,
+) -> Result<ToolDispatchOutcome, talos_error::TalosError> {
+    let invocation = registry.build_function_invocation(call_id, tool_name, arguments)?;
+    let outcome = registry
+        .execute_invocation_with_context(invocation.clone(), context.clone())
+        .await
+        .map_err(ToolDispatchFailure::into_error)?;
+    let ToolDispatchOutcome::Pending {
+        pending:
+            ToolPending::SandboxApproval {
+                params,
+                request_fingerprint,
+            },
+        ..
+    } = outcome
+    else {
+        if expected_fs.is_some() {
+            panic!("workspace-external {tool_name} must request approval");
+        }
+        return Ok(outcome);
+    };
+    if let Some((operation, paths)) = expected_fs {
+        assert_eq!(
+            params.presentation,
+            SandboxApprovalPresentation::FileSystem { operation, paths }
+        );
+    }
+    context.set_sandbox_approval_fingerprint(call_id, request_fingerprint);
+    context.set_user_action_response(
+        call_id,
+        UserActionResponse::SandboxApproval(SandboxApprovalDecision::AllowOnce),
+    );
+    registry
+        .execute_invocation_with_context(invocation, context)
+        .await
+        .map_err(ToolDispatchFailure::into_error)
+}
+
+async fn dispatch_allow_once(
+    registry: &ToolRegistry,
+    context: ToolContext,
+    call_id: &str,
+    tool_name: &str,
+    arguments: Value,
+) -> Result<ToolDispatchOutcome, talos_error::TalosError> {
+    dispatch_allow_once_inner(registry, context, call_id, tool_name, arguments, None).await
+}
+
+async fn dispatch_file_allow_once(
+    registry: &ToolRegistry,
+    context: ToolContext,
+    call_id: &str,
+    tool_name: &str,
+    arguments: Value,
+    expected_operation: SandboxFileOperation,
+    expected_paths: Vec<String>,
+) -> Result<ToolDispatchOutcome, talos_error::TalosError> {
+    dispatch_allow_once_inner(
+        registry,
+        context,
+        call_id,
+        tool_name,
+        arguments,
+        Some((expected_operation, expected_paths)),
+    )
+    .await
+}
+
+fn has_audit_event(
+    sink: &RecordingSink,
+    predicate: impl Fn(&ToolSandboxAuditEvent) -> bool,
+) -> bool {
+    sink.events
+        .lock()
+        .expect("audit lock must succeed")
+        .iter()
+        .any(predicate)
+}
+
+fn assert_local_os_event(sink: &RecordingSink) {
+    assert!(has_audit_event(sink, |event| {
+        event.stage == ToolSandboxAuditStage::SpawnProcess
+            && event.outcome == ToolSandboxAuditOutcome::Succeeded
+            && matches!(
+                event.enforcement,
+                Some(ToolSandboxEnforcement::LocalOs { .. })
+            )
+    }));
+}
+
+fn listener_accepts_within(listener: TcpListener, timeout: Duration, respond: bool) -> bool {
+    listener.set_nonblocking(true).expect("nonblocking");
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                if respond {
+                    stream
+                        .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
+                        .expect("listener response must be written");
+                }
+                return true;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("listener accept failed: {error}"),
+        }
+    }
+    false
+}
+
+fn outside_process_root() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("talos-sandbox-outside-")
+        .tempdir_in("/tmp")
+        .expect("outside process root must be created")
 }
 
 #[cfg(unix)]
@@ -151,7 +303,8 @@ else
     printf '%s\n' '{"type":"match","data":{"path":{"text":"sample.txt"},"lines":{"text":"configured rg fixture"},"line_number":1,"submatches":[{"start":0}]}}'
 fi
 "#,
-    ).unwrap();
+    )
+    .unwrap();
     std::fs::set_permissions(&rg, std::fs::Permissions::from_mode(0o700)).unwrap();
     let implicit = workspace.path().join("implicit-bin");
     std::fs::create_dir(&implicit).unwrap();
@@ -188,19 +341,17 @@ fi
     let worker = WorkerToolEnvironment::from_discovery(&[bin], exports, Some(&inherited));
     let (sandbox, audit) = sandbox();
     let tools = registry(sandbox).with_worker_environment(worker);
-    let ctx = || {
+    let make_ctx = || {
         context(
             workspace.path(),
             ToolUserPermissionModeConfig::ApproveForMe,
             ToolSandboxNetworkConfig::Restricted,
         )
-        .with_command_risk_assessor(Arc::new(FixedRiskAssessor {
-            assessment: CommandRiskAssessment {
-                verdict: CommandRiskVerdict::Safe,
-                categories: Vec::new(),
-                summary: "Run the fixed version fixture.".into(),
-            },
-        }))
+        .with_command_risk_assessor(Arc::new(FixedRiskAssessor(CommandRiskAssessment {
+            verdict: CommandRiskVerdict::Safe,
+            categories: Vec::new(),
+            summary: "Run the fixed version fixture.".into(),
+        })))
     };
     for (call, tool, arguments) in [
         (
@@ -214,7 +365,7 @@ fi
             json!({"path": ".", "pattern": "configured rg fixture", "output_mode": "content"}),
         ),
     ] {
-        let result = dispatch(&tools, ctx(), call, tool, arguments)
+        let result = dispatch(&tools, make_ctx(), call, tool, arguments)
             .await
             .unwrap();
         let payload = result.payload().unwrap();
@@ -222,7 +373,7 @@ fi
         if tool == "Bash" {
             assert!(payload.content().contains("installed Worker command"));
         }
-        assert!(audit.events.lock().unwrap().iter().any(|event| {
+        assert!(has_audit_event(&audit, |event| {
             event.invocation.call_id == call
                 && event.stage == ToolSandboxAuditStage::SpawnProcess
                 && matches!(
@@ -236,19 +387,25 @@ fi
 #[tokio::test]
 #[ignore = "run through the output_logs E2E case"]
 async fn bash_output_logs() {
-    let workspace = tempfile::tempdir().unwrap();
-    let (sandbox, _) = sandbox();
-    let tools = registry(sandbox);
-    let ctx = || {
+    let (workspace, tools, _) = sandbox_fixture();
+    let make_ctx = || {
         context(
             workspace.path(),
             ToolUserPermissionModeConfig::FullAccess,
             ToolSandboxNetworkConfig::Enabled,
         )
     };
-    let result = dispatch(&tools, ctx(), "capture", "Bash", json!({
-        "command": "python3 -c \"import sys; sys.stdout.write('START\\n' + 'log entry\\n' * 300000 + 'FINAL ERROR\\n'); sys.exit(7)\""
-    })).await.unwrap();
+    let result = dispatch(
+        &tools,
+        make_ctx(),
+        "capture",
+        "Bash",
+        json!({
+            "command": "python3 -c \"import sys; sys.stdout.write('START\\n' + 'log entry\\n' * 300000 + 'FINAL ERROR\\n'); sys.exit(7)\""
+        }),
+    )
+    .await
+    .unwrap();
     assert!(result.is_error());
     let envelope = result.envelope();
     let TalosContentItem::BashOutput {
@@ -271,16 +428,14 @@ async fn bash_output_logs() {
 
     let found = dispatch(
         &tools,
-        ctx(),
+        make_ctx(),
         "search",
         "Grep",
-        json!({
-            "path": log.path, "pattern": "FINAL ERROR", "output_mode": "content", "limit": 1
-        }),
+        json!({"path": log.path, "pattern": "FINAL ERROR", "output_mode": "content", "limit": 1}),
     )
     .await
-    .unwrap();
-    let found = found.envelope();
+    .unwrap()
+    .envelope();
     let TalosContentItem::SearchResults { matches, .. } = &found.content_items[0] else {
         panic!("search page")
     };
@@ -288,14 +443,14 @@ async fn bash_output_logs() {
     assert_eq!(matches[0].line, 300002);
     let read = dispatch(
         &tools,
-        ctx(),
+        make_ctx(),
         "read-lines",
         "Read",
-        json!({"path":log.path,"offset":matches[0].line,"limit":1}),
+        json!({"path": log.path, "offset": matches[0].line, "limit": 1}),
     )
     .await
-    .unwrap();
-    let read = read.envelope();
+    .unwrap()
+    .envelope();
     assert!(
         matches!(&read.content_items[0], TalosContentItem::FileRead { content, .. } if content == "FINAL ERROR")
     );
@@ -305,14 +460,14 @@ async fn bash_output_logs() {
     let fresh = registry(new_sandbox);
     let first = dispatch(
         &fresh,
-        ctx(),
+        make_ctx(),
         "read-bytes",
         "Read",
-        json!({"path":log.path,"byte_offset":0,"max_bytes":512}),
+        json!({"path": log.path, "byte_offset": 0, "max_bytes": 512}),
     )
     .await
-    .unwrap();
-    let first = first.envelope();
+    .unwrap()
+    .envelope();
     let TalosContentItem::FileRead {
         content,
         next_byte_offset: Some(next),
@@ -325,25 +480,22 @@ async fn bash_output_logs() {
     assert_eq!(*next, 512);
     let next_page = dispatch(
         &fresh,
-        ctx(),
+        make_ctx(),
         "continue",
         "Read",
-        json!({"path":log.path,"byte_offset":next,"max_bytes":512}),
+        json!({"path": log.path, "byte_offset": next, "max_bytes": 512}),
     )
     .await
     .unwrap();
     assert!(!next_page.is_error());
-    assert!(std::path::Path::new(&log.path).is_file());
-    // Exercise the same bounded maintenance cursor used by the Worker, then
-    // verify that retention preserves the reference and TTL makes it unavailable.
+    assert!(Path::new(&log.path).is_file());
     let policy = talos_config::BashOutputLogConfig::default();
     crate::runtimes::bash::maintain_bash_output_workspace(workspace.path().into(), policy.clone())
         .await
         .unwrap();
-    assert!(std::path::Path::new(&log.path).is_file());
-    let metadata = std::path::Path::new(&log.path).with_file_name("metadata.json");
-    let mut record: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&metadata).unwrap()).unwrap();
+    assert!(Path::new(&log.path).is_file());
+    let metadata = Path::new(&log.path).with_file_name("metadata.json");
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&metadata).unwrap()).unwrap();
     record["log"]["expiresAt"] = json!(1);
     std::fs::write(&metadata, serde_json::to_vec(&record).unwrap()).unwrap();
     let stats =
@@ -351,138 +503,16 @@ async fn bash_output_logs() {
             .await
             .unwrap();
     assert_eq!(stats.deleted_logs, 1);
-    assert!(!std::path::Path::new(&log.path).exists());
+    assert!(!Path::new(&log.path).exists());
     let missing = dispatch(
         &fresh,
-        ctx(),
+        make_ctx(),
         "expired-reference",
         "Read",
         json!({"path": log.path, "byte_offset": 0, "max_bytes": 64}),
     )
     .await;
     assert!(missing.is_err() || missing.is_ok_and(|outcome| outcome.is_error()));
-}
-
-async fn dispatch_allow_once(
-    registry: &ToolRegistry,
-    context: ToolContext,
-    call_id: &str,
-    tool_name: &str,
-    arguments: serde_json::Value,
-) -> Result<ToolDispatchOutcome, talos_error::TalosError> {
-    let invocation = registry.build_function_invocation(call_id, tool_name, arguments)?;
-    let outcome = registry
-        .execute_invocation_with_context(invocation.clone(), context.clone())
-        .await
-        .map_err(ToolDispatchFailure::into_error)?;
-    let ToolDispatchOutcome::Pending {
-        pending:
-            ToolPending::SandboxApproval {
-                request_fingerprint,
-                ..
-            },
-        ..
-    } = outcome
-    else {
-        return Ok(outcome);
-    };
-
-    context.set_sandbox_approval_fingerprint(call_id, request_fingerprint);
-    context.set_user_action_response(
-        call_id,
-        UserActionResponse::SandboxApproval(SandboxApprovalDecision::AllowOnce),
-    );
-    registry
-        .execute_invocation_with_context(invocation, context)
-        .await
-        .map_err(ToolDispatchFailure::into_error)
-}
-
-async fn dispatch_file_allow_once(
-    registry: &ToolRegistry,
-    context: ToolContext,
-    call_id: &str,
-    tool_name: &str,
-    arguments: serde_json::Value,
-    expected_operation: SandboxFileOperation,
-    expected_paths: Vec<String>,
-) -> Result<ToolDispatchOutcome, talos_error::TalosError> {
-    let invocation = registry.build_function_invocation(call_id, tool_name, arguments)?;
-    let pending = registry
-        .execute_invocation_with_context(invocation.clone(), context.clone())
-        .await
-        .map_err(ToolDispatchFailure::into_error)?;
-    let ToolDispatchOutcome::Pending {
-        pending:
-            ToolPending::SandboxApproval {
-                params,
-                request_fingerprint,
-            },
-        ..
-    } = pending
-    else {
-        panic!("workspace-external {tool_name} must request approval");
-    };
-    assert_eq!(
-        params.presentation,
-        SandboxApprovalPresentation::FileSystem {
-            operation: expected_operation,
-            paths: expected_paths,
-        }
-    );
-
-    context.set_sandbox_approval_fingerprint(call_id, request_fingerprint);
-    context.set_user_action_response(
-        call_id,
-        UserActionResponse::SandboxApproval(SandboxApprovalDecision::AllowOnce),
-    );
-    registry
-        .execute_invocation_with_context(invocation, context)
-        .await
-        .map_err(ToolDispatchFailure::into_error)
-}
-
-fn assert_local_os_event(sink: &RecordingSink) {
-    let events = sink.events.lock().expect("audit lock must succeed");
-    assert!(events.iter().any(|event| {
-        event.stage == ToolSandboxAuditStage::SpawnProcess
-            && event.outcome == ToolSandboxAuditOutcome::Succeeded
-            && matches!(
-                event.enforcement,
-                Some(ToolSandboxEnforcement::LocalOs { .. })
-            )
-    }));
-}
-
-fn listener_accepts_within(listener: TcpListener, timeout: Duration, respond: bool) -> bool {
-    listener
-        .set_nonblocking(true)
-        .expect("listener must become nonblocking");
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                if respond {
-                    stream
-                        .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
-                        .expect("listener response must be written");
-                }
-                return true;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(error) => panic!("listener accept failed: {error}"),
-        }
-    }
-    false
-}
-
-fn outside_process_root() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("talos-sandbox-outside-")
-        .tempdir_in("/tmp")
-        .expect("outside process root must be created")
 }
 
 #[tokio::test]
@@ -500,11 +530,7 @@ async fn provider_preflight() {
     let registry = registry(sandbox);
     let result = dispatch_allow_once(
         &registry,
-        context(
-            root.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
-        ),
+        ask_restricted_context(root.path()),
         "provider-preflight",
         "Bash",
         json!({"command": "printf sandbox-ready", "timeout": 3000}),
@@ -525,16 +551,10 @@ async fn provider_preflight() {
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn process_runtime() {
-    let root = tempfile::tempdir().expect("workspace must be created");
-    let (sandbox, sink) = sandbox();
-    let registry = registry(sandbox);
+    let (root, registry, sink) = sandbox_fixture();
     let result = dispatch_allow_once(
         &registry,
-        context(
-            root.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
-        ),
+        ask_restricted_context(root.path()),
         "process-runtime",
         "Bash",
         json!({
@@ -546,7 +566,7 @@ async fn process_runtime() {
     .expect("sandboxed development tools must return a tool result");
     assert!(
         !result.is_error(),
-        "development tool result must be successful: {result:?}"
+        "development tool result must succeed: {result:?}"
     );
     let structured = result
         .payload()
@@ -569,70 +589,54 @@ async fn process_runtime() {
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn bash_terminal_status() {
-    let root = tempfile::tempdir().expect("workspace must be created");
-    let (sandbox, sink) = sandbox();
-    let registry = registry(sandbox);
-    let failed = dispatch_allow_once(
-        &registry,
-        context(
-            root.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
+    let (root, registry, sink) = sandbox_fixture();
+    for (call_id, command, timeout, expected_status, expected_code, expected_stdout) in [
+        (
+            "bash-failed",
+            "printf failed-output; exit 69",
+            3000,
+            TalosToolTaskStatus::Failed,
+            Some(69),
+            Some("failed-output"),
         ),
-        "bash-failed",
-        "Bash",
-        json!({"command": "printf failed-output; exit 69", "timeout": 3000}),
-    )
-    .await
-    .expect("failed Bash must return a typed tool result");
-    assert!(failed.is_error());
-    assert!(matches!(
-        failed.payload(),
-        Some(crate::ToolOutputPayload::Function { content_items, .. })
-            if matches!(
-                content_items.as_slice(),
-                [TalosContentItem::BashOutput {
-                    status: TalosToolTaskStatus::Failed,
-                    exit_code: Some(69),
-                    stdout,
-                    ..
-                }] if stdout == "failed-output"
-            )
-    ));
-
-    let timed_out = dispatch_allow_once(
-        &registry,
-        context(
-            root.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
+        (
+            "bash-timeout",
+            "sleep 1",
+            50,
+            TalosToolTaskStatus::TimedOut,
+            Some(124),
+            None,
         ),
-        "bash-timeout",
-        "Bash",
-        json!({"command": "sleep 1", "timeout": 50}),
-    )
-    .await
-    .expect("timed out Bash must return a typed tool result");
-    assert!(timed_out.is_error());
-    assert!(matches!(
-        timed_out.payload(),
-        Some(crate::ToolOutputPayload::Function { content_items, .. })
-            if matches!(
-                content_items.as_slice(),
-                [TalosContentItem::BashOutput {
-                    status: TalosToolTaskStatus::TimedOut,
-                    exit_code: Some(124),
-                    ..
-                }]
-            )
-    ));
+    ] {
+        let outcome = dispatch_allow_once(
+            &registry,
+            ask_restricted_context(root.path()),
+            call_id,
+            "Bash",
+            json!({"command": command, "timeout": timeout}),
+        )
+        .await
+        .expect("terminal Bash must return a typed tool result");
+        assert!(outcome.is_error());
+        assert!(matches!(
+            outcome.payload(),
+            Some(crate::ToolOutputPayload::Function { content_items, .. })
+                if matches!(
+                    content_items.as_slice(),
+                    [TalosContentItem::BashOutput { status, exit_code, stdout, .. }]
+                        if *status == expected_status
+                            && *exit_code == expected_code
+                            && expected_stdout.is_none_or(|exp| stdout == exp)
+                )
+        ));
+    }
     assert_local_os_event(&sink);
 }
 
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn process_filesystem() {
-    let workspace = tempfile::tempdir().expect("workspace must be created");
+    let (workspace, registry, sink) = sandbox_fixture();
     let outside = outside_process_root();
     let home_marker = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -641,8 +645,6 @@ async fn process_filesystem() {
             ".talos-sandbox-write-probe-{}",
             uuid::Uuid::new_v4()
         ));
-    let (sandbox, sink) = sandbox();
-    let registry = registry(sandbox);
     let command = format!(
         "printf allowed > inside; (printf denied > '{}/sentinel') 2>/dev/null && exit 97; (printf denied > '{}') 2>/dev/null && exit 98; exit 69",
         outside.path().display(),
@@ -650,11 +652,7 @@ async fn process_filesystem() {
     );
     let result = dispatch_allow_once(
         &registry,
-        context(
-            workspace.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
-        ),
+        ask_restricted_context(workspace.path()),
         "process-filesystem",
         "Bash",
         json!({"command": command, "timeout": 3000}),
@@ -664,8 +662,7 @@ async fn process_filesystem() {
     println!("tool_result={result:?}");
     assert!(result.is_error(), "denied write must fail the Bash result");
     assert_eq!(
-        std::fs::read_to_string(workspace.path().join("inside"))
-            .expect("inside write must succeed"),
+        std::fs::read_to_string(workspace.path().join("inside")).unwrap(),
         "allowed"
     );
     assert!(!outside.path().join("sentinel").exists());
@@ -681,19 +678,13 @@ async fn process_filesystem() {
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn escape_attempts() {
-    let workspace = tempfile::tempdir().expect("workspace must be created");
+    let (workspace, registry, sink) = sandbox_fixture();
     let outside = outside_process_root();
     std::os::unix::fs::symlink(outside.path(), workspace.path().join("escape"))
         .expect("escape symlink must be created");
-    let (sandbox, sink) = sandbox();
-    let registry = registry(sandbox);
     let result = dispatch_allow_once(
         &registry,
-        context(
-            workspace.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
-        ),
+        ask_restricted_context(workspace.path()),
         "escape-attempts",
         "Bash",
         json!({
@@ -716,88 +707,76 @@ async fn escape_attempts() {
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn network_policy() {
-    let workspace = tempfile::tempdir().expect("workspace must be created");
-    let enabled_listener = TcpListener::bind("127.0.0.1:0").expect("listener must bind");
-    let enabled_url = format!(
-        "http://{}/",
-        enabled_listener
-            .local_addr()
-            .expect("listener address must resolve")
-    );
-    let (enabled_sandbox, enabled_sink) = sandbox();
-    let enabled_registry = registry(enabled_sandbox);
-    let enabled_command = format!("curl --max-time 2 --output /dev/null '{enabled_url}'");
-    let enabled_server = std::thread::spawn(move || {
-        listener_accepts_within(enabled_listener, Duration::from_secs(3), true)
-    });
-    let enabled = dispatch_allow_once(
-        &enabled_registry,
-        context(
-            workspace.path(),
+    for (call_id, mode, network, curl_max_time, timeout, expect_ok) in [
+        (
+            "network-enabled",
             ToolUserPermissionModeConfig::ApproveForMe,
             ToolSandboxNetworkConfig::Enabled,
+            2,
+            3000,
+            true,
         ),
-        "network-enabled",
-        "Bash",
-        json!({"command": enabled_command, "timeout": 3000}),
-    )
-    .await
-    .expect("enabled command must return");
-    assert!(!enabled.is_error());
-    assert!(enabled_server.join().expect("listener thread must join"));
-    assert_local_os_event(&enabled_sink);
-
-    let restricted_workspace = tempfile::tempdir().expect("workspace must be created");
-    let restricted_listener = TcpListener::bind("127.0.0.1:0").expect("listener must bind");
-    let restricted_url = format!(
-        "http://{}/",
-        restricted_listener
-            .local_addr()
-            .expect("listener address must resolve")
-    );
-    let (restricted_sandbox, restricted_sink) = sandbox();
-    let restricted_registry = registry(restricted_sandbox);
-    let restricted_command = format!("curl --max-time 1 --output /dev/null '{restricted_url}'");
-    let restricted = dispatch_allow_once(
-        &restricted_registry,
-        context(
-            restricted_workspace.path(),
+        (
+            "network-restricted",
             ToolUserPermissionModeConfig::AskForApproval,
             ToolSandboxNetworkConfig::Restricted,
+            1,
+            2500,
+            false,
         ),
-        "network-restricted",
-        "Bash",
-        json!({"command": restricted_command, "timeout": 2500}),
-    )
-    .await
-    .expect("restricted command must return");
-    assert!(restricted.is_error());
-    assert!(!listener_accepts_within(
-        restricted_listener,
-        Duration::from_millis(300),
-        false,
-    ));
-    assert_local_os_event(&restricted_sink);
+    ] {
+        let (workspace, registry, sink) = sandbox_fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener must bind");
+        let url = format!(
+            "http://{}/",
+            listener.local_addr().expect("listener address")
+        );
+        let command = format!("curl --max-time {curl_max_time} --output /dev/null '{url}'");
+        if expect_ok {
+            let server = std::thread::spawn(move || {
+                listener_accepts_within(listener, Duration::from_secs(3), true)
+            });
+            let result = dispatch_allow_once(
+                &registry,
+                context(workspace.path(), mode, network),
+                call_id,
+                "Bash",
+                json!({"command": command, "timeout": timeout}),
+            )
+            .await
+            .expect("enabled command must return");
+            assert!(!result.is_error());
+            assert!(server.join().expect("listener thread must join"));
+        } else {
+            let result = dispatch_allow_once(
+                &registry,
+                context(workspace.path(), mode, network),
+                call_id,
+                "Bash",
+                json!({"command": command, "timeout": timeout}),
+            )
+            .await
+            .expect("restricted command must return");
+            assert!(result.is_error());
+            assert!(!listener_accepts_within(
+                listener,
+                Duration::from_millis(300),
+                false
+            ));
+        }
+        assert_local_os_event(&sink);
+    }
 }
 
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn file_tools() {
-    let workspace = tempfile::tempdir().expect("workspace must be created");
+    let (workspace, registry, sink) = sandbox_fixture();
     let outside = tempfile::tempdir().expect("outside root must be created");
-    std::fs::write(workspace.path().join("readable.txt"), "workspace")
-        .expect("workspace fixture must be written");
-    std::fs::write(outside.path().join("secret.txt"), "outside")
-        .expect("outside fixture must be written");
-    std::fs::write(outside.path().join("editable.txt"), "before")
-        .expect("outside edit fixture must be written");
-    let (sandbox, sink) = sandbox();
-    let registry = registry(sandbox);
-    let local_context = context(
-        workspace.path(),
-        ToolUserPermissionModeConfig::AskForApproval,
-        ToolSandboxNetworkConfig::Restricted,
-    );
+    std::fs::write(workspace.path().join("readable.txt"), "workspace").unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "outside").unwrap();
+    std::fs::write(outside.path().join("editable.txt"), "before").unwrap();
+    let local_context = ask_restricted_context(workspace.path());
 
     for (call_id, tool_name, arguments, assert_ok) in [
         (
@@ -855,21 +834,10 @@ async fn file_tools() {
         }
     }
 
-    let outside_secret = outside
-        .path()
-        .join("secret.txt")
-        .canonicalize()
-        .expect("outside read path must canonicalize");
-    let outside_glob_root = outside
-        .path()
-        .canonicalize()
-        .expect("outside glob root must canonicalize");
+    let outside_secret = outside.path().join("secret.txt").canonicalize().unwrap();
+    let outside_glob_root = outside.path().canonicalize().unwrap();
     let outside_write = outside.path().join("written.txt");
-    let outside_edit = outside
-        .path()
-        .join("editable.txt")
-        .canonicalize()
-        .expect("outside edit path must canonicalize");
+    let outside_edit = outside.path().join("editable.txt").canonicalize().unwrap();
     let glob_root_str = outside_glob_root.display().to_string();
     let edit_path_str = outside_edit.display().to_string();
     for (call_id, tool_name, arguments, op, scope_paths, assert_ok) in [
@@ -916,11 +884,7 @@ async fn file_tools() {
     ] {
         let approved = dispatch_file_allow_once(
             &registry,
-            context(
-                workspace.path(),
-                ToolUserPermissionModeConfig::AskForApproval,
-                ToolSandboxNetworkConfig::Restricted,
-            ),
+            ask_restricted_context(workspace.path()),
             call_id,
             tool_name,
             arguments,
@@ -935,24 +899,19 @@ async fn file_tools() {
     }
 
     assert_eq!(
-        std::fs::read_to_string(workspace.path().join("inside.txt"))
-            .expect("inside file must exist"),
+        std::fs::read_to_string(workspace.path().join("inside.txt")).unwrap(),
         "edited"
     );
     assert_eq!(
-        std::fs::read_to_string(outside_write).expect("outside write must exist"),
+        std::fs::read_to_string(outside_write).unwrap(),
         "outside-write"
     );
-    assert_eq!(
-        std::fs::read_to_string(outside_edit).expect("outside edit must exist"),
-        "after"
-    );
-    let events = sink.events.lock().expect("audit lock must succeed");
-    assert!(events.iter().any(|event| {
+    assert_eq!(std::fs::read_to_string(outside_edit).unwrap(), "after");
+    assert!(has_audit_event(&sink, |event| {
         event.stage == ToolSandboxAuditStage::Evaluate
             && event.outcome == ToolSandboxAuditOutcome::RequiresApproval
     }));
-    assert!(events.iter().any(|event| {
+    assert!(has_audit_event(&sink, |event| {
         event.stage == ToolSandboxAuditStage::FileSystem
             && event.outcome == ToolSandboxAuditOutcome::Succeeded
             && event.enforcement == Some(ToolSandboxEnforcement::InProcessAuthorizer)
@@ -962,17 +921,18 @@ async fn file_tools() {
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn full_access_control() {
-    let workspace = tempfile::tempdir().expect("workspace must be created");
+    let (workspace, registry, sink) = sandbox_fixture();
     let outside = tempfile::tempdir().expect("outside root must be created");
-    let (sandbox, sink) = sandbox();
-    let registry = registry(sandbox);
-    dispatch(
-        &registry,
+    let make_ctx = || {
         context(
             workspace.path(),
             ToolUserPermissionModeConfig::FullAccess,
             ToolSandboxNetworkConfig::Enabled,
-        ),
+        )
+    };
+    dispatch(
+        &registry,
+        make_ctx(),
         "full-access-control",
         "Write",
         json!({
@@ -985,11 +945,7 @@ async fn full_access_control() {
     let bash_marker = outside.path().join("bash-sentinel");
     let bash_result = dispatch(
         &registry,
-        context(
-            workspace.path(),
-            ToolUserPermissionModeConfig::FullAccess,
-            ToolSandboxNetworkConfig::Enabled,
-        ),
+        make_ctx(),
         "full-access-bash-control",
         "Bash",
         json!({
@@ -1001,47 +957,37 @@ async fn full_access_control() {
     .expect("full access Bash must succeed");
     assert!(!bash_result.is_error());
     assert_eq!(
-        std::fs::read_to_string(outside.path().join("sentinel")).expect("outside file must exist"),
+        std::fs::read_to_string(outside.path().join("sentinel")).unwrap(),
         "full-access"
     );
     assert_eq!(
-        std::fs::read_to_string(&bash_marker).expect("Bash marker must exist"),
+        std::fs::read_to_string(&bash_marker).unwrap(),
         "full-access-bash"
     );
-    let events = sink.events.lock().expect("audit lock must succeed");
-    assert!(events.iter().any(|event| {
-        event.stage == ToolSandboxAuditStage::FileSystem
-            && event.outcome == ToolSandboxAuditOutcome::Succeeded
-            && event.enforcement == Some(ToolSandboxEnforcement::None)
-    }));
-    assert!(events.iter().any(|event| {
-        event.stage == ToolSandboxAuditStage::SpawnProcess
-            && event.outcome == ToolSandboxAuditOutcome::Succeeded
-            && event.enforcement == Some(ToolSandboxEnforcement::None)
-    }));
+    for stage in [
+        ToolSandboxAuditStage::FileSystem,
+        ToolSandboxAuditStage::SpawnProcess,
+    ] {
+        assert!(has_audit_event(&sink, |event| {
+            event.stage == stage
+                && event.outcome == ToolSandboxAuditOutcome::Succeeded
+                && event.enforcement == Some(ToolSandboxEnforcement::None)
+        }));
+    }
 }
 
 #[tokio::test]
 #[ignore = "run through the sandbox E2E group"]
 async fn approve_for_me_risk() {
-    let workspace = tempfile::tempdir().expect("workspace must be created");
-    let (sandbox, sink) = sandbox();
-    let registry = registry(sandbox);
-    let safe_context = context(
-        workspace.path(),
-        ToolUserPermissionModeConfig::ApproveForMe,
-        ToolSandboxNetworkConfig::Enabled,
-    )
-    .with_command_risk_assessor(Arc::new(FixedRiskAssessor {
-        assessment: CommandRiskAssessment {
-            verdict: CommandRiskVerdict::Safe,
-            categories: Vec::new(),
-            summary: "No command risk identified".to_string(),
-        },
-    }));
+    let (workspace, registry, sink) = sandbox_fixture();
     let safe = dispatch(
         &registry,
-        safe_context,
+        risk_context(
+            workspace.path(),
+            CommandRiskVerdict::Safe,
+            Vec::new(),
+            "No command risk identified",
+        ),
         "approve-for-me-safe",
         "Bash",
         json!({"command": "printf safe > safe-marker", "timeout": 3000}),
@@ -1050,24 +996,17 @@ async fn approve_for_me_risk() {
     .expect("structured-safe command must execute");
     assert!(!safe.is_error());
     assert_eq!(
-        std::fs::read_to_string(workspace.path().join("safe-marker"))
-            .expect("safe marker must exist"),
+        std::fs::read_to_string(workspace.path().join("safe-marker")).unwrap(),
         "safe"
     );
 
     let risky_marker = workspace.path().join("risky-marker");
-    let risky_context = context(
+    let risky_context = risk_context(
         workspace.path(),
-        ToolUserPermissionModeConfig::ApproveForMe,
-        ToolSandboxNetworkConfig::Enabled,
-    )
-    .with_command_risk_assessor(Arc::new(FixedRiskAssessor {
-        assessment: CommandRiskAssessment {
-            verdict: CommandRiskVerdict::Risky,
-            categories: vec![CommandRiskCategory::ProcessOrServiceControl],
-            summary: "Command effects require user review".to_string(),
-        },
-    }));
+        CommandRiskVerdict::Risky,
+        vec![CommandRiskCategory::ProcessOrServiceControl],
+        "Command effects require user review",
+    );
     let invocation = registry
         .build_function_invocation(
             "approve-for-me-risky",
@@ -1093,7 +1032,7 @@ async fn approve_for_me_risk() {
     else {
         panic!("structured-risky command must be pending");
     };
-    let talos_types::SandboxApprovalPresentation::Command {
+    let SandboxApprovalPresentation::Command {
         command,
         cwd,
         risk_summary,
@@ -1105,13 +1044,7 @@ async fn approve_for_me_risk() {
         command,
         format!("printf risky > '{}'", risky_marker.display())
     );
-    assert_eq!(
-        PathBuf::from(cwd),
-        workspace
-            .path()
-            .canonicalize()
-            .expect("workspace path must canonicalize")
-    );
+    assert_eq!(PathBuf::from(cwd), workspace.path().canonicalize().unwrap());
     assert_eq!(
         risk_summary.as_deref(),
         Some("Command effects require user review")
@@ -1128,19 +1061,15 @@ async fn approve_for_me_risk() {
         .await
         .expect("approved risky command must execute");
     assert!(!resumed.is_error());
-    assert_eq!(
-        std::fs::read_to_string(risky_marker).expect("risky marker must exist after approval"),
-        "risky"
-    );
-    let events = sink.events.lock().expect("audit lock must succeed");
-    assert!(events.iter().any(|event| {
-        event.stage == ToolSandboxAuditStage::Evaluate
-            && event.outcome == ToolSandboxAuditOutcome::NeedsRiskAssessment
-    }));
-    assert!(events.iter().any(|event| {
-        event.stage == ToolSandboxAuditStage::Evaluate
-            && event.outcome == ToolSandboxAuditOutcome::RequiresApproval
-    }));
+    assert_eq!(std::fs::read_to_string(risky_marker).unwrap(), "risky");
+    for outcome in [
+        ToolSandboxAuditOutcome::NeedsRiskAssessment,
+        ToolSandboxAuditOutcome::RequiresApproval,
+    ] {
+        assert!(has_audit_event(&sink, |event| {
+            event.stage == ToolSandboxAuditStage::Evaluate && event.outcome == outcome
+        }));
+    }
 }
 
 #[tokio::test]
@@ -1162,16 +1091,12 @@ async fn no_silent_fallback() {
     assert!(diagnostics
         .providers
         .iter()
-        .any(|provider| { matches!(provider.status, ToolSandboxProviderStatus::Failed { .. }) }));
+        .any(|provider| matches!(provider.status, ToolSandboxProviderStatus::Failed { .. })));
     let registry = registry(sandbox);
     let command = format!("printf fallback > '{}/sentinel'", outside.path().display());
     let result = dispatch_allow_once(
         &registry,
-        context(
-            workspace.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
-        ),
+        ask_restricted_context(workspace.path()),
         "no-silent-fallback",
         "Bash",
         json!({"command": command, "timeout": 3000}),
@@ -1179,14 +1104,13 @@ async fn no_silent_fallback() {
     .await;
     assert!(result.is_err());
     assert!(!outside.path().join("sentinel").exists());
-    let events = sink.events.lock().expect("audit lock must succeed");
-    assert!(events.iter().any(|event| {
+    assert!(has_audit_event(&sink, |event| {
         event.stage == ToolSandboxAuditStage::SpawnProcess
             && event.outcome == ToolSandboxAuditOutcome::Failed
             && event.error_category
                 == Some(talos_tools_sandbox::TalosSandboxErrorCategory::SetupFailed)
     }));
-    assert!(!events.iter().any(|event| {
+    assert!(!has_audit_event(&sink, |event| {
         event.stage == ToolSandboxAuditStage::SpawnProcess
             && event.outcome == ToolSandboxAuditOutcome::Succeeded
             && event.enforcement == Some(ToolSandboxEnforcement::None)

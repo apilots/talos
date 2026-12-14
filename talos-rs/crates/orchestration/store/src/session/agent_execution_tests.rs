@@ -140,9 +140,10 @@ fn waiting(sequence: u64, action_id: &str) -> AgentEvent {
 }
 
 fn session_record() -> SessionRecord {
-    let mut record = crate::test_support::test_session_record("session-1");
-    record.title = "Agent execution".into();
-    record
+    SessionRecord {
+        title: "Agent execution".into(),
+        ..crate::test_support::test_session_record("session-1")
+    }
 }
 
 #[tokio::test]
@@ -485,6 +486,50 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
     );
 }
 
+fn tokens(input_tokens: u32, output_tokens: u32) -> TokenUsage {
+    TokenUsage {
+        input_tokens,
+        output_tokens,
+        reasoning_tokens: None,
+        total_tokens: input_tokens + output_tokens,
+        cache_creation_input_tokens: None,
+        cache_read_input_tokens: None,
+    }
+}
+
+fn metrics_3_2() -> AgentRunMetrics {
+    AgentRunMetrics {
+        usage: tokens(3, 2),
+        context: ContextUsage::new(9, 32, 24, 10),
+        ..AgentRunMetrics::default()
+    }
+}
+
+async fn reserve_turn_cmd(
+    store: &DatabaseSessionStore,
+    n: usize,
+    now: i64,
+    lease_expires_at: i64,
+    record_expires_at: i64,
+) -> IdempotencyReservation {
+    store
+        .reserve_command(CommandReservation {
+            session_id: "session-1".to_string(),
+            command: IdempotentCommand::TurnSubmission,
+            idempotency_key: "command-1".to_string(),
+            request_hash: format!("hash-{n}"),
+            request_id: format!("request-{n}"),
+            turn_id: format!("turn-{n}"),
+            message_id: format!("message-{n}"),
+            lease_id: format!("lease-{n}"),
+            now,
+            lease_expires_at,
+            record_expires_at: Some(record_expires_at),
+        })
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn terminal_settlement_and_compaction_usage_update_disjoint_session_state() {
     let mut original = session_record();
@@ -501,32 +546,12 @@ async fn terminal_settlement_and_compaction_usage_update_disjoint_session_state(
             .context,
         original.usage.context,
     );
-    let metrics = AgentRunMetrics {
-        usage: TokenUsage {
-            input_tokens: 3,
-            output_tokens: 2,
-            reasoning_tokens: None,
-            total_tokens: 5,
-            cache_creation_input_tokens: None,
-            cache_read_input_tokens: None,
-        },
-        context: ContextUsage::new(9, 32, 24, 10),
-        ..AgentRunMetrics::default()
-    };
-
+    let metrics = metrics_3_2();
     store.complete_turn(3, metrics.clone()).await;
-    let compaction_usage = TokenUsage {
-        input_tokens: 1,
-        output_tokens: 1,
-        reasoning_tokens: None,
-        total_tokens: 2,
-        cache_creation_input_tokens: None,
-        cache_read_input_tokens: None,
-    };
     store
         .accumulate_session_usage(AccumulateSessionUsageParams {
             session_id: "session-1".to_string(),
-            tokens: compaction_usage,
+            tokens: tokens(1, 1),
             last_activity: 20,
         })
         .await
@@ -545,20 +570,7 @@ async fn terminal_settlement_and_compaction_usage_update_disjoint_session_state(
             session.usage.context,
             store.get_agent_active_turn("session-1").await.unwrap(),
         ),
-        (
-            2,
-            1,
-            TokenUsage {
-                input_tokens: 4,
-                output_tokens: 3,
-                reasoning_tokens: None,
-                total_tokens: 7,
-                cache_creation_input_tokens: None,
-                cache_read_input_tokens: None,
-            },
-            metrics.context,
-            None,
-        )
+        (2, 1, tokens(4, 3), metrics.context, None)
     );
 }
 
@@ -566,22 +578,7 @@ async fn terminal_settlement_and_compaction_usage_update_disjoint_session_state(
 async fn session_clear_hides_history_retains_pending_facts_and_resets_summary() {
     let original = session_record();
     let store = store_with_record(original.clone()).await;
-    let reservation = store
-        .reserve_command(CommandReservation {
-            session_id: "session-1".to_string(),
-            command: IdempotentCommand::TurnSubmission,
-            idempotency_key: "command-1".to_string(),
-            request_hash: "hash-1".to_string(),
-            request_id: "request-1".to_string(),
-            turn_id: "turn-1".to_string(),
-            message_id: "message-1".to_string(),
-            lease_id: "lease-1".to_string(),
-            now: 10,
-            lease_expires_at: 20,
-            record_expires_at: Some(100),
-        })
-        .await
-        .unwrap();
+    let reservation = reserve_turn_cmd(&store, 1, 10, 20, 100).await;
     let IdempotencyReservation::Reserved(lease) = reservation else {
         panic!("fresh Session command must reserve its idempotency key");
     };
@@ -592,19 +589,7 @@ async fn session_clear_hides_history_retains_pending_facts_and_resets_summary() 
         })
         .await
         .unwrap();
-    let metrics = AgentRunMetrics {
-        usage: TokenUsage {
-            input_tokens: 3,
-            output_tokens: 2,
-            reasoning_tokens: None,
-            total_tokens: 5,
-            cache_creation_input_tokens: None,
-            cache_read_input_tokens: None,
-        },
-        context: ContextUsage::new(9, 32, 24, 10),
-        ..AgentRunMetrics::default()
-    };
-    let terminal = store.complete_turn(3, metrics).await;
+    let terminal = store.complete_turn(3, metrics_3_2()).await;
     store
         .advance_memory_processed_until_event_seq(
             "session-1",
@@ -656,22 +641,7 @@ async fn session_clear_hides_history_retains_pending_facts_and_resets_summary() 
         None
     );
     assert!(matches!(
-        store
-            .reserve_command(CommandReservation {
-                session_id: "session-1".to_string(),
-                command: IdempotentCommand::TurnSubmission,
-                idempotency_key: "command-1".to_string(),
-                request_hash: "hash-2".to_string(),
-                request_id: "request-2".to_string(),
-                turn_id: "turn-2".to_string(),
-                message_id: "message-2".to_string(),
-                lease_id: "lease-2".to_string(),
-                now: 200,
-                lease_expires_at: 210,
-                record_expires_at: Some(300),
-            })
-            .await
-            .unwrap(),
+        reserve_turn_cmd(&store, 2, 200, 210, 300).await,
         IdempotencyReservation::Reserved(_)
     ));
 }

@@ -66,32 +66,35 @@ fn task() -> SessionLoop {
         updated_at: 1,
     }
 }
+fn user_msg_event(seq: u64, occurred_at: i64, message_id: &str) -> AgentEvent {
+    AgentEvent {
+        identity: AgentTurnRef::new("s", "t"),
+        sequence: seq,
+        occurred_at,
+        payload: AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: message_id.into(),
+            turn_id: "t".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: occurred_at,
+            completed_at: Some(occurred_at),
+        }),
+    }
+}
+
 async fn admit(f: &Fixture, origin: Option<AutomationTurnOrigin>) -> TalosResult<()> {
-    let identity = AgentTurnRef::new("s", "t");
     f.session
         .project_test_events(TestWorkerEvents {
             automation_origin: origin,
             ..TestWorkerEvents::new(vec![
                 AgentEvent {
-                    identity: identity.clone(),
+                    identity: AgentTurnRef::new("s", "t"),
                     sequence: 1,
                     occurred_at: 1,
                     payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
                 },
-                AgentEvent {
-                    identity,
-                    sequence: 2,
-                    occurred_at: 1,
-                    payload: AgentEventPayload::MessageCompleted(AgentMessage {
-                        message_id: "m".into(),
-                        turn_id: "t".into(),
-                        role: AgentMessageRole::User,
-                        status: AgentMessageStatus::Completed,
-                        blocks: vec![],
-                        created_at: 1,
-                        completed_at: Some(1),
-                    }),
-                },
+                user_msg_event(2, 1, "m"),
             ])
         })
         .await
@@ -158,20 +161,11 @@ async fn later_user_steer_does_not_inherit_triggering_input_origin() {
         .unwrap();
     let _active = f.session.get_agent_active_turn("s").await.unwrap().unwrap();
     f.session
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity: identity.clone(),
-            sequence: 3,
-            occurred_at: 2,
-            payload: AgentEventPayload::MessageCompleted(AgentMessage {
-                message_id: "steer-message".into(),
-                turn_id: "t".into(),
-                role: AgentMessageRole::User,
-                status: AgentMessageStatus::Completed,
-                blocks: vec![],
-                created_at: 2,
-                completed_at: Some(2),
-            }),
-        }]))
+        .project_test_events(TestWorkerEvents::new(vec![user_msg_event(
+            3,
+            2,
+            "steer-message",
+        )]))
         .await
         .unwrap();
     let binding = f.automation.input_origin(&identity).await.unwrap().unwrap();

@@ -97,6 +97,27 @@ impl SqliteStorage {
         self.begin_write(self.lock_writer().await).await
     }
 
+    /// Execute an async operation inside `SqliteWriteTransaction`, logging any rollback failure
+    /// separately while returning the original operation error.
+    pub async fn with_write_tx<T>(
+        &self,
+        operation: impl AsyncFnOnce(&mut SqliteWriteTransaction) -> TalosResult<T>,
+    ) -> TalosResult<T> {
+        let mut tx = self.write_transaction().await?;
+        match operation(&mut tx).await {
+            Ok(value) => {
+                tx.commit().await?;
+                Ok(value)
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    talos_logging::report_error(&rollback_err);
+                }
+                Err(err)
+            }
+        }
+    }
+
     async fn begin_write(&self, guard: OwnedMutexGuard<()>) -> TalosResult<SqliteWriteTransaction> {
         let mut transaction = SqliteWriteTransaction::begin(&self.pool).await?;
         transaction._write_guard = Some(guard);

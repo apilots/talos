@@ -7,6 +7,10 @@ use talos_storage::{Row, Storage};
 use talos_types::{ProjectPatch, ProjectStatus};
 
 use super::ProjectRecord;
+use crate::sqlite_helpers::{talos_error_is_unique_violation, StorageQueryExt, StorageRowExt};
+
+const PROJECT_SELECT: &str = "SELECT p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at, COUNT(s.session_key) AS session_count FROM projects p LEFT JOIN sessions s ON s.project_id = p.project_id";
+const PROJECT_GROUP_BY: &str = "GROUP BY p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at";
 
 #[async_trait]
 /// Persist project records; callers lend paths and implementations own stored copies.
@@ -79,10 +83,10 @@ impl StorageProjectStore {
 
     async fn count_sessions_bound_to_project(&self, project_id: &str) -> TalosResult<i64> {
         let sql = "SELECT COUNT(*) AS count FROM sessions WHERE project_id = ?";
-        let rows = self.storage.query(sql, &[project_id]).await?;
-        Ok(rows
-            .into_iter()
-            .next()
+        Ok(self
+            .storage
+            .query_opt(sql, &[project_id])
+            .await?
             .and_then(|row| row.get_i64("count"))
             .unwrap_or_default())
     }
@@ -91,37 +95,30 @@ impl StorageProjectStore {
 #[async_trait]
 impl ProjectStore for StorageProjectStore {
     async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>> {
-        let sql = "SELECT p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at, COUNT(s.session_key) AS session_count FROM projects p LEFT JOIN sessions s ON s.project_id = p.project_id GROUP BY p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at ORDER BY p.created_at DESC";
-        let rows = self.storage.query(sql, &[]).await?;
+        let sql = format!("{PROJECT_SELECT} {PROJECT_GROUP_BY} ORDER BY p.created_at DESC");
+        let rows = self.storage.query(&sql, &[]).await?;
         Ok(rows.iter().map(Self::parse_project_record).collect())
     }
 
     async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>> {
-        let sql =
-            "SELECT p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at, COUNT(s.session_key) AS session_count FROM projects p LEFT JOIN sessions s ON s.project_id = p.project_id WHERE p.project_id = ? GROUP BY p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at";
-        let rows = self.storage.query(sql, &[project_id]).await?;
-        Ok(rows
-            .into_iter()
-            .next()
+        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ? {PROJECT_GROUP_BY}");
+        Ok(self
+            .storage
+            .query_opt(&sql, &[project_id])
+            .await?
             .map(|row| Self::parse_project_record(&row)))
     }
 
     async fn count_projects_for_owner(&self, user_id: &str) -> TalosResult<u64> {
-        let rows = self
+        let row = self
             .storage
-            .query(
+            .query_opt(
                 "SELECT COUNT(*) AS project_count FROM projects WHERE user_id = ?",
                 &[user_id],
             )
-            .await?;
-        let row = rows
-            .first()
+            .await?
             .ok_or_else(|| TalosError::internal("count projects returned no aggregate row"))?;
-        let count = row
-            .get_i64("project_count")
-            .ok_or_else(|| TalosError::internal("count projects returned an invalid total"))?;
-        u64::try_from(count)
-            .map_err(|_| TalosError::internal("count projects returned a negative total"))
+        row.req_u64("project_count", "count projects returned an invalid total")
     }
 
     async fn create_project(&self, name: &str, directory: &Path) -> TalosResult<ProjectRecord> {
@@ -157,11 +154,28 @@ impl ProjectStore for StorageProjectStore {
             updated_at: now,
             session_count: 0,
         };
+        let directory = record.directory.to_string_lossy().into_owned();
+        let now_str = now.to_string();
+        let params: [&str; 7] = [
+            &record.project_id,
+            &record.name,
+            &record.user_id,
+            &record.execution_node_id,
+            &directory,
+            &now_str,
+            &now_str,
+        ];
         let mut transaction = self.storage.begin_transaction().await?;
-        transaction.execute("INSERT INTO projects(project_id, name, user_id, execution_node_id, directory, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", &[&record.project_id, &record.name, &record.user_id, &record.execution_node_id, &record.directory.to_string_lossy(), &now.to_string(), &now.to_string()]).await.map_err(|error| {
-            let unique = matches!(std::error::Error::source(&error).and_then(|source| source.downcast_ref::<sqlx::Error>()), Some(sqlx::Error::Database(database)) if database.is_unique_violation());
-            if unique { TalosError::from_source(talos_error::ErrorCode::Conflict, "Project directory already exists for this user and Worker", error) } else { error }
-        })?;
+        transaction
+            .execute("INSERT INTO projects(project_id, name, user_id, execution_node_id, directory, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", &params)
+            .await
+            .map_err(|error| {
+                if talos_error_is_unique_violation(&error) {
+                    TalosError::from_source(talos_error::ErrorCode::Conflict, "Project directory already exists for this user and Worker", error)
+                } else {
+                    error
+                }
+            })?;
         transaction.commit().await?;
         Ok(record)
     }
@@ -200,16 +214,9 @@ impl ProjectStore for StorageProjectStore {
         let mut transaction = self.storage.begin_transaction().await?;
         let deleted = transaction
             .execute(
-                r#"
-                DELETE FROM projects
-                WHERE project_id = ?
-                  AND NOT EXISTS (
-                      SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id
-                  )
-                  AND NOT EXISTS (
-                      SELECT 1 FROM files WHERE files.project_id = projects.project_id
-                  )
-                "#,
+                "DELETE FROM projects WHERE project_id = ?
+                  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)
+                  AND NOT EXISTS (SELECT 1 FROM files WHERE files.project_id = projects.project_id)",
                 &[project_id],
             )
             .await?;

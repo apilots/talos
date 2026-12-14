@@ -352,17 +352,24 @@ fn test_session_usage_serializes_tokens_and_nullable_camel_case_context() {
     );
 }
 
+fn test_selection(
+    provider: &str,
+    id: &str,
+    reasoning_effort: Option<ReasoningEffort>,
+) -> ModelSelection {
+    ModelSelection::new(
+        ModelRef {
+            provider: provider.to_string(),
+            id: id.to_string(),
+        },
+        reasoning_effort,
+    )
+}
+
 #[test]
 fn test_session_override_policy_accepts_model_selection() {
     let conf = SessionConf {
-        model_selection: Some(ModelSelection {
-            agent_options: None,
-            model_ref: ModelRef {
-                provider: "openai".to_string(),
-                id: "gpt-4o".to_string(),
-            },
-            reasoning_effort: None,
-        }),
+        model_selection: Some(test_selection("openai", "gpt-4o", None)),
         ..SessionConf::default()
     };
     SessionConfigOverridePolicy::validate_conf(&conf)
@@ -388,14 +395,7 @@ fn test_model_selection_uses_configured_default_effort_when_created_from_model()
 
 #[test]
 fn test_model_selection_resolves_explicit_effort() {
-    let selection = ModelSelection {
-        agent_options: None,
-        model_ref: ModelRef {
-            provider: "openai".to_string(),
-            id: "gpt-5.5".to_string(),
-        },
-        reasoning_effort: Some(ReasoningEffort::XHigh),
-    };
+    let selection = test_selection("openai", "gpt-5.5", Some(ReasoningEffort::XHigh));
     let model = model_info("openai", "gpt-5.5", "GPT-5.5", true);
 
     assert_eq!(
@@ -406,14 +406,7 @@ fn test_model_selection_resolves_explicit_effort() {
 
 #[test]
 fn test_model_selection_resolves_disabled_reasoning() {
-    let selection = ModelSelection {
-        agent_options: None,
-        model_ref: ModelRef {
-            provider: "ollama".to_string(),
-            id: "qwen".to_string(),
-        },
-        reasoning_effort: None,
-    };
+    let selection = test_selection("ollama", "qwen", None);
     let model = model_info("ollama", "qwen", "Qwen", false);
 
     assert_eq!(selection.resolve_reasoning(&model).unwrap(), None);
@@ -421,14 +414,7 @@ fn test_model_selection_resolves_disabled_reasoning() {
 
 #[test]
 fn test_model_selection_rejects_explicit_effort_for_unsupported_model() {
-    let selection = ModelSelection {
-        agent_options: None,
-        model_ref: ModelRef {
-            provider: "ollama".to_string(),
-            id: "qwen".to_string(),
-        },
-        reasoning_effort: Some(ReasoningEffort::High),
-    };
+    let selection = test_selection("ollama", "qwen", Some(ReasoningEffort::High));
     let model = model_info("ollama", "qwen", "Qwen", false);
 
     let error = selection
@@ -440,14 +426,7 @@ fn test_model_selection_rejects_explicit_effort_for_unsupported_model() {
 
 #[test]
 fn test_model_selection_serializes_as_single_wire_object() {
-    let selection = ModelSelection {
-        agent_options: None,
-        model_ref: ModelRef {
-            provider: "openai".to_string(),
-            id: "gpt-5.5".to_string(),
-        },
-        reasoning_effort: Some(ReasoningEffort::High),
-    };
+    let selection = test_selection("openai", "gpt-5.5", Some(ReasoningEffort::High));
 
     let encoded = serde_json::to_value(&selection).unwrap();
 
@@ -525,76 +504,69 @@ fn test_session_patch_roundtrip_with_current_directory() {
     .is_pin_only());
 }
 
+fn assert_json_roundtrip<
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+>(
+    value: T,
+) {
+    let encoded = serde_json::to_string(&value).unwrap();
+    assert_eq!(serde_json::from_str::<T>(&encoded).unwrap(), value);
+}
+
 #[test]
 fn test_doc_update_request_roundtrip() {
-    let request = DocUpdateRequest {
+    assert_json_roundtrip(DocUpdateRequest {
         content: "hello".to_string(),
         base_version: ExpectedFileVersion::Match {
             version_token: "token-1".to_string(),
         },
-    };
-
-    let encoded = serde_json::to_string(&request).unwrap();
-    let decoded: DocUpdateRequest = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, request);
+    });
 }
 
 #[test]
 fn test_memory_file_summary_roundtrip() {
-    let summary = MemoryFileSummary {
+    assert_json_roundtrip(MemoryFileSummary {
         date: "2026-04-17".to_string(),
         section_count: 3,
         updated_at: Some(123),
         version_token: "token-1".to_string(),
-    };
-
-    let encoded = serde_json::to_string(&summary).unwrap();
-    let decoded: MemoryFileSummary = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, summary);
+    });
 }
 
 #[test]
 fn test_workspace_doc_kind_file_name() {
-    assert_eq!(WorkspaceDocKind::Soul.file_name(), "SOUL.md");
-    assert_eq!(WorkspaceDocKind::Identity.file_name(), "IDENTITY.md");
-    assert_eq!(WorkspaceDocKind::User.file_name(), "USER.md");
-    assert_eq!(WorkspaceDocKind::Heartbeat.file_name(), "HEARTBEAT.md");
-    assert_eq!(WorkspaceDocKind::Memory.file_name(), "MEMORY.md");
+    for (kind, name) in [
+        (WorkspaceDocKind::Soul, "SOUL.md"),
+        (WorkspaceDocKind::Identity, "IDENTITY.md"),
+        (WorkspaceDocKind::User, "USER.md"),
+        (WorkspaceDocKind::Heartbeat, "HEARTBEAT.md"),
+        (WorkspaceDocKind::Memory, "MEMORY.md"),
+    ] {
+        assert_eq!(kind.file_name(), name);
+    }
 }
 
 #[test]
 fn test_workspace_doc_detail_roundtrip() {
-    let detail = WorkspaceDocInfo {
+    assert_json_roundtrip(WorkspaceDocInfo {
         kind: WorkspaceDocKind::Memory,
         path: "MEMORY.md".to_string(),
         exists: true,
         content: "content".to_string(),
         updated_at: Some(123),
         version_token: Some("token-1".to_string()),
-    };
-
-    let encoded = serde_json::to_string(&detail).unwrap();
-    let decoded: WorkspaceDocInfo = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, detail);
+    });
 }
 
 #[test]
 fn test_memory_file_detail_roundtrip() {
-    let detail = MemoryFileDetail {
+    assert_json_roundtrip(MemoryFileDetail {
         date: "2026-04-17".to_string(),
         section_count: 4,
         content: "content".to_string(),
         updated_at: Some(123),
         version_token: "token-1".to_string(),
-    };
-
-    let encoded = serde_json::to_string(&detail).unwrap();
-    let decoded: MemoryFileDetail = serde_json::from_str(&encoded).unwrap();
-
-    assert_eq!(decoded, detail);
+    });
 }
 
 #[test]
@@ -665,4 +637,53 @@ fn pb_reused_pilot_types_preserve_json_contract_and_extension_helpers() {
     let source_id = MarketplaceSourceId::from("src-1".to_string());
     assert_eq!(source_id.as_ref(), "src-1");
     assert_eq!(source_id.into_inner(), "src-1");
+
+    assert_eq!(
+        serde_json::to_value(AgentSessionCapabilities {
+            dynamic_input: true,
+            background_work: false,
+            native_history: true,
+            account_status: false,
+        })
+        .unwrap(),
+        serde_json::json!({"dynamicInput": true, "backgroundWork": false, "nativeHistory": true, "accountStatus": false})
+    );
+    let preview = FilePreviewMetadata {
+        name: "a.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size_bytes: 42,
+    };
+    assert_eq!(
+        serde_json::to_value(&preview).unwrap(),
+        serde_json::json!({"name": "a.pdf", "mimeType": "application/pdf", "sizeBytes": 42})
+    );
+    assert!(serde_json::from_str::<FilePreviewMetadata>(
+        r#"{"name":"a.pdf","mimeType":"application/pdf","sizeBytes":42,"extra":1}"#
+    )
+    .is_err());
+    assert_eq!(
+        serde_json::to_value(MemorySourceInfo {
+            date: "2026-04-17".into(),
+            session_id: Some("s1".into()),
+            from_seq: Some(1),
+            until_seq: None,
+        })
+        .unwrap(),
+        serde_json::json!({"date": "2026-04-17", "sessionId": "s1", "fromSeq": 1, "untilSeq": null})
+    );
+    assert_eq!(
+        serde_json::to_value(GetNodeRequest {
+            node_id: "n1".into()
+        })
+        .unwrap(),
+        serde_json::json!({"nodeId": "n1"})
+    );
+    assert_eq!(
+        serde_json::to_value(RotateCredentialRequest {
+            node_id: "n1".into(),
+            expires_at: 99,
+        })
+        .unwrap(),
+        serde_json::json!({"nodeId": "n1", "expiresAt": 99})
+    );
 }

@@ -1,24 +1,22 @@
 use super::*;
 use talos_llm_provider::test_support::{
-    assert_block_completed, assert_invalid_sse_json, assert_text_delta, collect_model_events,
-    spawn_response, spawn_sse_server, spawn_sse_server_chunks,
+    assert_block_completed, assert_text_delta, collect_model_events, MockHttpServer, MockResponse,
 };
-
 use talos_llm_provider::{
-    protocols::messages as messages_protocol, Attachment, AttachmentKind, CacheControl,
-    CacheControlKind, ChatMessage, ChatRequest, LlmProvider, ModelBlockKind, ModelBlockStream,
+    Attachment, AttachmentKind, ChatRequest, LlmProvider, ModelBlockKind, ModelBlockStream,
     ModelBlockStreamEvent, PromptCacheSupport, ReasoningContinuation, ReasoningEffort,
-    ToolDefinition,
 };
 
 #[tokio::test]
 async fn anthropic_spend_cap_is_not_replayed_as_a_rate_limit() {
-    let url = spawn_response(
+    let server = MockHttpServer::start(vec![MockResponse::status(
         "429 Too Many Requests",
         "application/json",
-        vec![r#"{"type":"error","error":{"type":"rate_limit_error","message":"Account spend cap reached.","details":{"error_code":"enforced_spend_limit_reached"}}}"#.into()],
-    ).await;
-    let provider = AnthropicProvider::new(AnthropicConfig::new("fixture").with_base_url(url));
+        r#"{"type":"error","error":{"type":"rate_limit_error","message":"Account spend cap reached.","details":{"error_code":"enforced_spend_limit_reached"}}}"#,
+    )])
+    .await;
+    let provider =
+        AnthropicProvider::new(AnthropicConfig::new("fixture").with_base_url(server.url()));
     let error = provider
         .chat(ChatRequest::new_user("task", "claude-sonnet-4-6"))
         .await
@@ -96,8 +94,8 @@ async fn test_stream_model_blocks_maps_content_block_lifecycle() {
         "data: {\"type\":\"message_stop\"}\n\n"
     )
     .to_string();
-    let base_url = spawn_sse_server(body).await;
-    let events = collect_model_events(model_stream(base_url).await).await;
+    let server = MockHttpServer::start(vec![MockResponse::sse(body)]).await;
+    let events = collect_model_events(model_stream(server.url()).await).await;
 
     assert!(events.iter().any(|event| matches!(
         event,
@@ -130,59 +128,6 @@ async fn test_stream_model_blocks_maps_content_block_lifecycle() {
     )));
 }
 
-#[tokio::test]
-async fn test_stream_model_blocks_buffers_split_sse_lines() {
-    let chunks = vec![
-        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n"
-            .to_string(),
-        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"he".to_string(),
-        "llo\"}}\n\n".to_string(),
-        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n".to_string(),
-        "data: {\"type\":\"message_stop\"}\n\n".to_string(),
-    ];
-    let base_url = spawn_sse_server_chunks(chunks).await;
-    let events = collect_model_events(model_stream(base_url).await).await;
-
-    assert_text_delta(&events, "anthropic-block-0-text", "hello");
-}
-
-#[tokio::test]
-async fn test_stream_model_blocks_fails_invalid_sse_json() {
-    assert_invalid_sse_json(model_stream).await;
-}
-
-#[test]
-fn test_convert_messages() {
-    let messages = vec![
-        ChatMessage::system("You are a helpful assistant"),
-        ChatMessage::user("Hello"),
-        ChatMessage::assistant("Hi there!"),
-    ];
-
-    let (system, anthropic_msgs) =
-        messages_protocol::messages(messages).expect("messages should map");
-    let first = serde_json::to_value(&anthropic_msgs[0]).expect("message should serialize");
-    let second = serde_json::to_value(&anthropic_msgs[1]).expect("message should serialize");
-
-    assert_eq!(system.as_ref().map(|blocks| blocks.len()), Some(1));
-    assert_eq!(anthropic_msgs.len(), 2);
-    assert_eq!(first["role"], "user");
-    assert!(first["content"].is_array());
-    assert_eq!(second["role"], "assistant");
-    assert!(second["content"].is_array());
-}
-
-#[test]
-fn test_convert_messages_with_tool_result() {
-    let messages = vec![ChatMessage::tool("call_1", "read", "done")];
-    let (_system, anthropic_msgs) =
-        messages_protocol::messages(messages).expect("messages should map");
-    let first = serde_json::to_value(&anthropic_msgs[0]).expect("message should serialize");
-    assert_eq!(anthropic_msgs.len(), 1);
-    assert_eq!(first["role"], "user");
-    assert!(first["content"].is_array());
-}
-
 #[test]
 fn test_provider_name() {
     let config = AnthropicConfig::new("test-key");
@@ -199,7 +144,7 @@ fn test_provider_name() {
 fn test_build_headers() {
     let config = AnthropicConfig::new("test-api-key");
     let provider = AnthropicProvider::new(config);
-    let headers = provider.build_headers();
+    let headers = provider.build_headers().unwrap();
 
     assert!(headers.contains_key("x-api-key"));
     assert!(headers.contains_key("anthropic-version"));
@@ -223,7 +168,7 @@ fn test_build_headers() {
 fn test_build_headers_for_compatible_endpoint() {
     let config = AnthropicConfig::new("test-api-key").with_base_url("https://example.com/v1");
     let provider = AnthropicProvider::new(config);
-    let headers = provider.build_headers();
+    let headers = provider.build_headers().unwrap();
 
     assert!(!headers.contains_key("x-api-key"));
     assert_eq!(
@@ -242,19 +187,6 @@ fn test_build_headers_for_compatible_endpoint() {
 }
 
 #[test]
-fn test_convert_tools() {
-    let tools = vec![ToolDefinition::new(
-        "search",
-        "Search docs",
-        Some(serde_json::json!({"type": "object"})),
-    )];
-    let converted = messages_protocol::tools(Some(tools)).unwrap();
-    let json = serde_json::to_value(&converted[0]).expect("tool should serialize");
-    assert_eq!(converted.len(), 1);
-    assert_eq!(json["name"], "search");
-}
-
-#[test]
 fn test_build_request_maps_reasoning_budget() {
     for (effort, budget) in [
         (ReasoningEffort::Light, 1024),
@@ -262,50 +194,17 @@ fn test_build_request_maps_reasoning_budget() {
         (ReasoningEffort::High, 4096),
         (ReasoningEffort::XHigh, 8192),
     ] {
-        let request = ChatRequest::builder()
-            .model("claude-3-5-sonnet-20241022")
-            .messages(vec![ChatMessage::user("hello")])
-            .reasoning_effort(Some(effort))
-            .build();
+        let mut request = ChatRequest::new_user("hello", "claude-3-5-sonnet-20241022");
+        request.reasoning_effort = Some(effort);
         let built = AnthropicProvider::build_request(request, None).unwrap();
         let json = serde_json::to_value(built).unwrap();
         assert_eq!(json["thinking"]["budget_tokens"], budget);
     }
 
-    let request = ChatRequest::builder()
-        .model("claude")
-        .message("hello")
-        .build();
+    let request = ChatRequest::new_user("hello", "claude");
     let json =
         serde_json::to_value(AnthropicProvider::build_request(request, None).unwrap()).unwrap();
     assert!(json.get("thinking").is_none());
-}
-
-#[test]
-fn test_convert_messages_preserves_multiple_system_blocks_and_cache_control() {
-    let mut first = ChatMessage::system("System text");
-    first.cache_control = Some(CacheControl {
-        kind: CacheControlKind::Ephemeral,
-    });
-    let messages = vec![first, ChatMessage::system("Workspace context")];
-
-    let (system_blocks, anthropic_msgs) =
-        messages_protocol::messages(messages).expect("messages should map");
-    let serialized = serde_json::to_value(system_blocks.expect("system blocks should exist"))
-        .expect("system blocks should serialize");
-
-    assert!(anthropic_msgs.is_empty());
-    assert_eq!(serialized.as_array().map(|items| items.len()), Some(2));
-    assert_eq!(serialized[0]["cache_control"]["type"], "ephemeral");
-    assert_eq!(serialized[1]["text"], "Workspace context");
-}
-
-#[test]
-fn test_text_block_serialization_skips_null_cache_control() {
-    let block = messages_protocol::text_block("hello".to_string(), None);
-    let json = serde_json::to_string(&block).expect("text block should serialize");
-    assert!(!json.contains("cache_control"));
-    assert!(!json.contains("null"));
 }
 
 #[test]

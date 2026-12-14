@@ -1,12 +1,16 @@
-//! Shared SQLite row extraction, JSON serialization, and `:memory:` setup helpers.
+//! Shared SQLite row extraction, `:memory:` fixtures, and write transaction helpers.
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 use talos_error::{TalosError, TalosResult};
-use talos_storage::{Row, SqliteStorage};
+use talos_storage::{Row, SqliteStorage, SqliteWriteTransaction, Storage, StorageTransaction};
+
+pub(crate) use talos_storage::{
+    decode_json, encode_json, opt_encode_json, sqlite_str_enum, storage_error, SqliteRowExt,
+};
 
 #[cfg(test)]
 use crate::session::{DatabaseSessionStore, SessionRecord, SessionStore};
@@ -105,59 +109,6 @@ pub async fn in_memory_storage_with_max_connections(
     ))
 }
 
-pub(crate) fn encode_json<T: Serialize + ?Sized>(value: &T, label: &str) -> TalosResult<String> {
-    serde_json::to_string(value).map_err(|error| {
-        TalosError::internal_with_source(
-            format!("Encode {label}; technical details were withheld."),
-            error,
-        )
-    })
-}
-
-pub(crate) fn decode_json<T: DeserializeOwned>(raw: &str, label: &str) -> TalosResult<T> {
-    serde_json::from_str(raw).map_err(|error| {
-        TalosError::internal_with_source(
-            format!("Decode {label}; technical details were withheld."),
-            error,
-        )
-    })
-}
-
-pub(crate) fn required_string(
-    row: &Row,
-    column: &str,
-    message: &'static str,
-    diagnostic_label: &str,
-) -> TalosResult<String> {
-    row.get_string(column).ok_or_else(|| {
-        TalosError::internal(message).context(format!("{diagnostic_label} is missing {column}"))
-    })
-}
-
-pub(crate) fn required_non_empty_string(
-    row: &Row,
-    column: &str,
-    message: &'static str,
-    diagnostic_label: &str,
-) -> TalosResult<String> {
-    row.get_string(column)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| {
-            TalosError::internal(message).context(format!("{diagnostic_label} is missing {column}"))
-        })
-}
-
-pub(crate) fn required_i64(
-    row: &Row,
-    column: &str,
-    message: &'static str,
-    diagnostic_label: &str,
-) -> TalosResult<i64> {
-    row.get_i64(column).ok_or_else(|| {
-        TalosError::internal(message).context(format!("{diagnostic_label} is missing {column}"))
-    })
-}
-
 pub(crate) fn non_negative_i64_as<T>(row: &Row, column: &str) -> T
 where
     T: TryFrom<i64> + Default,
@@ -166,4 +117,254 @@ where
         .unwrap_or_default()
         .try_into()
         .unwrap_or_default()
+}
+
+pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|database| database.is_unique_violation())
+}
+
+pub(crate) fn talos_error_is_unique_violation(error: &TalosError) -> bool {
+    std::error::Error::source(error)
+        .and_then(|source| source.downcast_ref::<sqlx::Error>())
+        .is_some_and(is_unique_violation)
+}
+
+pub(crate) fn validate_positive_limit(limit: usize, label: &str) -> TalosResult<i64> {
+    if limit == 0 {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            format!("{label} must be greater than zero"),
+        ));
+    }
+    i64::try_from(limit).map_err(|_| {
+        TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            format!("{label} is too large"),
+        )
+    })
+}
+
+pub(crate) fn finalize_keyset_page<T, C>(
+    mut items: Vec<T>,
+    limit: usize,
+    cursor_of: impl FnOnce(&T) -> C,
+) -> (Vec<T>, Option<C>) {
+    let has_more = items.len() > limit;
+    if has_more {
+        items.truncate(limit);
+    }
+    let next_cursor = has_more.then(|| items.last().map(cursor_of)).flatten();
+    (items, next_cursor)
+}
+
+/// Executes an async block inside a `SqliteWriteTransaction`, rolling back on error.
+pub(crate) async fn with_write_tx<T>(
+    storage: &SqliteStorage,
+    operation: impl AsyncFnOnce(&mut SqliteWriteTransaction) -> TalosResult<T>,
+) -> TalosResult<T> {
+    storage.with_write_tx(operation).await
+}
+
+/// Concise typed column accessors for `talos_storage::Row`.
+pub(crate) trait StorageRowExt {
+    fn req_str(&self, column: &str, message: &'static str) -> TalosResult<String>;
+    fn req_non_empty(&self, column: &str, message: &'static str) -> TalosResult<String>;
+    fn opt_non_empty(&self, column: &str) -> Option<String>;
+    fn opt_trimmed(&self, column: &str) -> Option<String>;
+    fn req_i64(&self, column: &str, message: &'static str) -> TalosResult<i64>;
+    fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64>;
+    fn bool_col(&self, column: &str) -> bool;
+    fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
+    fn opt_json_col<T: DeserializeOwned>(
+        &self,
+        column: &str,
+        label: &str,
+    ) -> TalosResult<Option<T>>;
+    fn enum_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
+    fn opt_enum_col<T: DeserializeOwned>(
+        &self,
+        column: &str,
+        label: &str,
+    ) -> TalosResult<Option<T>>;
+}
+
+pub(crate) fn normalized_optional_string(value: Option<String>) -> Option<String> {
+    value.and_then(|raw| {
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    })
+}
+
+impl StorageRowExt for Row {
+    fn req_str(&self, column: &str, message: &'static str) -> TalosResult<String> {
+        self.get_string(column)
+            .ok_or_else(|| missing_col(column, message))
+    }
+
+    fn req_non_empty(&self, column: &str, message: &'static str) -> TalosResult<String> {
+        self.opt_non_empty(column)
+            .ok_or_else(|| missing_col(column, message))
+    }
+
+    fn opt_non_empty(&self, column: &str) -> Option<String> {
+        self.get_string(column).filter(|raw| !raw.trim().is_empty())
+    }
+
+    fn opt_trimmed(&self, column: &str) -> Option<String> {
+        normalized_optional_string(self.get_string(column))
+    }
+
+    fn req_i64(&self, column: &str, message: &'static str) -> TalosResult<i64> {
+        self.get_i64(column)
+            .ok_or_else(|| missing_col(column, message))
+    }
+
+    fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64> {
+        u64::try_from(self.req_i64(column, message)?)
+            .map_err(|_| TalosError::internal(message).context(format!("{column} is negative")))
+    }
+
+    fn bool_col(&self, column: &str) -> bool {
+        self.get_i64(column).unwrap_or_default() != 0
+    }
+
+    fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T> {
+        decode_json(
+            &self.req_str(column, "Stored JSON field is missing.")?,
+            label,
+        )
+    }
+
+    fn opt_json_col<T: DeserializeOwned>(
+        &self,
+        column: &str,
+        label: &str,
+    ) -> TalosResult<Option<T>> {
+        self.get_string(column)
+            .map(|raw| decode_json(&raw, label))
+            .transpose()
+    }
+
+    fn enum_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T> {
+        decode_enum_str(
+            self.req_str(column, "Stored enum field is missing.")?,
+            label,
+        )
+    }
+
+    fn opt_enum_col<T: DeserializeOwned>(
+        &self,
+        column: &str,
+        label: &str,
+    ) -> TalosResult<Option<T>> {
+        self.get_string(column)
+            .map(|raw| decode_enum_str(raw, label))
+            .transpose()
+    }
+}
+
+fn missing_col(column: &str, message: &'static str) -> TalosError {
+    TalosError::internal(message).context(format!("missing {column}"))
+}
+
+fn decode_enum_str<T: DeserializeOwned>(raw: String, label: &str) -> TalosResult<T> {
+    serde_json::from_value(serde_json::Value::String(raw)).map_err(|error| {
+        TalosError::internal_with_source(
+            format!("Decode {label}; technical details were withheld."),
+            error,
+        )
+    })
+}
+
+/// Shared single-row and existence helpers for `Storage` and `StorageTransaction`.
+pub(crate) trait StorageQueryExt: Storage {
+    fn query_opt<'a>(
+        &'a self,
+        sql: &'a str,
+        params: &'a [&'a str],
+    ) -> impl Future<Output = TalosResult<Option<Row>>> + Send + 'a {
+        async move { Ok(self.query(sql, params).await?.into_iter().next()) }
+    }
+
+    fn exists<'a>(
+        &'a self,
+        sql: &'a str,
+        params: &'a [&'a str],
+    ) -> impl Future<Output = TalosResult<bool>> + Send + 'a {
+        async move { Ok(!self.query(sql, params).await?.is_empty()) }
+    }
+}
+
+impl<S: Storage + ?Sized> StorageQueryExt for S {}
+
+pub(crate) trait StorageTxQueryExt: StorageTransaction {
+    fn query_opt<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [&'a str],
+    ) -> impl Future<Output = TalosResult<Option<Row>>> + Send + 'a {
+        async move { Ok(self.query(sql, params).await?.into_iter().next()) }
+    }
+
+    fn exists<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [&'a str],
+    ) -> impl Future<Output = TalosResult<bool>> + Send + 'a {
+        async move { Ok(!self.query(sql, params).await?.is_empty()) }
+    }
+}
+
+impl<T: StorageTransaction + ?Sized> StorageTxQueryExt for T {}
+
+/// Builds parameterized `INSERT` statements without allocating intermediate `serde_json::Value` trees.
+pub(crate) struct RowBuilder {
+    columns: Vec<&'static str>,
+    values: Vec<Option<String>>,
+}
+
+impl RowBuilder {
+    pub(crate) fn new() -> Self {
+        Self {
+            columns: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+
+    pub(crate) fn str(&mut self, column: &'static str, value: impl Into<String>) -> &mut Self {
+        self.columns.push(column);
+        self.values.push(Some(value.into()));
+        self
+    }
+
+    pub(crate) fn opt_str(&mut self, column: &'static str, value: Option<String>) -> &mut Self {
+        self.columns.push(column);
+        self.values.push(value);
+        self
+    }
+
+    pub(crate) fn num(&mut self, column: &'static str, value: impl ToString) -> &mut Self {
+        self.str(column, value.to_string())
+    }
+
+    pub(crate) fn build_insert(&self, table: &str, suffix: &str) -> (String, Vec<&str>) {
+        let cols = self.columns.join(", ");
+        let phs = self
+            .values
+            .iter()
+            .map(|v| if v.is_some() { "?" } else { "NULLIF(?, '')" })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let params = self
+            .values
+            .iter()
+            .map(|v| v.as_deref().unwrap_or(""))
+            .collect();
+        (
+            format!("INSERT INTO {table} ({cols}) VALUES ({phs}){suffix}"),
+            params,
+        )
+    }
 }

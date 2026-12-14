@@ -45,6 +45,53 @@ pub struct ToolBehaviorFlags {
     pub requires_user_interaction: bool,
 }
 
+impl ToolBehaviorFlags {
+    pub const fn read_only() -> Self {
+        Self {
+            read_only: true,
+            destructive: false,
+            concurrency_safe: false,
+            requires_user_interaction: false,
+        }
+    }
+
+    pub const fn read_only_parallel() -> Self {
+        Self {
+            read_only: true,
+            destructive: false,
+            concurrency_safe: true,
+            requires_user_interaction: false,
+        }
+    }
+
+    pub const fn mutating() -> Self {
+        Self {
+            read_only: false,
+            destructive: false,
+            concurrency_safe: false,
+            requires_user_interaction: false,
+        }
+    }
+
+    pub const fn destructive() -> Self {
+        Self {
+            read_only: false,
+            destructive: true,
+            concurrency_safe: false,
+            requires_user_interaction: false,
+        }
+    }
+
+    pub const fn user_interaction() -> Self {
+        Self {
+            read_only: false,
+            destructive: false,
+            concurrency_safe: false,
+            requires_user_interaction: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolResultPolicy {
     pub max_inline_bytes: usize,
@@ -52,13 +99,31 @@ pub struct ToolResultPolicy {
     pub preview_lines: usize,
 }
 
+impl ToolResultPolicy {
+    pub const fn new(
+        max_inline_bytes: usize,
+        preview_lines: usize,
+        persist_large_output: bool,
+    ) -> Self {
+        Self {
+            max_inline_bytes,
+            persist_large_output,
+            preview_lines,
+        }
+    }
+
+    pub const fn inline(max_inline_bytes: usize, preview_lines: usize) -> Self {
+        Self::new(max_inline_bytes, preview_lines, false)
+    }
+
+    pub const fn persisted(max_inline_bytes: usize, preview_lines: usize) -> Self {
+        Self::new(max_inline_bytes, preview_lines, true)
+    }
+}
+
 impl Default for ToolResultPolicy {
     fn default() -> Self {
-        Self {
-            max_inline_bytes: 64 * 1024,
-            persist_large_output: false,
-            preview_lines: 40,
-        }
+        Self::inline(64 * 1024, 40)
     }
 }
 

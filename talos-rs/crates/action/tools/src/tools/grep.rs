@@ -5,7 +5,7 @@ use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::fs_search::{run, GrepFilesRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{decode_tool_input, Tool, ToolContext, ToolOutputPayload};
+use crate::{decode_tool_input, json_schema_for, Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::ToolSandboxOperationKind;
 
 pub struct GrepTool;
@@ -19,91 +19,11 @@ impl Tool for GrepTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["pattern"],
-            "properties": {
-                "pattern": {
-                    "type": "string",
-                    "description": "Ripgrep pattern to search for, usually a regex or exact symbol text."
-                },
-                "include": {
-                    "type": "string",
-                    "description": "Optional file glob filter such as *.rs or src/**/*.ts to narrow searched files."
-                },
-                "glob": {
-                    "type": "string",
-                    "description": "Preferred file glob filter alias."
-                },
-                "type": {
-                    "type": "string",
-                    "description": "Ripgrep file type filter, such as rust, ts, js, py, or md."
-                },
-                "path": {
-                    "type": "string",
-                    "description": "Optional absolute path or workspace-relative path to limit the search scope."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum number of matches to return."
-                },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "Offset into the result set."
-                },
-                "head_limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Alias for maximum number of matches to return, matching ripgrep-oriented usage."
-                },
-                "output_mode": {
-                    "type": "string",
-                    "enum": ["content", "files_with_matches", "count"],
-                    "description": "Controls whether to return matching files, matching content, or only the total count."
-                },
-                "context": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 20,
-                    "description": "Number of before and after context lines to include."
-                },
-                "before_context": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 20,
-                    "description": "Number of context lines before each match."
-                },
-                "after_context": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 20,
-                    "description": "Number of context lines after each match."
-                },
-                "multiline": {
-                    "type": "boolean",
-                    "description": "Enable multiline regex mode."
-                },
-                "case_insensitive": {
-                    "type": "boolean",
-                    "description": "Perform case-insensitive matching."
-                },
-                "timeout_ms": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum time to allow ripgrep to run before returning partial output."
-                }
-            }
-        }))
+        Some(json_schema_for::<GrepFilesRequest>())
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            concurrency_safe: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::read_only_parallel()
     }
 
     fn sandbox_operation(&self) -> Option<ToolSandboxOperationKind> {
@@ -119,18 +39,11 @@ impl Tool for GrepTool {
     ) -> TalosResult<ToolOutputPayload> {
         let request: GrepFilesRequest = decode_tool_input(input, "Grep")?;
         let response = run(&request, &context).await?;
+        let item = TalosContentItem::from(&response);
         ToolOutputPayload::success_json_with_content_items(
             &response,
             "serialize Grep response",
-            vec![TalosContentItem::SearchResults {
-                query: Some(response.query.clone()),
-                matches: response.matches.clone(),
-                offset: response.offset,
-                limit: response.limit,
-                total_matches: Some(response.total_matches),
-                more_available: response.more_available,
-                partial: response.partial,
-            }],
+            vec![item],
         )
     }
 }

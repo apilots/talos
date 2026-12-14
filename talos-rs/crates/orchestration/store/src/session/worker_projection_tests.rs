@@ -1,6 +1,6 @@
 use super::*;
 use crate::migration::{run_migrations, test_migrations_dir};
-use crate::session::{AgentExecutionStore, SessionRecord, SessionStore, SessionTreeIdentity};
+use crate::session::{AgentExecutionStore, SessionStore, SessionTreeIdentity};
 use crate::sqlite_helpers::file_backed_session_store;
 use crate::test_support::test_session_record;
 use std::sync::Arc;
@@ -11,14 +11,9 @@ use talos_agent_api::{
 use talos_storage::{SqliteStorage, Storage};
 
 async fn store() -> (DatabaseSessionStore, tempfile::TempDir) {
-    let (store, _, directory) = file_backed_session_store("projection.db", &session_record()).await;
+    let (store, _, directory) =
+        file_backed_session_store("projection.db", &test_session_record("session-1")).await;
     (store, directory)
-}
-fn session_record() -> SessionRecord {
-    SessionRecord {
-        title: "Agent execution".to_string(),
-        ..test_session_record("session-1")
-    }
 }
 
 fn fact(offset: i64, sequence: u64, payload: AgentEventPayload) -> AgentCommittedEvent {
@@ -274,7 +269,7 @@ async fn destructive_store_operations_retain_unapplied_settlements() {
 #[tokio::test]
 async fn deleting_a_tree_preserves_a_descendants_pending_settlement() {
     let (s, _dir) = store().await;
-    let mut child = session_record();
+    let mut child = test_session_record("session-1");
     child.id = "child".into();
     child.tree_identity = SessionTreeIdentity::Subagent {
         parent: AgentTurnRef::new("session-1", "parent-turn"),
@@ -436,7 +431,9 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     );
     crate::sqlite_helpers::migrate_before(db.pool(), 202611280007).await;
     let s = DatabaseSessionStore::new(db.clone()).await.unwrap();
-    s.insert_session_record(&session_record()).await.unwrap();
+    s.insert_session_record(&test_session_record("session-1"))
+        .await
+        .unwrap();
     let mut events = admission();
     events.push(waiting_fact(AgentRunMetrics::default()));
     let command = agent_protocol::AgentCommandIdentity {
@@ -508,32 +505,29 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     assert_eq!(pending[0].settlement, events[2].settlement.clone().unwrap());
     assert_eq!(pending[0].command, Some(command));
     assert_eq!(pending[0].execution_model, Some(model));
-    let receipt: String = sqlx::query_scalar(
-        "SELECT settlement_json FROM worker_event_projection WHERE worker_offset=14",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert!(!receipt.contains("continuation"));
-    assert!(!receipt.contains("legacy-provider-secret"));
-    let binding_tables: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM sqlite_master WHERE name='agent_continuation_bindings'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(binding_tables, 0);
+    let scalar_str = |sql| sqlx::query_scalar::<_, String>(sql).fetch_one(db.pool());
+    let scalar_i64 = |sql| sqlx::query_scalar::<_, i64>(sql).fetch_one(db.pool());
+    let receipt =
+        scalar_str("SELECT settlement_json FROM worker_event_projection WHERE worker_offset=14")
+            .await
+            .unwrap();
+    assert!(!receipt.contains("continuation") && !receipt.contains("legacy-provider-secret"));
+    assert_eq!(
+        scalar_i64("SELECT COUNT(*) FROM sqlite_master WHERE name='agent_continuation_bindings'")
+            .await
+            .unwrap(),
+        0
+    );
     s.complete_worker_settlement(&pending[0].cursor)
         .await
         .unwrap();
     assert!(s.delete_session_record("session-1").await.unwrap());
-    let remaining: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM visible_agent_events WHERE session_id='session-1'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(remaining, 0);
+    assert_eq!(
+        scalar_i64("SELECT COUNT(*) FROM visible_agent_events WHERE session_id='session-1'")
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -645,27 +639,13 @@ async fn overlap_rejects_changed_business_metadata_and_optional_provenance() {
 #[tokio::test]
 async fn product_goal_binding_does_not_change_the_original_worker_provenance() {
     use crate::automation::goal_loop::DatabaseAutomationStore;
-    use talos_types::{AutomationTurnOrigin, GoalStatus, SessionGoal};
+    use talos_types::AutomationTurnOrigin;
     let (s, _dir) = store().await;
     let events = admission();
     s.project_worker_events(params(events.clone()))
         .await
         .unwrap();
-    let goal = SessionGoal {
-        id: "goal-1".into(),
-        session_id: "session-1".into(),
-        objective: "Finish".into(),
-        objective_revision: 1,
-        status: GoalStatus::Active,
-        pause_reason: None,
-        reason: None,
-        token_budget: None,
-        tokens_used: 0,
-        latest_turn_id: None,
-        completion_evidence: None,
-        created_at: 10,
-        updated_at: 10,
-    };
+    let goal = test_goal("goal-1", "Finish", None);
     let automation = DatabaseAutomationStore::new(s.storage.clone());
     automation
         .create_goal(&goal, Some(&events[0].event.identity))
@@ -699,6 +679,41 @@ async fn product_goal_binding_does_not_change_the_original_worker_provenance() {
         s.worker_event_cursor("session-1").await.unwrap(),
         Some(events[1].cursor.clone())
     );
+}
+
+fn test_goal(id: &str, objective: &str, token_budget: Option<u64>) -> talos_types::SessionGoal {
+    talos_types::SessionGoal {
+        id: id.into(),
+        session_id: "session-1".into(),
+        objective: objective.into(),
+        objective_revision: 1,
+        status: talos_types::GoalStatus::Active,
+        pause_reason: None,
+        reason: None,
+        token_budget,
+        tokens_used: 0,
+        latest_turn_id: None,
+        completion_evidence: None,
+        created_at: 1,
+        updated_at: 1,
+    }
+}
+
+fn test_loop(id: &str) -> talos_types::SessionLoop {
+    talos_types::SessionLoop {
+        id: id.into(),
+        session_id: "session-1".into(),
+        prompt: "Check progress".into(),
+        schedule: talos_types::LoopSchedule::ModelDecided {},
+        config_revision: 1,
+        status: talos_types::LoopStatus::Active,
+        stop_reason: None,
+        reason: None,
+        next_due_at: Some(100),
+        latest_turn_id: None,
+        created_at: 1,
+        updated_at: 1,
+    }
 }
 
 #[path = "worker_projection_rebuild_tests.rs"]

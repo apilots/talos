@@ -6835,7 +6835,6 @@ dependencies = [
  "talos-llm-provider",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -7180,10 +7179,12 @@ name = "talos-storage"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
+ "serde",
  "serde_json",
  "sqlx",
  "talos-config",
  "talos-error",
+ "talos-logging",
  "tempfile",
  "tokio",
  "tracing",

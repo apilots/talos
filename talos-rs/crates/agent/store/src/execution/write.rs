@@ -124,12 +124,7 @@ impl WorkerExecutionStore {
             return Err(conflict());
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        sqlx::query("UPDATE sessions SET generation=generation WHERE session_id=?")
-            .bind(&session.session_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
-        let (generation, active) = Self::binding(&mut tx, session).await?;
+        let (generation, active) = Self::reserve_writer_binding(&mut tx, session).await?;
         if active.as_deref() != Some(identity.turn_id.as_str()) {
             return Err(conflict());
         }

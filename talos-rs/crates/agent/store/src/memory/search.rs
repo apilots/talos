@@ -1,16 +1,17 @@
 use sqlx::sqlite::SqliteRow;
-use sqlx::{QueryBuilder, Row, Sqlite};
+use sqlx::{QueryBuilder, Sqlite};
 use talos_error::{TalosError, TalosResult};
 use talos_memory::{
     DreamMemoryDate, DreamMemoryProvenance, DreamMemorySourceRange, MemoryId, MemoryScope,
     MemorySessionId,
 };
 
-use super::store::{storage_error, MemoryStore};
+use super::store::MemoryStore;
 use super::types::{
     memory_kind_as_str, parse_memory_importance, parse_memory_kind, MemoryIndexScope, MemoryRecord,
     MemorySearchQuery, MemorySearchRecord,
 };
+use crate::sqlite_helpers::{storage_error, SqliteRowExt};
 
 impl MemoryStore {
     /// Search one user scope with deterministic ranking and bounded results.
@@ -202,44 +203,18 @@ fn record_columns_with_alias(alias: &str) -> String {
 }
 
 fn record_from_row(row: &SqliteRow) -> TalosResult<MemoryRecord> {
-    let kind = row
-        .try_get::<String, _>("kind")
-        .map_err(storage_error("decode memory kind"))?;
-    let importance = row
-        .try_get::<String, _>("importance")
-        .map_err(storage_error("decode memory importance"))?;
-    let memory_id = row
-        .try_get::<String, _>("memory_id")
-        .map_err(storage_error("decode memory_id"))?;
-    let source_date = row
-        .try_get::<String, _>("source_date")
-        .map_err(storage_error("decode memory source date"))?;
-    let session_id = row
-        .try_get::<Option<String>, _>("session_id")
-        .map_err(storage_error("decode memory session"))?;
-    let source_from_seq = optional_u64(row, "source_from_seq")?;
-    let source_until_seq = optional_u64(row, "source_until_seq")?;
+    let memory_id: String = row.col("memory_id")?;
+    let source_date: String = row.col("source_date")?;
+    let session_id: Option<String> = row.col("session_id")?;
+    let source_from_seq = row.opt_u64_col("source_from_seq")?;
+    let source_until_seq = row.opt_u64_col("source_until_seq")?;
     Ok(MemoryRecord {
         memory_id: MemoryId::parse(memory_id).map_err(invalid_stored_memory)?,
-        title: row
-            .try_get("title")
-            .map_err(storage_error("decode memory title"))?,
-        body: row
-            .try_get("body")
-            .map_err(storage_error("decode memory body"))?,
-        kind: parse_memory_kind(&kind).ok_or_else(|| {
-            TalosError::internal("invalid stored memory kind; technical details were withheld.")
-                .context(format!("invalid stored memory kind: {kind}"))
-        })?,
-        importance: parse_memory_importance(&importance).ok_or_else(|| {
-            TalosError::internal(
-                "invalid stored memory importance; technical details were withheld.",
-            )
-            .context(format!("invalid stored memory importance: {importance}"))
-        })?,
-        occurred_at: row
-            .try_get("occurred_at")
-            .map_err(storage_error("decode memory occurred_at"))?,
+        title: row.col("title")?,
+        body: row.col("body")?,
+        kind: parse_memory_kind(&row.col::<String>("kind")?)?,
+        importance: parse_memory_importance(&row.col::<String>("importance")?)?,
+        occurred_at: row.col("occurred_at")?,
         source_date: DreamMemoryDate::parse(&source_date).map_err(invalid_stored_memory)?,
         provenance: decode_provenance(session_id, source_from_seq, source_until_seq)?,
     })
@@ -270,18 +245,4 @@ fn invalid_stored_memory(error: talos_memory::DreamMemoryError) -> TalosError {
         "invalid stored Dream Memory; technical details were withheld.",
         error,
     )
-}
-
-fn optional_u64(row: &SqliteRow, column: &str) -> TalosResult<Option<u64>> {
-    row.try_get::<Option<i64>, _>(column)
-        .map_err(storage_error("decode memory sequence"))?
-        .map(|value| {
-            u64::try_from(value).map_err(|_| {
-                TalosError::internal(
-                    "invalid negative memory sequence; technical details were withheld.",
-                )
-                .context(format!("invalid negative memory sequence: {value}"))
-            })
-        })
-        .transpose()
 }

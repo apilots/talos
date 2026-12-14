@@ -89,6 +89,18 @@ impl LiveSession {
         Ok(())
     }
 
+    pub(super) fn require_pending(
+        &self,
+        action_id: &str,
+        conflict_msg: &'static str,
+    ) -> AgentResult<&PendingInteraction> {
+        let pending = self.pending.as_ref().ok_or_else(expired_continuation)?;
+        if pending.action_id != action_id {
+            return Err(invalid_action_mismatch(conflict_msg));
+        }
+        Ok(pending)
+    }
+
     pub(super) fn resume_interaction(
         &mut self,
         turn: &SessionTurnParams,
@@ -287,10 +299,7 @@ impl AcpSession {
             }
             Incoming::Interaction(interaction) => {
                 let interaction = *interaction;
-                if turn.control.cancellation().is_requested()
-                    || self.control.cancellation().is_requested()
-                    || interaction.cancelled()
-                {
+                if self.is_cancelled(&turn.control) || interaction.cancelled() {
                     interaction.cancel().map_err(crate::sdk_error)?;
                     return Ok(None);
                 }

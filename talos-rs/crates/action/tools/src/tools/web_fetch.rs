@@ -5,7 +5,7 @@ use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::web_fetch::{run, WebFetchRequest};
 use crate::spec::ToolBehaviorFlags;
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 
 pub struct WebFetchTool;
 
@@ -18,35 +18,13 @@ impl Tool for WebFetchTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            concurrency_safe: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::read_only_parallel()
     }
 
     output_budget!(64 * 1024, preview_lines = 80, persist = true);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["url"],
-            "properties": {
-                "url": {
-                    "type": "string",
-                    "description": "HTTP or HTTPS URL to fetch."
-                },
-                "prompt": {
-                    "type": "string",
-                    "description": "Optional caller hint describing what to focus on in the fetched page."
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum number of extracted characters to return."
-                }
-            }
-        }))
+        Some(json_schema_for::<WebFetchRequest>())
     }
 
     async fn execute_payload(

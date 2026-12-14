@@ -14,6 +14,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
 from fixture import Cluster, REPORT, ROOT, data, free_port, http, require, wait_for
+from e2e_net import caddy_env, write_ingress_caddyfile
 
 
 class Desktop:
@@ -104,39 +105,11 @@ def start_ingress(cluster):
     if not hasattr(cluster, 'ingress'):
         cluster.ingress = f'https://127.0.0.1:{free_port()}'
     # Ubuntu 24.04 ships Caddy 2.6; this CA-file directive also works on newer Caddy.
-    config = cluster.root / 'Caddyfile'
-    config.write_text(f'''{{
-    admin off
-    auto_https off
-}}
-{cluster.ingress} {{
-    tls {cluster.cert} {cluster.key}
-    @grpc path /talos.agent.v1.*
-    handle @grpc {{
-        reverse_proxy https://127.0.0.1:{cluster.rpc_port} {{
-            transport http {{
-                tls_trusted_ca_certs {cluster.cert}
-            }}
-        }}
-    }}
-    @worker path /talos/worker/*
-    handle @worker {{
-        reverse_proxy https://127.0.0.1:{cluster.rpc_port} {{
-            flush_interval -1
-            transport http {{
-                versions 1.1
-                tls_trusted_ca_certs {cluster.cert}
-            }}
-        }}
-    }}
-    handle {{
-        reverse_proxy {cluster.url}
-    }}
-}}
-''')
+    config = write_ingress_caddyfile(
+        cluster.root, cluster.ingress, cluster.url, cluster.rpc_port, cluster.cert, cluster.key,
+    )
     cluster.start_process('ingress', [os.environ['TALOS_E2E_CADDY_BIN'], 'run', '--config', str(config)],
-                          dict(os.environ, XDG_CONFIG_HOME=str(cluster.root / 'caddy-config'),
-                               XDG_DATA_HOME=str(cluster.root / 'caddy-data')))
+                          caddy_env(cluster.root))
     wait_for(lambda: public(cluster, '/v1/user').get('status') == 'success', 'TLS product ingress and account verification')
     data(public(cluster, '/v1/computers'))
 

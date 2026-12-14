@@ -2,6 +2,7 @@
 
 mod execution;
 pub mod memory;
+mod sqlite_helpers;
 
 pub use execution::{
     ExecutionHistoryMessages, ExecutionTitleText, RecordRange, TurnLog, WorkerExecutionStore,

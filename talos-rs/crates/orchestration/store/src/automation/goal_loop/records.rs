@@ -1,70 +1,52 @@
 use super::*;
+use crate::sqlite_helpers::StorageRowExt;
 use talos_types::{GoalPauseReason, LoopSchedule, LoopStopReason};
 #[derive(Clone, Copy)]
 pub(super) enum Write {
     Insert,
     Update,
 }
-fn text(row: &Row, key: &str) -> TalosResult<String> {
-    row.get_string(key)
-        .ok_or_else(|| TalosError::internal("Missing stored automation text."))
-}
-fn integer(row: &Row, key: &str) -> TalosResult<i64> {
-    row.get_i64(key)
-        .ok_or_else(|| TalosError::internal("Missing stored automation number."))
-}
-fn unsigned(row: &Row, key: &str) -> TalosResult<u64> {
-    integer(row, key)?
-        .try_into()
-        .map_err(|_| TalosError::internal("Invalid stored automation number."))
-}
-fn enumeration<T: DeserializeOwned>(row: &Row, key: &str) -> TalosResult<T> {
-    serde_json::from_value(serde_json::Value::String(text(row, key)?))
-        .map_err(|e| TalosError::internal_with_source("Invalid stored automation enum.", e))
-}
-fn optional_enum<T: DeserializeOwned>(row: &Row, key: &str) -> TalosResult<Option<T>> {
-    row.get_string(key)
-        .map(|s| decode(&format!("\"{s}\"")))
-        .transpose()
-}
+const MSG: &str = "Invalid stored automation record.";
 pub(super) fn goal_from_row(r: &Row) -> TalosResult<SessionGoal> {
     Ok(SessionGoal {
-        id: text(r, "id")?,
-        session_id: text(r, "session_id")?,
-        objective: text(r, "objective")?,
-        objective_revision: unsigned(r, "objective_revision")?,
-        status: enumeration(r, "status")?,
-        pause_reason: optional_enum::<GoalPauseReason>(r, "pause_reason")?,
+        id: r.req_str("id", MSG)?,
+        session_id: r.req_str("session_id", MSG)?,
+        objective: r.req_str("objective", MSG)?,
+        objective_revision: r.req_u64("objective_revision", MSG)?,
+        status: r.enum_col("status", "automation goal status")?,
+        pause_reason: r.opt_enum_col::<GoalPauseReason>("pause_reason", "goal pause reason")?,
         reason: r.get_string("reason"),
         token_budget: r.get_i64("token_budget").map(|v| v as u64),
-        tokens_used: unsigned(r, "tokens_used")?,
+        tokens_used: r.req_u64("tokens_used", MSG)?,
         latest_turn_id: r.get_string("latest_turn_id"),
         completion_evidence: r.get_string("completion_evidence"),
-
-        created_at: integer(r, "created_at")?,
-        updated_at: integer(r, "updated_at")?,
+        created_at: r.req_i64("created_at", MSG)?,
+        updated_at: r.req_i64("updated_at", MSG)?,
     })
 }
 pub(super) fn loop_from_row(r: &Row) -> TalosResult<SessionLoop> {
     Ok(SessionLoop {
-        id: text(r, "id")?,
-        session_id: text(r, "session_id")?,
-        prompt: text(r, "prompt")?,
-        schedule: match text(r, "schedule_type")?.as_str() {
+        id: r.req_str("id", MSG)?,
+        session_id: r.req_str("session_id", MSG)?,
+        prompt: r.req_str("prompt", MSG)?,
+        schedule: match r.req_str("schedule_type", MSG)?.as_str() {
             "fixedInterval" => LoopSchedule::FixedInterval {
-                minutes: unsigned(r, "minutes")?.try_into().map_err(|_| conflict())?,
+                minutes: r
+                    .req_u64("minutes", MSG)?
+                    .try_into()
+                    .map_err(|_| conflict())?,
             },
             "modelDecided" => LoopSchedule::ModelDecided {},
             _ => return Err(conflict()),
         },
-        config_revision: unsigned(r, "config_revision")?,
-        status: enumeration(r, "status")?,
-        stop_reason: optional_enum::<LoopStopReason>(r, "stop_reason")?,
+        config_revision: r.req_u64("config_revision", MSG)?,
+        status: r.enum_col("status", "automation loop status")?,
+        stop_reason: r.opt_enum_col::<LoopStopReason>("stop_reason", "loop stop reason")?,
         reason: r.get_string("reason"),
         next_due_at: r.get_i64("next_due_at"),
         latest_turn_id: r.get_string("latest_turn_id"),
-        created_at: integer(r, "created_at")?,
-        updated_at: integer(r, "updated_at")?,
+        created_at: r.req_i64("created_at", MSG)?,
+        updated_at: r.req_i64("updated_at", MSG)?,
     })
 }
 pub(super) async fn write_goal(
@@ -87,7 +69,15 @@ pub(super) async fn write_goal(
         ("created_at", "createdAt"),
         ("updated_at", "updatedAt"),
     ];
-    write(tx, "session_goals", &goal.id, &encode(goal)?, &fields, mode).await
+    write(
+        tx,
+        "session_goals",
+        &goal.id,
+        &encode_json(goal, "automation data")?,
+        &fields,
+        mode,
+    )
+    .await
 }
 pub(super) async fn write_loop(
     tx: &mut dyn StorageTransaction,
@@ -109,7 +99,15 @@ pub(super) async fn write_loop(
         ("created_at", "createdAt"),
         ("updated_at", "updatedAt"),
     ];
-    write(tx, "session_loops", &task.id, &encode(task)?, &fields, mode).await
+    write(
+        tx,
+        "session_loops",
+        &task.id,
+        &encode_json(task, "automation data")?,
+        &fields,
+        mode,
+    )
+    .await
 }
 async fn write(
     tx: &mut dyn StorageTransaction,

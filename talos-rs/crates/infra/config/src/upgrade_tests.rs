@@ -1,9 +1,13 @@
 use super::*;
+
+fn write_template_value(path: &Path, value: &YamlValue) {
+    let yaml = serde_yaml::to_string(value).expect("template should serialize");
+    std::fs::write(path, yaml).expect("template should be written");
+}
+
 fn write_template(root: &Path) -> PathBuf {
     let template_path = root.join("talos.yaml.template");
-    let template =
-        serde_yaml::to_string(&template_yaml()).expect("default config should serialize");
-    std::fs::write(&template_path, template).expect("template should be written");
+    write_template_value(&template_path, &template_yaml());
     template_path
 }
 
@@ -11,6 +15,96 @@ fn write_existing(paths: &TalosPaths, value: &YamlValue) {
     std::fs::create_dir_all(&paths.conf_dir).expect("config directory should be created");
     let yaml = serde_yaml::to_string(value).expect("yaml should serialize");
     std::fs::write(&paths.config_file, yaml).expect("existing config should be written");
+}
+
+fn upgrade_fixture(home_dir: &str) -> (tempfile::TempDir, TalosPaths, PathBuf) {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let paths = TalosPaths::from_home(dir.path().join(home_dir));
+    let template_path = write_template(dir.path());
+    (dir, paths, template_path)
+}
+
+fn backup_count(conf_dir: &Path) -> usize {
+    std::fs::read_dir(conf_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
+        .count()
+}
+
+fn template_yaml() -> YamlValue {
+    let mut value = serde_yaml::to_value(Config::default()).expect("default config should encode");
+    remove_path_for_test(&mut value, &["logging", "file"]);
+    remove_path_for_test(&mut value, &["storage", "connection_string"]);
+    value
+}
+
+fn yaml_parse(raw: &str) -> YamlValue {
+    serde_yaml::from_str(raw).expect("yaml literal should parse")
+}
+
+fn yaml_str(value: &str) -> YamlValue {
+    YamlValue::String(value.to_owned())
+}
+
+fn remove_path_for_test(root: &mut YamlValue, path: &[&str]) {
+    let mut cursor = root;
+    for segment in &path[..path.len() - 1] {
+        let YamlValue::Mapping(map) = cursor else {
+            return;
+        };
+        let Some(next) = map.get_mut(YamlValue::String((*segment).to_string())) else {
+            return;
+        };
+        cursor = next;
+    }
+    if let YamlValue::Mapping(map) = cursor {
+        map.remove(YamlValue::String(path[path.len() - 1].to_string()));
+    }
+}
+
+fn set_path_for_test(root: &mut YamlValue, path: &[&str], value: YamlValue) {
+    let mut cursor = root;
+    for segment in &path[..path.len() - 1] {
+        let key = YamlValue::String((*segment).to_string());
+        let YamlValue::Mapping(map) = cursor else {
+            panic!("path segment should be a mapping: {segment}");
+        };
+        cursor = map
+            .get_mut(&key)
+            .unwrap_or_else(|| panic!("path segment should exist: {segment}"));
+    }
+    let YamlValue::Mapping(map) = cursor else {
+        panic!("path parent should be a mapping");
+    };
+    map.insert(YamlValue::String(path[path.len() - 1].to_string()), value);
+}
+
+fn get_path_for_test<'a>(root: &'a YamlValue, path: &[&str]) -> Option<&'a YamlValue> {
+    let mut cursor = root;
+    for segment in path {
+        let YamlValue::Mapping(map) = cursor else {
+            return None;
+        };
+        cursor = map.get(YamlValue::String((*segment).to_string()))?;
+    }
+    Some(cursor)
+}
+
+fn run_upgrade_and_read(
+    paths: &TalosPaths,
+    template_path: &Path,
+) -> (ConfigUpgradeReport, YamlValue) {
+    let report =
+        upgrade_default_config_from_template(paths, template_path).expect("config should upgrade");
+    let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
+    validate_config_value(&normalized, &RuntimeEnv::default())
+        .expect("normalized config should strict-load");
+    (report, normalized)
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..")
 }
 
 #[test]
@@ -21,13 +115,13 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         let template_path = write_template(dir.path());
         let mut old = template_yaml();
         set_path_for_test(&mut old, &["gateway", "auth"], YamlValue::Bool(true));
-        set_path_for_test(&mut old, &["mode"], YamlValue::String("cloud".into()));
+        set_path_for_test(&mut old, &["mode"], yaml_str("cloud"));
         set_path_for_test(
             &mut old,
             &["desktop"],
-            serde_yaml::from_str("connection_mode: local\nenrollment_pending: true\n").unwrap(),
+            yaml_parse("connection_mode: local\nenrollment_pending: true\n"),
         );
-        let mut runner: YamlValue = serde_yaml::from_str("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: https://agent.example\ncredential_file: /private/node.credential\ntransport: outbound\ntrusted_ca_file: /private/ca.crt\n").unwrap();
+        let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: https://agent.example\ncredential_file: /private/node.credential\ntransport: outbound\ntrusted_ca_file: /private/ca.crt\n");
         let credential = paths.conf_dir.join("node.credential");
         set_path_for_test(
             &mut runner,
@@ -38,35 +132,37 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         set_path_for_test(
             &mut old,
             &["agent_node", "worker_rpc"],
-            serde_yaml::from_str("bind_address: 0.0.0.0:18801\ntls: null\n").unwrap(),
+            yaml_parse("bind_address: 0.0.0.0:18801\ntls: null\n"),
         );
         if transport == "direct" {
-            set_path_for_test(
-                &mut runner,
-                &["transport"],
-                YamlValue::String("direct".into()),
-            );
+            set_path_for_test(&mut runner, &["transport"], yaml_str("direct"));
             set_path_for_test(&mut old, &["agent_node", "runner"], runner.clone());
-            let tls: YamlValue = serde_yaml::from_str(
-                "certificate_file: /private/worker.crt\nprivate_key_file: /private/worker.key\n",
-            )
-            .unwrap();
-            set_path_for_test(&mut old, &["agent_node", "worker_rpc", "tls"], tls);
+            set_path_for_test(
+                &mut old,
+                &["agent_node", "worker_rpc", "tls"],
+                yaml_parse("certificate_file: /private/worker.crt\nprivate_key_file: /private/worker.key\n"),
+            );
         }
         if central {
-            let control: YamlValue = serde_yaml::from_str("bind_address: 127.0.0.1:18800\ntls_certificate_file: /private/server.crt\ntls_private_key_file: /private/server.key\n").unwrap();
-            set_path_for_test(&mut old, &["agent_node", "control_plane"], control);
+            set_path_for_test(
+                &mut old,
+                &["agent_node", "control_plane"],
+                yaml_parse("bind_address: 127.0.0.1:18800\ntls_certificate_file: /private/server.crt\ntls_private_key_file: /private/server.key\n"),
+            );
             set_path_for_test(
                 &mut old,
                 &["agent_node", "worker_rpc", "tls"],
                 YamlValue::Null,
             );
         }
-        // Remove retired fields before validating the current schema.
         let mut current = old.clone();
-        remove_path_for_test(&mut current, &["mode"]);
-        remove_path_for_test(&mut current, &["desktop"]);
-        remove_path_for_test(&mut current, &["agent_node", "worker_rpc"]);
+        for path in [
+            vec!["mode"],
+            vec!["desktop"],
+            vec!["agent_node", "worker_rpc"],
+        ] {
+            remove_path_for_test(&mut current, &path);
+        }
         let expected_nodes = get_path_for_test(&current, &["agent_node"])
             .unwrap()
             .clone();
@@ -75,13 +171,13 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
             set_path_for_test(
                 &mut old,
                 &["agent_node", "control_plane", "trusted_node_ca_file"],
-                YamlValue::String("/private/retired-worker-ca.crt".into()),
+                yaml_str("/private/retired-worker-ca.crt"),
             );
         }
         write_existing(&paths, &old);
         std::fs::write(&credential, "existing-registration-credential").unwrap();
 
-        let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
+        let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
         let mut removed = report.removed_paths.clone();
         removed.sort();
         let mut expected_removed = vec!["agent_node.worker_rpc", "desktop", "mode"];
@@ -93,7 +189,6 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
             read_yaml_file(report.backup_path.as_ref().unwrap()).unwrap(),
             old
         );
-        let normalized = read_yaml_file(&paths.config_file).unwrap();
         assert_eq!(
             get_path_for_test(&normalized, &["agent_node"]),
             Some(&expected_nodes)
@@ -115,8 +210,7 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
 
 #[test]
 fn packaged_worker_transport_default_upgrades_existing_identity() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
-    let docker_defaults = read_yaml_file(&repo.join("build/worker/runner.yaml")).unwrap();
+    let docker_defaults = read_yaml_file(&repo_root().join("build/worker/runner.yaml")).unwrap();
     for docker in [false, true] {
         for saved_transport in [None, Some("null"), Some("outbound"), Some("direct")] {
             let dir = tempfile::tempdir().unwrap();
@@ -130,36 +224,26 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
                 );
             }
             let template_path = dir.path().join("template.yaml");
-            std::fs::write(&template_path, serde_yaml::to_string(&template).unwrap()).unwrap();
+            write_template_value(&template_path, &template);
             if docker && saved_transport.is_none() {
                 write_existing(&paths, &template_yaml());
-                upgrade_default_config_from_template(&paths, &template_path).unwrap();
-                let unconfigured = read_yaml_file(&paths.config_file).unwrap();
+                let (_, unconfigured) = run_upgrade_and_read(&paths, &template_path);
                 assert_eq!(
                     get_path_for_test(&unconfigured, &["agent_node", "runner"]),
                     Some(&YamlValue::Null)
                 );
             }
             let mut original = template_yaml();
-            let mut runner: YamlValue = serde_yaml::from_str("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: https://private-server.example\ncredential_file: /private/worker.credential\ntrusted_ca_file: /private/server-ca.crt\n").unwrap();
+            let mut runner = yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: https://private-server.example\ncredential_file: /private/worker.credential\ntrusted_ca_file: /private/server-ca.crt\n");
             if let Some(transport) = saved_transport {
-                set_path_for_test(
-                    &mut runner,
-                    &["transport"],
-                    serde_yaml::from_str(transport).unwrap(),
-                );
+                set_path_for_test(&mut runner, &["transport"], yaml_parse(transport));
             }
             set_path_for_test(&mut original, &["agent_node", "runner"], runner.clone());
             write_existing(&paths, &original);
-            let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
-            let normalized = read_yaml_file(&paths.config_file).unwrap();
+            let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
             let mut expected = runner;
             if docker && matches!(saved_transport, None | Some("null")) {
-                set_path_for_test(
-                    &mut expected,
-                    &["transport"],
-                    YamlValue::String("direct".into()),
-                );
+                set_path_for_test(&mut expected, &["transport"], yaml_str("direct"));
             }
             assert_eq!(
                 get_path_for_test(&normalized, &["agent_node", "runner"]),
@@ -195,95 +279,63 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
 #[test]
 fn managed_upgrade_adds_default_path_prepend() {
     let (_dir, paths, template_path) = upgrade_fixture("home");
-    let environment_field = &["agent", "kernel", "tools", "environment"];
     let mut saved = template_yaml();
-    remove_path_for_test(&mut saved, environment_field);
+    remove_path_for_test(&mut saved, &["agent", "kernel", "tools", "environment"]);
     write_existing(&paths, &saved);
 
-    let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
+    let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
     assert!(report.changed);
-    let normalized = read_yaml_file(&paths.config_file).unwrap();
-    let path_prepend_field = &["agent", "kernel", "tools", "environment", "path_prepend"];
     assert_eq!(
-        get_path_for_test(&normalized, path_prepend_field),
+        get_path_for_test(
+            &normalized,
+            &["agent", "kernel", "tools", "environment", "path_prepend"]
+        ),
         Some(&YamlValue::Sequence(Vec::new()))
     );
 }
 
 #[test]
 fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let root = repo_root();
     for profile in ["talos.yaml", "talos-prod.yaml", "talos-dev.yaml"] {
         let dir = tempfile::tempdir().unwrap();
         let paths = TalosPaths::from_home(dir.path().join("home"));
-        let template_path = repo_root.join("conf").join(profile);
+        let template_path = root.join("conf").join(profile);
         let mut saved = read_yaml_file(&template_path).unwrap();
         assert_eq!(
             get_path_for_test(&saved, &["llm", "openai", "protocol"]).and_then(YamlValue::as_str),
             Some("responses"),
             "{profile}"
         );
-        // The saved model catalog can differ from the shipped catalog.
         saved["llm"]["openai"]["models"] =
-            serde_yaml::from_str("[{id: gpt-5.4-mini, context_window: 400000}]").unwrap();
-        // Managed upgrades preserve the operator's previously saved Bailian catalog.
+            yaml_parse("[{id: gpt-5.4-mini, context_window: 400000}]");
         saved["llm"]["bailian"]["models"]
             .as_sequence_mut()
             .unwrap()
             .retain(|model| !model["id"].as_str().unwrap().starts_with("qwen3.8-"));
         for (path, value) in [
-            (vec!["llm", "provider"], "openai"),
-            (vec!["llm", "model"], "gpt-5.4-mini"),
-            (vec!["llm", "openai", "protocol"], "chat"),
-            (vec!["agent", "identity"], "PERSONA.md"),
-            (
-                vec!["agent", "message_queue", "max_messages_per_session"],
-                "23",
-            ),
-            (vec!["agent", "timeline_replay_batch_size"], "128"),
-            (vec!["agent", "command_idempotency_ttl_hours"], "72"),
-            (
-                vec!["agent", "agents"],
-                "[{id: researcher, name: Researcher, enabled: true}]",
-            ),
-            (
-                vec!["agent", "kernel", "compaction", "model"],
-                "deepseek-v4-flash",
-            ),
-            (
-                vec![
-                    "agent",
-                    "kernel",
-                    "tools",
-                    "bash",
-                    "default_timeout_ms",
-                ],
-                "90000",
-            ),
-            (
-                vec!["agent", "kernel", "tools", "enable_dynamic_tools"],
-                "true",
-            ),
-            (
-                vec!["agent", "kernel", "tools", "dynamic", "response_timeout_ms"],
-                "45000",
-            ),
-            (
-                vec!["agent", "kernel", "tools", "mcp_runtime", "enable_tools"],
-                "false",
-            ),
-            (vec!["logging", "timezone"], "UTC"),
-            (vec!["logging", "target_levels"], "{fixture::http: info, fixture::worker: debug}"),
-            (vec!["llm", "ollama", "api_key"], "fixture-provider-key"),
-            (vec!["llm", "deepseek", "http_timeouts"], "{connect_secs: 12, response_secs: 180, stream_idle_secs: 150, stream_total_secs: 1200}"),
-            (vec!["llm", "openai", "http_timeouts"], "{connect_secs: 11, response_secs: 130, stream_idle_secs: 100, stream_total_secs: 950}"),
-            (
-                vec!["channels", "discord", "token"],
-                "fixture-channel-token",
-            ),
-            (vec!["channels", "discord", "allow_from"], "[fixture-user]"),
+            (&["llm", "provider"][..], "openai"),
+            (&["llm", "model"][..], "gpt-5.4-mini"),
+            (&["llm", "openai", "protocol"][..], "chat"),
+            (&["agent", "identity"][..], "PERSONA.md"),
+            (&["agent", "message_queue", "max_messages_per_session"][..], "23"),
+            (&["agent", "timeline_replay_batch_size"][..], "128"),
+            (&["agent", "command_idempotency_ttl_hours"][..], "72"),
+            (&["agent", "agents"][..], "[{id: researcher, name: Researcher, enabled: true}]"),
+            (&["agent", "kernel", "compaction", "model"][..], "deepseek-v4-flash"),
+            (&["agent", "kernel", "tools", "bash", "default_timeout_ms"][..], "90000"),
+            (&["agent", "kernel", "tools", "enable_dynamic_tools"][..], "true"),
+            (&["agent", "kernel", "tools", "dynamic", "response_timeout_ms"][..], "45000"),
+            (&["agent", "kernel", "tools", "mcp_runtime", "enable_tools"][..], "false"),
+            (&["logging", "timezone"][..], "UTC"),
+            (&["logging", "target_levels"][..], "{fixture::http: info, fixture::worker: debug}"),
+            (&["llm", "ollama", "api_key"][..], "fixture-provider-key"),
+            (&["llm", "deepseek", "http_timeouts"][..], "{connect_secs: 12, response_secs: 180, stream_idle_secs: 150, stream_total_secs: 1200}"),
+            (&["llm", "openai", "http_timeouts"][..], "{connect_secs: 11, response_secs: 130, stream_idle_secs: 100, stream_total_secs: 950}"),
+            (&["channels", "discord", "token"][..], "fixture-channel-token"),
+            (&["channels", "discord", "allow_from"][..], "[fixture-user]"),
         ] {
-            set_path_for_test(&mut saved, &path, serde_yaml::from_str(value).unwrap());
+            set_path_for_test(&mut saved, path, yaml_parse(value));
         }
         let configured_path = [dir.path().join("first bin"), dir.path().join("second bin")];
         set_path_for_test(
@@ -291,7 +343,6 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             &["agent", "kernel", "tools", "environment", "path_prepend"],
             serde_yaml::to_value(configured_path).unwrap(),
         );
-        // A newly introduced nullable setting triggers normalization of a saved home.
         remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
         let mut expected: Config = serde_yaml::from_value(saved.clone()).unwrap();
         expected.llm.openai.protocol = Some(crate::LlmProtocol::Responses);
@@ -328,7 +379,7 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
 
 #[test]
 fn managed_profiles_preserve_complete_valid_operator_config() {
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let root = repo_root();
     for profile in ["talos.yaml", "talos-prod.yaml", "talos-dev.yaml"] {
         for variant in [
             "valid",
@@ -339,7 +390,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let paths = TalosPaths::from_home(dir.path().join("home"));
-            let template_path = repo_root.join("conf").join(profile);
+            let template_path = root.join("conf").join(profile);
             let mut config: Config =
                 serde_yaml::from_value(read_yaml_file(&template_path).unwrap()).unwrap();
             config.logging.upstream_request_id = false;
@@ -360,28 +411,17 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
             config.memory.file_list_max_limit = 200;
             config.agent.kernel.output.max_tokens = 100000;
             config.agent.kernel.output.upper_limit = 200000;
-            config.agent.kernel.compaction.trigger_ratio_percent = 95;
-            config.agent.kernel.compaction.hard_ratio_percent = 99;
-            config.agent.kernel.compaction.recent_messages_max_chars = 10000;
-            config
-                .agent
-                .kernel
-                .compaction
-                .compacted_recent_messages_max_chars = 9000;
-            config.agent.kernel.compaction.summary_max_chars = 5000;
-            config.agent.kernel.compaction.compacted_summary_max_chars = 4000;
-            config.agent.kernel.compaction.tool_exchange_max_chars = 5000;
-            config
-                .agent
-                .kernel
-                .compaction
-                .compacted_tool_exchange_max_chars = 4000;
-            config.agent.kernel.compaction.retrieved_memory_max_chars = 5000;
-            config
-                .agent
-                .kernel
-                .compaction
-                .compacted_retrieved_memory_max_chars = 4000;
+            let c = &mut config.agent.kernel.compaction;
+            c.trigger_ratio_percent = 95;
+            c.hard_ratio_percent = 99;
+            c.recent_messages_max_chars = 10000;
+            c.compacted_recent_messages_max_chars = 9000;
+            c.summary_max_chars = 5000;
+            c.compacted_summary_max_chars = 4000;
+            c.tool_exchange_max_chars = 5000;
+            c.compacted_tool_exchange_max_chars = 4000;
+            c.retrieved_memory_max_chars = 5000;
+            c.compacted_retrieved_memory_max_chars = 4000;
             config.agent.kernel.tools.bash.output_log.max_file_bytes = 5368709120;
             config
                 .agent
@@ -397,19 +437,18 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
             config.validate_runtime().unwrap();
 
             let mut saved = serde_yaml::to_value(config).unwrap();
-            // Runtime-only paths are not writable operator configuration.
             for path in [
-                vec!["logging", "file"],
-                vec!["storage", "connection_string"],
-                vec!["agent", "kernel", "timezone"],
+                &["logging", "file"][..],
+                &["storage", "connection_string"][..],
+                &["agent", "kernel", "timezone"][..],
+                &["cloud", "agent_trusted_ca_file"][..],
             ] {
-                remove_path_for_test(&mut saved, &path);
+                remove_path_for_test(&mut saved, path);
             }
-            remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
             let expected: Config = serde_yaml::from_value(saved.clone()).unwrap();
             expected.validate_runtime().unwrap();
             if variant == "retired-mode" {
-                set_path_for_test(&mut saved, &["mode"], YamlValue::String("local".into()));
+                set_path_for_test(&mut saved, &["mode"], yaml_str("local"));
             }
             if matches!(
                 variant,
@@ -511,88 +550,21 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
     }
 }
 
-fn upgrade_fixture(home_dir: &str) -> (tempfile::TempDir, TalosPaths, PathBuf) {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(home_dir));
-    let template_path = write_template(dir.path());
-    (dir, paths, template_path)
-}
-
 #[test]
 fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() {
     let (_dir, paths, template_path) = upgrade_fixture(".talos");
     let mut old = template_yaml();
-    set_path_for_test(&mut old, &["mode"], YamlValue::String("local".into()));
-    let runner = serde_yaml::from_str("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: http://agent.example\ncredential_file: /private/node.credential\ntransport: direct\n").unwrap();
-    set_path_for_test(&mut old, &["agent_node", "runner"], runner);
+    set_path_for_test(&mut old, &["mode"], yaml_str("local"));
+    set_path_for_test(
+        &mut old,
+        &["agent_node", "runner"],
+        yaml_parse("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: http://agent.example\ncredential_file: /private/node.credential\ntransport: direct\n"),
+    );
     write_existing(&paths, &old);
     let original = std::fs::read(&paths.config_file).unwrap();
-
-    // Invalid control-plane TLS must require repair without resetting enrollment.
     let error = upgrade_default_config_from_template(&paths, &template_path).unwrap_err();
     assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);
     assert_eq!(std::fs::read(&paths.config_file).unwrap(), original);
-}
-
-fn backup_count(conf_dir: &Path) -> usize {
-    std::fs::read_dir(conf_dir)
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
-        .count()
-}
-
-fn template_yaml() -> YamlValue {
-    let mut value = serde_yaml::to_value(Config::default()).expect("default config should encode");
-    remove_path_for_test(&mut value, &["logging", "file"]);
-    remove_path_for_test(&mut value, &["storage", "connection_string"]);
-    value
-}
-
-fn remove_path_for_test(root: &mut YamlValue, path: &[&str]) {
-    let mut cursor = root;
-    for segment in &path[..path.len() - 1] {
-        let key = YamlValue::String((*segment).to_string());
-        let YamlValue::Mapping(map) = cursor else {
-            return;
-        };
-        let Some(next) = map.get_mut(&key) else {
-            return;
-        };
-        cursor = next;
-    }
-    let YamlValue::Mapping(map) = cursor else {
-        return;
-    };
-    map.remove(YamlValue::String(path[path.len() - 1].to_string()));
-}
-
-fn set_path_for_test(root: &mut YamlValue, path: &[&str], value: YamlValue) {
-    let mut cursor = root;
-    for segment in &path[..path.len() - 1] {
-        let key = YamlValue::String((*segment).to_string());
-        let YamlValue::Mapping(map) = cursor else {
-            panic!("path segment should be a mapping: {segment}");
-        };
-        cursor = map
-            .get_mut(&key)
-            .unwrap_or_else(|| panic!("path segment should exist: {segment}"));
-    }
-    let YamlValue::Mapping(map) = cursor else {
-        panic!("path parent should be a mapping");
-    };
-    map.insert(YamlValue::String(path[path.len() - 1].to_string()), value);
-}
-
-fn get_path_for_test<'a>(root: &'a YamlValue, path: &[&str]) -> Option<&'a YamlValue> {
-    let mut cursor = root;
-    for segment in path {
-        let YamlValue::Mapping(map) = cursor else {
-            return None;
-        };
-        cursor = map.get(YamlValue::String((*segment).to_string()))?;
-    }
-    Some(cursor)
 }
 
 #[test]
@@ -607,23 +579,17 @@ fn upgrade_removes_legacy_keys_and_defaults_invalid_values() {
     set_path_for_test(
         &mut old,
         &["agent", "kernel", "tools", "web_search", "provider"],
-        YamlValue::String("duckduckgo".to_string()),
+        yaml_str("duckduckgo"),
     );
     set_path_for_test(
         &mut old,
         &["agent", "kernel", "tools", "web_search", "duckduckgo"],
         YamlValue::Mapping(Mapping::new()),
     );
-    set_path_for_test(
-        &mut old,
-        &["llm", "model"],
-        YamlValue::String("user-model".to_string()),
-    );
+    set_path_for_test(&mut old, &["llm", "model"], yaml_str("user-model"));
     write_existing(&paths, &old);
 
-    let report = upgrade_default_config_from_template(&paths, &template_path)
-        .expect("config should upgrade");
-
+    let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
     assert!(report.changed);
     assert!(report
         .backup_path
@@ -632,58 +598,44 @@ fn upgrade_removes_legacy_keys_and_defaults_invalid_values() {
     assert!(report
         .removed_paths
         .iter()
-        .any(|path| path == "agent.kernel.memory"));
+        .any(|p| p == "agent.kernel.memory"));
     assert!(report
         .removed_paths
         .iter()
-        .any(|path| path == "agent.kernel.tools.web_search.duckduckgo"));
+        .any(|p| p == "agent.kernel.tools.web_search.duckduckgo"));
     assert!(report
         .defaulted_paths
         .iter()
-        .any(|path| path == "agent.kernel.tools.web_search.provider"));
-
-    let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
+        .any(|p| p == "agent.kernel.tools.web_search.provider"));
     assert!(get_path_for_test(&normalized, &["agent", "kernel", "memory"]).is_none());
     assert_eq!(
         get_path_for_test(
             &normalized,
             &["agent", "kernel", "tools", "web_search", "provider"]
         ),
-        Some(&YamlValue::String("firecrawl".to_string()))
+        Some(&yaml_str("firecrawl"))
     );
     assert_eq!(
         get_path_for_test(&normalized, &["llm", "model"]),
-        Some(&YamlValue::String("user-model".to_string()))
+        Some(&yaml_str("user-model"))
     );
-    validate_config_value(&normalized, &RuntimeEnv::default())
-        .expect("normalized config should strict-load");
 }
 
 #[test]
 fn upgrade_adds_missing_current_defaults() {
     let (_dir, paths, template_path) = upgrade_fixture(".talos");
     let mut old = template_yaml();
-    let YamlValue::Mapping(map) = &mut old else {
-        panic!("default config should be a mapping");
-    };
-    map.remove(YamlValue::String("memory".to_string()));
-    map.remove(YamlValue::String("automation".to_string()));
-    map.remove(YamlValue::String("workspaces".to_string()));
+    for key in ["memory", "automation", "workspaces"] {
+        remove_path_for_test(&mut old, &[key]);
+    }
     write_existing(&paths, &old);
 
-    let report = upgrade_default_config_from_template(&paths, &template_path)
-        .expect("config should upgrade");
-
+    let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
     assert!(report.changed);
-    assert!(report.added_paths.iter().any(|path| path == "memory"));
-    assert!(report.added_paths.iter().any(|path| path == "automation"));
-    assert!(report.added_paths.iter().any(|path| path == "workspaces"));
-    let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
-    assert!(get_path_for_test(&normalized, &["memory"]).is_some());
-    assert!(get_path_for_test(&normalized, &["automation"]).is_some());
-    assert!(get_path_for_test(&normalized, &["workspaces"]).is_some());
-    validate_config_value(&normalized, &RuntimeEnv::default())
-        .expect("normalized config should strict-load");
+    for key in ["memory", "automation", "workspaces"] {
+        assert!(report.added_paths.iter().any(|path| path == key));
+        assert!(get_path_for_test(&normalized, &[key]).is_some());
+    }
 }
 
 #[test]
@@ -693,98 +645,72 @@ fn upgrade_preserves_configured_agent_node_listener() {
     let template_path = dir.path().join("talos.yaml.template");
     let mut template = template_yaml();
     set_path_for_test(&mut template, &["gateway", "auth"], YamlValue::Bool(true));
-    std::fs::write(
-        &template_path,
-        serde_yaml::to_string(&template).expect("template should encode"),
-    )
-    .expect("template should be written");
+    write_template_value(&template_path, &template);
     let mut old = template;
     set_path_for_test(
         &mut old,
         &["agent_node", "control_plane"],
-        serde_yaml::from_str(
-            r#"
-bind_address: 127.0.0.1:18800
-tls_certificate_file: /tmp/control.crt
-tls_private_key_file: /tmp/control.key
-"#,
-        )
-        .expect("Agent node listener should encode"),
+        yaml_parse("bind_address: 127.0.0.1:18800\ntls_certificate_file: /tmp/control.crt\ntls_private_key_file: /tmp/control.key\n"),
     );
     write_existing(&paths, &old);
 
-    let report = upgrade_default_config_from_template(&paths, &template_path)
-        .expect("config should upgrade");
-
+    let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
     assert!(!report
         .removed_paths
         .iter()
         .any(|path| path.starts_with("agent_node")));
-    let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert_eq!(
         get_path_for_test(
             &normalized,
             &["agent_node", "control_plane", "bind_address"]
         ),
-        Some(&YamlValue::String("127.0.0.1:18800".to_string()))
+        Some(&yaml_str("127.0.0.1:18800"))
     );
-    validate_config_value(&normalized, &RuntimeEnv::default())
-        .expect("normalized config should strict-load");
 }
 
 #[test]
 fn refresh_template_copies_source_when_target_is_missing() {
     let (_dir, paths, source_path) = upgrade_fixture(".talos");
-
-    let report = refresh_default_config_template_from_source(&paths, &source_path)
-        .expect("template should refresh");
-
+    let report = refresh_default_config_template_from_source(&paths, &source_path).unwrap();
     assert!(report.changed);
     assert_eq!(report.source_path, source_path);
     assert_eq!(report.target_path, paths.config_template_file);
     assert_eq!(
-        std::fs::read_to_string(&report.target_path).expect("target template should read"),
-        std::fs::read_to_string(&report.source_path).expect("source template should read")
+        std::fs::read_to_string(&report.target_path).unwrap(),
+        std::fs::read_to_string(&report.source_path).unwrap()
     );
 }
 
 #[test]
 fn refresh_template_overwrites_stale_target() {
     let (_dir, paths, source_path) = upgrade_fixture(".talos");
-    std::fs::create_dir_all(&paths.conf_dir).expect("config directory should be created");
-    std::fs::write(&paths.config_template_file, "stale: true\n")
-        .expect("stale template should be written");
-
-    let report = refresh_default_config_template_from_source(&paths, &source_path)
-        .expect("template should refresh");
-
+    std::fs::create_dir_all(&paths.conf_dir).unwrap();
+    std::fs::write(&paths.config_template_file, "stale: true\n").unwrap();
+    let report = refresh_default_config_template_from_source(&paths, &source_path).unwrap();
     assert!(report.changed);
     assert_eq!(
-        std::fs::read_to_string(&paths.config_template_file).expect("target template should read"),
-        std::fs::read_to_string(&source_path).expect("source template should read")
+        std::fs::read_to_string(&paths.config_template_file).unwrap(),
+        std::fs::read_to_string(&source_path).unwrap()
     );
 }
 
 #[test]
 fn refresh_template_reports_unchanged_target() {
     let (_dir, paths, source_path) = upgrade_fixture(".talos");
-    refresh_default_config_template_from_source(&paths, &source_path)
-        .expect("template should refresh first time");
-
-    let report = refresh_default_config_template_from_source(&paths, &source_path)
-        .expect("template should refresh second time");
-
-    assert!(!report.changed);
+    refresh_default_config_template_from_source(&paths, &source_path).unwrap();
+    assert!(
+        !refresh_default_config_template_from_source(&paths, &source_path)
+            .unwrap()
+            .changed
+    );
 }
 
 #[test]
 fn refresh_template_fails_when_source_is_missing() {
     let (dir, paths, _template_path) = upgrade_fixture(".talos");
-    let source_path = dir.path().join("missing.yaml");
-
-    let error = refresh_default_config_template_from_source(&paths, &source_path)
-        .expect_err("missing source should fail");
-
+    let error =
+        refresh_default_config_template_from_source(&paths, &dir.path().join("missing.yaml"))
+            .expect_err("missing source should fail");
     assert!(error
         .to_string()
         .contains("missing default config template source"));
@@ -794,75 +720,41 @@ fn refresh_template_fails_when_source_is_missing() {
 fn upgrade_preserves_dynamic_storage_backends_when_valid() {
     let (_dir, paths, template_path) = upgrade_fixture(".talos");
     let mut old = template_yaml();
-    let s3 = serde_yaml::from_str::<YamlValue>(
-        r#"
-type: s3
-root: /talos-files
-bucket: talos-files
-region: us-east-1
-"#,
-    )
-    .expect("s3 backend should parse");
+    let s3 = yaml_parse("type: s3\nroot: /talos-files\nbucket: talos-files\nregion: us-east-1\n");
     set_path_for_test(&mut old, &["storage", "files", "backends", "s3"], s3);
-    set_path_for_test(
-        &mut old,
-        &["storage", "files", "default"],
-        YamlValue::String("s3".to_string()),
-    );
+    set_path_for_test(&mut old, &["storage", "files", "default"], yaml_str("s3"));
     write_existing(&paths, &old);
 
-    let report = upgrade_default_config_from_template(&paths, &template_path)
-        .expect("config should upgrade");
-
-    let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
+    let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
     assert!(get_path_for_test(&normalized, &["storage", "files", "backends", "s3"]).is_some());
     assert_eq!(
         get_path_for_test(&normalized, &["storage", "files", "default"]),
-        Some(&YamlValue::String("s3".to_string()))
+        Some(&yaml_str("s3"))
     );
     assert!(!report
         .removed_paths
         .iter()
         .any(|path| path == "storage.files.backends.s3"));
-    validate_config_value(&normalized, &RuntimeEnv::default())
-        .expect("normalized config should strict-load");
 }
 
 #[test]
 fn upgrade_preserves_custom_default_storage_backend_without_template_local_backend() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let template_path = write_template(dir.path());
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
     let mut old = template_yaml();
-    let backends = serde_yaml::from_str::<YamlValue>(
-        r#"
-minio:
-  type: s3
-  root: /talos-e2e
-  bucket: talos-files
-  region: us-east-1
-  endpoint: http://127.0.0.1:9000
-  access_key_id: talos-files-e2e
-  secret_access_key: talos-files-e2e-secret
-"#,
-    )
-    .expect("s3 backends should parse");
+    let backends = yaml_parse("minio:\n  type: s3\n  root: /talos-e2e\n  bucket: talos-files\n  region: us-east-1\n  endpoint: http://127.0.0.1:9000\n  access_key_id: talos-files-e2e\n  secret_access_key: talos-files-e2e-secret\n");
     set_path_for_test(&mut old, &["storage", "files", "backends"], backends);
     set_path_for_test(
         &mut old,
         &["storage", "files", "default"],
-        YamlValue::String("minio".to_string()),
+        yaml_str("minio"),
     );
     write_existing(&paths, &old);
 
-    let report = upgrade_default_config_from_template(&paths, &template_path)
-        .expect("config should upgrade");
-
-    let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
+    let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
     assert!(get_path_for_test(&normalized, &["storage", "files", "backends", "minio"]).is_some());
     assert_eq!(
         get_path_for_test(&normalized, &["storage", "files", "default"]),
-        Some(&YamlValue::String("minio".to_string()))
+        Some(&yaml_str("minio"))
     );
     assert!(!report
         .removed_paths
@@ -872,8 +764,6 @@ minio:
         .defaulted_paths
         .iter()
         .any(|path| path == "storage.files.default"));
-    validate_config_value(&normalized, &RuntimeEnv::default())
-        .expect("normalized config should strict-load");
 }
 
 #[test]
@@ -883,39 +773,31 @@ fn upgrade_defaults_runtime_invalid_values() {
     set_path_for_test(
         &mut old,
         &["storage", "files", "default"],
-        YamlValue::String("missing".to_string()),
+        yaml_str("missing"),
     );
     write_existing(&paths, &old);
 
-    let report = upgrade_default_config_from_template(&paths, &template_path)
-        .expect("config should upgrade");
-
+    let (report, normalized) = run_upgrade_and_read(&paths, &template_path);
     assert!(report.changed);
     assert!(report
         .defaulted_paths
         .iter()
         .any(|path| path == "storage.files.default"));
-    let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert_eq!(
         get_path_for_test(&normalized, &["storage", "files", "default"]),
-        Some(&YamlValue::String("local".to_string()))
+        Some(&yaml_str("local"))
     );
-    validate_config_value(&normalized, &RuntimeEnv::default())
-        .expect("normalized config should strict-load");
 }
 
 #[test]
 fn malformed_yaml_does_not_overwrite_existing_config() {
     let (_dir, paths, template_path) = upgrade_fixture(".talos");
-    std::fs::create_dir_all(&paths.conf_dir).expect("config directory should be created");
-    std::fs::write(&paths.config_file, "agent: [").expect("malformed config should be written");
-
-    let error = upgrade_default_config_from_template(&paths, &template_path)
-        .expect_err("malformed config should fail");
-
+    std::fs::create_dir_all(&paths.conf_dir).unwrap();
+    std::fs::write(&paths.config_file, "agent: [").unwrap();
+    let error = upgrade_default_config_from_template(&paths, &template_path).unwrap_err();
     assert!(error.to_string().contains("parse config yaml"));
     assert_eq!(
-        std::fs::read_to_string(&paths.config_file).expect("config should remain readable"),
+        std::fs::read_to_string(&paths.config_file).unwrap(),
         "agent: ["
     );
     assert_eq!(backup_count(&paths.conf_dir), 0);
@@ -929,17 +811,16 @@ fn upgrade_preserves_provider_maps_when_legacy_template_omits_them() {
     remove_path_for_test(&mut template, &["llm", "custom_providers"]);
     remove_path_for_test(&mut template, &["agent", "providers"]);
     let template_path = dir.path().join("template.yaml");
-    std::fs::write(&template_path, serde_yaml::to_string(&template).unwrap()).unwrap();
-    let custom: YamlValue = serde_yaml::from_str("llm-gateway:\n  name: LLM Gateway\n  protocol: chat\n  base_url: http://localhost:8000/v1\n  models:\n    - id: model\n      request_parameters:\n        chat_template_kwargs: {enable_thinking: true}\n").unwrap();
+    write_template_value(&template_path, &template);
+    let custom = yaml_parse("llm-gateway:\n  name: LLM Gateway\n  protocol: chat\n  base_url: http://localhost:8000/v1\n  models:\n    - id: model\n      request_parameters:\n        chat_template_kwargs: {enable_thinking: true}\n");
     let mut saved = template.clone();
     set_path_for_test(&mut saved, &["llm", "custom_providers"], custom.clone());
-    let defaults: YamlValue =
-        serde_yaml::from_str("codex: {permission_mode: ask_for_approval}").unwrap();
+    let defaults = yaml_parse("codex: {permission_mode: ask_for_approval}");
     set_path_for_test(&mut saved, &["agent", "providers"], defaults.clone());
     set_path_for_test(
         &mut saved,
         &["agent", "inner_model"],
-        serde_yaml::from_str("provider: llm-gateway\nid: model\n").unwrap(),
+        yaml_parse("provider: llm-gateway\nid: model\n"),
     );
     write_existing(&paths, &saved);
     upgrade_default_config_from_template(&paths, &template_path).unwrap();
@@ -956,11 +837,12 @@ fn upgrade_preserves_provider_maps_when_legacy_template_omits_them() {
         get_path_for_test(&upgraded, &["agent", "providers"]),
         Some(&defaults)
     );
+
     let mut invalid = upgraded.clone();
     set_path_for_test(
         &mut invalid,
         &["llm", "custom_providers", "llm-gateway", "models"],
-        YamlValue::String("invalid-catalog".into()),
+        yaml_str("invalid-catalog"),
     );
     write_existing(&paths, &invalid);
     let original = std::fs::read(&paths.config_file).unwrap();
@@ -979,20 +861,14 @@ fn packaged_template_preserves_an_enabled_talo_runtime() {
     let template_path = dir.path().join("talos.yaml.template");
     let template = include_str!("../../../../../conf/talos-prod.yaml");
     std::fs::write(&template_path, template).unwrap();
-    let mut config: YamlValue = serde_yaml::from_str(template).unwrap();
+    let mut config = yaml_parse(template);
     set_path_for_test(&mut config, &["gateway", "auth"], YamlValue::Bool(true));
     set_path_for_test(
         &mut config,
         &["agent_node", "control_plane"],
-        serde_yaml::from_str(
-            "bind_address: 127.0.0.1:9443\ntls_certificate_file: /fixture/tls.crt\ntls_private_key_file: /fixture/tls.key",
-        )
-        .unwrap(),
+        yaml_parse("bind_address: 127.0.0.1:9443\ntls_certificate_file: /fixture/tls.crt\ntls_private_key_file: /fixture/tls.key"),
     );
-    let runtime: YamlValue = serde_yaml::from_str(
-        "kind: DockerEngine\nimage: registry.example/worker@sha256:0000000000000000000000000000000000000000000000000000000000000000\ncontrol_plane_endpoint: https://agent.example",
-    )
-    .unwrap();
+    let runtime = yaml_parse("kind: DockerEngine\nimage: registry.example/worker@sha256:0000000000000000000000000000000000000000000000000000000000000000\ncontrol_plane_endpoint: https://agent.example");
     set_path_for_test(
         &mut config,
         &["talos", "worker", "runtime"],
@@ -1010,40 +886,36 @@ fn packaged_template_preserves_an_enabled_talo_runtime() {
 
 #[test]
 fn managed_profiles_preserve_valid_operator_owned_deepseek_aliases() {
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let root = repo_root();
     for profile in ["talos.yaml", "talos-prod.yaml", "talos-dev.yaml"] {
         for alias in ["deepseek-v4-flash", "deepseek-v4-flash-vision-exp"] {
             let dir = tempfile::tempdir().unwrap();
             let paths = TalosPaths::from_home(dir.path().join("home"));
-            let template_path = repo_root.join("conf").join(profile);
+            let template_path = root.join("conf").join(profile);
             let mut saved = read_yaml_file(&template_path).unwrap();
-            saved["llm"]["deepseek"]["models"][0]["id"] = YamlValue::String(alias.to_owned());
-            saved["llm"]["model"] = YamlValue::String(alias.to_owned());
-            saved["agent"]["inner_model"]["id"] = YamlValue::String(alias.to_owned());
+            saved["llm"]["deepseek"]["models"][0]["id"] = yaml_str(alias);
+            saved["llm"]["model"] = yaml_str(alias);
+            saved["agent"]["inner_model"]["id"] = yaml_str(alias);
             validate_config_value(&saved, &RuntimeEnv::default()).unwrap();
             let expected_llm = saved["llm"].clone();
             let expected_inner = saved["agent"]["inner_model"].clone();
             remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
             write_existing(&paths, &saved);
 
-            let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
+            let (report, actual) = run_upgrade_and_read(&paths, &template_path);
             assert!(report.changed);
-            let actual = read_yaml_file(&paths.config_file).unwrap();
             assert_eq!(actual["llm"], expected_llm, "{profile}: {alias}");
             assert_eq!(
                 actual["agent"]["inner_model"], expected_inner,
                 "{profile}: {alias}"
             );
-            validate_config_value(&actual, &RuntimeEnv::default()).unwrap();
         }
     }
 }
 
 #[test]
 fn upgrade_defaults_and_preserves_provider_tls_policy() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = TalosPaths::from_home(dir.path().join("home"));
-    let template = write_template(dir.path());
+    let (_dir, paths, template) = upgrade_fixture("home");
     let mut saved = template_yaml();
     remove_path_for_test(&mut saved, &["llm", "openai", "tls_insecure_skip_verify"]);
     set_path_for_test(
@@ -1051,7 +923,7 @@ fn upgrade_defaults_and_preserves_provider_tls_policy() {
         &["llm", "anthropic", "tls_insecure_skip_verify"],
         YamlValue::Bool(true),
     );
-    let custom = serde_yaml::from_str("gateway:\n  name: Gateway\n  protocol: chat\n  base_url: https://example.com/v1\n  tls_insecure_skip_verify: true\n  models: [{id: model}]\nlegacy:\n  name: Legacy\n  protocol: chat\n  base_url: https://example.com/v1\n  models: [{id: model}]\n").unwrap();
+    let custom = yaml_parse("gateway:\n  name: Gateway\n  protocol: chat\n  base_url: https://example.com/v1\n  tls_insecure_skip_verify: true\n  models: [{id: model}]\nlegacy:\n  name: Legacy\n  protocol: chat\n  base_url: https://example.com/v1\n  models: [{id: model}]\n");
     set_path_for_test(&mut saved, &["llm", "custom_providers"], custom);
     write_existing(&paths, &saved);
     upgrade_default_config_from_template(&paths, &template).unwrap();

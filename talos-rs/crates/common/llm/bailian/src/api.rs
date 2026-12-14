@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::http::{
-    endpoint_url, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
+    build_json_headers, endpoint_url, AuthHeaderMode, ClientHeaders, ModelHttpContext,
+    ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
     protocols::chat as chat_protocol, standard_reasoning_budget_tokens,
@@ -33,12 +34,9 @@ impl BailianConfig {
             tls_insecure_skip_verify: false,
         }
     }
-
-    pub fn with_base_url(mut self, url: impl Into<String>) -> Self {
-        self.base_url = url.into();
-        self
-    }
 }
+
+talos_llm_provider::impl_http_config_builders!(BailianConfig, base_url);
 
 /// Bailian LLM provider.
 pub struct BailianProvider {
@@ -49,19 +47,14 @@ pub struct BailianProvider {
 talos_llm_provider::impl_provider_http!(BailianProvider, BailianConfig, "bailian", Client::builder);
 
 impl BailianProvider {
-    pub(crate) fn build_headers(&self) -> header::HeaderMap {
-        let mut headers = header::HeaderMap::new();
-        if !self.config.api_key.is_empty() {
-            headers.insert(
-                header::AUTHORIZATION,
-                header::HeaderValue::from_str(&format!("Bearer {}", self.config.api_key)).unwrap(),
-            );
-        }
-        headers.insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        headers
+    pub(crate) fn build_headers(&self) -> TalosResult<header::HeaderMap> {
+        build_json_headers(
+            AuthHeaderMode::Bearer,
+            Some(&self.config.api_key),
+            "Bailian",
+            env!("CARGO_PKG_VERSION"),
+            ClientHeaders::Standard,
+        )
     }
 
     fn reasoning_budget_tokens(effort: ReasoningEffort) -> TalosResult<u32> {
@@ -169,13 +162,14 @@ impl BailianProvider {
             stream,
         };
         self.clients
-            .post_json(
+            .send_json(
                 url,
-                self.build_headers(),
-                &talos_llm_provider::serialize_with_parameters(&bailian_req, &request_parameters)?,
+                self.build_headers()?,
+                &bailian_req,
+                &request_parameters,
                 context,
+                "Bailian",
             )
-            .send_accepted("Bailian")
             .await
     }
 }
@@ -219,11 +213,6 @@ impl LlmProvider for BailianProvider {
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         info!("Sending chat request to Bailian API");
-        self.send_chat(request).await
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        info!("Sending tool-aware chat request to Bailian API");
         self.send_chat(request).await
     }
 

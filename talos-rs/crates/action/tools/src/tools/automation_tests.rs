@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 use talos_types::{
-    AutomationControlResult, AutomationEffect, GoalAction, LoopSchedule, LoopStatus,
+    AgentCaller, AutomationControlResult, AutomationEffect, GoalAction, LoopSchedule, LoopStatus,
     SessionAutomationSnapshot, SessionLoop,
 };
 

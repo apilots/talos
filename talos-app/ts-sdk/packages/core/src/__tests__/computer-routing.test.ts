@@ -250,3 +250,20 @@ it("forwards AbortSignal to HTTP Computer and Talo reads only when provided", as
     ["http://localhost:8080/v1/computers/managed-worker", { signal: controller.signal }],
   ]);
 });
+
+it("applies selected Computer scope once across special and generated endpoints", async () => {
+  const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
+  const scoped = createHttpClient(request).forComputer("worker-b");
+  await scoped.llm.get();
+  await scoped.config.get("llm");
+  await scoped.workspaceDocs.get("soul");
+  await scoped.models.list();
+  await scoped.sessions.list();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "http://localhost:8080/v1/llm?nodeId=worker-b",
+    "http://localhost:8080/v1/config/llm?nodeId=worker-b",
+    "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b",
+    "http://localhost:8080/v1/models?nodeId=worker-b",
+    "http://localhost:8080/v1/sessions?nodeId=worker-b",
+  ]);
+});

@@ -39,23 +39,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         )
         .await
         .unwrap();
-    store
-        .append(
-            &session(),
-            vec![event(
-                3,
-                AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
-                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-                }),
-            )],
-            &checkpoint(3),
-            Some(AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
-        )
-        .await
-        .unwrap();
+    finish_turn(&store, &session(), "turn", 3).await;
     let text = store.session_title_text(&params).await.unwrap();
     assert_eq!(text.user_message, "\u{754c}".repeat(400));
     assert!(text.assistant_response.is_empty());
@@ -84,21 +68,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
             title: "Local Worker title".into(),
         },
-        model_usage: Some(agent_protocol::AgentMemoryModelUsage {
-            request_id: "worker-title-call".into(),
-            model_ref: talos_types::ModelRef {
-                provider: "target".into(),
-                id: "inner".into(),
-            },
-            usage: talos_types::TokenUsage {
-                input_tokens: 2,
-                output_tokens: 1,
-                total_tokens: 3,
-                ..Default::default()
-            },
-            completed_at: 42,
-            timezone: "Asia/Shanghai".into(),
-        }),
+        model_usage: Some(test_model_usage("worker-title-call", "target", "inner", 42)),
     };
     {
         let mut writer = store.pool.begin().await.unwrap();
@@ -131,25 +101,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
-    let mut completed = event(
-        2,
-        AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
-            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-        }),
-    );
-    completed.identity.turn_id = "next".into();
-    store
-        .append(
-            &session(),
-            vec![completed],
-            &checkpoint(2),
-            Some(AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
-        )
-        .await
-        .unwrap();
+    finish_turn(&store, &session(), "next", 2).await;
     store.clear(&session(), 0).await.unwrap();
     assert!(store
         .read_session_title(&params)
