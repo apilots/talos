@@ -262,112 +262,91 @@ async fn service_keeps_distinct_effective_workspace_scopes_isolated() {
     assert!(!second.path().join("MEMORY.md").exists());
 }
 
-async fn fill_memory_to_capacity(
-    service: &UserWorkspaceMemoryService,
-    scope: &MemoryScope,
-    mut entries: Vec<UserWorkspaceMemoryEntry>,
-) -> UserWorkspaceMemorySnapshot {
-    let mut preference = entry("stable-rule", "发版前跑完全部端到端测试");
-    preference.section = UserWorkspaceMemorySection::InteractionGuidance;
-    preference.kind = MemoryKind::Preference;
-    entries.push(preference);
-    let mut snapshot = service.read(scope).await.expect("read memory");
-    for entry in entries {
-        snapshot = service
-            .create_entry(scope, entry)
-            .await
-            .expect("seed entry");
-    }
-    let raw = snapshot.raw_content();
-    let padding = talos_types::MEMORY_FILE_MAX_CHARS - raw.chars().count() - 1;
-    // An authored suffix deliberately consumes the rest of the real Unicode budget.
-    let content = format!("{raw}\n{}\n", "月".repeat(padding - 1));
-    let version_token = snapshot.version_token().expect("seeded version").to_owned();
-    let snapshot = service
-        .replace_document(scope, content, ExpectedFileVersion::Match { version_token })
-        .await
-        .expect("fill durable memory");
-    assert_eq!(
-        snapshot.raw_content().chars().count(),
-        talos_types::MEMORY_FILE_MAX_CHARS
-    );
-    snapshot
-}
-
-fn finished_task() -> UserWorkspaceMemoryEntry {
-    let mut task = entry("completed-task", &"任务已结束🟢".repeat(65));
-    task.section = UserWorkspaceMemorySection::ActiveContext;
-    task.kind = MemoryKind::Task;
-    task.status = Some("已完成".into());
-    task
-}
-
 #[tokio::test]
-async fn full_memory_consolidates_then_retires_finished_work_without_lost_updates() {
-    let directory = tempfile::tempdir().expect("workspace");
-    let service = UserWorkspaceMemoryService::new();
+async fn full_memory_reports_rendered_capacity_and_allows_versioned_recovery() {
+    let directory = tempfile::tempdir().unwrap();
+    let service = Arc::new(UserWorkspaceMemoryService::new());
     let scope = scope(directory.path());
-    let original = entry("keep", &"近期设计结论".repeat(55));
-    let mut duplicate = original.clone();
-    duplicate.key = "duplicate".into();
-    let mut active = entry("active", "等待真实测试结果");
-    active.section = UserWorkspaceMemorySection::ActiveContext;
-    active.kind = MemoryKind::Task;
-    active.next = Some("运行测试".into());
-    let before = fill_memory_to_capacity(
-        &service,
-        &scope,
-        vec![original.clone(), duplicate, finished_task(), active.clone()],
-    )
-    .await;
-
-    let (left, right) = tokio::join!(
-        service.upsert_entry(&scope, entry("left", &"并行更新".repeat(42))),
-        service.upsert_entry(&scope, entry("right", &"另一条记录".repeat(46))),
-    );
-    let left = left.expect("first writer recovers");
-    let right = right.expect("second writer recovers");
-    assert!(
-        left.document()
-            .unwrap()
-            .get_entry("completed-task")
-            .is_some()
-            || right
-                .document()
-                .unwrap()
-                .get_entry("completed-task")
-                .is_some(),
-        "exact duplicates alone suffice for the first write"
-    );
-    let after = service.read(&scope).await.expect("read consolidated file");
-    let document = after.document().unwrap();
-    assert_eq!(document.get_entry("keep"), Some(original));
-    assert!(document.get_entry("duplicate").is_none());
-    assert!(document.get_entry("completed-task").is_none());
-    assert_eq!(document.get_entry("active"), Some(active));
-    for key in ["left", "right", "stable-rule"] {
-        assert!(document.get_entry(key).is_some(), "{key}");
-    }
-    assert_eq!(
-        before.raw_content().lines().last(),
-        after.raw_content().lines().last()
-    );
-    assert!(after.raw_content().chars().count() <= talos_types::MEMORY_FILE_MAX_CHARS);
-}
-
-#[tokio::test]
-async fn insufficient_reclaim_does_not_persist_candidate_removals() {
-    let directory = tempfile::tempdir().expect("workspace");
-    let service = UserWorkspaceMemoryService::new();
-    let scope = scope(directory.path());
-    let before = fill_memory_to_capacity(&service, &scope, vec![finished_task()]).await;
-
-    let error = service
-        .upsert_entry(&scope, entry("still-too-large", &"待保留".repeat(600)))
+    let mut keep = entry("keep", "持久记录");
+    keep.kind = MemoryKind::Preference;
+    let base = service.create_entry(&scope, keep.clone()).await.unwrap();
+    use talos_tools::{Tool, ToolContext, UserWorkspaceMemoryUpdateTool};
+    let mut candidate = entry("new", "不应泄露🟢");
+    candidate.kind = MemoryKind::Preference;
+    candidate.section = UserWorkspaceMemorySection::InteractionGuidance;
+    let input = serde_json::json!({"operation": "create_entry", "entry": candidate});
+    let context = || {
+        ToolContext::new("session", "user-1")
+            .with_memory_scope(scope.clone())
+            .with_user_workspace_memory_writer(service.clone())
+    };
+    let expected = base
+        .document()
+        .unwrap()
+        .clone()
+        .create_entry(candidate.clone())
+        .unwrap()
+        .render()
+        .unwrap();
+    let delta = expected.chars().count() - base.raw_content().chars().count();
+    let limit = talos_types::MEMORY_FILE_MAX_CHARS;
+    let padding = limit - base.raw_content().chars().count() - 2;
+    let full = format!("{}\n{}\n", base.raw_content(), "月".repeat(padding));
+    let revision = |snapshot: &UserWorkspaceMemorySnapshot| ExpectedFileVersion::Match {
+        version_token: snapshot.version_token().unwrap().to_owned(),
+    };
+    let full = service
+        .replace_document(&scope, full, revision(&base))
         .await
-        .expect_err("must not evict authored or protected content");
+        .unwrap();
+    assert_eq!(full.raw_content().chars().count(), limit);
+
+    let error = UserWorkspaceMemoryUpdateTool
+        .execute_payload(input.clone(), context())
+        .await
+        .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
-    let after = service.read(&scope).await.expect("read original");
-    assert_eq!(after.version_token(), before.version_token());
-    assert_eq!(after.raw_content(), before.raw_content());
+    let message = error.to_string();
+    assert!(
+        message.contains(&format!(
+            "limit {limit}, attempted {}, excess {delta}",
+            limit + delta
+        )),
+        "{message}"
+    );
+    assert!(!message.contains(&candidate.summary));
+    let oversized_replacement = format!("{}月\n", full.raw_content().trim_end());
+    let error = service
+        .replace_document(&scope, oversized_replacement, revision(&full))
+        .await
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains(&format!("limit {limit}, attempted {}, excess 1", limit + 1)));
+    let after = service.read(&scope).await.unwrap();
+    assert_eq!(after.raw_content(), full.raw_content());
+    assert_eq!(after.version_token(), full.version_token());
+
+    // Explicitly shorten the authored suffix, retaining enough padding to test the exact limit.
+    let shorter = format!("{}\n{}\n", base.raw_content(), "月".repeat(padding - delta));
+    assert!(service
+        .replace_document(&scope, shorter.clone(), revision(&base))
+        .await
+        .is_err());
+    service
+        .replace_document(&scope, shorter, revision(&after))
+        .await
+        .unwrap();
+    let output = UserWorkspaceMemoryUpdateTool
+        .execute_payload(input, context())
+        .await
+        .unwrap();
+    assert!(!output.is_error());
+    let saved = service.read(&scope).await.unwrap();
+    assert_eq!(saved.raw_content().chars().count(), limit);
+    assert_eq!(service.get_entry(&scope, "keep").await.unwrap(), Some(keep));
+    assert_eq!(
+        service.get_entry(&scope, "new").await.unwrap(),
+        Some(candidate)
+    );
 }

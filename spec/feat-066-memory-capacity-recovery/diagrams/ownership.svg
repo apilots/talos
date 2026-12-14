@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 232" role="img"><title>Two memory sources, one trusted user and Workspace</title><rect width="800" height="232" rx="16" fill="#f8fafc"/>
-<g font-family="system-ui, sans-serif" fill="#142039"><text x="26" y="39" font-size="21" font-weight="700">Two memory sources, one trusted user and Workspace</text>
-<rect x="26" y="58" width="748" height="64" rx="9" fill="#e2edff"/><text x="42" y="83" font-size="16" font-weight="700">MEMORY.md</text><text x="42" y="105" font-size="14">Stable Agent guidance → bounded prompt</text>
-<rect x="26" y="136" width="748" height="64" rx="9" fill="#def7ec"/><text x="42" y="161" font-size="16" font-weight="700">memory/YYYY-MM-DD.md</text><text x="42" y="183" font-size="14">Dated work and evidence → searchable history</text>
-</g></svg>
