@@ -1,46 +1,9 @@
 use super::subscription::TimelineSubscriptionService;
-use super::{types::TimelineSubscribeCommand, TimelineEventId};
+use super::TimelineEventId;
 use talos_agent_api::{RecoverTimelineResponse, TimelineCursorStatus, TimelineReplay};
 use talos_error::TalosResult;
 
 impl TimelineSubscriptionService {
-    // A reconnect may already have consumed the blocker. Return its typed
-    // error instead of waiting for an event beyond that cursor.
-    pub(super) async fn check_resumed_observation(
-        &self,
-        params: &TimelineSubscribeCommand,
-        cursor: i64,
-    ) -> TalosResult<()> {
-        let Some(turn_id) = params
-            .turn_id
-            .as_deref()
-            .filter(|_| params.close_on_terminal && cursor > 0)
-        else {
-            return Ok(());
-        };
-        let Some(active) = self
-            .event_service()
-            .get_active_turn(&params.session_id)
-            .await?
-            .filter(|active| active.identity.turn_id == turn_id && active.last_event_seq <= cursor)
-        else {
-            return Ok(());
-        };
-        let notices = self
-            .event_service()
-            .turn_notices(std::slice::from_ref(&active.identity), cursor)
-            .await?;
-        match notices
-            .iter()
-            .rev()
-            .filter(|record| record.event_seq >= active.last_event_seq)
-            .find_map(|record| record.event.observation_blocker())
-        {
-            Some(error) => Err(error.clone().into()),
-            None => Ok(()),
-        }
-    }
-
     pub async fn replay_after(
         &self,
         session_id: &str,

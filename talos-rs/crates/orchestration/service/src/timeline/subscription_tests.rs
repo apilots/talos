@@ -511,15 +511,29 @@ async fn cleanup_blocker_interrupts_only_the_target_turn_observation() {
             .identity,
         identity
     );
-    let resumed = subscriptions
+    let expired = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            after_event_id: Some(TimelineEventId::from_seq(notice.event_seq + 100)),
+            ..command.clone()
+        })
+        .await;
+    assert!(
+        matches!(expired, Err(error) if error.is_code(talos_error::ErrorCode::EventCursorExpired))
+    );
+
+    let mut resumed = subscriptions
         .subscribe(TimelineSubscribeCommand {
             after_event_id: Some(TimelineEventId::from(notice.event_id)),
             ..command
         })
-        .await;
-    assert!(
-        matches!(resumed, Err(error) if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed))
-    );
+        .await
+        .unwrap();
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(2), resumed.events.recv()).await.unwrap(),
+        Some(TimelineSubscriptionMessage::Closed(closed))
+            if closed.reason == TimelineSubscriptionCloseReason::Interrupted
+                && closed.error.as_ref().is_some_and(|error| error.code == talos_error::ErrorCode::RunCleanupUnconfirmed)
+    ));
 
     let settled = finish(&store, &identity, admission, 12).await;
     events.publish_committed(vec![settled]);
@@ -566,4 +580,32 @@ async fn cleanup_blocker_replay_preserves_a_later_terminal_fact() {
         }
     }
     assert!(saw_terminal);
+}
+
+#[tokio::test]
+async fn finite_replay_closes_after_an_already_consumed_terminal_even_with_another_turn_active() {
+    let (store, _, subscriptions) = fixture().await;
+    let first = AgentTurnRef::new("session-1", "turn-1");
+    let admission = admit_empty_user_turn(&store, &first, "message-1").await;
+    let terminal = finish(&store, &first, admission, 12).await;
+    let next = AgentTurnRef::new("session-1", "turn-2");
+    admit_empty_user_turn(&store, &next, "message-2").await;
+
+    let mut stream = subscriptions
+        .subscribe(TimelineSubscribeCommand {
+            session_id: first.session_id,
+            turn_id: Some(first.turn_id),
+            after_event_id: Some(TimelineEventId::from_seq(terminal.event_seq)),
+            replay_limit: 1,
+            close_when_idle: true,
+            close_on_terminal: true,
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(2), stream.events.recv()).await.unwrap(),
+        Some(TimelineSubscriptionMessage::Closed(closed))
+            if closed.reason == TimelineSubscriptionCloseReason::Completed
+    ));
 }

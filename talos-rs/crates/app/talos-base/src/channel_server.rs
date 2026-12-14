@@ -8,10 +8,7 @@ use talos_agent_api::{
 };
 use talos_config::Config;
 use talos_error::{TalosError, TalosResult};
-use talos_service::{
-    Actor, TalosService, TimelineSubscription, TimelineSubscriptionCloseReason,
-    TimelineSubscriptionMessage,
-};
+use talos_service::{Actor, TalosService, TimelineSubscription, TimelineSubscriptionMessage};
 use talos_types::talos::{SessionSource, SessionSourceProvider};
 use talos_types::{AgentUserContent, AgentUserInput};
 use talos_types::{StartTurnRequest, SubscribeTimelineRequest};
@@ -243,7 +240,6 @@ async fn submit_channel_turn(
         .await?;
 
     let mut collector = ChannelTurnReplyCollector::default();
-    let mut blocker = None;
     let timeout = tokio::time::sleep(Duration::from_secs(120));
     tokio::pin!(timeout);
 
@@ -257,31 +253,24 @@ async fn submit_channel_turn(
             }
             message = subscription.events.recv() => {
                 let Some(message) = message else {
-                    return Ok(collector.finish());
+                    return Err(TalosError::internal("Turn event stream closed before a terminal event."));
                 };
                 match message {
                     TimelineSubscriptionMessage::Event(record) => {
                         if record.event.identity().turn_id != response.turn_id {
                             continue;
                         }
-                        if let Some(error) = record.event.observation_blocker() {
-                            blocker = Some(error.clone());
-                        }
                         let Some(event) = record.event.agent_event().cloned() else { continue; };
-                        blocker = None;
                         if collector.apply(event) {
                             return Ok(collector.finish());
                         }
                     }
                     TimelineSubscriptionMessage::MessageQueueChanged(_) | TimelineSubscriptionMessage::ActiveTurnChanged(_) | TimelineSubscriptionMessage::AutomationChanged(_) => {}
                     TimelineSubscriptionMessage::Closed(closed) => {
-                        if closed.reason == TimelineSubscriptionCloseReason::Interrupted {
-                            return Err(blocker.map_or_else(
-                                || TalosError::internal("Turn observation was interrupted."),
-                                TalosError::from,
-                            ));
-                        }
-                        return Ok(collector.finish());
+                        return Err(closed.error.map_or_else(
+                            || TalosError::internal("Turn event stream closed before a terminal event.").context(closed.message),
+                            TalosError::from,
+                        ));
                     }
                 }
             }

@@ -92,7 +92,7 @@ pub struct AppServerClient {
     next_id: i32,
     pending_responses: Arc<Mutex<HashMap<i32, oneshot::Sender<TalosResult<Value>>>>>,
     subscription_senders: Arc<Mutex<HashMap<String, SubscriptionStream>>>,
-    pending_subscription_events: Arc<Mutex<HashMap<String, Vec<TimelineEvent>>>>,
+    pending_subscription_events: Arc<Mutex<HashMap<String, PendingTimeline>>>,
     events: mpsc::Receiver<TimelineEvent>,
     notifications: mpsc::Receiver<TimelineEventNotification>,
     actor_credentials: Option<ActorCredentials>,
@@ -129,7 +129,14 @@ impl Drop for ProductHttpTransport {
     }
 }
 
+#[derive(Default)]
+struct PendingTimeline {
+    events: Vec<TimelineEvent>,
+    terminated: Option<talos_app_protocol::events::SubscriptionTerminatedNotification>,
+}
+
 struct SubscriptionStream {
+    close: Option<oneshot::Sender<talos_error::ApiError>>,
     session_id: String,
     sender: mpsc::Sender<TimelineEvent>,
     automation_sender: mpsc::Sender<talos_types::AutomationChangedNotification>,

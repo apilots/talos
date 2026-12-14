@@ -686,6 +686,7 @@ async fn closed_subscription_sends_completed_notification() {
     sender
         .send(TimelineSubscriptionMessage::Closed(
             TimelineSubscriptionClosed {
+                error: None,
                 reason: TimelineSubscriptionCloseReason::Completed,
                 message: "event subscription completed".to_string(),
             },
@@ -756,6 +757,7 @@ async fn lagged_subscription_close_is_not_reported_as_completed() {
     sender
         .send(TimelineSubscriptionMessage::Closed(
             TimelineSubscriptionClosed {
+                error: None,
                 reason: TimelineSubscriptionCloseReason::Lagged,
                 message: "subscription lagged behind retained live events".to_string(),
             },

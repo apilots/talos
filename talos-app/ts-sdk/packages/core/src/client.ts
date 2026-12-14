@@ -150,12 +150,14 @@ export interface SessionEventStreamOptions {
 export class TalosStreamTerminatedError extends Error {
   public readonly reason: SubscriptionTerminatedEvent["reason"];
   public readonly responseMessage: string;
+  public readonly error: SubscriptionTerminatedEvent["error"];
 
   constructor(event: SubscriptionTerminatedEvent) {
     super(event.message);
     this.name = "TalosStreamTerminatedError";
     this.reason = event.reason;
     this.responseMessage = event.message;
+    this.error = event.error;
   }
 }
 
@@ -725,7 +727,7 @@ export class TalosClient {
       if (options?.turnId) {
         query.set("turn_id", options.turnId);
       }
-      if (options?.persistent || options?.turnId) {
+      if (options?.persistent) {
         query.set("close_when_idle", "false");
       }
       const serializedQuery = query.toString();
@@ -767,47 +769,13 @@ export class TalosClient {
         },
       );
     },
-    eventsForTurn: async (
+    eventsForTurn: (
       sessionId: string,
       turnId: string,
       onEvent: (event: TimelineEvent) => void,
       signal?: AbortSignal,
       afterEventId?: string,
-    ): Promise<void> => {
-      const controller = new AbortController();
-      let completed = false;
-      const abortFromCaller = () => controller.abort();
-      if (signal?.aborted) {
-        controller.abort();
-      } else {
-        signal?.addEventListener("abort", abortFromCaller, { once: true });
-      }
-
-      try {
-        await this.turns.events(
-          sessionId,
-          afterEventId,
-          (record) => {
-            if (record.event.data.identity.turnId !== turnId) {
-              return;
-            }
-            onEvent(record);
-            if (isTerminalTimelineEvent(record)) {
-              completed = true;
-              controller.abort();
-            }
-          },
-          controller.signal,
-          { turnId },
-        );
-      } catch (error) {
-        if (!completed) {
-          throw error;
-        }
-      } finally {
-        signal?.removeEventListener("abort", abortFromCaller);
-      }
-    },
+    ): Promise<void> => this.observeTurnEvents(sessionId, turnId, onEvent, signal, afterEventId),
     startEvents: async (
       request: StartTurnRequest,
       onEvent: (event: TimelineEvent) => void,
@@ -817,7 +785,7 @@ export class TalosClient {
         ...request,
         clientRequestId: request.clientRequestId ?? createIdempotencyKey(),
       });
-      await this.turns.eventsForTurn(request.sessionId, ack.turnId, onEvent, signal);
+      await this.observeTurnEvents(request.sessionId, ack.turnId, onEvent, signal, undefined, true);
     },
     retryEvents: async (
       request: RetryTurnRequest,
@@ -825,10 +793,54 @@ export class TalosClient {
       signal?: AbortSignal,
     ): Promise<void> => {
       const ack = await this.turns.retry(request);
-      await this.turns.eventsForTurn(request.sessionId, ack.turnId, onEvent, signal);
+      await this.observeTurnEvents(request.sessionId, ack.turnId, onEvent, signal, undefined, true);
     },
   };
 
+  private async observeTurnEvents(
+    sessionId: string,
+    turnId: string,
+    onEvent: (event: TimelineEvent) => void,
+    signal?: AbortSignal,
+    afterEventId?: string,
+    justAdmitted = false,
+  ): Promise<void> {
+    const controller = new AbortController();
+    let completed = false;
+    const abortFromCaller = () => controller.abort();
+    if (signal?.aborted) {
+      controller.abort();
+    } else {
+      signal?.addEventListener("abort", abortFromCaller, { once: true });
+    }
+
+    try {
+      await this.turns.events(
+        sessionId,
+        afterEventId,
+        (record) => {
+          if (record.event.data.identity.turnId !== turnId) {
+            return;
+          }
+          onEvent(record);
+          if (isTerminalTimelineEvent(record)) {
+            completed = true;
+            controller.abort();
+          }
+        },
+        controller.signal,
+        // Worker admission can precede the first projected event. These
+        // ACK-bound streams still close on their exact Turn's terminal event.
+        { turnId, persistent: justAdmitted },
+      );
+    } catch (error) {
+      if (!completed) {
+        throw error;
+      }
+    } finally {
+      signal?.removeEventListener("abort", abortFromCaller);
+    }
+  }
 }
 
 function createIdempotencyKey() {
@@ -861,6 +873,7 @@ function normalizeSubscriptionTerminatedEvent(
   return {
     reason: candidate.reason,
     message: candidate.message,
+    error: candidate.error,
   };
 }
 

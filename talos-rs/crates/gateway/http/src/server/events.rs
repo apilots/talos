@@ -142,6 +142,7 @@ fn timeline_subscription_closed_sse_event(
     let data = serde_json::to_string(&SubscriptionTerminatedEvent {
         reason: map_subscription_close_reason(closed.reason),
         message: closed.message,
+        error: closed.error,
     })?;
     Ok(Event::default().event("subscription/terminated").data(data))
 }

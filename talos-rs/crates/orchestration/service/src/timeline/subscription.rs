@@ -1,8 +1,8 @@
 use std::{ops::ControlFlow, sync::Arc, time::Duration};
 
 use crate::{automation::goal_loop::SessionAutomationService, TimelineEventService};
-use talos_agent_api::{TimelineEvent, TimelineReplay};
-use talos_error::TalosResult;
+use talos_agent_api::{SystemNoticeContent, TimelineEvent, TimelineEventPayload, TimelineReplay};
+use talos_error::{ApiError, ErrorCode, TalosResult};
 use talos_types::{AutomationChangedNotification, MessageQueueChangedNotification};
 use tokio::sync::{broadcast, mpsc};
 
@@ -60,7 +60,16 @@ impl TimelineSubscriptionService {
         let live_events = self.subscribe_live_events();
         let active_changes = self.inner.active_tx.subscribe();
         // An idle snapshot must precede the replay cut so it cannot hide a terminal fact.
-        let has_live_turn = self.has_live_turn(&params.session_id).await?;
+        let has_live_turn = self
+            .inner
+            .get_active_turn(&params.session_id)
+            .await?
+            .is_some_and(|active| {
+                params
+                    .turn_id
+                    .as_deref()
+                    .is_none_or(|turn| turn == active.identity.turn_id)
+            });
         let high_water_mark_event_id = self.latest_event_id(&params.session_id).await?;
         let last_consumed_seq = params
             .after_event_id
@@ -68,8 +77,6 @@ impl TimelineSubscriptionService {
             .map(TimelineEventId::event_seq)
             .transpose()?
             .unwrap_or_default();
-        self.check_resumed_observation(&params, last_consumed_seq)
-            .await?;
         let mut replay = self
             .replay_after_through(
                 &params.session_id,
@@ -123,6 +130,36 @@ impl TimelineSubscriptionService {
         Ok(self.inner.display_active_turn(session_id).await?.is_some())
     }
 
+    async fn blocked_observation(
+        &self,
+        command: &TimelineSubscribeCommand,
+        through: i64,
+    ) -> TalosResult<Option<ApiError>> {
+        let Some(turn) = command
+            .turn_id
+            .as_deref()
+            .filter(|_| command.close_on_terminal && through > 0)
+        else {
+            return Ok(None);
+        };
+        let Some(active) = self
+            .inner
+            .get_active_turn(&command.session_id)
+            .await?
+            .filter(|active| active.identity.turn_id == turn && active.last_event_seq <= through)
+        else {
+            return Ok(None);
+        };
+        Ok(self
+            .inner
+            .turn_notices(std::slice::from_ref(&active.identity), through)
+            .await?
+            .into_iter()
+            .rev()
+            .filter(|record| record.event_seq >= active.last_event_seq)
+            .find_map(|record| cleanup_error(&record.event).cloned()))
+    }
+
     pub(super) fn event_service(&self) -> &TimelineEventService {
         &self.inner
     }
@@ -171,6 +208,13 @@ fn spawn_subscription_stream(
         )
         .await
         .is_break()
+        {
+            return;
+        }
+
+        if check_observation(&subscriptions, &command, &tx, last_sent_seq)
+            .await
+            .is_break()
         {
             return;
         }
@@ -406,36 +450,7 @@ async fn send_record(
         .event
         .agent_event()
         .is_some_and(|agent| agent.payload.is_terminal());
-    let interruption = match record.event.observation_blocker() {
-        Some(error) if command.close_on_terminal && command.turn_id.is_some() => {
-            // Replay may contain an old warning followed by progress or a
-            // committed terminal. Current execution facts outrank the warning.
-            match subscriptions
-                .inner
-                .get_active_turn(&command.session_id)
-                .await
-            {
-                Ok(Some(active))
-                    if &active.identity == record.event.identity()
-                        && active.last_event_seq <= record.event_seq =>
-                {
-                    Some(error.message.clone())
-                }
-                Ok(_) => None,
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    let _ = send_subscription_closed(
-                        tx,
-                        TimelineSubscriptionCloseReason::Lagged,
-                        "Turn observation state requires recovery",
-                    )
-                    .await;
-                    return ControlFlow::Break(());
-                }
-            }
-        }
-        _ => None,
-    };
+    let cleanup_notice = cleanup_error(&record.event).is_some();
     if tx
         .send(TimelineSubscriptionMessage::Event(Box::new(record)))
         .await
@@ -443,11 +458,8 @@ async fn send_record(
     {
         return ControlFlow::Break(());
     }
-    if let Some(message) = interruption {
-        let _ =
-            send_subscription_closed(tx, TimelineSubscriptionCloseReason::Interrupted, &message)
-                .await;
-        return ControlFlow::Break(());
+    if cleanup_notice {
+        check_observation(subscriptions, command, tx, *last_sent_seq).await?;
     }
     if command.close_on_terminal && terminal {
         let _ = send_subscription_closed(
@@ -459,6 +471,51 @@ async fn send_record(
         return ControlFlow::Break(());
     }
     ControlFlow::Continue(())
+}
+
+fn cleanup_error(payload: &TimelineEventPayload) -> Option<&ApiError> {
+    let TimelineEventPayload::SystemNotice(notice) = payload else {
+        return None;
+    };
+    match &notice.notice.content {
+        SystemNoticeContent::Error(error) if error.code == ErrorCode::RunCleanupUnconfirmed => {
+            Some(error)
+        }
+        _ => None,
+    }
+}
+
+async fn check_observation(
+    subscriptions: &TimelineSubscriptionService,
+    command: &TimelineSubscribeCommand,
+    tx: &mpsc::Sender<TimelineSubscriptionMessage>,
+    through: i64,
+) -> ControlFlow<()> {
+    match subscriptions.blocked_observation(command, through).await {
+        Ok(None) => ControlFlow::Continue(()),
+        Ok(Some(error)) => {
+            let _ = tx
+                .send(TimelineSubscriptionMessage::Closed(
+                    TimelineSubscriptionClosed {
+                        reason: TimelineSubscriptionCloseReason::Interrupted,
+                        message: error.message.clone(),
+                        error: Some(error),
+                    },
+                ))
+                .await;
+            ControlFlow::Break(())
+        }
+        Err(error) => {
+            talos_logging::report_error(&error);
+            let _ = send_subscription_closed(
+                tx,
+                TimelineSubscriptionCloseReason::Lagged,
+                "Turn observation state requires recovery",
+            )
+            .await;
+            ControlFlow::Break(())
+        }
+    }
 }
 
 async fn recv_change<T: Clone>(
@@ -484,6 +541,7 @@ async fn send_subscription_closed(
         TimelineSubscriptionClosed {
             reason,
             message: message.to_string(),
+            error: None,
         },
     ))
     .await

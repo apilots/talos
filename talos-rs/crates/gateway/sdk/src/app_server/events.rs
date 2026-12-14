@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) async fn dispatch_timeline_event(
     subscription_senders: &Arc<Mutex<HashMap<String, SubscriptionStream>>>,
-    pending_subscription_events: &Arc<Mutex<HashMap<String, Vec<TimelineEvent>>>>,
+    pending_subscription_events: &Arc<Mutex<HashMap<String, PendingTimeline>>>,
     subscription_id: &str,
     event: TimelineEvent,
 ) {
@@ -14,6 +14,7 @@ pub(super) async fn dispatch_timeline_event(
                 .await
                 .entry(subscription_id.to_string())
                 .or_default()
+                .events
                 .push(event);
             return;
         };
@@ -96,10 +97,11 @@ impl AppServerClient {
         }
         let subscription_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = mpsc::channel(256);
+        let (close_tx, close_rx) = oneshot::channel();
         let (queue_tx, queue_rx) = mpsc::channel(256);
         let (automation_tx, automation_rx) = mpsc::channel(256);
         let task = tokio::spawn(async move {
-            let result = read_product_events(response, tx, queue_tx, automation_tx).await;
+            let result = read_product_events(response, tx, queue_tx, automation_tx, close_tx).await;
             if let Err(error) = result {
                 talos_logging::report_error(&error);
             }
@@ -114,7 +116,7 @@ impl AppServerClient {
                 session_id: request.session_id,
                 high_water_mark_event_id: None,
             },
-            stream: TimelineEventStream::new(rx),
+            stream: TimelineEventStream::with_close_error(rx, close_rx),
             message_queue_changes: MessageQueueChangeStream::new(queue_rx),
             automation_changes: AutomationChangeStream::new(automation_rx),
         })
@@ -126,6 +128,7 @@ async fn read_product_events(
     events: mpsc::Sender<TimelineEvent>,
     queues: mpsc::Sender<talos_types::MessageQueueChangedNotification>,
     automation: mpsc::Sender<talos_types::AutomationChangedNotification>,
+    close: oneshot::Sender<talos_error::ApiError>,
 ) -> TalosResult<()> {
     use futures_util::StreamExt;
     let mut stream = response.bytes_stream();
@@ -177,7 +180,14 @@ async fn read_product_events(
                     .send(serde_json::from_str(&data).map_err(super::request::http_error)?)
                     .await
                     .is_ok(),
-                "subscription/terminated" => return Ok(()),
+                "subscription/terminated" => {
+                    let terminated: talos_app_protocol::events::SubscriptionTerminatedEvent =
+                        serde_json::from_str(&data).map_err(super::request::http_error)?;
+                    if let Some(error) = terminated.error {
+                        let _ = close.send(error);
+                    }
+                    return Ok(());
+                }
                 "session/activeTurnChanged" => true,
                 _ => events
                     .send(serde_json::from_str(&data).map_err(super::request::http_error)?)

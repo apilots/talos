@@ -225,7 +225,9 @@ Provider artifacts remain private execution material.
 A finite, Turn-scoped Timeline subscription may end as interrupted after a
 current cleanup-unconfirmed notice. This ends the observation only: the Worker
 retains admission, the Session stream stays open, and the warning is not a
-terminal fact. A later Worker fact supersedes the old warning during replay.
+terminal fact. A later Worker fact supersedes the old warning during replay. A valid resumed
+cursor receives the same typed close as a live observer; invalid cursors are
+rejected independently.
 CLI and channel callers must not report a successful reply merely because the
 observation stream closed.
 

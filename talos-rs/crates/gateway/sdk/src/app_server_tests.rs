@@ -354,6 +354,7 @@ async fn dispatch_timeline_event_routes_only_matching_subscription() {
         streams.insert(
             "sub-1".to_string(),
             SubscriptionStream {
+                close: None,
                 session_id: "session-1".to_string(),
                 sender: first_tx,
                 automation_sender: mpsc::channel(4).0,
@@ -363,6 +364,7 @@ async fn dispatch_timeline_event_routes_only_matching_subscription() {
         streams.insert(
             "sub-2".to_string(),
             SubscriptionStream {
+                close: None,
                 session_id: "session-1".to_string(),
                 sender: second_tx,
                 automation_sender: mpsc::channel(4).0,
@@ -401,8 +403,8 @@ async fn dispatch_timeline_event_buffers_until_stream_registration() {
         .await
         .remove("sub-1")
         .expect("buffered event");
-    assert_eq!(buffered.len(), 1);
-    assert_eq!(buffered[0].event_id, "ev_1");
+    assert_eq!(buffered.events.len(), 1);
+    assert_eq!(buffered.events[0].event_id, "ev_1");
 }
 
 #[tokio::test]
@@ -419,6 +421,7 @@ async fn message_queue_change_closes_a_lagged_sdk_subscription() {
     subscription_senders.lock().await.insert(
         "sub-1".to_string(),
         SubscriptionStream {
+            close: None,
             session_id: "session-1".to_string(),
             sender: timeline_tx,
             automation_sender: mpsc::channel(4).0,
@@ -514,6 +517,7 @@ async fn automation_changes_are_scoped_and_close_lagged_subscription() {
     senders.lock().await.insert(
         "sub-1".into(),
         SubscriptionStream {
+            close: None,
             session_id: "session-1".into(),
             sender: timeline_tx,
             message_queue_sender: queue_tx,

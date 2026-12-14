@@ -106,16 +106,22 @@ describe("TalosClient streaming", () => {
   it("propagates a finite Turn observation interruption without claiming completion", async () => {
     const http: HttpAdapter = { request: vi.fn() };
     const stream = vi.fn<StreamAdapter["stream"]>().mockImplementation((url, _options, onMessage) => Promise.resolve().then(() => {
-      expect(new URL(url).searchParams.get("turn_id")).toBe("turn-1");
+      const params = new URL(url).searchParams;
+      expect(params.get("turn_id")).toBe("turn-1");
+      expect(params.has("close_when_idle")).toBe(false);
       onMessage(JSON.stringify({
         reason: "interrupted",
         message: "Worker cleanup remains unconfirmed.",
+        error: { code: "runCleanupUnconfirmed", message: "Worker cleanup remains unconfirmed." },
       }), "subscription/terminated");
     }));
     const client = new TalosClient(http, { stream }, "http://localhost:8080");
 
     await expect(client.turns.eventsForTurn("session-1", "turn-1", vi.fn()))
-      .rejects.toBeInstanceOf(TalosStreamTerminatedError);
+      .rejects.toMatchObject({
+        name: TalosStreamTerminatedError.name,
+        error: { code: "runCleanupUnconfirmed" },
+      });
   });
 
   it("keeps timeline streams persistent only when explicitly requested", async () => {

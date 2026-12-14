@@ -61,22 +61,6 @@ impl TimelineEventPayload {
         }
     }
 
-    /// The Worker cannot settle this Turn yet. This may stop a bounded
-    /// observer, but is never a terminal execution fact.
-    pub fn observation_blocker(&self) -> Option<&talos_error::ApiError> {
-        match self {
-            Self::SystemNotice(notice) => match &notice.notice.content {
-                crate::SystemNoticeContent::Error(error)
-                    if error.code == talos_error::ErrorCode::RunCleanupUnconfirmed =>
-                {
-                    Some(error)
-                }
-                _ => None,
-            },
-            Self::Agent(_) => None,
-        }
-    }
-
     /// Execution-only consumers must explicitly exclude product notices.
     pub fn agent_event(&self) -> Option<&AgentEvent> {
         match self {

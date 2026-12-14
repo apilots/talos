@@ -7,7 +7,7 @@ use talos_agent_api::{
     AgentMessageStatus, AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
     TimelineCursorStatus, TimelineEvent, TimelineReplay,
 };
-use talos_service::TimelineSubscription;
+use talos_service::{TimelineSubscription, TimelineSubscriptionCloseReason};
 use talos_types::{StartTurnResponse, TurnCommandStatus};
 
 use talos_channel::{ChannelCapabilities, ChannelDefinition, DeliveryResult, OutboundAdapter};
@@ -101,7 +101,7 @@ impl Channel for MockChannel {
 
 #[derive(Default)]
 struct MockApplicationService {
-    cleanup_blocked: bool,
+    close_before_terminal: Option<TimelineSubscriptionCloseReason>,
 }
 
 impl ChannelApplicationService for MockApplicationService {
@@ -126,7 +126,7 @@ impl ChannelApplicationService for MockApplicationService {
     ) -> TalosResult<TimelineSubscription> {
         let (tx, rx) = tokio::sync::mpsc::channel(4);
         let session_id = request.session_id.clone();
-        let cleanup_blocked = self.cleanup_blocked;
+        let close_before_terminal = self.close_before_terminal;
         tokio::spawn(async move {
             let identity = AgentTurnRef::new(session_id, "turn-mock");
             let events = [
@@ -169,7 +169,20 @@ impl ChannelApplicationService for MockApplicationService {
                 },
             ];
             for event in events {
-                if cleanup_blocked && event.payload.is_terminal() {
+                if let Some(reason) = close_before_terminal.filter(|_| event.payload.is_terminal())
+                {
+                    if reason != TimelineSubscriptionCloseReason::Interrupted {
+                        tx.send(TimelineSubscriptionMessage::Closed(
+                            talos_service::TimelineSubscriptionClosed {
+                                reason,
+                                message: "event stream ended".into(),
+                                error: None,
+                            },
+                        ))
+                        .await
+                        .unwrap();
+                        return;
+                    }
                     let error = TalosError::new(
                         talos_error::ErrorCode::RunCleanupUnconfirmed,
                         "Worker cleanup remains unconfirmed.",
@@ -192,7 +205,8 @@ impl ChannelApplicationService for MockApplicationService {
                     tx.send(TimelineSubscriptionMessage::Closed(
                         talos_service::TimelineSubscriptionClosed {
                             reason: TimelineSubscriptionCloseReason::Interrupted,
-                            message: error.message,
+                            message: error.message.clone(),
+                            error: Some(error),
                         },
                     ))
                     .await
@@ -372,7 +386,7 @@ async fn interrupted_channel_observation_does_not_return_a_partial_success() {
     );
     let result = submit_channel_turn(
         &MockApplicationService {
-            cleanup_blocked: true,
+            close_before_terminal: Some(TimelineSubscriptionCloseReason::Interrupted),
         },
         &Actor::regular("user-1"),
         source,
@@ -382,4 +396,27 @@ async fn interrupted_channel_observation_does_not_return_a_partial_success() {
     assert!(
         matches!(result, Err(error) if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed))
     );
+}
+
+#[tokio::test]
+async fn lagged_channel_observation_does_not_return_a_partial_success() {
+    let (source, request) = build_start_turn_request(
+        "telegram",
+        "bot-a",
+        "user-1",
+        "chat-1",
+        None,
+        "session-1".into(),
+        MessageContent::Text("hello".into()),
+    );
+    let result = submit_channel_turn(
+        &MockApplicationService {
+            close_before_terminal: Some(TimelineSubscriptionCloseReason::Lagged),
+        },
+        &Actor::regular("user-1"),
+        source,
+        request,
+    )
+    .await;
+    assert!(result.is_err());
 }

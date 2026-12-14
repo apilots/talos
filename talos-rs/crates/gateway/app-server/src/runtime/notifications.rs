@@ -110,6 +110,7 @@ pub(super) async fn send_subscription_terminated(
     session_id: &str,
     reason: SubscriptionTerminatedReason,
     message: &str,
+    error: Option<talos_error::ApiError>,
     outgoing_tx: &mpsc::Sender<OutgoingMessage>,
 ) -> Result<(), ()> {
     let params = serde_json::to_value(SubscriptionTerminatedNotification {
@@ -117,6 +118,7 @@ pub(super) async fn send_subscription_terminated(
         session_id: session_id.to_string(),
         reason,
         message: message.to_string(),
+        error,
     })
     .map_err(|err| {
         report_error(&TalosError::internal_with_source(

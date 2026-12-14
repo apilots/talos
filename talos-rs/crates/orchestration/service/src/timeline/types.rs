@@ -42,6 +42,7 @@ impl TimelineSubscription {
 pub struct TimelineSubscriptionClosed {
     pub reason: TimelineSubscriptionCloseReason,
     pub message: String,
+    pub error: Option<talos_error::ApiError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

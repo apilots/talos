@@ -81,36 +81,39 @@ macro_rules! impl_app_server_gateway_client {
                 let response = self.subscribe_timeline(request).await?;
                 let subscription_id = response.subscription_id.clone();
                 let (tx, rx) = mpsc::channel(256);
+                let (close, close_rx) = oneshot::channel();
                 let (message_queue_tx, message_queue_rx) = mpsc::channel(256);
                 let (automation_tx, automation_rx) = mpsc::channel(256);
                 {
                     let mut streams = self.subscription_senders.lock().await;
-                    let buffered_events = self
+                    let buffered = self
                         .pending_subscription_events
                         .lock()
                         .await
                         .remove(&subscription_id)
                         .unwrap_or_default();
-                    for event in buffered_events {
+                    for event in buffered.events {
                         if event.event.identity().session_id == session_id
                             && tx.try_send(event).is_err()
                         {
                             break;
                         }
                     }
-                    streams.insert(
-                        subscription_id,
-                        SubscriptionStream {
+                    if let Some(terminated) = buffered.terminated {
+                        if let Some(error) = terminated.error { let _ = close.send(error); }
+                    } else {
+                        streams.insert(subscription_id, SubscriptionStream {
+                            close: Some(close),
                             session_id,
                             sender: tx,
                             message_queue_sender: message_queue_tx,
                             automation_sender: automation_tx,
-                        },
-                    );
+                        });
+                    }
                 }
                 Ok(TimelineStreamSubscription {
                     response,
-                    stream: TimelineEventStream::new(rx),
+                    stream: TimelineEventStream::with_close_error(rx, close_rx),
                     message_queue_changes: MessageQueueChangeStream::new(message_queue_rx),
                     automation_changes: AutomationChangeStream::new(automation_rx),
                 })
