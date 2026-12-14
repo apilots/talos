@@ -49,7 +49,7 @@ Reproduce the suspected failure paths before changing behavior.
 - [050](../refactor-050-codebase-simplification/design.md) owns the PB cutover,
   Gateway manifest, coverage decisions and reduction targets. Retain the single
   environment service, generated operation signatures and same-build deployment.
-  Every change below counts once in the [050 ledger](../refactor-050-codebase-simplification/execution-plan.md#counting-rules).
+  Every change below counts once under the [050 design](../refactor-050-codebase-simplification/design.md) and [052 baseline](../refactor-052-post-271-architecture-and-simplification/design.md) accounting rules.
 - Keep the existing crates and SPI. Leave new Providers, a second execution
   runtime, new registries and storage format changes out of scope. Retire
   old wire paths when switching both peers. Preserve stored user data.
@@ -200,7 +200,7 @@ surviving observations in the PR. Prefer existing scenarios and independent
 expected results. Run focused cases during implementation. Compare production
 and test lines separately, including checked-in generated files and support code.
 
-Before review, run the [050 validation gates](../refactor-050-codebase-simplification/execution-plan.md#validation)
+Before review, run the [development validation gates](../../docs/development/DEVELOPMENT.md#validation-by-delivery-stage)
 and an independent architecture review against the integrated main revision.
 Report unresolved issues and measured shortfalls. Review #271 with the
 remaining reduction targets tracked separately under 050. Reserve
