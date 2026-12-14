@@ -1,6 +1,8 @@
 # ACP capability matrix
 
-**Status** active · **Baseline** [Talos #285 at 420fa779e](https://github.com/apilots/talos/commit/420fa779eb68efe75c32c6823d4b194e2c0145df) · 2026-12-13
+**Status** active · **Baseline** [Talos #285 at 420fa779e](https://github.com/apilots/talos/commit/420fa779eb68efe75c32c6823d4b194e2c0145df) · 2026-12-14
+
+Agy discovery and replay include [the separate fix][agy-fix]. The other profiles retain the #285 baseline.
 
 [Provider design](../feat-065-acp-harness/design.md) defines the integration.
 This inventory identifies where a Talos action stops working on a personal Worker.
@@ -11,7 +13,7 @@ working adapter, credentials and an eligible model.
 | --- | --- | --- | --- |
 | Codex | [codex-acp 2.14.1][codex] | V2 | Options depend on session configuration and account. |
 | Claude | [claude-agent-acp 0.117.1][claude] | V2 | Claude Code uses its own SDK, credentials and model routing. |
-| Agy | [Antigravity CLI 1.5.27][agy] | V1 | Initialization and mode discovery only. No live model Turn. |
+| Agy | [Antigravity CLI 1.5.30][agy] | V1 | Gemini 4 Hydrogen Low. Live write and resume on #285. Discovery and replay retested on the fix. The new prompt hit the account quota. |
 | Pi | [svkozak/pi-acp 0.0.36][pi] with Pi 1.10.0 | V1 | Community adapter. Private extensions require explicit support. |
 
 Talos uses the [shared SDK connector][connection]. Only Agy and Pi enable
@@ -33,12 +35,12 @@ The last column identifies the limiting layer. These labels are scoped to the ve
 | Create, edit, disable or delete an Agent | ✓ | ✓ | ✓ | ✓ | **Policy** · Bind the Provider at creation. Deleting a definition does not erase vendor history. |
 | Isolate each Agent Workspace and bind a project cwd | ✓ | ✓ | ✓ | ✓ | **Policy** · Each Agent has a separate directory. Only eligible ordinary Sessions take a project cwd. Directory isolation alone does not sandbox tools. |
 | Save Provider defaults on a Worker | ✓ | ✓ | ✓ | ✓ | Settings writes `agent.providers` via configuration management. Only supported overrides apply. |
-| Choose a model before the first Turn | ◐ | ✓ | ✗ | ✓ | **Upstream** · Codex options can be disabled. Agy advertises no `session/options`. **Talos** · Only Pi probes an unprompted Session and closes it. |
-| Switch an advertised model in a Session | ✓ | ✓ | ? | ✓ | **Verify** · [Agy documents model and effort controls][agy-mode]. Confirm both with live options and a Turn. Empty model ID means inherit. |
-| Select reasoning effort | ◐ | ◐ | ? | ◐ | **Talos** · The picker projects current `thought_level` choices across models. [Claude effort][claude-effort] varies by model. Recheck after switching. **Verify** · Agy effort IDs. |
+| Choose a model before the first Turn | ◐ | ✓ | ✓ | ✓ | Codex options can be disabled. Agy and Pi probe an unprompted Session when `session/options` is absent and close is supported. Agy returned eight models before creation, before the first Turn and after restart. |
+| Switch an advertised model in a Session | ✓ | ✓ | ✓ | ✓ | [Agy][agy-mode] confirmed the switch from Neon to Hydrogen before the prompt. An empty model ID inherits the native choice. |
+| Select reasoning effort | ◐ | ◐ | ◐ | ◐ | **Talos** · The picker projects current `thought_level` choices across models. [Claude effort][claude-effort] varies by model. Agy exposed four levels and confirmed `light` → `low` for Hydrogen. |
 | Route through arbitrary Talos LLM credentials | ✗ | ✗ | ✗ | ✗ | **Policy** · Native model groups can appear in the picker. Native clients own routing and credentials. |
 | Edit vendor login and model-source settings | ✗ | ✗ | ✗ | ✗ | **Policy** · [Codex][codex-router] and [Claude][claude-api] expose provider operations. Talos leaves native account and configuration ownership with the user. |
-| Ask for approval | ✓ | ✓ | ◐ | ✗ | [Mode mappings][permissions] · `workspace-write`, `default`, `default`, respectively. |
+| Ask for approval | ✓ | ✓ | ✓ | ✗ | [Mode mappings][permissions] · `workspace-write`, `default`, `default`, respectively. Agy paused a file write for approval. |
 | Approve for me | ✓ | ✓ | ◐ | ✗ | `agent`, `auto`, `auto`. **Verify** · Agy mode selection does not prove enforcement during execution. |
 | Choose Full access | ✓ | ✓ | ✗ | ◐ | `agent-full-access`, `bypassPermissions`. **Upstream** · Agy Turbo is not a Session mode. Pi inherits process access and displays a fixed value. |
 | Reset a permission override | ✓ | ✓ | ◐ | ✗ | Talos retains the prior native ID even when it has no Talos label. Pi has no mode override to clear. |
@@ -50,15 +52,17 @@ profiles such as Codex read-only or Claude plan are outside the three Talos choi
 Agy process that skips permissions reports fixed Full access. Talos never adds that flag.
 The [catalog][catalog] prefers live options. After first discovery, an empty inherited
 selection follows the reported effort without overriding explicit choices.
+Agy excluded closed probes from `session/list` but kept local database files.
+Talos leaves adapter storage untouched.
 
 ## Turns, approvals and tools
 
 | Talos action | Codex | Claude | Agy | Pi | Constraint |
 | --- | :---: | :---: | :---: | :---: | --- |
-| Multi-Turn chat, streamed replies, tool events and foreground stop | ✓ | ✓ | ? | ✓ | **Verify** · [Agy documents these operations][agy-work]. A handshake cannot verify cancellation or settlement. |
+| Multi-Turn chat, streamed replies, tool events and foreground stop | ✓ | ✓ | ◐ | ✓ | Agy resumed the same Session, completed a write and acknowledged cancellation during approval. **Verify** · Mid-stream stop during generation. |
 | Queue the next message | ✓ | ✓ | ✓ | ✓ | The [chat queue][queue] can hold a message for a later Turn. |
 | Steer a running Turn | ◐ | ◐ | ✗ | ✗ | **Talos** · The [Turn loop][turn] accepts V2 prompts after acknowledgement. V1 rejects them even though Agy documents concurrent prompt steering and [Pi offers a private extension][pi-steer]. Native delivery can be deferred. |
-| Accept, deny or cancel a live permission request | ✓ | ✓ | ? | ◐ | **Upstream** · [Pi extensions][pi-permission] may ask. Ordinary Pi writes need not ask. **Verify** · Agy approval during tool execution. |
+| Accept, deny or cancel a live permission request | ✓ | ✓ | ◐ | ◐ | Agy completed a write after one-time approval. **Verify** · Explicit denial. **Upstream** · [Pi extensions][pi-permission] may ask. Ordinary Pi writes need not ask. |
 | Continue a pending approval across process loss | ✗ | ✗ | ✗ | ✗ | **Upstream** · The original responder is connection-bound. **Policy** · Reject a stale reply. A journal entry cannot grant permission. |
 | Answer a native question with a form | ◐ | ◐ | ✗ | ✗ | **Talos** · [One compatible text, choice or boolean field][interaction] in V2 only. No URL or multi-field forms. Agy can fall back to chat. Pi extension confirmations use permission requests. |
 | Execute Talos dynamic tools or select a Kernel Skill | ✗ | ✗ | ✗ | ✗ | **Policy** · Native tools and slash commands run in the adapter. Kernel tool registration and Skill selection are separate. |
@@ -84,17 +88,18 @@ single-field request and the full `AskUserQuestion` tool have different coverage
 [File publication][output] reads final authorized bytes once per path, excluding
 links, hidden files and Talos state. A provider that omits an addition leaves no
 reliable association between the file and the Turn. The [Claude case][review]
-covers three successful document writes.
+covers three successful document writes. An approved Agy write produced identical
+Workspace and Library bytes, including after a service restart.
 
 ## History, recovery and native work
 
 | Talos action | Codex | Claude | Agy | Pi | Constraint |
 | --- | :---: | :---: | :---: | :---: | --- |
 | Persist Talos history and reuse one Agent Session | ✓ | ✓ | ✓ | ✓ | The Harness owns the journal independently of native retention. Direct Agent chat has no project binding. |
-| Preview native history | ✓ | ✓ | ? | ✓ | [Read-only preview][cursor] needs an idle Session and a bounded transcript. Agy advertises load. Preview does not import files or rebuild Talos history. |
-| Reopen a surviving native Session | ✓ | ✓ | ? | ◐ | V2 resumes. [Agy][agy-sessions] distinguishes resume from load. [Pi][pi-load] loads and drains replay using its own saved mapping. Missing bindings fail explicitly. |
+| Preview native history | ✓ | ✓ | ✓ | ✓ | [Read-only preview][cursor] needs an idle Session and a bounded transcript. Agy replay matched original user text after stripping the embedded Workspace label. Preview does not import files. |
+| Reopen a surviving native Session | ✓ | ✓ | ✓ | ◐ | V2 resumes. [Agy][agy-sessions] resumed across restarts and loaded history separately. [Pi][pi-load] drains replay using its saved mapping. Missing bindings fail explicitly. |
 | Retry an interrupted Turn automatically | ✗ | ✗ | ✗ | ✗ | **Policy** · A restored Session cannot prove the prior command had no side effects. No automatic prompt replay. |
-| Suggest a Talos title | ✓ | ✓ | ◐ | ✓ | Prefer a live title update. Fall back to visible user text before Workspace injection. Preserve manual titles. **Verify** · Agy title timing. |
+| Suggest a Talos title | ✓ | ✓ | ✓ | ✓ | Agy retained a generated title without Workspace text after restart. Fall back to visible user text when no title arrives. Preserve manual titles. |
 | Propagate a rename back to the vendor | ✗ | ✗ | ✗ | ✗ | **Talos** · [Codex][codex-router] and [Claude][claude-management] expose title mutation. **Upstream** · No equivalent advertised in the two V1 profiles reviewed. |
 | Close a native attachment or clear the Talos binding | ✓ | ✓ | ✓ | ✓ | [Close and Clear][session] have separate scopes. Clear removes Talos binding data. |
 | Delete vendor history on Talos Clear | ✗ | ✗ | ✗ | ✗ | **Policy** · Codex, Claude and Pi offer deletion. Talos does not issue it. Agy did not advertise it. |
@@ -124,7 +129,7 @@ does not guarantee cleanup after a forced exit.
 | --- | :---: | :---: | :---: | :---: | --- |
 | Read authentication status | ✓ | ✓ | ✗ | ✗ | **Upstream** · Neither V1 profile advertises standard `auth/status`. Agy logout is a separate capability. |
 | Read quota | ◐ | ◐ | ✗ | ✗ | [Account projection][account] depends on reported pools. [Claude values][claude-quota] can be absent or stale. No V1 quota mapping. |
-| Record per-Turn token counts | ◐ | ◐ | ? | ✗ | [Settlement][output] reads optional idle usage or V1 prompt usage. **Upstream** · [Pi][pi-result] returns a stop reason without Turn usage. **Verify** · Agy prompt usage. |
+| Record per-Turn token counts | ◐ | ◐ | ◐ | ✗ | [Settlement][output] reads optional idle usage or V1 prompt usage. Agy reported usage for a completed write and omitted it on a quota response. **Upstream** · [Pi][pi-result] returns only a stop reason. |
 | Display native context-window occupancy | ✗ | ✗ | ✗ | ✗ | **Talos** · Turn token counts cannot give remaining context. The Provider omits usage updates from [Codex][codex-window], [Claude][claude-window], [Agy][agy-changes] and [Pi][pi-usage]. |
 | Request compaction through Talos | ✗ | ✗ | ✗ | ✗ | **Talos** · [Explicit compaction][session] is rejected. [Codex][codex-compact], [Claude][claude-compact] and [Pi][pi-compact] have native commands. **Verify** · Agy ACP invocation. |
 | Inject Workspace identity and read Memory | ✓ | ✓ | ✓ | ✓ | The [shared document loader][input] supplies an embedded resource or a marked text block. A project cwd is distinct from an Agent's Workspace. |
@@ -148,7 +153,7 @@ same Talos capabilities. Do not infer support from a protocol version alone.
 
 | Status | Boundary | Evidence required to change a status |
 | --- | --- | --- |
-| Verify | Agy | In an authorized isolated Session, change model and effort, stream a Turn, exercise approval and cancellation, then reload and check the exact fork cursor and usage. |
+| Verify | Agy | Check explicit denial, Auto enforcement, mid-stream cancellation and exact fork cursors. Agy can report an account limit as a normal end of Turn. Verify the reply before counting an inference as successful. |
 | Partial | Fork and background recovery | Verify the first child Turn at an earlier boundary. After disconnect, compare work IDs and cancel only an item reported as cancellable. |
 | Partial | Library | Compare authorized bytes after a foreground addition and history replay. Distinguish a missing adapter diff from a rejected file or scope. |
 | Unmapped | V1 steering, multi-field questions and context usage | Check ordered input without a second Turn, complete a multi-field answer without losing fields and compare native occupancy separately from token usage. |
@@ -158,6 +163,7 @@ On an adapter upgrade, record the negotiated version, advertised options and
 observable result for each changed cell. Keep credentials, transcripts and run
 logs out of this document.
 
+[agy-fix]: https://github.com/apilots/talos/pull/287
 [review]: https://github.com/apilots/talos/pull/285
 [connection]: ../../talos-rs/crates/agent/provider-acp/src/connection.rs
 [permissions]: ../../talos-rs/crates/agent/provider-acp/src/permissions.rs
