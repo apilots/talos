@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 680" role="img" aria-labelledby="title desc" lang="zh-CN">
 <title id="title">Swarm · Worker 协调，Server 中继</title>
-<desc id="desc">同机调用在归属 Worker 进程内；跨机时中心授权和转发，归属 Worker 是 Job 与看板的唯一权威。</desc>
+<desc id="desc">一期所有 Agent 在同一 Worker；跨机验证仅为后续扩展，中心只授权和转发。</desc>
 <style>
 text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#eff4f9;font-size:20px}
 .title{font-size:38px;font-weight:650}.head{font-size:25px;font-weight:650}.small{font-size:17px;fill:#a9b9ca}
@@ -17,18 +17,18 @@ text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;f
 <text x="32" y="84" class="small">绿框：Job 权威；蓝灰框：客户端、路由或执行方。中心 Server 也可内嵌 Worker，职责不合并。</text>
 <rect x="32" y="112" width="464" height="460" rx="15" class="panel"/>
 <rect x="520" y="112" width="768" height="460" rx="15" class="panel"/>
-<text x="52" y="149" class="head blue">A · 单机进程内</text>
-<text x="540" y="149" class="head blue">B · 跨机协作</text>
+<text x="52" y="149" class="head blue">一期 · 单 Worker 进程内</text>
+<text x="540" y="149" class="head blue">后续 · 跨机验证交接</text>
 <rect x="52" y="170" width="424" height="84" rx="15" class="card"/>
 <text x="70" y="202" class="head">本地客户端 / 嵌入式宿主</text>
-<text x="70" y="231" class="small">例如 Desktop / TUI；不用连中心</text>
+<text x="70" y="231" class="small">例如 TUI；协调无需连接中心</text>
 <path d="M264 254V278" class="wire"/>
 <rect x="52" y="278" width="424" height="254" rx="15" class="owner"/>
 <text x="70" y="310" class="head">归属 Worker · 主 Agent 所在</text>
 <text x="70" y="339" class="small">Job / Task 状态 · 看板顺序 · 持久化</text>
 <text x="70" y="365" class="small">进程内分派到本机 Harness</text>
-<text x="70" y="391" class="small">每个 Task 独立执行 Session</text>
-<text x="70" y="417" class="small">结果经本地宿主投影回源 Session</text>
+<text x="70" y="391" class="small">每个 Job / Task 有独立 Session</text>
+<text x="70" y="417" class="small">只重试摘要投递，不重跑 Task</text>
 <rect x="540" y="170" width="728" height="84" rx="15" class="card"/>
 <text x="558" y="202" class="head">任意已授权客户端 / 源 Session</text>
 <text x="558" y="231" class="small">读取进度、请求干预、接收最终摘要</text>
@@ -47,9 +47,9 @@ text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;f
 <rect x="916" y="407" width="352" height="125" rx="15" class="card"/>
 <text x="934" y="439" class="head">执行 Worker B</text>
 <text x="934" y="468" class="small">本机 Harness / Task Session</text>
-<text x="934" y="494" class="small">提交执行结果、接收授权看板</text>
+<text x="934" y="494" class="small">验证固定版本；回传证据</text>
 <path d="M1150 407V370" class="fact"/>
 <path d="M776 370V407" class="fact"/>
-<text x="32" y="616" class="small">蓝：已授权调用和读取；绿：经中心连接回传执行事实。每个 Worker 只有自己负责的执行会话。</text>
+<text x="32" y="616" class="small">蓝：授权调用；绿：执行结果。后续跨机只交接独立任务与证据，不同步工作区。</text>
 <text x="32" y="651" class="orange">归属 Worker 离线：不接管、不重派；中心可以显示不可达，恢复后按原游标和收据对账。</text>
 </svg>

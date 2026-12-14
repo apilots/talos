@@ -22,7 +22,7 @@ text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;f
 <rect x="350" y="124" width="302" height="108" rx="15" class="card"/>
 <text x="368" y="156" class="head">02 · 启动 Job</text>
 <text x="368" y="185" class="small">/swarm @主Agent</text>
-<text x="368" y="211" class="small">固定名单按本次任务取用</text>
+<text x="368" y="211" class="small">一期只选同 Worker 成员</text>
 <rect x="668" y="124" width="302" height="108" rx="15" class="owner"/>
 <text x="686" y="156" class="head">03 · 并行执行</text>
 <text x="686" y="185" class="small">Task 各有执行 Session</text>
@@ -30,12 +30,12 @@ text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;f
 <rect x="986" y="124" width="302" height="108" rx="15" class="card"/>
 <text x="1004" y="156" class="head">04 · 整合交付</text>
 <text x="1004" y="185" class="small">主 Agent 验收并总结</text>
-<text x="1004" y="211" class="small">结果回到源 Session</text>
+<text x="1004" y="211" class="small">摘要落盘才算送达</text>
 <path d="M334 178H349" class="wire"/>
 <path d="M652 178H667" class="wire"/>
 <path d="M970 178H985" class="wire"/>
 <rect x="32" y="268" width="1256" height="98" rx="15" class="panel"/>
 <text x="52" y="302" class="head green">可追踪、可干预</text>
 <text x="52" y="337" class="small">源 Session → Job 卡片 → Task / 协作消息 / 证据；在原对话向主 Agent 提出调整。</text>
-<text x="32" y="400" class="small">同一个团队可同时接两个 Job，但看板、Task、执行会话和上下文分别归属各自 Job。</text>
+<text x="32" y="400" class="small">同一支团队可并行接两个 Job。看板和执行会话隔离；摘要投递失败不重跑 Task。</text>
 </svg>
