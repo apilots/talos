@@ -1,6 +1,6 @@
 # ACP Capability Completion for Codex, Claude, and Agy
 
-**Status** draft · **Baseline** [Talos #287 at 7976abc79][baseline] · 2026-12-14
+**Status** implemented (simulated-verified; live prompt acceptance pending) · **Baseline** [Talos #287 at 7976abc79][baseline] · 2026-12-14
 
 [Stage 0: Reliability & Agy closure](#stage-0-reliability-safety-guards-and-agy-baseline-closure) · [Stage 1: Multi-field Form](#stage-1-talos-aligned-interactive-forms) · [Stage 2: Reasoning Isolation](#stage-2-per-model-reasoning-effort-isolation) · [Stage 3: Window & Compaction](#stage-3-context-window-occupancy-and-native-compaction) · [Stage 4: Historical Fork](#stage-4-exact-historical-fork) · [Stage 5: Steering](#stage-5-mid-turn-steering-for-agy-and-v2-hardening) · [Stage 6: Polish](#stage-6-remaining-p2-polish-and-media-verification) · [Verification](#verification-contract)
 
@@ -240,16 +240,22 @@ This stage is **100% inside `provider-acp`**, aligning to Talos's existing `IDEN
    - `python3 scripts/check_product_dependencies.py` confirming Cloud builds exclude `talos-agent-provider-acp` and the ACP SDK
    - `python3 scripts/check_changed_files.py` confirming Rust and frontend file line limits (split `connection.rs` into a `connection/` module before Stage 1/3/5 additions because it is at ~775 non-empty lines against the 800-line hard limit, and split new modules such as `interaction/form.rs`, `output/compaction.rs`, and `session/compact.rs` cleanly)
 2. **Real-adapter acceptance (isolated `TALOS_HOME`)**:
-   - Run pre-authenticated acceptance checks against `codex-acp 2.14.1`, `claude-agent-acp 0.117.1`, and `agy 1.5.30` (plus Kernel Form parity check), recording negotiated protocol versions, advertised capabilities, and observed results back into [ACP capability matrix](../docs-001-acp-capability-matrix/design.md).
+   - **Completed (unprompted, zero model calls)**: Probed `/Users/xujiang/.local/bin/agy` (`agy 1.5.30`) in an isolated `TALOS_HOME`, confirming V1 `InitializeResponse` (`protocolVersion: 1`, `sessionCapabilities` with `resume`/`close`/`load`/`list`/`additionalDirectories`/`fork`), acceptance of `clientCapabilities.elicitation.form` and `clientCapabilities.session.compaction`, and immediate `session/new` `available_commands_update` (including `compact`) and `usage_update` (`used: 0, size: 1048576`).
+   - **Pending (not run in this milestone to avoid external/paid LLM calls)**: Pre-authenticated prompt-based acceptance checks against `codex-acp 2.14.1`, `claude-agent-acp 0.117.1`, `agy 1.5.30`, and live Kernel `AskUserFormTool` model turns.
+
+## Implementation & verification summary
+
+- **Module structure**: `connection/` (`mod.rs`, `handle.rs`, `routing.rs`, `v2.rs`), `configuration/` (`mod.rs`, `reasoning.rs`), `interaction/` (`mod.rs`, `form.rs`, `question.rs`, `v1_form.rs`), `output/compaction.rs`, `session/compact.rs`, `v1.rs`, Kernel `ask_user_form.rs`, and Web `FormPanel.tsx` / `FormFieldControl.tsx` / `formValidation.ts`.
+- **Simulated & unit coverage**: `provider-acp` unit tests (`form_tests.rs`, `v1_tests.rs`, `compact_tests.rs`, `output_tests.rs`, `work_tests.rs`, `native_tests.rs`, `configuration_tests.rs`, `files_tests.rs`, `workspace_tests.rs`) and `talos-worker` simulated-process E2E tests (`acp_capability_tests.rs` using `tests/fixtures/agent.py` and `tests/fixtures/agy.py`), plus `talos-types`, `agent-protocol`, `talos-tools`, `talos-agent-kernel`, `talos-agent-provider-kernel`, `talos-agent-store`, `talos-store`, `talos-service`, `talos-desktop`, and `talos-web` suites.
 
 [baseline]: https://github.com/apilots/talos/commit/7976abc79d3579f13ba72aad878bff1346cfe943
 [provider-lib]: ../../talos-rs/crates/agent/provider-acp/src/lib.rs
-[connection]: ../../talos-rs/crates/agent/provider-acp/src/connection.rs
+[connection]: ../../talos-rs/crates/agent/provider-acp/src/connection/mod.rs
 [v1]: ../../talos-rs/crates/agent/provider-acp/src/v1.rs
 [session]: ../../talos-rs/crates/agent/provider-acp/src/session.rs
 [turn]: ../../talos-rs/crates/agent/provider-acp/src/session/turn.rs
-[configuration]: ../../talos-rs/crates/agent/provider-acp/src/configuration.rs
-[interaction]: ../../talos-rs/crates/agent/provider-acp/src/interaction.rs
+[configuration]: ../../talos-rs/crates/agent/provider-acp/src/configuration/mod.rs
+[interaction]: ../../talos-rs/crates/agent/provider-acp/src/interaction/mod.rs
 [output]: ../../talos-rs/crates/agent/provider-acp/src/output.rs
 [native]: ../../talos-rs/crates/agent/provider-acp/src/native.rs
 [work]: ../../talos-rs/crates/agent/provider-acp/src/work.rs

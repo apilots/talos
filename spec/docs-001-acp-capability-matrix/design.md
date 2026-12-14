@@ -13,7 +13,7 @@ working adapter, credentials and an eligible model.
 | --- | --- | --- | --- |
 | Codex | [codex-acp 2.14.1][codex] | V2 | Options depend on session configuration and account. |
 | Claude | [claude-agent-acp 0.117.1][claude] | V2 | Claude Code uses its own SDK, credentials and model routing. |
-| Agy | [Antigravity CLI 1.5.30][agy] | V1 | Hydrogen Low. [#285][review] covered an approved write. [#287][agy-fix] verified discovery, two Turns across restart and history. |
+| Agy | [Antigravity CLI 1.5.30][agy] | V1 | Hydrogen Low. [#285][review] covered an approved write. [#287][agy-fix] verified discovery, two Turns across restart and history. `feat-066` added an unprompted V1 probe (zero prompts) and simulated `agy.py` E2E checks. |
 | Pi | [svkozak/pi-acp 0.0.36][pi] with Pi 1.10.0 | V1 | Community adapter. Private extensions require explicit support. |
 
 Talos uses the [shared SDK connector][connection]. Only Agy and Pi enable
@@ -37,6 +37,19 @@ The constraint column identifies the limiting layer. These labels are scoped to 
 | History and titles | Native history was read on all four. Agy preserved user text and a clean title. [Replay tests][replay-tests] cover literal tags and CRLF labels. | The isolated runs blocked optional Codex and Claude title inference. Only fallback titles were exercised there. |
 | Binding and Fork | [Worker tests][worker-tests] check child instructions on resume. [Memory tests][memory-tests] cover rejection, retry, change and removal. | Fork still requires an exact cursor. Empty revisions are omitted. Older strict readers may reject a non-empty revision. |
 
+## What shipped in feat-066 (simulated + unprompted probe baseline)
+
+All Stage 0–6 implementation work in [Completion design](../feat-066-acp-capability-completion/design.md) is implemented and verified with unit tests and simulated V1/V2 adapter processes ([capability E2E tests][acp-cap-tests], [V1 bridge tests][v1-tests]), plus an unprompted `agy 1.5.30` V1 probe in an isolated `TALOS_HOME` (zero model calls). **Unrun in this milestone:** pre-authenticated prompt-based real-adapter acceptance runs against `codex-acp 2.14.1`, `claude-agent-acp 0.117.1`, `agy 1.5.30`, and live Kernel `AskUserForm` turns.
+
+| Area | Implemented & verified path | Unprompted probe / remaining live check |
+| --- | --- | --- |
+| Reliability & titles | `native_title` delegates to `strip_workspace` (`workspace_tests.rs`). `work_tests.rs` separates graceful close (`with_terminal_stop_grace`) vs forced loss. `v1::end` maps only structured `StopReason` (`v1_tests.rs`), without prose matching or retries. | Live `agy 1.5.30` quota `end_turn` raw-frame capture, mid-stream stop, write denial, and `auto` enforcement remain unrun (no prompts sent). |
+| Interactive Forms | Stage 1A maps 1-question + custom-answer onto `UserActionParams::Question` (`interaction/question.rs`). Stage 1B adds universal `UserActionParams::Form` (`Submitted`/`Cancelled`, 5 field kinds, `UserFormNumber`, `u32` bounds) across Kernel (`AskUserFormTool`, `agent/kernel`, `provider-kernel`), Gateway/Desktop/Web (`FormPanel`), and ACP V2 + V1 (`interaction/form.rs`, `interaction/v1_form.rs`). | Unprompted `agy 1.5.30` probe accepted `clientCapabilities.elicitation.form: {}` without error. Live prompt-triggered forms on Codex, Claude, Agy, and Kernel remain unrun. |
+| Reasoning effort | `configuration/reasoning.rs` isolates `thought_level` to the active model and a scoped bounded cache updated at `model_catalog` and `set_option`/`apply`; unobserved models emit `ReasoningReset::Inherit`. | Simulated multi-model E2E verified (`acp_capability_tests.rs`); live real-adapter model switching remains unrun. |
+| Context & `/compact` | `UsageUpdate` (`TurnOutput`, `compact()`, `discard()`), `CompactionUpdate`/`CompactionSummaryChunk`, `available_commands`, `AcpSession::compact()` (`session/compact.rs`), and 3-file Harness/Store `Compaction` parity (`settlement.rs`, `agent/store`, `completion.rs`). `supports_compaction()` enabled on Codex, Claude, and Agy; Pi disabled (`InvalidRequest`). | Unprompted `agy 1.5.30` probe accepted `clientCapabilities.session.compaction: {}` and emitted `available_commands_update` (including `compact`) plus `usage_update` (`used: 0, size: 1048576`) on `session/new`. Live `/compact` prompt execution remains unrun. |
+| Historical Fork & Steering | `ForkCursorResolver` (`native.rs`, `native_tests.rs`) proves strict `AgentMessage(M)` → `UserMessage(U, Before)` adjacency. `AcpProvider::with_v1_concurrent_prompt()` (enabled on Agy, disabled on Pi) adds `v1_in_flight` concurrent steering; V2 `awaiting_steer_echo` race fixed (`acp_capability_tests.rs`). | Unprompted `agy 1.5.30` probe advertised `sessionCapabilities.fork`. Live Codex/Claude/Agy historical fork and live Agy V1 steering remain unrun. |
+| Identity, Library & Media | `workspace::instructions_changed` tracks `systemPrompt` fingerprint and `session.rs` closes/resumes on idle Turn when `!work.has_active()`. `files_tests.rs` verifies Disk vs Library byte identity, missing diff metadata, and rejected paths. | Live Codex/Claude generated titles, real-adapter Library publication, and live Agy image/PDF/audio/video model execution remain unrun. |
+
 ## Configuration and permissions
 
 | Talos action | Codex | Claude | Agy | Pi | Constraint |
@@ -46,7 +59,7 @@ The constraint column identifies the limiting layer. These labels are scoped to 
 | Save Provider defaults on a Worker | ✓ | ✓ | ✓ | ✓ | Settings writes `agent.providers` via configuration management. Only supported overrides apply. |
 | Choose a model before the first Turn | ◐ | ✓ | ✓ | ✓ | Codex options can be disabled. Agy and Pi probe an unprompted Session when `session/options` is absent and close is supported. Agy returned eight models before creation, before the first Turn and after restart. |
 | Switch an advertised model in a Session | ✓ | ✓ | ✓ | ✓ | [Agy][agy-mode] confirmed the switch from Neon to Hydrogen before the prompt. An empty model ID inherits the native choice. |
-| Select reasoning effort | ◐ | ◐ | ◐ | ◐ | **Talos** · The picker projects current `thought_level` choices across models. [Claude effort][claude-effort] varies by model. Agy Hydrogen exposed four levels and confirmed `light` → `low` for Hydrogen. |
+| Select reasoning effort | ✓ | ✓ | ✓ | ✓ | Implemented & simulated-verified: `configuration/reasoning.rs` isolates `thought_level` per active/cached model and defaults unobserved models to `ReasoningReset::Inherit` while keeping `apply()` validation. **Verify** · Live multi-model prompt switches unrun. |
 | Route through arbitrary Talos LLM credentials | ✗ | ✗ | ✗ | ✗ | **Policy** · Native model groups can appear in the picker. Native clients own routing and credentials. |
 | Edit vendor login and model-source settings | ✗ | ✗ | ✗ | ✗ | **Policy** · [Codex][codex-router] and [Claude][claude-api] expose provider operations. Talos leaves native account and configuration ownership with the user. |
 | Ask for approval | ✓ | ✓ | ✓ | ✗ | [Mode mappings][permissions] · `workspace-write`, `default`, `default`, respectively. Agy paused a file write for approval. |
@@ -73,16 +86,14 @@ Agy omits closed probes from `session/list`. Talos leaves its storage untouched.
 | --- | :---: | :---: | :---: | :---: | --- |
 | Multi-Turn chat, streamed replies, tool events and foreground stop | ✓ | ✓ | ◐ | ✓ | Agy resumed the same Session, completed a write and acknowledged cancellation during approval. **Verify** · Mid-stream stop during generation. |
 | Queue the next message | ✓ | ✓ | ✓ | ✓ | The [chat queue][queue] can hold a message for a later Turn. |
-| Steer a running Turn | ◐ | ◐ | ✗ | ✗ | **Talos** · The [Turn loop][turn] supports V2 delivery after acknowledgement. Talos rejects mid-Turn V1 input. [Agy accepts concurrent prompts][agy-work] and [Pi offers a private extension][pi-steer]. Native delivery can be deferred. |
+| Steer a running Turn | ◐ | ◐ | ◐ | ✗ | **Talos** · V2 steering and race-to-idle hardened (`acp_capability_tests.rs`). V1 concurrent steering implemented behind `with_v1_concurrent_prompt()` for Agy and simulated-verified; live `agy 1.5.30` concurrent prompt unverified. `provider-pi` keeps V1 concurrent prompts disabled (`_session/steering` deferred). |
 | Accept, deny or cancel a live permission request | ✓ | ✓ | ◐ | ◐ | Agy completed a write after one-time approval. **Verify** · Explicit denial. **Upstream** · [Pi extensions][pi-permission] may ask. Ordinary Pi writes need not ask. |
 | Continue a pending approval across process loss | ✗ | ✗ | ✗ | ✗ | **Upstream** · The original responder is connection-bound. **Policy** · Reject a stale reply. A journal entry cannot grant permission. |
-| Answer a native question with a form | ◐ | ◐ | ✗ | ✗ | **Talos** · [One compatible text, choice or boolean field][interaction] in V2 only. No URL or multi-field forms. [Agy offers elicitation or chat fallback][agy-work]. Talos V1 does not advertise forms. Pi extension confirmations use permission requests. |
+| Answer a native question with a form | ✓ | ✓ | ◐ | ✗ | Stage 1A maps 1-question + custom-answer shapes onto `Question`; Stage 1B maps multi-field schemas onto universal `UserActionParams::Form` (`Submitted`/`Cancelled`) in V2 and V1 (`interaction/form.rs`, `interaction/v1_form.rs`). Unprompted `agy 1.5.30` probe accepted `elicitation.form`; live prompt-triggered elicitation unrun. Pi confirmations use permission requests. |
 | Execute Talos dynamic tools or select a Kernel Skill | ✗ | ✗ | ✗ | ✗ | **Policy** · Native tools and slash commands run in the adapter. Kernel tool registration and Skill selection are separate. |
 | Supply Talos-managed MCP servers to a native Session | ✗ | ✗ | ✗ | ✗ | **Policy** · Talos does not export its tool registry or MCP configuration. Native MCP support alone does not establish authorization. |
 
-[Claude's question encoder][claude-form] adds a custom answer field even for one
-single-choice question. That shape exceeds the Talos form contract. A compatible
-single-field request and the full `AskUserQuestion` tool have different coverage.
+Single-question + custom-answer shapes now adapt onto `Question` (Stage 1A), while multi-field schemas and non-custom 2-field forms adapt onto Talos's universal `UserActionParams::Form` (Stage 1B) with parity in Talos Kernel (`AskUserFormTool`). URL-mode and `Other` schema extensions are rejected with JSON-RPC `invalid_params`.
 
 ## Attachments and Library
 
@@ -112,11 +123,11 @@ Workspace and Library bytes, including after a service restart.
 | Reopen a surviving native Session | ✓ | ✓ | ✓ | ◐ | V2 resumes. [Agy][agy-sessions] resumed across restarts and loaded history separately. [Pi][pi-load] drains replay using its saved mapping. Missing bindings fail explicitly. |
 | Retry an interrupted Turn automatically | ✗ | ✗ | ✗ | ✗ | **Policy** · A restored Session cannot prove the prior command had no side effects. No automatic prompt replay. |
 | Suggest a Talos title | ✓ | ✓ | ✓ | ✓ | Accept native suggestions or fall back to visible input. Manual titles take precedence. |
-| Preserve literal Workspace markers in fallback titles | ◐ | ◐ | ◐ | ◐ | **Talos** · [Title filtering][workspace] still splits at the first opening tag, even in user text. This affects title suggestions separately from history. |
+| Preserve literal Workspace markers in fallback titles | ✓ | ✓ | ✓ | ✓ | `native_title` now delegates to `strip_workspace`, stripping only trailing injected framing (`workspace_tests.rs`). |
 | Propagate a rename back to the vendor | ✗ | ✗ | ✗ | ✗ | **Policy** · Talos owns local Session titles and does not mutate vendor-side titles, even where [Codex][codex-router] or [Claude][claude-management] expose title mutation. |
 | Close a native attachment or clear the Talos binding | ✓ | ✓ | ✓ | ✓ | [Close and Clear][session] have separate scopes. Clear removes Talos binding data. |
 | Delete vendor history on Talos Clear | ✗ | ✗ | ✗ | ✗ | **Policy** · Codex, Claude and Pi offer deletion. Talos does not issue it. Agy did not advertise it. |
-| Fork at an exact completed Turn | ◐ | ◐ | ? | ✗ | **Talos** · See cursor constraint below. **Verify** · [Agy supports message-level forks][agy-sessions]. Matching replay IDs and cursors remain unproven. **Upstream** · Pi has no fork. |
+| Fork at an exact completed Turn | ◐ | ◐ | ? | ✗ | **Talos** · `ForkCursorResolver` now accepts both `AgentMessage(M, After)` and strictly adjacent `UserMessage(U, Before)` anchors (`native_tests.rs`). **Verify** · Live Codex/Claude historical fork and `agy 1.5.30` replay ID/cursor compatibility remain unrun without prompts (`agy 1.5.30` advertised `sessionCapabilities.fork` unprompted). **Upstream** · Pi has no fork. |
 | Fork a Worker-managed Git worktree | ✗ | ✗ | ✗ | ✗ | **Policy** · The [Harness][fork] rejects new native forks before publication. A child has no independent checkout binding. |
 | List background work, preview output and stop one item | ◐ | ◐ | ✗ | ✗ | **Talos** · [Activity][activity] uses V2 snapshots. Stop requires the current kind, ID and cancel capability. **Upstream** · Codex terminal cancellation does not imply arbitrary tool cancellation. **Upstream** · Neither V1 profile here supplies the V2 work snapshot. **Talos** · The V1 bridge only cancels the foreground prompt. |
 | Recover background control after reconnect | ◐ | ◐ | ✗ | ✗ | **Upstream** · Only a re-reported item can be controlled. [Codex resume][codex-snapshot] can report a fresh snapshot. **Talos** · No V1 work mapping. See process-loss case below. |
@@ -124,16 +135,17 @@ Workspace and Library bytes, including after a service restart.
 | Schedule native children as Talos Agents | ✗ | ✗ | ✗ | ✗ | **Policy** · Native child IDs do not identify registered Talos Agents or grant cross-Worker authority. |
 
 **Fork.** [Codex][codex-cursor] and [Claude][claude-cursor] can emit a cursor
-*before* the next user message. [Talos][cursor] accepts only a forkable *after* cursor
-on the recorded final assistant message. The last reply may match while an
-earlier Turn fails. Never silently fork at the latest point. Cancelled or overflowing
+*before* the next user message. [Talos][cursor] now accepts either an `After`
+cursor on the target assistant message or a strictly adjacent `Before` cursor on
+the immediate next user message (invalidated by any intervening update). Never
+silently fork at the latest point. Cancelled or overflowing
 replay reserves the native ID through setup and any supported close. An unconfirmed
 close blocks only that ID until disconnect.
 
 **Process loss.** [Claude 0.117.1 can resume without reporting a surviving shell][review].
 [Native snapshots][claude-tasks] and [Talos work state][work] cannot recover a missing
 handle. A warm Worker shows previously active missing items as unknown and disables
-stop. A cold Worker has only the new snapshot. Graceful terminal cancellation
+stop (`work_tests.rs` verifies graceful `with_terminal_stop_grace` close vs forced loss). A cold Worker has only the new snapshot. Graceful terminal cancellation
 does not guarantee cleanup after a forced exit.
 
 ## Usage, context and memory
@@ -143,12 +155,12 @@ does not guarantee cleanup after a forced exit.
 | Read authentication status | ✓ | ✓ | ✗ | ✗ | **Upstream** · Neither V1 profile advertises standard `auth/status`. Agy logout is a separate capability. |
 | Read quota | ◐ | ◐ | ✗ | ✗ | [Account projection][account] depends on reported pools. [Claude values][claude-quota] can be absent or stale. No V1 quota mapping. |
 | Record per-Turn token counts | ◐ | ◐ | ◐ | ✗ | [Settlement][output] reads optional idle usage or V1 prompt usage. Agy reported usage for a completed write and omitted it on a quota response. **Upstream** · [Pi][pi-result] returns only a stop reason. |
-| Display native context-window occupancy | ✗ | ✗ | ✗ | ✗ | **Talos** · Turn token counts cannot give remaining context. The [V1 bridge][v1] and [V2 output][output] omit window updates from [Codex][codex-window], [Claude][claude-window], [Agy][agy-changes] and [Pi][pi-usage]. |
-| Request compaction through Talos | ✗ | ✗ | ✗ | ✗ | **Talos** · [Explicit compaction][session] is rejected. [Codex][codex-compact], [Claude][claude-compact] and [Pi][pi-compact] have native commands. **Verify** · Agy ACP invocation. |
+| Display native context-window occupancy | ✓ | ✓ | ✓ | ✓ | V1 and V2 `UsageUpdate` events map into `ContextUsage` across `TurnOutput`, `compact()`, and `discard()` drains (simulated-verified; `agy 1.5.30` emitted `usage_update` on `session/new` unprompted; live Turn updates unrun). |
+| Request compaction through Talos | ✓ | ✓ | ◐ | ✗ | Implemented & simulated-verified via `AcpSession::compact()` + `CompactionUpdate` + 3-file Harness/Store parity. Codex, Claude, and Agy enable `supports_compaction()`; `agy 1.5.30` accepted `session.compaction` and advertised `compact` unprompted, while live prompt `/compact` remains unrun. Pi returns `InvalidRequest`. |
 | Supply Workspace identity and read Memory | ✓ | ✓ | ✓ | ✓ | [Prompt assembly][prompt] keeps the Agent Workspace independent of the optional project cwd. |
 | Deliver stable instructions as native `systemPrompt` | ✓ | ✓ | ✗ | ✗ | **Upstream** · The tested Codex and Claude profiles advertise the field. The Agy and Pi profiles use a marked fallback. Both SDK paths check the capability at runtime. |
 | Send only changed Memory | ✓ | ✓ | ✓ | ✓ | [Workspace projection][workspace] uses the [Kernel memory renderer][memory]. Only successful foreground completion advances the saved revision. |
-| Refresh edited identity on an already attached Session | ◐ | ◐ | ✓ | ✓ | **Talos** · Native instructions are read on create or resume. Fallback instructions are compared on the next new Turn. Neither changes an active Turn. |
+| Refresh edited identity on an already attached Session | ✓ | ✓ | ✓ | ✓ | `workspace::instructions_changed` tracks `revision.instructions` even when `supports_system_prompt()` is `true`, and `session.rs` closes/resumes on the next idle Turn when `!work.has_active()` (simulated-verified). |
 | Run Kernel Reflection or Dream on native transcripts | ✗ | ✗ | ✗ | ✗ | **Policy** · [Worker assembly][factory] keeps native transcripts out of the built-in LLM. |
 | Synchronize native memory with Talos Memory | ✗ | ✗ | ✗ | ✗ | **Policy** · Context injection grants no authority to import or overwrite either memory store. |
 
@@ -167,19 +179,19 @@ Priorities are follow-up recommendations; no new merge blocker was established b
 
 | Priority | Profile | Status and owner | Next acceptance check |
 | --- | --- | --- | --- |
-| P0 | Agy | **Verify** · A prior quota reply ended with `end_turn`, which also advances `ContextRevision` and records `TurnBoundary`. | Compare a quota response with a real success. Map an explicit failure signal if present so context revision and fork boundaries stay uncorrupted. If only prose differs, report the adapter limitation and avoid string matching or retries. |
-| P0 | Claude | **Upstream** · A surviving shell may be absent after process loss. **Talos** · Unknown work already loses its stop action. | Preserve that guard. Check graceful close (`with_terminal_stop_grace`) and forced loss separately. Restore control only for a re-reported, cancellable ID. No second process supervisor. |
-| P0 | Agy | **Verify** · Mid-generation stop, explicit write denial, `auto` availability/enforcement, mode reset, native fork, and V1 `elicitation` / `UsageUpdate` / `session.compaction` + `/compact` / concurrent steering probe. **Talos** · `native_title` still uses `split_once` on literal workspace markers. | Verify denied writes leave no file, cancellation permits the next Turn, and record V1 `elicitation`, `UsageUpdate`, `/compact`, steering, and fork capabilities. Preserve literal markers in `native_title`. |
-| P1 | Claude, Codex, Agy | **Talos** · Multi-field input is missing (`UserActionParams::Form`). Single-question+custom fits `Question`; Agy also needs V1 elicitation verification. | Align 1-question+custom onto existing `Question` in `provider-acp`, and add universal Talos `UserActionParams::Form` (`Submitted`/`Cancelled`, adapted by both Kernel and ACP Providers). Test Claude `AskUserQuestion`, Codex forms, Kernel Form parity, and cancellation. |
-| P1 | All | **Talos** · The picker applies one model’s effort choices to every model. | Isolate observed `thought_level` choices per model; keep unobserved models as inherit and retain pre-prompt validation on switch. |
-| P1 | Codex, Claude, Agy | **Talos** · Context occupancy (`UsageUpdate`) is dropped, `CompactionUpdate` is unmapped, and `/compact` (`AcpSession::compact()`) is rejected. | Project `UsageUpdate` into `ContextUsage` separately from Turn counters. Map `CompactionUpdate` and translate Talos `/compact` inside `provider-acp` (no upper-layer command/schema changes; unsupported engines return `InvalidRequest`), plus align `Compaction` settlement with `Run`. |
-| P1 | Codex, Claude, Agy | **Talos** · Only an `after` cursor on the final reply is accepted. **Verify** · Agy native fork. | Prove strict adjacency during replay before accepting a `Before` boundary. Verify the child excludes the next request and reject ambiguous anchors. Verify Agy replay IDs and fork cursors. |
-| P1 | Agy, Codex, Claude | **Talos** · V1 path rejects steering; V2 steering races need regression coverage. | Support concurrent steering on Agy V1 (when verified) without starting a second Turn or resending context; verify ordering, cancellation, and race-to-idle on V1 and V2. |
-| P2 | Codex, Claude | **Talos** · Edited `IDENTITY.md` is read only on create/resume. | Track `systemPrompt` instruction fingerprint in `Binding.context` and reattach cleanly on the next idle Turn when edited. Never interrupt running work. |
-| P2 | Codex, Claude, Agy | **Verify** · Library coverage depends on actual file events. | Compare bytes on disk and in Library for one authorized addition per adapter. Distinguish absent metadata from a rejected path. Keep arbitrary file scans out of scope. |
-| P2 | All | **Verify** · Real Codex and Claude generated titles. | Confirm native title updates when inference is enabled, preserving manual titles and fallback titles after reconnect. |
-| P2 | Agy | **Talos** · Typed video input and Agy audio/media verification. **Verify** · End-to-end media support. | Verify image, PDF, audio and video separately against Talos's existing attachment contracts with a compatible model (without altering Talos Web composer categories for one vendor). Library storage alone is insufficient. |
-| P2 | Pi | **Talos** · Pi private `_session/steering` extension. | Deferred community extension; enable only if explicitly scoped later. |
+| P0 | Agy | **Verify** · `v1::end` maps only structured `StopReason` without prose matching (`v1_tests.rs`). **Upstream/Verify** · Live `agy 1.5.30` quota `end_turn` raw-frame capture remains unrun. | Capture and compare a live quota response vs a real completion on `agy 1.5.30` (isolated `TALOS_HOME`). If an explicit structured failure field exists, map it; otherwise leave as Upstream. |
+| P0 | Claude | **Implemented (simulated)** · `work_tests.rs` verifies graceful close (`with_terminal_stop_grace`) vs forced adapter loss leaving missing shells unknown with stop disabled. | Re-confirm against live `claude-agent-acp 0.117.1` process loss in an isolated acceptance run. |
+| P0 | Agy | **Implemented (code + unprompted probe)** · `native_title` literal-tag fix verified (`workspace_tests.rs`). Unprompted `agy 1.5.30` probe confirmed `elicitation.form`, `session.compaction`, `compact`, `usage_update`, and `fork` capability (`#5`). **Verify** · Prompt-based Agy checks remain unrun. | Run isolated live prompt checks on `agy 1.5.30`: mid-stream stop + next Turn, denied write, `auto` enforcement + reset, live fork IDs, live elicitation, live `/compact`, and live steering. |
+| P1 | Claude, Codex, Agy | **Implemented (simulated)** · Stage 1A (`Question` + custom) and Stage 1B universal `UserActionParams::Form` (`Submitted`/`Cancelled`) verified across Kernel, Gateway/Desktop/Web, and V1/V2 simulated ACP (`acp_capability_tests.rs`, `form_tests.rs`, `v1_tests.rs`). | Run live prompt acceptance for Claude `AskUserQuestion`, Codex multi-field form, Agy V1 form, and Kernel `AskUserFormTool`. |
+| P1 | All | **Implemented (simulated)** · Per-model `thought_level` isolation and scoped cache verified (`configuration_tests.rs`, `acp_capability_tests.rs`). | Verify live multi-model switching on Codex, Claude, and Agy (`Neon`/`Hydrogen`). |
+| P1 | Codex, Claude, Agy | **Implemented (simulated)** · `UsageUpdate`, `CompactionUpdate`, `AcpSession::compact()`, and 3-file Harness/Store `Compaction` parity verified (`compact_tests.rs`, `output_tests.rs`, `acp_capability_tests.rs`). | Verify live `UsageUpdate` and `/compact` on `codex-acp 2.14.1`, `claude-agent-acp 0.117.1`, and `agy 1.5.30`. |
+| P1 | Codex, Claude, Agy | **Implemented (simulated)** · `ForkCursorResolver` strict `After` + adjacent `Before` resolution verified (`native_tests.rs`). | Verify live historical mid-conversation fork on Codex, Claude, and Agy (verifying `agy` replay IDs/cursors). |
+| P1 | Agy, Codex, Claude | **Implemented (simulated)** · V1 concurrent steering (`with_v1_concurrent_prompt()`) and V2 steering race-to-idle regressions verified (`acp_capability_tests.rs`). | Verify live mid-turn steering on `agy 1.5.30`, `codex-acp 2.14.1`, and `claude-agent-acp 0.117.1`. |
+| P2 | Codex, Claude | **Implemented (simulated)** · Idle `IDENTITY.md` fingerprint check and close/resume refresh guarded by `!work.has_active()` verified (`workspace_tests.rs`, `acp_capability_tests.rs`). | Verify live edited `IDENTITY.md` refresh on Codex and Claude. |
+| P2 | Codex, Claude, Agy | **Implemented (unit)** · `files_tests.rs` verifies Disk vs Library byte-for-byte identity, missing diff metadata, and rejected paths. | Verify one live authorized foreground addition per adapter against Library bytes. |
+| P2 | All | **Verify** · Real Codex and Claude generated titles (unrun; isolated `#287` runs disabled inference). | Confirm live native title updates on Codex and Claude with inference enabled. |
+| P2 | Agy | **Verify** · Typed `input.rs` encodes image/audio; live Agy image, PDF, audio, and video prompt execution remains unrun. | Verify image, PDF, audio, and video against Talos's existing attachment inputs with a compatible model. |
+| P2 | Pi | **Deferred** · Pi private `_session/steering` extension (`provider-pi` keeps `with_v1_concurrent_prompt()` and `supports_compaction()` off). | Deferred community extension; enable only if explicitly scoped later. |
 
 ### Upstream limits by profile
 
@@ -203,11 +215,13 @@ logs out of this document.
 [baseline]: https://github.com/apilots/talos/commit/7976abc79d3579f13ba72aad878bff1346cfe943
 [agy-fix]: https://github.com/apilots/talos/pull/287
 [review]: https://github.com/apilots/talos/pull/285
-[connection]: ../../talos-rs/crates/agent/provider-acp/src/connection.rs
+[connection]: ../../talos-rs/crates/agent/provider-acp/src/connection/mod.rs
 [permissions]: ../../talos-rs/crates/agent/provider-acp/src/permissions.rs
-[catalog]: ../../talos-rs/crates/agent/provider-acp/src/configuration.rs
+[catalog]: ../../talos-rs/crates/agent/provider-acp/src/configuration/mod.rs
 [turn]: ../../talos-rs/crates/agent/provider-acp/src/session/turn.rs
-[interaction]: ../../talos-rs/crates/agent/provider-acp/src/interaction.rs
+[interaction]: ../../talos-rs/crates/agent/provider-acp/src/interaction/mod.rs
+[acp-cap-tests]: ../../talos-rs/crates/app/talos-worker/src/ingress/acp_capability_tests.rs
+[v1-tests]: ../../talos-rs/crates/agent/provider-acp/src/v1_tests.rs
 [input]: ../../talos-rs/crates/agent/provider-acp/src/prompt/input.rs
 [prompt]: ../../talos-rs/crates/agent/provider-acp/src/prompt/mod.rs
 [workspace]: ../../talos-rs/crates/agent/provider-acp/src/prompt/workspace.rs
