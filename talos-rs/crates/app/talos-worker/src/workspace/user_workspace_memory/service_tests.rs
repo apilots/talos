@@ -261,3 +261,113 @@ async fn service_keeps_distinct_effective_workspace_scopes_isolated() {
         .is_none());
     assert!(!second.path().join("MEMORY.md").exists());
 }
+
+async fn fill_memory_to_capacity(
+    service: &UserWorkspaceMemoryService,
+    scope: &MemoryScope,
+    mut entries: Vec<UserWorkspaceMemoryEntry>,
+) -> UserWorkspaceMemorySnapshot {
+    let mut preference = entry("stable-rule", "发版前跑完全部端到端测试");
+    preference.section = UserWorkspaceMemorySection::InteractionGuidance;
+    preference.kind = MemoryKind::Preference;
+    entries.push(preference);
+    let mut snapshot = service.read(scope).await.expect("read memory");
+    for entry in entries {
+        snapshot = service
+            .create_entry(scope, entry)
+            .await
+            .expect("seed entry");
+    }
+    let raw = snapshot.raw_content();
+    let padding = talos_types::MEMORY_FILE_MAX_CHARS - raw.chars().count() - 1;
+    // An authored suffix deliberately consumes the rest of the real Unicode budget.
+    let content = format!("{raw}\n{}\n", "月".repeat(padding - 1));
+    let version_token = snapshot.version_token().expect("seeded version").to_owned();
+    let snapshot = service
+        .replace_document(scope, content, ExpectedFileVersion::Match { version_token })
+        .await
+        .expect("fill durable memory");
+    assert_eq!(
+        snapshot.raw_content().chars().count(),
+        talos_types::MEMORY_FILE_MAX_CHARS
+    );
+    snapshot
+}
+
+fn finished_task() -> UserWorkspaceMemoryEntry {
+    let mut task = entry("completed-task", &"任务已结束🟢".repeat(65));
+    task.section = UserWorkspaceMemorySection::ActiveContext;
+    task.kind = MemoryKind::Task;
+    task.status = Some("已完成".into());
+    task
+}
+
+#[tokio::test]
+async fn full_memory_consolidates_then_retires_finished_work_without_lost_updates() {
+    let directory = tempfile::tempdir().expect("workspace");
+    let service = UserWorkspaceMemoryService::new();
+    let scope = scope(directory.path());
+    let original = entry("keep", &"近期设计结论".repeat(55));
+    let mut duplicate = original.clone();
+    duplicate.key = "duplicate".into();
+    let mut active = entry("active", "等待真实测试结果");
+    active.section = UserWorkspaceMemorySection::ActiveContext;
+    active.kind = MemoryKind::Task;
+    active.next = Some("运行测试".into());
+    let before = fill_memory_to_capacity(
+        &service,
+        &scope,
+        vec![original.clone(), duplicate, finished_task(), active.clone()],
+    )
+    .await;
+
+    let (left, right) = tokio::join!(
+        service.upsert_entry(&scope, entry("left", &"并行更新".repeat(42))),
+        service.upsert_entry(&scope, entry("right", &"另一条记录".repeat(46))),
+    );
+    let left = left.expect("first writer recovers");
+    let right = right.expect("second writer recovers");
+    assert!(
+        left.document()
+            .unwrap()
+            .get_entry("completed-task")
+            .is_some()
+            || right
+                .document()
+                .unwrap()
+                .get_entry("completed-task")
+                .is_some(),
+        "exact duplicates alone suffice for the first write"
+    );
+    let after = service.read(&scope).await.expect("read consolidated file");
+    let document = after.document().unwrap();
+    assert_eq!(document.get_entry("keep"), Some(original));
+    assert!(document.get_entry("duplicate").is_none());
+    assert!(document.get_entry("completed-task").is_none());
+    assert_eq!(document.get_entry("active"), Some(active));
+    for key in ["left", "right", "stable-rule"] {
+        assert!(document.get_entry(key).is_some(), "{key}");
+    }
+    assert_eq!(
+        before.raw_content().lines().last(),
+        after.raw_content().lines().last()
+    );
+    assert!(after.raw_content().chars().count() <= talos_types::MEMORY_FILE_MAX_CHARS);
+}
+
+#[tokio::test]
+async fn insufficient_reclaim_does_not_persist_candidate_removals() {
+    let directory = tempfile::tempdir().expect("workspace");
+    let service = UserWorkspaceMemoryService::new();
+    let scope = scope(directory.path());
+    let before = fill_memory_to_capacity(&service, &scope, vec![finished_task()]).await;
+
+    let error = service
+        .upsert_entry(&scope, entry("still-too-large", &"待保留".repeat(600)))
+        .await
+        .expect_err("must not evict authored or protected content");
+    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+    let after = service.read(&scope).await.expect("read original");
+    assert_eq!(after.version_token(), before.version_token());
+    assert_eq!(after.raw_content(), before.raw_content());
+}

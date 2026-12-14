@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 310" role="img"><title>Recover only when the candidate exceeds the document budget</title><rect width="800" height="310" rx="16" fill="#f8fafc"/>
+<g font-family="system-ui, sans-serif" fill="#142039"><text x="26" y="39" font-size="21" font-weight="700">Recover only when the candidate exceeds the document budget</text>
+<rect x="26" y="58" width="748" height="64" rx="9" fill="#e2edff"/><text x="42" y="83" font-size="16" font-weight="700">1. Exact duplicates</text><text x="42" y="105" font-size="14">Keep one identical entry; exclude the written key</text>
+<rect x="26" y="136" width="748" height="64" rx="9" fill="#fff0cf"/><text x="42" y="161" font-size="16" font-weight="700">2. Completed Active Context tasks</text><text x="42" y="183" font-size="14">Require a terminal status and no next step or guidance</text>
+<rect x="26" y="214" width="748" height="64" rx="9" fill="#fce4e4"/><text x="42" y="239" font-size="16" font-weight="700">3. No safe reclaim left</text><text x="42" y="261" font-size="14">Keep the original file and report that the write failed</text>
+</g></svg>

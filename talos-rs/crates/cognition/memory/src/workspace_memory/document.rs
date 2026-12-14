@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use chrono::{SecondsFormat, TimeZone, Utc};
 use talos_knowledge_format::{
-    KnowledgeDocument, KnowledgeEntry, KnowledgeEntryQuery, KnowledgeEntryUpdate,
-    KnowledgeFormatError, KnowledgeFormatErrorKind, KnowledgeFormatResult, OkfActor, OkfDateTime,
-    OkfDocument, OkfGenerated,
+    KnowledgeDocument, KnowledgeDocumentBuilder, KnowledgeEntry, KnowledgeEntryQuery,
+    KnowledgeEntryUpdate, KnowledgeFormatError, KnowledgeFormatErrorKind, KnowledgeFormatResult,
+    OkfActor, OkfDateTime, OkfDocument, OkfGenerated,
 };
 use talos_types::MemoryKind;
 
@@ -69,7 +71,9 @@ impl UserWorkspaceMemoryDocument {
 
     /// Creates a new entry and rejects an existing key.
     pub fn create_entry(self, entry: UserWorkspaceMemoryEntry) -> KnowledgeFormatResult<Self> {
-        self.rebuild(|builder| Ok(builder.create_entry(to_knowledge_entry(entry)?)))
+        let entry = to_knowledge_entry(entry)?;
+        let key = entry.key.clone();
+        self.rebuild(Some(key.as_str()), |builder| builder.create_entry(entry))
     }
 
     /// Applies a field-level update to an existing entry.
@@ -94,23 +98,29 @@ impl UserWorkspaceMemoryDocument {
             .title(updated.title)
             .body(body)
             .build()?;
-        self.rebuild(|builder| Ok(builder.update_entry(key, generic_update)))
+        self.rebuild(Some(key), |builder| {
+            builder.update_entry(key, generic_update)
+        })
     }
 
     /// Creates or completely replaces an entry by stable key.
     pub fn upsert_entry(self, entry: UserWorkspaceMemoryEntry) -> KnowledgeFormatResult<Self> {
-        self.rebuild(|builder| Ok(builder.upsert_entry(to_knowledge_entry(entry)?)))
+        let entry = to_knowledge_entry(entry)?;
+        let key = entry.key.clone();
+        self.rebuild(Some(key.as_str()), |builder| builder.upsert_entry(entry))
     }
 
     /// Completely replaces an existing entry.
     pub fn replace_entry(self, entry: UserWorkspaceMemoryEntry) -> KnowledgeFormatResult<Self> {
-        self.rebuild(|builder| Ok(builder.replace_entry(to_knowledge_entry(entry)?)))
+        let entry = to_knowledge_entry(entry)?;
+        let key = entry.key.clone();
+        self.rebuild(Some(key.as_str()), |builder| builder.replace_entry(entry))
     }
 
     /// Idempotently removes an entry.
     pub fn remove_entry(self, key: &str) -> KnowledgeFormatResult<Self> {
         validate_memory_key(key, "entry key")?;
-        self.rebuild(|builder| Ok(builder.remove_entry(key)))
+        self.rebuild(None, |builder| builder.remove_entry(key))
     }
 
     /// Returns one typed entry.
@@ -157,20 +167,73 @@ impl UserWorkspaceMemoryDocument {
 
     fn rebuild(
         self,
-        operation: impl FnOnce(
-            talos_knowledge_format::KnowledgeDocumentBuilder,
-        ) -> KnowledgeFormatResult<
-            talos_knowledge_format::KnowledgeDocumentBuilder,
-        >,
+        written_key: Option<&str>,
+        operation: impl FnOnce(KnowledgeDocumentBuilder) -> KnowledgeDocumentBuilder,
     ) -> KnowledgeFormatResult<Self> {
         let profile = user_workspace_memory_profile(self.generated.clone())?;
         let current = self.document.render()?;
-        let builder = KnowledgeDocument::builder(&profile).from_markdown(current);
-        let document = operation(builder)?.build()?;
+        let builder = operation(KnowledgeDocument::builder(&profile).from_markdown(current));
+        let document = match builder.clone().build() {
+            Err(error) if error.kind() == KnowledgeFormatErrorKind::LimitExceeded => {
+                let Some(key) = written_key else {
+                    return Err(error);
+                };
+                self.fit_entry_write(builder, key, error)?
+            }
+            result => result?,
+        };
         Ok(Self {
             generated: self.generated,
             document,
         })
+    }
+
+    fn fit_entry_write(
+        &self,
+        mut builder: KnowledgeDocumentBuilder,
+        written_key: &str,
+        overflow: KnowledgeFormatError,
+    ) -> KnowledgeFormatResult<KnowledgeDocument> {
+        let mut seen = HashSet::new();
+        let mut duplicates = Vec::new();
+        let mut finished = Vec::new();
+        for entry in self.document.list_entries(KnowledgeEntryQuery::all()) {
+            let key = entry.key.as_str();
+            // The new/updated entry must survive, and its old value cannot back a duplicate.
+            if key == written_key {
+                continue;
+            }
+            if !seen.insert((
+                entry.section.as_str(),
+                entry.title.as_str(),
+                entry.body.as_str(),
+            )) {
+                duplicates.push(key);
+            } else {
+                let entry = from_knowledge_entry(entry)?;
+                if entry.section == UserWorkspaceMemorySection::ActiveContext
+                    && entry.kind == MemoryKind::Task
+                    && entry.next.is_none()
+                    && entry.apply.is_none()
+                    && entry.status.as_deref().is_some_and(|status| {
+                        status.eq_ignore_ascii_case("done")
+                            || status.eq_ignore_ascii_case("completed")
+                            || status == "已完成"
+                    })
+                {
+                    finished.push(key);
+                }
+            }
+        }
+        // These are only candidate mutations. The Worker never persists a removal by itself.
+        for key in duplicates.into_iter().chain(finished) {
+            builder = builder.remove_entry(key);
+            match builder.clone().build() {
+                Err(error) if error.kind() == KnowledgeFormatErrorKind::LimitExceeded => {}
+                result => return result,
+            }
+        }
+        Err(overflow)
     }
 }
 

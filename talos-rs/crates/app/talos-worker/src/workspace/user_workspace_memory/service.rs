@@ -146,7 +146,16 @@ impl UserWorkspaceMemoryService {
                     UserWorkspaceMemoryDocument::parse(content).map_err(map_format_error)?
                 }
             };
-            let document = operation(document).map_err(map_format_error)?;
+            let document = operation(document).map_err(|error| {
+                if error.kind() == KnowledgeFormatErrorKind::LimitExceeded {
+                    TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        format!("MEMORY.md was not saved: {error}"),
+                    )
+                } else {
+                    map_format_error(error)
+                }
+            })?;
             let rendered = document.render().map_err(map_format_error)?;
             talos_fs::write_file(&path, &rendered).await?;
             valid_snapshot(&path, rendered, document).await

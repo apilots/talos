@@ -87,7 +87,12 @@ is relevant background, not authority over root/system rules, explicit current
 instructions or newly verified facts. Task-local exceptions do not automatically
 change durable preferences. Both explicit-tool guidance and reflection favor
 minimal stable-key changes, preserve unrelated entries, and require an explicit
-forget request or verified obsolescence before deletion.
+forget request or verified obsolescence before model-requested deletion.
+On a capacity failure, the typed entry writer can also consolidate exact
+duplicates and retire explicitly completed Active Context tasks with no pending
+next step or application guidance. Recovery is part of the same locked write,
+preserves surrounding text, and never rewrites Dream Memory. See
+[feat-066](../../spec/feat-066-memory-capacity-recovery/design.md).
 
 Missing memory does not justify initialization on its own. Invalid content is not
 trusted guidance or an invitation to repair; whole-document repair requires

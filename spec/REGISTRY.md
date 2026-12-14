@@ -13,6 +13,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | refactor-049 | [Worker business modules](refactor-049-worker-business-modules/design.md) | implemented |
 | feat-064 | [Personal Agents management](feat-064-personal-agents/design.md) | active |
 | feat-065 | [Third-party Agent Providers through ACP](feat-065-acp-harness/design.md) | draft |
+| feat-066 | [Durable memory capacity recovery](feat-066-memory-capacity-recovery/design.md) | implemented |
 | feat-063 | [Session file access and composer placement](feat-063-session-preview-and-composer/design.md) | active |
 | feat-062 | [Worker outbound WebSocket](feat-062-worker-outbound-websocket/design.md) | implemented |
 | refactor-048 | [Worker Turn JSONL and Session Fork](refactor-048-incremental-session-history/design.md) | draft |
