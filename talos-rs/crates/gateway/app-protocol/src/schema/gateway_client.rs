@@ -299,6 +299,10 @@ macro_rules! collect_gateway_client_entries {
                 .iter()
                 .map(|&prefix| (prefix, String::new()))
                 .collect();
+            let mut http_groups: BTreeMap<_, _> = RPC_GROUPS
+                .iter()
+                .map(|&prefix| (prefix, String::new()))
+                .collect();
             $(
                 {
                     let result_ts = ts_type_name::<$resp>();
@@ -314,9 +318,15 @@ macro_rules! collect_gateway_client_entries {
                             | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll"
                     );
                     write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", transport_only);
+                    let has_http = http_route_spec($wire, stringify!($target)).is_some();
                     if let Some((prefix, method)) = $wire.rsplit_once('/') {
                         if let Some(group) = groups.get_mut(prefix) {
                             write_group_method(group, $wire, method, stringify!($param_def) == "null");
+                        }
+                        if has_http {
+                            if let Some(http_group) = http_groups.get_mut(prefix) {
+                                write_group_method(http_group, $wire, method, stringify!($param_def) == "null");
+                            }
                         }
                     }
                 }
@@ -357,6 +367,7 @@ macro_rules! collect_gateway_client_entries {
                 "\nexport type GatewayRpcCall = <M extends GatewayRpcMethod>(\n  method: M,\n  params: GatewayRpcParams<M>,\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n",
             );
             out.push_str("\ntype GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `${P}/${string}`>>(\n  method: M,\n  params: GatewayRpcMethodMap[M][\"params\"],\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n");
+            out.push_str("\ntype GatewayHttpGroupCall<P extends string> = <M extends Extract<GatewayHttpMethod, `${P}/${string}`>>(\n  method: M,\n  params: GatewayRpcMethodMap[M][\"params\"],\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n");
             out.push_str("\ntype GatewayHttpRoute = readonly [\n  verb: \"GET\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\",\n  path: string,\n  mode: \"none\" | \"query\" | \"queryRest\" | \"json\" | \"jsonRest\" | \"emptyObj\",\n  scope?: \"none\" | \"computer\" | \"root\",\n];\n\nexport const GATEWAY_HTTP_ROUTES = {\n");
             out.push_str(&http_routes);
             out.push_str("} as const satisfies Partial<Record<GatewayRpcMethod, GatewayHttpRoute>>;\n\nexport type GatewayHttpMethod = keyof typeof GATEWAY_HTTP_ROUTES;\n");
@@ -370,6 +381,14 @@ macro_rules! collect_gateway_client_entries {
                     out,
                     "\nexport function create{name}Rpc(call: GatewayGroupCall<{prefix:?}>) {{\n  return {{\n{methods}  }};\n}}"
                 );
+                if let Some(http_methods) = http_groups.get(prefix) {
+                    if !http_methods.is_empty() && http_methods != &methods {
+                        let _ = writeln!(
+                            out,
+                            "\nexport function create{name}HttpRpc(call: GatewayHttpGroupCall<{prefix:?}>) {{\n  return {{\n{http_methods}  }};\n}}"
+                        );
+                    }
+                }
             }
             out
         }

@@ -1,20 +1,19 @@
 import {
   GATEWAY_HTTP_ROUTES,
+  createAgentHttpRpc,
   createAgentProviderRpc,
-  createAgentRpc,
   createAutomationRpc,
   createBuiltinJobRpc,
   createComputerRpc,
-  createFileRpc,
+  createFileHttpRpc,
   createMessageQueueRpc,
   createPluginRpc,
   createPluginSourceRpc,
   createProjectRpc,
-  createSessionRpc,
+  createSessionHttpRpc,
   createSkillsRpc,
   createTrajectoryRpc,
   type GatewayHttpMethod,
-  type GatewayRpcMethod,
   type GatewayRpcMethodMap,
   type GatewayRpcParams,
 } from "./generated/gateway-client";
@@ -131,14 +130,12 @@ export class TalosClient {
     return this.http.request<TRes>(this.url(path), options);
   }
 
-  private readonly httpCall = <M extends GatewayRpcMethod>(
+  private readonly httpCall = <M extends GatewayHttpMethod>(
     method: M,
     params: GatewayRpcParams<M>,
     signal?: AbortSignal,
   ): Promise<GatewayRpcMethodMap[M]["result"]> => {
-    const route = GATEWAY_HTTP_ROUTES[method as GatewayHttpMethod];
-    if (!route) throw new Error(`No HTTP route for ${method}`);
-    const [verb, template, mode, scope = "none"] = route;
+    const [verb, template, mode, scope = "none"] = GATEWAY_HTTP_ROUTES[method];
     const client = scope === "root" ? (this.routeRoot ?? this) : this;
     const payload = (params ?? {}) as Record<string, unknown>;
     const pathKeys = new Set<string>();
@@ -259,7 +256,7 @@ export class TalosClient {
     sources: createPluginSourceRpc(this.httpCall),
   };
 
-  private readonly sessionRpc = createSessionRpc(this.httpCall);
+  private readonly sessionRpc = createSessionHttpRpc(this.httpCall);
 
   sessions = {
     ...this.sessionRpc,
@@ -319,7 +316,7 @@ export class TalosClient {
   agentProviders = createAgentProviderRpc(this.httpCall);
 
   agents = {
-    ...createAgentRpc(this.httpCall),
+    ...createAgentHttpRpc(this.httpCall),
     list: (request: AppProtocol.AgentListRequest = {}, signal?: AbortSignal) =>
       this.httpCall("agent/list", request, signal),
     read: ({ agentRef }: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> =>
@@ -362,7 +359,7 @@ export class TalosClient {
   };
 
   files = {
-    ...createFileRpc(this.httpCall),
+    ...createFileHttpRpc(this.httpCall),
     preview: createFilePreviewClient({
       prepare: (request: AppProtocol.FilePreviewPrepareRequest) =>
         this.http.request<AppProtocol.FilePreviewDescriptor>(this.url("/v1/file-previews"), {

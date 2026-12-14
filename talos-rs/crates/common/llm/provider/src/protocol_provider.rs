@@ -72,17 +72,21 @@ impl ProtocolProvider {
 
     fn headers(&self) -> TalosResult<header::HeaderMap> {
         let auth_mode = if self.protocol == LlmProtocol::Messages {
-            AuthHeaderMode::AnthropicMessages
+            AuthHeaderMode::XApiKey
         } else {
             AuthHeaderMode::Bearer
         };
-        build_json_headers(
+        let mut headers = build_json_headers(
             auth_mode,
             self.api_key.as_deref(),
             "Custom provider",
             env!("CARGO_PKG_VERSION"),
             ClientHeaders::Standard,
-        )
+        )?;
+        if self.protocol == LlmProtocol::Messages {
+            messages::insert_version_header(&mut headers);
+        }
+        Ok(headers)
     }
 
     fn body(&self, request: ChatRequest, stream: bool) -> TalosResult<(&'static str, Value)> {

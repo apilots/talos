@@ -308,7 +308,7 @@ pub fn insert_talos_headers(headers: &mut HeaderMap, pkg_version: &'static str) 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthHeaderMode {
     Bearer,
-    AnthropicMessages,
+    XApiKey,
 }
 
 /// Client identification header set included on outgoing JSON model requests.
@@ -331,7 +331,7 @@ pub fn build_json_headers(
     if let Some(key) = api_key.filter(|key| !key.is_empty()) {
         let (name, raw) = match auth_mode {
             AuthHeaderMode::Bearer => (header::AUTHORIZATION, format!("Bearer {key}")),
-            AuthHeaderMode::AnthropicMessages => {
+            AuthHeaderMode::XApiKey => {
                 (header::HeaderName::from_static("x-api-key"), key.to_owned())
             }
         };
@@ -342,12 +342,6 @@ pub fn build_json_headers(
             )
         })?;
         headers.insert(name, auth);
-    }
-    if auth_mode == AuthHeaderMode::AnthropicMessages {
-        headers.insert(
-            "anthropic-version",
-            header::HeaderValue::from_static("2023-06-01"),
-        );
     }
     headers.insert(
         header::CONTENT_TYPE,

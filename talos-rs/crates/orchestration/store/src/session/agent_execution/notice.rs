@@ -4,11 +4,9 @@ use talos_agent_api::{AgentTurnRef, TimelineEventPayload, TimelineSystemNotice};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::Row;
 
-use super::{record::parse_event_record, TimelineEventRecord};
+use super::{record::parse_event_record, record::VISIBLE_EVENT_COLUMNS, TimelineEventRecord};
 use crate::session::DatabaseSessionStore;
-use crate::sqlite_helpers::{
-    decode_json, encode_json, StorageRowExt, StorageTxQueryExt, VISIBLE_EVENT_COLUMNS,
-};
+use crate::sqlite_helpers::{decode_json, encode_json, StorageRowExt, StorageTxQueryExt};
 
 /// Load one bounded batch without per-Turn round trips or unbounded SQL parameters.
 pub(super) async fn list(

@@ -5,8 +5,10 @@ use talos_storage::{Row, StorageTransaction};
 use super::{AgentActiveTurnRecord, AgentEventRecord};
 use crate::sqlite_helpers::{
     decode_json, encode_json, sqlite_str_enum, StorageRowExt, StorageTxQueryExt,
-    VISIBLE_EVENT_COLUMNS,
 };
+
+pub(in crate::session) const VISIBLE_EVENT_COLUMNS: &str =
+    "event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json";
 
 const ERR_EXECUTION_RECORD: &str =
     "Agent execution record is missing; technical details were withheld.";

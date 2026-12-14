@@ -18,6 +18,16 @@ pub use types::*;
 pub use usage::{chat_response, MessagesUsage};
 use usage::{stream_input_usage, usage_from_messages};
 
+pub const ANTHROPIC_VERSION: &str = "2023-06-01";
+
+/// Attach the Messages API protocol version header.
+pub fn insert_version_header(headers: &mut reqwest::header::HeaderMap) {
+    headers.insert(
+        "anthropic-version",
+        reqwest::header::HeaderValue::from_static(ANTHROPIC_VERSION),
+    );
+}
+
 pub fn tool_choice(choice: Option<ToolChoice>) -> Option<MessagesToolChoice> {
     match choice {
         Some(ToolChoice::Auto) => Some(MessagesToolChoice::Auto),

@@ -7179,6 +7179,7 @@ name = "talos-storage"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
+ "serde",
  "serde_json",
  "sqlx",
  "talos-config",

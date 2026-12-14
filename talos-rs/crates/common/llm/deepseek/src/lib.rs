@@ -154,15 +154,19 @@ impl DeepSeekProvider {
     fn build_headers(&self) -> TalosResult<header::HeaderMap> {
         let auth_mode = match self.config.protocol {
             DeepSeekProtocol::Chat => AuthHeaderMode::Bearer,
-            DeepSeekProtocol::Messages => AuthHeaderMode::AnthropicMessages,
+            DeepSeekProtocol::Messages => AuthHeaderMode::XApiKey,
         };
-        build_json_headers(
+        let mut headers = build_json_headers(
             auth_mode,
             Some(&self.config.api_key),
             "DeepSeek",
             env!("CARGO_PKG_VERSION"),
             ClientHeaders::Standard,
-        )
+        )?;
+        if self.config.protocol == DeepSeekProtocol::Messages {
+            messages_protocol::insert_version_header(&mut headers);
+        }
+        Ok(headers)
     }
 
     fn prepare_request(&self, mut request: ChatRequest) -> ChatRequest {

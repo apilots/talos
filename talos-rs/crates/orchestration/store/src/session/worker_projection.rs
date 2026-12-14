@@ -1,6 +1,9 @@
 //! Product projections of committed Worker facts, with one transactional source cursor.
 use super::agent_execution::{
-    record::{load_active_turn, parse_event_record, write_event, PreservedEventPosition},
+    record::{
+        load_active_turn, parse_event_record, write_event, PreservedEventPosition,
+        VISIBLE_EVENT_COLUMNS,
+    },
     settlement::{update_compacted_session, update_completed_turn_session},
 };
 use super::{AgentActiveTurnRecord, AgentEventRecord, DatabaseSessionStore};
@@ -13,9 +16,7 @@ use talos_agent_api::{AgentEventPayload, AgentMessageRole};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::StorageTransaction;
 
-use crate::sqlite_helpers::{
-    encode_json, opt_encode_json, StorageRowExt, StorageTxQueryExt, VISIBLE_EVENT_COLUMNS,
-};
+use crate::sqlite_helpers::{encode_json, opt_encode_json, StorageRowExt, StorageTxQueryExt};
 
 #[path = "worker_projection_metadata.rs"]
 mod metadata;

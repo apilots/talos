@@ -12,7 +12,7 @@ use std::str::FromStr;
 use std::time::Duration;
 use talos_error::{TalosError, TalosResult};
 use tokio::sync::OwnedMutexGuard;
-use tracing::{debug, info};
+use tracing::{debug, error, info};
 
 #[path = "sqlite_read_transaction.rs"]
 mod read_transaction;
@@ -95,6 +95,30 @@ impl SqliteStorage {
     /// Begin an immediate foreground transaction for typed SQLx operations.
     pub async fn write_transaction(&self) -> TalosResult<SqliteWriteTransaction> {
         self.begin_write(self.lock_writer().await).await
+    }
+
+    /// Execute an async operation inside `SqliteWriteTransaction`, logging any rollback failure
+    /// separately while returning the original operation error.
+    pub async fn with_write_tx<T>(
+        &self,
+        operation: impl AsyncFnOnce(&mut SqliteWriteTransaction) -> TalosResult<T>,
+    ) -> TalosResult<T> {
+        let mut tx = self.write_transaction().await?;
+        match operation(&mut tx).await {
+            Ok(value) => {
+                tx.commit().await?;
+                Ok(value)
+            }
+            Err(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    error!(
+                        error = %rollback_err.diagnostic_message(),
+                        "Failed to roll back SQLite write transaction after operation error"
+                    );
+                }
+                Err(err)
+            }
+        }
     }
 
     async fn begin_write(&self, guard: OwnedMutexGuard<()>) -> TalosResult<SqliteWriteTransaction> {

@@ -6,7 +6,7 @@ use talos_types::{AgentPath, ContextUsage, DEFAULT_SESSION_TITLE};
 
 use super::{
     AccumulateSessionUsageParams, AgentExecutionStore, PatchSessionParams, SessionQuery,
-    SessionRecord, SessionSummary, SessionTreeIdentity,
+    SessionRecord, SessionSummary, SessionTreeIdentity, SessionTreeScope,
 };
 use crate::sqlite_helpers::{encode_json, RowBuilder, StorageQueryExt, StorageRowExt};
 
@@ -407,7 +407,7 @@ impl SessionStore for DatabaseSessionStore {
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {
         let mut sql = format!("SELECT {} FROM sessions", record::SESSION_COLUMNS);
         let mut params = Vec::new();
-        query.append_session_filters(&mut sql, &mut params);
+        append_session_filters(query, &mut sql, &mut params);
         sql.push_str(" ORDER BY last_activity DESC, session_key ASC");
         if let Some(limit) = query.limit {
             sql.push_str(" LIMIT ?");
@@ -454,7 +454,7 @@ impl SessionStore for DatabaseSessionStore {
 
         let mut sql = "SELECT COUNT(*) as total FROM sessions".to_string();
         let mut params = Vec::new();
-        query.append_session_filters(&mut sql, &mut params);
+        append_session_filters(query, &mut sql, &mut params);
 
         let params_ref = params.iter().map(String::as_str).collect::<Vec<_>>();
         Ok(self
@@ -664,5 +664,49 @@ impl SessionStore for DatabaseSessionStore {
             .await?;
         transaction.commit().await?;
         Ok(affected > 0)
+    }
+}
+
+fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
+    let mut clauses = Vec::new();
+    match &query.tree_scope {
+        SessionTreeScope::Primary => clauses.push("NULLIF(parent_session_id, '') IS NULL"),
+        SessionTreeScope::SubagentTree {
+            tree_root_session_id,
+        } => {
+            clauses.push("tree_root_session_id = ?");
+            params.push(tree_root_session_id.clone());
+        }
+        SessionTreeScope::All => {}
+    }
+    if query.worker_execution_only {
+        clauses.push("execution_architecture = 'worker'");
+    }
+    for (clause, value) in [
+        ("agent_id = ?", &query.agent_id),
+        ("execution_node_id = ?", &query.execution_node_id),
+        ("user_id = ?", &query.user_id),
+        ("channel_id = ?", &query.channel_id),
+        ("project_id = ?", &query.project_id),
+    ] {
+        if let Some(value) = value.as_deref() {
+            clauses.push(clause);
+            params.push(value.to_string());
+        }
+    }
+    if query.memory_pending_only {
+        clauses.push(
+            "EXISTS (SELECT 1 FROM visible_agent_events AS event WHERE event.session_id = sessions.session_key AND json_extract(event.payload_json, '$.type') IN ('turnCompleted', 'turnFailed') AND event.event_seq > sessions.memory_processed_until_event_seq)",
+        );
+    }
+    if let Some(after) = &query.after {
+        clauses.push("(last_activity < ? OR (last_activity = ? AND session_key > ?))");
+        params.push(after.last_activity.to_string());
+        params.push(after.last_activity.to_string());
+        params.push(after.session_id.clone());
+    }
+    if !clauses.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&clauses.join(" AND "));
     }
 }

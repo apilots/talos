@@ -2,13 +2,15 @@ use async_trait::async_trait;
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 
-use super::record::{parse_active_turn, parse_event_record, ACTIVE_TURN_QUERY};
+use super::record::{
+    parse_active_turn, parse_event_record, ACTIVE_TURN_QUERY, VISIBLE_EVENT_COLUMNS,
+};
 use super::{
     AgentActiveTurnRecord, AgentCancellationAdmission, AgentEventRecord, AgentExecutionStore,
     CommandLease, CommandReservation, IdempotencyReservation,
 };
 use crate::session::DatabaseSessionStore;
-use crate::sqlite_helpers::{StorageQueryExt, VISIBLE_EVENT_COLUMNS};
+use crate::sqlite_helpers::StorageQueryExt;
 
 const MAX_EVENT_READ_LIMIT: usize = 10_000;
 

@@ -174,6 +174,11 @@ type GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `
   params: GatewayRpcMethodMap[M]["params"],
 ) => Promise<GatewayRpcMethodMap[M]["result"]>;
 
+type GatewayHttpGroupCall<P extends string> = <M extends Extract<GatewayHttpMethod, `${P}/${string}`>>(
+  method: M,
+  params: GatewayRpcMethodMap[M]["params"],
+) => Promise<GatewayRpcMethodMap[M]["result"]>;
+
 type GatewayHttpRoute = readonly [
   verb: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
@@ -806,6 +811,15 @@ export function createAgentRpc(call: GatewayGroupCall<"agent">) {
   };
 }
 
+export function createAgentHttpRpc(call: GatewayHttpGroupCall<"agent">) {
+  return {
+    list: (request: GatewayRpcMethodMap["agent/list"]["params"] = {}) => call("agent/list", request),
+    create: (request: GatewayRpcMethodMap["agent/create"]["params"]) => call("agent/create", request),
+    update: (request: GatewayRpcMethodMap["agent/update"]["params"]) => call("agent/update", request),
+    delete: (request: GatewayRpcMethodMap["agent/delete"]["params"]) => call("agent/delete", request),
+  };
+}
+
 export function createAgentProviderRpc(call: GatewayGroupCall<"agentProvider">) {
   return {
     list: (request: GatewayRpcMethodMap["agentProvider/list"]["params"]) => call("agentProvider/list", request),
@@ -854,6 +868,14 @@ export function createFileRpc(call: GatewayGroupCall<"file">) {
     list: (request: GatewayRpcMethodMap["file/list"]["params"] = {}) => call("file/list", request),
     read: (request: GatewayRpcMethodMap["file/read"]["params"]) => call("file/read", request),
     content: (request: GatewayRpcMethodMap["file/content"]["params"]) => call("file/content", request),
+    update: (request: GatewayRpcMethodMap["file/update"]["params"]) => call("file/update", request),
+    delete: (request: GatewayRpcMethodMap["file/delete"]["params"]) => call("file/delete", request),
+  };
+}
+
+export function createFileHttpRpc(call: GatewayHttpGroupCall<"file">) {
+  return {
+    read: (request: GatewayRpcMethodMap["file/read"]["params"]) => call("file/read", request),
     update: (request: GatewayRpcMethodMap["file/update"]["params"]) => call("file/update", request),
     delete: (request: GatewayRpcMethodMap["file/delete"]["params"]) => call("file/delete", request),
   };
@@ -922,6 +944,23 @@ export function createSessionRpc(call: GatewayGroupCall<"session">) {
     fork: (request: GatewayRpcMethodMap["session/fork"]["params"]) => call("session/fork", request),
     rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) => call("session/rebuildView", request),
     activity: (request: GatewayRpcMethodMap["session/activity"]["params"]) => call("session/activity", request),
+    subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) => call("session/subagents", request),
+    active_turn: (request: GatewayRpcMethodMap["session/active_turn"]["params"]) => call("session/active_turn", request),
+    history: (request: GatewayRpcMethodMap["session/history"]["params"]) => call("session/history", request),
+  };
+}
+
+export function createSessionHttpRpc(call: GatewayHttpGroupCall<"session">) {
+  return {
+    list: (request: GatewayRpcMethodMap["session/list"]["params"]) => call("session/list", request),
+    get: (request: GatewayRpcMethodMap["session/get"]["params"]) => call("session/get", request),
+    patch: (request: GatewayRpcMethodMap["session/patch"]["params"]) => call("session/patch", request),
+    delete: (request: GatewayRpcMethodMap["session/delete"]["params"]) => call("session/delete", request),
+    close: (request: GatewayRpcMethodMap["session/close"]["params"]) => call("session/close", request),
+    compact: (request: GatewayRpcMethodMap["session/compact"]["params"]) => call("session/compact", request),
+    clear: (request: GatewayRpcMethodMap["session/clear"]["params"]) => call("session/clear", request),
+    fork: (request: GatewayRpcMethodMap["session/fork"]["params"]) => call("session/fork", request),
+    rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) => call("session/rebuildView", request),
     subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) => call("session/subagents", request),
     active_turn: (request: GatewayRpcMethodMap["session/active_turn"]["params"]) => call("session/active_turn", request),
     history: (request: GatewayRpcMethodMap["session/history"]["params"]) => call("session/history", request),

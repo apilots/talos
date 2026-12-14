@@ -3,7 +3,6 @@ import { TalosStreamTerminatedError } from "@talos/sdk-core";
 import type {
   AppProtocol,
   DocUpdateRequest,
-  SessionPatchRequest,
   SessionEventStreamOptions,
 } from "@talos/sdk-core";
 
@@ -73,28 +72,17 @@ export function createDesktopTalosClient(
       activity: client.sessions.activity,
       subagents: client.sessions.subagents,
       history: client.sessions.history,
-      list: (query) =>
-        client.listSessions({
-          nodeId: query?.nodeId,
-          projectId: query?.projectId ?? null,
-          limit: query?.limit ?? null,
-          offset: query?.offset ?? null,
-          ...(query?.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
-        }),
-      patch: (request: SessionPatchRequest) =>
-        client.patchSession({
-          sessionId: request.sessionId,
-          conf: request.conf ? {
-            modelSelection: request.conf.modelSelection,
-            userPermissionMode: request.conf.userPermissionMode,
-          } : null,
-          currentDirectory: request.currentDirectory
-            ? request.currentDirectory.type === "set"
-              ? { type: "set", path: request.currentDirectory.path }
-              : { type: "clear" }
-            : null,
-          ...(request.pinned !== undefined ? { pinned: request.pinned } : {}),
-        }),
+      list: (query) => {
+        const { includeAgentIdentity, ...rest } = query ?? {};
+        return client.sessions.list({
+          projectId: null,
+          limit: null,
+          offset: null,
+          ...rest,
+          ...(includeAgentIdentity ? { includeAgentIdentity: true } : {}),
+        });
+      },
+      patch: client.sessions.patch,
       cancel: (request) =>
         client.interruptTurn(request),
       activeTurn: client.sessions.active_turn,

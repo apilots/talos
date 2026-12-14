@@ -70,17 +70,22 @@ impl AnthropicProvider {
     }
 
     pub(crate) fn build_headers(&self) -> TalosResult<header::HeaderMap> {
-        let auth_mode = match self.endpoint_kind() {
-            AnthropicEndpointKind::Official => AuthHeaderMode::AnthropicMessages,
+        let kind = self.endpoint_kind();
+        let auth_mode = match kind {
+            AnthropicEndpointKind::Official => AuthHeaderMode::XApiKey,
             AnthropicEndpointKind::Compatible => AuthHeaderMode::Bearer,
         };
-        build_json_headers(
+        let mut headers = build_json_headers(
             auth_mode,
             Some(&self.config.api_key),
             "Anthropic",
             env!("CARGO_PKG_VERSION"),
             ClientHeaders::Talos,
-        )
+        )?;
+        if kind == AnthropicEndpointKind::Official {
+            messages_protocol::insert_version_header(&mut headers);
+        }
+        Ok(headers)
     }
 
     pub(crate) fn build_request(
