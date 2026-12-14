@@ -525,14 +525,13 @@ impl Handle {
         source: &str,
         cwd: &Path,
         cursor: schema::CursorId,
-        instructions: Option<String>,
     ) -> AgentResult<String> {
         if let Peer::V1(peer) = &self.peer {
-            return peer.fork(source, cwd, cursor, instructions).await;
+            return peer.fork(source, cwd, cursor).await;
         }
         let request = schema::ForkSessionRequest::new(source.to_owned(), cwd).cursor_id(cursor);
         let native = self
-            .start(cwd, Some(request), Default::default(), instructions)
+            .start(cwd, Some(request), Default::default(), None)
             .await?;
         native.session.close().await.map_err(crate::sdk_error)?;
         Ok(native.session.session_id().to_string())
@@ -552,7 +551,7 @@ impl Handle {
         let pending = match fork {
             Some(request) => self
                 .v2()?
-                .fork_session_from(request.system_prompt(instructions.map(system_prompt)))
+                .fork_session_from(request)
                 .start_session()
                 .map(|setup| Ok((setup.session, setup.response.config_options))),
             None => self

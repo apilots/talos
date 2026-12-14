@@ -768,6 +768,17 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
         .find(|call| call["method"] == "session/fork")
         .unwrap();
     assert_eq!(fork["params"]["cursorId"], "after-output-1");
+    assert!(fork["params"].get("systemPrompt").is_none());
+    let resume = calls
+        .iter()
+        .find(|call| {
+            call["method"] == "session/resume" && call["params"]["sessionId"] == "native-2"
+        })
+        .unwrap();
+    assert!(resume["params"]["systemPrompt"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Act as the isolated fixture identity."));
     assert_eq!(calls.last().unwrap()["params"]["sessionId"], "native-2");
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }
@@ -870,14 +881,7 @@ async fn background_read_resumes_the_bound_session_without_repeating_the_prompt(
     })
     .await
     .unwrap();
-    assert_eq!(
-        fixture
-            .methods()
-            .iter()
-            .filter(|m| *m == "session/prompt")
-            .count(),
-        1
-    );
+    assert_eq!(prompt_blocks(&fixture.requests()).len(), 1);
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 

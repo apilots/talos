@@ -323,15 +323,7 @@ impl AgentSession for AcpSession {
             &self.provider.provider_id,
             target,
         );
-        crate::native::fork(
-            &connection,
-            &self.binding_file,
-            &target,
-            at_turn_id,
-            prompt::session_instructions(&self.context, connection.supports_system_prompt())
-                .await?,
-        )
-        .await
+        crate::native::fork(&connection, &self.binding_file, &target, at_turn_id).await
     }
 
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {

@@ -233,7 +233,6 @@ pub(crate) async fn fork(
     source: &Path,
     target: &Path,
     at_turn_id: &str,
-    instructions: Option<String>,
 ) -> AgentResult<()> {
     let binding = bound(source)?;
     let origin = (binding.session_id.clone(), at_turn_id.to_owned());
@@ -257,7 +256,7 @@ pub(crate) async fn fork(
         .await?
         .ok_or_else(unsupported)?;
     let id = handle
-        .fork(&binding.session_id, &binding.cwd, cursor, instructions)
+        .fork(&binding.session_id, &binding.cwd, cursor)
         .await?;
     if id.is_empty() || id == origin.0 {
         return Err(TalosError::new(

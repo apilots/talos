@@ -286,13 +286,11 @@ impl Peer {
         source: &str,
         cwd: &Path,
         cursor: schema::CursorId,
-        instructions: Option<String>,
     ) -> AgentResult<String> {
         let response = self
             .connection
             .send_request(
                 api::ForkSessionRequest::new(source.to_owned(), cwd)
-                    .system_prompt(instructions.map(system_prompt))
                     .cursor_id(api::CursorId::new(cursor.0)),
             )
             .block_task()
