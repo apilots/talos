@@ -4,7 +4,7 @@
 
 [Configuration](#configuration-and-permissions) · [Turns](#turns-approvals-and-tools) · [Library](#attachments-and-library) · [Recovery](#history-recovery-and-native-work) · [Context](#usage-context-and-memory) · [Priorities](#remaining-work-by-priority)
 
-[Provider design](../feat-065-acp-harness/design.md) defines the integration.
+[Provider design](../feat-065-acp-harness/design.md) defines the integration, and [Completion design](../feat-066-acp-capability-completion/design.md) specifies the unified follow-up across Codex, Claude, and Agy.
 This inventory identifies where a Talos action stops working on a personal Worker.
 It changes no runtime contract. A Provider compiled into the Worker still needs a
 working adapter, credentials and an eligible model.
@@ -113,7 +113,7 @@ Workspace and Library bytes, including after a service restart.
 | Retry an interrupted Turn automatically | ✗ | ✗ | ✗ | ✗ | **Policy** · A restored Session cannot prove the prior command had no side effects. No automatic prompt replay. |
 | Suggest a Talos title | ✓ | ✓ | ✓ | ✓ | Accept native suggestions or fall back to visible input. Manual titles take precedence. |
 | Preserve literal Workspace markers in fallback titles | ◐ | ◐ | ◐ | ◐ | **Talos** · [Title filtering][workspace] still splits at the first opening tag, even in user text. This affects title suggestions separately from history. |
-| Propagate a rename back to the vendor | ✗ | ✗ | ✗ | ✗ | **Talos** · [Codex][codex-router] and [Claude][claude-management] expose title mutation. **Upstream** · No equivalent advertised in the two V1 profiles reviewed. |
+| Propagate a rename back to the vendor | ✗ | ✗ | ✗ | ✗ | **Policy** · Talos owns local Session titles and does not mutate vendor-side titles, even where [Codex][codex-router] or [Claude][claude-management] expose title mutation. |
 | Close a native attachment or clear the Talos binding | ✓ | ✓ | ✓ | ✓ | [Close and Clear][session] have separate scopes. Clear removes Talos binding data. |
 | Delete vendor history on Talos Clear | ✗ | ✗ | ✗ | ✗ | **Policy** · Codex, Claude and Pi offer deletion. Talos does not issue it. Agy did not advertise it. |
 | Fork at an exact completed Turn | ◐ | ◐ | ? | ✗ | **Talos** · See cursor constraint below. **Verify** · [Agy supports message-level forks][agy-sessions]. Matching replay IDs and cursors remain unproven. **Upstream** · Pi has no fork. |
@@ -160,24 +160,26 @@ retention by the model. Mid-Turn input and approval replies do not resend contex
 
 ## Remaining work by priority
 
-P0 covers potentially misleading execution outcomes. P1 covers common workflows.
-P2 adds visibility or convenience. Priorities are recommendations for follow-up.
-No new merge blocker was established by this inventory.
+P0 covers potentially misleading execution outcomes and baseline verification closure.
+P1 covers core interactive and long-session workflows, and P2 adds polish or deferred extensions.
+P0–P2 items for **Codex, Claude, and Agy** are tracked in [Completion design](../feat-066-acp-capability-completion/design.md) (Pi inherits shared ACP fixes without blocking on Pi-private extensions).
+Priorities are follow-up recommendations; no new merge blocker was established by the `#287` inventory baseline.
 
 | Priority | Profile | Status and owner | Next acceptance check |
 | --- | --- | --- | --- |
-| P0 | Agy | **Verify** · A prior quota reply ended with `end_turn`. [Talos settlement][output] accepts that stop reason. | Compare a quota response with a real success. Map an explicit failure signal if present. If only prose differs, report the adapter limitation and avoid string matching or retries. |
-| P0 | Claude | **Upstream** · A surviving shell may be absent after process loss. **Talos** · Unknown work already loses its stop action. | Preserve that guard. Check graceful close and forced loss separately. Restore control only for a re-reported, cancellable ID. No second process supervisor. |
-| P1 | All | **Talos** · The picker applies one model’s effort choices to every model. | Switch between models with different choices. Show only known choices for the target model. Keep the existing pre-prompt validation. |
-| P1 | Codex, Claude | **Talos** · Only an `after` cursor on the final reply is accepted. | Prove adjacency during replay before accepting an equivalent boundary. Verify the child excludes the next request. Reject ambiguous anchors. |
-| P1 | Agy, Pi | **Talos** · Neither V1 path handles steering. Pi already exposes `_session/steering`. | Deliver input to one running Turn and check ordering, cancellation and the race back to idle. Do not start a second Turn. |
-| P1 | Claude, Codex, Agy | **Talos** · Multi-field input is missing. Agy also needs V1 elicitation support. | Reuse the existing question flow where it can preserve all answers. Test Claude's choice plus custom answer and cancellation. Verify Codex request shapes before expanding the contract. |
-| P1 | Agy | **Verify** · Native fork, Auto availability and enforcement, denial, restoring a mode, and mid-generation stop. | Compare live and replay IDs. Check denied writes leave no file and cancellation permits the next Turn. |
-| P2 | All | **Talos** · Context occupancy is dropped. Explicit compaction is unavailable. | Show reported used/size separately from Turn counters. Verify native idle compaction per adapter, including Agy support, before exposing it. |
-| P2 | All | **Verify** · Library coverage depends on actual file events. | Compare bytes on disk and in Library for one authorized addition per adapter. Distinguish absent metadata from a rejected path. Keep arbitrary file scans out of scope. |
-| P2 | All | **Talos** · Literal tags in fallback titles. **Verify** · Real Codex and Claude generated titles. | Preserve literal input, omit injected context and keep manual titles. Confirm behavior after reconnect. |
-| P2 | Codex, Claude | **Talos** · Rename is local and identity is refreshed on attachment. | Decide whether to forward renames. Verify edited identity on the next idle reattachment. Never interrupt running work. |
-| P2 | Agy | **Talos** · Composer audio and typed video. **Verify** · End-to-end media support. | Verify image, PDF, audio and video separately with a compatible model. Library storage alone is insufficient. |
+| P0 | Agy | **Verify** · A prior quota reply ended with `end_turn`, which also advances `ContextRevision` and records `TurnBoundary`. | Compare a quota response with a real success. Map an explicit failure signal if present so context revision and fork boundaries stay uncorrupted. If only prose differs, report the adapter limitation and avoid string matching or retries. |
+| P0 | Claude | **Upstream** · A surviving shell may be absent after process loss. **Talos** · Unknown work already loses its stop action. | Preserve that guard. Check graceful close (`with_terminal_stop_grace`) and forced loss separately. Restore control only for a re-reported, cancellable ID. No second process supervisor. |
+| P0 | Agy | **Verify** · Mid-generation stop, explicit write denial, `auto` availability/enforcement, mode reset, native fork, and V1 `elicitation` / `UsageUpdate` / `session.compaction` + `/compact` / concurrent steering probe. **Talos** · `native_title` still uses `split_once` on literal workspace markers. | Verify denied writes leave no file, cancellation permits the next Turn, and record V1 `elicitation`, `UsageUpdate`, `/compact`, steering, and fork capabilities. Preserve literal markers in `native_title`. |
+| P1 | Claude, Codex, Agy | **Talos** · Multi-field input is missing (`UserActionParams::Form`). Single-question+custom fits `Question`; Agy also needs V1 elicitation verification. | Align 1-question+custom onto existing `Question` in `provider-acp`, and add universal Talos `UserActionParams::Form` (`Submitted`/`Cancelled`, adapted by both Kernel and ACP Providers). Test Claude `AskUserQuestion`, Codex forms, Kernel Form parity, and cancellation. |
+| P1 | All | **Talos** · The picker applies one model’s effort choices to every model. | Isolate observed `thought_level` choices per model; keep unobserved models as inherit and retain pre-prompt validation on switch. |
+| P1 | Codex, Claude, Agy | **Talos** · Context occupancy (`UsageUpdate`) is dropped, `CompactionUpdate` is unmapped, and `/compact` (`AcpSession::compact()`) is rejected. | Project `UsageUpdate` into `ContextUsage` separately from Turn counters. Map `CompactionUpdate` and translate Talos `/compact` inside `provider-acp` (no upper-layer command/schema changes; unsupported engines return `InvalidRequest`), plus align `Compaction` settlement with `Run`. |
+| P1 | Codex, Claude, Agy | **Talos** · Only an `after` cursor on the final reply is accepted. **Verify** · Agy native fork. | Prove strict adjacency during replay before accepting a `Before` boundary. Verify the child excludes the next request and reject ambiguous anchors. Verify Agy replay IDs and fork cursors. |
+| P1 | Agy, Codex, Claude | **Talos** · V1 path rejects steering; V2 steering races need regression coverage. | Support concurrent steering on Agy V1 (when verified) without starting a second Turn or resending context; verify ordering, cancellation, and race-to-idle on V1 and V2. |
+| P2 | Codex, Claude | **Talos** · Edited `IDENTITY.md` is read only on create/resume. | Track `systemPrompt` instruction fingerprint in `Binding.context` and reattach cleanly on the next idle Turn when edited. Never interrupt running work. |
+| P2 | Codex, Claude, Agy | **Verify** · Library coverage depends on actual file events. | Compare bytes on disk and in Library for one authorized addition per adapter. Distinguish absent metadata from a rejected path. Keep arbitrary file scans out of scope. |
+| P2 | All | **Verify** · Real Codex and Claude generated titles. | Confirm native title updates when inference is enabled, preserving manual titles and fallback titles after reconnect. |
+| P2 | Agy | **Talos** · Typed video input and Agy audio/media verification. **Verify** · End-to-end media support. | Verify image, PDF, audio and video separately against Talos's existing attachment contracts with a compatible model (without altering Talos Web composer categories for one vendor). Library storage alone is insufficient. |
+| P2 | Pi | **Talos** · Pi private `_session/steering` extension. | Deferred community extension; enable only if explicitly scoped later. |
 
 ### Upstream limits by profile
 
@@ -191,7 +193,7 @@ No new merge blocker was established by this inventory.
 Keep vendor extensions in their Provider and shared protocol handling in ACP.
 Do not count product boundaries as mapping defects. These include automatic
 retries of interrupted work, replaying approvals, implicit worktree creation,
-scanning arbitrary files, deleting vendor history, sharing Kernel tools and
+scanning arbitrary files, deleting vendor history, propagating renames to vendor sessions, sharing Kernel tools and
 writing native memory. Each changes ownership or requires explicit consent.
 
 On an adapter upgrade, record the negotiated version, advertised options and
