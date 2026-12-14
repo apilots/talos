@@ -39,6 +39,32 @@ struct MockApp {
     stream_txs: Mutex<Vec<mpsc::Sender<TimelineSubscriptionMessage>>>,
 }
 
+impl MockApp {
+    fn record_dispatch(&self, method: &str, actor: &Actor) {
+        self.dispatched
+            .lock()
+            .expect("dispatch lock")
+            .push(method.to_string());
+        self.dispatched_actors
+            .lock()
+            .expect("dispatch actor lock")
+            .push(actor.user_id.clone());
+        self.dispatched_auth_disabled
+            .lock()
+            .expect("dispatch auth-disabled lock")
+            .push(actor.auth_disabled);
+    }
+
+    fn first_sender(&self) -> mpsc::Sender<TimelineSubscriptionMessage> {
+        self.stream_txs
+            .lock()
+            .expect("stream tx lock")
+            .first()
+            .cloned()
+            .expect("subscription sender")
+    }
+}
+
 #[async_trait]
 impl AppServerApplication for MockApp {
     fn close_connection(&self) {
@@ -64,18 +90,7 @@ impl AppServerApplication for MockApp {
             entered.notify_one();
             release.notified().await;
         }
-        self.dispatched
-            .lock()
-            .expect("dispatch lock")
-            .push(request.method.as_str().to_string());
-        self.dispatched_actors
-            .lock()
-            .expect("dispatch actor lock")
-            .push(actor.user_id.clone());
-        self.dispatched_auth_disabled
-            .lock()
-            .expect("dispatch auth-disabled lock")
-            .push(actor.auth_disabled);
+        self.record_dispatch(request.method.as_str(), actor);
         let (body, started_turn) = match request.params {
             ClientRequestParams::Browser(_) if self.desktop_host.is_some() => {
                 use talos_browser::BrowserBackend;
@@ -112,18 +127,7 @@ impl AppServerApplication for MockApp {
             entered.notify_one();
             release.notified().await;
         }
-        self.dispatched
-            .lock()
-            .expect("dispatch lock")
-            .push("turn/start".to_string());
-        self.dispatched_actors
-            .lock()
-            .expect("dispatch actor lock")
-            .push(actor.user_id.clone());
-        self.dispatched_auth_disabled
-            .lock()
-            .expect("dispatch auth-disabled lock")
-            .push(actor.auth_disabled);
+        self.record_dispatch("turn/start", actor);
         self.session_sources
             .lock()
             .expect("session source lock")
@@ -247,14 +251,17 @@ async fn incompatible_protocol_is_rejected_before_business_dispatch() {
     assert_eq!(messages[1]["error"]["code"], NOT_INITIALIZED.as_i32());
 }
 
+fn assert_failure_logged(log: &str) {
+    assert_eq!(log.matches("application failure").count(), 1);
+    assert!(log.contains("backtrace_status=Captured"));
+}
+
 #[tokio::test]
 async fn request_before_initialize_returns_not_initialized() {
     let (output, log) = capture_runtime_logs(run_with_input(session_read_request())).await;
     let messages = parse_output(&output);
-
     assert_eq!(messages[0]["error"]["code"], NOT_INITIALIZED.as_i32());
-    assert_eq!(log.matches("application failure").count(), 1);
-    assert!(log.contains("backtrace_status=Captured"));
+    assert_failure_logged(&log);
 }
 
 #[tokio::test]
@@ -265,11 +272,9 @@ async fn malformed_line_returns_parse_error_and_keeps_running() {
     )))
     .await;
     let messages = parse_output(&output);
-
     assert_eq!(messages[0]["error"]["code"], PARSE_ERROR.as_i32());
     assert_eq!(result_data(&messages[1])["protocol_version"]["major"], 0);
-    assert_eq!(log.matches("application failure").count(), 1);
-    assert!(log.contains("backtrace_status=Captured"));
+    assert_failure_logged(&log);
 }
 
 async fn capture_runtime_logs<T>(operation: impl std::future::Future<Output = T>) -> (T, String) {
@@ -308,8 +313,7 @@ async fn incoming_jsonl_frame_respects_the_configured_byte_limit() {
 
     assert_eq!(result_data(&messages[0])["protocol_version"]["major"], 0);
     assert_eq!(messages[1]["error"]["code"], PARSE_ERROR.as_i32());
-    assert_eq!(log.matches("application failure").count(), 1);
-    assert!(log.contains("backtrace_status=Captured"));
+    assert_failure_logged(&log);
 }
 
 #[tokio::test]
@@ -322,8 +326,7 @@ async fn invalid_utf8_is_reported_once_and_keeps_the_numeric_protocol_envelope()
             "error": { "code": PARSE_ERROR.as_i32(), "message": "The app-server request is not valid UTF-8." }
         })]
     );
-    assert_eq!(log.matches("application failure").count(), 1);
-    assert!(log.contains("backtrace_status=Captured"));
+    assert_failure_logged(&log);
     assert!(log.contains("sources=0: invalid utf-8"));
 }
 
@@ -347,8 +350,7 @@ async fn input_io_failure_retains_its_private_source_without_disclosing_it() {
             "error": { "code": PARSE_ERROR.as_i32(), "message": "Failed to read the app-server request stream." }
         })]
     );
-    assert_eq!(log.matches("application failure").count(), 1);
-    assert!(log.contains("backtrace_status=Captured"));
+    assert_failure_logged(&log);
     assert!(log.contains("sources=0: private-input-sentinel"));
     assert!(log.contains("Internal"));
 }
@@ -666,57 +668,52 @@ async fn event_unsubscribe_stops_only_target_subscription() {
     connection.finish().await;
 }
 
-#[tokio::test]
-async fn closed_subscription_sends_completed_notification() {
+async fn assert_subscription_close(
+    reason: TimelineSubscriptionCloseReason,
+    message: &str,
+    expected_reason: &str,
+) {
     let (app, mut connection) = TestConnection::subscribe(&[2]).await;
-
     let _initialize = connection.response().await;
     let subscribe = connection.response().await;
     let subscription_id = result_data(&subscribe)["subscriptionId"]
         .as_str()
         .expect("subscription id")
         .to_string();
-    let sender = app
-        .stream_txs
-        .lock()
-        .expect("stream tx lock")
-        .first()
-        .cloned()
-        .expect("subscription sender");
-    sender
+    app.first_sender()
         .send(TimelineSubscriptionMessage::Closed(Box::new(
             TimelineSubscriptionClosed {
                 error: None,
-                reason: TimelineSubscriptionCloseReason::Completed,
-                message: "event subscription completed".to_string(),
+                reason,
+                message: message.to_string(),
             },
         )))
         .await
-        .expect("send completed close");
-
+        .expect("send subscription close");
     let notification = connection.response().await;
     assert_eq!(notification["method"], "subscription/terminated");
     assert_eq!(notification["params"]["subscriptionId"], subscription_id);
     assert_eq!(notification["params"]["sessionId"], "s1");
-    assert_eq!(notification["params"]["reason"], "completed");
-
+    assert_eq!(notification["params"]["reason"], expected_reason);
     connection.finish().await;
+}
+
+#[tokio::test]
+async fn closed_subscription_sends_completed_notification() {
+    assert_subscription_close(
+        TimelineSubscriptionCloseReason::Completed,
+        "event subscription completed",
+        "completed",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn message_queue_change_uses_live_notification_without_subscription_envelope() {
     let (app, mut connection) = TestConnection::subscribe(&[2]).await;
-
     let _initialize = connection.response().await;
     let _subscribe = connection.response().await;
-    let sender = app
-        .stream_txs
-        .lock()
-        .expect("stream tx lock")
-        .first()
-        .cloned()
-        .expect("subscription sender");
-    sender
+    app.first_sender()
         .send(TimelineSubscriptionMessage::MessageQueueChanged(
             talos_types::MessageQueueChangedNotification {
                 session_id: "s1".to_string(),
@@ -725,7 +722,6 @@ async fn message_queue_change_uses_live_notification_without_subscription_envelo
         ))
         .await
         .expect("send message queue change");
-
     let notification = connection.response().await;
     assert_eq!(notification["method"], "messageQueue/changed");
     assert_eq!(
@@ -733,44 +729,17 @@ async fn message_queue_change_uses_live_notification_without_subscription_envelo
         json!({ "sessionId": "s1", "revision": 7 })
     );
     assert!(notification["params"].get("subscriptionId").is_none());
-
     connection.finish().await;
 }
 
 #[tokio::test]
 async fn lagged_subscription_close_is_not_reported_as_completed() {
-    let (app, mut connection) = TestConnection::subscribe(&[2]).await;
-
-    let _initialize = connection.response().await;
-    let subscribe = connection.response().await;
-    let subscription_id = result_data(&subscribe)["subscriptionId"]
-        .as_str()
-        .expect("subscription id")
-        .to_string();
-    let sender = app
-        .stream_txs
-        .lock()
-        .expect("stream tx lock")
-        .first()
-        .cloned()
-        .expect("subscription sender");
-    sender
-        .send(TimelineSubscriptionMessage::Closed(Box::new(
-            TimelineSubscriptionClosed {
-                error: None,
-                reason: TimelineSubscriptionCloseReason::Lagged,
-                message: "subscription lagged behind retained live events".to_string(),
-            },
-        )))
-        .await
-        .expect("send lagged close");
-
-    let notification = connection.response().await;
-    assert_eq!(notification["method"], "subscription/terminated");
-    assert_eq!(notification["params"]["subscriptionId"], subscription_id);
-    assert_eq!(notification["params"]["reason"], "lagged");
-
-    connection.finish().await;
+    assert_subscription_close(
+        TimelineSubscriptionCloseReason::Lagged,
+        "subscription lagged behind retained live events",
+        "lagged",
+    )
+    .await;
 }
 
 struct TestConnection {

@@ -6,7 +6,7 @@ use agent_client_protocol::{Agent, Client, ConnectTo, Error};
 
 use crate::interaction::{form, Interaction};
 
-use super::{route, ClientSetup, Incoming, Peer};
+use super::{route, serve_peer, ClientSetup, Incoming, Peer};
 
 pub(super) struct V2Client(pub(super) ClientSetup);
 
@@ -93,18 +93,12 @@ impl ConnectTo<Agent> for V2Client {
                         Error::method_not_found().data("Agent does not advertise ACP V2 Sessions")
                     );
                 }
-                setup
-                    .ready
-                    .send(Peer::V2(connection.clone(), Arc::new(initialize)))
-                    .await
-                    .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
-                // Return from the client so the SDK can close stdin and drain the
-                // adapter. Dropping the connector kills its process group immediately.
-                tokio::select! {
-                    _ = connection.terminated() => {},
-                    _ = setup.ready.closed() => {},
-                }
-                Ok(())
+                serve_peer(
+                    setup.ready,
+                    Peer::V2(connection.clone(), Arc::new(initialize)),
+                    connection.terminated(),
+                )
+                .await
             })
             .await
     }

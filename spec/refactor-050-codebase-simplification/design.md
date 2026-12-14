@@ -1,6 +1,6 @@
 # Refactor 050 · Codebase simplification and coverage ownership
 
-**Status** In review · **Spec ID** `refactor-050` · [Plan](execution-plan.md) · [PR #271](https://github.com/apilots/talos/pull/271)
+**Status** In review · **Spec ID** `refactor-050` · [PR #271](https://github.com/apilots/talos/pull/271)
 
 ## Decision
 
@@ -10,7 +10,7 @@ scenario. A layer owns the facts it can independently observe. Two suites can
 mention the same Turn and still catch entirely different failures.
 
 Against main `92e4895f3`, the review branch saves 8,710 of 204,332 test lines.
-The original 50,000–70,000 and 30%–35% targets both remain open. The [measured ledger](execution-plan.md#review-after-051) includes
+The original 50,000–70,000 and 30%–35% targets both remain open. The post-PR #271 baseline and follow-up targets are tracked in [refactor-052](../refactor-052-post-271-architecture-and-simplification/design.md), which includes
 new support code and distinguishes total savings from path reclassification.
 
 ## Architecture and reuse
@@ -211,7 +211,7 @@ distinct timeouts, actual transport paths, auth boundaries, observable event
 order, error details, side effects, recovery snapshots and diagnostics.
 Keep the original case wherever the replacement would hide a failure.
 
-Review [the source ranges and costs](execution-plan.md#source-ranges) before
+Review source ranges and replacement costs before
 counting savings. A shared case must still detect a defect in either consumer
 even if both use the same generated types. Preserve runtime and dependency
 boundaries when deciding where to place it.

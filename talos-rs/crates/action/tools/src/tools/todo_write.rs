@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use talos_error::TalosResult;
@@ -6,16 +7,16 @@ use talos_error::TalosResult;
 use crate::runtimes::task_state_runtime::TaskStateRuntime;
 use crate::runtimes::task_state_types::{TodoItem, TodoStatus};
 use crate::spec::{ToolBehaviorFlags, ToolVisibility};
-use crate::{decode_tool_input, Tool, ToolContext, ToolOutputPayload};
+use crate::{decode_tool_input, json_schema_for, Tool, ToolContext, ToolOutputPayload};
 
 pub struct TodoWriteTool;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct TodoWriteRequest {
     todos: Vec<TodoWriteItem>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct TodoWriteItem {
     id: String,
     content: String,
@@ -41,27 +42,7 @@ impl Tool for TodoWriteTool {
     output_budget!(16 * 1024, preview_lines = 50, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["todos"],
-            "properties": {
-                "todos": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": ["id", "content", "status"],
-                        "properties": {
-                            "id": { "type": "string" },
-                            "content": { "type": "string" },
-                            "status": {
-                                "type": "string",
-                                "enum": ["pending", "in_progress", "completed"]
-                            }
-                        }
-                    }
-                }
-            }
-        }))
+        Some(json_schema_for::<TodoWriteRequest>())
     }
 
     async fn execute_payload(

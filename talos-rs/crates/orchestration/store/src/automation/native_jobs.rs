@@ -1,10 +1,16 @@
 //! Durable pause control, scoped to the real callback execution instance.
 //! Definitions and observed outcomes remain owned by the original scheduler.
+use crate::sqlite_helpers::{sqlite_str_enum, storage_error, SqliteRowExt};
 use chrono::Utc;
-use sqlx::{Row, SqlitePool};
+use sqlx::SqlitePool;
 use std::{future::Future, pin::Pin};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::BuiltinJobId;
+
+sqlite_str_enum!(parse_job_id, BuiltinJobId, "Stored native job identity is invalid.", {
+    "profile-usage-retention" => BuiltinJobId::ProfileUsageRetention,
+    "dream-memory-maintenance" => BuiltinJobId::DreamMemoryMaintenance,
+});
 
 pub type NativeJobStoreFuture<'a, T> = Pin<Box<dyn Future<Output = TalosResult<T>> + Send + 'a>>;
 
@@ -41,21 +47,12 @@ impl NativeJobControlStore for DatabaseNativeJobControlStore {
         Box::pin(async move {
             validate_instance(execution_instance_id)?;
             let rows = sqlx::query("SELECT job_id FROM automation_native_job_controls WHERE execution_instance_id = ? AND paused = 1 ORDER BY job_id")
-                .bind(execution_instance_id).fetch_all(&self.pool).await.map_err(storage_error)?;
+                .bind(execution_instance_id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(storage_error("load native job controls"))?;
             rows.iter()
-                .map(|row| {
-                    match row
-                        .try_get::<String, _>("job_id")
-                        .map_err(storage_error)?
-                        .as_str()
-                    {
-                        "profile-usage-retention" => Ok(BuiltinJobId::ProfileUsageRetention),
-                        "dream-memory-maintenance" => Ok(BuiltinJobId::DreamMemoryMaintenance),
-                        _ => Err(TalosError::internal(
-                            "Stored native job identity is invalid.",
-                        )),
-                    }
-                })
+                .map(|row| parse_job_id(&row.col::<String>("job_id")?))
                 .collect()
         })
     }
@@ -63,8 +60,13 @@ impl NativeJobControlStore for DatabaseNativeJobControlStore {
         Box::pin(async move {
             validate_instance(update.execution_instance_id)?;
             sqlx::query("INSERT INTO automation_native_job_controls(execution_instance_id, job_id, paused, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(execution_instance_id, job_id) DO UPDATE SET paused = excluded.paused, updated_at = excluded.updated_at")
-                .bind(update.execution_instance_id).bind(update.job_id.as_str()).bind(update.paused).bind(Utc::now().timestamp_millis())
-                .execute(&self.pool).await.map_err(storage_error)?;
+                .bind(update.execution_instance_id)
+                .bind(update.job_id.as_str())
+                .bind(update.paused)
+                .bind(Utc::now().timestamp_millis())
+                .execute(&self.pool)
+                .await
+                .map_err(storage_error("update native job controls"))?;
             Ok(())
         })
     }
@@ -78,12 +80,6 @@ fn validate_instance(instance: &str) -> TalosResult<()> {
     } else {
         Ok(())
     }
-}
-fn storage_error(error: sqlx::Error) -> TalosError {
-    TalosError::internal_with_source(
-        "Native job control storage failed; technical details were withheld.",
-        error,
-    )
 }
 #[cfg(test)]
 #[path = "native_jobs_tests.rs"]

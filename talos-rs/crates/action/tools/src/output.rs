@@ -217,6 +217,18 @@ pub enum ToolDispatchOutcome {
     },
 }
 
+pub(crate) fn serialize_tool_value<T: Serialize + ?Sized>(
+    value: &T,
+    context: &str,
+) -> TalosResult<Value> {
+    serde_json::to_value(value).map_err(|err| {
+        TalosError::new(
+            talos_error::ErrorCode::ToolExecutionFailed,
+            format!("{context}: {err}"),
+        )
+    })
+}
+
 impl ToolOutputPayload {
     pub fn success_text(content: impl Into<String>) -> Self {
         let content = content.into();
@@ -234,12 +246,7 @@ impl ToolOutputPayload {
     where
         T: Serialize,
     {
-        let structured_content = serde_json::to_value(value).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("{context}: {err}"),
-            )
-        })?;
+        let structured_content = serialize_tool_value(value, context)?;
         let content = serde_json::to_string(value).map_err(|err| {
             TalosError::new(
                 talos_error::ErrorCode::ToolExecutionFailed,
@@ -281,12 +288,7 @@ impl ToolOutputPayload {
         context: &str,
         content_items: Vec<TalosContentItem>,
     ) -> TalosResult<Self> {
-        let structured = serde_json::to_value(value).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("{context}: {err}"),
-            )
-        })?;
+        let structured = serialize_tool_value(value, context)?;
         Ok(Self::success_with_content_items(structured, content_items))
     }
 
@@ -406,28 +408,18 @@ impl ToolOutputPayload {
                     ),
                 },
             },
-            ToolResultStatus::Rejected => ToolRenderMessage {
-                kind: ToolRenderKind::Rejected,
-                text: format!(
-                    "{tool_name}: {}",
-                    envelope
-                        .error
-                        .as_ref()
-                        .map(|item| item.message.as_str())
-                        .unwrap_or("tool execution rejected")
-                ),
-            },
-            ToolResultStatus::Failure => ToolRenderMessage {
-                kind: ToolRenderKind::Error,
-                text: format!(
-                    "{tool_name}: {}",
-                    envelope
-                        .error
-                        .as_ref()
-                        .map(|item| item.message.as_str())
-                        .unwrap_or("tool execution failed")
-                ),
-            },
+            ToolResultStatus::Rejected => status_render_message(
+                &envelope,
+                tool_name,
+                ToolRenderKind::Rejected,
+                "tool execution rejected",
+            ),
+            ToolResultStatus::Failure => status_render_message(
+                &envelope,
+                tool_name,
+                ToolRenderKind::Error,
+                "tool execution failed",
+            ),
             ToolResultStatus::Pending => ToolRenderMessage {
                 kind: ToolRenderKind::Progress,
                 text: format!("{tool_name}: waiting for tool result"),
@@ -636,31 +628,25 @@ impl ToolDispatchOutcome {
 
     pub fn render_rejected_message(&self, tool_name: &str) -> Option<ToolRenderMessage> {
         let envelope = self.envelope();
-        (envelope.status == ToolResultStatus::Rejected).then(|| ToolRenderMessage {
-            kind: ToolRenderKind::Rejected,
-            text: format!(
-                "{tool_name}: {}",
-                envelope
-                    .error
-                    .as_ref()
-                    .map(|item| item.message.as_str())
-                    .unwrap_or("tool execution rejected")
-            ),
+        (envelope.status == ToolResultStatus::Rejected).then(|| {
+            status_render_message(
+                &envelope,
+                tool_name,
+                ToolRenderKind::Rejected,
+                "tool execution rejected",
+            )
         })
     }
 
     pub fn render_error_message(&self, tool_name: &str) -> Option<ToolRenderMessage> {
         let envelope = self.envelope();
-        (envelope.status == ToolResultStatus::Failure).then(|| ToolRenderMessage {
-            kind: ToolRenderKind::Error,
-            text: format!(
-                "{tool_name}: {}",
-                envelope
-                    .error
-                    .as_ref()
-                    .map(|item| item.message.as_str())
-                    .unwrap_or("tool execution failed")
-            ),
+        (envelope.status == ToolResultStatus::Failure).then(|| {
+            status_render_message(
+                &envelope,
+                tool_name,
+                ToolRenderKind::Error,
+                "tool execution failed",
+            )
         })
     }
 
@@ -715,6 +701,25 @@ impl ToolDispatchOutcome {
                 }
             }
         }
+    }
+}
+
+fn status_render_message(
+    envelope: &ToolResultEnvelope,
+    tool_name: &str,
+    kind: ToolRenderKind,
+    fallback: &str,
+) -> ToolRenderMessage {
+    ToolRenderMessage {
+        kind,
+        text: format!(
+            "{tool_name}: {}",
+            envelope
+                .error
+                .as_ref()
+                .map(|item| item.message.as_str())
+                .unwrap_or(fallback)
+        ),
     }
 }
 

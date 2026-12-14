@@ -4,7 +4,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use talos_agent_api::{ActiveTurnState, AgentPendingInput};
 
 async fn query_store() -> (DatabaseSessionStore, Arc<SqliteStorage>, tempfile::TempDir) {
-    file_backed_session_store("queries.db", &session_record()).await
+    file_backed_session_store(
+        "queries.db",
+        &crate::test_support::test_session_record("session-1"),
+    )
+    .await
 }
 
 // Count VM work on this test's single connection, without wall-clock thresholds.
@@ -107,69 +111,63 @@ async fn projecting_the_next_sequence_does_not_scan_turn_history() {
     );
 }
 
+async fn assert_active(store: &DatabaseSessionStore, expected: Option<&AgentActiveTurnRecord>) {
+    for result in active_reads(store).await {
+        assert_eq!(result.unwrap().as_ref(), expected);
+    }
+}
+
+async fn exec(storage: &SqliteStorage, sql: &str) {
+    storage.execute(sql, &[]).await.unwrap();
+}
+
 #[tokio::test]
 async fn active_payload_point_reads_preserve_visibility_and_missing_payload_errors() {
     let (store, storage, _directory) = query_store().await;
-    for result in active_reads(&store).await {
-        assert_eq!(result.unwrap(), None);
-    }
+    assert_active(&store, None).await;
     let mut events = admission();
     events.push(waiting_fact(AgentRunMetrics::default()));
     let committed = store.project_worker_events(params(events)).await.unwrap();
     let expected = committed.active_turn.unwrap();
     assert_eq!(expected.current_action_id.as_deref(), Some("action-1"));
-    for result in active_reads(&store).await {
-        assert_eq!(result.unwrap(), Some(expected.clone()));
-    }
-    storage.execute("INSERT INTO sync_import_stages(id,hub_id,account_id,session_id,version_json,base_generation,base_event_seq) VALUES (1,'hub','account','session-1','{}',0,0)", &[]).await.unwrap();
-    storage
-        .execute("UPDATE agent_events SET import_id=1 WHERE sequence=3", &[])
-        .await
-        .unwrap();
-    for result in active_reads(&store).await {
-        assert!(result.is_err());
-    }
-    storage
-        .execute("UPDATE sync_import_stages SET published=1 WHERE id=1", &[])
-        .await
-        .unwrap();
-    for result in active_reads(&store).await {
-        assert_eq!(result.unwrap(), Some(expected.clone()));
-    }
-    storage
-        .execute(
-            "UPDATE sessions SET history_generation=1 WHERE session_key='session-1'",
-            &[],
-        )
-        .await
-        .unwrap();
+    assert_active(&store, Some(&expected)).await;
+    exec(&storage, "INSERT INTO sync_import_stages(id,hub_id,account_id,session_id,version_json,base_generation,base_event_seq) VALUES (1,'hub','account','session-1','{}',0,0)").await;
+    exec(
+        &storage,
+        "UPDATE agent_events SET import_id=1 WHERE sequence=3",
+    )
+    .await;
     for result in active_reads(&store).await {
         assert!(result.is_err());
     }
-    storage
-        .execute(
-            "UPDATE sessions SET history_generation=0 WHERE session_key='session-1'",
-            &[],
-        )
-        .await
-        .unwrap();
-    storage
-        .execute("DELETE FROM agent_events WHERE sequence=3", &[])
-        .await
-        .unwrap();
+    exec(
+        &storage,
+        "UPDATE sync_import_stages SET published=1 WHERE id=1",
+    )
+    .await;
+    assert_active(&store, Some(&expected)).await;
+    exec(
+        &storage,
+        "UPDATE sessions SET history_generation=1 WHERE session_key='session-1'",
+    )
+    .await;
     for result in active_reads(&store).await {
         assert!(result.is_err());
     }
-    storage
-        .execute("UPDATE agent_active_turns SET state='running'", &[])
-        .await
-        .unwrap();
+    exec(
+        &storage,
+        "UPDATE sessions SET history_generation=0 WHERE session_key='session-1'",
+    )
+    .await;
+    exec(&storage, "DELETE FROM agent_events WHERE sequence=3").await;
+    for result in active_reads(&store).await {
+        assert!(result.is_err());
+    }
+    exec(&storage, "UPDATE agent_active_turns SET state='running'").await;
     let mut expected = expected;
     expected.state = ActiveTurnState::Running;
     expected.current_action_id = None;
-    for result in active_reads(&store).await {
-        assert_eq!(result.unwrap(), Some(expected.clone()));
-    }
+    assert_active(&store, Some(&expected)).await;
 }
 
 #[tokio::test]

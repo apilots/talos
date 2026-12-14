@@ -95,7 +95,22 @@ fn busy() -> TalosError {
     TalosError::new(ErrorCode::Conflict, "Native Session is busy")
 }
 
+fn invalid_action_mismatch(msg: &'static str) -> TalosError {
+    TalosError::new(ErrorCode::Conflict, msg)
+}
+
+fn expired_continuation() -> TalosError {
+    TalosError::new(
+        ErrorCode::ResourceExpired,
+        "ACP interaction continuation is no longer live",
+    )
+}
+
 impl AcpSession {
+    fn is_cancelled(&self, turn: &AgentOperationControl) -> bool {
+        turn.cancellation().is_requested() || self.control.cancellation().is_requested()
+    }
+
     pub(crate) fn new(
         context: AgentSessionContext,
         control: AgentOperationControl,
@@ -391,10 +406,7 @@ impl AgentSession for AcpSession {
                 "ACP Turn targets another bound Session",
             ));
         }
-        if turn.continuation.is_none()
-            && (turn.control.cancellation().is_requested()
-                || self.control.cancellation().is_requested())
-        {
+        if turn.continuation.is_none() && self.is_cancelled(&turn.control) {
             return Err(crate::cancelled());
         }
         let mut state = self.live.lock().await;
@@ -426,18 +438,10 @@ impl AgentSession for AcpSession {
             .unwrap_or(&self.context.workspace.root);
         let mut foreground = if let Some(continuation) = &turn.continuation {
             let live = state.as_mut().expect("native Session");
-            let pending = live.pending.as_ref().ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ResourceExpired,
-                    "ACP interaction continuation is no longer live",
-                )
-            })?;
-            if continuation.opaque_id != pending.action_id {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "ACP continuation targets another pending action",
-                ));
-            }
+            live.require_pending(
+                &continuation.opaque_id,
+                "ACP continuation targets another pending action",
+            )?;
             if let Err(error) = live.resume_interaction(&turn, cwd, &self.control) {
                 // Harness settles an admitted reply failure as terminal. Preserve
                 // that error even if the native connection also fails to cancel.
@@ -522,9 +526,7 @@ impl AgentSession for AcpSession {
                     Incoming::V1End(_) | Incoming::Overflow => {}
                 }
             }
-            if turn.control.cancellation().is_requested()
-                || self.control.cancellation().is_requested()
-            {
+            if self.is_cancelled(&turn.control) {
                 return Err(crate::cancelled());
             }
             live.connection
@@ -625,18 +627,10 @@ impl AgentSession for AcpSession {
                 "ACP waiting continuation is no longer live",
             )
         })?;
-        let pending = live.pending.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ResourceExpired,
-                "ACP interaction continuation is no longer live",
-            )
-        })?;
-        if pending.action_id != continuation.opaque_id {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "ACP cancellation targets another pending action",
-            ));
-        }
+        live.require_pending(
+            &continuation.opaque_id,
+            "ACP cancellation targets another pending action",
+        )?;
         live.cancel_foreground(&control).await
     }
 

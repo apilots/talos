@@ -188,3 +188,28 @@ pub(crate) fn disconnected() -> TalosError {
         "ACP connection ended while the operation was active",
     )
 }
+
+pub(crate) async fn serve_peer<T>(
+    ready: mpsc::Sender<Peer>,
+    peer: Peer,
+    terminated: impl std::future::Future<Output = T>,
+) -> Result<(), Error> {
+    ready
+        .send(peer)
+        .await
+        .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
+    // Return from the client so the SDK can close stdin and drain the
+    // adapter. Dropping the connector kills its process group immediately.
+    tokio::select! {
+        _ = terminated => {},
+        _ = ready.closed() => {},
+    }
+    Ok(())
+}
+
+pub(crate) async fn await_ready<T>(ready: oneshot::Receiver<Result<T, Error>>) -> AgentResult<T> {
+    ready
+        .await
+        .map_err(|_| disconnected())?
+        .map_err(crate::sdk_error)
+}

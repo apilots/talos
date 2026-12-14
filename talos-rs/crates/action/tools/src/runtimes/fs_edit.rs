@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talos_error::{TalosError, TalosResult};
 
@@ -7,22 +8,55 @@ use crate::runtimes::map_sandbox_error;
 use crate::ToolContext;
 use talos_tools_sandbox::{FileSystemOperation, RequestedFileSystemAccess};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EditFileRequest {
-    #[serde(default)]
+    /// Absolute path or workspace-relative path to the file to edit.
+    #[schemars(required)]
     pub path: Option<String>,
+    /// Legacy alias for path.
     #[serde(default)]
     pub file_path: Option<String>,
+    /// Legacy alias for old_string.
     #[serde(default)]
     pub find: Option<String>,
-    #[serde(default)]
+    /// Exact text to replace.
+    #[schemars(required)]
     pub old_string: Option<String>,
+    /// Legacy alias for new_string.
     #[serde(default)]
     pub replace: Option<String>,
-    #[serde(default)]
+    /// Replacement text.
+    #[schemars(required)]
     pub new_string: Option<String>,
+    /// Replace all occurrences instead of requiring a single exact match.
     #[serde(default)]
     pub replace_all: bool,
+}
+
+impl EditFileRequest {
+    pub(crate) fn validated(
+        &self,
+        code: talos_error::ErrorCode,
+    ) -> TalosResult<(&str, &str, &str)> {
+        let raw_path = self.required_path(code)?;
+        let old_string = self
+            .find
+            .as_deref()
+            .or(self.old_string.as_deref())
+            .ok_or_else(|| TalosError::new(code, "find/old_string is required"))?;
+        let new_string = self
+            .replace
+            .as_deref()
+            .or(self.new_string.as_deref())
+            .ok_or_else(|| TalosError::new(code, "replace/new_string is required"))?;
+        if old_string == new_string {
+            return Err(TalosError::new(
+                code,
+                "old_string and new_string must differ",
+            ));
+        }
+        Ok((raw_path, old_string, new_string))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,34 +78,8 @@ pub fn requested_file_system_access(
 }
 
 pub async fn run(request: &EditFileRequest, context: &ToolContext) -> TalosResult<EditFileResult> {
-    let raw_path = request.required_path(talos_error::ErrorCode::ToolExecutionFailed)?;
-    let old_string = request
-        .find
-        .as_deref()
-        .or(request.old_string.as_deref())
-        .ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "find/old_string is required".to_string(),
-            )
-        })?;
-    let new_string = request
-        .replace
-        .as_deref()
-        .or(request.new_string.as_deref())
-        .ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "replace/new_string is required".to_string(),
-            )
-        })?;
-
-    if old_string == new_string {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            "old_string and new_string must differ".to_string(),
-        ));
-    }
+    let (raw_path, old_string, new_string) =
+        request.validated(talos_error::ErrorCode::ToolExecutionFailed)?;
 
     let path = resolve_tool_path(raw_path, context)?;
     let file_system = context.sandbox_file_system()?;

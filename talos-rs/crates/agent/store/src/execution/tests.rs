@@ -417,32 +417,21 @@ async fn replay_of_more_than_four_mib_keeps_each_fact_and_page_within_wire_budge
             created_at: 1,
             completed_at: Some(1),
         };
-        store
-            .append(
-                &session(),
-                vec![event(
-                    sequence,
-                    AgentEventPayload::MessageCompleted(message),
-                )],
-                &checkpoint(sequence),
-                None,
-            )
-            .await
-            .unwrap();
+        append_one(
+            &store,
+            sequence,
+            AgentEventPayload::MessageCompleted(message),
+            None,
+        )
+        .await
+        .unwrap();
     }
     let mut cursor = None;
     let mut bytes = 0;
     let mut count = 0;
     let mut pages = 0;
     loop {
-        let page = store
-            .read_events(AgentSessionEventsParams {
-                session: session(),
-                after_cursor: cursor,
-                limit: 256,
-            })
-            .await
-            .unwrap();
+        let page = read_page(&store, &session(), cursor, 256).await;
         assert!(
             serde_json::to_vec(&page).unwrap().len() <= agent_protocol::MAX_EXECUTION_PAGE_BYTES
         );
@@ -519,10 +508,7 @@ async fn overflowing_message_snapshot_keeps_last_safe_checkpoint_for_terminal_fa
                 }),
             )],
             &checkpoint(2),
-            Some(agent_protocol::AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
+            Some(finished_settlement()),
         )
         .await
         .unwrap();
@@ -554,16 +540,12 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
     let settlement = AgentExecutionSettlement::WaitingForInput {
         metrics: AgentRunMetrics::default(),
     };
-    assert!(store
-        .append(
-            &session(),
-            vec![waiting.clone()],
-            &checkpoint(2),
-            Some(settlement.clone())
-        )
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
+    assert!(
+        append_one(&store, 2, waiting.clone().payload, Some(settlement.clone()))
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict)
+    );
     assert_eq!(
         store.checkpoint(&waiting.identity).await.unwrap(),
         Some(checkpoint(1))
@@ -597,13 +579,7 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    store
-        .append(
-            &session(),
-            vec![waiting.clone()],
-            &checkpoint(2),
-            Some(settlement),
-        )
+    append_one(&store, 2, waiting.clone().payload, Some(settlement))
         .await
         .unwrap();
     store.pool.close().await;
@@ -620,35 +596,11 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    let page = store
-        .read_events(AgentSessionEventsParams {
-            session: session(),
-            after_cursor: None,
-            limit: 10,
-        })
-        .await
-        .unwrap();
+    let page = read_page(&store, &session(), None, 10).await;
     let public_json = serde_json::to_string(&page).unwrap();
     assert!(!public_json.contains("private-worker-reference"));
     assert!(!public_json.contains("continuation"));
-    let terminal = event(
-        3,
-        AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
-            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-        }),
-    );
-    store
-        .append(
-            &session(),
-            vec![terminal],
-            &checkpoint(3),
-            Some(AgentExecutionSettlement::Finished {
-                metrics: AgentRunMetrics::default(),
-                memory_usage: vec![],
-            }),
-        )
-        .await
-        .unwrap();
+    finish_turn(&store, &session(), "turn", 3).await;
     let private: (Option<i64>, Option<String>) = sqlx::query_as("SELECT waiting_sequence,provider_continuation_json FROM turn_checkpoints WHERE session_id='session' AND generation=0 AND turn_id='turn'").fetch_one(&store.pool).await.unwrap();
     assert_eq!(private, (None, None));
     assert!(store
@@ -656,6 +608,92 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
+}
+
+fn finished_settlement() -> AgentExecutionSettlement {
+    AgentExecutionSettlement::Finished {
+        memory_usage: vec![],
+        metrics: Default::default(),
+    }
+}
+
+async fn append_one(
+    store: &WorkerExecutionStore,
+    seq: u64,
+    payload: AgentEventPayload,
+    settlement: Option<AgentExecutionSettlement>,
+) -> TalosResult<()> {
+    store
+        .append(
+            &session(),
+            vec![event(seq, payload)],
+            &checkpoint(seq),
+            settlement,
+        )
+        .await
+}
+
+async fn read_page(
+    store: &WorkerExecutionStore,
+    scope: &AgentSessionContext,
+    after_cursor: Option<agent_protocol::AgentSessionEventCursor>,
+    limit: usize,
+) -> agent_protocol::AgentSessionEventsResult {
+    store
+        .read_events(AgentSessionEventsParams {
+            session: scope.clone(),
+            after_cursor,
+            limit,
+        })
+        .await
+        .unwrap()
+}
+
+async fn finish_turn(
+    store: &WorkerExecutionStore,
+    scope: &AgentSessionContext,
+    turn_id: &str,
+    seq: u64,
+) {
+    let mut terminal = event(
+        seq,
+        AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
+            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+        }),
+    );
+    terminal.identity = AgentTurnRef::new(&scope.session_id, turn_id);
+    store
+        .append(
+            scope,
+            vec![terminal],
+            &checkpoint(seq),
+            Some(finished_settlement()),
+        )
+        .await
+        .unwrap();
+}
+
+fn test_model_usage(
+    request_id: &str,
+    provider: &str,
+    id: &str,
+    completed_at: i64,
+) -> agent_protocol::AgentMemoryModelUsage {
+    agent_protocol::AgentMemoryModelUsage {
+        request_id: request_id.into(),
+        model_ref: talos_types::ModelRef {
+            provider: provider.into(),
+            id: id.into(),
+        },
+        usage: talos_types::TokenUsage {
+            input_tokens: 2,
+            output_tokens: 1,
+            total_tokens: 3,
+            ..Default::default()
+        },
+        completed_at,
+        timezone: "Asia/Shanghai".into(),
+    }
 }
 
 #[path = "open_current_tests.rs"]

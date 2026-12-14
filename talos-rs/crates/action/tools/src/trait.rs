@@ -89,12 +89,7 @@ pub trait Tool: Send + Sync {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            destructive: false,
-            concurrency_safe: false,
-            requires_user_interaction: false,
-        }
+        ToolBehaviorFlags::read_only()
     }
 
     fn result_policy(&self) -> ToolResultPolicy {
@@ -118,6 +113,25 @@ pub trait Tool: Send + Sync {
             .await
             .map(ToolDispatchOutcome::executed)
     }
+}
+
+pub fn json_schema_for<T: schemars::JsonSchema>() -> Value {
+    serde_json::to_value(schemars::schema_for!(T))
+        .expect("statically derived Tool argument schema must serialize")
+}
+
+pub(crate) fn require_non_empty_field<'a>(input: &'a Value, field: &str) -> TalosResult<&'a str> {
+    input
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                format!("{field} is required"),
+            )
+        })
 }
 
 pub fn decode_tool_input<T>(input: Value, tool_name: &str) -> TalosResult<T>

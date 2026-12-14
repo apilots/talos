@@ -12,6 +12,17 @@ use talos_types::{
 
 use crate::connection::Handle;
 
+macro_rules! map_auth_state {
+    ($state:expr, $ns:ident) => {
+        match $state {
+            $ns::AuthState::Authenticated => AgentAuthenticationState::Authenticated,
+            $ns::AuthState::Unauthenticated => AgentAuthenticationState::Unauthenticated,
+            $ns::AuthState::NotRequired => AgentAuthenticationState::NotRequired,
+            _ => AgentAuthenticationState::Unknown,
+        }
+    };
+}
+
 pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
     use crate::connection::Peer;
     if !handle.capabilities().account_status {
@@ -22,21 +33,15 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
     }
     let (connection, init) = match &handle.peer {
         Peer::V1(peer) => {
-            use agent_client_protocol::v1::schema::{AuthState, AuthStatusRequest};
+            use agent_client_protocol::v1::schema as v1;
             let response = peer
                 .connection
-                .send_request(AuthStatusRequest::new())
+                .send_request(v1::AuthStatusRequest::new())
                 .block_task()
                 .await
                 .map_err(status_error)?;
-            let authentication = match response.state {
-                AuthState::Authenticated => AgentAuthenticationState::Authenticated,
-                AuthState::Unauthenticated => AgentAuthenticationState::Unauthenticated,
-                AuthState::NotRequired => AgentAuthenticationState::NotRequired,
-                _ => AgentAuthenticationState::Unknown,
-            };
             return Ok(AgentAccountStatus {
-                authentication: Some(authentication),
+                authentication: Some(map_auth_state!(response.state, v1)),
                 quota: None,
             });
         }
@@ -53,12 +58,7 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
             .block_task()
             .await
             .map_err(status_error)?;
-        Some(match response.state {
-            schema::AuthState::Authenticated => AgentAuthenticationState::Authenticated,
-            schema::AuthState::Unauthenticated => AgentAuthenticationState::Unauthenticated,
-            schema::AuthState::NotRequired => AgentAuthenticationState::NotRequired,
-            _ => AgentAuthenticationState::Unknown,
-        })
+        Some(map_auth_state!(response.state, schema))
     } else {
         None
     };

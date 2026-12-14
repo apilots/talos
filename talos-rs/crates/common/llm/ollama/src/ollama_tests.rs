@@ -1,5 +1,5 @@
 use super::*;
-use talos_llm_provider::test_support::spawn_captured_response;
+use talos_llm_provider::test_support::{MockHttpServer, MockResponse};
 use talos_llm_provider::{
     ChatMessage, FunctionCall, LlmProvider, ReasoningContinuation, ReasoningEffort,
 };
@@ -60,10 +60,9 @@ async fn chat_uses_ollama_v1_endpoint_and_identity() {
         "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
     })
     .to_string();
-    let (base_url, captured) =
-        spawn_captured_response("200 OK", "application/json", vec![body]).await;
+    let server = MockHttpServer::start(vec![MockResponse::json(body)]).await;
 
-    let provider = OllamaProvider::new(OllamaConfig::new(base_url, "qwen3"));
+    let provider = OllamaProvider::new(OllamaConfig::new(server.url(), "qwen3"));
     let response = provider
         .chat(ChatRequest::new_user("hello", "qwen3"))
         .await
@@ -71,7 +70,8 @@ async fn chat_uses_ollama_v1_endpoint_and_identity() {
 
     assert_eq!(provider.name(), "ollama");
     assert_eq!(provider.default_model(), "qwen3");
-    let (headers, _) = captured.await.expect("path should be captured");
+    let captured = server.finish().await;
+    let headers = &captured[0].0;
     assert_eq!(
         headers
             .lines()

@@ -23,7 +23,6 @@ fn payload_type(ctx: &CodegenCtx, pb: &str) -> Result<String, Box<dyn Error>> {
     match pb {
         "Empty" => Ok("()".into()),
         "ProjectDirectoryParams" | "ValidatedDirectory" => Ok("std::path::PathBuf".into()),
-        "WorkspaceDocListParams" => Ok("talos_types::WorkspaceDocListRequest".into()),
         "BrowserParams" => Ok("talos_types::BrowserRequest".into()),
         "McpAuthenticationStartCommand" => {
             Ok("agent_protocol::McpAuthenticationStartParams".into())

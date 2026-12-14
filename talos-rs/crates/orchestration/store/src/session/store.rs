@@ -1,14 +1,14 @@
 use async_trait::async_trait;
-use serde_json::Value;
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
-use talos_storage::{Row, Storage};
+use talos_storage::Storage;
 use talos_types::{AgentPath, ContextUsage, DEFAULT_SESSION_TITLE};
 
 use super::{
     AccumulateSessionUsageParams, AgentExecutionStore, PatchSessionParams, SessionQuery,
     SessionRecord, SessionSummary, SessionTreeIdentity, SessionTreeScope,
 };
+use crate::sqlite_helpers::{encode_json, RowBuilder, StorageQueryExt, StorageRowExt};
 
 mod dream;
 mod patch;
@@ -180,33 +180,17 @@ impl DatabaseSessionStore {
         let storage = crate::sqlite_helpers::in_memory_sqlite().await?;
         Self::new(Arc::new(storage)).await
     }
-
-    fn append_tree_scope(
-        scope: &SessionTreeScope,
-        clauses: &mut Vec<&'static str>,
-        params: &mut Vec<String>,
-    ) {
-        match scope {
-            SessionTreeScope::Primary => clauses.push("NULLIF(parent_session_id, '') IS NULL"),
-            SessionTreeScope::SubagentTree {
-                tree_root_session_id,
-            } => {
-                clauses.push("tree_root_session_id = ?");
-                params.push(tree_root_session_id.clone());
-            }
-            SessionTreeScope::All => {}
-        }
-    }
 }
 
 #[async_trait]
 impl SessionStore for DatabaseSessionStore {
     async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
-        let rows = self.storage.query(
-            "SELECT 1 FROM agent_definition_observations WHERE node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
-            &[&record.execution_node_id, &record.agent_id, &record.id],
-        ).await?;
-        Ok(!rows.is_empty())
+        self.storage
+            .exists(
+                "SELECT 1 FROM agent_definition_observations WHERE node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
+                &[&record.execution_node_id, &record.agent_id, &record.id],
+            )
+            .await
     }
 
     async fn dream_memory_cursor(
@@ -340,132 +324,62 @@ impl SessionStore for DatabaseSessionStore {
                     Some(path.to_string()),
                 ),
             };
-        let mut row = Row::new(
-            vec![
-                "execution_architecture".to_string(),
-                "session_key".to_string(),
-                "session_kind".to_string(),
-                "user_id".to_string(),
-                "source_type".to_string(),
-                "source_provider".to_string(),
-                "channel_id".to_string(),
-                "agent_id".to_string(),
-                "execution_node_id".to_string(),
-                "parent_session_id".to_string(),
-                "parent_turn_id".to_string(),
-                "tree_root_session_id".to_string(),
-                "agent_path".to_string(),
-                "thread_id".to_string(),
-                "environment_json".to_string(),
-                "created_at".to_string(),
-                "last_activity".to_string(),
-                "title".to_string(),
-                "message_count".to_string(),
-                "latest_turn_seq".to_string(),
-                "memory_processed_until_event_seq".to_string(),
-                "usage_json".to_string(),
-                "conf_json".to_string(),
-                "workspace_id".to_string(),
-                "project_id".to_string(),
-                "current_directory".to_string(),
-                "pinned".to_string(),
-            ],
-            vec![
-                Value::String("worker".to_owned()),
-                Value::String(record.id.clone()),
-                Value::String(record.session_kind.as_str().to_owned()),
-                Value::String(record.user_id.clone()),
-                Value::String(record.source_type.as_str().to_string()),
-                Value::String(record.source_provider.as_str().to_string()),
-                record
-                    .channel_id
-                    .clone()
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
-                Value::String(record.agent_id.clone()),
-                Value::String(record.execution_node_id.clone()),
-                parent_session_id.map(Value::String).unwrap_or(Value::Null),
-                parent_turn_id.map(Value::String).unwrap_or(Value::Null),
-                tree_root_session_id
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
-                agent_path.map(Value::String).unwrap_or(Value::Null),
-                record
-                    .thread_id
-                    .clone()
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
-                Value::String(Self::build_environment_json(record.environment.as_ref())?),
-                Value::Number(serde_json::Number::from(record.created_at)),
-                Value::Number(serde_json::Number::from(record.last_activity)),
-                Value::String(record.title.clone()),
-                Value::Number(serde_json::Number::from(record.message_count)),
-                Value::Number(serde_json::Number::from(record.latest_turn_seq)),
-                Value::Number(serde_json::Number::from(
-                    record.memory_processed_until_event_seq,
-                )),
-                Value::String(Self::build_usage_json(&record.usage)?),
-                Value::String(Self::build_conf_json(&record.conf)?),
-                Value::String(record.workspace_id.clone()),
-                record
-                    .project_id
-                    .clone()
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
+        let mut row = RowBuilder::new();
+        row.str("execution_architecture", "worker")
+            .str("session_key", &record.id)
+            .str("session_kind", record.session_kind.as_str())
+            .str("user_id", &record.user_id)
+            .str("source_type", record.source_type.as_str())
+            .str("source_provider", record.source_provider.as_str())
+            .opt_str("channel_id", record.channel_id.clone())
+            .str("agent_id", &record.agent_id)
+            .str("execution_node_id", &record.execution_node_id)
+            .opt_str("parent_session_id", parent_session_id)
+            .opt_str("parent_turn_id", parent_turn_id)
+            .opt_str("tree_root_session_id", tree_root_session_id)
+            .opt_str("agent_path", agent_path)
+            .opt_str("thread_id", record.thread_id.clone())
+            .str(
+                "environment_json",
+                encode_json(&record.environment, "session state")?,
+            )
+            .num("created_at", record.created_at)
+            .num("last_activity", record.last_activity)
+            .str("title", &record.title)
+            .num("message_count", record.message_count)
+            .num("latest_turn_seq", record.latest_turn_seq)
+            .num(
+                "memory_processed_until_event_seq",
+                record.memory_processed_until_event_seq,
+            )
+            .str("usage_json", encode_json(&record.usage, "session state")?)
+            .str("conf_json", encode_json(&record.conf, "session state")?)
+            .str("workspace_id", &record.workspace_id)
+            .opt_str("project_id", record.project_id.clone())
+            .opt_str(
+                "current_directory",
                 record
                     .current_directory
-                    .clone()
-                    .map(|path| Value::String(path.display().to_string()))
-                    .unwrap_or(Value::Null),
-                Value::Number(serde_json::Number::from(i64::from(record.pinned))),
-            ],
-        );
+                    .as_ref()
+                    .map(|path| path.display().to_string()),
+            )
+            .num("pinned", i64::from(record.pinned));
         if workspace_owner != record.user_id {
-            row.columns.push("workspace_user_id".into());
-            row.values.push(Value::String(workspace_owner.into()));
+            row.str("workspace_user_id", workspace_owner);
         }
         if fork_cutoff != 0 {
-            row.columns.push("fork_copied_through".into());
-            row.values.push(Value::Number(fork_cutoff.into()));
+            row.num("fork_copied_through", fork_cutoff);
         }
+        let (sql, params) = row.build_insert("sessions", " ON CONFLICT(session_key) DO NOTHING");
         let mut transaction = self.storage.begin_transaction().await?;
-        let columns = row.columns.join(", ");
-        let values = row
-            .values
-            .iter()
-            .map(|value| match value {
-                Value::Null => String::new(),
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            })
-            .collect::<Vec<_>>();
-        let placeholders = row
-            .values
-            .iter()
-            .map(|value| {
-                if value.is_null() {
-                    "NULLIF(?, '')"
-                } else {
-                    "?"
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let params = values.iter().map(String::as_str).collect::<Vec<_>>();
-        let inserted = transaction
-            .execute(
-                &format!("INSERT INTO sessions ({columns}) VALUES ({placeholders}) ON CONFLICT(session_key) DO NOTHING"),
-                &params,
-            )
-            .await?;
+        let inserted = transaction.execute(&sql, &params).await?;
         if inserted == 0 {
             return Err(TalosError::new(
                 talos_error::ErrorCode::AlreadyExists,
                 "The Session already exists.",
             ));
         }
-        transaction.commit().await?;
-        Ok(())
+        transaction.commit().await
     }
 
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
@@ -478,59 +392,22 @@ impl SessionStore for DatabaseSessionStore {
         tree_root_session_id: &str,
         agent_path: &AgentPath,
     ) -> TalosResult<Option<SessionRecord>> {
-        let rows = self
-            .storage
-            .query(
-                "SELECT session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, pinned FROM sessions WHERE tree_root_session_id = ? AND agent_path = ?",
-                &[tree_root_session_id, agent_path.as_str()],
-            )
-            .await?;
-        rows.first().map(Self::parse_session_record).transpose()
+        let sql = format!(
+            "SELECT {} FROM sessions WHERE tree_root_session_id = ? AND agent_path = ?",
+            record::SESSION_COLUMNS
+        );
+        self.storage
+            .query_opt(&sql, &[tree_root_session_id, agent_path.as_str()])
+            .await?
+            .as_ref()
+            .map(Self::parse_session_record)
+            .transpose()
     }
 
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {
-        let mut sql = "SELECT session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, pinned FROM sessions".to_string();
-        let mut clauses = Vec::new();
+        let mut sql = format!("SELECT {} FROM sessions", record::SESSION_COLUMNS);
         let mut params = Vec::new();
-        Self::append_tree_scope(&query.tree_scope, &mut clauses, &mut params);
-        if query.worker_execution_only {
-            clauses.push("execution_architecture = 'worker'");
-        }
-        if let Some(agent_id) = query.agent_id.as_deref() {
-            clauses.push("agent_id = ?");
-            params.push(agent_id.to_string());
-        }
-        if let Some(node_id) = query.execution_node_id.as_deref() {
-            clauses.push("execution_node_id = ?");
-            params.push(node_id.to_string());
-        }
-        if let Some(user_id) = query.user_id.as_deref() {
-            clauses.push("user_id = ?");
-            params.push(user_id.to_string());
-        }
-        if let Some(channel_id) = query.channel_id.as_deref() {
-            clauses.push("channel_id = ?");
-            params.push(channel_id.to_string());
-        }
-        if let Some(project_id) = query.project_id.as_deref() {
-            clauses.push("project_id = ?");
-            params.push(project_id.to_string());
-        }
-        if query.memory_pending_only {
-            clauses.push(
-                "EXISTS (SELECT 1 FROM visible_agent_events AS event WHERE event.session_id = sessions.session_key AND json_extract(event.payload_json, '$.type') IN ('turnCompleted', 'turnFailed') AND event.event_seq > sessions.memory_processed_until_event_seq)",
-            );
-        }
-        if let Some(after) = &query.after {
-            clauses.push("(last_activity < ? OR (last_activity = ? AND session_key > ?))");
-            params.push(after.last_activity.to_string());
-            params.push(after.last_activity.to_string());
-            params.push(after.session_id.clone());
-        }
-        if !clauses.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&clauses.join(" AND "));
-        }
+        append_session_filters(query, &mut sql, &mut params);
         sql.push_str(" ORDER BY last_activity DESC, session_key ASC");
         if let Some(limit) = query.limit {
             sql.push_str(" LIMIT ?");
@@ -576,102 +453,56 @@ impl SessionStore for DatabaseSessionStore {
         }
 
         let mut sql = "SELECT COUNT(*) as total FROM sessions".to_string();
-        let mut clauses = Vec::new();
         let mut params = Vec::new();
-        Self::append_tree_scope(&query.tree_scope, &mut clauses, &mut params);
-        if query.worker_execution_only {
-            clauses.push("execution_architecture = 'worker'");
-        }
-        if let Some(agent_id) = query.agent_id.as_deref() {
-            clauses.push("agent_id = ?");
-            params.push(agent_id.to_string());
-        }
-        if let Some(node_id) = query.execution_node_id.as_deref() {
-            clauses.push("execution_node_id = ?");
-            params.push(node_id.to_string());
-        }
-        if let Some(user_id) = query.user_id.as_deref() {
-            clauses.push("user_id = ?");
-            params.push(user_id.to_string());
-        }
-        if let Some(channel_id) = query.channel_id.as_deref() {
-            clauses.push("channel_id = ?");
-            params.push(channel_id.to_string());
-        }
-        if let Some(project_id) = query.project_id.as_deref() {
-            clauses.push("project_id = ?");
-            params.push(project_id.to_string());
-        }
-        if query.memory_pending_only {
-            clauses.push(
-                "EXISTS (SELECT 1 FROM visible_agent_events AS event WHERE event.session_id = sessions.session_key AND json_extract(event.payload_json, '$.type') IN ('turnCompleted', 'turnFailed') AND event.event_seq > sessions.memory_processed_until_event_seq)",
-            );
-        }
-        if let Some(after) = &query.after {
-            clauses.push("(last_activity < ? OR (last_activity = ? AND session_key > ?))");
-            params.push(after.last_activity.to_string());
-            params.push(after.last_activity.to_string());
-            params.push(after.session_id.clone());
-        }
-        if !clauses.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&clauses.join(" AND "));
-        }
+        append_session_filters(query, &mut sql, &mut params);
 
         let params_ref = params.iter().map(String::as_str).collect::<Vec<_>>();
-        let rows = self.storage.query(&sql, &params_ref).await?;
-        let Some(row) = rows.first() else {
-            return Ok(0);
-        };
-        Ok(row.get_i64("total").unwrap_or_default().max(0) as usize)
+        Ok(self
+            .storage
+            .query_opt(&sql, &params_ref)
+            .await?
+            .and_then(|row| row.get_i64("total"))
+            .unwrap_or_default()
+            .max(0) as usize)
     }
 
     async fn summarize_sessions(&self, user_id: &str) -> TalosResult<SessionSummary> {
-        let rows = self
+        let row = self
             .storage
-            .query(
+            .query_opt(
                 "SELECT COUNT(*) AS session_count, COALESCE(SUM(message_count), 0) AS message_count FROM sessions WHERE user_id = ? AND NULLIF(parent_session_id, '') IS NULL",
                 &[user_id],
             )
-            .await?;
-        let row = rows
-            .first()
+            .await?
             .ok_or_else(|| TalosError::internal("summarize sessions returned no aggregate row"))?;
-        let session_count = row.get_i64("session_count").ok_or_else(|| {
-            TalosError::internal("summarize sessions returned an invalid session count")
-        })?;
-        let message_count = row.get_i64("message_count").ok_or_else(|| {
-            TalosError::internal("summarize sessions returned an invalid message count")
-        })?;
         Ok(SessionSummary {
-            session_count: u64::try_from(session_count).map_err(|_| {
-                TalosError::internal("summarize sessions returned a negative session count")
-            })?,
-            message_count: u64::try_from(message_count).map_err(|_| {
-                TalosError::internal("summarize sessions returned a negative message count")
-            })?,
+            session_count: row.req_u64(
+                "session_count",
+                "summarize sessions returned an invalid session count",
+            )?,
+            message_count: row.req_u64(
+                "message_count",
+                "summarize sessions returned an invalid message count",
+            )?,
         })
     }
 
     async fn has_active_subagent_turn(&self, tree_root_session_id: &str) -> TalosResult<bool> {
-        let rows = self
-            .storage
-            .query(
+        self.storage
+            .exists(
                 "SELECT 1 AS active FROM sessions AS child INNER JOIN agent_active_turns AS turn ON turn.session_id = child.session_key WHERE child.tree_root_session_id = ? LIMIT 1",
                 &[tree_root_session_id],
             )
-            .await?;
-        Ok(!rows.is_empty())
+            .await
     }
 
     async fn has_nonterminal_turns(&self, node_id: Option<&str>) -> TalosResult<bool> {
-        let rows = match node_id {
-            Some(node_id) => self.storage.query(
+        match node_id {
+            Some(node_id) => self.storage.exists(
                 "SELECT 1 AS active FROM agent_active_turns a JOIN sessions s ON s.session_key = a.session_id WHERE s.execution_node_id = ? LIMIT 1", &[node_id],
-            ).await?,
-            None => self.storage.query("SELECT 1 AS active FROM agent_active_turns LIMIT 1", &[]).await?,
-        };
-        Ok(!rows.is_empty())
+            ).await,
+            None => self.storage.exists("SELECT 1 AS active FROM agent_active_turns LIMIT 1", &[]).await,
+        }
     }
 
     async fn patch_session(
@@ -695,7 +526,7 @@ impl SessionStore for DatabaseSessionStore {
         };
         record.usage.tokens.accumulate(&params.tokens);
         record.last_activity = params.last_activity;
-        let usage_json = Self::build_usage_json(&record.usage)?;
+        let usage_json = encode_json(&record.usage, "session state")?;
         let last_activity = params.last_activity.to_string();
         transaction
             .execute(
@@ -721,12 +552,7 @@ impl SessionStore for DatabaseSessionStore {
         session_id: &str,
         context_usage: &ContextUsage,
     ) -> TalosResult<bool> {
-        let context_usage_json = serde_json::to_string(context_usage).map_err(|error| {
-            TalosError::internal_with_source(
-                "Failed to serialize session state; technical details were withheld.",
-                error,
-            )
-        })?;
+        let context_usage_json = encode_json(context_usage, "session state")?;
         let mut transaction = self.storage.begin_transaction().await?;
         let affected = transaction
             .execute(
@@ -838,5 +664,49 @@ impl SessionStore for DatabaseSessionStore {
             .await?;
         transaction.commit().await?;
         Ok(affected > 0)
+    }
+}
+
+fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
+    let mut clauses = Vec::new();
+    match &query.tree_scope {
+        SessionTreeScope::Primary => clauses.push("NULLIF(parent_session_id, '') IS NULL"),
+        SessionTreeScope::SubagentTree {
+            tree_root_session_id,
+        } => {
+            clauses.push("tree_root_session_id = ?");
+            params.push(tree_root_session_id.clone());
+        }
+        SessionTreeScope::All => {}
+    }
+    if query.worker_execution_only {
+        clauses.push("execution_architecture = 'worker'");
+    }
+    for (clause, value) in [
+        ("agent_id = ?", &query.agent_id),
+        ("execution_node_id = ?", &query.execution_node_id),
+        ("user_id = ?", &query.user_id),
+        ("channel_id = ?", &query.channel_id),
+        ("project_id = ?", &query.project_id),
+    ] {
+        if let Some(value) = value.as_deref() {
+            clauses.push(clause);
+            params.push(value.to_string());
+        }
+    }
+    if query.memory_pending_only {
+        clauses.push(
+            "EXISTS (SELECT 1 FROM visible_agent_events AS event WHERE event.session_id = sessions.session_key AND json_extract(event.payload_json, '$.type') IN ('turnCompleted', 'turnFailed') AND event.event_seq > sessions.memory_processed_until_event_seq)",
+        );
+    }
+    if let Some(after) = &query.after {
+        clauses.push("(last_activity < ? OR (last_activity = ? AND session_key > ?))");
+        params.push(after.last_activity.to_string());
+        params.push(after.last_activity.to_string());
+        params.push(after.session_id.clone());
+    }
+    if !clauses.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&clauses.join(" AND "));
     }
 }

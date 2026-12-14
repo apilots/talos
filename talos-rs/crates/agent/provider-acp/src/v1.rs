@@ -13,7 +13,9 @@ use agent_client_protocol::{
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 
-use crate::connection::{self, register, route, ClientSetup, Incoming, NativeSession, Routes};
+use crate::connection::{
+    self, register, route, serve_peer, ClientSetup, Incoming, NativeSession, Routes,
+};
 use crate::interaction::{form, Interaction, PermissionResponder};
 use crate::sdk_error;
 
@@ -128,15 +130,7 @@ impl ConnectTo<Agent> for Client {
                     capabilities: Arc::new(init.agent_capabilities),
                     concurrent_prompt: v1_concurrent_prompt,
                 };
-                ready
-                    .send(connection::Peer::V1(peer))
-                    .await
-                    .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
-                tokio::select! {
-                    _ = connection.terminated() => {},
-                    _ = ready.closed() => {},
-                }
-                Ok(())
+                serve_peer(ready, connection::Peer::V1(peer), connection.terminated()).await
             })
             .await
     }

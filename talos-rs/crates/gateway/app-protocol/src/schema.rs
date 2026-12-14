@@ -14,7 +14,10 @@ mod user_action;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
-pub use gateway_client::generate_typescript as generate_gateway_client_typescript;
+pub use gateway_client::{
+    generate_typescript as generate_gateway_client_typescript,
+    http_route_specs as gateway_http_route_specs, GatewayHttpRouteSpec,
+};
 pub use subagents::generate_typescript as generate_subagents_typescript;
 pub use user_action::generate_typescript as generate_user_action_typescript;
 mod error_codes;
@@ -159,6 +162,49 @@ pub struct AppProtocolSchemaRoot {
 
     pub file_update_response: talos_types::FileUpdateResponse,
     pub file_delete_response: talos_types::FileDeleteResponse,
+    pub session_update_response: talos_types::SessionUpdateResponse,
+    pub session_delete_response: talos_types::SessionDeleteResponse,
+    pub session_close_response: talos_types::SessionCloseResponse,
+    pub session_compact_response: talos_types::SessionCompactResponse,
+    pub session_clear_response: talos_types::SessionClearResponse,
+    pub session_info: talos_types::SessionInfo,
+    pub project_create_response: talos_types::ProjectCreateResponse,
+    pub project_list_response: talos_types::ProjectListResponse,
+    pub project_read_response: talos_types::ProjectReadResponse,
+    pub project_patch_response: talos_types::ProjectPatchResponse,
+    pub project_delete_response: talos_types::ProjectDeleteResponse,
+    pub git_checkout_response: talos_types::GitCheckoutResponse,
+    pub fs_directory_read_response: talos_types::FsDirectoryReadResponse,
+    pub fs_directory_create_response: talos_types::FsDirectoryCreateResponse,
+    pub model_list_response: talos_types::ModelListResponse,
+    pub config_response: talos_types::ConfigResponse,
+    pub config_delete_response: talos_types::ConfigDeleteResponse,
+    pub config_reload_response: talos_types::ConfigReloadResponse,
+    pub memory_file_list_response: talos_types::MemoryFileListResponse,
+    pub memory_file_read_response: talos_types::MemoryFileReadResponse,
+    pub memory_file_write_response: talos_types::MemoryFileWriteResponse,
+    pub workspace_info_response: talos_types::WorkspaceInfoResponse,
+    pub workspace_doc_list_response: talos_types::WorkspaceDocListResponse,
+    pub workspace_doc_read_response: talos_types::WorkspaceDocReadResponse,
+    pub workspace_doc_write_response: talos_types::WorkspaceDocWriteResponse,
+    pub skills_list_response: talos_types::SkillsListResponse,
+    pub skills_suggest_response: talos_types::SkillsSuggestResponse,
+    pub skills_read_response: talos_types::SkillsReadResponse,
+    pub skills_resolve_response: talos_types::SkillsResolveResponse,
+    pub plugin_source_list_response: talos_types::PluginSourceListResponse,
+    pub plugin_source_add_response: talos_types::PluginSourceAddResponse,
+    pub plugin_source_refresh_response: talos_types::PluginSourceRefreshResponse,
+    pub plugin_source_remove_response: talos_types::PluginSourceRemoveResponse,
+    pub plugin_search_response: talos_types::PluginSearchResponse,
+    pub plugin_install_response: talos_types::PluginInstallResponse,
+    pub plugin_list_response: talos_types::PluginListResponse,
+    pub plugin_read_response: talos_types::PluginReadResponse,
+    pub plugin_update_response: talos_types::PluginUpdateResponse,
+    pub plugin_uninstall_response: talos_types::PluginUninstallResponse,
+    pub plugin_enable_response: talos_types::PluginEnableResponse,
+    pub plugin_disable_response: talos_types::PluginDisableResponse,
+    pub memory_search_response: talos_types::MemorySearchResponse,
+    pub memory_get_response: talos_types::MemoryGetResponse,
 }
 
 pub fn generate_json_schema() -> String {

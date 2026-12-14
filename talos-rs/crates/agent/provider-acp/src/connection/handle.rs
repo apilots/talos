@@ -8,7 +8,7 @@ use talos_error::{ErrorCode, TalosError};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::routing::{drain_replay, Attachment, AttachmentResult};
-use super::{disconnected, register, Handle, Incoming, NativeSession, Peer, Session, SessionWork};
+use super::{await_ready, register, Handle, Incoming, NativeSession, Peer, Session, SessionWork};
 
 fn system_prompt(text: String) -> schema::SystemPrompt {
     schema::SystemPrompt::new(vec![schema::ContentBlock::from(text)])
@@ -246,10 +246,7 @@ impl Handle {
                 Ok(())
             })
             .map_err(crate::sdk_error)?;
-        ready
-            .await
-            .map_err(|_| disconnected())?
-            .map_err(crate::sdk_error)
+        await_ready(ready).await
     }
 
     // The SDK callback, not the caller, owns the reservation during setup.
@@ -329,11 +326,7 @@ impl Handle {
             }
         })
         .await?;
-        attachment
-            .close()
-            .await
-            .map_err(|_| disconnected())?
-            .map_err(crate::sdk_error)?;
+        await_ready(attachment.close()).await?;
         if !complete && matches!(self.peer, Peer::V2(..)) {
             return Err(TalosError::new(
                 ErrorCode::ProviderUnavailable,
@@ -372,10 +365,7 @@ impl Handle {
                 })
                 .await?
             }
-            Peer::V2(..) => ready
-                .await
-                .map_err(|_| disconnected())?
-                .map_err(crate::sdk_error)?,
+            Peer::V2(..) => await_ready(ready).await?,
         };
         Ok(attachment.into_live(incoming, replayed_commands, initial_usage))
     }

@@ -109,6 +109,49 @@ impl Fixture {
             .filter_map(|call| call["method"].as_str().map(str::to_owned))
             .collect()
     }
+
+    fn method_count(&self, method: &str) -> usize {
+        self.methods().iter().filter(|m| *m == method).count()
+    }
+
+    async fn run_ok(&self, session: &str, turn: &str, text: &str) -> Vec<AgentEvent> {
+        let (events, settlement) =
+            invoke(self.harness.as_ref(), self.params(session, turn, text)).await;
+        finished(settlement);
+        events
+    }
+
+    async fn shutdown(&self) {
+        shutdown_harness(self.harness.as_ref()).await;
+    }
+
+    async fn cursor(&self, session: &AgentSessionContext) -> SessionHistoryCursor {
+        self.journal
+            .execution_state(session)
+            .await
+            .unwrap()
+            .unwrap()
+            .history_cursor
+    }
+
+    fn reopen(&self) -> Arc<dyn AgentHarness> {
+        talos_agent::create_agent_harness(
+            TEST_AGENT_ID.into(),
+            make_provider(self._home.path(), &self.log, "agent.py"),
+            self.journal.clone(),
+            Default::default(),
+        )
+    }
+
+    async fn activity(
+        &self,
+        action: talos_types::SessionActivityAction,
+    ) -> talos_types::SessionActivityResponse {
+        self.harness
+            .session_activity(self.session.clone(), action)
+            .await
+            .unwrap()
+    }
 }
 
 fn prompt_blocks(calls: &[serde_json::Value]) -> Vec<&[serde_json::Value]> {
@@ -117,6 +160,50 @@ fn prompt_blocks(calls: &[serde_json::Value]) -> Vec<&[serde_json::Value]> {
         .filter(|c| c["method"] == "session/prompt")
         .map(|c| c["params"]["prompt"].as_array().unwrap().as_slice())
         .collect()
+}
+
+async fn shutdown_harness(harness: &dyn AgentHarness) {
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+async fn wait_block_started(events: &mut AgentProgressEventReceiver, label: &str) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if matches!(event.payload, AgentEventPayload::MessageBlockStarted(_)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect(label);
+}
+
+fn user_action_reply(
+    mut params: AgentRunParams,
+    message_id: &str,
+    action_id: String,
+    response: UserActionResponse,
+) -> AgentRunParams {
+    params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
+    params.input.message_id = message_id.into();
+    params.input.blocks = vec![block(AgentUserContent::UserActionResponse {
+        action_id,
+        response,
+    })];
+    params
+}
+
+fn fork_params(
+    source: &AgentSessionContext,
+    target: &AgentSessionContext,
+    at_turn_id: &str,
+) -> agent_protocol::AgentSessionForkParams {
+    agent_protocol::AgentSessionForkParams {
+        source: source.clone(),
+        target: target.clone(),
+        at_turn_id: at_turn_id.into(),
+    }
 }
 
 fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
@@ -324,24 +411,37 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
     server.close().await;
 }
 
-#[tokio::test]
-async fn acp_mode_fallback_fails_before_sending_the_prompt() {
-    let fixture = Fixture::new().await;
-    let mut params = fixture.params("session-1", "mode-fallback", "must not run");
-    params.context.permission_mode = Some(UserPermissionMode::ApproveForMe);
+async fn check_rejected_before_prompt(
+    script: &str,
+    turn: &str,
+    mode: UserPermissionMode,
+    expect_set_option: bool,
+) {
+    let fixture = Fixture::with_fixture(script).await;
+    let mut params = fixture.params("session-1", turn, "must not run");
+    params.context.permission_mode = Some(mode);
     let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
     assert!(
         matches!(settlement, AgentRunSettlement::Finished { result: Err(error), .. }
         if error.is_code(ErrorCode::InvalidRequest))
     );
     let methods = fixture.methods();
-    assert!(methods.iter().any(|m| m == "session/set_config_option"));
+    if expect_set_option {
+        assert!(methods.iter().any(|m| m == "session/set_config_option"));
+    }
     assert!(!methods.iter().any(|m| m == "session/prompt"));
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn acp_mode_fallback_fails_before_sending_the_prompt() {
+    check_rejected_before_prompt(
+        "agent.py",
+        "mode-fallback",
+        UserPermissionMode::ApproveForMe,
+        true,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -351,20 +451,7 @@ async fn acp_permission_waits_and_resumes_with_the_exact_native_option() {
 
 #[tokio::test]
 async fn agy_v1_does_not_substitute_accept_edits_for_full_access() {
-    let fixture = Fixture::with_fixture("agy.py").await;
-    let mut params = fixture.params("session-1", "full", "must not run");
-    params.context.permission_mode = Some(UserPermissionMode::FullAccess);
-    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
-    assert!(
-        matches!(settlement, AgentRunSettlement::Finished { result: Err(error), .. }
-        if error.is_code(ErrorCode::InvalidRequest))
-    );
-    assert!(!fixture.methods().iter().any(|m| m == "session/prompt"));
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
+    check_rejected_before_prompt("agy.py", "full", UserPermissionMode::FullAccess, false).await;
 }
 
 #[tokio::test]
@@ -392,7 +479,7 @@ async fn check_permission(fixture: Fixture, v2: bool) {
         if prompt == "form" && !v2 {
             continue;
         }
-        let mut params = fixture.params("session-1", prompt, prompt);
+        let params = fixture.params("session-1", prompt, prompt);
         let (events, settlement) = invoke(fixture.harness.as_ref(), params.clone()).await;
         assert!(
             matches!(settlement, AgentRunSettlement::WaitingForInput { .. }),
@@ -420,12 +507,12 @@ async fn check_permission(fixture: Fixture, v2: bool) {
             assert!(preview.contains("+++ /project/notes") && preview.contains("+enabled"));
             Some(preview)
         };
-        params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
-        params.input.message_id = format!("{prompt}-reply");
-        params.input.blocks = vec![block(AgentUserContent::UserActionResponse {
-            action_id: action.action_id.clone(),
+        let params = user_action_reply(
+            params,
+            &format!("{prompt}-reply"),
+            action.action_id.clone(),
             response,
-        })];
+        );
         let (events, settlement) = invoke(fixture.harness.as_ref(), params).await;
         finished(settlement);
         assert!(events.iter().any(|event| matches!(&event.payload, AgentEventPayload::MessageCompleted(message) if text(message) == answer)));
@@ -479,24 +566,17 @@ async fn check_permission(fixture: Fixture, v2: bool) {
     assert!(
         matches!(&stored.last().unwrap().payload, AgentEventPayload::TurnFailed(failure) if failure.error.code == ErrorCode::Cancelled)
     );
-    let (_, settlement) = invoke(
-        fixture.harness.as_ref(),
-        fixture.params("session-1", "after-approval-cancel", "fast"),
-    )
-    .await;
-    finished(settlement);
     fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
+        .run_ok("session-1", "after-approval-cancel", "fast")
+        .await;
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
 async fn acp_withdrawn_approval_expires_and_releases_the_session() {
     let fixture = Fixture::new().await;
     let harness = fixture.harness.as_ref();
-    let mut params = fixture.params("session-1", "approval", "permissions");
+    let params = fixture.params("session-1", "approval", "permissions");
     let (_, settlement) = invoke(harness, params.clone()).await;
     let AgentRunSettlement::WaitingForInput { event, .. } = settlement else {
         panic!("expected pending approval");
@@ -509,19 +589,18 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
 
     // A round trip on the shared connection orders the Agent's withdrawal
     // before the late user reply without relying on a timer.
-    let withdraw = fixture.params("session-2", "barrier", "withdraw-approval");
-    finished(invoke(harness, withdraw).await.1);
+    fixture
+        .run_ok("session-2", "barrier", "withdraw-approval")
+        .await;
 
-    params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
-    params.input.message_id = "late-reply".into();
-    params.input.blocks = vec![block(AgentUserContent::UserActionResponse {
-        action_id: action.action_id,
-        response: UserActionResponse::ExternalPermission(
-            ExternalPermissionResponse::SelectedOption {
-                option_id: "allow-opaque".into(),
-            },
-        ),
-    })];
+    let params = user_action_reply(
+        params,
+        "late-reply",
+        action.action_id,
+        UserActionResponse::ExternalPermission(ExternalPermissionResponse::SelectedOption {
+            option_id: "allow-opaque".into(),
+        }),
+    );
     let identity = params.context.identity();
     assert!(matches!(
         harness.start(params).await,
@@ -535,9 +614,10 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
         .await
         .unwrap();
 
-    let next = fixture.params("session-1", "after-withdrawal", "fast");
-    finished(invoke(harness, next).await.1);
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    fixture
+        .run_ok("session-1", "after-withdrawal", "fast")
+        .await;
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -547,89 +627,46 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
         ("session-1", "first", "before-echo"),
         ("session-2", "second", "fast"),
     ] {
-        let (_, result) = invoke(
-            fixture.harness.as_ref(),
-            fixture.params(session, turn, input),
-        )
-        .await;
-        finished(result);
+        fixture.run_ok(session, turn, input).await;
     }
-    let state = fixture
-        .journal
-        .execution_state(&fixture.session)
-        .await
-        .unwrap()
-        .unwrap();
+    let cursor = fixture.cursor(&fixture.session).await;
     fixture
         .harness
-        .close_session(fixture.session.clone(), state.history_cursor.clone())
+        .close_session(fixture.session.clone(), cursor.clone())
         .await
         .unwrap();
-    let (_, result) = invoke(
-        fixture.harness.as_ref(),
-        fixture.params("session-2", "third", "still running"),
-    )
-    .await;
-    finished(result);
-    assert_eq!(
-        fixture
-            .methods()
-            .iter()
-            .filter(|method| *method == "initialize")
-            .count(),
-        1
-    );
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
-    let provider = make_provider(fixture._home.path(), &fixture.log, "agent.py");
-    let reopened = talos_agent::create_agent_harness(
-        TEST_AGENT_ID.into(),
-        provider,
-        fixture.journal.clone(),
-        Default::default(),
-    );
+    fixture.run_ok("session-2", "third", "still running").await;
+    assert_eq!(fixture.method_count("initialize"), 1);
+    fixture.shutdown().await;
+    let reopened = fixture.reopen();
     // Cold close preserves a binding. Retirement clears the other one locally.
     let before = fixture.methods();
     reopened
-        .close_session(fixture.session.clone(), state.history_cursor)
+        .close_session(fixture.session.clone(), cursor)
         .await
         .unwrap();
     let other = AgentSessionContext {
         session_id: "session-2".into(),
         ..fixture.session.clone()
     };
-    let state = fixture
-        .journal
-        .execution_state(&other)
-        .await
-        .unwrap()
-        .unwrap();
-    reopened
-        .retire_session(other, state.history_cursor)
-        .await
-        .unwrap();
+    let other_cursor = fixture.cursor(&other).await;
+    reopened.retire_session(other, other_cursor).await.unwrap();
     assert_eq!(fixture.methods(), before);
-    let (_, result) = invoke(
-        reopened.as_ref(),
-        fixture.params("session-1", "resumed", "after restart"),
-    )
-    .await;
-    finished(result);
+    finished(
+        invoke(
+            reopened.as_ref(),
+            fixture.params("session-1", "resumed", "after restart"),
+        )
+        .await
+        .1,
+    );
     assert!(fixture
         .methods()
         .iter()
         .any(|method| method == "session/resume"));
 
     // Another Worker can clear the same home while this handle is idle.
-    let peer = talos_agent::create_agent_harness(
-        TEST_AGENT_ID.into(),
-        make_provider(fixture._home.path(), &fixture.log, "agent.py"),
-        fixture.journal.clone(),
-        Default::default(),
-    );
+    let peer = fixture.reopen();
     let cursor = peer
         .read_session_execution_state(fixture.session.clone())
         .await
@@ -639,7 +676,7 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
     peer.clear_session(fixture.session.clone(), cursor)
         .await
         .unwrap();
-    peer.shutdown(Duration::from_secs(5)).await.unwrap();
+    shutdown_harness(peer.as_ref()).await;
     let before = fixture.methods().len();
     let mut next = fixture.params("session-1", "after-clear", "new conversation");
     next.context.history_cursor = Some(
@@ -658,7 +695,7 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
             .count(),
         1
     );
-    reopened.shutdown(Duration::from_secs(5)).await.unwrap();
+    shutdown_harness(reopened.as_ref()).await;
 }
 
 #[tokio::test]
@@ -676,23 +713,13 @@ async fn check_cancellation(fixture: Fixture) {
     let identity = params.context.identity();
     let mut execution = fixture.harness.start(params).await.unwrap();
     execution.admission.permit.consume().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let event = execution.events.recv().await.unwrap();
-            if matches!(event.payload, AgentEventPayload::MessageBlockStarted(_)) {
-                break;
-            }
-        }
-    })
-    .await
-    .expect("native prompt must start before cancellation");
-    let before = fixture.methods();
-    let (_, result) = invoke(
-        fixture.harness.as_ref(),
-        fixture.params("session-2", "parallel", "fast"),
+    wait_block_started(
+        &mut execution.events,
+        "native prompt must start before cancellation",
     )
     .await;
-    finished(result);
+    let before = fixture.methods();
+    fixture.run_ok("session-2", "parallel", "fast").await;
     let outcome = fixture
         .harness
         .interrupt(AgentInterruptParams {
@@ -702,27 +729,15 @@ async fn check_cancellation(fixture: Fixture) {
         .await
         .unwrap();
     assert_eq!(outcome, AgentInterruptOutcome::Cancelled);
-    while execution.events.recv().await.is_some() {}
-    match execution.settlement.recv().await.unwrap() {
-        AgentRunSettlement::Finished { result, .. } => {
-            assert!(result.unwrap_err().is_code(ErrorCode::Cancelled))
-        }
-        _ => panic!("cancelled Turn must finish"),
-    }
-    let (_, result) = invoke(
-        fixture.harness.as_ref(),
-        fixture.params("session-1", "after-cancel", "fast"),
-    )
-    .await;
-    finished(result);
+    let err = drain_finished(execution.events, execution.settlement)
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::Cancelled));
+    fixture.run_ok("session-1", "after-cancel", "fast").await;
     assert!(!fixture.methods()[before.len()..]
         .iter()
         .any(|m| m == "initialize"));
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -734,20 +749,15 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
     let identity = params.context.identity();
     let (events, settlement) = invoke(harness, params).await;
     finished(settlement);
-    let SessionActivityResponse::NativeHistory { messages } = harness
-        .session_activity(
-            fixture.session.clone(),
-            SessionActivityAction::NativeHistory,
-        )
-        .await
-        .unwrap()
+    let SessionActivityResponse::NativeHistory { messages } =
+        fixture.activity(SessionActivityAction::NativeHistory).await
     else {
         panic!("expected native history")
     };
     assert_eq!(messages.len(), 301);
     assert_eq!(messages[0].text, "authoritative answer");
     assert!(matches!(
-        harness.session_activity(fixture.session.clone(), SessionActivityAction::BackgroundWork).await.unwrap(),
+        fixture.activity(SessionActivityAction::BackgroundWork).await,
         SessionActivityResponse::BackgroundWork {items} if items.is_empty()
     ));
     assert_eq!(
@@ -756,11 +766,11 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
     );
     let target = fixture.params("forked", "next-turn", "fast");
     harness
-        .fork_session_history(agent_protocol::AgentSessionForkParams {
-            source: fixture.session.clone(),
-            target: target.context.session.clone(),
-            at_turn_id: "source-turn".into(),
-        })
+        .fork_session_history(fork_params(
+            &fixture.session,
+            &target.context.session,
+            "source-turn",
+        ))
         .await
         .unwrap();
     finished(invoke(harness, target).await.1);
@@ -782,7 +792,7 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
         .unwrap()
         .contains("Act as the isolated fixture identity."));
     assert_eq!(calls.last().unwrap()["params"]["sessionId"], "native-2");
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -794,11 +804,11 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
     std::fs::create_dir(&checkout).unwrap();
     params.context.working_directory = Some(checkout.clone());
     finished(invoke(harness, params).await.1);
-    let mut fork = agent_protocol::AgentSessionForkParams {
-        source: fixture.session.clone(),
-        target: fixture.params("first", "next", "fast").context.session,
-        at_turn_id: "source".into(),
-    };
+    let mut fork = fork_params(
+        &fixture.session,
+        &fixture.params("first", "next", "fast").context.session,
+        "source",
+    );
     let cutoff = harness.fork_session_history(fork.clone()).await.unwrap();
     let before = fixture.methods();
 
@@ -824,15 +834,14 @@ async fn worktree_binding_blocks_new_native_forks_but_preserves_retries() {
         .is_code(ErrorCode::InvalidRequest));
     assert_eq!(fixture.methods(), before);
     assert!(journal.session_scope("blocked").await.unwrap().is_none());
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
 async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
     let fixture = Fixture::new().await;
     let harness = fixture.harness.as_ref();
-    let params = fixture.params("session-1", "source", "large-history");
-    finished(invoke(harness, params).await.1);
+    fixture.run_ok("session-1", "source", "large-history").await;
     let preview = harness
         .session_activity(
             fixture.session.clone(),
@@ -842,14 +851,14 @@ async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
     assert!(preview.is_err_and(|error| error.is_code(ErrorCode::InvalidRequest)));
     assert_eq!(fixture.methods().last().unwrap(), "session/close");
     harness
-        .fork_session_history(agent_protocol::AgentSessionForkParams {
-            source: fixture.session.clone(),
-            target: fixture.params("forked", "next", "fast").context.session,
-            at_turn_id: "source".into(),
-        })
+        .fork_session_history(fork_params(
+            &fixture.session,
+            &fixture.params("forked", "next", "fast").context.session,
+            "source",
+        ))
         .await
         .unwrap();
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -858,33 +867,25 @@ async fn background_read_resumes_the_bound_session_without_repeating_the_prompt(
         AgentWorkKind, SessionActivityAction as Action, SessionActivityResponse as Response,
     };
     let fixture = Fixture::new().await;
-    let harness = fixture.harness.as_ref();
-    let params = fixture.params("session-1", "start", "watch");
-    finished(invoke(harness, params).await.1);
-    let cursor = fixture
-        .journal
-        .execution_state(&fixture.session)
-        .await
-        .unwrap()
-        .unwrap()
-        .history_cursor;
-    harness
+    fixture.run_ok("session-1", "start", "watch").await;
+    let cursor = fixture.cursor(&fixture.session).await;
+    fixture
+        .harness
         .close_session(fixture.session.clone(), cursor)
         .await
         .unwrap();
-    let activity = |action| harness.session_activity(fixture.session.clone(), action);
-    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+    let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
         panic!()
     };
     assert!(matches!(items.as_slice(), [job] if job.id == "job-1" && job.cancellable));
-    activity(Action::CancelWork {
-        kind: AgentWorkKind::Tool,
-        id: "job-1".into(),
-    })
-    .await
-    .unwrap();
+    fixture
+        .activity(Action::CancelWork {
+            kind: AgentWorkKind::Tool,
+            id: "job-1".into(),
+        })
+        .await;
     assert_eq!(prompt_blocks(&fixture.requests()).len(), 1);
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -894,35 +895,30 @@ async fn lost_terminal_is_unknown_after_resume_and_cannot_be_stopped() {
     };
     let fixture = Fixture::new().await;
     let harness = fixture.harness.as_ref();
-    finished(
-        invoke(harness, fixture.params("session-1", "start", "background"))
-            .await
-            .1,
-    );
+    fixture.run_ok("session-1", "start", "background").await;
     let _ = invoke(
         harness,
         fixture.params("session-2", "disconnect", "disconnect"),
     )
     .await;
-    let activity = |action| harness.session_activity(fixture.session.clone(), action);
-    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+    let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
         panic!()
     };
     let terminal = items.iter().find(|item| item.id == "term-1").unwrap();
     assert!(terminal.status.is_none() && !terminal.cancellable);
-    assert!(activity(Action::CancelWork {
-        kind: AgentWorkKind::Terminal,
-        id: "term-1".into()
-    })
-    .await
-    .is_err());
+    assert!(harness
+        .session_activity(
+            fixture.session.clone(),
+            Action::CancelWork {
+                kind: AgentWorkKind::Terminal,
+                id: "term-1".into(),
+            },
+        )
+        .await
+        .is_err());
     assert!(!fixture.methods().iter().any(|m| m == "terminal/cancel"));
-    finished(
-        invoke(harness, fixture.params("session-1", "again", "background"))
-            .await
-            .1,
-    );
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    fixture.run_ok("session-1", "again", "background").await;
+    fixture.shutdown().await;
     assert!(fixture
         .methods()
         .ends_with(&["terminal/cancel".into(), "session/close".into()]));
@@ -935,18 +931,14 @@ async fn session_background_output_and_cancellation_survive_turn_settlement() {
         TalosContentItem,
     };
     let fixture = Fixture::new().await;
-    let harness = fixture.harness.as_ref();
-    let (events, settlement) =
-        invoke(harness, fixture.params("session-1", "start", "background")).await;
-    finished(settlement);
-    let activity = |action| harness.session_activity(fixture.session.clone(), action);
+    let events = fixture.run_ok("session-1", "start", "background").await;
     let metrics = fixture
         .journal
         .history_metrics(&events[0].identity)
         .await
         .unwrap();
     assert_eq!(metrics.usage.total_tokens, 10);
-    let Response::AccountStatus { status } = activity(Action::AccountStatus).await.unwrap() else {
+    let Response::AccountStatus { status } = fixture.activity(Action::AccountStatus).await else {
         panic!()
     };
     assert_eq!(
@@ -954,42 +946,39 @@ async fn session_background_output_and_cancellation_survive_turn_settlement() {
         Some(talos_types::AgentAuthenticationState::Authenticated)
     );
     assert_eq!(status.quota.unwrap()[0].meters[0].used_percent, Some(36.5));
-    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+    let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
         panic!()
     };
     assert_eq!(items.len(), 2);
     assert!(items.iter().all(|item| item.cancellable), "{items:?}");
-    let Response::CancelWork { item } = activity(Action::CancelWork {
-        kind: AgentWorkKind::Terminal,
-        id: "term-1".into(),
-    })
-    .await
-    .unwrap() else {
+    let Response::CancelWork { item } = fixture
+        .activity(Action::CancelWork {
+            kind: AgentWorkKind::Terminal,
+            id: "term-1".into(),
+        })
+        .await
+    else {
         panic!()
     };
     assert!(
         matches!(item.output.first(), Some(TalosContentItem::BashOutput {stdout, ..}) if stdout=="ab"),
         "{item:?}"
     );
-    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+    let Response::BackgroundWork { items } = fixture.activity(Action::BackgroundWork).await else {
         panic!()
     };
     assert!(items
         .iter()
         .any(|item| item.id == "job-1" && item.cancellable));
-    activity(Action::CancelWork {
-        kind: AgentWorkKind::Tool,
-        id: "job-1".into(),
-    })
-    .await
-    .unwrap();
+    fixture
+        .activity(Action::CancelWork {
+            kind: AgentWorkKind::Tool,
+            id: "job-1".into(),
+        })
+        .await;
     assert!(!fixture.methods().iter().any(|m| m == "session/cancel"));
-    finished(
-        invoke(harness, fixture.params("session-1", "continue", "fast"))
-            .await
-            .1,
-    );
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    fixture.run_ok("session-1", "continue", "fast").await;
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -1002,18 +991,9 @@ async fn inspecting_a_restarted_session_does_not_restore_its_lost_approval() {
         settlement,
         AgentRunSettlement::WaitingForInput { .. }
     ));
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
+    fixture.shutdown().await;
 
-    let reopened = talos_agent::create_agent_harness(
-        TEST_AGENT_ID.into(),
-        make_provider(fixture._home.path(), &fixture.log, "agent.py"),
-        fixture.journal.clone(),
-        Default::default(),
-    );
+    let reopened = fixture.reopen();
     reopened
         .session_activity(
             fixture.session.clone(),
@@ -1039,7 +1019,7 @@ async fn inspecting_a_restarted_session_does_not_restore_its_lost_approval() {
         .await
         .1,
     );
-    reopened.shutdown(Duration::from_secs(5)).await.unwrap();
+    shutdown_harness(reopened.as_ref()).await;
 }
 
 #[tokio::test]
@@ -1049,16 +1029,7 @@ async fn agy_v1_rejects_dynamic_input_without_recording_or_stopping_the_prompt()
     let identity = params.context.identity();
     let mut execution = fixture.harness.start(params).await.unwrap();
     execution.admission.permit.consume().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let event = execution.events.recv().await.unwrap();
-            if matches!(event.payload, AgentEventPayload::MessageBlockStarted(_)) {
-                break;
-            }
-        }
-    })
-    .await
-    .expect("V1 prompt started");
+    wait_block_started(&mut execution.events, "V1 prompt started").await;
     let mut input = input_params(&identity, "rejected");
     input.input.blocks = vec![block(AgentUserContent::Text {
         text: "another question".into(),
@@ -1079,16 +1050,10 @@ async fn agy_v1_rejects_dynamic_input_without_recording_or_stopping_the_prompt()
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::ActiveTurnRunning));
-    finished(
-        invoke(
-            fixture.harness.as_ref(),
-            fixture.params("session-2", "release", "finish-input"),
-        )
+    fixture.run_ok("session-2", "release", "finish-input").await;
+    drain_finished(execution.events, execution.settlement)
         .await
-        .1,
-    );
-    while execution.events.recv().await.is_some() {}
-    finished(execution.settlement.recv().await.unwrap());
+        .unwrap();
     let stored = fixture.journal.turn_events(&identity).await.unwrap();
     assert!(!stored.iter().any(|event| matches!(&event.payload,
         AgentEventPayload::MessageCompleted(message) if message.message_id == "rejected")));
@@ -1096,11 +1061,7 @@ async fn agy_v1_rejects_dynamic_input_without_recording_or_stopping_the_prompt()
         .methods()
         .iter()
         .any(|method| method == "session/cancel"));
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -1151,14 +1112,8 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
                     title: "first".into()
                 }
             );
-            let SessionActivityResponse::AccountStatus { status } = fixture
-                .harness
-                .session_activity(
-                    fixture.session.clone(),
-                    SessionActivityAction::AccountStatus,
-                )
-                .await
-                .unwrap()
+            let SessionActivityResponse::AccountStatus { status } =
+                fixture.activity(SessionActivityAction::AccountStatus).await
             else {
                 panic!("expected account status")
             };
@@ -1166,14 +1121,8 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
                 status.authentication,
                 Some(talos_types::AgentAuthenticationState::Authenticated)
             );
-            let SessionActivityResponse::NativeHistory { messages } = fixture
-                .harness
-                .session_activity(
-                    fixture.session.clone(),
-                    SessionActivityAction::NativeHistory,
-                )
-                .await
-                .unwrap()
+            let SessionActivityResponse::NativeHistory { messages } =
+                fixture.activity(SessionActivityAction::NativeHistory).await
             else {
                 panic!("expected history")
             };
@@ -1184,13 +1133,7 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
         }
     }
     let calls = fixture.requests();
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|c| c["method"] == "session/new")
-            .count(),
-        1
-    );
+    assert_eq!(fixture.method_count("session/new"), 1);
     let prompts = prompt_blocks(&calls);
     let first = prompts[0];
     assert_eq!(first[0]["text"], "first");
@@ -1199,11 +1142,7 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
         .unwrap()
         .contains("Act as the isolated fixture identity."));
     assert_eq!(prompts[1].len(), 1);
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -1211,19 +1150,11 @@ async fn v1_fork_requires_an_exact_still_authorized_turn_boundary() {
     let fixture = Fixture::with_fixture("agy.py").await;
     let harness = fixture.harness.as_ref();
     for turn in ["anonymous", "exact", "revoked", "latest"] {
-        finished(
-            invoke(harness, fixture.params("session-1", turn, turn))
-                .await
-                .1,
-        );
+        fixture.run_ok("session-1", turn, turn).await;
     }
     let target = fixture.params("forked", "next-turn", "next");
     let fork = |turn: &str| {
-        harness.fork_session_history(agent_protocol::AgentSessionForkParams {
-            source: fixture.session.clone(),
-            target: target.context.session.clone(),
-            at_turn_id: turn.into(),
-        })
+        harness.fork_session_history(fork_params(&fixture.session, &target.context.session, turn))
     };
     for turn in ["anonymous", "revoked"] {
         assert!(fork(turn)
@@ -1233,8 +1164,7 @@ async fn v1_fork_requires_an_exact_still_authorized_turn_boundary() {
     }
     fork("exact").await.unwrap();
     finished(invoke(harness, target).await.1);
-    let calls = std::fs::read_to_string(&fixture.log).unwrap();
-    let request = serde_json::from_str::<serde_json::Value>(calls.lines().last().unwrap()).unwrap();
-    assert_eq!(request["params"]["sessionId"], "child");
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    let calls = fixture.requests();
+    assert_eq!(calls.last().unwrap()["params"]["sessionId"], "child");
+    fixture.shutdown().await;
 }

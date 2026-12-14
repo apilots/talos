@@ -1,25 +1,34 @@
 use async_trait::async_trait;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::{QuestionAnswer, QuestionOption, QuestionParams, UserActionResponse};
 
 use crate::spec::{ToolBehaviorFlags, ToolVisibility};
-use crate::{decode_tool_input, Tool, ToolContext, ToolDispatchOutcome, ToolOutputPayload};
+use crate::{
+    decode_tool_input, json_schema_for, Tool, ToolContext, ToolDispatchOutcome, ToolOutputPayload,
+};
 
 pub struct AskUserQuestionTool;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct AskUserQuestionRequest {
+    #[schemars(length(min = 1))]
     header: String,
+    #[schemars(length(min = 1))]
     question: String,
+    #[schemars(length(min = 2, max = 3))]
     options: Vec<AskUserQuestionOption>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct AskUserQuestionOption {
+    #[schemars(length(min = 1))]
     id: String,
+    #[schemars(length(min = 1))]
     label: String,
+    #[schemars(length(min = 1))]
     description: String,
 }
 
@@ -53,53 +62,13 @@ impl Tool for AskUserQuestionTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            requires_user_interaction: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::user_interaction()
     }
 
     output_budget!(16 * 1024, preview_lines = 30, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["header", "question", "options"],
-            "examples": [{
-                "header": "Output Preference",
-                "question": "Choose response style",
-                "options": [
-                    {
-                        "id": "concise",
-                        "label": "Concise",
-                        "description": "Keep the answer brief"
-                    },
-                    {
-                        "id": "detailed",
-                        "label": "Detailed",
-                        "description": "Include supporting context"
-                    }
-                ]
-            }],
-            "properties": {
-                "header": { "type": "string", "minLength": 1 },
-                "question": { "type": "string", "minLength": 1 },
-                "options": {
-                    "type": "array",
-                    "minItems": 2,
-                    "maxItems": 3,
-                    "items": {
-                        "type": "object",
-                        "required": ["id", "label", "description"],
-                        "properties": {
-                            "id": { "type": "string", "minLength": 1 },
-                            "label": { "type": "string", "minLength": 1 },
-                            "description": { "type": "string", "minLength": 1 }
-                        }
-                    }
-                }
-            }
-        }))
+        Some(json_schema_for::<AskUserQuestionRequest>())
     }
 
     async fn execute_payload(

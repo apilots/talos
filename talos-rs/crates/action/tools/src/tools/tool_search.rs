@@ -1,11 +1,12 @@
 use async_trait::async_trait;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 
 use crate::spec::ToolBehaviorFlags;
 use crate::state::CatalogToolEntry;
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 
 const DEFAULT_LIMIT: usize = 10;
 
@@ -13,10 +14,13 @@ fn default_limit() -> usize {
     DEFAULT_LIMIT
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct ToolSearchRequest {
+    /// Keyword query, exact tool name, or MCP prefix.
     pub query: String,
+    /// Maximum number of matches to return.
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1))]
     pub limit: usize,
 }
 
@@ -39,31 +43,13 @@ impl Tool for ToolSearchTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            concurrency_safe: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::read_only_parallel()
     }
 
     output_budget!(16 * 1024, preview_lines = 40, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["query"],
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Keyword query, exact tool name, or MCP prefix."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum number of matches to return."
-                }
-            }
-        }))
+        Some(json_schema_for::<ToolSearchRequest>())
     }
 
     async fn execute_payload(

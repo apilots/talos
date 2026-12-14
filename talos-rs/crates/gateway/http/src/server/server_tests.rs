@@ -694,3 +694,165 @@ async fn seed_worker_fixture(
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn generated_sdk_http_routes_match_axum_product_router() {
+    use axum::extract::{MatchedPath, Request as AxumRequest};
+    use std::collections::BTreeSet;
+
+    fn normalize_route_segments(path: &str) -> Vec<String> {
+        path.trim_start_matches('/')
+            .split('/')
+            .map(|segment| {
+                if (segment.starts_with('{') && segment.ends_with('}')) || segment.starts_with(':')
+                {
+                    ":".to_owned()
+                } else {
+                    segment.to_owned()
+                }
+            })
+            .collect()
+    }
+
+    async fn probe_matched_route(request: AxumRequest, next: middleware::Next) -> Response {
+        let matched = request
+            .extensions()
+            .get::<MatchedPath>()
+            .map(MatchedPath::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if matched == "/v1/*path" {
+            return (
+                StatusCode::NOT_FOUND,
+                [("x-matched-path", matched)],
+                Body::empty(),
+            )
+                .into_response();
+        }
+        let mut response = next.run(request).await;
+        if let Ok(value) = axum::http::HeaderValue::from_str(&matched) {
+            response.headers_mut().insert("x-matched-path", value);
+        }
+        response
+    }
+
+    let app = HttpServer::product_routes()
+        .route_layer(middleware::from_fn(probe_matched_route))
+        .with_state(test_state(true).await);
+
+    let missing_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(axum::http::Method::OPTIONS)
+                .uri("/v1/nonexistent-parity-check")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing_resp.headers()["x-matched-path"], "/v1/*path");
+    assert!(!missing_resp
+        .headers()
+        .contains_key(axum::http::header::ALLOW));
+
+    let models_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(axum::http::Method::OPTIONS)
+                .uri("/v1/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(models_resp.headers()["x-matched-path"], "/v1/models");
+    let models_allow: Vec<&str> = models_resp
+        .headers()
+        .get(axum::http::header::ALLOW)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .collect();
+    assert!(models_allow.contains(&"GET"));
+    assert!(!models_allow.contains(&"DELETE"));
+
+    let specs = talos_app_protocol::schema::gateway_http_route_specs();
+    assert!(!specs.is_empty());
+    let mut seen = BTreeSet::new();
+    for spec in specs {
+        assert!(
+            spec.path.starts_with("/v1/"),
+            "unexpected HTTP route prefix for {}: {}",
+            spec.wire,
+            spec.path
+        );
+        let normalized_spec = normalize_route_segments(&spec.path);
+        assert!(
+            seen.insert((spec.verb, normalized_spec.clone())),
+            "duplicate generated HTTP route spec ({} {})",
+            spec.verb,
+            spec.path
+        );
+        let concrete_path: String = spec
+            .path
+            .split('/')
+            .map(|segment| {
+                if segment.starts_with('{') && segment.ends_with('}') {
+                    "param-segment"
+                } else {
+                    segment
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(axum::http::Method::OPTIONS)
+                    .uri(&concrete_path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let matched = response
+            .headers()
+            .get("x-matched-path")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_ne!(
+            matched, "/v1/*path",
+            "generated SDK route {} ({} {}) fell through to /v1/*path",
+            spec.wire, spec.verb, spec.path
+        );
+        assert_eq!(
+            normalize_route_segments(matched),
+            normalized_spec,
+            "generated SDK route {} ({} {}) matched mismatched Axum route {}",
+            spec.wire,
+            spec.verb,
+            spec.path,
+            matched
+        );
+        let allow = response
+            .headers()
+            .get(axum::http::header::ALLOW)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let allowed_verbs: Vec<&str> = allow.split(',').map(str::trim).collect();
+        assert!(
+            allowed_verbs.contains(&spec.verb),
+            "generated SDK route {} ({} {}) matched Axum route {} with Allow=[{}]",
+            spec.wire,
+            spec.verb,
+            spec.path,
+            matched,
+            allow
+        );
+    }
+}

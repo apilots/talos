@@ -1,6 +1,7 @@
 //! Product-owned projections of admission provenance and waiting state.
-use super::{conflict, encode};
+use super::{conflict, PROJECTION_LABEL};
 use crate::session::AgentEventRecord;
+use crate::sqlite_helpers::encode_json;
 use agent_protocol::AgentCommittedEvent;
 use talos_agent_api::{AgentEventPayload, AgentMessageRole};
 use talos_error::TalosResult;
@@ -25,7 +26,7 @@ pub(super) async fn project(
         // in the execution store and use the bounded Worker payload read contract.
         let affected = tx.execute(
             "UPDATE agent_events SET execution_capture_json=? WHERE session_id=? AND turn_id=? AND sequence=1 AND json_extract(payload_json,'$.type')='turnStarted'",
-            &[&encode(supplement)?, &event.identity.session_id, &event.identity.turn_id],
+            &[&encode_json(supplement, PROJECTION_LABEL)?, &event.identity.session_id, &event.identity.turn_id],
         ).await?;
         if affected != 1 {
             return Err(conflict("Worker trajectory metadata has no original Turn"));
@@ -75,10 +76,10 @@ pub(super) async fn restore(
 ) -> TalosResult<()> {
     let identity = &fact.event.identity;
     if let Some(supplement) = &fact.history_supplement {
-        tx.execute("UPDATE agent_events SET execution_capture_json=COALESCE(execution_capture_json,?) WHERE session_id=? AND turn_id=? AND sequence=1 AND history_generation=?", &[&encode(supplement)?, &identity.session_id, &identity.turn_id, &fact.cursor.generation.to_string()]).await?;
+        tx.execute("UPDATE agent_events SET execution_capture_json=COALESCE(execution_capture_json,?) WHERE session_id=? AND turn_id=? AND sequence=1 AND history_generation=?", &[&encode_json(supplement, PROJECTION_LABEL)?, &identity.session_id, &identity.turn_id, &fact.cursor.generation.to_string()]).await?;
     }
     if let Some(input) = &fact.automation_input {
-        tx.execute("UPDATE agent_events SET automation_origin_json=COALESCE(automation_origin_json,?),automation_input_message_id=COALESCE(automation_input_message_id,?) WHERE session_id=? AND turn_id=? AND sequence=1 AND history_generation=?", &[&encode(&input.origin)?, &input.message_id, &identity.session_id, &identity.turn_id, &fact.cursor.generation.to_string()]).await?;
+        tx.execute("UPDATE agent_events SET automation_origin_json=COALESCE(automation_origin_json,?),automation_input_message_id=COALESCE(automation_input_message_id,?) WHERE session_id=? AND turn_id=? AND sequence=1 AND history_generation=?", &[&encode_json(&input.origin, PROJECTION_LABEL)?, &input.message_id, &identity.session_id, &identity.turn_id, &fact.cursor.generation.to_string()]).await?;
     }
     Ok(())
 }

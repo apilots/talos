@@ -30,10 +30,7 @@ impl Tool for UserWorkspaceMemoryUpdateTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            destructive: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::destructive()
     }
 
     output_budget!(4 * 1024, preview_lines = 20, persist = false);

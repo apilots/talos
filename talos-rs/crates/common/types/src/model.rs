@@ -86,14 +86,7 @@ impl ModelListResponse {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentSessionCapabilities {
-    pub dynamic_input: bool,
-    pub background_work: bool,
-    pub native_history: bool,
-    pub account_status: bool,
-}
+pub use agent_pb::AgentSessionCapabilities;
 
 /// Opaque identifiers and booleans are distinct, including identifiers like "false".
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

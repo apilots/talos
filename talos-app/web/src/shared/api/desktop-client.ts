@@ -3,7 +3,6 @@ import { TalosStreamTerminatedError } from "@talos/sdk-core";
 import type {
   AppProtocol,
   DocUpdateRequest,
-  SessionPatchRequest,
   SessionEventStreamOptions,
 } from "@talos/sdk-core";
 
@@ -73,21 +72,17 @@ export function createDesktopTalosClient(
       activity: client.sessions.activity,
       subagents: client.sessions.subagents,
       history: client.sessions.history,
-      list: (query) =>
-        client.listSessions({
-          nodeId: query?.nodeId,
-          projectId: query?.projectId ?? null,
-          limit: query?.limit ?? null,
-          offset: query?.offset ?? null,
-          ...(query?.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
-        }),
-      patch: (request: SessionPatchRequest) =>
-        client.patchSession({
-          sessionId: request.sessionId,
-          conf: toProtocolSessionConf(request.conf),
-          currentDirectory: toProtocolDirectoryPatch(request.currentDirectory),
-          ...(request.pinned !== undefined ? { pinned: request.pinned } : {}),
-        }),
+      list: (query) => {
+        const { includeAgentIdentity, ...rest } = query ?? {};
+        return client.sessions.list({
+          projectId: null,
+          limit: null,
+          offset: null,
+          ...rest,
+          ...(includeAgentIdentity ? { includeAgentIdentity: true } : {}),
+        });
+      },
+      patch: client.sessions.patch,
       cancel: (request) =>
         client.interruptTurn(request),
       activeTurn: client.sessions.active_turn,
@@ -99,12 +94,7 @@ export function createDesktopTalosClient(
         }),
     },
     messageQueue: client.messageQueue,
-    projects: {
-      create: client.projects.create,
-      patch: client.projects.patch,
-      delete: client.projects.delete,
-      list: (query = {}) => client.listProjects(query),
-    },
+    projects: client.projects,
     files: { ...client.files, preview: {
       ...client.files.preview,
       resourceUrl: (preview, resourcePath = preview.entryPath) => `talos-preview://${preview.previewId}/${resourcePath.split("/").map(encodeURIComponent).join("/")}`,
@@ -130,13 +120,14 @@ export function createDesktopTalosClient(
       info: (target = {}) => client.workspaceInfo(target),
       get: (kind, target = {}) => client.readWorkspaceDoc(kind, target),
       put: (kind, request: DocUpdateRequest, target = {}) =>
-        client.writeWorkspaceDoc(kind, request.content, expectedVersionToken(request), target),
+        client.writeWorkspaceDoc(
+          kind,
+          request.content,
+          request.base_version.mode === "match" ? request.base_version.version_token : null,
+          target,
+        ),
     },
-    skills: {
-      read: client.skills.read,
-      suggest: client.skills.suggest,
-      list: (query) => client.listSkills(query),
-    },
+    skills: client.skills,
     desktop: { open: client.desktop.open, connect: client.desktop.connect },
     browser: { operate: (request) => client.browser(request) },
     mcp: {
@@ -144,12 +135,11 @@ export function createDesktopTalosClient(
       startAuthentication: (request) => client.startMcpAuthentication(request),
       readAuthentication: (request) => client.readMcpAuthentication(request),
       updateCredentials: (request) => client.updateMcpCredentials(request),
-
       list: (request) => client.listMcpServers(request),
     },
     plugin: client.plugin,
     turns: {
-      start: async (request) => client.startTurn({
+      start: (request) => client.startTurn({
         ...request, clientRequestId: request.clientRequestId ?? createClientRequestId(),
       }),
       retry: (request) => client.retryTurn(request),
@@ -174,57 +164,39 @@ function streamTimelineEvents(
     let subscriptionId: string | null = null;
     const cleanupFns: Array<() => void> = [];
 
-    const finish = () => {
-      if (settled) {
-        return;
-      }
+    const settle = (done: () => void) => {
+      if (settled) return;
       settled = true;
-      for (const cleanup of cleanupFns.splice(0)) {
-        cleanup();
-      }
-      resolve();
+      for (const cleanup of cleanupFns.splice(0)) cleanup();
+      done();
     };
+    const finish = () => settle(resolve);
+    const fail = (error: unknown) => settle(() =>
+      reject(error instanceof Error ? error : new Error("Desktop event subscription failed.", { cause: error })),
+    );
 
-    const fail = (error: unknown) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      for (const cleanup of cleanupFns.splice(0)) {
-        cleanup();
-      }
-      reject(error instanceof Error ? error : new Error("Desktop event subscription failed.", { cause: error }));
-    };
-
-    const cleanupSubscription = () => {
-      if (!subscriptionId) {
-        return;
-      }
+    cleanupFns.push(() => {
+      if (!subscriptionId) return;
       const id = subscriptionId;
       subscriptionId = null;
       void client.unsubscribeEvents(id).catch(() => undefined);
-    };
-    cleanupFns.push(cleanupSubscription);
+    });
 
     if (signal?.aborted) {
       finish();
       return;
     }
 
-    const abortHandler = () => finish();
-    signal?.addEventListener("abort", abortHandler, { once: true });
     if (signal) {
+      const abortHandler = () => finish();
+      signal.addEventListener("abort", abortHandler, { once: true });
       cleanupFns.push(() => signal.removeEventListener("abort", abortHandler));
     }
 
-    const unsubscribe = client.onEvent((event) => {
-      if (event.event.data.identity.sessionId !== sessionId) {
-        return;
-      }
+    cleanupFns.push(client.onEvent((event) => {
+      if (event.event.data.identity.sessionId !== sessionId) return;
       void Promise.resolve().then(() => { onEvent(event); }).catch(fail);
-    });
-    cleanupFns.push(unsubscribe);
-
+    }));
     if (onActiveTurnChanged) {
       cleanupFns.push(client.onActiveTurnChanged((notice) => { if (notice.sessionId === sessionId) onActiveTurnChanged(notice); }));
     }
@@ -232,28 +204,19 @@ function streamTimelineEvents(
       cleanupFns.push(client.onAutomationChanged((notice) => { if (notice.sessionId === sessionId) onAutomationChanged(notice); }));
     }
     if (onMessageQueueChanged) {
-      const unsubscribeQueueChanges = client.onMessageQueueChanged((notification) => {
-        if (notification.sessionId === sessionId) {
-          onMessageQueueChanged(notification);
-        }
-      });
-      cleanupFns.push(unsubscribeQueueChanges);
+      cleanupFns.push(client.onMessageQueueChanged((notice) => {
+        if (notice.sessionId === sessionId) onMessageQueueChanged(notice);
+      }));
     }
 
-    const unsubscribeTerminated = client.onSubscriptionTerminated((notification) => {
-      const matchesSubscription = subscriptionId
+    cleanupFns.push(client.onSubscriptionTerminated((notification) => {
+      const matches = subscriptionId
         ? notification.subscriptionId === subscriptionId
         : notification.sessionId === sessionId;
-      if (!matchesSubscription) {
-        return;
-      }
-      if (notification.reason === "completed") {
-        finish();
-        return;
-      }
-      fail(new TalosStreamTerminatedError(notification));
-    });
-    cleanupFns.push(unsubscribeTerminated);
+      if (!matches) return;
+      if (notification.reason === "completed") finish();
+      else fail(new TalosStreamTerminatedError(notification));
+    }));
 
     void client.subscribeEvents({
       sessionId,
@@ -271,33 +234,6 @@ function streamTimelineEvents(
       return onOpen?.();
     }).catch(fail);
   });
-}
-
-function toProtocolDirectoryPatch(
-  patch: SessionPatchRequest["currentDirectory"] | undefined | null,
-): AppProtocol.OptionalCurrentDirectoryPatch | null {
-  if (!patch) {
-    return null;
-  }
-  return patch.type === "set"
-    ? { type: "set", path: patch.path }
-    : { type: "clear" };
-}
-
-function toProtocolSessionConf(
-  conf: SessionPatchRequest["conf"] | undefined | null,
-): AppProtocol.SessionConf | null {
-  if (!conf) {
-    return null;
-  }
-  return {
-    modelSelection: conf.modelSelection,
-    userPermissionMode: conf.userPermissionMode,
-  };
-}
-
-function expectedVersionToken(request: DocUpdateRequest): string | null {
-  return request.base_version.mode === "match" ? request.base_version.version_token : null;
 }
 
 function createClientRequestId(): string {

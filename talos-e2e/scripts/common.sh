@@ -219,51 +219,28 @@ config_path = Path(os.environ["CONFIG_PATH"])
 talos_home = Path(os.environ["TALOS_HOME"])
 text = config_path.read_text()
 
-def replace_section_value(content: str, section: str, key: str, value: str) -> str:
+def replace_section_path_value(content: str, path: tuple[str, ...], value: str) -> str:
+    *sections, key = path
     lines = content.splitlines(keepends=True)
-    in_section = False
+    depth = 0
     for index, line in enumerate(lines):
         stripped = line.strip()
-        if line.startswith(f"{section}:"):
-            in_section = True
+        if not stripped:
             continue
-        if in_section and stripped and not line.startswith(" "):
-            break
-        if in_section and line.startswith(f"  {key}:"):
-            newline = "\n" if line.endswith("\n") else ""
-            lines[index] = f"  {key}: {value}{newline}"
-            return "".join(lines)
-    raise SystemExit(f"missing config key: {section}.{key}")
-
-def replace_nested_section_value(
-    content: str,
-    parent: str,
-    section: str,
-    key: str,
-    value: str,
-) -> str:
-    lines = content.splitlines(keepends=True)
-    in_parent = False
-    in_section = False
-    for index, line in enumerate(lines):
-        stripped = line.strip()
         indent = len(line) - len(line.lstrip(" "))
-        if indent == 0 and stripped == f"{parent}:":
-            in_parent = True
-            in_section = False
-            continue
-        if in_parent and stripped and indent == 0:
-            break
-        if in_parent and indent == 2 and stripped == f"{section}:":
-            in_section = True
-            continue
-        if in_section and stripped and indent <= 2:
-            break
-        if in_section and line.startswith(f"    {key}:"):
+        expected_indent = depth * 2
+        if indent < expected_indent:
+            if depth == len(sections):
+                break
+            depth = min(depth, indent // 2)
+            expected_indent = depth * 2
+        if depth < len(sections) and indent == expected_indent and stripped == f"{sections[depth]}:":
+            depth += 1
+        elif depth == len(sections) and indent == expected_indent and line.startswith(f"{' ' * expected_indent}{key}:"):
             newline = "\n" if line.endswith("\n") else ""
-            lines[index] = f"    {key}: {value}{newline}"
+            lines[index] = f"{' ' * expected_indent}{key}: {value}{newline}"
             return "".join(lines)
-    raise SystemExit(f"missing config key: {parent}.{section}.{key}")
+    raise SystemExit(f"missing config key: {'.'.join(path)}")
 
 def add_e2e_skill_root(content: str, talos_home: Path) -> str:
     root_path = str(talos_home / "agents-skills")
@@ -347,24 +324,10 @@ gateway_auth = os.environ.get("TALOS_TEST_GATEWAY_AUTH")
 if gateway_auth is None:
     # Most Talos scenarios exercise local product flows. Cloud auth has a
     # dedicated scenario that opts back into real gateway auth explicitly.
-    text = replace_section_value(text, "gateway", "auth", "false")
+    auth_value = "false"
 else:
-    enabled = gateway_auth.lower() in ("1", "true", "yes", "on")
-    text = replace_section_value(text, "gateway", "auth", "true" if enabled else "false")
-
-gateway_port = os.environ.get("TALOS_TEST_PORT")
-if gateway_port:
-    text = replace_section_value(text, "gateway", "port", gateway_port)
-
-context_compaction_max_bytes = os.environ.get("TALOS_TEST_CONTEXT_COMPACTION_MAX_BYTES")
-if context_compaction_max_bytes:
-    text = replace_nested_section_value(
-        text,
-        "agent",
-        "kernel",
-        "context_compaction_max_bytes",
-        context_compaction_max_bytes,
-    )
+    auth_value = "true" if gateway_auth.lower() in ("1", "true", "yes", "on") else "false"
+text = replace_section_path_value(text, ("gateway", "auth"), auth_value)
 
 inner_model_provider = os.environ.get("TALOS_TEST_INNER_MODEL_PROVIDER")
 inner_model_id = os.environ.get("TALOS_TEST_INNER_MODEL_ID")
@@ -372,41 +335,20 @@ if bool(inner_model_provider) != bool(inner_model_id):
     raise SystemExit(
         "TALOS_TEST_INNER_MODEL_PROVIDER and TALOS_TEST_INNER_MODEL_ID must be set together"
     )
-if inner_model_provider and inner_model_id:
-    text = replace_nested_section_value(
-        text,
-        "agent",
-        "inner_model",
-        "provider",
-        json.dumps(inner_model_provider),
-    )
-    text = replace_nested_section_value(
-        text,
-        "agent",
-        "inner_model",
-        "id",
-        json.dumps(inner_model_id),
-    )
+
+for env_var, yaml_path, quote in (
+    ("TALOS_TEST_PORT", ("gateway", "port"), False),
+    ("TALOS_TEST_CONTEXT_COMPACTION_MAX_BYTES", ("agent", "kernel", "context_compaction_max_bytes"), False),
+    ("TALOS_TEST_INNER_MODEL_PROVIDER", ("agent", "inner_model", "provider"), True),
+    ("TALOS_TEST_INNER_MODEL_ID", ("agent", "inner_model", "id"), True),
+    ("TALOS_TEST_CLOUD_API_BASE_URL", ("cloud", "api_base_url"), True),
+    ("TALOS_TEST_CLOUD_WEB_BASE_URL", ("cloud", "web_base_url"), True),
+):
+    value = os.environ.get(env_var)
+    if value:
+        text = replace_section_path_value(text, yaml_path, json.dumps(value) if quote else value)
 
 text = add_e2e_skill_root(text, talos_home)
-
-cloud_api_base_url = os.environ.get("TALOS_TEST_CLOUD_API_BASE_URL")
-if cloud_api_base_url:
-    text = replace_section_value(
-        text,
-        "cloud",
-        "api_base_url",
-        json.dumps(cloud_api_base_url),
-    )
-
-cloud_web_base_url = os.environ.get("TALOS_TEST_CLOUD_WEB_BASE_URL")
-if cloud_web_base_url:
-    text = replace_section_value(
-        text,
-        "cloud",
-        "web_base_url",
-        json.dumps(cloud_web_base_url),
-    )
 
 config_path.write_text(text)
 PY
@@ -545,68 +487,61 @@ build_app_server_binaries() {
   prepare_binary TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN talos-app-server-test-client talos-app-server-test-client
 }
 
-api_data_json() {
-  local json="$1"
+_json_query() {
+  local mode="$1"
+  local json="$2"
+  local key="${3:-}"
   printf '%s' "$json" | python3 -c '
 import json
 import sys
 
+mode = sys.argv[1]
+key = sys.argv[2] if len(sys.argv) > 2 else ""
 raw = sys.stdin.read()
+if mode == "raw" and not raw:
+    print("")
+    sys.exit(0)
 try:
-    data = json.loads(raw)
+    node = json.loads(raw)
 except Exception as exc:
+    if mode == "raw":
+        print("")
+        sys.exit(0)
     print(f"invalid JSON response: {exc}", file=sys.stderr)
     sys.exit(1)
 
-if not (isinstance(data, dict) and data.get("status") == "success" and "data" in data):
-    print(f"expected ApiResponse success envelope, got: {raw}", file=sys.stderr)
-    sys.exit(1)
+if mode != "raw":
+    if not (isinstance(node, dict) and node.get("status") == "success" and "data" in node):
+        print(f"expected ApiResponse success envelope, got: {raw}", file=sys.stderr)
+        sys.exit(1)
+    node = node["data"]
+    if mode == "envelope":
+        print(json.dumps(node, ensure_ascii=False, separators=(",", ":")))
+        sys.exit(0)
 
-print(json.dumps(data["data"], ensure_ascii=False, separators=(",", ":")))
-'
-}
-
-json_get() {
-  local json="$1"
-  local key="$2"
-  printf '%s' "$json" | python3 -c '
-import json
-import sys
-
-key = sys.argv[1]
-raw = sys.stdin.read()
-if not raw:
-    print("")
-    sys.exit(0)
-
-try:
-    data = json.loads(raw)
-except Exception:
-    print("")
-    sys.exit(0)
-
-node=data
 for part in key.split("."):
-    if isinstance(node, dict):
-        node=node.get(part)
-    else:
-        node=None
+    node = node.get(part) if isinstance(node, dict) else None
+    if node is None:
         break
 if node is None:
     print("")
-elif isinstance(node, (dict,list)):
+elif isinstance(node, (dict, list)):
     print(json.dumps(node))
 else:
     print(node)
-' "$key"
+' "$mode" "$key"
+}
+
+api_data_json() {
+  _json_query envelope "$1"
+}
+
+json_get() {
+  _json_query raw "$1" "$2"
 }
 
 api_json_get() {
-  local json="$1"
-  local key="$2"
-  local data_json
-  data_json="$(api_data_json "${json}")"
-  json_get "${data_json}" "${key}"
+  _json_query api "$1" "$2"
 }
 
 json_equal() {
@@ -659,30 +594,19 @@ message_payload_with_session_defaults() {
   local payload="$2"
   local payload_path
   payload_path="$(session_start_defaults_path "${session_id}")"
-  if [[ ! -f "${payload_path}" ]]; then
-    MESSAGE_PAYLOAD="${payload}" SESSION_ID="${session_id}" python3 - <<'PY'
-import json
-import os
-
-message_payload = json.loads(os.environ["MESSAGE_PAYLOAD"])
-message_payload["sessionId"] = os.environ["SESSION_ID"]
-print(json.dumps(message_payload, ensure_ascii=False, separators=(",", ":")))
-PY
-    return 0
-  fi
-
   MESSAGE_PAYLOAD="${payload}" SESSION_ID="${session_id}" SESSION_PAYLOAD_PATH="${payload_path}" python3 - <<'PY'
 import json
 import os
 from pathlib import Path
 
 message_payload = json.loads(os.environ["MESSAGE_PAYLOAD"])
-session_payload = json.loads(Path(os.environ["SESSION_PAYLOAD_PATH"]).read_text())
 message_payload["sessionId"] = os.environ["SESSION_ID"]
-
-for key in ("modelSelection", "userPermissionMode", "projectId", "currentDirectory", "clientRequestId"):
-    if key in session_payload and message_payload.get(key) is None:
-        message_payload[key] = session_payload[key]
+payload_path = Path(os.environ["SESSION_PAYLOAD_PATH"])
+if payload_path.is_file():
+    session_payload = json.loads(payload_path.read_text())
+    for key in ("modelSelection", "userPermissionMode", "projectId", "currentDirectory", "clientRequestId"):
+        if key in session_payload and message_payload.get(key) is None:
+            message_payload[key] = session_payload[key]
 
 print(json.dumps(message_payload, ensure_ascii=False, separators=(",", ":")))
 PY
@@ -988,27 +912,49 @@ print(json.dumps(response, ensure_ascii=False, separators=(",", ":")))
 PY
 }
 
+_send_message_events() {
+  local session_id="$1"
+  local payload="$2"
+  local events_path="$3"
+  local idempotency_key="${4:-}"
+  local fail_on_missing_turn="${5:-0}"
+  local ack_json
+  local message_id
+  local turn_id
+
+  ack_json="$(send_message_ack "${session_id}" "${payload}" "${idempotency_key}")" || return $?
+  message_id="$(api_json_get "${ack_json}" "messageId")"
+  turn_id="$(api_json_get "${ack_json}" "turnId")"
+  if [[ -z "${message_id}" || -z "${turn_id}" ]]; then
+    if [[ "${fail_on_missing_turn}" == "1" ]]; then
+      printf '%s\n' "${ack_json}" > "${events_path}"
+      return 1
+    fi
+    printf '%s\n' "${ack_json}"
+    return 2
+  fi
+
+  _LAST_MESSAGE_ACK_JSON="${ack_json}"
+  collect_timeline_events "${session_id}" "${turn_id}" "${events_path}"
+}
+
 send_message_response() {
   local session_id="$1"
   local payload="$2"
   local log_name="$3"
   local idempotency_key="${4:-}"
-  local ack_json
-  local message_id
-  local turn_id
   local events_log
-
-  ack_json="$(send_message_ack "${session_id}" "${payload}" "${idempotency_key}")"
-  message_id="$(api_json_get "${ack_json}" "messageId")"
-  turn_id="$(api_json_get "${ack_json}" "turnId")"
-  if [[ -z "${message_id}" || -z "${turn_id}" ]]; then
-    printf '%s\n' "${ack_json}"
-    return 0
-  fi
+  local rc=0
 
   events_log="$(scenario_report_path "${log_name}_events.log")"
-  collect_timeline_events "${session_id}" "${turn_id}" "${events_log}" || return $?
-  message_response_from_events "${ack_json}" "${events_log}"
+  _LAST_MESSAGE_ACK_JSON=""
+  _send_message_events "${session_id}" "${payload}" "${events_log}" "${idempotency_key}" 0 || rc=$?
+  if [[ "${rc}" -eq 2 ]]; then
+    return 0
+  elif [[ "${rc}" -ne 0 ]]; then
+    return "${rc}"
+  fi
+  message_response_from_events "${_LAST_MESSAGE_ACK_JSON}" "${events_log}"
 }
 
 send_message_sse_log() {
@@ -1016,18 +962,7 @@ send_message_sse_log() {
   local payload="$2"
   local output_path="$3"
   local idempotency_key="${4:-}"
-  local ack_json
-  local message_id
-  local turn_id
-
-  ack_json="$(send_message_ack "${session_id}" "${payload}" "${idempotency_key}")"
-  message_id="$(api_json_get "${ack_json}" "messageId")"
-  turn_id="$(api_json_get "${ack_json}" "turnId")"
-  if [[ -z "${message_id}" || -z "${turn_id}" ]]; then
-    printf '%s\n' "${ack_json}" > "${output_path}"
-    return 1
-  fi
-  collect_timeline_events "${session_id}" "${turn_id}" "${output_path}"
+  _send_message_events "${session_id}" "${payload}" "${output_path}" "${idempotency_key}" 1
 }
 
 log_case_json() {

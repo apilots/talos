@@ -281,10 +281,7 @@ async fn set_option(
                     Ok(())
                 })
                 .map_err(crate::sdk_error)?;
-            ready
-                .await
-                .map_err(|_| crate::connection::disconnected())?
-                .map_err(crate::sdk_error)
+            crate::connection::await_ready(ready).await
         }
         Session::V1(session) => {
             let updated = session

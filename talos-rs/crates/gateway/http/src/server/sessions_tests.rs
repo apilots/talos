@@ -1,4 +1,5 @@
 use super::*;
+use axum::extract::Query;
 
 #[test]
 fn history_query_accepts_sort_and_preserves_legacy_defaults() {

@@ -1,19 +1,12 @@
 .tracing-overview {
-  border: 1px solid rgb(var(--color-border));
-  border-radius: 10px;
   padding: 10px 16px;
   margin-bottom: 12px;
-  background: rgb(var(--color-card));
 }
 .tracing-section-heading {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 12px;
-}
-.tracing-section-heading h2 {
-  font-size: 14px;
-  font-weight: 600;
 }
 .tracing-section-heading small {
   font-size: var(--trace-meta);
@@ -45,7 +38,6 @@
 .tracing-axis > div > span {
   position: absolute;
   transform: translateX(-50%);
-  font-variant-numeric: tabular-nums;
 }
 .tracing-axis > div > span:first-child {
   transform: none;
@@ -178,7 +170,6 @@
 }
 
 .tracing-overview > summary {
-  cursor: pointer;
   min-height: 24px;
 }
 .tracing-overview > summary h2 {
@@ -200,7 +191,6 @@
 }
 .tracing-timeline-scroll {
   overflow-x: auto;
-  scrollbar-width: thin;
   padding-bottom: 4px;
 }
 

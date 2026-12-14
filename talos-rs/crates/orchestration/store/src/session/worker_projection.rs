@@ -1,6 +1,9 @@
 //! Product projections of committed Worker facts, with one transactional source cursor.
 use super::agent_execution::{
-    record::{load_active_turn, parse_event_record, write_event, PreservedEventPosition},
+    record::{
+        load_active_turn, parse_event_record, write_event, PreservedEventPosition,
+        VISIBLE_EVENT_COLUMNS,
+    },
     settlement::{update_compacted_session, update_completed_turn_session},
 };
 use super::{AgentActiveTurnRecord, AgentEventRecord, DatabaseSessionStore};
@@ -12,6 +15,8 @@ use sha2::{Digest, Sha256};
 use talos_agent_api::{AgentEventPayload, AgentMessageRole};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::StorageTransaction;
+
+use crate::sqlite_helpers::{encode_json, opt_encode_json, StorageRowExt, StorageTxQueryExt};
 
 #[path = "worker_projection_metadata.rs"]
 mod metadata;
@@ -139,16 +144,19 @@ async fn map_event(
     event: &AgentEventRecord,
     imported: bool,
 ) -> TalosResult<()> {
-    let fingerprint = format!("{:x}", Sha256::digest(encode(fact)?.as_bytes()));
-    let settlement = fact.settlement.as_ref().map(encode).transpose()?;
-    let command = fact.command.as_ref().map(encode).transpose()?;
-    let execution_model = fact.execution_model.as_ref().map(encode).transpose()?;
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(encode_json(fact, PROJECTION_LABEL)?.as_bytes())
+    );
+    let settlement = opt_encode_json(fact.settlement.as_ref(), PROJECTION_LABEL)?;
+    let command = opt_encode_json(fact.command.as_ref(), PROJECTION_LABEL)?;
+    let execution_model = opt_encode_json(fact.execution_model.as_ref(), PROJECTION_LABEL)?;
     let settlement_applied_at = if imported && fact.settlement.is_some() {
         event.persisted_at.to_string()
     } else {
         String::new()
     };
-    tx.execute("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,product_persisted_at,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose,settlement_applied_at) VALUES (?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))", &[&fact.cursor.session_id, &fact.cursor.generation.to_string(), &fact.cursor.offset.to_string(), &event.event_seq.to_string(), &event.persisted_at.to_string(), &fingerprint, settlement.as_deref().unwrap_or("null"), command.as_deref().unwrap_or("null"), execution_model.as_deref().unwrap_or("null"), &encode(&fact.execution_purpose)?,&settlement_applied_at]).await?;
+    tx.execute("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,product_persisted_at,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose,settlement_applied_at) VALUES (?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))", &[&fact.cursor.session_id, &fact.cursor.generation.to_string(), &fact.cursor.offset.to_string(), &event.event_seq.to_string(), &event.persisted_at.to_string(), &fingerprint, settlement.as_deref().unwrap_or("null"), command.as_deref().unwrap_or("null"), execution_model.as_deref().unwrap_or("null"), &encode_json(&fact.execution_purpose, PROJECTION_LABEL)?,&settlement_applied_at]).await?;
     Ok(())
 }
 
@@ -160,7 +168,10 @@ async fn validate_replayed_fact(
     mapping: &talos_storage::Row,
     fact: &AgentCommittedEvent,
 ) -> TalosResult<()> {
-    let fingerprint = format!("{:x}", Sha256::digest(encode(fact)?.as_bytes()));
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(encode_json(fact, PROJECTION_LABEL)?.as_bytes())
+    );
     if mapping.get_string("event_fingerprint").as_deref() == Some(&fingerprint) {
         return Ok(());
     }
@@ -175,35 +186,33 @@ async fn validate_replayed_fact(
             "Waiting Worker facts cannot carry Input or terminal metadata",
         ));
     }
-    let product_seq = mapping.get_i64("product_event_seq").ok_or_else(corrupt)?;
-    let records = tx.query("SELECT event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json FROM agent_events WHERE event_seq=?", &[&product_seq.to_string()]).await?;
-    let record = records
-        .first()
+    let product_seq = mapping.req_i64("product_event_seq", PROJECTION_CORRUPT)?;
+    let sql = format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM agent_events WHERE event_seq=?");
+    let record = tx
+        .query_opt(&sql, &[&product_seq.to_string()])
+        .await?
+        .as_ref()
         .ok_or_else(corrupt)
         .and_then(parse_event_record)?;
     let saved = AgentCommittedEvent {
         cursor: fact.cursor.clone(),
         event: record.event,
         settlement: mapping
-            .get_string("settlement_json")
-            .map(|value| decode::<Option<AgentExecutionSettlement>>(&value))
-            .transpose()?
+            .opt_json_col::<Option<AgentExecutionSettlement>>("settlement_json", PROJECTION_LABEL)?
             .flatten(),
         command: mapping
-            .get_string("command_json")
-            .map(|value| decode::<Option<agent_protocol::AgentCommandIdentity>>(&value))
-            .transpose()?
+            .opt_json_col::<Option<agent_protocol::AgentCommandIdentity>>(
+                "command_json",
+                PROJECTION_LABEL,
+            )?
             .flatten(),
         execution_model: mapping
-            .get_string("execution_model_json")
-            .map(|value| decode::<Option<talos_types::ModelRef>>(&value))
-            .transpose()?
+            .opt_json_col::<Option<talos_types::ModelRef>>(
+                "execution_model_json",
+                PROJECTION_LABEL,
+            )?
             .flatten(),
-        execution_purpose: decode(
-            &mapping
-                .get_string("execution_purpose")
-                .ok_or_else(corrupt)?,
-        )?,
+        execution_purpose: mapping.json_col("execution_purpose", PROJECTION_LABEL)?,
         history_supplement: None,
         automation_input: None,
     };
@@ -277,9 +286,19 @@ async fn project_event(
     imported: bool,
 ) -> TalosResult<AgentEventRecord> {
     let event = &fact.event;
-    let rows = tx.query("SELECT event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?", &[&event.identity.session_id,&event.identity.turn_id,&event.sequence.to_string()]).await?;
-    if let Some(row) = rows.first() {
-        let previous = parse_event_record(row)?;
+    let sql = format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?");
+    let row = tx
+        .query_opt(
+            &sql,
+            &[
+                &event.identity.session_id,
+                &event.identity.turn_id,
+                &event.sequence.to_string(),
+            ],
+        )
+        .await?;
+    if let Some(row) = row {
+        let previous = parse_event_record(&row)?;
         if previous.event != *event {
             return Err(conflict(
                 "Product event differs from its authoritative Worker fact",
@@ -398,7 +417,7 @@ fn validate(params: &WorkerProjectionParams) -> TalosResult<()> {
     };
     let mut bytes = 0usize;
     for fact in &params.page.events {
-        let size = encode(fact)?.len();
+        let size = encode_json(fact, PROJECTION_LABEL)?.len();
         bytes = bytes.saturating_add(size);
         if size > agent_protocol::MAX_EXECUTION_EVENT_BYTES
             || bytes > agent_protocol::MAX_EXECUTION_PAGE_BYTES
@@ -450,27 +469,16 @@ pub(super) async fn pending(
     rows.iter()
         .map(|row| {
             Ok(WorkerSettlementRecord {
-                execution_purpose: decode(
-                    &row.get_string("execution_purpose").ok_or_else(corrupt)?,
-                )?,
+                execution_purpose: row.json_col("execution_purpose", PROJECTION_LABEL)?,
                 cursor: AgentSessionEventCursor {
                     session_id: session_id.into(),
-                    generation: row
-                        .get_i64("history_generation")
-                        .and_then(|n| n.try_into().ok())
-                        .ok_or_else(corrupt)?,
-                    offset: row.get_i64("worker_offset").ok_or_else(corrupt)?,
+                    generation: row.req_u64("history_generation", PROJECTION_CORRUPT)?,
+                    offset: row.req_i64("worker_offset", PROJECTION_CORRUPT)?,
                 },
                 record: parse_event_record(row)?,
-                settlement: decode(&row.get_string("settlement_json").ok_or_else(corrupt)?)?,
-                command: row
-                    .get_string("original_command")
-                    .map(|s| decode(&s))
-                    .transpose()?,
-                execution_model: row
-                    .get_string("original_model")
-                    .map(|s| decode(&s))
-                    .transpose()?,
+                settlement: row.json_col("settlement_json", PROJECTION_LABEL)?,
+                command: row.opt_json_col("original_command", PROJECTION_LABEL)?,
+                execution_model: row.opt_json_col("original_model", PROJECTION_LABEL)?,
             })
         })
         .collect()
@@ -483,11 +491,13 @@ pub(super) async fn ensure_settled(
 ) -> TalosResult<()> {
     for ids in session_ids.chunks(256) {
         let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let rows = tx.query(
-            &format!("SELECT 1 FROM worker_event_projection WHERE session_id IN ({placeholders}) AND settlement_json <> 'null' AND settlement_applied_at IS NULL LIMIT 1"),
-            ids,
-        ).await?;
-        if !rows.is_empty() {
+        if tx
+            .exists(
+                &format!("SELECT 1 FROM worker_event_projection WHERE session_id IN ({placeholders}) AND settlement_json <> 'null' AND settlement_applied_at IS NULL LIMIT 1"),
+                ids,
+            )
+            .await?
+        {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Session product settlement must finish before clearing or deleting its history.",
@@ -497,14 +507,10 @@ pub(super) async fn ensure_settled(
     Ok(())
 }
 
-fn encode<T: serde::Serialize>(value: &T) -> TalosResult<String> {
-    crate::sqlite_helpers::encode_json(value, "Worker product projection")
-}
-fn decode<T: serde::de::DeserializeOwned>(value: &str) -> TalosResult<T> {
-    crate::sqlite_helpers::decode_json(value, "Worker product projection")
-}
+pub(super) const PROJECTION_LABEL: &str = "Worker product projection";
+const PROJECTION_CORRUPT: &str = "Worker product projection is invalid";
 fn corrupt() -> TalosError {
-    TalosError::internal("Worker product projection is invalid")
+    TalosError::internal(PROJECTION_CORRUPT)
 }
 fn conflict(message: &'static str) -> TalosError {
     TalosError::new(ErrorCode::Conflict, message)

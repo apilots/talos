@@ -61,6 +61,32 @@ fn supplement(name: &str) -> SessionHistorySupplement {
     }
 }
 
+async fn project_supplement(
+    store: &DatabaseSessionStore,
+    supplement: SessionHistorySupplement,
+    after_cursor: Option<Option<agent_protocol::AgentSessionEventCursor>>,
+    terminal: AgentEvent,
+) -> TalosResult<crate::session::WorkerProjectionCommit> {
+    store
+        .project_test_events(TestWorkerEvents {
+            history_supplement: Some(supplement),
+            after_cursor,
+            ..TestWorkerEvents::new(vec![terminal])
+        })
+        .await
+}
+
+async fn set_capture_json(store: &DatabaseSessionStore, raw: &str) {
+    store
+        .storage
+        .execute(
+            "UPDATE agent_events SET execution_capture_json=? WHERE sequence=1",
+            &[raw],
+        )
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn sealed_worker_metadata_preserves_waiting_history_and_rejects_changed_replay() {
     let store = store().await;
@@ -93,11 +119,7 @@ async fn sealed_worker_metadata_preserves_waiting_history_and_rejects_changed_re
             stop_reason: AgentStopReason::EndTurn,
         }),
     );
-    store
-        .project_test_events(TestWorkerEvents {
-            history_supplement: Some(sealed.clone()),
-            ..TestWorkerEvents::new(vec![terminal.clone()])
-        })
+    project_supplement(&store, sealed.clone(), None, terminal.clone())
         .await
         .unwrap();
     let saved = store
@@ -116,22 +138,17 @@ async fn sealed_worker_metadata_preserves_waiting_history_and_rejects_changed_re
     );
     assert!(saved.payloads.is_empty());
     assert_eq!(saved.requests[0].tools, saved.requests[1].tools);
-    let replay = store
-        .project_test_events(TestWorkerEvents {
-            history_supplement: Some(sealed.clone()),
-            after_cursor: Some(source.clone()),
-            ..TestWorkerEvents::new(vec![terminal.clone()])
-        })
-        .await
-        .unwrap();
+    let replay = project_supplement(
+        &store,
+        sealed.clone(),
+        Some(source.clone()),
+        terminal.clone(),
+    )
+    .await
+    .unwrap();
     assert!(replay.events.is_empty());
     sealed.requests[0].request.connection_id = "changed-after-commit".into();
-    assert!(store
-        .project_test_events(TestWorkerEvents {
-            history_supplement: Some(sealed),
-            after_cursor: Some(source),
-            ..TestWorkerEvents::new(vec![terminal])
-        })
+    assert!(project_supplement(&store, sealed, Some(source), terminal)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
@@ -174,14 +191,7 @@ async fn old_null_content_is_distinct_from_corrupt_saved_content() {
         .as_object_mut()
         .unwrap()
         .remove("reasoning");
-    store
-        .storage
-        .execute(
-            "UPDATE agent_events SET execution_capture_json=? WHERE sequence=1",
-            &[&legacy.to_string()],
-        )
-        .await
-        .unwrap();
+    set_capture_json(&store, &legacy.to_string()).await;
     let body = store
         .read_execution_payload(&identity, "prompt-legacy")
         .await
@@ -193,14 +203,7 @@ async fn old_null_content_is_distinct_from_corrupt_saved_content() {
         legacy["payloads"]["prompt-legacy"]
     );
     legacy["payloads"]["prompt-legacy"]["messages"] = serde_json::Value::Null;
-    store
-        .storage
-        .execute(
-            "UPDATE agent_events SET execution_capture_json=? WHERE sequence=1",
-            &[&legacy.to_string()],
-        )
-        .await
-        .unwrap();
+    set_capture_json(&store, &legacy.to_string()).await;
     assert!(store
         .read_execution_payload(&identity, "prompt-legacy")
         .await
@@ -238,11 +241,7 @@ async fn invalid_worker_capture_rolls_back_the_terminal_projection_atomically() 
     wrong_identity.payloads.clear();
     wrong_identity.identity.turn_id = "another-turn".into();
     for invalid in [wrong_identity, supplement("embedded-body")] {
-        assert!(store
-            .project_test_events(TestWorkerEvents {
-                history_supplement: Some(invalid),
-                ..TestWorkerEvents::new(vec![terminal.clone()])
-            })
+        assert!(project_supplement(&store, invalid, None, terminal.clone())
             .await
             .unwrap_err()
             .is_code(ErrorCode::Conflict));

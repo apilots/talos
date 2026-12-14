@@ -74,15 +74,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     });
     for (message, stem, enc_fallible, dec_fallible) in structs.chain(oneofs) {
-        let function = |prefix: &str, fallible: bool| {
-            let suffix = if fallible { "" } else { "_infallible" };
-            format!("{prefix}_{stem}{suffix}")
-        };
         codec_meta.insert(
             message.to_owned(),
             CodecMeta {
-                enc_fn: function("encode", enc_fallible),
-                dec_fn: function("decode", dec_fallible),
+                enc_fn: codec_fn_name("encode", &stem, enc_fallible),
+                dec_fn: codec_fn_name("decode", &stem, dec_fallible),
                 enc_fallible,
                 dec_fallible,
                 dec_takes_option: false,
@@ -246,6 +242,11 @@ fn register_builtin_codecs(codec_meta: &mut BTreeMap<String, CodecMeta>) {
             },
         );
     }
+}
+
+pub fn codec_fn_name(prefix: &str, stem: &str, fallible: bool) -> String {
+    let suffix = if fallible { "" } else { "_infallible" };
+    format!("{prefix}_{stem}{suffix}")
 }
 
 pub fn find_map_entry<'a>(msg: &'a DescriptorProto, name: &str) -> Option<&'a DescriptorProto> {

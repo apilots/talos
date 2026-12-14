@@ -15,9 +15,28 @@ async fn create_in_flight_app() -> TuiApp {
     app
 }
 
-async fn submit_command_and_tick(app: &mut TuiApp, input: &str) -> bool {
-    app.input_buffer = input.to_string();
+fn set_draft(app: &mut TuiApp, text: &str) {
+    app.input_buffer = text.to_string();
     app.cursor_index = app.input_buffer.chars().count();
+}
+
+async fn submit_and_wait_sent(
+    app: &mut TuiApp,
+    state: &Arc<std::sync::Mutex<MockGatewayState>>,
+) -> bool {
+    let should_quit = app.submit_input().await.unwrap();
+    for _ in 0..10 {
+        app.on_tick().await;
+        tokio::task::yield_now().await;
+        if !state.lock().unwrap().sent_requests.is_empty() {
+            break;
+        }
+    }
+    should_quit
+}
+
+async fn submit_command_and_tick(app: &mut TuiApp, input: &str) -> bool {
+    set_draft(app, input);
     let should_quit = app.submit_input().await.unwrap();
     for _ in 0..10 {
         app.on_tick().await;
@@ -27,6 +46,53 @@ async fn submit_command_and_tick(app: &mut TuiApp, input: &str) -> bool {
         }
     }
     should_quit
+}
+
+fn status_hint_contains(app: &TuiApp, needle: &str) -> bool {
+    app.status_hint
+        .as_ref()
+        .is_some_and(|(msg, _)| msg.contains(needle))
+}
+
+fn pending_transcript_text(app: &TuiApp) -> String {
+    app.render_runtime
+        .store()
+        .pending_terminal_projection()
+        .into_iter()
+        .flat_map(|block| block.lines)
+        .map(|line| line.plain_text())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn token_usage(input: u32, output: u32, cache_create: u32, cache_read: u32) -> TokenUsage {
+    TokenUsage {
+        input_tokens: input,
+        output_tokens: output,
+        reasoning_tokens: None,
+        total_tokens: input + output,
+        cache_creation_input_tokens: Some(cache_create),
+        cache_read_input_tokens: Some(cache_read),
+    }
+}
+
+async fn enqueue_range(app: &mut TuiApp, range: std::ops::RangeInclusive<usize>) {
+    for index in range {
+        assert!(app.send_user_message(format!("m{index}")).await.unwrap());
+    }
+}
+
+async fn reasoning_mock_app(effort: ReasoningEffort) -> (TuiApp, Arc<MockGatewayClient>) {
+    let client = Arc::new(MockGatewayClient::new());
+    {
+        let mut state = client.state.lock().unwrap();
+        state.models[0].model.reasoning = true;
+        state.models[0].model.reasoning_effort = effort;
+    }
+    let gateway_client: Arc<dyn GatewayClient> = client.clone();
+    let mut app = TuiApp::new_with_gateway_client(gateway_client);
+    app.initialize_session().await;
+    (app, client)
 }
 
 #[test]
@@ -145,18 +211,10 @@ async fn test_tab_reports_inline_tool_details_without_pasted_behavior() {
     let mut app = create_embedded_app();
 
     let _ = press(&mut app, KeyCode::Tab).await;
-    assert!(app
-        .status_hint
-        .as_ref()
-        .map(|(message, _)| message.contains("Tool details are shown inline"))
-        .unwrap_or(false));
+    assert!(status_hint_contains(&app, "Tool details are shown inline"));
 
     let _ = press_with(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT).await;
-    assert!(app
-        .status_hint
-        .as_ref()
-        .map(|(message, _)| message.contains("Tool details are shown inline"))
-        .unwrap_or(false));
+    assert!(status_hint_contains(&app, "Tool details are shown inline"));
 }
 
 #[tokio::test]
@@ -213,8 +271,7 @@ fn test_finish_active_stream_clears_live_turn_metrics() {
 async fn test_submit_input_composes_pasted_blocks_into_plain_text_message() {
     let mut app = initialized_app().await;
     let pasted = format!("{}\n{}", "A".repeat(420), "B".repeat(420));
-    app.input_buffer = "Explain this log\n\n".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, "Explain this log\n\n");
     app.handle_paste(pasted.clone());
     app.cursor_index = app.input_buffer.chars().count();
 
@@ -251,14 +308,7 @@ async fn test_submit_input_sends_structured_skill_selection() {
         metadata: None,
     }];
 
-    let should_quit = app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if !state.lock().unwrap().sent_requests.is_empty() {
-            break;
-        }
-    }
+    let should_quit = submit_and_wait_sent(&mut app, &state).await;
 
     assert!(!should_quit);
     let state = state.lock().unwrap();
@@ -282,17 +332,9 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
     app.session_id = Some("sess-test".to_string());
     app.current_model = "qwen-plus".to_string();
     app.startup_directory = PathBuf::from("/tmp/talos-tui");
-    app.input_buffer = "check current weather".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, "check current weather");
 
-    let should_quit = app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if !state.lock().unwrap().sent_requests.is_empty() {
-            break;
-        }
-    }
+    let should_quit = submit_and_wait_sent(&mut app, &state).await;
 
     assert!(!should_quit);
     let state = state.lock().unwrap();
@@ -380,17 +422,9 @@ async fn worktree_request_is_submitted_to_shared_turn_admission() {
     let mut app = TuiApp::new_with_gateway_client(client.clone());
     app.initialize_session().await;
     let message = "Bind existing worktree /tmp/linked-checkout";
-    app.input_buffer = message.to_string();
-    app.cursor_index = message.len();
+    set_draft(&mut app, message);
 
-    app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if !client.state.lock().unwrap().sent_requests.is_empty() {
-            break;
-        }
-    }
+    submit_and_wait_sent(&mut app, &client.state).await;
 
     let state = client.state.lock().unwrap();
     let request = state.sent_requests.last().expect("expected a Turn request");
@@ -405,8 +439,7 @@ async fn worktree_request_is_submitted_to_shared_turn_admission() {
 fn test_compose_user_input_text_expands_pasted_blocks_without_markers() {
     let mut app = create_embedded_app();
     let marker = "[Pasted text #1 · 2 lines]".to_string();
-    app.input_buffer = format!("Explain this log\n\n{}", marker);
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, &format!("Explain this log\n\n{marker}"));
     app.pasted_blocks
         .push(PastedTextBlock::new(marker, "line1\nline2".to_string()));
 
@@ -419,15 +452,11 @@ fn test_compose_user_input_text_expands_pasted_blocks_without_markers() {
 async fn test_submit_input_restores_pasted_blocks_when_queue_is_full() {
     let mut app = initialized_app().await;
 
-    assert!(app.send_user_message("m1".to_string()).await.unwrap());
-    for index in 2..=11 {
-        assert!(app.send_user_message(format!("m{index}")).await.unwrap());
-    }
+    enqueue_range(&mut app, 1..=11).await;
     assert_eq!(app.message_queue.messages.len(), 10);
 
     let pasted = format!("{}\n{}", "A".repeat(420), "B".repeat(420));
-    app.input_buffer = "overflow\n\n".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, "overflow\n\n");
     app.handle_paste(pasted.clone());
     app.cursor_index = app.input_buffer.chars().count();
 
@@ -441,15 +470,7 @@ async fn test_submit_input_restores_pasted_blocks_when_queue_is_full() {
 
 #[tokio::test]
 async fn test_app_server_initialize_loads_models_without_session() {
-    let client = Arc::new(MockGatewayClient::new());
-    {
-        let mut state = client.state.lock().unwrap();
-        state.models[0].model.reasoning = true;
-        state.models[0].model.reasoning_effort = ReasoningEffort::Medium;
-    }
-    let gateway_client: Arc<dyn GatewayClient> = client.clone();
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, client) = reasoning_mock_app(ReasoningEffort::Medium).await;
     assert_eq!(app.session_id.as_deref(), None);
     assert!(app.available_models.iter().any(|m| m == "mock:qwen-plus"));
     assert_eq!(app.connection_status, "connected");
@@ -500,16 +521,7 @@ async fn test_app_server_initialize_does_not_create_session() {
 #[tokio::test]
 async fn test_model_command_updates_app_server_session_model() {
     let mut app = initialized_app().await;
-    app.input_buffer = "/model mock:gpt-5.3 medium".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-    let should_quit = app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if app.pending_command_update.is_none() {
-            break;
-        }
-    }
+    let should_quit = submit_command_and_tick(&mut app, "/model mock:gpt-5.3 medium").await;
     assert!(!should_quit);
     assert_eq!(app.current_model, "gpt-5.3 medium");
     let transcript = interactive_transcript_text(&app);
@@ -535,14 +547,7 @@ async fn test_compact_command_triggers_session_compaction() {
 async fn test_clear_command_resets_local_chat_and_session_usage() {
     let (mut app, state) = create_initialized_mock_app().await;
     app.session_id = Some("sess-test".to_string());
-    app.session_usage = TokenUsage {
-        input_tokens: 20,
-        output_tokens: 10,
-        reasoning_tokens: None,
-        total_tokens: 30,
-        cache_creation_input_tokens: Some(4),
-        cache_read_input_tokens: Some(6),
-    };
+    app.session_usage = token_usage(20, 10, 4, 6);
     app.render_runtime.append_system_notice("old answer");
     let should_quit = submit_command_and_tick(&mut app, "/clear").await;
 
@@ -557,8 +562,7 @@ async fn test_clear_command_resets_local_chat_and_session_usage() {
 #[tokio::test]
 async fn test_help_command_writes_transcript() {
     let mut app = create_embedded_app();
-    app.input_buffer = "/help".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, "/help");
 
     let should_quit = app.submit_input().await.unwrap();
 
@@ -571,26 +575,12 @@ async fn test_help_command_writes_transcript() {
 #[tokio::test]
 async fn test_status_command_displays_cache_usage_metrics() {
     let client = Arc::new(MockGatewayClient::new());
-    client.state.lock().unwrap().session_usage = TokenUsage {
-        input_tokens: 120,
-        output_tokens: 45,
-        reasoning_tokens: None,
-        total_tokens: 165,
-        cache_creation_input_tokens: Some(9),
-        cache_read_input_tokens: Some(21),
-    };
+    client.state.lock().unwrap().session_usage = token_usage(120, 45, 9, 21);
     let gateway_client: Arc<dyn GatewayClient> = client;
     let mut app = TuiApp::new_with_gateway_client(gateway_client);
     app.initialize_session().await;
     app.session_id = Some("sess-test".to_string());
-    app.session_usage = TokenUsage {
-        input_tokens: 12,
-        output_tokens: 5,
-        reasoning_tokens: None,
-        total_tokens: 17,
-        cache_creation_input_tokens: Some(2),
-        cache_read_input_tokens: Some(3),
-    };
+    app.session_usage = token_usage(12, 5, 2, 3);
     let should_quit = submit_command_and_tick(&mut app, "/status").await;
 
     assert!(!should_quit);
@@ -693,16 +683,7 @@ fn test_history_replay_feeds_transcript_projection() {
     let item_count = app.replay_history_snapshot(snapshot);
 
     assert_eq!(item_count, 2);
-    let pending_text = app
-        .render_runtime
-        .store()
-        .pending_terminal_projection()
-        .into_iter()
-        .flat_map(|block| block.lines)
-        .map(|line| line.plain_text())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(pending_text.contains("history answer"));
+    assert!(pending_transcript_text(&app).contains("history answer"));
     app.rebuild_chat_render_state(ratatui::layout::Rect::new(0, 0, 80, 20));
     let rendered_text = app
         .rendered_chat_lines
@@ -760,29 +741,12 @@ fn test_stream_events_feed_transcript_projection() {
         "hello",
     ));
 
-    let pending_text = app
-        .render_runtime
-        .store()
-        .pending_terminal_projection()
-        .into_iter()
-        .flat_map(|block| block.lines)
-        .map(|line| line.plain_text())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(pending_text.contains("hello"));
+    assert!(pending_transcript_text(&app).contains("hello"));
 }
 
 #[tokio::test]
 async fn test_modes_alias_works_as_models() {
-    let client = Arc::new(MockGatewayClient::new());
-    {
-        let mut state = client.state.lock().unwrap();
-        state.models[0].model.reasoning = true;
-        state.models[0].model.reasoning_effort = ReasoningEffort::Medium;
-    }
-    let gateway_client: Arc<dyn GatewayClient> = client.clone();
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, client) = reasoning_mock_app(ReasoningEffort::Medium).await;
     app.reasoning_effort_override = Some(ReasoningEffort::High);
     client.state.lock().unwrap().models[0]
         .model
@@ -810,12 +774,10 @@ async fn test_queued_messages_do_not_add_system_noise_blocks() {
 async fn test_submit_input_queues_without_adding_user_block() {
     let mut app = initialized_app().await;
 
-    app.input_buffer = "m1".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, "m1");
     let _ = app.submit_input().await.unwrap();
 
-    app.input_buffer = "m2".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, "m2");
     let before = app.render_runtime.store().blocks().len();
     let _ = app.submit_input().await.unwrap();
 
@@ -837,26 +799,18 @@ async fn test_submit_input_queues_without_adding_user_block() {
 async fn test_submit_input_keeps_text_when_queue_is_full() {
     let mut app = initialized_app().await;
 
-    assert!(app.send_user_message("m1".to_string()).await.unwrap());
-    for index in 2..=11 {
-        assert!(app.send_user_message(format!("m{index}")).await.unwrap());
-    }
+    enqueue_range(&mut app, 1..=11).await;
     assert_eq!(app.message_queue.messages.len(), 10);
 
     let before_blocks = app.render_runtime.store().blocks().len();
-    app.input_buffer = "overflow".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
+    set_draft(&mut app, "overflow");
 
     let should_quit = app.submit_input().await.unwrap();
     assert!(!should_quit);
     assert_eq!(app.render_runtime.store().blocks().len(), before_blocks);
     assert_eq!(app.input_buffer, "overflow");
     assert_eq!(app.message_queue.messages.len(), 10);
-    assert!(app
-        .status_hint
-        .as_ref()
-        .map(|(msg, _)| msg.contains("Queue is full"))
-        .unwrap_or(false));
+    assert!(status_hint_contains(&app, "Queue is full"));
 }
 
 #[tokio::test]
@@ -870,11 +824,7 @@ async fn test_timeout_uses_status_hint_not_chat_block() {
     app.on_tick().await;
 
     assert_eq!(interactive_transcript_text(&app), before_transcript);
-    assert!(app
-        .status_hint
-        .as_ref()
-        .map(|(msg, _)| msg.contains("timed out"))
-        .unwrap_or(false));
+    assert!(status_hint_contains(&app, "timed out"));
 }
 
 #[tokio::test]
@@ -1000,39 +950,19 @@ async fn test_tool_progress_updates_transcript_projection() {
         "bash",
         serde_json::json!({"cmd": "printf 'first\\nsecond\\n'"}),
     ));
-    app.handle_stream_event(tool_progress_event(
-        "msg-tool-progress",
-        "sess-test",
-        2,
-        "call-bash",
-        talos_sdk::AgentToolProgress {
-            kind: talos_sdk::TalosToolProgressKind::Stdout,
-            text: "first\n".to_string(),
-            occurred_at: 2,
-        },
-    ));
-    app.handle_stream_event(tool_progress_event(
-        "msg-tool-progress",
-        "sess-test",
-        3,
-        "call-bash",
-        talos_sdk::AgentToolProgress {
-            kind: talos_sdk::TalosToolProgressKind::Stdout,
-            text: "sec".to_string(),
-            occurred_at: 3,
-        },
-    ));
-    app.handle_stream_event(tool_progress_event(
-        "msg-tool-progress",
-        "sess-test",
-        4,
-        "call-bash",
-        talos_sdk::AgentToolProgress {
-            kind: talos_sdk::TalosToolProgressKind::Stdout,
-            text: "ond\n".to_string(),
-            occurred_at: 4,
-        },
-    ));
+    for (seq, text) in [(2, "first\n"), (3, "sec"), (4, "ond\n")] {
+        app.handle_stream_event(tool_progress_event(
+            "msg-tool-progress",
+            "sess-test",
+            seq,
+            "call-bash",
+            talos_sdk::AgentToolProgress {
+                kind: talos_sdk::TalosToolProgressKind::Stdout,
+                text: text.to_string(),
+                occurred_at: seq as i64,
+            },
+        ));
+    }
 
     let transcript = interactive_transcript_text(&app);
     assert!(transcript.contains("● Bash(printf 'first\\nsecond\\n')"));
@@ -1087,157 +1017,71 @@ impl<'a> StreamDriver<'a> {
         }
     }
 
-    fn seq(&mut self) -> u64 {
-        let seq = self.next_seq;
-        self.next_seq += 1;
-        seq
-    }
-
     fn app(&self) -> &TuiApp {
         self.app
     }
 
-    fn push(&mut self, event: TimelineEvent) {
+    fn emit(&mut self, build: impl FnOnce(&str, &str, u64) -> TimelineEvent) {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let event = build(self.message_id, self.session_id, seq);
         self.app.handle_stream_event(event);
     }
 
     fn commentary_start(&mut self) {
-        let seq = self.seq();
-        self.push(commentary_block_started_event(
-            self.message_id,
-            self.session_id,
-            seq,
-        ));
+        self.emit(|m, s, q| commentary_block_started_event(m, s, q));
     }
 
     fn commentary_delta(&mut self, delta: &str) {
-        let seq = self.seq();
-        self.push(commentary_delta_event(
-            self.message_id,
-            self.session_id,
-            seq,
-            delta,
-        ));
+        self.emit(|m, s, q| commentary_delta_event(m, s, q, delta));
     }
 
     fn pending_start(&mut self) {
-        let seq = self.seq();
-        self.push(pending_assistant_block_started_event(
-            self.message_id,
-            self.session_id,
-            seq,
-        ));
+        self.emit(|m, s, q| pending_assistant_block_started_event(m, s, q));
     }
 
     fn pending_delta(&mut self, delta: &str) {
-        let seq = self.seq();
-        self.push(pending_assistant_text_delta_event(
-            self.message_id,
-            self.session_id,
-            seq,
-            delta,
-        ));
+        self.emit(|m, s, q| pending_assistant_text_delta_event(m, s, q, delta));
     }
 
     fn phase_delta(&mut self, phase: AgentAssistantTextPhase) {
-        let seq = self.seq();
-        self.push(assistant_phase_delta_event(
-            self.message_id,
-            self.session_id,
-            seq,
-            phase,
-        ));
+        self.emit(|m, s, q| assistant_phase_delta_event(m, s, q, phase));
     }
 
     fn block_start(&mut self, block_id: &str, phase: AgentAssistantTextPhase) {
-        let seq = self.seq();
-        self.push(assistant_block_started_event_with_phase(
-            self.message_id,
-            self.session_id,
-            seq,
-            block_id,
-            phase,
-            "",
-        ));
+        self.emit(|m, s, q| assistant_block_started_event_with_phase(m, s, q, block_id, phase, ""));
     }
 
     fn block_delta(&mut self, block_id: &str, delta: &str) {
-        let seq = self.seq();
-        self.push(block_text_delta_event(
-            self.message_id,
-            self.session_id,
-            seq,
-            block_id,
-            delta,
-        ));
+        self.emit(|m, s, q| block_text_delta_event(m, s, q, block_id, delta));
     }
 
     fn block_phase(&mut self, block_id: &str, phase: AgentAssistantTextPhase) {
-        let seq = self.seq();
-        self.push(assistant_phase_delta_event_for_block(
-            self.message_id,
-            self.session_id,
-            seq,
-            block_id,
-            phase,
-        ));
+        self.emit(|m, s, q| assistant_phase_delta_event_for_block(m, s, q, block_id, phase));
     }
 
     fn block_completed(&mut self, block_id: &str, text: &str) {
-        let seq = self.seq();
-        self.push(assistant_block_completed_event_for_block(
-            self.message_id,
-            self.session_id,
-            seq,
-            block_id,
-            text,
-        ));
+        self.emit(|m, s, q| assistant_block_completed_event_for_block(m, s, q, block_id, text));
     }
 
     fn assistant_start(&mut self) {
-        let seq = self.seq();
-        self.push(assistant_block_started_event(
-            self.message_id,
-            self.session_id,
-            seq,
-        ));
+        self.emit(|m, s, q| assistant_block_started_event(m, s, q));
     }
 
     fn assistant_delta(&mut self, delta: &str) {
-        let seq = self.seq();
-        self.push(assistant_text_delta_event(
-            self.message_id,
-            self.session_id,
-            seq,
-            delta,
-        ));
+        self.emit(|m, s, q| assistant_text_delta_event(m, s, q, delta));
     }
 
     fn assistant_completed(&mut self, text: &str) {
-        let seq = self.seq();
-        self.push(assistant_block_completed_event(
-            self.message_id,
-            self.session_id,
-            seq,
-            text,
-        ));
+        self.emit(|m, s, q| assistant_block_completed_event(m, s, q, text));
     }
 
     fn tool_start(&mut self, call_id: &str, name: &str, args: serde_json::Value) {
-        let seq = self.seq();
-        self.push(tool_call_block_started_event(
-            self.message_id,
-            self.session_id,
-            seq,
-            call_id,
-            name,
-            args,
-        ));
+        self.emit(|m, s, q| tool_call_block_started_event(m, s, q, call_id, name, args));
     }
 
     fn turn_done(&mut self) {
-        let seq = self.seq();
-        self.push(turn_completed_event(self.session_id, seq));
+        self.emit(|_, s, q| turn_completed_event(s, q));
     }
 }
 

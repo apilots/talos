@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -15,12 +16,16 @@ fn default_max_chars() -> usize {
     DEFAULT_MAX_CHARS
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct WebFetchRequest {
+    /// HTTP or HTTPS URL to fetch.
     pub url: String,
+    /// Optional caller hint describing what to focus on in the fetched page.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// Maximum number of extracted characters to return.
     #[serde(default = "default_max_chars")]
+    #[schemars(range(min = 1))]
     pub max_chars: usize,
 }
 

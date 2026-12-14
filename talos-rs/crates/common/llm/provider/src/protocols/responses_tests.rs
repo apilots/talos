@@ -1,7 +1,80 @@
 use super::*;
 use crate::protocols::test_fixtures::attachment_request;
+use crate::test_support::collect_chat_text;
 use crate::FunctionCall;
-use crate::{ModelBlockDelta, ModelBlockKind, ModelBlockStreamEvent, ModelOutputPhase};
+use crate::{
+    ModelBlockDelta, ModelBlockKind, ModelBlockStream, ModelBlockStreamEvent, ModelOutputPhase,
+    ReasoningOutput, Usage,
+};
+
+#[derive(Default)]
+struct StreamSummary {
+    calls: Vec<(usize, String, Option<String>, String)>,
+    tool_arguments: Vec<(String, String)>,
+    completed_arguments: Vec<String>,
+    reasoning: String,
+    text: String,
+    phases: Vec<ModelOutputPhase>,
+    completions: usize,
+    finished_reasoning: Option<ReasoningOutput>,
+    finish_usage: Option<Usage>,
+}
+
+async fn collect_summary(mut stream: ModelBlockStream) -> StreamSummary {
+    let mut summary = StreamSummary::default();
+    let mut current_args = String::new();
+    while let Some(event) = stream.next().await {
+        match event.unwrap() {
+            ModelBlockStreamEvent::BlockStarted(block) => match block.kind {
+                ModelBlockKind::AssistantText => summary.phases.push(block.output_phase),
+                ModelBlockKind::ToolCall => {
+                    let tool = block.tool_call.unwrap();
+                    summary.calls.push((
+                        tool.index,
+                        tool.call_id.unwrap_or_default(),
+                        tool.tool_name,
+                        block.model_item_id,
+                    ));
+                }
+                _ => {}
+            },
+            ModelBlockStreamEvent::BlockDelta {
+                model_item_id,
+                delta,
+            } => match delta {
+                ModelBlockDelta::AssistantText { delta } => summary.text.push_str(&delta),
+                ModelBlockDelta::ReasoningText { delta } => summary.reasoning.push_str(&delta),
+                ModelBlockDelta::ToolArguments { delta } => {
+                    current_args.push_str(&delta);
+                    summary.tool_arguments.push((model_item_id, delta));
+                }
+                ModelBlockDelta::ToolProgress { .. } => {}
+            },
+            ModelBlockStreamEvent::BlockCompleted(_) => {
+                summary.completions += 1;
+                if !current_args.is_empty() {
+                    summary
+                        .completed_arguments
+                        .push(std::mem::take(&mut current_args));
+                }
+            }
+            ModelBlockStreamEvent::ReasoningCompleted { output } => {
+                summary.finished_reasoning = Some(output);
+            }
+            ModelBlockStreamEvent::Done { usage, .. } => summary.finish_usage = usage,
+            ModelBlockStreamEvent::AssistantTextPhase { .. } => {}
+        }
+    }
+    summary
+}
+
+fn test_sse(events: &[Value]) -> crate::http::ModelHttpResponse {
+    let sse = events
+        .iter()
+        .map(|event| format!("data: {event}\n\n"))
+        .collect::<String>();
+    crate::http::ModelHttpResponse::test_response(http::Response::new(sse))
+}
 
 #[test]
 fn request_encodes_ordered_text_image_and_file_blocks() {
@@ -188,44 +261,25 @@ async fn reasoning_and_text_output_indices_do_not_create_gaps_in_tool_ordinals()
         serde_json::json!({"type":"response.output_item.done","output_index":3,"item":{"type":"function_call","id":"fc-3"}}),
         serde_json::json!({"type":"response.completed","response":{"status":"completed"}}),
     ];
-    let sse = events
-        .iter()
-        .map(|event| format!("data: {event}\n\n"))
-        .collect::<String>();
     for options in [
         ResponsesModelBlocks::openai(),
         ResponsesModelBlocks::openrouter(),
     ] {
         let prefix = options.item_prefix.clone();
-        let response =
-            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
-        let mut stream = model_blocks(response, options);
-        let mut calls = Vec::new();
-        let mut arguments = Vec::new();
-        while let Some(event) = stream.next().await {
-            match event.unwrap() {
-                ModelBlockStreamEvent::BlockStarted(block)
-                    if block.kind == ModelBlockKind::ToolCall =>
-                {
-                    let tool = block.tool_call.unwrap();
-                    calls.push((tool.index, tool.call_id.unwrap(), block.model_item_id));
-                }
-                ModelBlockStreamEvent::BlockDelta {
-                    model_item_id,
-                    delta: ModelBlockDelta::ToolArguments { delta },
-                } => arguments.push((model_item_id, delta)),
-                _ => {}
-            }
-        }
+        let summary = collect_summary(model_blocks(test_sse(&events), options)).await;
         assert_eq!(
-            calls,
+            summary
+                .calls
+                .iter()
+                .map(|(idx, call_id, _, item_id)| (*idx, call_id.clone(), item_id.clone()))
+                .collect::<Vec<_>>(),
             vec![
                 (0, "call-1".into(), format!("{prefix}-response-1-tool")),
                 (1, "call-3".into(), format!("{prefix}-response-3-tool"))
             ]
         );
         assert_eq!(
-            arguments,
+            summary.tool_arguments,
             vec![
                 (format!("{prefix}-response-1-tool"), "{\"n\":1}".into()),
                 (format!("{prefix}-response-3-tool"), "{\"n\":3}".into())
@@ -604,71 +658,37 @@ async fn responses_reconcile_parts_items_and_terminal_output_without_duplicates(
             {"id":"msg_2","type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Done."},{"type":"refusal","refusal":"I skipped one part."}]}
         ],"usage":{"input_tokens":9,"output_tokens":7,"total_tokens":16,"input_tokens_details":{"cached_tokens":3},"output_tokens_details":{"reasoning_tokens":4}}}}),
     ];
-    let sse = events
-        .iter()
-        .map(|event| format!("data: {event}\n\n"))
-        .collect::<String>();
     for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
-        let response =
-            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
-        let mut blocks =
-            model_blocks_with_contract(response, ResponsesModelBlocks::openai(), contract);
-        let mut reasoning = String::new();
-        let mut text = String::new();
-        let mut phases = Vec::new();
-        let mut completions = 0;
-        let mut finished_reasoning = None;
-        let mut finish_usage = None;
-        while let Some(event) = blocks.next().await {
-            match event.unwrap() {
-                ModelBlockStreamEvent::BlockStarted(block)
-                    if block.kind == ModelBlockKind::AssistantText =>
-                {
-                    phases.push(block.output_phase)
-                }
-                ModelBlockStreamEvent::BlockDelta {
-                    delta: ModelBlockDelta::AssistantText { delta },
-                    ..
-                } => text.push_str(&delta),
-                ModelBlockStreamEvent::BlockDelta {
-                    delta: ModelBlockDelta::ReasoningText { delta },
-                    ..
-                } => reasoning.push_str(&delta),
-                ModelBlockStreamEvent::BlockCompleted(_) => completions += 1,
-                ModelBlockStreamEvent::ReasoningCompleted { output } => {
-                    finished_reasoning = Some(output)
-                }
-                ModelBlockStreamEvent::Done { usage, .. } => finish_usage = usage,
-                _ => {}
-            }
-        }
-        assert_eq!(reasoning, "Think before acting");
-        let output = finished_reasoning.unwrap();
-        assert_eq!(output.display_text(), reasoning);
+        let summary = collect_summary(model_blocks_with_contract(
+            test_sse(&events),
+            ResponsesModelBlocks::openai(),
+            contract,
+        ))
+        .await;
+        assert_eq!(summary.reasoning, "Think before acting");
+        let output = summary.finished_reasoning.unwrap();
+        assert_eq!(output.display_text(), summary.reasoning);
         let Some(ReasoningContinuation::Blocks(continuation)) = output.continuation else {
             panic!("expected structured reasoning continuation");
         };
         assert_eq!(continuation.len(), 3);
-        assert_eq!(text, "WorkingDone.I skipped one part.");
+        assert_eq!(summary.text, "WorkingDone.I skipped one part.");
         assert_eq!(
-            phases,
+            summary.phases,
             [ModelOutputPhase::Commentary, ModelOutputPhase::FinalAnswer]
         );
-        assert_eq!(completions, 3);
-        let usage = finish_usage.unwrap();
+        assert_eq!(summary.completions, 3);
+        let usage = summary.finish_usage.unwrap();
         assert_eq!(usage.total_tokens, 16);
         assert_eq!(usage.completion_tokens, 7);
         assert_eq!(usage.reasoning_tokens, Some(4));
         assert_eq!(usage.cache_read_input_tokens, Some(3));
 
-        let response =
-            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
-        let mut text_stream = stream_with_contract(response, "fixture", contract);
-        let mut full_text = String::new();
-        while let Some(chunk) = text_stream.next().await {
-            full_text.push_str(&chunk.unwrap().delta);
-        }
-        assert_eq!(full_text, text);
+        let full_text =
+            collect_chat_text(stream_with_contract(test_sse(&events), "fixture", contract))
+                .await
+                .unwrap();
+        assert_eq!(full_text, summary.text);
     }
 }
 
@@ -683,39 +703,23 @@ async fn responses_preserve_id_only_calls_and_wait_for_late_tool_metadata() {
             {"id":"fc_2","type":"function_call","call_id":"call_2","name":"second","arguments":{"n":2}}
         ]}}),
     ];
-    let sse = events
-        .iter()
-        .map(|event| format!("data: {event}\n\n"))
-        .collect::<String>();
-    let response = crate::http::ModelHttpResponse::test_response(http::Response::new(sse));
-    let mut stream = model_blocks(response, ResponsesModelBlocks::openrouter());
-    let mut calls = Vec::new();
-    let mut arguments = String::new();
-    let mut completed_arguments = Vec::new();
-    while let Some(event) = stream.next().await {
-        match event.unwrap() {
-            ModelBlockStreamEvent::BlockStarted(block) => {
-                let tool = block.tool_call.unwrap();
-                calls.push((tool.index, tool.call_id.unwrap(), tool.tool_name.unwrap()));
-            }
-            ModelBlockStreamEvent::BlockDelta {
-                delta: ModelBlockDelta::ToolArguments { delta },
-                ..
-            } => arguments.push_str(&delta),
-            ModelBlockStreamEvent::BlockCompleted(_) => {
-                completed_arguments.push(std::mem::take(&mut arguments))
-            }
-            _ => {}
-        }
-    }
+    let summary = collect_summary(model_blocks(
+        test_sse(&events),
+        ResponsesModelBlocks::openrouter(),
+    ))
+    .await;
     assert_eq!(
-        calls,
+        summary
+            .calls
+            .into_iter()
+            .map(|(idx, call_id, name, _)| (idx, call_id, name.unwrap()))
+            .collect::<Vec<_>>(),
         [
             (0, "call_1".into(), "first".into()),
             (1, "call_2".into(), "second".into())
         ]
     );
-    assert_eq!(completed_arguments, [r#"{"n":1}"#, r#"{"n":2}"#]);
+    assert_eq!(summary.completed_arguments, [r#"{"n":1}"#, r#"{"n":2}"#]);
 }
 
 #[tokio::test]
@@ -839,4 +843,72 @@ async fn responses_commits_phase_from_item_done_or_terminal_snapshot() {
             assert_eq!(observed, expected);
         }
     }
+}
+
+#[tokio::test]
+async fn official_responses_preserve_explicit_terminal_status_over_error_fields_and_sse_edges() {
+    use crate::http::ModelHttpResponse;
+    use crate::test_support::{
+        assert_invalid_sse_json, assert_text_delta, collect_model_events, post_test_json,
+        MockHttpServer, MockResponse,
+    };
+    use talos_error::ErrorCode;
+
+    for (body, expected_code, expected_status) in [
+        (
+            r#"{"status":"failed","error":{"code":"insufficient_quota"}}"#,
+            ErrorCode::UsageLimitExceeded,
+            "failed",
+        ),
+        (
+            r#"{"status":"cancelled","error":{"code":"insufficient_quota"}}"#,
+            ErrorCode::Cancelled,
+            "cancelled",
+        ),
+    ] {
+        let server = MockHttpServer::start(vec![MockResponse::json(body)]).await;
+        let response: ModelHttpResponse = post_test_json(
+            server.url_with_path("responses"),
+            crate::LlmProtocol::Responses,
+            false,
+        )
+        .await;
+        let context = response.request_context();
+        let parsed = response.json("OpenAI response decoding").await.unwrap();
+        let error = official_chat_response(parsed)
+            .map_err(|error| error.context(context))
+            .unwrap_err();
+        assert_eq!(error.error_code(), expected_code);
+        assert!(error
+            .diagnostic_message()
+            .contains(&format!("upstream_status={expected_status}")));
+        assert_eq!(server.finish().await.len(), 1);
+    }
+
+    let body = r#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"error":{"code":"insufficient_quota"}}"#;
+    let response = official_chat_response(serde_json::from_str(body).unwrap()).unwrap();
+    assert_eq!(response.finish_reason.as_deref(), Some("length"));
+
+    let split_server = MockHttpServer::start(vec![MockResponse::sse_chunks(vec![
+        r#"data: {"type":"response.output_text.delta","output_index":0,"delta":"he"#.to_string(),
+        "llo\"}\n\n".to_string(),
+        "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n".to_string(),
+    ])])
+    .await;
+    let events = collect_model_events(model_blocks_with_contract(
+        post_test_json(split_server.url(), crate::LlmProtocol::Responses, true).await,
+        ResponsesModelBlocks::openai(),
+        ResponsesContract::Official,
+    ))
+    .await;
+    assert_text_delta(&events, "openai-response-0-text", "hello");
+
+    assert_invalid_sse_json(|url| async move {
+        model_blocks_with_contract(
+            post_test_json(url, crate::LlmProtocol::Responses, true).await,
+            ResponsesModelBlocks::openai(),
+            ResponsesContract::Official,
+        )
+    })
+    .await;
 }

@@ -106,11 +106,7 @@ impl WorkerExecutionStore {
     ) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         // Reserve the writer before reading its binding, as for execution append.
-        sqlx::query("UPDATE sessions SET generation=generation WHERE session_id=?")
-            .bind(&params.session.session_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        Self::reserve_writer_binding(&mut tx, &params.session).await?;
         let generation = Self::title_generation(&mut tx, params).await?;
         sqlx::query("INSERT INTO session_title_results(session_id,generation,turn_id,result_json) VALUES(?,?,?,?)")
             .bind(&params.session.session_id).bind(generation as i64).bind(&params.identity.turn_id).bind(encode(result)?).execute(&mut *tx).await.map_err(database_error)?;

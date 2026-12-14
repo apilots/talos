@@ -1,21 +1,21 @@
-use super::product_scope::{ProductJson, ProductQuery};
+use super::product_scope::ProductQuery;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use serde::Deserialize;
 
 use talos_auth::RequestIdentity;
 use talos_error::TalosError;
-use talos_types::{
-    MemoryFileReadRequest, MemoryFileReadResponse, MemoryFileWriteRequest, MemoryFileWriteResponse,
-    MemoryGetRequest, MemoryGetResponse, MemoryKind, MemorySearchRequest, MemorySearchResponse,
-};
+use talos_types::{MemoryKind, MemorySearchRequest, MemorySearchResponse};
 
 use super::errors::{ApiError, JsonResponse};
 use super::state::HttpApiState;
 
 gateway_http_handlers! {
     product_query pub(super) list_memory_files_handler => list_memory_files;
+    path_product_query pub(super) get_memory_file_handler => read_memory_file [date];
+    path_product_json_match pub(super) put_memory_file_handler => write_memory_file [date];
+    path_product_query pub(super) get_memory_handler => get_memory [memory_id];
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -46,31 +46,6 @@ impl super::product_scope::ScopedRequest for MemorySearchHttpQuery {
         .node_id;
         Ok(self)
     }
-}
-
-pub(super) async fn get_memory_file_handler(
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(date): Path<String>,
-) -> Result<JsonResponse<MemoryFileReadResponse>, ApiError> {
-    let request = MemoryFileReadRequest {
-        node_id: target.node_id,
-        date,
-    };
-    gateway_http_handler!(@respond state, auth, read_memory_file, request)
-}
-
-pub(super) async fn put_memory_file_handler(
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(date): Path<String>,
-    ProductJson(request): ProductJson<MemoryFileWriteRequest>,
-) -> Result<JsonResponse<MemoryFileWriteResponse>, ApiError> {
-    if request.date != date {
-        return Err(ApiError::new(talos_error::ErrorCode::InvalidRequest));
-    }
-    gateway_http_handler!(@respond state, auth, write_memory_file, request)
 }
 
 pub(super) async fn search_memory_files_handler(
@@ -107,17 +82,4 @@ fn parse_memory_kinds(value: &str) -> Result<Vec<MemoryKind>, ApiError> {
             ))),
         })
         .collect()
-}
-
-pub(super) async fn get_memory_handler(
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(memory_id): Path<String>,
-) -> Result<JsonResponse<MemoryGetResponse>, ApiError> {
-    let request = MemoryGetRequest {
-        node_id: target.node_id,
-        memory_id,
-    };
-    gateway_http_handler!(@respond state, auth, get_memory, request)
 }

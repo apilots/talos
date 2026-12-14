@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talos_config::{RuntimeEnv, WebSearchProviderConfig, WebSearchToolConfig};
 use talos_error::{TalosError, TalosResult};
@@ -17,17 +18,24 @@ fn default_limit() -> usize {
     DEFAULT_RESULT_LIMIT
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 /// Provider-neutral input accepted by the Web Search runtime.
 pub struct WebSearchRequest {
+    /// Search query text.
     pub query: String,
+    /// Optional domain allowlist.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Optional domain blocklist.
     #[serde(default)]
     pub blocked_domains: Vec<String>,
+    /// Requested freshness window in days. The structured response reports whether the selected provider applied it.
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub recency_days: Option<u32>,
+    /// Maximum number of hits to return.
     #[serde(default = "default_limit")]
+    #[schemars(range(min = 1, max = 20))]
     pub limit: usize,
 }
 

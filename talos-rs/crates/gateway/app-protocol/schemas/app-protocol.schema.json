@@ -22392,6 +22392,15 @@
     "computer_list_response": {
       "$ref": "#/definitions/ComputerListResponse"
     },
+    "config_delete_response": {
+      "$ref": "#/definitions/ConfigDeleteResponse"
+    },
+    "config_reload_response": {
+      "$ref": "#/definitions/ConfigReloadResponse"
+    },
+    "config_response": {
+      "$ref": "#/definitions/ConfigResponse"
+    },
     "created_node": {
       "$ref": "#/definitions/CreatedNode"
     },
@@ -22439,6 +22448,15 @@
     },
     "file_upload_response": {
       "$ref": "#/definitions/FileUploadResponse"
+    },
+    "fs_directory_create_response": {
+      "$ref": "#/definitions/FsDirectoryCreateResponse"
+    },
+    "fs_directory_read_response": {
+      "$ref": "#/definitions/FsDirectoryReadResponse"
+    },
+    "git_checkout_response": {
+      "$ref": "#/definitions/GitCheckoutResponse"
     },
     "goal_action": {
       "$ref": "#/definitions/GoalAction"
@@ -22491,6 +22509,21 @@
     "mcp_server_list_response": {
       "$ref": "#/definitions/McpServerListResponse"
     },
+    "memory_file_list_response": {
+      "$ref": "#/definitions/MemoryFileListResponse"
+    },
+    "memory_file_read_response": {
+      "$ref": "#/definitions/MemoryFileReadResponse"
+    },
+    "memory_file_write_response": {
+      "$ref": "#/definitions/MemoryFileWriteResponse"
+    },
+    "memory_get_response": {
+      "$ref": "#/definitions/MemoryGetResponse"
+    },
+    "memory_search_response": {
+      "$ref": "#/definitions/MemorySearchResponse"
+    },
     "message_queue": {
       "$ref": "#/definitions/MessageQueue"
     },
@@ -22515,6 +22548,9 @@
     "message_queue_update_request": {
       "$ref": "#/definitions/MessageQueueUpdateRequest"
     },
+    "model_list_response": {
+      "$ref": "#/definitions/ModelListResponse"
+    },
     "node_credential": {
       "$ref": "#/definitions/NodeCredential"
     },
@@ -22527,8 +22563,59 @@
     "personal_agent_info": {
       "$ref": "#/definitions/PersonalAgentInfo"
     },
+    "plugin_disable_response": {
+      "$ref": "#/definitions/PluginDisableResponse"
+    },
+    "plugin_enable_response": {
+      "$ref": "#/definitions/PluginEnableResponse"
+    },
+    "plugin_install_response": {
+      "$ref": "#/definitions/PluginInstallResponse"
+    },
+    "plugin_list_response": {
+      "$ref": "#/definitions/PluginListResponse"
+    },
+    "plugin_read_response": {
+      "$ref": "#/definitions/PluginReadResponse"
+    },
+    "plugin_search_response": {
+      "$ref": "#/definitions/PluginSearchResponse"
+    },
+    "plugin_source_add_response": {
+      "$ref": "#/definitions/PluginSourceAddResponse"
+    },
+    "plugin_source_list_response": {
+      "$ref": "#/definitions/PluginSourceListResponse"
+    },
+    "plugin_source_refresh_response": {
+      "$ref": "#/definitions/PluginSourceRefreshResponse"
+    },
+    "plugin_source_remove_response": {
+      "$ref": "#/definitions/PluginSourceRemoveResponse"
+    },
+    "plugin_uninstall_response": {
+      "$ref": "#/definitions/PluginUninstallResponse"
+    },
+    "plugin_update_response": {
+      "$ref": "#/definitions/PluginUpdateResponse"
+    },
     "profile_read_response": {
       "$ref": "#/definitions/ProfileReadResponse"
+    },
+    "project_create_response": {
+      "$ref": "#/definitions/ProjectCreateResponse"
+    },
+    "project_delete_response": {
+      "$ref": "#/definitions/ProjectDeleteResponse"
+    },
+    "project_list_response": {
+      "$ref": "#/definitions/ProjectListResponse"
+    },
+    "project_patch_response": {
+      "$ref": "#/definitions/ProjectPatchResponse"
+    },
+    "project_read_response": {
+      "$ref": "#/definitions/ProjectReadResponse"
     },
     "queued_message_source": {
       "$ref": "#/definitions/QueuedMessageSource"
@@ -22557,6 +22644,18 @@
     "session_automation_snapshot": {
       "$ref": "#/definitions/SessionAutomationSnapshot"
     },
+    "session_clear_response": {
+      "$ref": "#/definitions/SessionClearResponse"
+    },
+    "session_close_response": {
+      "$ref": "#/definitions/SessionCloseResponse"
+    },
+    "session_compact_response": {
+      "$ref": "#/definitions/SessionCompactResponse"
+    },
+    "session_delete_response": {
+      "$ref": "#/definitions/SessionDeleteResponse"
+    },
     "session_get_response": {
       "$ref": "#/definitions/SessionGetResponse"
     },
@@ -22565,6 +22664,9 @@
     },
     "session_history_response": {
       "$ref": "#/definitions/SessionHistoryResponse"
+    },
+    "session_info": {
+      "$ref": "#/definitions/SessionInfo"
     },
     "session_list_response": {
       "$ref": "#/definitions/SessionListResponse"
@@ -22577,6 +22679,21 @@
     },
     "session_subagents_response": {
       "$ref": "#/definitions/SessionSubagentsResponse"
+    },
+    "session_update_response": {
+      "$ref": "#/definitions/SessionUpdateResponse"
+    },
+    "skills_list_response": {
+      "$ref": "#/definitions/SkillsListResponse"
+    },
+    "skills_read_response": {
+      "$ref": "#/definitions/SkillsReadResponse"
+    },
+    "skills_resolve_response": {
+      "$ref": "#/definitions/SkillsResolveResponse"
+    },
+    "skills_suggest_response": {
+      "$ref": "#/definitions/SkillsSuggestResponse"
     },
     "start_turn_request": {
       "$ref": "#/definitions/StartTurnRequest"
@@ -22628,6 +22745,18 @@
     },
     "worker_runtime_settings_response": {
       "$ref": "#/definitions/WorkerRuntimeSettingsResponse"
+    },
+    "workspace_doc_list_response": {
+      "$ref": "#/definitions/WorkspaceDocListResponse"
+    },
+    "workspace_doc_read_response": {
+      "$ref": "#/definitions/WorkspaceDocReadResponse"
+    },
+    "workspace_doc_write_response": {
+      "$ref": "#/definitions/WorkspaceDocWriteResponse"
+    },
+    "workspace_info_response": {
+      "$ref": "#/definitions/WorkspaceInfoResponse"
     }
   },
   "required": [
@@ -22671,6 +22800,9 @@
     "cloud_login_status_response",
     "collaboration_tool_result",
     "computer_list_response",
+    "config_delete_response",
+    "config_reload_response",
+    "config_response",
     "created_node",
     "delete_computer_response",
     "desktop_open_request",
@@ -22687,6 +22819,9 @@
     "file_read_response",
     "file_update_response",
     "file_upload_response",
+    "fs_directory_create_response",
+    "fs_directory_read_response",
+    "git_checkout_response",
     "goal_action",
     "goal_pause_reason",
     "goal_status",
@@ -22704,6 +22839,11 @@
     "mcp_authentication_response",
     "mcp_authentication_start_response",
     "mcp_server_list_response",
+    "memory_file_list_response",
+    "memory_file_read_response",
+    "memory_file_write_response",
+    "memory_get_response",
+    "memory_search_response",
     "message_queue",
     "message_queue_add_request",
     "message_queue_changed_notification",
@@ -22712,11 +22852,29 @@
     "message_queue_reorder_request",
     "message_queue_start_request",
     "message_queue_update_request",
+    "model_list_response",
     "node_credential",
     "node_info",
     "pending_user_action",
     "personal_agent_info",
+    "plugin_disable_response",
+    "plugin_enable_response",
+    "plugin_install_response",
+    "plugin_list_response",
+    "plugin_read_response",
+    "plugin_search_response",
+    "plugin_source_add_response",
+    "plugin_source_list_response",
+    "plugin_source_refresh_response",
+    "plugin_source_remove_response",
+    "plugin_uninstall_response",
+    "plugin_update_response",
     "profile_read_response",
+    "project_create_response",
+    "project_delete_response",
+    "project_list_response",
+    "project_patch_response",
+    "project_read_response",
     "queued_message_source",
     "recover_timeline_request",
     "retry_turn_request",
@@ -22726,13 +22884,23 @@
     "session_activity_response",
     "session_automation_read_request",
     "session_automation_snapshot",
+    "session_clear_response",
+    "session_close_response",
+    "session_compact_response",
+    "session_delete_response",
     "session_get_response",
     "session_goal",
     "session_history_response",
+    "session_info",
     "session_list_response",
     "session_loop",
     "session_rebuild_view_response",
     "session_subagents_response",
+    "session_update_response",
+    "skills_list_response",
+    "skills_read_response",
+    "skills_resolve_response",
+    "skills_suggest_response",
     "start_turn_request",
     "start_turn_response",
     "submit_turn_input_request",
@@ -22749,7 +22917,11 @@
     "trajectory_readturn_response",
     "user_current_response",
     "worker_runtime_candidate",
-    "worker_runtime_settings_response"
+    "worker_runtime_settings_response",
+    "workspace_doc_list_response",
+    "workspace_doc_read_response",
+    "workspace_doc_write_response",
+    "workspace_info_response"
   ],
   "title": "AppProtocolSchemaRoot",
   "type": "object"

@@ -7,6 +7,40 @@ use super::{
     IdempotencyReservation, IdempotentCommand,
 };
 use crate::session::DatabaseSessionStore;
+use crate::sqlite_helpers::{sqlite_str_enum, StorageRowExt};
+
+const ERR_IDEMPOTENCY: &str = "idempotency record is missing; technical details were withheld.";
+
+sqlite_str_enum!(
+    parse_command,
+    IdempotentCommand,
+    "unknown idempotent command; technical details were withheld.",
+    {
+        "turn_submission" => IdempotentCommand::TurnSubmission,
+        "turn_input" => IdempotentCommand::TurnInput,
+    }
+);
+
+sqlite_str_enum!(
+    parse_status,
+    StoredStatus,
+    "unknown idempotency status; technical details were withheld.",
+    {
+        "reserved" => StoredStatus::Reserved,
+        "completed" => StoredStatus::Completed,
+    }
+);
+
+sqlite_str_enum!(
+    parse_outcome,
+    TurnCommandStatus,
+    "unknown Turn command outcome; technical details were withheld.",
+    {
+        "accepted" => TurnCommandStatus::Accepted,
+        "failed" => TurnCommandStatus::Failed,
+        "failed_no_first_event" => TurnCommandStatus::FailedNoFirstEvent,
+    }
+);
 
 #[path = "idempotency_release.rs"]
 mod command_release;
@@ -317,42 +351,14 @@ async fn reclaim(
 }
 
 fn parse_record(row: &Row) -> TalosResult<StoredRecord> {
-    let command = match required_string(row, "command")?.as_str() {
-        "turn_submission" => IdempotentCommand::TurnSubmission,
-        "turn_input" => IdempotentCommand::TurnInput,
-        command => {
-            return Err(TalosError::internal(
-                "unknown idempotent command; technical details were withheld.",
-            )
-            .context(format!("unknown idempotent command: {command}")))
-        }
-    };
-    let status = match required_string(row, "status")?.as_str() {
-        "reserved" => StoredStatus::Reserved,
-        "completed" => StoredStatus::Completed,
-        status => {
-            return Err(TalosError::internal(
-                "unknown idempotency status; technical details were withheld.",
-            )
-            .context(format!("unknown idempotency status: {status}")))
-        }
-    };
+    let command = parse_command(&row.req_non_empty("command", ERR_IDEMPOTENCY)?)?;
+    let status = parse_status(&row.req_non_empty("status", ERR_IDEMPOTENCY)?)?;
     let outcome = row
-        .get_string("outcome")
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| match value.as_str() {
-            "accepted" => Ok(TurnCommandStatus::Accepted),
-            "failed" => Ok(TurnCommandStatus::Failed),
-            "failed_no_first_event" => Ok(TurnCommandStatus::FailedNoFirstEvent),
-            outcome => Err(TalosError::internal(
-                "unknown Turn command outcome; technical details were withheld.",
-            )
-            .context(format!("unknown Turn command outcome: {outcome}"))),
-        })
+        .opt_non_empty("outcome")
+        .as_deref()
+        .map(parse_outcome)
         .transpose()?;
-    let lease_id = row
-        .get_string("lease_id")
-        .filter(|value| !value.trim().is_empty());
+    let lease_id = row.opt_non_empty("lease_id");
     let lease_expires_at = row.get_i64("lease_expires_at").filter(|value| *value > 0);
     match status {
         StoredStatus::Reserved if lease_id.is_none() || lease_expires_at.is_none() => {
@@ -369,22 +375,20 @@ fn parse_record(row: &Row) -> TalosResult<StoredRecord> {
     }
     Ok(StoredRecord {
         record: IdempotencyRecord {
-            session_id: required_string(row, "session_id")?,
+            session_id: row.req_non_empty("session_id", ERR_IDEMPOTENCY)?,
             command,
-            idempotency_key: required_string(row, "idempotency_key")?,
-            request_hash: required_string(row, "request_hash")?,
-            request_id: required_string(row, "request_id")?,
-            turn_id: required_string(row, "turn_id")?,
-            message_id: row
-                .get_string("message_id")
-                .filter(|value| !value.trim().is_empty()),
+            idempotency_key: row.req_non_empty("idempotency_key", ERR_IDEMPOTENCY)?,
+            request_hash: row.req_non_empty("request_hash", ERR_IDEMPOTENCY)?,
+            request_id: row.req_non_empty("request_id", ERR_IDEMPOTENCY)?,
+            turn_id: row.req_non_empty("turn_id", ERR_IDEMPOTENCY)?,
+            message_id: row.opt_non_empty("message_id"),
             outcome,
             committed_event_seq: row
                 .get_i64("committed_event_seq")
                 .filter(|value| *value > 0),
             lease_expires_at,
-            created_at: required_i64(row, "created_at")?,
-            updated_at: required_i64(row, "updated_at")?,
+            created_at: row.req_i64("created_at", ERR_IDEMPOTENCY)?,
+            updated_at: row.req_i64("updated_at", ERR_IDEMPOTENCY)?,
             record_expires_at: row.get_i64("record_expires_at").filter(|value| *value > 0),
         },
         status,
@@ -447,22 +451,4 @@ fn validate_nonempty(name: &str, value: &str) -> TalosResult<()> {
         );
     }
     Ok(())
-}
-
-fn required_string(row: &Row, column: &str) -> TalosResult<String> {
-    crate::sqlite_helpers::required_non_empty_string(
-        row,
-        column,
-        "idempotency record is missing; technical details were withheld.",
-        "idempotency record",
-    )
-}
-
-fn required_i64(row: &Row, column: &str) -> TalosResult<i64> {
-    crate::sqlite_helpers::required_i64(
-        row,
-        column,
-        "idempotency record is missing; technical details were withheld.",
-        "idempotency record",
-    )
 }

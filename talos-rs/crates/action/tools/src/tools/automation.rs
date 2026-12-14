@@ -2,13 +2,12 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
-    AgentCaller, AutomationAction, AutomationControlResult, AutomationModelRequest, LoopAction,
-    LoopWakeDecision,
+    AutomationAction, AutomationControlResult, AutomationModelRequest, LoopAction, LoopWakeDecision,
 };
 
 use crate::output_budget::{bounded_json, MAX_MODEL_TOOL_BYTES};
 use crate::spec::{ToolBehaviorFlags, ToolParallelism};
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 
 // Leave room for the existing result envelope in the final model projection.
 const MAX_RESULT_BYTES: usize = MAX_MODEL_TOOL_BYTES * 3 / 4;
@@ -28,7 +27,7 @@ impl Tool for AutomationTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(AutomationAction)).ok()?;
+        let mut schema = json_schema_for::<AutomationAction>();
         // Providers inspect direct properties to distinguish objects from strings.
         // Keep the generated tagged-union constraints and shared definitions.
         let action_variants: Vec<Value> = schema
@@ -71,7 +70,10 @@ impl Tool for AutomationTool {
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
         let action = action(&input)?;
-        let caller = trusted_caller(&context)?;
+        let caller = context.trusted_caller(
+            ErrorCode::ToolExecutionFailed,
+            "Automation requires a trusted active Session, Turn and Agent",
+        )?;
         let call_id = context
             .current_call_id()
             .filter(|value| !value.trim().is_empty())
@@ -171,24 +173,6 @@ fn action(input: &Value) -> TalosResult<AutomationAction> {
         _ => {}
     }
     Ok(action)
-}
-
-fn trusted_caller(context: &ToolContext) -> TalosResult<AgentCaller> {
-    let turn_id = context.turn_id().filter(|value| !value.trim().is_empty());
-    let agent_id = context.agent_id().filter(|value| !value.trim().is_empty());
-    match (turn_id, agent_id) {
-        (Some(turn_id), Some(agent_id)) if !context.session_id().trim().is_empty() => {
-            Ok(AgentCaller {
-                session_id: context.session_id().into(),
-                turn_id: turn_id.into(),
-                agent_id: agent_id.into(),
-            })
-        }
-        _ => Err(TalosError::new(
-            ErrorCode::ToolExecutionFailed,
-            "Automation requires a trusted active Session, Turn and Agent",
-        )),
-    }
 }
 
 #[cfg(test)]

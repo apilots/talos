@@ -3,8 +3,9 @@ use super::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};
 use agent_client::{AgentEnvironmentClient, AgentTlsTrust, RemoteAgentClient};
 use agent_pb::agent_harness_rpc_server::AgentHarnessRpcServer;
 use agent_protocol::{
-    AgentHarness, AgentRunExecution, AgentRunSettlementReceiver, LeaseValidity, NodeAuth,
-    Registration, SessionExecutionState, SessionHistoryCursor,
+    AgentHarness, AgentProgressEventReceiver, AgentRunExecution, AgentRunParams,
+    AgentRunSettlementReceiver, LeaseValidity, NodeAuth, Registration, SessionExecutionState,
+    SessionHistoryCursor,
 };
 use std::sync::{atomic::Ordering, Arc, RwLock};
 use std::time::Duration;
@@ -28,11 +29,79 @@ mod connect;
 mod replay;
 
 fn config(home: &std::path::Path) -> Arc<RwLock<Config>> {
+    config_with_workspace(home, "/tmp")
+}
+
+fn config_with_workspace(
+    home: &std::path::Path,
+    workspace_root: impl AsRef<std::path::Path>,
+) -> Arc<RwLock<Config>> {
     Arc::new(RwLock::new(
         Config::default()
             .with_runtime_paths(TalosPaths::from_home(home.to_owned()))
-            .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp")),
+            .with_workspace_definition(WorkspaceDefinition::new(
+                "workspace-1",
+                workspace_root.as_ref(),
+            )),
     ))
+}
+
+fn embedded_auth() -> NodeAuth {
+    NodeAuth {
+        node_id: "embedded".into(),
+        token: "private-process-credential".into(),
+    }
+}
+
+fn embedded_pb_auth() -> Option<agent_pb::NodeAuth> {
+    Some(agent_protocol::node_pb::encode_auth(embedded_auth()))
+}
+
+async fn drain_finished(
+    mut events: AgentProgressEventReceiver,
+    settlement: AgentRunSettlementReceiver,
+) -> Result<(), talos_error::TalosError> {
+    while events.recv().await.is_some() {}
+    match settlement.recv().await.unwrap() {
+        AgentRunSettlement::Finished { result, .. } => result,
+        _ => panic!("expected finished settlement"),
+    }
+}
+
+async fn wait_until<F, Fut>(mut ready: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !ready().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn expect_start_error(
+    client: &RemoteAgentClient,
+    params: AgentRunParams,
+    expected: ErrorCode,
+    msg: &str,
+) {
+    let error = client.start(params).await.err().expect(msg);
+    assert!(error.is_code(expected));
+}
+
+async fn start_and_release_one(
+    client: &RemoteAgentClient,
+    provider: &FakeProvider,
+    params: AgentRunParams,
+) -> AgentRunSettlement {
+    let run = client.start(params).await.unwrap();
+    run.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    provider.release.notify_one();
+    run.settlement.recv().await.unwrap()
 }
 
 fn auth() -> NodeAuth {
@@ -155,11 +224,7 @@ async fn serve(
 ) -> (RemoteAgentClient, AgentHarnessRpcAdapter, TlsServer) {
     let adapter = AgentHarnessRpcAdapter::new(crate::ingress::WorkerExecution::new(
         auth().node_id,
-        Arc::new(RwLock::new(
-            Config::default()
-                .with_runtime_paths(TalosPaths::from_home(home.path().to_owned()))
-                .with_workspace_definition(WorkspaceDefinition::new("workspace-1", workspace_root)),
-        )),
+        config_with_workspace(home.path(), workspace_root),
         vec![(TEST_AGENT_ID.into(), harness)],
     ));
     let adapter = match binder {
@@ -326,7 +391,7 @@ async fn direct_and_tls_rpc_use_the_same_paused_harness_execution() {
     ));
 
     let (client, _, server) = serve(home, harness, None, "/tmp".into()).await;
-    let mut remote = client
+    let remote = client
         .start(run_params(identity.clone(), "message-1"))
         .await
         .unwrap();
@@ -342,11 +407,7 @@ async fn direct_and_tls_rpc_use_the_same_paused_harness_execution() {
     remote.admission.permit.consume().await.unwrap();
     provider.wait_started().await;
     provider.release.notify_waiters();
-    while remote.events.recv().await.is_some() {}
-    assert!(matches!(
-        remote.settlement.recv().await.unwrap(),
-        AgentRunSettlement::Finished { .. }
-    ));
+    let _ = drain_finished(remote.events, remote.settlement).await;
     let title = client
         .generate_session_title(agent_protocol::AgentSessionTitleParams {
             session: session_params(),
@@ -368,7 +429,7 @@ async fn rpc_input_commit_and_new_client_interrupt_keep_cleanup_conservative() {
     let provider = FakeProvider::new(FakeMode::Input);
     let (client, _, server) = server(&provider).await;
     let identity = AgentTurnRef::new("session-1", "turn-input");
-    let (mut events, settlement) = start_live(
+    let (events, settlement) = start_live(
         &client,
         &provider,
         run_params(identity.clone(), "message-1"),
@@ -383,11 +444,7 @@ async fn rpc_input_commit_and_new_client_interrupt_keep_cleanup_conservative() {
 
     deliver_input(&client, &provider, input_params(&identity, "message-2")).await;
     assert!(provider.input_received.load(Ordering::Acquire));
-    while events.recv().await.is_some() {}
-    assert!(matches!(
-        settlement.recv().await.unwrap(),
-        AgentRunSettlement::Finished { .. }
-    ));
+    let _ = drain_finished(events, settlement).await;
     server.close().await;
 }
 
@@ -488,34 +545,26 @@ async fn local_host_execution_survives_cloud_lease_revocation_and_reconnect_drai
     .await;
     adapter.clear_registration();
     adapter.drain_disconnected().await.unwrap();
-    let error = match remote
-        .start(run_params(
-            AgentTurnRef::new("session-2", "remote-turn"),
-            "message-2",
-        ))
-        .await
-    {
-        Err(error) => error,
-        Ok(_) => panic!("revoked cloud credential was accepted"),
-    };
-    assert!(error.is_code(ErrorCode::Unauthenticated));
+    expect_start_error(
+        &remote,
+        run_params(AgentTurnRef::new("session-2", "remote-turn"), "message-2"),
+        ErrorCode::Unauthenticated,
+        "revoked cloud credential was accepted",
+    )
+    .await;
     provider.release.notify_waiters();
     let AgentRunSettlement::Finished { result, .. } = settlement.recv().await.unwrap() else {
         panic!("local Turn did not finish");
     };
     assert!(result.is_ok());
     adapter.execution().clear_local_auth();
-    let error = match local
-        .start(run_params(
-            AgentTurnRef::new("session-3", "closed-host"),
-            "message-3",
-        ))
-        .await
-    {
-        Err(error) => error,
-        Ok(_) => panic!("closed host credential was accepted"),
-    };
-    assert!(error.is_code(ErrorCode::Unauthenticated));
+    expect_start_error(
+        &local,
+        run_params(AgentTurnRef::new("session-3", "closed-host"), "message-3"),
+        ErrorCode::Unauthenticated,
+        "closed host credential was accepted",
+    )
+    .await;
     server.close().await;
 }
 
@@ -573,28 +622,16 @@ async fn rpc_rejects_wrong_lease_and_dropped_admission_has_no_provider_effect() 
         .await
         .unwrap();
     drop(execution);
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let state = execution_state(&client).await;
-            if state.coordinator_id.is_none() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_until(|| async { execution_state(&client).await.coordinator_id.is_none() }).await;
     assert!(!provider.started.load(Ordering::Acquire));
 
-    let base = client
-        .start(run_params(AgentTurnRef::new("session-1", "base"), "base"))
-        .await
-        .unwrap();
-    base.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    provider.release.notify_one();
-    let history_cursor =
-        commit_received_settlement(&client, base.settlement.recv().await.unwrap()).await;
+    let settlement = start_and_release_one(
+        &client,
+        &provider,
+        run_params(AgentTurnRef::new("session-1", "base"), "base"),
+    )
+    .await;
+    let history_cursor = commit_received_settlement(&client, settlement).await;
 
     let shared = execution_state(&client).await;
     provider.started.store(false, Ordering::Release);
@@ -608,16 +645,7 @@ async fn rpc_rejects_wrong_lease_and_dropped_admission_has_no_provider_effect() 
     );
     attempted.context.history_cursor = Some(history_cursor.clone());
     drop(other.start(attempted).await.unwrap());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if execution_state(&client).await == shared {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_until(|| async { execution_state(&client).await == shared }).await;
     assert!(!provider.started.load(Ordering::Acquire));
     drop(other);
 
@@ -626,12 +654,8 @@ async fn rpc_rejects_wrong_lease_and_dropped_admission_has_no_provider_effect() 
         "original coordinator continues",
     );
     retry.context.history_cursor = Some(history_cursor);
-    let run = client.start(retry).await.unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    provider.release.notify_one();
     assert!(matches!(
-        run.settlement.recv().await.unwrap(),
+        start_and_release_one(&client, &provider, retry).await,
         AgentRunSettlement::Finished { .. }
     ));
     let endpoint = server.endpoint.clone();
@@ -706,10 +730,7 @@ async fn library_client_in(
         vec![(TEST_AGENT_ID.into(), durable)],
     );
 
-    let auth = NodeAuth {
-        node_id: "embedded".into(),
-        token: "private-process-credential".into(),
-    };
+    let auth = embedded_auth();
     execution.install_local_auth(&auth).unwrap();
     let adapter = AgentHarnessRpcAdapter::new(execution.clone());
     let adapter = match &binder {
@@ -737,7 +758,7 @@ async fn foreign_read_preserves_pending_admission_and_observes_the_next_handoff(
     let mut previous: Option<AgentTurnRef> = None;
     for (writer, reader, turn) in [(&first, &second, "first"), (&second, &first, "second")] {
         let identity = AgentTurnRef::new("session-1", turn);
-        let mut run = writer
+        let run = writer
             .start(run_params(identity.clone(), turn))
             .await
             .unwrap();
@@ -753,11 +774,7 @@ async fn foreign_read_preserves_pending_admission_and_observes_the_next_handoff(
             matches!(reader.start(run_params(AgentTurnRef::new("session-1", "contender"), "unexpected")).await, Err(error) if error.is_code(ErrorCode::SessionHeld))
         );
         run.admission.permit.consume().await.unwrap();
-        while run.events.recv().await.is_some() {}
-        assert!(matches!(
-            run.settlement.recv().await.unwrap(),
-            AgentRunSettlement::Finished { result: Ok(()), .. }
-        ));
+        drain_finished(run.events, run.settlement).await.unwrap();
         previous = Some(identity);
     }
     let read = execution_state(first.as_ref()).await;
@@ -792,7 +809,7 @@ async fn library_admission_preserves_the_gate_and_large_history_without_rpc() {
 async fn library_live_input_stays_paused_until_its_permit_is_consumed() {
     let (_home, provider, _adapter, client) = library_client(FakeMode::Input).await;
     let identity = AgentTurnRef::new("session-1", "local-input");
-    let (mut events, settlement) = start_live(
+    let (events, settlement) = start_live(
         client.as_ref(),
         &provider,
         run_params(identity.clone(), "first"),
@@ -804,11 +821,7 @@ async fn library_live_input_stays_paused_until_its_permit_is_consumed() {
         input_params(&identity, "second"),
     )
     .await;
-    while events.recv().await.is_some() {}
-    assert!(matches!(
-        settlement.recv().await.unwrap(),
-        AgentRunSettlement::Finished { result: Ok(()), .. }
-    ));
+    drain_finished(events, settlement).await.unwrap();
     assert!(provider.input_received.load(Ordering::Acquire));
     client.shutdown(Duration::from_secs(2)).await.unwrap();
 }
@@ -827,10 +840,7 @@ async fn rpc_interrupt_coordinator_gate_remains_a_preflight_status() {
     let result = AgentHarnessRpc::interrupt(
         &adapter,
         tonic::Request::new(agent_pb::InterruptRequest {
-            auth: Some(agent_pb::NodeAuth {
-                node_id: "embedded".into(),
-                token: "private-process-credential".into(),
-            }),
+            auth: embedded_pb_auth(),
             params: Some(agent_protocol::harness_pb::encode_interrupt_params(
                 interrupt_params(identity),
             )),
@@ -852,10 +862,7 @@ fn library_input_request(
     coordinator_id: String,
 ) -> agent_pb::SubmitInputRequest {
     agent_pb::SubmitInputRequest {
-        auth: Some(agent_pb::NodeAuth {
-            node_id: "embedded".into(),
-            token: "private-process-credential".into(),
-        }),
+        auth: embedded_pb_auth(),
         params: Some(agent_pb::SubmitInputParams {
             body: Some(agent_pb::submit_input_params::Body::Input(Box::new(
                 agent_protocol::harness_pb::encode_input_params(input_params(&identity, "input-1"))
@@ -895,7 +902,7 @@ async fn rpc_input_harness_rejection_remains_a_failure_payload() {
     use tokio_stream::StreamExt;
     let (_home, provider, adapter, client) = library_client(FakeMode::Release).await;
     let identity = AgentTurnRef::new("session-1", "turn-input-failure");
-    let (mut events, settlement) = start_live(
+    let (events, settlement) = start_live(
         client.as_ref(),
         &provider,
         run_params(identity.clone(), "message-1"),
@@ -933,11 +940,7 @@ async fn rpc_input_harness_rejection_remains_a_failure_payload() {
         .unwrap()
         .is_code(ErrorCode::InvalidRequest));
     client.interrupt(interrupt_params(identity)).await.unwrap();
-    while events.recv().await.is_some() {}
-    assert!(matches!(
-        settlement.recv().await.unwrap(),
-        AgentRunSettlement::Finished { .. }
-    ));
+    let _ = drain_finished(events, settlement).await;
 }
 
 #[tokio::test]
@@ -946,10 +949,7 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
     let (_home, provider, adapter, client) = library_client(FakeMode::Release).await;
     let request = |agent_id: &str, timeout_ms| {
         tonic::Request::new(agent_pb::ShutdownRequest {
-            auth: Some(agent_pb::NodeAuth {
-                node_id: "embedded".into(),
-                token: "private-process-credential".into(),
-            }),
+            auth: embedded_pb_auth(),
             params: Some(agent_pb::ShutdownParams {
                 agent_id: agent_id.into(),
                 timeout_ms,
@@ -961,7 +961,7 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
         .expect_err("Harness lookup is RPC preflight");
     assert!(agent_protocol::error_pb::decode_status(missing).is_code(ErrorCode::ResourceNotFound));
 
-    let (mut events, settlement) = start_live(
+    let (events, settlement) = start_live(
         client.as_ref(),
         &provider,
         run_params(AgentTurnRef::new("session-1", "turn-shutdown"), "message-1"),
@@ -989,11 +989,7 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
         Some(agent_pb::empty_response::Result::Completed(_))
     ));
     assert!(provider.shutdown_called.load(Ordering::Acquire));
-    while events.recv().await.is_some() {}
-    assert!(matches!(
-        settlement.recv().await.unwrap(),
-        AgentRunSettlement::Finished { .. }
-    ));
+    let _ = drain_finished(events, settlement).await;
     let removed = AgentHarnessRpc::shutdown(&adapter, request(TEST_AGENT_ID, 50))
         .await
         .expect_err("successful shutdown removes the exact Harness instance");

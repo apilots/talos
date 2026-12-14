@@ -45,30 +45,23 @@ async fn read(
     };
     gateway_http_handler!(@respond state, actor, read_agent, request)
 }
-async fn update(
-    State(state): State<Arc<HttpApiState>>,
-    actor: Extension<RequestIdentity>,
-    Path(agent_id): Path<String>,
-    Json(request): Json<AgentUpdateRequest>,
-) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
-    require_path(&agent_id, &request.agent_ref)?;
-    gateway_http_handler!(@respond state, actor, update_agent, request)
+macro_rules! agent_path_json {
+    ($name:ident => $gw:ident) => {
+        async fn $name(
+            State(state): State<Arc<HttpApiState>>,
+            actor: Extension<RequestIdentity>,
+            Path(agent_id): Path<String>,
+            Json(request): Json<http_request_type!($gw)>,
+        ) -> Result<JsonResponse<http_response_type!($gw)>, ApiError> {
+            if request.agent_ref.agent_id != agent_id {
+                return Err(ApiError::from_talos_error(talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Agent path does not match the request identity.",
+                )));
+            }
+            gateway_http_handler!(@respond state, actor, $gw, request)
+        }
+    };
 }
-async fn delete(
-    State(state): State<Arc<HttpApiState>>,
-    actor: Extension<RequestIdentity>,
-    Path(agent_id): Path<String>,
-    Json(request): Json<AgentDeleteRequest>,
-) -> Result<JsonResponse<AgentDeleteResponse>, ApiError> {
-    require_path(&agent_id, &request.agent_ref)?;
-    gateway_http_handler!(@respond state, actor, delete_agent, request)
-}
-fn require_path(agent_id: &str, target: &AgentRef) -> Result<(), ApiError> {
-    if target.agent_id != agent_id {
-        return Err(ApiError::from_talos_error(talos_error::TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "Agent path does not match the request identity.",
-        )));
-    }
-    Ok(())
-}
+agent_path_json!(update => update_agent);
+agent_path_json!(delete => delete_agent);

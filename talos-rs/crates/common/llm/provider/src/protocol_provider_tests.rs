@@ -1,12 +1,12 @@
 use super::*;
-use crate::test_support::{read_http_request, request_parts};
+use crate::test_support::{collect_chat_text, MockHttpServer, MockResponse};
 use crate::ModelBlockDelta;
 use crate::{
     apply_thinking_selection, ChatMessage, FunctionCall, ModelBlockStreamEvent, ReasoningBlock,
-    ReasoningContinuation, ReasoningEncryptedBlock, ReasoningTextBlock,
+    ReasoningContinuation, ReasoningEffort, ReasoningEncryptedBlock, ReasoningOutput,
+    ReasoningTextBlock,
 };
 use serde_json::json;
-use tokio::{io::AsyncWriteExt, net::TcpListener};
 
 fn provider(protocol: LlmProtocol, replay: ReasoningReplay) -> ProtocolProvider {
     let config: ProviderConfig = serde_json::from_value(json!({
@@ -211,23 +211,13 @@ fn structured_messages_and_responses_continuations_retain_signatures_and_identit
     assert_eq!(body["input"][3]["call_id"], "call-1");
 }
 
-async fn capture(
-    replies: Vec<(&'static str, String)>,
-) -> (String, tokio::task::JoinHandle<Vec<(String, Value)>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/gateway/v1", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        let mut requests = Vec::new();
-        for (content_type, body) in replies {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let bytes = read_http_request(&mut socket).await;
-            requests.push(request_parts(&bytes));
-            let response=format!("HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",body.len());
-            socket.write_all(response.as_bytes()).await.unwrap();
-        }
-        requests
-    });
-    (url, server)
+async fn capture(replies: Vec<(&'static str, String)>) -> (String, MockHttpServer) {
+    let replies = replies
+        .into_iter()
+        .map(|(content_type, body)| MockResponse::status("200 OK", content_type, body))
+        .collect();
+    let server = MockHttpServer::start(replies).await;
+    (server.url_with_path("gateway/v1"), server)
 }
 
 #[tokio::test]
@@ -299,13 +289,11 @@ async fn three_protocols_use_real_http_nonstream_stream_tools_and_protocol_auth(
         }
         assert!(done);
         assert_eq!(block_text, "OK");
-        let mut stream = provider.stream(followup).await.unwrap();
-        let mut text = String::new();
-        while let Some(chunk) = stream.next().await {
-            text.push_str(&chunk.unwrap().delta);
-        }
+        let text = collect_chat_text(provider.stream(followup).await.unwrap())
+            .await
+            .unwrap();
         assert_eq!(text, "OK");
-        let requests = server.await.unwrap();
+        let requests = server.finish().await;
         assert_eq!(requests.len(), 4);
         let input_key = if protocol == LlmProtocol::Responses {
             "input"
@@ -448,7 +436,7 @@ async fn streamed_chat_reasoning_survives_tool_continuation_for_every_replay_pol
             ))
             .await
             .unwrap();
-        let requests = server.await.unwrap();
+        let requests = server.finish().await;
         let assistant = &requests[1].1["messages"][1];
         for key in ["reasoning", "reasoning_content"] {
             assert_eq!(
@@ -463,6 +451,28 @@ async fn streamed_chat_reasoning_survives_tool_continuation_for_every_replay_pol
         assert_eq!(assistant["tool_calls"][0]["id"], "call-1");
         assert_eq!(requests[1].1["messages"][2]["tool_call_id"], "call-1");
     }
+}
+
+async fn stream_reasoning_output(connection: &ProtocolProvider) -> ReasoningOutput {
+    let mut stream = connection
+        .stream_model_blocks(ChatRequest::new_user("hello", "same-model"))
+        .await
+        .unwrap();
+    let mut reasoning = None;
+    while let Some(event) = stream.next().await {
+        if let ModelBlockStreamEvent::ReasoningCompleted { output } = event.unwrap() {
+            reasoning = Some(output);
+        }
+    }
+    reasoning.expect("stream reasoning must reach canonical output")
+}
+
+fn chat_connection(url: &str, replay: ReasoningReplay) -> ProtocolProvider {
+    let config: ProviderConfig = serde_json::from_value(
+        json!({"base_url":url,"models":[{"id":"same-model","reasoning":true,"reasoning_replay":replay}]}),
+    )
+    .unwrap();
+    ProtocolProvider::new("opaque-service", LlmProtocol::Chat, &config, "same-model").unwrap()
 }
 
 #[tokio::test]
@@ -498,28 +508,12 @@ async fn custom_chat_stream_preserves_the_same_structured_reasoning_as_nonstream
             ("text/event-stream", sse),
         ])
         .await;
-        let config: ProviderConfig = serde_json::from_value(
-            json!({"base_url":url,"models":[{"id":"same-model","reasoning":true}]}),
-        )
-        .unwrap();
-        let connection =
-            ProtocolProvider::new("opaque-service", LlmProtocol::Chat, &config, "same-model")
-                .unwrap();
+        let connection = chat_connection(&url, ReasoningReplay::ProtocolDefault);
         let nonstream = connection
             .chat(ChatRequest::new_user("hello", "same-model"))
             .await
             .unwrap();
-        let mut stream = connection
-            .stream_model_blocks(ChatRequest::new_user("hello", "same-model"))
-            .await
-            .unwrap();
-        let mut streamed = None;
-        while let Some(event) = stream.next().await {
-            if let ModelBlockStreamEvent::ReasoningCompleted { output } = event.unwrap() {
-                streamed = Some(output);
-            }
-        }
-        let streamed = streamed.expect("structured reasoning must reach canonical output");
+        let streamed = stream_reasoning_output(&connection).await;
         assert_eq!(streamed, nonstream.reasoning);
         assert!(!streamed.display_text().contains("duplicate-alias"));
         let continuation = streamed.continuation.unwrap();
@@ -568,7 +562,7 @@ async fn custom_chat_stream_preserves_the_same_structured_reasoning_as_nonstream
                 assert!(!error.to_string().contains("opaque-evidence"));
             }
         }
-        assert_eq!(server.await.unwrap().len(), 2);
+        assert_eq!(server.finish().await.len(), 2);
     }
 }
 
@@ -582,26 +576,13 @@ async fn custom_chat_auto_keeps_plain_alias_fallback_and_plain_structured_bounda
             json!({"choices":[{"delta":delta,"finish_reason":"stop"}]})
         );
         let (url, server) = capture(vec![("text/event-stream", sse)]).await;
-        let config: ProviderConfig =
-            serde_json::from_value(json!({"base_url":url,"models":[{"id":"same-model"}]})).unwrap();
-        let connection =
-            ProtocolProvider::new("opaque-service", LlmProtocol::Chat, &config, "same-model")
-                .unwrap();
-        let mut stream = connection
-            .stream_model_blocks(ChatRequest::new_user("hello", "same-model"))
-            .await
-            .unwrap();
-        let mut continuation = None;
-        while let Some(event) = stream.next().await {
-            if let ModelBlockStreamEvent::ReasoningCompleted { output } = event.unwrap() {
-                continuation = output.continuation;
-            }
-        }
+        let connection = chat_connection(&url, ReasoningReplay::ProtocolDefault);
+        let continuation = stream_reasoning_output(&connection).await.continuation;
         assert_eq!(
             continuation,
             Some(ReasoningContinuation::Text("plain thought".into()))
         );
-        server.await.unwrap();
+        server.finish().await;
     }
     let deltas = [
         json!({"reasoning_content":"prelude"}),
@@ -614,21 +595,8 @@ async fn custom_chat_auto_keeps_plain_alias_fallback_and_plain_structured_bounda
         .collect::<String>();
     sse.push_str("data: [DONE]\n\n");
     let (url, server) = capture(vec![("text/event-stream", sse)]).await;
-    let config: ProviderConfig =
-        serde_json::from_value(json!({"base_url":url,"models":[{"id":"same-model"}]})).unwrap();
-    let connection =
-        ProtocolProvider::new("opaque-service", LlmProtocol::Chat, &config, "same-model").unwrap();
-    let mut stream = connection
-        .stream_model_blocks(ChatRequest::new_user("hello", "same-model"))
-        .await
-        .unwrap();
-    let mut reasoning = None;
-    while let Some(event) = stream.next().await {
-        if let ModelBlockStreamEvent::ReasoningCompleted { output } = event.unwrap() {
-            reasoning = Some(output);
-        }
-    }
-    let reasoning = reasoning.unwrap();
+    let connection = chat_connection(&url, ReasoningReplay::ProtocolDefault);
+    let reasoning = stream_reasoning_output(&connection).await;
     assert_eq!(reasoning.display_text(), "preludesuffix");
     let Some(ReasoningContinuation::Blocks(blocks)) = reasoning.continuation else {
         panic!("mixed input must preserve structured continuation");
@@ -637,7 +605,7 @@ async fn custom_chat_auto_keeps_plain_alias_fallback_and_plain_structured_bounda
     assert!(matches!(&blocks[0],ReasoningBlock::Text(block) if block.text=="prelude"));
     assert!(matches!(&blocks[1],ReasoningBlock::Encrypted(block) if block.data=="opaque"));
     assert!(matches!(&blocks[2],ReasoningBlock::Text(block) if block.text=="suffix"));
-    server.await.unwrap();
+    server.finish().await;
 }
 
 #[test]

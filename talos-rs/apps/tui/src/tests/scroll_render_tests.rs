@@ -87,6 +87,53 @@ fn sample_run_metrics(
     }
 }
 
+fn plain_block(kind: TranscriptBlockKind, text: &str) -> FinalizedTranscriptBlock {
+    make_block(kind, vec![StyledLine::plain(text)])
+}
+
+fn append_notices(app: &mut TuiApp, count: usize) {
+    for index in 0..count {
+        app.render_runtime
+            .append_system_notice(format!("notice {index:03}"));
+    }
+}
+
+fn pos(lines: &[String], pat: &str) -> usize {
+    lines
+        .iter()
+        .position(|line| line.contains(pat))
+        .unwrap_or_else(|| panic!("expected line containing {pat:?}"))
+}
+
+async fn mock_app_init_with(
+    configure: impl FnOnce(&mut MockGatewayState),
+) -> (TuiApp, std::sync::Arc<std::sync::Mutex<MockGatewayState>>) {
+    let (mut app, state) = mock_app();
+    configure(&mut state.lock().unwrap());
+    app.initialize_session().await;
+    (app, state)
+}
+
+async fn tick_until(app: &mut TuiApp, max_ticks: usize, done: impl Fn(&TuiApp) -> bool) {
+    for _ in 0..max_ticks {
+        app.on_tick().await;
+        tokio::task::yield_now().await;
+        if done(app) {
+            break;
+        }
+    }
+}
+
+fn has_block_with_line(app: &TuiApp, kind: TranscriptBlockKind, exact: &str) -> bool {
+    app.render_runtime.store().blocks().iter().any(|block| {
+        block.kind == kind
+            && block
+                .lines
+                .iter()
+                .any(|line| line.content.plain_text() == exact)
+    })
+}
+
 async fn submit_quit(app: &mut TuiApp) -> bool {
     app.input_buffer = "/quit".to_string();
     app.cursor_index = app.input_buffer.chars().count();
@@ -289,20 +336,12 @@ fn test_metrics_line_renders_above_input_without_border() {
 
     let buffer = draw_ui_buffer(&mut app, 110, 28);
     let lines = buffer_lines(&buffer);
-    let metrics_index = lines
-        .iter()
-        .position(|line| {
-            line.contains("live · 2 rounds · 3 tools · 2 ok · 1 err · 4.2k tokens · 12.3s")
-        })
-        .unwrap();
-    let brewing_index = lines
-        .iter()
-        .position(|line| line.contains("✻ Brewing..."))
-        .unwrap();
-    let input_index = lines
-        .iter()
-        .position(|line| line.contains("❯ Ask Talos"))
-        .unwrap();
+    let metrics_index = pos(
+        &lines,
+        "live · 2 rounds · 3 tools · 2 ok · 1 err · 4.2k tokens · 12.3s",
+    );
+    let brewing_index = pos(&lines, "✻ Brewing...");
+    let input_index = pos(&lines, "❯ Ask Talos");
     let status_index = lines
         .iter()
         .position(|line| line.contains("kimi-k2.5") && line.contains("left"))
@@ -344,10 +383,7 @@ fn buffer_lines(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
 #[test]
 fn test_synced_long_transcript_stays_out_of_inline_viewport() {
     let mut app = create_embedded_app();
-    for index in 0..200 {
-        app.render_runtime
-            .append_system_notice(format!("notice {index:03}"));
-    }
+    append_notices(&mut app, 200);
     sync_pending_terminal(&mut app);
 
     let rendered = draw_ui_lines(&mut app, 100, 30).join("\n");
@@ -495,14 +531,8 @@ fn test_rebuild_chat_render_state_hides_round_footer_while_turn_is_in_flight() {
     app.in_flight = true;
     app.render_runtime.append_user_input("running user");
     app.render_runtime.append_history([
-        make_block(
-            TranscriptBlockKind::Thinking,
-            vec![StyledLine::plain("still thinking")],
-        ),
-        make_block(
-            TranscriptBlockKind::Tool,
-            vec![StyledLine::plain("● Bash(running)")],
-        ),
+        plain_block(TranscriptBlockKind::Thinking, "still thinking"),
+        plain_block(TranscriptBlockKind::Tool, "● Bash(running)"),
     ]);
 
     let joined = rebuild_texts(&mut app, 80, 12).join("\n");
@@ -536,14 +566,8 @@ fn test_completed_footer_is_separated_from_next_round() {
     append_transcript_answer(&mut app, "Third", "Fourth");
 
     let texts = rebuild_texts(&mut app, 80, 20);
-    let footer_index = texts
-        .iter()
-        .position(|line| line.contains("✻ Brewed"))
-        .expect("completed footer should render");
-    let next_round_index = texts
-        .iter()
-        .position(|line| line == "● Third")
-        .expect("next round should render");
+    let footer_index = pos(&texts, "✻ Brewed");
+    let next_round_index = texts.iter().position(|line| line == "● Third").unwrap();
 
     assert_eq!(texts[footer_index + 1], "");
     assert_eq!(next_round_index, footer_index + 2);
@@ -584,18 +608,9 @@ fn test_command_input_separates_model_rounds() {
     append_transcript_answer(&mut app, "Third", "Fourth");
 
     let texts = rebuild_texts(&mut app, 80, 24);
-    let first_footer_index = texts
-        .iter()
-        .position(|line| line.contains("✻ Brewed"))
-        .expect("first round footer should render before command");
-    let command_index = texts
-        .iter()
-        .position(|line| line == "/status")
-        .expect("command should render");
-    let next_round_index = texts
-        .iter()
-        .position(|line| line == "● Third")
-        .expect("next round should render after command");
+    let first_footer_index = pos(&texts, "✻ Brewed");
+    let command_index = texts.iter().position(|line| line == "/status").unwrap();
+    let next_round_index = texts.iter().position(|line| line == "● Third").unwrap();
 
     assert!(first_footer_index < command_index);
     assert_eq!(texts[first_footer_index + 1], "");
@@ -621,10 +636,7 @@ fn test_rebuild_chat_render_state_cache_invalidates_on_content_change() {
 #[test]
 fn test_visible_chat_window_is_capped_by_viewport_and_overscan() {
     let mut app = create_embedded_app();
-    for index in 0..200 {
-        app.render_runtime
-            .append_system_notice(format!("notice {index:03}"));
-    }
+    append_notices(&mut app, 200);
     app.rebuild_chat_render_state(Rect::new(0, 0, 80, 10));
     assert!(app.rendered_chat_lines.len() > 300);
 
@@ -696,9 +708,9 @@ fn test_completed_commentary_preserves_authoritative_kind() {
     let mut app = create_embedded_app();
     app.render_runtime.append_user_input("summarize");
     app.render_runtime.append_history([
-        make_block(
+        plain_block(
             TranscriptBlockKind::Commentary,
-            vec![StyledLine::plain("I will inspect the workspace.")],
+            "I will inspect the workspace.",
         ),
         make_block(
             TranscriptBlockKind::Commentary,
@@ -723,25 +735,16 @@ fn test_completed_round_preserves_thinking_before_final_answer() {
     let mut app = create_embedded_app();
     app.render_runtime.append_user_input("analyze");
     app.render_runtime.append_history([
-        make_block(
-            TranscriptBlockKind::Thinking,
-            vec![StyledLine::plain("reasoning preview")],
-        ),
-        make_block(
-            TranscriptBlockKind::FinalAnswer,
-            vec![StyledLine::plain("final response")],
-        ),
+        plain_block(TranscriptBlockKind::Thinking, "reasoning preview"),
+        plain_block(TranscriptBlockKind::FinalAnswer, "final response"),
     ]);
 
     let texts = rebuild_texts(&mut app, 80, 20);
-    let thinking_index = texts
-        .iter()
-        .position(|line| line.contains("Thinking: reasoning preview"))
-        .expect("thinking should render");
+    let thinking_index = pos(&texts, "Thinking: reasoning preview");
     let answer_index = texts
         .iter()
         .position(|line| line == "● final response")
-        .expect("final answer should render");
+        .unwrap();
 
     assert!(thinking_index < answer_index);
 }
@@ -810,11 +813,8 @@ fn test_live_activity_line_is_separated_from_live_tail() {
     let live_index = texts
         .iter()
         .position(|line| line == "● live answer")
-        .expect("live answer should render");
-    let brewing_index = texts
-        .iter()
-        .position(|line| line.contains("Brewing"))
-        .expect("brewing line should render");
+        .unwrap();
+    let brewing_index = pos(&texts, "Brewing");
 
     assert_eq!(texts[live_index + 1], "");
     assert_eq!(brewing_index, live_index + 2);
@@ -843,10 +843,7 @@ fn test_live_model_feedback_preserves_kind_specific_rendering() {
     assert!(joined.contains("● Reading project"));
     assert!(joined.contains("Brewing"));
     assert!(!joined.contains("Brewed"));
-    let thinking_index = texts
-        .iter()
-        .position(|line| line.contains("Thinking: inspect files"))
-        .unwrap();
+    let thinking_index = pos(&texts, "Thinking: inspect files");
     let commentary_index = texts
         .iter()
         .position(|line| line == "● Reading project")
@@ -895,10 +892,7 @@ fn test_completed_tool_rendering_is_collapsed_by_default() {
                 ),
             ],
         ),
-        make_block(
-            TranscriptBlockKind::FinalAnswer,
-            vec![StyledLine::plain("done")],
-        ),
+        plain_block(TranscriptBlockKind::FinalAnswer, "done"),
     ]);
 
     let joined = rebuild_texts(&mut app, 100, 16).join("\n");
@@ -943,10 +937,7 @@ fn test_completed_diff_tool_rendering_is_expanded_by_default() {
                 }],
             }],
         ),
-        make_block(
-            TranscriptBlockKind::FinalAnswer,
-            vec![StyledLine::plain("done")],
-        ),
+        plain_block(TranscriptBlockKind::FinalAnswer, "done"),
     ]);
 
     let joined = rebuild_texts(&mut app, 100, 20).join("\n");
@@ -969,12 +960,9 @@ fn test_rebuild_chat_render_state_skips_footer_for_non_user_blocks() {
 #[tokio::test]
 async fn test_multiple_questions_keep_server_queue_order() {
     let mut app = initialized_app().await;
-
-    assert!(app.send_user_message("q1".to_string()).await.unwrap());
-    assert!(app.send_user_message("q2".to_string()).await.unwrap());
-    assert!(app.send_user_message("q3".to_string()).await.unwrap());
-    assert!(app.send_user_message("q4".to_string()).await.unwrap());
-
+    for q in ["q1", "q2", "q3", "q4"] {
+        assert!(app.send_user_message(q.to_string()).await.unwrap());
+    }
     let queued_text = app
         .message_queue
         .messages
@@ -986,17 +974,12 @@ async fn test_multiple_questions_keep_server_queue_order() {
 
 #[tokio::test]
 async fn test_send_is_non_blocking_when_stream_connect_is_slow() {
-    let (mut app, state) = mock_app();
-    state.lock().unwrap().connect_delay_ms = 500;
-    app.initialize_session().await;
+    let (mut app, _state) = mock_app_init_with(|s| s.connect_delay_ms = 500).await;
 
     let started = Instant::now();
     assert!(app.send_user_message("slow-1".to_string()).await.unwrap());
-    let elapsed = started.elapsed();
-
-    assert!(elapsed < Duration::from_millis(150));
-    assert!(app.in_flight);
-    assert!(app.pending_stream_connect.is_some());
+    assert!(started.elapsed() < Duration::from_millis(150));
+    assert!(app.in_flight && app.pending_stream_connect.is_some());
 
     assert!(app.send_user_message("slow-2".to_string()).await.unwrap());
     assert_eq!(app.message_queue.messages.len(), 1);
@@ -1011,9 +994,7 @@ async fn test_send_is_non_blocking_for_first_draft_turn() {
         .send_user_message("slow-create".to_string())
         .await
         .unwrap());
-    let elapsed = started.elapsed();
-
-    assert!(elapsed < Duration::from_millis(150));
+    assert!(started.elapsed() < Duration::from_millis(150));
     assert_eq!(app.message_queue.messages.len(), 0);
     assert!(app.pending_stream_connect.is_some());
     assert!(interactive_transcript_text(&app).contains("slow-create"));
@@ -1021,20 +1002,12 @@ async fn test_send_is_non_blocking_for_first_draft_turn() {
 
 #[tokio::test]
 async fn test_failed_active_turn_does_not_drop_queued_message() {
-    let (mut app, state) = mock_app();
-    state.lock().unwrap().stream_failures_remaining = 2;
-    app.initialize_session().await;
+    let (mut app, state) = mock_app_init_with(|s| s.stream_failures_remaining = 2).await;
 
     assert!(app.send_user_message("drop-me".to_string()).await.unwrap());
     assert!(app.send_user_message("next-one".to_string()).await.unwrap());
 
-    for _ in 0..120 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if !app.in_flight {
-            break;
-        }
-    }
+    tick_until(&mut app, 120, |app| !app.in_flight).await;
 
     let state = state.lock().unwrap();
     assert_eq!(state.sent_requests.len(), 2);
@@ -1049,9 +1022,7 @@ async fn test_failed_active_turn_does_not_drop_queued_message() {
 
 #[tokio::test]
 async fn test_quit_enters_closing_state_before_session_close_finishes() {
-    let (mut app, state) = mock_app();
-    state.lock().unwrap().close_session_delay_ms = 500;
-    app.initialize_session().await;
+    let (mut app, _state) = mock_app_init_with(|s| s.close_session_delay_ms = 500).await;
 
     let should_quit = submit_quit(&mut app).await;
 
@@ -1060,41 +1031,28 @@ async fn test_quit_enters_closing_state_before_session_close_finishes() {
     assert!(app.pending_close_update.is_some());
     assert_eq!(app.connection_status, "closing");
     assert!(app.input_status_line(120).to_string().contains("closing"));
-    assert!(app.render_runtime.store().blocks().iter().any(|block| {
-        block.kind == TranscriptBlockKind::CommandInput
-            && block
-                .lines
-                .iter()
-                .any(|line| line.content.plain_text() == "/quit")
-    }));
-    assert!(!app.render_runtime.store().blocks().iter().any(|block| {
-        block.kind == TranscriptBlockKind::UserInput
-            && block
-                .lines
-                .iter()
-                .any(|line| line.content.plain_text() == "/quit")
-    }));
+    assert!(has_block_with_line(
+        &app,
+        TranscriptBlockKind::CommandInput,
+        "/quit"
+    ));
+    assert!(!has_block_with_line(
+        &app,
+        TranscriptBlockKind::UserInput,
+        "/quit"
+    ));
 }
 
 #[tokio::test]
 async fn test_quit_exits_after_session_close_completes() {
-    let (mut app, state) = mock_app();
-    app.initialize_session().await;
+    let (mut app, state) = mock_app_init_with(|_| {}).await;
 
     let should_quit = submit_quit(&mut app).await;
     assert!(!should_quit);
 
-    for _ in 0..20 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if app.should_exit {
-            break;
-        }
-    }
+    tick_until(&mut app, 20, |app| app.should_exit).await;
 
-    assert!(app.should_exit);
-    assert!(!app.close_in_progress);
-    assert!(app.client_shutdown_completed);
+    assert!(app.should_exit && !app.close_in_progress && app.client_shutdown_completed);
     assert_eq!(state.lock().unwrap().shutdown_calls, 1);
     assert!(app
         .right_panel_events
@@ -1104,38 +1062,28 @@ async fn test_quit_exits_after_session_close_completes() {
 
 #[tokio::test]
 async fn test_slow_quit_reports_progress_before_force_exit_deadline() {
-    let (mut app, state) = mock_app();
-    state.lock().unwrap().close_session_delay_ms = 70_000;
-    app.initialize_session().await;
+    let (mut app, _state) = mock_app_init_with(|s| s.close_session_delay_ms = 70_000).await;
     let _ = submit_quit(&mut app).await;
 
     app.close_started_at =
         Some(Instant::now() - SESSION_CLOSE_SLOW_NOTICE - Duration::from_millis(1));
     app.on_tick().await;
 
-    assert!(app.close_in_progress);
-    assert!(app.close_slow_notice_reported);
-    assert!(!app.can_force_close());
+    assert!(app.close_in_progress && app.close_slow_notice_reported && !app.can_force_close());
     assert!(app
         .status_hint
         .as_ref()
-        .map(|(msg, _)| msg.contains("Session close is still in progress"))
-        .unwrap_or(false));
+        .is_some_and(|(msg, _)| msg.contains("Session close is still in progress")));
     assert!(!app
         .right_panel_events
         .iter()
         .any(|line| line.contains("timed out")));
 
-    let should_quit = submit_quit(&mut app).await;
-    assert!(!should_quit);
-    assert!(!app.should_exit);
+    assert!(!submit_quit(&mut app).await && !app.should_exit);
 
     app.close_started_at =
         Some(Instant::now() - SESSION_CLOSE_FORCE_TIMEOUT - Duration::from_millis(1));
-    let should_quit = submit_quit(&mut app).await;
-    assert!(!should_quit);
-    assert!(app.should_exit);
-    assert!(app.force_exit_without_shutdown);
+    assert!(!submit_quit(&mut app).await && app.should_exit && app.force_exit_without_shutdown);
     assert!(app
         .right_panel_events
         .iter()

@@ -3,6 +3,7 @@ use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::talos::TalosContentItem;
 
+use crate::r#trait::json_schema_for;
 use crate::runtimes::fs_read::{read_image, requested_file_system_access, run, ReadFileRequest};
 use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
@@ -19,44 +20,11 @@ impl Tool for ReadTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["path"],
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Absolute path or workspace-relative path to the file to read."
-                },
-                "file_path": {
-                    "type": "string",
-                    "description": "Legacy alias for path."
-                },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "1-based line number to start reading from. Omit to read from the beginning."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum number of lines to return. Omit to use the default read limit."
-                },
-                "byte_offset": { "type": "integer", "minimum": 0, "description": "Raw byte position; exclusive with line offset/limit." },
-                "max_bytes": { "type": "integer", "minimum": 4, "description": "Maximum bytes of text to return; exclusive with line offset/limit." },
-                "pages": {
-                    "type": "string",
-                    "description": "Optional page selector reserved for PDF-oriented reads."
-                }
-            }
-        }))
+        Some(json_schema_for::<ReadFileRequest>())
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: true,
-            concurrency_safe: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::read_only_parallel()
     }
 
     fn sandbox_operation(&self) -> Option<ToolSandboxOperationKind> {
@@ -132,26 +100,7 @@ fn parse_read_request(input: &Value) -> TalosResult<ReadFileRequest> {
         ));
     }
     let request: ReadFileRequest = crate::decode_tool_request(input.clone(), "read")?;
-
-    if request.path.is_none() && request.file_path.is_none() {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "path is required".to_string(),
-        ));
-    }
-    if request.offset == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "offset must be a 1-indexed line number".to_string(),
-        ));
-    }
-    if request.limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "limit must be greater than zero".to_string(),
-        ));
-    }
-
+    request.validate(talos_error::ErrorCode::InvalidRequest)?;
     Ok(request)
 }
 

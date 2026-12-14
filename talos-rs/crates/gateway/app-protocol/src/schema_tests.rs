@@ -29,6 +29,20 @@ fn json_schema_fixture_is_current() {
         assert_eq!(results[method]["$ref"], format!("#/definitions/{name}"));
         assert!(definitions[name].is_object());
     }
+    let root_refs: std::collections::BTreeSet<&str> = schema["properties"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|v| v.get("$ref").and_then(|r| r.as_str()))
+        .collect();
+    for (method, value) in results {
+        if let Some(ref_path) = value.get("$ref").and_then(|r| r.as_str()) {
+            assert!(
+                root_refs.contains(ref_path),
+                "missing root JSON schema property for {method} ({ref_path})"
+            );
+        }
+    }
     assert_eq!(results["desktop/streamOpen"]["type"], "null");
 }
 

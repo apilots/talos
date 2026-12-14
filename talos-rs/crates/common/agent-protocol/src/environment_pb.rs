@@ -1,7 +1,6 @@
 //! Projections of the existing environment DTOs; no JSON business envelopes.
 pub use crate::environment_browser_pb::*;
 pub use crate::environment_config_pb::*;
-pub use crate::environment_docs_pb::*;
 #[path = "environment_worktree_pb.rs"]
 mod worktree;
 use crate::WorkerEnvironmentContext;

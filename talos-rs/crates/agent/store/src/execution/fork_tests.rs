@@ -13,24 +13,7 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
         ..source.clone()
     };
     admit(&store).await;
-    let terminal = event(
-        2,
-        AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
-            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-        }),
-    );
-    store
-        .append(
-            &source,
-            vec![terminal],
-            &checkpoint(2),
-            Some(AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
-        )
-        .await
-        .unwrap();
+    finish_turn(&store, &source, "turn", 2).await;
     let mut next = command();
     let AgentExecutionCommand::Input { params } = &mut next else {
         unreachable!()
@@ -44,22 +27,7 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
         .admit(&source, &next, vec![started.clone()], &checkpoint(1))
         .await
         .unwrap();
-    started.sequence = 2;
-    started.payload = AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
-        stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-    });
-    store
-        .append(
-            &source,
-            vec![started],
-            &checkpoint(2),
-            Some(AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
-        )
-        .await
-        .unwrap();
+    finish_turn(&store, &source, "next-turn", 2).await;
 
     store
         .fork_session_history(&source, &target, "turn", async { Ok(()) })
@@ -70,14 +38,7 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
         .fork_session_history(&source, &target, "turn", async { Ok(()) })
         .await
         .unwrap();
-    let result = store
-        .read_events(AgentSessionEventsParams {
-            session: target.clone(),
-            after_cursor: None,
-            limit: 10,
-        })
-        .await
-        .unwrap();
+    let result = read_page(&store, &target, None, 10).await;
     assert_eq!(
         result
             .events
