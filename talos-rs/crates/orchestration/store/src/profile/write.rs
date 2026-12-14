@@ -1,9 +1,9 @@
-use sqlx::Row;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 
-use super::usage::{storage_error, usage_from_row};
+use super::usage::usage_from_row;
 use super::{ModelCallUsageUpdate, ProfileUsageUpdate, TurnUsageUpdate};
+use crate::sqlite_helpers::{storage_error, validate_positive_limit, with_write_tx, SqliteRowExt};
 
 /// Routes a shared Profile usage update to its lifecycle-specific persistence path.
 pub(super) async fn record_usage(
@@ -20,144 +20,106 @@ pub(super) async fn record_turn_usage(
     storage: &SqliteStorage,
     update: TurnUsageUpdate,
 ) -> TalosResult<()> {
-    let mut transaction = storage.write_transaction().await.map_err(|error| {
-        TalosError::internal_with_source(
-            "begin profile usage update; technical details were withheld.",
-            error,
+    with_write_tx(storage, async |transaction| {
+        let existing = sqlx::query(
+            "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
         )
-    })?;
-    let existing = sqlx::query(
-        "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
-    )
-    .bind(&update.session_id)
-    .bind(&update.turn_id)
-    .fetch_optional(&mut *transaction)
-    .await
-    .map_err(storage_error("read profile turn usage"))?;
+        .bind(&update.session_id)
+        .bind(&update.turn_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(storage_error("read profile turn usage"))?;
 
-    if update.is_discarded() {
-        let finalized = match existing.as_ref() {
-            Some(row) => {
-                row.try_get::<i64, _>("finalized")
-                    .map_err(storage_error("read profile finalization state"))?
-                    != 0
+        if update.is_discarded() {
+            let finalized = existing
+                .as_ref()
+                .map(|row| row.bool_col("finalized"))
+                .transpose()?
+                .unwrap_or(false);
+            if !finalized {
+                sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
+                    .bind(&update.session_id)
+                    .bind(&update.turn_id)
+                    .execute(&mut **transaction)
+                    .await
+                    .map_err(storage_error("discard cancelled profile turn usage"))?;
             }
-            None => false,
-        };
-        if !finalized {
-            sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
-                .bind(&update.session_id)
-                .bind(&update.turn_id)
-                .execute(&mut *transaction)
-                .await
-                .map_err(storage_error("discard cancelled profile turn usage"))?;
+            return Ok(());
         }
-        return transaction.commit().await.map_err(|error| {
-            TalosError::internal_with_source(
-                "commit cancelled profile usage discard; technical details were withheld.",
-                error,
+
+        if let Some(row) = existing {
+            validate_existing_turn(&row, &update)?;
+            if row.col::<String>("last_request_id")? == update.request_id
+                || row.bool_col("finalized")?
+            {
+                return Ok(());
+            }
+
+            let usage = &update.usage;
+            sqlx::query(
+                r#"
+                UPDATE profile_turn_usage
+                SET last_request_id = ?, input_tokens = ?, output_tokens = ?, total_tokens = ?,
+                    reasoning_tokens = ?, cache_creation_input_tokens = ?, cache_read_input_tokens = ?,
+                    usage_available = ?, finalized = ?,
+                    usage_date = CASE WHEN ? THEN ? ELSE usage_date END,
+                    completed_at_ms = CASE WHEN ? THEN ? ELSE completed_at_ms END
+                WHERE session_id = ? AND turn_id = ?
+                "#,
             )
-        });
-    }
-
-    if let Some(row) = existing {
-        validate_existing_turn(&row, &update)?;
-        if row
-            .try_get::<String, _>("last_request_id")
-            .map_err(storage_error("read profile request id"))?
-            == update.request_id
-        {
-            transaction.commit().await.map_err(|error| {
-                TalosError::internal_with_source(
-                    "commit duplicate profile usage; technical details were withheld.",
-                    error,
-                )
-            })?;
-            return Ok(());
+            .bind(&update.request_id)
+            .bind(i64::from(usage.input_tokens))
+            .bind(i64::from(usage.output_tokens))
+            .bind(i64::from(usage.total_tokens))
+            .bind(usage.reasoning_tokens.map(i64::from))
+            .bind(usage.cache_creation_input_tokens.map(i64::from))
+            .bind(usage.cache_read_input_tokens.map(i64::from))
+            .bind(i64::from(u8::from(update.usage_available)))
+            .bind(i64::from(u8::from(update.is_final())))
+            .bind(update.is_final())
+            .bind(&update.usage_date)
+            .bind(update.is_final())
+            .bind(update.completed_at_ms)
+            .bind(&update.session_id)
+            .bind(&update.turn_id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(storage_error("update profile turn usage"))?;
+        } else {
+            sqlx::query(
+                r#"
+                INSERT INTO profile_turn_usage (
+                    user_id, usage_kind, session_id, turn_id, last_request_id, model_provider, model_id,
+                    input_tokens, output_tokens, total_tokens, reasoning_tokens,
+                    cache_creation_input_tokens, cache_read_input_tokens, usage_available,
+                    finalized, usage_date, timezone, completed_at_ms
+                ) VALUES (?, 'turn', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                "#,
+            )
+            .bind(&update.user_id)
+            .bind(&update.session_id)
+            .bind(&update.turn_id)
+            .bind(&update.request_id)
+            .bind(&update.model_ref.provider)
+            .bind(&update.model_ref.id)
+            .bind(i64::from(update.usage.input_tokens))
+            .bind(i64::from(update.usage.output_tokens))
+            .bind(i64::from(update.usage.total_tokens))
+            .bind(update.usage.reasoning_tokens.map(i64::from))
+            .bind(update.usage.cache_creation_input_tokens.map(i64::from))
+            .bind(update.usage.cache_read_input_tokens.map(i64::from))
+            .bind(i64::from(u8::from(update.usage_available)))
+            .bind(i64::from(u8::from(update.is_final())))
+            .bind(update.is_final().then_some(&update.usage_date))
+            .bind(&update.timezone)
+            .bind(update.is_final().then_some(update.completed_at_ms))
+            .execute(&mut **transaction)
+            .await
+            .map_err(storage_error("insert profile turn usage"))?;
         }
-        if row
-            .try_get::<i64, _>("finalized")
-            .map_err(storage_error("read profile finalization state"))?
-            != 0
-        {
-            transaction.commit().await.map_err(|error| {
-                TalosError::internal_with_source(
-                    "commit finalized profile replay; technical details were withheld.",
-                    error,
-                )
-            })?;
-            return Ok(());
-        }
-
-        let usage = &update.usage;
-        sqlx::query(
-            r#"
-            UPDATE profile_turn_usage
-            SET last_request_id = ?, input_tokens = ?, output_tokens = ?, total_tokens = ?,
-                reasoning_tokens = ?, cache_creation_input_tokens = ?, cache_read_input_tokens = ?,
-                usage_available = ?, finalized = ?,
-                usage_date = CASE WHEN ? THEN ? ELSE usage_date END,
-                completed_at_ms = CASE WHEN ? THEN ? ELSE completed_at_ms END
-            WHERE session_id = ? AND turn_id = ?
-            "#,
-        )
-        .bind(&update.request_id)
-        .bind(i64::from(usage.input_tokens))
-        .bind(i64::from(usage.output_tokens))
-        .bind(i64::from(usage.total_tokens))
-        .bind(usage.reasoning_tokens.map(i64::from))
-        .bind(usage.cache_creation_input_tokens.map(i64::from))
-        .bind(usage.cache_read_input_tokens.map(i64::from))
-        .bind(i64::from(u8::from(update.usage_available)))
-        .bind(i64::from(u8::from(update.is_final())))
-        .bind(update.is_final())
-        .bind(&update.usage_date)
-        .bind(update.is_final())
-        .bind(update.completed_at_ms)
-        .bind(&update.session_id)
-        .bind(&update.turn_id)
-        .execute(&mut *transaction)
-        .await
-        .map_err(storage_error("update profile turn usage"))?;
-    } else {
-        sqlx::query(
-            r#"
-            INSERT INTO profile_turn_usage (
-                user_id, usage_kind, session_id, turn_id, last_request_id, model_provider, model_id,
-                input_tokens, output_tokens, total_tokens, reasoning_tokens,
-                cache_creation_input_tokens, cache_read_input_tokens, usage_available,
-                finalized, usage_date, timezone, completed_at_ms
-            ) VALUES (?, 'turn', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&update.user_id)
-        .bind(&update.session_id)
-        .bind(&update.turn_id)
-        .bind(&update.request_id)
-        .bind(&update.model_ref.provider)
-        .bind(&update.model_ref.id)
-        .bind(i64::from(update.usage.input_tokens))
-        .bind(i64::from(update.usage.output_tokens))
-        .bind(i64::from(update.usage.total_tokens))
-        .bind(update.usage.reasoning_tokens.map(i64::from))
-        .bind(update.usage.cache_creation_input_tokens.map(i64::from))
-        .bind(update.usage.cache_read_input_tokens.map(i64::from))
-        .bind(i64::from(u8::from(update.usage_available)))
-        .bind(i64::from(u8::from(update.is_final())))
-        .bind(update.is_final().then_some(&update.usage_date))
-        .bind(&update.timezone)
-        .bind(update.is_final().then_some(update.completed_at_ms))
-        .execute(&mut *transaction)
-        .await
-        .map_err(storage_error("insert profile turn usage"))?;
-    }
-
-    transaction.commit().await.map_err(|error| {
-        TalosError::internal_with_source(
-            "commit profile usage update; technical details were withheld.",
-            error,
-        )
+        Ok(())
     })
+    .await
 }
 
 pub(super) async fn discard_turn_usage(
@@ -203,35 +165,14 @@ async fn record_model_call_usage(
     .await
     .map_err(storage_error("read profile model-call usage"))?;
     if let Some(row) = existing {
-        let matches = row
-            .try_get::<Option<String>, _>("session_id")
-            .map_err(storage_error("read profile model-call session"))?
-            == update.session_id
-            && row
-                .try_get::<String, _>("model_provider")
-                .map_err(storage_error("read profile model-call provider"))?
-                == update.model_ref.provider
-            && row
-                .try_get::<String, _>("model_id")
-                .map_err(storage_error("read profile model-call model"))?
-                == update.model_ref.id
-            && usage_from_row(&row)? == update.usage
-            && row
-                .try_get::<i64, _>("usage_available")
-                .map_err(storage_error("read profile model-call availability"))?
-                == i64::from(u8::from(update.usage_available))
-            && row
-                .try_get::<String, _>("timezone")
-                .map_err(storage_error("read profile model-call timezone"))?
-                == update.timezone
-            && row
-                .try_get::<i64, _>("completed_at_ms")
-                .map_err(storage_error("read profile model-call completion"))?
-                == update.completed_at_ms
-            && row
-                .try_get::<String, _>("usage_date")
-                .map_err(storage_error("read profile model-call date"))?
-                == update.usage_date;
+        let matches = row.col::<Option<String>>("session_id")? == update.session_id
+            && row.col::<String>("model_provider")? == update.model_ref.provider
+            && row.col::<String>("model_id")? == update.model_ref.id
+            && usage_from_row(&row, false)? == update.usage
+            && row.bool_col("usage_available")? == update.usage_available
+            && row.col::<String>("timezone")? == update.timezone
+            && row.col::<i64>("completed_at_ms")? == update.completed_at_ms
+            && row.col::<String>("usage_date")? == update.usage_date;
         return if matches {
             Ok(())
         } else {
@@ -280,18 +221,7 @@ pub(super) async fn delete_finalized_before(
     limit: usize,
 ) -> TalosResult<u64> {
     let _writer = storage.lock_writer().await;
-    if limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "profile usage retention batch size must be > 0".to_string(),
-        ));
-    }
-    let limit = i64::try_from(limit).map_err(|_| {
-        TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "profile usage retention batch size is too large".to_string(),
-        )
-    })?;
+    let limit = validate_positive_limit(limit, "profile usage retention batch size")?;
     let result = sqlx::query(
         r#"
         DELETE FROM profile_turn_usage
@@ -316,22 +246,10 @@ fn validate_existing_turn(
     row: &sqlx::sqlite::SqliteRow,
     update: &TurnUsageUpdate,
 ) -> TalosResult<()> {
-    let matches = row
-        .try_get::<String, _>("user_id")
-        .map_err(storage_error("read profile turn owner"))?
-        == update.user_id
-        && row
-            .try_get::<String, _>("model_provider")
-            .map_err(storage_error("read profile turn provider"))?
-            == update.model_ref.provider
-        && row
-            .try_get::<String, _>("model_id")
-            .map_err(storage_error("read profile turn model"))?
-            == update.model_ref.id
-        && row
-            .try_get::<String, _>("timezone")
-            .map_err(storage_error("read profile turn timezone"))?
-            == update.timezone;
+    let matches = row.col::<String>("user_id")? == update.user_id
+        && row.col::<String>("model_provider")? == update.model_ref.provider
+        && row.col::<String>("model_id")? == update.model_ref.id
+        && row.col::<String>("timezone")? == update.timezone;
     if matches {
         Ok(())
     } else {

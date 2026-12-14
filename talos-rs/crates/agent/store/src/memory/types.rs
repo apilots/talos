@@ -1,44 +1,33 @@
+use crate::sqlite_helpers::sqlite_str_enum;
 use talos_error::{TalosError, TalosResult};
 use talos_memory::{DreamMemoryDate, DreamMemoryProvenance, MemoryId, MemoryScope};
 pub use talos_types::{MemoryImportance, MemoryKind};
 
-pub(super) fn memory_kind_as_str(kind: MemoryKind) -> &'static str {
-    match kind {
-        MemoryKind::Preference => "preference",
-        MemoryKind::Fact => "fact",
-        MemoryKind::Decision => "decision",
-        MemoryKind::Task => "task",
-        MemoryKind::Episode => "episode",
+sqlite_str_enum!(
+    pub(super) memory_kind_as_str,
+    parse_memory_kind,
+    MemoryKind,
+    "invalid stored memory kind; technical details were withheld.",
+    {
+        "preference" => MemoryKind::Preference,
+        "fact" => MemoryKind::Fact,
+        "decision" => MemoryKind::Decision,
+        "task" => MemoryKind::Task,
+        "episode" => MemoryKind::Episode,
     }
-}
+);
 
-pub(super) fn parse_memory_kind(value: &str) -> Option<MemoryKind> {
-    match value {
-        "preference" => Some(MemoryKind::Preference),
-        "fact" => Some(MemoryKind::Fact),
-        "decision" => Some(MemoryKind::Decision),
-        "task" => Some(MemoryKind::Task),
-        "episode" => Some(MemoryKind::Episode),
-        _ => None,
+sqlite_str_enum!(
+    pub(super) memory_importance_as_str,
+    parse_memory_importance,
+    MemoryImportance,
+    "invalid stored memory importance; technical details were withheld.",
+    {
+        "low" => MemoryImportance::Low,
+        "normal" => MemoryImportance::Normal,
+        "high" => MemoryImportance::High,
     }
-}
-
-pub(super) fn memory_importance_as_str(importance: MemoryImportance) -> &'static str {
-    match importance {
-        MemoryImportance::Low => "low",
-        MemoryImportance::Normal => "normal",
-        MemoryImportance::High => "high",
-    }
-}
-
-pub(super) fn parse_memory_importance(value: &str) -> Option<MemoryImportance> {
-    match value {
-        "low" => Some(MemoryImportance::Low),
-        "normal" => Some(MemoryImportance::Normal),
-        "high" => Some(MemoryImportance::High),
-        _ => None,
-    }
-}
+);
 
 /// Store-owned typed representation of one indexed Dream Memory entry.
 #[derive(Debug, Clone, PartialEq, Eq)]

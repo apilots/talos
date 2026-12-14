@@ -3,6 +3,24 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, StorageTransaction};
 
 use super::{AgentActiveTurnRecord, AgentEventRecord};
+use crate::sqlite_helpers::{
+    decode_json, encode_json, sqlite_str_enum, StorageRowExt, StorageTxQueryExt,
+    VISIBLE_EVENT_COLUMNS,
+};
+
+const ERR_EXECUTION_RECORD: &str =
+    "Agent execution record is missing; technical details were withheld.";
+
+sqlite_str_enum!(
+    parse_turn_state,
+    ActiveTurnState,
+    "unknown Agent Turn state; technical details were withheld.",
+    {
+        "running" => ActiveTurnState::Running,
+        "waiting_for_input" => ActiveTurnState::WaitingForInput,
+        "cancelling" => ActiveTurnState::Cancelling,
+    }
+);
 
 #[derive(Clone, Copy)]
 pub(crate) struct PreservedEventPosition {
@@ -16,12 +34,7 @@ pub(crate) async fn write_event(
     event: &AgentEvent,
     position: Option<PreservedEventPosition>,
 ) -> TalosResult<AgentEventRecord> {
-    let payload_json = serde_json::to_string(&event.payload).map_err(|error| {
-        TalosError::internal_with_source(
-            "serialize Agent event; technical details were withheld.",
-            error,
-        )
-    })?;
+    let payload_json = encode_json(&event.payload, "Agent event")?;
     let sequence = event.sequence.to_string();
     let occurred_at = event.occurred_at.to_string();
     let persisted_at_param = position
@@ -30,18 +43,18 @@ pub(crate) async fn write_event(
             |position| position.persisted_at,
         )
         .to_string();
-    let rows = transaction
-        .query(
-            r#"
-            INSERT INTO agent_events (
-                event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json,
-                history_generation
-            )
-            VALUES (NULLIF(?1, ''), ?2, ?3, ?4, ?5, ?6, ?7,
-                    COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?2), 0))
-            RETURNING event_seq, session_id, turn_id, sequence,
-                      occurred_at, persisted_at, payload_json
-            "#,
+    let sql = format!(
+        "INSERT INTO agent_events (
+            event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json,
+            history_generation
+        )
+        VALUES (NULLIF(?1, ''), ?2, ?3, ?4, ?5, ?6, ?7,
+                COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?2), 0))
+        RETURNING {VISIBLE_EVENT_COLUMNS}"
+    );
+    let row = transaction
+        .query_opt(
+            &sql,
             &[
                 &position
                     .map(|position| position.event_seq.to_string())
@@ -54,10 +67,9 @@ pub(crate) async fn write_event(
                 payload_json.as_str(),
             ],
         )
-        .await?;
-    rows.first()
-        .ok_or_else(|| TalosError::internal("Agent event insert returned no record"))
-        .and_then(parse_event_record)
+        .await?
+        .ok_or_else(|| TalosError::internal("Agent event insert returned no record"))?;
+    parse_event_record(&row)
 }
 
 pub(super) const ACTIVE_TURN_QUERY: &str = "
@@ -73,73 +85,51 @@ pub(crate) async fn load_active_turn(
     transaction: &mut dyn StorageTransaction,
     session_id: &str,
 ) -> TalosResult<Option<AgentActiveTurnRecord>> {
-    let rows = transaction.query(ACTIVE_TURN_QUERY, &[session_id]).await?;
-    rows.first().map(parse_active_turn).transpose()
+    transaction
+        .query_opt(ACTIVE_TURN_QUERY, &[session_id])
+        .await?
+        .as_ref()
+        .map(parse_active_turn)
+        .transpose()
 }
 
 pub(crate) fn parse_event_record(row: &Row) -> TalosResult<AgentEventRecord> {
-    let payload = row
-        .get_string("payload_json")
-        .ok_or_else(|| TalosError::internal("Agent event record is missing payload"))
-        .and_then(|raw| {
-            serde_json::from_str(&raw).map_err(|error| {
-                TalosError::internal_with_source(
-                    "parse Agent event; technical details were withheld.",
-                    error,
-                )
-            })
-        })?;
+    let payload = row.json_col("payload_json", "Agent event")?;
     Ok(AgentEventRecord {
-        event_seq: required_i64(row, "event_seq")?,
-        persisted_at: required_i64(row, "persisted_at")?,
+        event_seq: row.req_i64("event_seq", ERR_EXECUTION_RECORD)?,
+        persisted_at: row.req_i64("persisted_at", ERR_EXECUTION_RECORD)?,
         event: AgentEvent {
             identity: AgentTurnRef::new(
-                required_string(row, "session_id")?,
-                required_string(row, "turn_id")?,
+                row.req_str("session_id", ERR_EXECUTION_RECORD)?,
+                row.req_str("turn_id", ERR_EXECUTION_RECORD)?,
             ),
-            sequence: required_i64(row, "sequence")?
-                .try_into()
-                .map_err(|_| TalosError::internal("Agent event sequence is negative"))?,
-            occurred_at: required_i64(row, "occurred_at")?,
+            sequence: row.req_u64("sequence", ERR_EXECUTION_RECORD)?,
+            occurred_at: row.req_i64("occurred_at", ERR_EXECUTION_RECORD)?,
             payload,
         },
     })
 }
 
 pub(crate) fn parse_active_turn_state(row: &Row) -> TalosResult<ActiveTurnState> {
-    Ok(match required_string(row, "state")?.as_str() {
-        "running" => ActiveTurnState::Running,
-        "waiting_for_input" => ActiveTurnState::WaitingForInput,
-        "cancelling" => ActiveTurnState::Cancelling,
-        state => {
-            return Err(TalosError::internal(
-                "unknown Agent Turn state; technical details were withheld.",
-            )
-            .context(format!("unknown Agent Turn state: {state}")))
-        }
-    })
+    parse_turn_state(&row.req_str("state", ERR_EXECUTION_RECORD)?)
 }
 
 pub(crate) fn parse_active_turn(row: &Row) -> TalosResult<AgentActiveTurnRecord> {
     let state = parse_active_turn_state(row)?;
     Ok(AgentActiveTurnRecord {
         identity: AgentTurnRef::new(
-            required_string(row, "session_id")?,
-            required_string(row, "turn_id")?,
+            row.req_str("session_id", ERR_EXECUTION_RECORD)?,
+            row.req_str("turn_id", ERR_EXECUTION_RECORD)?,
         ),
-        initial_message_id: row
-            .get_string("initial_message_id")
-            .filter(|value| !value.trim().is_empty()),
+        initial_message_id: row.opt_non_empty("initial_message_id"),
         state,
         cancellation_requested: row.get_string("cancellation_request_id").is_some(),
-        last_event_seq: required_i64(row, "last_event_seq")?,
+        last_event_seq: row.req_i64("last_event_seq", ERR_EXECUTION_RECORD)?,
         current_action_id: if state == ActiveTurnState::WaitingForInput {
             let raw = row.get_string("active_payload_json").ok_or_else(|| {
                 TalosError::internal("Waiting product projection has no committed event")
             })?;
-            match serde_json::from_str::<AgentEventPayload>(&raw).map_err(|error| {
-                TalosError::internal_with_source("Read waiting product event", error)
-            })? {
+            match decode_json::<AgentEventPayload>(&raw, "waiting product event")? {
                 AgentEventPayload::WaitingForInput(input) => Some(input.action_id().to_owned()),
                 _ => {
                     return Err(TalosError::internal(
@@ -150,24 +140,6 @@ pub(crate) fn parse_active_turn(row: &Row) -> TalosResult<AgentActiveTurnRecord>
         } else {
             None
         },
-        updated_at: required_i64(row, "updated_at")?,
+        updated_at: row.req_i64("updated_at", ERR_EXECUTION_RECORD)?,
     })
-}
-
-fn required_string(row: &Row, column: &str) -> TalosResult<String> {
-    crate::sqlite_helpers::required_string(
-        row,
-        column,
-        "Agent execution record is missing; technical details were withheld.",
-        "Agent execution record",
-    )
-}
-
-fn required_i64(row: &Row, column: &str) -> TalosResult<i64> {
-    crate::sqlite_helpers::required_i64(
-        row,
-        column,
-        "Agent execution record is missing; technical details were withheld.",
-        "Agent execution record",
-    )
 }

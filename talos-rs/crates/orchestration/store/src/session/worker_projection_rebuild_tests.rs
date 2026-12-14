@@ -161,14 +161,17 @@ async fn rebuild_restores_missing_events_and_summary_without_reapplying_product_
     );
 }
 
+async fn turn_events(s: &DatabaseSessionStore) -> Vec<AgentEventRecord> {
+    s.list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn interrupted_staging_and_expired_source_leave_the_old_view_visible() {
     let (s, _dir) = store().await;
     let original = s.project_worker_events(params(completed())).await.unwrap();
-    let before = s
-        .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-        .await
-        .unwrap();
+    let before = turn_events(&s).await;
     let rebuild = begin(&s).await;
     let mut first = params(admission());
     first.page.has_more = true;
@@ -180,12 +183,7 @@ async fn interrupted_staging_and_expired_source_leave_the_old_view_visible() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    assert_eq!(
-        s.list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-            .await
-            .unwrap(),
-        before
-    );
+    assert_eq!(turn_events(&s).await, before);
     let replacement = begin(&s).await;
     s.stage_worker_projection_rebuild(&replacement, params(vec![completed().pop().unwrap()]))
         .await
@@ -199,12 +197,7 @@ async fn interrupted_staging_and_expired_source_leave_the_old_view_visible() {
         s.worker_event_cursor("session-1").await.unwrap(),
         Some(original.cursor)
     );
-    assert_eq!(
-        s.list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-            .await
-            .unwrap(),
-        before
-    );
+    assert_eq!(turn_events(&s).await, before);
 }
 
 #[tokio::test]
@@ -253,11 +246,7 @@ async fn rebuild_cannot_restore_a_previous_history_generation() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::EventCursorExpired));
-    assert!(s
-        .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(turn_events(&s).await.is_empty());
 }
 
 #[tokio::test]
@@ -277,7 +266,15 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
         if cancel {
             s.begin_cancellation(&identity).await.unwrap();
         }
-        let cancellation = s.storage.query("SELECT cancellation_request_id FROM agent_active_turns WHERE session_id='session-1'", &[]).await.unwrap().remove(0).get_string("cancellation_request_id");
+        let active_cancel = || async {
+            s.storage
+                .query("SELECT cancellation_request_id FROM agent_active_turns WHERE session_id='session-1'", &[])
+                .await
+                .unwrap()
+                .remove(0)
+                .get_string("cancellation_request_id")
+        };
+        let cancellation = active_cancel().await;
         s.storage
             .execute(
                 "DELETE FROM agent_events WHERE session_id='session-1' AND sequence=3",
@@ -290,8 +287,7 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
         assert_eq!(active.identity, identity);
         assert_eq!(active.current_action_id.as_deref(), Some("action-1"));
         assert_eq!(active.cancellation_requested, cancel);
-        let restored = s.storage.query("SELECT cancellation_request_id FROM agent_active_turns WHERE session_id='session-1'", &[]).await.unwrap().remove(0).get_string("cancellation_request_id");
-        assert_eq!(restored, cancellation);
+        assert_eq!(active_cancel().await, cancellation);
         assert!(s
             .pending_worker_settlements("session-1")
             .await
@@ -322,23 +318,7 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
 async fn rebuild_preserves_current_loop_controls_and_profiles_while_mapping_a_new_suffix() {
     let (s, _dir) = store().await;
     let automation = crate::automation::goal_loop::DatabaseAutomationStore::new(s.storage.clone());
-    automation
-        .create_loop(&talos_types::SessionLoop {
-            id: "loop-1".into(),
-            session_id: "session-1".into(),
-            prompt: "Check progress".into(),
-            schedule: talos_types::LoopSchedule::ModelDecided {},
-            config_revision: 1,
-            status: talos_types::LoopStatus::Active,
-            stop_reason: None,
-            reason: None,
-            next_due_at: Some(100),
-            latest_turn_id: None,
-            created_at: 1,
-            updated_at: 1,
-        })
-        .await
-        .unwrap();
+    automation.create_loop(&test_loop("loop-1")).await.unwrap();
     let mut events = completed();
     events[1].automation_input = Some(talos_types::AutomationInputOrigin {
         message_id: "message-1".into(),
@@ -353,14 +333,17 @@ async fn rebuild_preserves_current_loop_controls_and_profiles_while_mapping_a_ne
         .unwrap();
     s.storage.execute("UPDATE session_loops SET pending_turn_id=NULL,next_due_at=999,latest_turn_id='newer-turn' WHERE id='loop-1'", &[]).await.unwrap();
     s.storage.execute("INSERT INTO profile_turn_usage(user_id,usage_kind,session_id,turn_id,last_request_id,model_provider,model_id,input_tokens,output_tokens,total_tokens,usage_available,finalized,timezone) VALUES ('user-1','turn','session-1','turn-1','request-1','provider','model',3,4,7,1,1,'UTC')", &[]).await.unwrap();
+    let storage = &s.storage;
+    let profile_rows = || async move {
+        storage
+            .query("SELECT * FROM profile_turn_usage", &[])
+            .await
+            .unwrap()
+            .remove(0)
+            .values
+    };
     let loop_before = automation.loop_task("loop-1").await.unwrap();
-    let profile_before = s
-        .storage
-        .query("SELECT * FROM profile_turn_usage", &[])
-        .await
-        .unwrap()
-        .remove(0)
-        .values;
+    let profile_before = profile_rows().await;
     rebuild_from(&s, events).await.unwrap();
     assert_eq!(automation.loop_task("loop-1").await.unwrap(), loop_before);
     let pending = s
@@ -373,15 +356,7 @@ async fn rebuild_preserves_current_loop_controls_and_profiles_while_mapping_a_ne
         .unwrap()
         .remove(0);
     assert_eq!(pending.get_string("pending_turn_id"), None);
-    assert_eq!(
-        s.storage
-            .query("SELECT * FROM profile_turn_usage", &[])
-            .await
-            .unwrap()
-            .remove(0)
-            .values,
-        profile_before
-    );
+    assert_eq!(profile_rows().await, profile_before);
     assert_eq!(
         s.pending_worker_settlements("session-1")
             .await
@@ -405,21 +380,7 @@ async fn rebuild_rejects_missing_start_business_watermark_after_waiting_settleme
     let automation = crate::automation::goal_loop::DatabaseAutomationStore::new(s.storage.clone());
     automation
         .create_goal(
-            &talos_types::SessionGoal {
-                id: "goal-1".into(),
-                session_id: "session-1".into(),
-                objective: "Keep accounted usage".into(),
-                objective_revision: 1,
-                status: talos_types::GoalStatus::Active,
-                pause_reason: None,
-                reason: None,
-                token_budget: Some(100),
-                tokens_used: 0,
-                latest_turn_id: None,
-                completion_evidence: None,
-                created_at: 1,
-                updated_at: 1,
-            },
+            &test_goal("goal-1", "Keep accounted usage", Some(100)),
             None,
         )
         .await
@@ -460,48 +421,28 @@ async fn rebuild_rejects_missing_start_business_watermark_after_waiting_settleme
         .unwrap();
     let view = s.list_agent_turn_events(&identity, 10).await.unwrap();
     let active = s.get_agent_active_turn("session-1").await.unwrap();
-    let ledger: Vec<_> = s
-        .storage
-        .query(
-            "SELECT * FROM worker_event_projection ORDER BY worker_offset",
-            &[],
-        )
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.values)
-        .collect();
-    let product = s
-        .storage
-        .query("SELECT * FROM sessions WHERE session_key='session-1'", &[])
-        .await
-        .unwrap()
-        .remove(0)
-        .values;
+    let storage = &s.storage;
+    let query_rows = |sql| async move {
+        storage
+            .query(sql, &[])
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.values)
+            .collect::<Vec<_>>()
+    };
+    let ledger = query_rows("SELECT * FROM worker_event_projection ORDER BY worker_offset").await;
+    let product = query_rows("SELECT * FROM sessions WHERE session_key='session-1'").await;
     let error = rebuild_from(&s, events).await.unwrap_err();
     assert!(error.is_code(ErrorCode::Conflict));
     assert_eq!(s.list_agent_turn_events(&identity, 10).await.unwrap(), view);
     assert_eq!(s.get_agent_active_turn("session-1").await.unwrap(), active);
     assert_eq!(
-        s.storage
-            .query(
-                "SELECT * FROM worker_event_projection ORDER BY worker_offset",
-                &[]
-            )
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| row.values)
-            .collect::<Vec<_>>(),
+        query_rows("SELECT * FROM worker_event_projection ORDER BY worker_offset").await,
         ledger
     );
     assert_eq!(
-        s.storage
-            .query("SELECT * FROM sessions WHERE session_key='session-1'", &[])
-            .await
-            .unwrap()
-            .remove(0)
-            .values,
+        query_rows("SELECT * FROM sessions WHERE session_key='session-1'").await,
         product
     );
     assert_eq!(automation.goal("goal-1").await.unwrap(), goal);

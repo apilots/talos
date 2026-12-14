@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use chrono_tz::Tz;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::{Row, Sqlite, SqlitePool};
+use sqlx::{Sqlite, SqlitePool};
 use talos_error::{TalosError, TalosResult};
 use talos_memory::{
     DreamMemoryBundleEventKind, DreamMemoryDate, DreamMemoryProvenance, DreamMemorySourceRange,
@@ -16,6 +16,7 @@ use super::source::source_from_markdown;
 use super::types::{
     memory_importance_as_str, memory_kind_as_str, MemoryIndexScope, ParsedMemorySource,
 };
+use crate::sqlite_helpers::{storage_error, with_tx, SqliteRowExt};
 
 static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./src/memory/migrations/sqlite");
 
@@ -138,69 +139,58 @@ impl MemoryStore {
         )
         .await?;
 
-        let mut transaction = self
-            .pool
-            .begin()
+        with_tx(&self.pool, "sync memory index", async |transaction| {
+            let existing = sqlx::query(
+                "SELECT source_path, fingerprint FROM memory_sources WHERE workspace_id = ? AND user_id = ? AND workspace_root = ?",
+            )
+            .bind(index_scope.workspace_id())
+            .bind(index_scope.user_id())
+            .bind(index_scope.workspace_root())
+            .fetch_all(&mut **transaction)
             .await
-            .map_err(storage_error("begin memory rebuild"))?;
-        let existing = sqlx::query(
-            "SELECT source_path, fingerprint FROM memory_sources WHERE workspace_id = ? AND user_id = ? AND workspace_root = ?",
-        )
-                .bind(index_scope.workspace_id())
-                .bind(index_scope.user_id())
-                .bind(index_scope.workspace_root())
-                .fetch_all(&mut *transaction)
-                .await
-                .map_err(storage_error("load memory source fingerprints"))?
-                .into_iter()
-                .map(|row| {
-                    Ok((
-                        row.try_get::<String, _>("source_path")?,
-                        row.try_get::<String, _>("fingerprint")?,
-                    ))
-                })
-                .collect::<Result<HashMap<_, _>, sqlx::Error>>()
-                .map_err(storage_error("decode memory source fingerprints"))?;
+            .map_err(storage_error("load memory source fingerprints"))?
+            .into_iter()
+            .map(|row| Ok((row.col::<String>("source_path")?, row.col::<String>("fingerprint")?)))
+            .collect::<TalosResult<HashMap<_, _>>>()?;
 
-        let current_paths = sources
-            .iter()
-            .map(|source| source.source_path.as_str())
-            .collect::<HashSet<_>>();
-        for source_path in existing.keys() {
-            if current_paths.contains(source_path.as_str()) {
-                continue;
+            let current_paths = sources
+                .iter()
+                .map(|source| source.source_path.as_str())
+                .collect::<HashSet<_>>();
+            for source_path in existing.keys() {
+                if current_paths.contains(source_path.as_str()) {
+                    continue;
+                }
+                sqlx::query("DELETE FROM memory_entries WHERE workspace_id = ? AND user_id = ? AND workspace_root = ? AND source_path = ?")
+                    .bind(index_scope.workspace_id())
+                    .bind(index_scope.user_id())
+                    .bind(index_scope.workspace_root())
+                    .bind(source_path)
+                    .execute(&mut **transaction)
+                    .await
+                    .map_err(storage_error("delete removed memory entries"))?;
+                sqlx::query("DELETE FROM memory_sources WHERE workspace_id = ? AND user_id = ? AND workspace_root = ? AND source_path = ?")
+                    .bind(index_scope.workspace_id())
+                    .bind(index_scope.user_id())
+                    .bind(index_scope.workspace_root())
+                    .bind(source_path)
+                    .execute(&mut **transaction)
+                    .await
+                    .map_err(storage_error("delete removed memory source"))?;
             }
-            sqlx::query("DELETE FROM memory_entries WHERE workspace_id = ? AND user_id = ? AND workspace_root = ? AND source_path = ?")
-                .bind(index_scope.workspace_id())
-                .bind(index_scope.user_id())
-                .bind(index_scope.workspace_root())
-                .bind(source_path)
-                .execute(&mut *transaction)
-                .await
-                .map_err(storage_error("delete removed memory entries"))?;
-            sqlx::query("DELETE FROM memory_sources WHERE workspace_id = ? AND user_id = ? AND workspace_root = ? AND source_path = ?")
-                .bind(index_scope.workspace_id())
-                .bind(index_scope.user_id())
-                .bind(index_scope.workspace_root())
-                .bind(source_path)
-                .execute(&mut *transaction)
-                .await
-                .map_err(storage_error("delete removed memory source"))?;
-        }
 
-        for source in sources {
-            if existing
-                .get(&source.source_path)
-                .is_some_and(|fingerprint| fingerprint == &source.fingerprint)
-            {
-                continue;
+            for source in &sources {
+                if existing
+                    .get(&source.source_path)
+                    .is_some_and(|fingerprint| fingerprint == &source.fingerprint)
+                {
+                    continue;
+                }
+                replace_source(transaction, &index_scope, source).await?;
             }
-            replace_source(&mut transaction, &index_scope, &source).await?;
-        }
-        transaction
-            .commit()
-            .await
-            .map_err(storage_error("commit memory rebuild"))?;
+            Ok(())
+        })
+        .await?;
         clear_index_stale_marker(&scope.workspace_root)?;
         Ok(())
     }
@@ -221,16 +211,10 @@ impl MemoryStore {
             content,
             timezone,
         )?;
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(storage_error("begin memory source sync"))?;
-        replace_source(&mut transaction, &index_scope, &source).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(storage_error("commit memory source sync"))
+        with_tx(&self.pool, "sync memory source", async |transaction| {
+            replace_source(transaction, &index_scope, &source).await
+        })
+        .await
     }
 
     /// Count canonical records in one source using the same parser as rebuild and search.
@@ -496,10 +480,6 @@ impl<'a> SqliteProvenance<'a> {
             }),
         }
     }
-}
-
-pub(super) fn storage_error(action: &'static str) -> impl FnOnce(sqlx::Error) -> TalosError {
-    move |error| talos_storage::database_error(action, error)
 }
 
 #[cfg(test)]

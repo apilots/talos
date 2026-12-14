@@ -78,8 +78,14 @@ impl StorageAgentMetadataStore {
              ORDER BY activity_order DESC,a.node_id,a.agent_id LIMIT ?",
             &[&params.user_id,&params.user_id,&agent,&agent,all,&owner,embedded,&node,&node,&local_alias,&local_alias,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
         ).await?;
-        let has_more = rows.len() > limit;
-        let visible = &rows[..rows.len().min(limit)];
+        let (visible, next_cursor) =
+            crate::sqlite_helpers::finalize_keyset_page(rows, limit, |row| {
+                Ok::<_, TalosError>(AgentCatalogCursor {
+                    last_activity: row.req_i64("activity_order", ERR_METADATA)?,
+                    node_id: row.req_str("node_id", ERR_METADATA)?,
+                    agent_id: row.req_str("agent_id", ERR_METADATA)?,
+                })
+            });
         let data = visible
             .iter()
             .map(|row| {
@@ -102,24 +108,14 @@ impl StorageAgentMetadataStore {
                     definition_revision: observation.definition_revision,
                     system: observation.system,
                     metadata,
-                    available: text(row, "status")? == "enabled" && observation.provider_available,
+                    available: row.req_str("status", ERR_METADATA)? == "enabled"
+                        && observation.provider_available,
                 })
             })
             .collect::<TalosResult<Vec<_>>>()?;
-        let next_cursor = if has_more {
-            visible
-                .last()
-                .map(|row| {
-                    Ok::<_, TalosError>(AgentCatalogCursor {
-                        last_activity: number(row, "activity_order")?,
-                        node_id: text(row, "node_id")?,
-                        agent_id: text(row, "agent_id")?,
-                    })
-                })
-                .transpose()?
-        } else {
-            None
-        };
-        Ok(AgentCatalogPage { data, next_cursor })
+        Ok(AgentCatalogPage {
+            data,
+            next_cursor: next_cursor.transpose()?,
+        })
     }
 }

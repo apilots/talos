@@ -8,6 +8,7 @@ use super::{
     CommandLease, CommandReservation, IdempotencyReservation,
 };
 use crate::session::DatabaseSessionStore;
+use crate::sqlite_helpers::{StorageQueryExt, VISIBLE_EVENT_COLUMNS};
 
 const MAX_EVENT_READ_LIMIT: usize = 10_000;
 
@@ -18,7 +19,22 @@ impl AgentExecutionStore for DatabaseSessionStore {
         identity: &AgentTurnRef,
         sequence: u64,
     ) -> TalosResult<Option<AgentEventRecord>> {
-        self.storage.query("SELECT event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?", &[&identity.session_id,&identity.turn_id,&sequence.to_string()]).await?.first().map(parse_event_record).transpose()
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?"
+        );
+        self.storage
+            .query_opt(
+                &sql,
+                &[
+                    &identity.session_id,
+                    &identity.turn_id,
+                    &sequence.to_string(),
+                ],
+            )
+            .await?
+            .as_ref()
+            .map(parse_event_record)
+            .transpose()
     }
 
     async fn worker_event_cursor(
@@ -147,21 +163,27 @@ impl AgentExecutionStore for DatabaseSessionStore {
     ) -> TalosResult<Vec<super::TimelineEventRecord>> {
         let after = after_event_seq.to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
-        self.storage.query("SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json FROM visible_agent_events WHERE session_id = ? AND event_seq > ? ORDER BY event_seq ASC LIMIT ?", &[session_id, &after, &limit]).await?
-            .iter().map(super::notice::parse).collect()
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id = ? AND event_seq > ? ORDER BY event_seq ASC LIMIT ?"
+        );
+        self.storage
+            .query(&sql, &[session_id, &after, &limit])
+            .await?
+            .iter()
+            .map(super::notice::parse)
+            .collect()
     }
 
     async fn get_timeline_event(
         &self,
         event_seq: i64,
     ) -> TalosResult<Option<super::TimelineEventRecord>> {
+        let sql =
+            format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE event_seq = ?");
         self.storage
-            .query(
-                "SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json FROM visible_agent_events WHERE event_seq = ?",
-                &[&event_seq.to_string()],
-            )
+            .query_opt(&sql, &[&event_seq.to_string()])
             .await?
-            .first()
+            .as_ref()
             .map(super::notice::parse)
             .transpose()
     }
@@ -253,17 +275,15 @@ impl AgentExecutionStore for DatabaseSessionStore {
         limit: usize,
     ) -> TalosResult<Vec<AgentEventRecord>> {
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+             WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ?
+             ORDER BY sequence ASC LIMIT ?"
+        );
         let rows = self
             .storage
             .query(
-                r#"
-                SELECT event_seq, session_id, turn_id, sequence,
-                       occurred_at, persisted_at, payload_json
-                FROM visible_agent_events
-                WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ?
-                ORDER BY sequence ASC
-                LIMIT ?
-                "#,
+                &sql,
                 &[
                     identity.session_id.as_str(),
                     identity.turn_id.as_str(),
@@ -284,17 +304,15 @@ impl AgentExecutionStore for DatabaseSessionStore {
     ) -> TalosResult<Vec<AgentEventRecord>> {
         let after_event_seq = after_event_seq.unwrap_or_default().to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+             WHERE session_id = ? AND event_seq > ? AND sequence IS NOT NULL
+             ORDER BY event_seq ASC LIMIT ?"
+        );
         let rows = self
             .storage
             .query(
-                r#"
-                SELECT event_seq, session_id, turn_id, sequence,
-                       occurred_at, persisted_at, payload_json
-                FROM visible_agent_events
-                WHERE session_id = ? AND event_seq > ? AND sequence IS NOT NULL
-                ORDER BY event_seq ASC
-                LIMIT ?
-                "#,
+                &sql,
                 &[session_id, after_event_seq.as_str(), limit.as_str()],
             )
             .await?;
@@ -303,19 +321,16 @@ impl AgentExecutionStore for DatabaseSessionStore {
 
     async fn get_agent_event(&self, event_seq: i64) -> TalosResult<Option<AgentEventRecord>> {
         let event_seq = event_seq.to_string();
-        let rows = self
-            .storage
-            .query(
-                r#"
-                SELECT event_seq, session_id, turn_id, sequence,
-                       occurred_at, persisted_at, payload_json
-                FROM visible_agent_events
-                WHERE event_seq = ? AND sequence IS NOT NULL
-                "#,
-                &[event_seq.as_str()],
-            )
-            .await?;
-        rows.first().map(parse_event_record).transpose()
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+             WHERE event_seq = ? AND sequence IS NOT NULL"
+        );
+        self.storage
+            .query_opt(&sql, &[event_seq.as_str()])
+            .await?
+            .as_ref()
+            .map(parse_event_record)
+            .transpose()
     }
 
     async fn list_latest_agent_terminal_events(
@@ -328,26 +343,22 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .map_or(i64::MAX, |sequence| sequence.saturating_sub(1))
             .to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM (
+                SELECT {VISIBLE_EVENT_COLUMNS} FROM committed_agent_events
+                WHERE session_id = ?1
+                  AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
+                  AND event_seq <= ?2
+                  AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
+                ORDER BY event_seq DESC
+                LIMIT ?3
+            ) AS latest_terminal_events
+            ORDER BY event_seq ASC"
+        );
         let rows = self
             .storage
             .query(
-                r#"
-                SELECT event_seq, session_id, turn_id, sequence,
-                       occurred_at, persisted_at, payload_json
-                FROM (
-                    SELECT event_seq, session_id, turn_id, sequence,
-                           occurred_at, persisted_at, payload_json
-                    FROM committed_agent_events
-                    WHERE session_id = ?1
-                      AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
-                      AND event_seq <= ?2
-                      AND json_extract(payload_json, '$.type')
-                          IN ('turnCompleted', 'turnFailed')
-                    ORDER BY event_seq DESC
-                    LIMIT ?3
-                ) AS latest_terminal_events
-                ORDER BY event_seq ASC
-                "#,
+                &sql,
                 &[session_id, through_event_seq.as_str(), limit.as_str()],
             )
             .await?;
@@ -364,11 +375,14 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let after = after_event_seq.to_string();
         let through = through_event_seq.unwrap_or(i64::MAX).to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+             WHERE session_id = ? AND event_seq > ? AND event_seq <= ?
+               AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
+             ORDER BY event_seq ASC LIMIT ?"
+        );
         self.storage
-            .query(
-                "SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json FROM visible_agent_events WHERE session_id = ? AND event_seq > ? AND event_seq <= ? AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed') ORDER BY event_seq ASC LIMIT ?",
-                &[session_id, &after, &through, &limit],
-            )
+            .query(&sql, &[session_id, &after, &through, &limit])
             .await?
             .iter()
             .map(parse_event_record)

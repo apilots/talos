@@ -6,6 +6,9 @@ use talos_storage::Row;
 
 use super::{record::parse_event_record, TimelineEventRecord};
 use crate::session::DatabaseSessionStore;
+use crate::sqlite_helpers::{
+    decode_json, encode_json, StorageRowExt, StorageTxQueryExt, VISIBLE_EVENT_COLUMNS,
+};
 
 /// Load one bounded batch without per-Turn round trips or unbounded SQL parameters.
 pub(super) async fn list(
@@ -24,25 +27,23 @@ pub(super) async fn list(
             "A notice batch cannot exceed 1,000 Turns.",
         ));
     }
-    let requested = serde_json::to_string(identities).map_err(|error| {
-        TalosError::internal_with_source("Could not encode notice query identities.", error)
-    })?;
+    let requested = encode_json(identities, "notice query identities")?;
     let limit = (MAX_NOTICES_PER_TURN + 1).to_string();
+    let sql = format!(
+        "SELECT * FROM (
+            SELECT {VISIBLE_EVENT_COLUMNS}, ROW_NUMBER() OVER (
+                PARTITION BY session_id, turn_id ORDER BY event_seq
+            ) AS notice_position
+            FROM visible_agent_events
+            WHERE (session_id, turn_id) IN (
+                SELECT json_extract(value, '$.sessionId'), json_extract(value, '$.turnId')
+                FROM json_each(?)
+            ) AND sequence IS NULL AND event_seq <= ?
+        ) WHERE notice_position <= ? ORDER BY event_seq ASC"
+    );
     let rows = store
         .storage
-        .query(
-            r#"SELECT * FROM (
-                SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, ROW_NUMBER() OVER (
-                    PARTITION BY session_id, turn_id ORDER BY event_seq
-                ) AS notice_position
-                FROM visible_agent_events
-                WHERE (session_id, turn_id) IN (
-                    SELECT json_extract(value, '$.sessionId'), json_extract(value, '$.turnId')
-                    FROM json_each(?)
-                ) AND sequence IS NULL AND event_seq <= ?
-            ) WHERE notice_position <= ? ORDER BY event_seq ASC"#,
-            &[&requested, &through_event_seq.to_string(), &limit],
-        )
+        .query(&sql, &[&requested, &through_event_seq.to_string(), &limit])
         .await?;
     // SQL returns at most one overflow marker per Turn, even for corrupt oversized history.
     if rows.iter().any(|row| {
@@ -106,32 +107,43 @@ pub(super) async fn append(
         | talos_agent_api::SystemNoticeContent::PromptWarning(_) => None,
     };
     if let Some(stage) = stage {
-        let query = "SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json
-            FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3";
-        let existing = transaction
-            .query(
-                query,
+        let query = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3"
+        );
+        if let Some(entry) = transaction
+            .query_opt(
+                &query,
                 &[&notice.identity.session_id, &notice.identity.turn_id, stage],
             )
-            .await?;
-        if let Some(entry) = existing.first() {
-            let entry = parse(entry)?;
+            .await?
+        {
+            let entry = parse(&entry)?;
             transaction.commit().await?;
             return Ok(entry);
         }
     }
-    let raw = serde_json::to_string(&notice.notice).map_err(|error| {
-        TalosError::internal_with_source("Could not encode the session notice.", error)
-    })?;
-    let rows = transaction.query(
+    let raw = encode_json(&notice.notice, "session notice")?;
+    let insert_sql = format!(
         "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation, placement_stage)
          SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation, NULLIF(?6, '') FROM sessions WHERE session_key = ?1
          AND (?6 <> '' OR EXISTS (
             SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
          ))
-         RETURNING event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json",
-        &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw, stage.unwrap_or_default()],
-    ).await?;
+         RETURNING {VISIBLE_EVENT_COLUMNS}"
+    );
+    let rows = transaction
+        .query(
+            &insert_sql,
+            &[
+                &notice.identity.session_id,
+                &notice.identity.turn_id,
+                &occurred_at,
+                &persisted_at,
+                &raw,
+                stage.unwrap_or_default(),
+            ],
+        )
+        .await?;
     let result = rows
         .first()
         .ok_or_else(|| {
@@ -155,9 +167,9 @@ pub(super) async fn append_settlement_warning(
     fact: &crate::session::WorkerSettlementRecord,
     warning: talos_agent_api::AgentSystemNotice,
 ) -> TalosResult<Option<TimelineEventRecord>> {
-    let raw = crate::sqlite_helpers::encode_json(&warning, "Worker settlement warning")?;
+    let raw = encode_json(&warning, "Worker settlement warning")?;
     let cursor = &fact.cursor;
-    let rows = store.storage.query(
+    let sql = format!(
         "INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation,settlement_worker_offset)
          SELECT e.session_id,e.turn_id,NULL,e.occurred_at,?4,?5,e.history_generation,p.worker_offset
          FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq
@@ -165,9 +177,21 @@ pub(super) async fn append_settlement_warning(
            AND p.settlement_applied_at IS NULL AND p.settlement_json <> 'null'
          ON CONFLICT(session_id,history_generation,settlement_worker_offset,payload_json)
            WHERE settlement_worker_offset IS NOT NULL DO NOTHING
-         RETURNING event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json",
-        &[&cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string(), &chrono::Utc::now().timestamp().to_string(), &raw],
-    ).await?;
+         RETURNING {VISIBLE_EVENT_COLUMNS}"
+    );
+    let rows = store
+        .storage
+        .query(
+            &sql,
+            &[
+                &cursor.session_id,
+                &cursor.generation.to_string(),
+                &cursor.offset.to_string(),
+                &chrono::Utc::now().timestamp().to_string(),
+                &raw,
+            ],
+        )
+        .await?;
     rows.first().map(parse).transpose()
 }
 
@@ -217,14 +241,24 @@ pub(super) async fn complete_worker_settlement(
         transaction.commit().await?;
         return Ok(None);
     }
-    let raw = serde_json::to_string(&notice.notice).map_err(|error| {
-        TalosError::internal_with_source("Could not encode the settlement notice.", error)
-    })?;
-    let rows = transaction.query(
+    let raw = encode_json(&notice.notice, "settlement notice")?;
+    let sql = format!(
         "INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation)
-         VALUES(?,?,NULL,?,?,?,?) RETURNING event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json",
-        &[&notice.identity.session_id, &notice.identity.turn_id, &notice.occurred_at.to_string(), &now, &raw, &cursor.generation.to_string()],
-    ).await?;
+         VALUES(?,?,NULL,?,?,?,?) RETURNING {VISIBLE_EVENT_COLUMNS}"
+    );
+    let rows = transaction
+        .query(
+            &sql,
+            &[
+                &notice.identity.session_id,
+                &notice.identity.turn_id,
+                &notice.occurred_at.to_string(),
+                &now,
+                &raw,
+                &cursor.generation.to_string(),
+            ],
+        )
+        .await?;
     let record = rows
         .first()
         .ok_or_else(|| TalosError::internal("The settlement notice was not committed."))
@@ -237,23 +271,18 @@ pub(crate) fn parse(row: &Row) -> TalosResult<TimelineEventRecord> {
     if row.get_i64("sequence").is_some() {
         return parse_event_record(row).map(Into::into);
     }
-    let missing = || TalosError::internal("The stored session notice is incomplete.");
-    let raw = row.get_string("payload_json").ok_or_else(missing)?;
+    const MSG: &str = "The stored session notice is incomplete.";
+    let raw = row.req_str("payload_json", MSG)?;
     Ok(TimelineEventRecord {
-        event_seq: row.get_i64("event_seq").ok_or_else(missing)?,
-        persisted_at: row.get_i64("persisted_at").ok_or_else(missing)?,
+        event_seq: row.req_i64("event_seq", MSG)?,
+        persisted_at: row.req_i64("persisted_at", MSG)?,
         event: TimelineEventPayload::SystemNotice(TimelineSystemNotice {
             identity: talos_agent_api::AgentTurnRef::new(
-                row.get_string("session_id").ok_or_else(missing)?,
-                row.get_string("turn_id").ok_or_else(missing)?,
+                row.req_str("session_id", MSG)?,
+                row.req_str("turn_id", MSG)?,
             ),
-            occurred_at: row.get_i64("occurred_at").ok_or_else(missing)?,
-            notice: serde_json::from_str(&raw).map_err(|error| {
-                TalosError::internal_with_source(
-                    "Could not decode the stored session notice.",
-                    error,
-                )
-            })?,
+            occurred_at: row.req_i64("occurred_at", MSG)?,
+            notice: decode_json(&raw, "session notice")?,
         }),
     })
 }

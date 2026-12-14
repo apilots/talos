@@ -1,4 +1,5 @@
 //! Product-owned presentation records and redacted Worker observations.
+use crate::sqlite_helpers::{encode_json, StorageQueryExt, StorageRowExt};
 use agent_protocol::AgentDefinitionObservation;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -6,6 +7,7 @@ use talos_storage::{Row, Storage, StorageTransaction};
 use talos_types::{AgentAvatar, AgentMetadata, AgentProviderKind, AgentRef};
 
 const READ_METADATA: &str = "SELECT user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision AS metadata_revision,created_at AS metadata_created_at,updated_at AS metadata_updated_at FROM agents WHERE user_id=? AND node_id=? AND agent_id=?";
+const ERR_METADATA: &str = "Stored Agent metadata is invalid.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentMetadataRecord {
@@ -49,9 +51,9 @@ impl StorageAgentMetadataStore {
         target: &AgentRef,
     ) -> TalosResult<Option<AgentMetadataRecord>> {
         self.storage
-            .query(READ_METADATA, &[user_id, &target.node_id, &target.agent_id])
+            .query_opt(READ_METADATA, &[user_id, &target.node_id, &target.agent_id])
             .await?
-            .first()
+            .as_ref()
             .map(parse_metadata)
             .transpose()
     }
@@ -73,9 +75,7 @@ impl StorageAgentMetadataStore {
                 "Worker returned an unexpected Agent identity.",
             ));
         }
-        let selection_json = serde_json::to_string(&model_selection).map_err(|error| {
-            TalosError::internal_with_source("Cannot encode Agent model preference.", error)
-        })?;
+        let selection_json = encode_json(&model_selection, "Agent model preference")?;
         let now = chrono::Utc::now().timestamp().to_string();
         let (kind, shape, color, file) = match &avatar {
             AgentAvatar::Preset { shape, color } => (
@@ -180,19 +180,6 @@ async fn upsert_observation(
     Ok(())
 }
 
-fn text(row: &Row, key: &str) -> TalosResult<String> {
-    row.get_string(key)
-        .ok_or_else(|| TalosError::internal("Stored Agent metadata is invalid."))
-}
-fn number(row: &Row, key: &str) -> TalosResult<i64> {
-    row.get_i64(key)
-        .ok_or_else(|| TalosError::internal("Stored Agent revision is invalid."))
-}
-fn revision(row: &Row, key: &str) -> TalosResult<u64> {
-    u64::try_from(number(row, key)?).map_err(|error| {
-        TalosError::internal_with_source("Stored Agent revision is invalid.", error)
-    })
-}
 fn enum_name<T: serde::Serialize>(value: &T) -> TalosResult<String> {
     serde_json::to_value(value)
         .map_err(|error| {
@@ -202,72 +189,56 @@ fn enum_name<T: serde::Serialize>(value: &T) -> TalosResult<String> {
         .map(str::to_owned)
         .ok_or_else(|| TalosError::internal("Agent presentation value is invalid."))
 }
-fn enum_value<T: serde::de::DeserializeOwned>(value: String) -> TalosResult<T> {
-    serde_json::from_value(serde_json::Value::String(value)).map_err(|error| {
-        TalosError::internal_with_source("Stored Agent presentation value is invalid.", error)
-    })
-}
 fn parse_metadata(row: &Row) -> TalosResult<AgentMetadataRecord> {
     let agent_ref = AgentRef {
-        node_id: text(row, "node_id")?,
-        agent_id: text(row, "agent_id")?,
+        node_id: row.req_str("node_id", ERR_METADATA)?,
+        agent_id: row.req_str("agent_id", ERR_METADATA)?,
     };
     Ok(AgentMetadataRecord {
-        user_id: text(row, "user_id")?,
+        user_id: row.req_str("user_id", ERR_METADATA)?,
         metadata: parse_metadata_fields(row, agent_ref)?,
     })
 }
 
 fn parse_metadata_fields(row: &Row, agent_ref: AgentRef) -> TalosResult<AgentMetadata> {
-    let avatar = match text(row, "avatar_type")?.as_str() {
+    let avatar = match row.req_str("avatar_type", ERR_METADATA)?.as_str() {
         "preset" => AgentAvatar::Preset {
-            shape: enum_value(text(row, "avatar_shape")?)?,
-            color: enum_value(text(row, "avatar_color")?)?,
+            shape: row.enum_col("avatar_shape", "Agent avatar shape")?,
+            color: row.enum_col("avatar_color", "Agent avatar color")?,
         },
         "image" => AgentAvatar::Image {
-            file_id: text(row, "avatar_file_id")?,
+            file_id: row.req_str("avatar_file_id", ERR_METADATA)?,
         },
         _ => return Err(TalosError::internal("Stored Agent avatar is invalid.")),
     };
     Ok(AgentMetadata {
         agent_ref,
         avatar,
-        model_selection: model_preference(row)?,
-        metadata_revision: revision(row, "metadata_revision")?,
-        created_at: number(row, "metadata_created_at")?,
-        updated_at: number(row, "metadata_updated_at")?,
+        model_selection: row
+            .opt_json_col("model_selection_json", "Agent model preference")?
+            .flatten(),
+        metadata_revision: row.req_u64("metadata_revision", ERR_METADATA)?,
+        created_at: row.req_i64("metadata_created_at", ERR_METADATA)?,
+        updated_at: row.req_i64("metadata_updated_at", ERR_METADATA)?,
     })
 }
 fn parse_observation(row: &Row) -> TalosResult<AgentObservationRecord> {
     Ok(AgentObservationRecord {
-        conversation_session_id: row
-            .get_string("conversation_session_id")
-            .filter(|value| !value.is_empty()),
+        conversation_session_id: row.opt_non_empty("conversation_session_id"),
         agent_ref: AgentRef {
-            node_id: text(row, "node_id")?,
-            agent_id: text(row, "agent_id")?,
+            node_id: row.req_str("node_id", ERR_METADATA)?,
+            agent_id: row.req_str("agent_id", ERR_METADATA)?,
         },
-        name: text(row, "name")?,
-        enabled: number(row, "enabled")? != 0,
-        provider_kind: enum_value(text(row, "provider_kind")?)?,
-        provider_available: number(row, "provider_available")? != 0,
-        definition_revision: revision(row, "definition_revision")?,
-        system: number(row, "system")? != 0,
-        created_at: number(row, "created_at")?,
+        name: row.req_str("name", ERR_METADATA)?,
+        enabled: row.bool_col("enabled"),
+        provider_kind: row.enum_col("provider_kind", "Agent provider kind")?,
+        provider_available: row.bool_col("provider_available"),
+        definition_revision: row.req_u64("definition_revision", ERR_METADATA)?,
+        system: row.bool_col("system"),
+        created_at: row.req_i64("created_at", ERR_METADATA)?,
     })
 }
 
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
-
-fn model_preference(row: &Row) -> TalosResult<Option<talos_types::ModelSelection>> {
-    row.get_string("model_selection_json")
-        .map(|value| {
-            serde_json::from_str(&value).map_err(|error| {
-                TalosError::internal_with_source("Stored Agent model preference is invalid.", error)
-            })
-        })
-        .transpose()
-        .map(Option::flatten)
-}
