@@ -499,7 +499,7 @@ impl WorkerEnvironment for Manager {
                 }
             }
             if let (Some(id), Some(agents)) = (params.agent_id, &self.definitions) {
-                let harness = agents.router().harness(&id)?;
+                let harness = agents.catalog_harness(&id)?;
                 if let Some(catalog) = harness
                     .model_catalog(agents.workspace(&context, &id)?)
                     .await?

@@ -1,5 +1,7 @@
+mod executable;
 mod lock;
 mod rooted;
+pub use executable::find_executable_on_path;
 pub use lock::FileLock;
 pub use rooted::{FileRangeRead, PreviewFile, RootedDirectory};
 

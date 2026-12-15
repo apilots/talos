@@ -1,8 +1,7 @@
 use super::*;
 
-#[cfg(not(feature = "acp-codex"))]
 #[tokio::test]
-async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml() {
+async fn default_launch_definitions_follow_provider_availability_without_rewriting_yaml() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
     let definitions = worker.agent_definitions();
@@ -32,8 +31,8 @@ async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml()
         .read_definition("external")
         .unwrap();
     assert_eq!(definition.provider_kind, AgentProviderKind::Codex);
-    assert!(!definition.provider_available);
-    assert_eq!(std::fs::read(config_path).unwrap(), original);
+    assert_eq!(std::fs::read(&config_path).unwrap(), original);
+    #[cfg(not(feature = "acp-codex"))]
     assert!(worker
         .router
         .harness("external")
@@ -48,18 +47,47 @@ async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml()
         .find(|observed| observed.agent_id == "external")
         .unwrap();
     assert!(observed.enabled);
-    assert!(!observed.provider_available);
     let providers = environment.list_agent_providers(context()).await.unwrap();
-    assert!(providers.data.iter().any(|provider| {
-        provider.provider_kind == AgentProviderKind::Codex && !provider.available
-    }));
+    let available = providers
+        .data
+        .iter()
+        .find(|provider| provider.provider_kind == AgentProviderKind::Codex)
+        .unwrap()
+        .available;
+    #[cfg(not(feature = "acp-codex"))]
+    assert!(!available);
+    #[cfg(feature = "acp-codex")]
+    assert_eq!(
+        available,
+        talos_fs::find_executable_on_path("codex-acp".as_ref()).is_some()
+    );
+    assert_eq!(definition.provider_available, available);
+    assert_eq!(observed.provider_available, available);
     let mut create = create();
     create.provider_kind = AgentProviderKind::Codex;
-    assert!(environment
-        .create_agent_definition(context(), create)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::ProviderUnavailable));
+    let result = environment.create_agent_definition(context(), create).await;
+    if available {
+        assert!(result.unwrap().provider_available);
+    } else {
+        assert!(result.unwrap_err().is_code(ErrorCode::ProviderUnavailable));
+        assert_eq!(std::fs::read(&config_path).unwrap(), original);
+        for (agent_id, provider_kind) in [
+            (None, Some(AgentProviderKind::Codex)),
+            (Some("external".into()), None),
+        ] {
+            let error = environment
+                .list_models(
+                    context(),
+                    ModelListParams {
+                        agent_id,
+                        provider_kind,
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(error.is_code(ErrorCode::ProviderUnavailable));
+        }
+    }
     environment
         .delete_agent_definition(
             context(),
@@ -117,20 +145,17 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         ("claude", AgentProviderKind::Claude),
     ];
     for (id, kind) in providers {
-        if !provider_available(kind) {
+        if default_provider_command(kind).is_none() {
             continue;
         }
-        let mut create = create();
-        create.agent_id = id.into();
-        create.provider_kind = kind;
-        worker
-            .agent_definitions()
-            .create(context(), create)
-            .await
-            .unwrap();
-    }
-    config.agent.agents = worker.config().read().unwrap().agent.agents.clone();
-    for definition in &mut config.agent.agents {
+        let mut definition = AgentDefinitionConfig {
+            id: id.into(),
+            name: id.into(),
+            workspace_scope: AgentWorkspaceScope::Agent,
+            conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
+            provider: provider_config(kind),
+            ..Default::default()
+        };
         let launch = talos_config::ExternalAgentLaunchConfig {
             command: Some("python3".into()),
             args: vec![
@@ -149,6 +174,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             | AgentProviderConfig::Pi { launch: current } => *current = launch,
             AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
         }
+        config.agent.agents.push(definition);
     }
     worker.shutdown().await.unwrap();
     config.agent.providers.insert(
@@ -178,9 +204,16 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();
     for (id, kind) in providers {
-        if !provider_available(kind) {
+        if default_provider_command(kind).is_none() {
             continue;
         }
+        assert!(
+            worker
+                .agent_definitions()
+                .read_definition(id)
+                .unwrap()
+                .provider_available
+        );
         let harness = worker
             .local_harness(&host, id, &auth, &coordinator)
             .unwrap();
@@ -520,20 +553,4 @@ fn ordinary_session_provider_route_does_not_create_a_personal_conversation() {
     assert_eq!(info.provider_kind, AgentProviderKind::Codex);
     assert_eq!(info.conversation_session_id, None);
     assert_eq!(definition.workspace_scope, AgentWorkspaceScope::User);
-}
-
-#[cfg(unix)]
-#[test]
-fn adapter_detection_requires_an_executable_file() {
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().as_os_str();
-    let command = "test-adapter";
-    let executable = directory.path().join(command);
-    assert!(!super::executable_on_path(path, command));
-    std::fs::write(&executable, "").unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(!super::executable_on_path(path, command));
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(super::executable_on_path(path, command));
 }

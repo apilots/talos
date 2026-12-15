@@ -30,6 +30,16 @@ pub struct AgentDefinitions {
     deployment_changes: tokio::sync::watch::Sender<()>,
 }
 
+impl AgentRuntime {
+    fn available_harness(&self, definition: &AgentDefinition) -> Option<&Arc<dyn AgentHarness>> {
+        self.harness.as_ref().filter(|_| {
+            crate::definition_factory::external_launch(&definition.provider)
+                .is_some_and(|launch| launch.command.is_some())
+                || default_provider_installed(definition.provider_kind())
+        })
+    }
+}
+
 impl AgentDefinitions {
     pub(crate) fn new(
         factory: crate::definition_factory::DefinitionFactory,
@@ -75,7 +85,7 @@ impl AgentDefinitions {
                     name: definition.name.clone(),
                     enabled: definition.enabled,
                     provider_kind: definition.provider_kind(),
-                    provider_available: runtime.harness.is_some(),
+                    provider_available: runtime.available_harness(&definition).is_some(),
                     definition_revision: definition.revision,
                 }
             })
@@ -129,6 +139,7 @@ impl AgentDefinitions {
         context: &WorkerEnvironmentContext,
         kind: AgentProviderKind,
     ) -> TalosResult<talos_types::ModelListResponse> {
+        require_default_provider(kind)?;
         let config = self
             .factory
             .config
@@ -162,10 +173,19 @@ impl AgentDefinitions {
         result?.ok_or_else(not_found)
     }
 
+    pub(crate) fn catalog_harness(&self, id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
+        let runtime = self.runtime(id).ok_or_else(not_found)?;
+        let definition = runtime.definition.read().expect("Worker definition lock");
+        runtime
+            .available_harness(&definition)
+            .cloned()
+            .ok_or_else(provider_unavailable)
+    }
+
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
         let definition = runtime.definition.read().expect("Worker definition lock");
-        Ok(definition.info(runtime.harness.is_some()))
+        Ok(definition.info(runtime.available_harness(&definition).is_some()))
     }
 
     fn match_existing_create(
@@ -296,20 +316,18 @@ impl AgentDefinitions {
                 ));
             }
             validate_fields(&params.name)?;
-            if !provider_available(params.provider_kind) {
-                return Err(TalosError::new(
-                    ErrorCode::ProviderUnavailable,
-                    "Agent Provider is unavailable on this Worker.",
-                ));
-            }
             let _publication = self.factory.plugin_manager.begin_publication().await;
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
             let resolved = self.resolve_definitions(&previous)?;
             if let Some(existing) = self.match_existing_create(&params)? {
                 definition_index(&resolved, &params.agent_id, existing.definition_revision)?;
+                if !existing.provider_available {
+                    return Err(provider_unavailable());
+                }
                 return Ok(existing);
             }
+            require_default_provider(params.provider_kind)?;
             if resolved
                 .iter()
                 .any(|definition| definition.id.trim() == params.agent_id)
@@ -456,8 +474,8 @@ fn runtime_definitions(config: &talos_config::Config) -> TalosResult<Vec<AgentDe
         AgentProviderKind::Pi,
         AgentProviderKind::Claude,
     ] {
-        if let (true, Some(id), Some(provider)) = (
-            provider_available(kind),
+        if let (Some(_), Some(id), Some(provider)) = (
+            default_provider_command(kind),
             kind.session_agent_id(),
             provider_config(kind),
         ) {
@@ -513,21 +531,9 @@ fn provider_config(kind: AgentProviderKind) -> Option<AgentProviderConfig> {
     }
 }
 
-pub(crate) fn provider_available(provider_kind: AgentProviderKind) -> bool {
-    match provider_kind {
-        AgentProviderKind::Kernel => true,
-        AgentProviderKind::Codex => cfg!(feature = "acp-codex"),
-        AgentProviderKind::Antigravity => cfg!(feature = "acp-antigravity"),
-        AgentProviderKind::Claude => cfg!(feature = "acp-claude"),
-        AgentProviderKind::Pi => cfg!(feature = "acp-pi"),
-    }
-}
-/// Check the standard launch entrypoint without starting the adapter.
-pub(crate) fn default_provider_installed(kind: AgentProviderKind) -> bool {
-    if kind == AgentProviderKind::Kernel {
-        return true;
-    }
-    let command: Option<&str> = match kind {
+// Keep compiled routes registered so installing an adapter does not require a restart.
+fn default_provider_command(kind: AgentProviderKind) -> Option<&'static str> {
+    match kind {
         #[cfg(feature = "acp-codex")]
         AgentProviderKind::Codex => Some(talos_agent_provider_codex::DEFAULT_COMMAND),
         #[cfg(feature = "acp-antigravity")]
@@ -537,28 +543,29 @@ pub(crate) fn default_provider_installed(kind: AgentProviderKind) -> bool {
         #[cfg(feature = "acp-claude")]
         AgentProviderKind::Claude => Some(talos_agent_provider_claude::DEFAULT_COMMAND),
         _ => None,
-    };
-    command.is_some_and(|command| {
-        std::env::var_os("PATH").is_some_and(|path| executable_on_path(&path, command))
-    })
+    }
 }
 
-fn executable_on_path(path: &std::ffi::OsStr, command: &str) -> bool {
-    #[cfg(windows)]
-    let command = &format!("{command}.exe");
-    std::env::split_paths(path)
-        .map(|directory| directory.join(command))
-        .any(|candidate| {
-            candidate.metadata().is_ok_and(|metadata| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                metadata.is_file()
-            })
-        })
+/// Check the standard launch entrypoint without starting the adapter.
+pub(crate) fn default_provider_installed(kind: AgentProviderKind) -> bool {
+    kind == AgentProviderKind::Kernel
+        || default_provider_command(kind)
+            .is_some_and(|command| talos_fs::find_executable_on_path(command.as_ref()).is_some())
+}
+
+fn require_default_provider(kind: AgentProviderKind) -> TalosResult<()> {
+    if default_provider_installed(kind) {
+        Ok(())
+    } else {
+        Err(provider_unavailable())
+    }
+}
+
+fn provider_unavailable() -> TalosError {
+    TalosError::new(
+        ErrorCode::ProviderUnavailable,
+        "Agent Provider is unavailable on this Worker.",
+    )
 }
 
 fn is_system_agent(id: &str) -> bool {

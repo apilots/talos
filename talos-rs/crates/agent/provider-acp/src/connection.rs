@@ -306,12 +306,28 @@ pub(crate) async fn await_ready<T>(ready: oneshot::Receiver<Result<T, Error>>) -
         .map_err(crate::sdk_error)
 }
 
+// The SDK passes the command directly to std::process::Command. Resolve Windows
+// shims at launch time so adapters can be installed after Worker startup.
+fn resolve_launch(launch: AcpAgentConfig) -> AcpAgentConfig {
+    let env = launch.environment();
+    if !cfg!(windows) || env.keys().any(|key| key.eq_ignore_ascii_case("PATH")) {
+        return launch;
+    }
+    let Some(command) = talos_fs::find_executable_on_path(launch.command()) else {
+        return launch;
+    };
+    AcpAgentConfig::new(command)
+        .args(launch.arguments())
+        .envs(env)
+}
+
 impl Connection {
     pub(crate) async fn start(
         launch: AcpAgentConfig,
         allow_v1: bool,
         control: AgentOperationControl,
     ) -> AgentResult<Self> {
+        let launch = resolve_launch(launch);
         let (ready_tx, mut ready) = mpsc::channel(1);
         let (stop, stop_rx) = oneshot::channel();
         let routes = Routes::default();
