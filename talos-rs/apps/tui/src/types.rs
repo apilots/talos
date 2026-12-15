@@ -79,6 +79,10 @@ impl CommandSuggestion {
                 "jobs",
                 "Manage owner-scoped Jobs: /jobs <computer> list|pause|resume|run-once [id]",
             ),
+            (
+                "swarm",
+                "Coordinate parallel Swarm members: /swarm <objective>|confirm|status|board|msg|model|cancel",
+            ),
         ] {
             commands.push(CommandSuggestion {
                 name: name.into(),

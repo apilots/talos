@@ -2,6 +2,7 @@ pub(crate) use super::*;
 mod automation;
 mod mock_gateway;
 mod render_runtime;
+pub(crate) mod swarm;
 pub(crate) use mock_gateway::*;
 
 use async_trait::async_trait;
@@ -33,6 +34,7 @@ impl MockGatewayClient {
                 automation: None,
                 automation_reads: 0,
                 automation_requests: Vec::new(),
+                swarm: swarm::MockSwarmState::default(),
                 builtin_jobs: Vec::new(),
                 models: vec![
                     mock_model_info("qwen-plus", 128_000),
@@ -750,6 +752,62 @@ impl GatewayClient for MockGatewayClient {
             },
             active_turn: None,
         })
+    }
+
+    async fn start_swarm(
+        &self,
+        request: talos_sdk::SwarmStartRequest,
+    ) -> TalosResult<talos_sdk::SwarmStartResponse> {
+        self.mock_start_swarm(request)
+    }
+
+    async fn confirm_swarm(
+        &self,
+        request: talos_sdk::SwarmConfirmRequest,
+    ) -> TalosResult<talos_sdk::SwarmConfirmResponse> {
+        self.mock_confirm_swarm(request)
+    }
+
+    async fn list_session_swarms(
+        &self,
+        request: talos_sdk::SwarmListRequest,
+    ) -> TalosResult<talos_sdk::SwarmListResponse> {
+        self.mock_list_session_swarms(request)
+    }
+
+    async fn get_swarm(
+        &self,
+        request: talos_sdk::SwarmGetRequest,
+    ) -> TalosResult<talos_sdk::SwarmGetResponse> {
+        self.mock_get_swarm(request)
+    }
+
+    async fn list_swarm_board(
+        &self,
+        request: talos_sdk::SwarmBoardListRequest,
+    ) -> TalosResult<talos_sdk::SwarmBoardListResponse> {
+        self.mock_list_swarm_board(request)
+    }
+
+    async fn message_swarm_member(
+        &self,
+        request: talos_sdk::SwarmMessageMemberRequest,
+    ) -> TalosResult<talos_sdk::SwarmMessageMemberResponse> {
+        self.mock_message_swarm_member(request)
+    }
+
+    async fn switch_swarm_member_model(
+        &self,
+        request: talos_sdk::SwarmMemberModelRequest,
+    ) -> TalosResult<talos_sdk::SwarmMemberModelResponse> {
+        self.mock_switch_swarm_member_model(request)
+    }
+
+    async fn cancel_swarm(
+        &self,
+        request: talos_sdk::SwarmCancelRequest,
+    ) -> TalosResult<talos_sdk::SwarmCancelResponse> {
+        self.mock_cancel_swarm(request)
     }
 
     async fn shutdown(&self) -> TalosResult<()> {

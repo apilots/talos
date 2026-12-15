@@ -57,7 +57,15 @@ pub(crate) fn agent_message_to_blocks(message: &AgentMessage) -> Vec<FinalizedTr
                 context_compaction_notice(compaction.message.as_deref()),
             ),
             AgentMessageBlockContent::SystemNotice(notice) => {
-                text_block(TranscriptBlockKind::SystemNotice, notice.message())
+                let lines = crate::swarm::render::render_agent_system_notice_lines(notice);
+                if lines.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![FinalizedTranscriptBlock::new(
+                        TranscriptBlockKind::SystemNotice,
+                        lines,
+                    )]
+                }
             }
             AgentMessageBlockContent::ToolCall(_) => Vec::new(),
         };

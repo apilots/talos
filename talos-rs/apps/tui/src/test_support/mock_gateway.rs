@@ -19,6 +19,7 @@ pub(crate) struct MockGatewayState {
     pub(crate) automation: Option<talos_sdk::SessionAutomationSnapshot>,
     pub(crate) automation_reads: usize,
     pub(crate) automation_requests: Vec<talos_sdk::AutomationRequest>,
+    pub(crate) swarm: super::swarm::MockSwarmState,
     pub(crate) builtin_jobs: Vec<talos_sdk::BuiltinJobInfo>,
     pub(crate) models: Vec<ModelInfo>,
     pub(crate) default_model: talos_sdk::ModelRef,

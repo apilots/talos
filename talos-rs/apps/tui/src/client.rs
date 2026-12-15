@@ -203,6 +203,38 @@ pub trait GatewayClient: Send + Sync {
         session_id: &str,
         after_event_id: Option<String>,
     ) -> TalosResult<RecoverTimelineResponse>;
+    async fn start_swarm(
+        &self,
+        request: talos_sdk::SwarmStartRequest,
+    ) -> TalosResult<talos_sdk::SwarmStartResponse>;
+    async fn confirm_swarm(
+        &self,
+        request: talos_sdk::SwarmConfirmRequest,
+    ) -> TalosResult<talos_sdk::SwarmConfirmResponse>;
+    async fn list_session_swarms(
+        &self,
+        request: talos_sdk::SwarmListRequest,
+    ) -> TalosResult<talos_sdk::SwarmListResponse>;
+    async fn get_swarm(
+        &self,
+        request: talos_sdk::SwarmGetRequest,
+    ) -> TalosResult<talos_sdk::SwarmGetResponse>;
+    async fn list_swarm_board(
+        &self,
+        request: talos_sdk::SwarmBoardListRequest,
+    ) -> TalosResult<talos_sdk::SwarmBoardListResponse>;
+    async fn message_swarm_member(
+        &self,
+        request: talos_sdk::SwarmMessageMemberRequest,
+    ) -> TalosResult<talos_sdk::SwarmMessageMemberResponse>;
+    async fn switch_swarm_member_model(
+        &self,
+        request: talos_sdk::SwarmMemberModelRequest,
+    ) -> TalosResult<talos_sdk::SwarmMemberModelResponse>;
+    async fn cancel_swarm(
+        &self,
+        request: talos_sdk::SwarmCancelRequest,
+    ) -> TalosResult<talos_sdk::SwarmCancelResponse>;
     /// Shut down the gateway client. After this call, the client must not be reused.
     async fn shutdown(&self) -> TalosResult<()>;
 }
@@ -692,6 +724,63 @@ impl<C: SdkRequestSource> GatewayClient for C {
             },
         )
         .await
+    }
+
+    async fn start_swarm(
+        &self,
+        request: talos_sdk::SwarmStartRequest,
+    ) -> TalosResult<talos_sdk::SwarmStartResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::start_swarm(client.client(), request).await
+    }
+    async fn confirm_swarm(
+        &self,
+        request: talos_sdk::SwarmConfirmRequest,
+    ) -> TalosResult<talos_sdk::SwarmConfirmResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::confirm_swarm(client.client(), request).await
+    }
+    async fn list_session_swarms(
+        &self,
+        request: talos_sdk::SwarmListRequest,
+    ) -> TalosResult<talos_sdk::SwarmListResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::list_session_swarms(client.client(), request).await
+    }
+    async fn get_swarm(
+        &self,
+        request: talos_sdk::SwarmGetRequest,
+    ) -> TalosResult<talos_sdk::SwarmGetResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::get_swarm(client.client(), request).await
+    }
+    async fn list_swarm_board(
+        &self,
+        request: talos_sdk::SwarmBoardListRequest,
+    ) -> TalosResult<talos_sdk::SwarmBoardListResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::list_swarm_board(client.client(), request).await
+    }
+    async fn message_swarm_member(
+        &self,
+        request: talos_sdk::SwarmMessageMemberRequest,
+    ) -> TalosResult<talos_sdk::SwarmMessageMemberResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::message_swarm_member(client.client(), request).await
+    }
+    async fn switch_swarm_member_model(
+        &self,
+        request: talos_sdk::SwarmMemberModelRequest,
+    ) -> TalosResult<talos_sdk::SwarmMemberModelResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::switch_swarm_member_model(client.client(), request).await
+    }
+    async fn cancel_swarm(
+        &self,
+        request: talos_sdk::SwarmCancelRequest,
+    ) -> TalosResult<talos_sdk::SwarmCancelResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::cancel_swarm(client.client(), request).await
     }
 
     async fn shutdown(&self) -> TalosResult<()> {

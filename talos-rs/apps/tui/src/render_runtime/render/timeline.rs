@@ -48,7 +48,15 @@ pub(crate) fn apply_block_started(
             Vec::new()
         }
         AgentMessageBlockContent::SystemNotice(notice) => {
-            text_finalized_block(TranscriptBlockKind::SystemNotice, notice.message())
+            let lines = crate::swarm::render::render_agent_system_notice_lines(notice);
+            if lines.is_empty() {
+                Vec::new()
+            } else {
+                vec![FinalizedTranscriptBlock::new(
+                    TranscriptBlockKind::SystemNotice,
+                    lines,
+                )]
+            }
         }
         AgentMessageBlockContent::ToolResult(_)
         | AgentMessageBlockContent::ExecutionSummary(_)
@@ -114,7 +122,15 @@ pub(crate) fn apply_block_completed(
             context_compaction_notice(compaction.message.as_deref()),
         ),
         AgentMessageBlockContent::SystemNotice(notice) => {
-            text_finalized_block(TranscriptBlockKind::SystemNotice, notice.message())
+            let lines = crate::swarm::render::render_agent_system_notice_lines(notice);
+            if lines.is_empty() {
+                Vec::new()
+            } else {
+                vec![FinalizedTranscriptBlock::new(
+                    TranscriptBlockKind::SystemNotice,
+                    lines,
+                )]
+            }
         }
         AgentMessageBlockContent::UserContent(_) | AgentMessageBlockContent::ToolCall(_) => {
             Vec::new()

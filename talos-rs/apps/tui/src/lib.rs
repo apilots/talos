@@ -27,6 +27,7 @@ mod stream;
 mod stream_events;
 mod stream_lifecycle;
 mod stream_updates;
+mod swarm;
 mod terminal_adapter;
 mod terminal_surface;
 mod turn_request;
@@ -110,6 +111,7 @@ pub struct TuiApp {
     pub(crate) automation_snapshot: Option<talos_sdk::SessionAutomationSnapshot>,
     pub(crate) automation_error: Option<String>,
     pub(crate) automation_edit: Option<automation::AutomationEdit>,
+    pub(crate) swarm_panel: swarm::SwarmPanelState,
     pub(crate) selected_automation: Option<usize>,
     pub(crate) tasks_expanded: bool,
     pub(crate) message_queue: MessageQueue,
