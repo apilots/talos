@@ -14,7 +14,13 @@ service AgentNodeControl {
   rpc Connect(stream NodeToControlFrame) returns (stream ControlToNodeFrame);
 }
 // Existing Actor authentication and node ownership protect management methods.
+message RedeemWorkerEnrollmentRequest {
+  string code = 1;
+  string display_name = 2;
+}
 service AgentNodeManagement {
+  // Only the owner-bound one-time code authorizes this outbound personal node.
+  rpc RedeemWorkerEnrollment(RedeemWorkerEnrollmentRequest) returns (CreateNodeResponse);
   rpc DeleteComputer(GetNodeRequest) returns (DeleteComputerResponse);
   rpc CreateNode(CreateNodeRequest) returns (CreateNodeResponse);
   rpc GetNode(GetNodeRequest) returns (GetNodeResponse);

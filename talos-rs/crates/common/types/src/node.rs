@@ -227,3 +227,11 @@ pub struct DeleteComputerResponse {
 pub struct LocalComputerResponse {
     pub node_id: Option<String>,
 }
+
+/// Bearer code for a single personal Worker. Never include in logs.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerEnrollmentResponse {
+    pub code: String,
+    pub expires_at: i64,
+}

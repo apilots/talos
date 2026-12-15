@@ -33,11 +33,21 @@ chore(release): prepare v<version>
 例如，`0.1.17` 发布后发现 Desktop 升级失败，修复版用 `0.1.17-1`，下一次修复用
 `0.1.17-2`。
 
-## 创建 release 分支时切正式版本
+## 在 main 上准备正式版本
 
-从最新远端 `main` 的精确提交创建 `release-<version>`。创建后立即将所有版本位置
-切为正式版本，并以 `chore(release): prepare v<version>` 单独提交、推送。
-版本切换发生在进入 release 阶段时。
+常规发版先在 `main` 上提交正式版本号，从该提交切出发布分支。发布成功并完成公开验证后，
+`main` 再进入下一轮开发。已发布版本的小修继续使用原发布分支。
+
+1. 运行 `git fetch origin main --tags`。将 `previous_tag` 设为候选流程选取的上一个已发布标签，
+   将 `version` 设为去掉 `v` 前缀的本次版本号。用 `git merge-base --is-ancestor "$previous_tag" origin/main`
+   确认上一个标签在主线历史中。如果检查失败，用
+   `git log --oneline "origin/main..$previous_tag"` 核对遗漏的提交。经审查后将对应历史合回
+   `main`，确保发布修复已同步、原标签提交可追溯，再继续发版。保持原标签不变。
+2. 在 `main` 上用独立提交 `chore(release): prepare v<version>` 切换全部正式版本号。
+   保留准确的提交标题，并确保该提交在 `main` 的第一父链上。版本检查会核对完整文件清单。
+3. 再次拉取 `origin/main`，确认其顶端就是该准备提交。在该提交上运行
+   `bash scripts/check-release-version.sh "$version"`，通过后从同一 SHA 创建并推送
+   `release-<version>`。后续稳定修复、候选验证和发布都在该分支进行。
 
 版本位置包括 Rust workspace、TUI 展示、七个 Web/Desktop/SDK package、App Server SDK
 默认客户端版本及 Docker 示例与 Compose 镜像默认值。精确清单、版本和准备提交历史
@@ -50,9 +60,8 @@ chore(release): prepare v<version>
 依赖修改必须一起提交并审阅锁文件。CI 使用 `cargo fetch --locked` 获取已提交依赖图，
 不重新生成依赖图。
 
-分支建立后，`main` 可以立即用独立的 `chore(release): start v<next-version> development`
-提交进入下一版本 `-SNAPSHOT` 开发，不必等待 release 发布。Docker 默认值继续指向
-已发布的最新正式镜像，直到新版本发布成功。
+稳定和发布期间，`main` 保持正式版本号。源码门禁通过或推送标签后仍需等待发布结果。
+如果发布失败，按原候选的恢复流程处理，暂不切换开发版本。
 
 通用发布规范与自动化调整提交到 main。仅在修复版发版必需时回补发布工具。
 
@@ -88,14 +97,14 @@ main 整体合入。需要共享修复时 cherry-pick 对应提交。
 
 1. 将不可变 tag 解析为精确 SHA，校验正式版本、提交历史及注释。
 2. 核验该 SHA 的成功候选、run/attempt、Notes、锁文件和工具链，导入已验证结果，不重复跑源码套件。
-3. 使用已验证锁文件，各构建一次七个正式产品目标，核验构建未改变依赖图。上传前校验实际包；TUI 原生验收通过 `TUI_INSTALL_PRODUCT_DIR` 检查并安装同一份包，不为检查另打开发包。
-4. `release-install.yml` 下载同次运行的 Linux AMD64 TUI 包，在 Ubuntu 容器中安装验收。容器不含 Rust 工具链、不创建编译卷；缺包或安装失败阻断镜像和 Release 发布。
+3. 使用已验证锁文件，用七个矩阵任务各构建一次正式产品，核验构建未改变依赖图。上传前校验实际包；TUI 和独立 Worker 原生验收通过 `TUI_INSTALL_PRODUCT_DIR` 检查并安装同一份包，不为检查另打开发包。
+4. `release-install.yml` 下载同次运行的 Linux AMD64 和 ARM64 的 TUI 和独立 Worker 包，在 Debian 12 和 Ubuntu 24.04 容器中安装验收。容器不含 Rust 工具链、不创建编译卷；缺包或安装失败阻断镜像和 Release 发布。
 5. 各架构的 Server/Worker 镜像复用已验证 Linux Server 包内的程序、launcher 和 WebUI，`PRODUCT_STAGE=packaged` 选择正常发布输入；本地源码镜像仍默认使用 `source` 阶段。镜像上传前保留运行时依赖、版本、launcher 和许可探测。
 6. 所有产品及镜像门禁成功后发布多架构清单，验证最终安装器制品，创建 GitHub Release，正文使用精确 tag Notes。将 Cargo.lock 和 source-validation.json 作为带校验和的公开资产保存，manifest.validation 记录候选 run 和锁文件摘要；保留可选 R2 上传。
 
 PR/main 仅运行轻量安装 shell/归档契约；平台业务 E2E 仍由相关模块门禁执行。手动运行
 `release-preflight.yml` 并提供 `source_ref`，会解析为同一不可变 SHA，构建并安装三个原生
-TUI 目标，再复用本次 Linux AMD64 产品进行容器验收，全程不发布。
+TUI 和独立 Worker 目标，再复用本次 Linux AMD64 和 ARM64 产品进行容器验收，全程不发布。
 
 所有 job 使用 GitHub-hosted runner 并设置超时；不提供跳过门禁、未验证结果回退或自动修标签。未完成发布可在同一源码标签上新建一次工作流运行：
 
@@ -117,7 +126,7 @@ gh workflow run release.yml --repo apilots/talos \
 ## 支持的发布平台
 
 Desktop 发布 macOS Apple Silicon 和 Linux AMD64；Server WebUI 发布 Linux
-AMD64/ARM64；TUI 发布 Linux AMD64/ARM64 和 macOS Apple Silicon。
+AMD64/ARM64；TUI 和独立 Worker 发布 Linux AMD64/ARM64 和 macOS Apple Silicon。
 macOS Intel 构建与原生安装 CI 已停用。
 
 最终组装产物使用与工作流相同提交的校验工具，保持支持平台策略与构建矩阵一致。
@@ -129,8 +138,18 @@ macOS Intel 构建与原生安装 CI 已停用。
 `shasum -a 256 -c checksums.txt`。验证 Release Notes 与 annotated tag 一致、manifest
 源码 SHA 对应不可变 tag、镜像包含 `linux/amd64` 与 `linux/arm64`，最新版本还要验证 latest 引用。
 
-发布成功后将精确 tag Notes 原样归档到 `docs/releases/<tag>.md`，再将 release 分支合回 main，
-保留 tag 的提交历史。发生版本冲突时保留 main 的开发版本。
-新版本成为 latest 时，更新 Docker 默认镜像。如果 main 尚未切下一版本，再用独立提交进入开发周期。
-已发布 tag 始终不变。协议和数据升级还需执行
+发布成功并完成公开验证后，按以下顺序收尾。
+
+1. 将标签中的 Release Notes 原样归档到 `docs/releases/<tag>.md`。
+2. 确保已发布标签在 `main` 的历史中。若稳定阶段有新增修复，合回标签对应的提交历史，
+   保留原始提交，避免压缩合并。将 `tag` 设为已发布标签，拉取远端更新后用
+   `git merge-base --is-ancestor "$tag" origin/main` 验证。小修版合回时保留主线当前的开发版本号。
+3. 常规版本发布后，在 `main` 上用独立提交 `chore(release): start v<next-version> development`
+   更新开发版本号和锁文件中的本地包版本。Docker 默认值继续指向已发布的最新正式镜像。
+   在新开发版本上运行 `bash scripts/check-release-version.sh --metadata`。
+
+例如，先在 `main` 上提交 `0.1.21`，从同一 SHA 创建 `release-0.1.21`。
+成功发布并验证 `v0.1.21` 后，再将 `main` 切到 `0.1.22-SNAPSHOT`。
+
+协议和数据升级还需执行
 [部署文档](../../deploy/README.md#data-upgrades)中的流程。

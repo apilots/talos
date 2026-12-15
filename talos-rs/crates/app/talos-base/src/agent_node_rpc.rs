@@ -612,6 +612,25 @@ impl pb::agent_node_management_server::AgentNodeManagement for NodeManagementRpc
         }))
     }
 
+    async fn redeem_worker_enrollment(
+        &self,
+        request: Request<pb::RedeemWorkerEnrollmentRequest>,
+    ) -> Result<Response<pb::CreateNodeResponse>, Status> {
+        let request = request.into_inner();
+        let result = self
+            .nodes
+            .redeem_worker_enrollment(&request.code, request.display_name)
+            .await;
+        Ok(Response::new(pb::CreateNodeResponse {
+            result: Some(match result {
+                Ok(created) => pb::create_node_response::Result::Created(Box::new(
+                    node_pb::encode_created(created),
+                )),
+                Err(error) => pb::create_node_response::Result::Failure(Box::new(failure(error))),
+            }),
+        }))
+    }
+
     async fn create_node(
         &self,
         request: Request<pb::CreateNodeRequest>,

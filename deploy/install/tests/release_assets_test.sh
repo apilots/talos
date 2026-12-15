@@ -47,9 +47,14 @@ expected_checksum() {
   exit 1
 }
 
-for target in linux-amd64 linux-arm64 macos-arm64; do
-  asset_name="Talos-TUI-${VERSION}-${target}.tar.gz"
-  asset_path="${ASSETS_DIR}/${asset_name}"
+source "$(dirname "${BASH_SOURCE[0]}")/service_fixture.sh"
+products=(TUI Worker)
+
+verify_asset() {
+  local product="$1" target="$2"
+  local asset_name="Talos-${product}-${VERSION}-${target}.tar.gz"
+  local asset_path="${ASSETS_DIR}/${asset_name}"
+  local checksum
   [[ -f "${asset_path}" ]] || {
     echo "Final release assets are missing ${asset_name}" >&2
     exit 1
@@ -63,6 +68,12 @@ for target in linux-amd64 linux-arm64 macos-arm64; do
     echo "Final checksum does not match ${asset_name}" >&2
     exit 1
   }
+}
+
+for product in "${products[@]}"; do
+  for target in linux-amd64 linux-arm64 macos-arm64; do
+    verify_asset "${product}" "${target}"
+  done
 done
 
 case "$(uname -s)" in
@@ -87,7 +98,7 @@ install_output="$(
     TALOS_INSTALL_ROOT="${TEST_ROOT}/install" \
     TALOS_BIN_DIR="${TEST_ROOT}/bin" \
     TALOS_RELEASE_BASE_URL="file://${TEST_ROOT}/releases" \
-    "${ASSETS_DIR}/install.sh" --version "${VERSION}"
+    "${ASSETS_DIR}/install.sh" --tui --version "${VERSION}"
 )"
 printf '%s\n' "${install_output}"
 
@@ -97,24 +108,26 @@ version_output="$(HOME="${TEST_ROOT}/home" "${TEST_ROOT}/bin/talos" --version)"
   exit 1
 }
 
-# Retry tooling can come from a newer workflow revision than the tagged installer.
-# Enforce local installation only when that immutable source advertises the mode.
-installer_help="$("${ASSETS_DIR}/install.sh" --help)"
-if grep -Fq -- '--package' <<<"${installer_help}"; then
-  for attempt in 1 2; do
-    echo "Local release installation attempt ${attempt}"
-    HOME="${TEST_ROOT}/home" \
-      TALOS_INSTALL_ROOT="${TEST_ROOT}/local-install" \
-      TALOS_BIN_DIR="${TEST_ROOT}/local-bin" \
-      "${ASSETS_DIR}/install.sh" --package "${ASSETS_DIR}/${asset_name}"
-  done
-  local_version="$(HOME="${TEST_ROOT}/home" "${TEST_ROOT}/local-bin/talos" --version)"
-  [[ "${local_version}" == "${version_output}" ]] || {
-    echo "Local and online release installations returned different versions" >&2
-    exit 1
-  }
-else
-  echo "Tagged installer does not advertise --package; online installation validated."
-fi
+for attempt in 1 2; do
+  echo "Local release installation attempt ${attempt}"
+  HOME="${TEST_ROOT}/home" \
+    TALOS_INSTALL_ROOT="${TEST_ROOT}/local-install" \
+    TALOS_BIN_DIR="${TEST_ROOT}/local-bin" \
+    "${ASSETS_DIR}/install.sh" --tui --package "${ASSETS_DIR}/${asset_name}"
+done
+local_version="$(HOME="${TEST_ROOT}/home" "${TEST_ROOT}/local-bin/talos" --version)"
+[[ "${local_version}" == "${version_output}" ]] || {
+  echo "Local and online release installations returned different versions" >&2
+  exit 1
+}
+
+worker_asset="Talos-Worker-${VERSION}-${platform}-${arch}.tar.gz"
+cp "${ASSETS_DIR}/${worker_asset}" "${release_dir}/${worker_asset}"
+TALOS_INSTALL_ROOT="${TEST_ROOT}/install" \
+  TALOS_BIN_DIR="${TEST_ROOT}/bin" \
+  TALOS_RELEASE_BASE_URL="file://${TEST_ROOT}/releases" \
+  install_fixture_worker "${TEST_ROOT}" "${ASSETS_DIR}/install.sh" "${VERSION}"
+[[ "$("${TEST_ROOT}/bin/talos-worker" --version)" == "talos-worker ${VERSION}" ]]
+[[ "$("${TEST_ROOT}/bin/talos" --version)" == "${version_output}" ]]
 
 echo "Final release assets installation passed for ${platform}-${arch}."

@@ -15,15 +15,17 @@ class ProductFeatureGateTests(unittest.TestCase):
         with patch.dict(os.environ, {'TALOS_TEST_ARCHIVE': '/archive/default.tar.zst'}):
             with patch.object(ci_run, 'run') as run:
                 ci_run.check_product_features(['talos-base'])
-        self.assertEqual(run.call_args_list[0].args,
-                         ('just', 'check', '--locked', '-p', 'talos-worker-bin', '--bin', 'talos-worker'))
-        checks = [call.args for call in run.call_args_list[1:6]]
+        worker = ('just', 'check', '--locked', '-p', 'talos-worker-bin', '--bin', 'talos-worker')
+        self.assertEqual([call.args for call in run.call_args_list[:2]], [
+            worker, worker + ('--features', 'acp'),
+        ])
+        checks = [call.args for call in run.call_args_list[2:7]]
         base = ('just', 'check', '--locked', '-p', 'talos-base', '--no-default-features', '--all-targets')
         self.assertEqual(checks, [
             base, base + ('--features', 'relay-client'), base + ('--features', 'server'),
             base + ('--features', 'server,relay'), base + ('--features', 'server,relay,relay-client'),
         ])
-        suites = run.call_args_list[6:]
+        suites = run.call_args_list[7:]
         self.assertEqual([call.args for call in suites], [
             ('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features'),
             ('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',

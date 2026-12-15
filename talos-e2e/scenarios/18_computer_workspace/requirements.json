@@ -23,6 +23,11 @@
     ]
   },
   "cases": {
+    "14_worker_enrollment.sh": {
+      "commands": ["cargo", "protoc", "openssl", "python3"],
+      "checks": ["cloud"],
+      "binaries": ["server", "worker"]
+    },
     "12_output_logs.sh": {
       "commands": [
         "docker",
