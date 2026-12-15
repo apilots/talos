@@ -36,7 +36,7 @@ impl AgentDefinitions {
         router: talos_agent::AgentRouter,
     ) -> TalosResult<Self> {
         let config = factory.config.read().expect("Worker config lock").clone();
-        let definitions = AgentDefinitionLoader::load(&config.agent)?
+        let definitions = runtime_definitions(&config)?
             .into_iter()
             .map(|definition| factory.prepare(definition, &config))
             .collect::<TalosResult<Vec<_>>>()?;
@@ -217,7 +217,7 @@ impl AgentDefinitions {
         candidate: talos_config::Config,
     ) -> TalosResult<ConfigReloadPlan> {
         let config = self.factory.config.clone();
-        let definitions = AgentDefinitionLoader::load(&candidate.agent)?;
+        let definitions = runtime_definitions(&candidate)?;
         let mut current = self
             .definitions
             .read()
@@ -448,6 +448,34 @@ impl AgentDefinitions {
     }
 }
 
+fn runtime_definitions(config: &talos_config::Config) -> TalosResult<Vec<AgentDefinition>> {
+    let mut definitions = AgentDefinitionLoader::load(&config.agent)?;
+    for kind in [
+        AgentProviderKind::Codex,
+        AgentProviderKind::Antigravity,
+        AgentProviderKind::Pi,
+        AgentProviderKind::Claude,
+    ] {
+        if let (true, Some(id), Some(provider)) = (
+            provider_available(kind),
+            kind.session_agent_id(),
+            provider_config(kind),
+        ) {
+            definitions.push(AgentDefinition {
+                id: id.into(),
+                name: id.into(),
+                enabled: true,
+                description: String::new(),
+                conversation_session_id: None,
+                revision: 1,
+                workspace_scope: AgentWorkspaceScope::User,
+                provider,
+            });
+        }
+    }
+    Ok(definitions)
+}
+
 fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Option<Arc<dyn AgentHarness>>)> {
     let mut routes = runtimes
         .iter()
@@ -494,8 +522,47 @@ pub(crate) fn provider_available(provider_kind: AgentProviderKind) -> bool {
         AgentProviderKind::Pi => cfg!(feature = "acp-pi"),
     }
 }
+/// Check the standard launch entrypoint without starting the adapter.
+pub(crate) fn default_provider_installed(kind: AgentProviderKind) -> bool {
+    if kind == AgentProviderKind::Kernel {
+        return true;
+    }
+    let command: Option<&str> = match kind {
+        #[cfg(feature = "acp-codex")]
+        AgentProviderKind::Codex => Some(talos_agent_provider_codex::DEFAULT_COMMAND),
+        #[cfg(feature = "acp-antigravity")]
+        AgentProviderKind::Antigravity => Some(talos_agent_provider_antigravity::DEFAULT_COMMAND),
+        #[cfg(feature = "acp-pi")]
+        AgentProviderKind::Pi => Some(talos_agent_provider_pi::DEFAULT_COMMAND),
+        #[cfg(feature = "acp-claude")]
+        AgentProviderKind::Claude => Some(talos_agent_provider_claude::DEFAULT_COMMAND),
+        _ => None,
+    };
+    command.is_some_and(|command| {
+        std::env::var_os("PATH").is_some_and(|path| executable_on_path(&path, command))
+    })
+}
+
+fn executable_on_path(path: &std::ffi::OsStr, command: &str) -> bool {
+    #[cfg(windows)]
+    let command = &format!("{command}.exe");
+    std::env::split_paths(path)
+        .map(|directory| directory.join(command))
+        .any(|candidate| {
+            candidate.metadata().is_ok_and(|metadata| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                }
+                #[cfg(not(unix))]
+                metadata.is_file()
+            })
+        })
+}
+
 fn is_system_agent(id: &str) -> bool {
-    matches!(id, "default" | "system")
+    matches!(id, "default" | "system") || AgentProviderKind::is_session_agent_id(id)
 }
 fn validate_fields(name: &str) -> TalosResult<()> {
     if name.trim().is_empty() || name.chars().count() > 256 {

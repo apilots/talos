@@ -54,6 +54,7 @@ export interface ChatComposerProps {
   inputHistory?: SessionInputHistory;
   disabled?: boolean;
   attachmentsDisabled?: boolean;
+  submitDisabled?: boolean;
   defaultPermissionMode?: UserPermissionMode;
   permissionMode?: UserPermissionMode | null;
   permissionModeDisabled?: boolean;
@@ -62,6 +63,7 @@ export interface ChatComposerProps {
   isCancelling?: boolean;
   contextUsage?: import("@talos/sdk-browser").SessionInfo["usage"]["context"];
   sessionTotalTokens?: number;
+  agentProviderPicker?: import("react").ReactNode;
   models: ComposerModelOption[];
   permissionModes?: UserPermissionMode[];
   selectedModel?: string;

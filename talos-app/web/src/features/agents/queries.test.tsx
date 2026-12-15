@@ -34,7 +34,7 @@ it("queries Provider availability once per addressed Computer and waits while of
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(result.current.data?.data[1]?.available).toBe(false);
     expect(mocks.providers.mock.calls).toEqual([[{ nodeId: "worker-a" }], [{ nodeId: "worker-b" }]]);
-    expect(mocks.client.mock.calls).toEqual([[{ service: "server" }], [{ service: "server" }]]);
+    expect(mocks.client.mock.calls).toEqual([[{ nodeId: "worker-a" }], [{ nodeId: "worker-b" }]]);
   } finally {
     unmount();
     cache.clear();

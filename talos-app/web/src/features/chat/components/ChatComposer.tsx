@@ -34,14 +34,14 @@ export function ChatComposer({
   onDismissCommandResponse,
   onCancel,
   inputHistory,
-  disabled, attachmentsDisabled = disabled,
+  disabled, attachmentsDisabled = disabled, submitDisabled,
   defaultPermissionMode, permissionMode = null,
   permissionModeDisabled = false, onPermissionModeChange,
   isStreaming,
   isCancelling = false,
   contextUsage,
   sessionTotalTokens,
-  models, selectedModel, onModelChange, permissionModes,
+  agentProviderPicker, models, selectedModel, onModelChange, permissionModes,
   projects,
   activeProjectId,
   onProjectChange,
@@ -51,8 +51,7 @@ export function ChatComposer({
   computerPicker, gitReadError, gitSettings,
   compact = false,
   supportedAttachmentKinds = EMPTY_ATTACHMENT_KINDS,
-  messageQueue,
-  automation,
+  messageQueue, automation,
 }: Composer.ChatComposerProps) {
   const { t } = useTranslation(["chat", "common", "settings"]);
   const selectionCapabilities = models.find((model) => model.id === selectedModel)?.selectionCapabilities;
@@ -118,8 +117,9 @@ export function ChatComposer({
     session: composerSuggestions,
   });
 
+  const canSubmit = !submitDisabled && !submitting && attachmentDraft.canSubmit(draft);
   const handleSend = async () => {
-    if (disabled || submitting || !attachmentDraft.canSubmit(draft)) return;
+    if (disabled || !canSubmit) return;
     inputHistoryNavigation.reset();
     composerSuggestions.cancelCurrentTrigger();
     setSubmitting(true); setSendError(undefined);
@@ -232,8 +232,7 @@ export function ChatComposer({
 
           {pendingMode ? <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} /> : null}
           <ComposerRunControls
-            canSubmit={!submitting && attachmentDraft.canSubmit(draft)}
-            compact={compact}
+            agentProviderPicker={agentProviderPicker} canSubmit={canSubmit} compact={compact}
             contextUsage={contextUsage}
             disabled={disabled}
             isBusy={isBusy}

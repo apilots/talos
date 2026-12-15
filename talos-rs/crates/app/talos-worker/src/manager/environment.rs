@@ -85,7 +85,7 @@ impl WorkerEnvironment for Manager {
                 .into_iter()
                 .map(|provider_kind| AgentProviderAvailability {
                     provider_kind,
-                    available: crate::definitions::provider_available(provider_kind),
+                    available: crate::definitions::default_provider_installed(provider_kind),
                 })
                 .collect(),
             })

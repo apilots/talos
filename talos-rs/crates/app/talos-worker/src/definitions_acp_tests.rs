@@ -504,3 +504,36 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
     assert_eq!(methods, ["session/new", "session/close"]);
     worker.shutdown().await.unwrap();
 }
+
+#[cfg(feature = "acp-codex")]
+#[test]
+fn ordinary_session_provider_route_does_not_create_a_personal_conversation() {
+    let definitions = runtime_definitions(&talos_config::Config::default()).unwrap();
+    assert_eq!(definitions[0].id, "default");
+    let route = AgentProviderKind::Codex.session_agent_id().unwrap();
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.id == route)
+        .unwrap();
+    let info = definition.info(true);
+    assert!(info.system && info.enabled);
+    assert_eq!(info.provider_kind, AgentProviderKind::Codex);
+    assert_eq!(info.conversation_session_id, None);
+    assert_eq!(definition.workspace_scope, AgentWorkspaceScope::User);
+}
+
+#[cfg(unix)]
+#[test]
+fn adapter_detection_requires_an_executable_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().as_os_str();
+    let command = "test-adapter";
+    let executable = directory.path().join(command);
+    assert!(!super::executable_on_path(path, command));
+    std::fs::write(&executable, "").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!super::executable_on_path(path, command));
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(super::executable_on_path(path, command));
+}

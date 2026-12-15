@@ -24,7 +24,7 @@ interface MessageTimelineBlockProps {
   copiedLabel: string;
   copyLabel: string;
   helpfulLabel: string;
-  responseActions?: ReactNode;
+  renderResponseActions?: (standalone: boolean) => ReactNode;
   notHelpfulLabel: string;
   pendingUserAction?: PendingUserAction;
   renderUserAction?: (action: PendingUserAction) => ReactNode;
@@ -40,7 +40,7 @@ export function MessageTimelineBlock({
   copiedLabel,
   copyLabel,
   helpfulLabel,
-  responseActions,
+  renderResponseActions,
   notHelpfulLabel,
   pendingUserAction,
   renderUserAction,
@@ -52,6 +52,7 @@ export function MessageTimelineBlock({
     (item) => item.kind !== "context_compaction" || item.trigger !== "user_requested",
   );
   const answers = items.filter(isFinalAnswer);
+  const responseActions = renderResponseActions?.(answers.length === 0);
   const processItems = items.filter((item) => !isFinalAnswer(item));
   const [inspectedTools, setInspectedTools] = useState<ReadonlySet<string>>(() => new Set());
   const rows = groupTimelineItems(processItems, inspectedTools);
@@ -163,6 +164,7 @@ export function MessageTimelineBlock({
             helpfulLabel={helpfulLabel}
             key={itemKey}
             notHelpfulLabel={notHelpfulLabel}
+            responseCompletedAtMs={item.completedAtMs}
             responseActions={index === answers.length - 1 ? responseActions : undefined}
             variant="response"
           >
