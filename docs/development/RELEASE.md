@@ -36,12 +36,26 @@ the fix commits back to `main` and retain its development version.
 For example, the Desktop upgrade bug found after `0.1.17` would be
 fixed in `0.1.17-1`. The next fix on that line would be `0.1.17-2`.
 
-## Open the release branch
+## Prepare the formal version on main
 
-Fetch remote `main` and create `release-<version>` from its exact commit. Immediately
-change all release version locations to the formal version in one standalone
-`chore(release): prepare v<version>` commit, then push the branch. Do not wait until
-publication to change the version.
+For a regular release, prepare the formal version on `main`, cut the release
+branch from that commit, publish and verify the release, then advance `main`
+to the next snapshot. Maintenance releases stay on their existing release line.
+
+1. Run `git fetch origin main --tags`. Set `previous_tag` to the previous published
+   tag selected by the candidate workflow and `version` to the release number
+   without the `v` prefix. Check the history of `origin/main` with
+   `git merge-base --is-ancestor "$previous_tag" origin/main`. If this fails,
+   inspect `git log --oneline "origin/main..$previous_tag"`. Reconcile any
+   outstanding fixes and preserve the tagged commit in the history of `main`
+   through a reviewed merge before continuing. Keep the original tag intact.
+2. Land the formal version on `main` in one dedicated commit with the exact
+   subject `chore(release): prepare v<version>`. Preserve that commit on the
+   first-parent history. The version check compares its complete file list.
+3. Fetch `origin/main` again. Verify the preparation commit is its tip, check
+   out that exact commit and run `bash scripts/check-release-version.sh "$version"`.
+   Create and push `release-<version>` at the same SHA. Perform stabilization,
+   candidate checks and publication from this branch.
 
 Version locations are the Rust workspace, TUI display, seven Web/Desktop/SDK
 package manifests, App Server SDK default client metadata, and Docker example
@@ -57,10 +71,9 @@ heavy PR/main jobs; dependency graph changes still trigger the affected checks.
 Commit and review the lockfile with every dependency change. CI fetches the
 committed graph with `cargo fetch --locked`; it never regenerates the graph.
 
-After branching, `main` may immediately advance to the next `-SNAPSHOT` version
-in a separate `chore(release): start v<next-version> development` commit. Keep
-Docker defaults on the latest published formal image until the new release ships.
-Development does not wait for the release branch to finish.
+Keep `main` at the formal version throughout stabilization and publication.
+A successful source check or tag push alone does not start the next iteration.
+If publication fails, follow the recovery instructions for the same candidate.
 
 General release policy and automation changes land on `main` for future versions.
 Backport release tooling only when the maintenance release needs it.
@@ -233,12 +246,22 @@ or `shasum -a 256 -c` on macOS. Verify the release Notes match the annotated tag
 the manifest source SHA matches the immutable tag, and both `linux/amd64` and
 `linux/arm64` image platforms are present. Verify latest references for the newest release.
 
-After successful publication, archive the exact tag Notes in
-`docs/releases/<tag>.md` without rewriting them and merge the release branch into
-`main` to preserve tag ancestry. Keep main's development version when resolving
-version conflicts. Update Docker defaults when the new release becomes latest.
-If main has not advanced yet, start the next development version in a separate
-commit. Keep the released tag immutable.
+After publication and public verification succeed, complete these steps in order.
+
+1. Archive the exact tag Notes in `docs/releases/<tag>.md` without rewriting them.
+2. Ensure the published tag is an ancestor of `main`. If stabilization added
+   commits, merge the tagged history back into `main` without squashing it.
+   Set `tag` to the published tag and verify with
+   `git merge-base --is-ancestor "$tag" origin/main` after fetching.
+   For maintenance releases, preserve the current development version.
+3. For a regular release, change the development version and local lockfile
+   entries in a separate `chore(release): start v<next-version> development`
+   commit on `main`. Keep Docker defaults on the latest published image.
+   Run `bash scripts/check-release-version.sh --metadata` on the new snapshot.
+
+For example, prepare `0.1.21` on `main`, create `release-0.1.21` at that SHA,
+publish and verify `v0.1.21`, then set `main` to `0.1.22-SNAPSHOT`.
+
 Protocol/data upgrades also follow [Deployment](../../deploy/README.md#data-upgrades).
 
 ## Official contributor update notification
