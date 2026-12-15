@@ -42,7 +42,6 @@ fn created() -> CreatedNode {
 #[tokio::test]
 async fn saves_outbound_identity_once_and_never_overwrites_it() {
     let (_home, mut config, store) = fixture();
-    store.begin_node_enrollment(None).unwrap();
     let node = created();
     let id = node.node.node_id.clone();
     persist(&mut config, &store, node).unwrap();
@@ -119,4 +118,49 @@ fn rejects_mismatched_credential_without_written_identity() {
     node.credential.node_id = "different-node".into();
     assert!(persist(&mut config, &store, node).is_err());
     assert!(store.load_agent_node().unwrap().runner.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_or_stalled_exchange_can_retry_without_clearing_state() {
+    let (_home, mut config, store) = fixture();
+    let failed = async { Err(TalosError::internal("offline")) };
+    assert!(exchange(&mut config, &store, failed).await.is_err());
+    let stalled = std::future::pending();
+    assert_eq!(
+        exchange(&mut config, &store, stalled)
+            .await
+            .unwrap_err()
+            .error_code(),
+        ErrorCode::Timeout
+    );
+    assert!(!store.node_enrollment_pending().unwrap());
+    assert!(store.load_agent_node().unwrap().runner.is_none());
+    exchange(&mut config, &store, async { Ok(created()) })
+        .await
+        .unwrap();
+    assert!(setup(&mut config, "").await.unwrap());
+}
+
+#[test]
+fn late_response_cannot_override_a_pending_enrollment() {
+    let (_home, mut config, store) = fixture();
+    store.begin_node_enrollment(None).unwrap();
+    assert!(persist(&mut config, &store, created()).is_err());
+    assert!(store.node_enrollment_pending().unwrap());
+    assert!(store.load_agent_node().unwrap().runner.is_none());
+}
+
+#[test]
+fn failed_credential_write_does_not_publish_an_unusable_runner() {
+    let (_home, mut config, store) = fixture();
+    let node = created();
+    let path = config
+        .talos_paths()
+        .conf_dir
+        .join(format!("{}.credential", node.node.node_id));
+    std::fs::create_dir(path).unwrap();
+    assert!(persist(&mut config, &store, node).is_err());
+    assert!(!store.node_enrollment_pending().unwrap());
+    assert!(store.load_agent_node().unwrap().runner.is_none());
+    persist(&mut config, &store, created()).unwrap();
 }

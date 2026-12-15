@@ -1,9 +1,11 @@
 use agent_client::{AgentNodeClient, AgentTlsTrust};
 use agent_protocol::{CreatedNode, NodeMode};
+use std::time::Duration;
 use talos_config::{
     AgentNodeRunnerConfig, AgentNodeTransport, CloudConfig, Config, YamlConfigStore,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_fs::FileSystem;
 
 pub(super) async fn setup(config: &mut Config, code: &str) -> TalosResult<bool> {
     let code = code.strip_suffix('\n').unwrap_or(code);
@@ -44,30 +46,44 @@ pub(super) async fn setup(config: &mut Config, code: &str) -> TalosResult<bool> 
             "Invalid one-time Worker code.",
         ));
     }
+    // A one-time code is already single-use at the server. Keep only a process
+    // lock across the RPC so a disconnect or interrupt cannot strand this home.
+    let _guard = talos_fs::std_fs()
+        .try_file_lock(&config.talos_paths().conf_dir.join(".personal-setup.lock"))?
+        .ok_or_else(|| TalosError::new(ErrorCode::Conflict, "Worker setup is already running."))?;
+    if store.load_agent_node()?.runner.is_some() {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Worker identity changed during setup.",
+        ));
+    }
     let name = talos_system_info::collect()
         .await?
         .hostname
         .unwrap_or_else(|| "Personal Worker".into());
-    let client = AgentNodeClient::connect(&config.cloud.agent_base_url, trust).await?;
-    store.begin_node_enrollment(None)?;
-    let created = match client.redeem_worker_enrollment(code, &name).await {
-        Ok(created) => created,
-        Err(error) => {
-            // An ambiguous transport failure may have created a Computer. Preserve its recovery barrier.
-            if matches!(
-                error.error_code(),
-                ErrorCode::InvalidRequest
-                    | ErrorCode::Unauthenticated
-                    | ErrorCode::PermissionDenied
-                    | ErrorCode::ResourceExpired
-            ) {
-                store.cancel_node_creation()?;
-            }
-            return Err(error);
-        }
-    };
-    persist(config, &store, created)?;
+    let endpoint = config.cloud.agent_base_url.clone();
+    exchange(config, &store, async {
+        let client = AgentNodeClient::connect(&endpoint, trust).await?;
+        client.redeem_worker_enrollment(code, &name).await
+    })
+    .await?;
     Ok(true)
+}
+
+async fn exchange(
+    config: &mut Config,
+    store: &YamlConfigStore,
+    redeem: impl std::future::Future<Output = TalosResult<CreatedNode>>,
+) -> TalosResult<()> {
+    let created = tokio::time::timeout(Duration::from_secs(30), redeem)
+        .await
+        .map_err(|_| {
+            TalosError::new(
+                ErrorCode::Timeout,
+                "Worker enrollment timed out. Check Computers and retry with a fresh code.",
+            )
+        })??;
+    persist(config, store, created)
 }
 
 fn persist(config: &mut Config, store: &YamlConfigStore, created: CreatedNode) -> TalosResult<()> {
@@ -92,7 +108,7 @@ fn persist(config: &mut Config, store: &YamlConfigStore, created: CreatedNode) -
         control_plane_endpoint: config.cloud.agent_base_url.clone(),
         trusted_ca_file: config.cloud.agent_trusted_ca_file.clone(),
     };
-    store.save_node_identity(&runner, &credential.token)?;
+    store.save_new_personal_identity(&runner, &credential.token)?;
     config.agent_node.runner = Some(runner);
     Ok(())
 }
