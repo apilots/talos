@@ -574,6 +574,7 @@ test_worker_enrollment() {
     grep -Fq "enrolled ${HOME}/.talos-worker" "${root}/output"
     local unit="${HOME}/.config/systemd/user/talos-worker.service"
     grep -Fxq 'Restart=always' "${unit}"
+    grep -Fq "Environment=\"PATH=${HOME}/.local/bin:${HOME}/bin:/usr/local/bin:/usr/bin:/bin" "${unit}"
     grep -Fq -- '--personal' "${unit}"
     grep -Fxq 'systemctl --user enable talos-worker.service' "${mock_bin}/calls"
     if grep -Fq "${code}" "${root}/output" "${unit}"; then fail "installer leaked code"; fi
@@ -582,12 +583,57 @@ test_worker_enrollment() {
     fi
     if grep -Fq 'enable-linger' "${mock_bin}/calls"; then fail "failed setup enabled linger"; fi
     MOCK_SETUP_STATUS=3 python3 "${TEST_DIR}/interactive_install.py" "${INSTALLER}" "${code}"
-    export TALOS_HOME="${root}/explicit"
-    cat "${INSTALLER}" | TALOS_WORKER_CODE="${code}" sh -s -- --worker >"${root}/output" 2>&1
-    grep -Fq "enrolled ${TALOS_HOME}" "${root}/output"
+    if TALOS_HOME="${root}/explicit" TALOS_WORKER_CODE="${code}" sh -s -- --worker <"${INSTALLER}" >"${root}/output" 2>&1; then
+      fail "existing Worker allowed a different identity"
+    fi
+    grep -Fq 'different TALOS_HOME' "${root}/output"
+    if grep -Fq 'enrolled ' "${root}/output"; then fail "changed identity consumed a code"; fi
   )
 }
 
+test_worker_service_upgrade() (
+  local platform="$1" os="$2" service="$3"
+  local root="${TEST_ROOT}/upgrade-${platform}"
+  local releases="${root}/releases" mock="${root}/mock-bin" file="${root}/home/${service}"
+  local version
+  export TALOS_HOME="${root}/custom & 100% <worker>"
+  for version in 1.0.0 1.0.1; do
+    create_release_bundle "${releases}" "${version}" "${platform}" amd64 valid Worker
+  done
+  install_version() {
+    run_installer "${root}" "${releases}" "${os}" amd64 "$1" --worker
+  }
+  install_version 1.0.0
+  cp "${file}" "${root}/original"
+  if (unset TALOS_HOME; install_version 1.0.1) >"${root}/output" 2>&1; then
+    fail "missing custom TALOS_HOME allowed a different identity"
+  fi
+  grep -Fq 'different TALOS_HOME' "${root}/output"
+  cmp "${file}" "${root}/original"
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 ${platform}-amd64" "Worker after home mismatch"
+  if [[ "${platform}" == macos ]]; then
+    if MOCK_BOOTOUT_STATUS=1 install_version 1.0.1; then fail "hard bootout error ignored"; fi
+    assert_file "${mock}/loaded"
+    echo 1 >"${mock}/bootstrap-error"
+    if install_version 1.0.1; then fail "hard bootstrap error ignored"; fi
+    assert_file "${mock}/loaded"
+    cmp "${file}" "${root}/original"
+    assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 macos-amd64" "Worker after failed service upgrade"
+    echo 5 >"${mock}/bootstrap-error"
+    MOCK_BOOTOUT_STATUS=36 install_version 1.0.1
+    assert_file "${mock}/loaded"
+  else
+    touch "${mock}/restart-error"
+    if install_version 1.0.1; then fail "systemd restart error ignored"; fi
+    cmp "${file}" "${root}/original"
+    assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 linux-amd64" "Worker after failed service upgrade"
+    install_version 1.0.1
+  fi
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 ${platform}-amd64" "Worker after successful upgrade"
+)
+
+test_worker_service_upgrade linux Linux .config/systemd/user/talos-worker.service
+test_worker_service_upgrade macos Darwin Library/LaunchAgents/love.talos.worker.plist
 test_worker_enrollment
 test_independent_worker_install
 test_installs_linux_amd64_bundle

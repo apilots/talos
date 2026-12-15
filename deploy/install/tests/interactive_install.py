@@ -15,7 +15,9 @@ def check_prompt(installer, code, menu):
         os.execl("/bin/sh", "sh", "-c", command, "sh", installer)
 
     output = bytearray()
-    replies = [(b"Code >", b"bad\r"), (b"Expected 43", b"x\x7f" + code + b"\r")]
+    paste = b"\x1b[200~" + code + b"\x1b[201~"
+    edits = b"x\x7f\x1b[D\x1b[3~\x1bOC\x1b[1;5C"
+    replies = [(b"Code >", b"bad\r"), (b"Expected 43", edits + paste + b"\r")]
     if menu == b"1":
         replies = []
     if menu:

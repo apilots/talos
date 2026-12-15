@@ -20,8 +20,41 @@ SCRIPT
 set -eu
 [ -z "${TALOS_WORKER_CODE:-}" ]
 printf '%s %s\n' "${0##*/}" "$*" >>"${0%/*}/calls"
+if [ "$2" = restart ] && [ -f "${0%/*}/restart-error" ]; then
+  rm "${0%/*}/restart-error"
+  exit 1
+fi
 SCRIPT
-  cp "${dir}/systemctl" "${dir}/launchctl"
+  cat >"${dir}/launchctl" <<'SCRIPT'
+#!/bin/sh
+set -eu
+[ -z "${TALOS_WORKER_CODE:-}" ]
+dir="${0%/*}"
+printf 'launchctl %s\n' "$*" >>"${dir}/calls"
+case "$1" in
+  print)
+    [ "$2" = gui/1001 ] && exit 0
+    if [ -f "${dir}/stopping" ]; then
+      rm "${dir}/stopping" "${dir}/loaded"
+      exit 0
+    fi
+    test -f "${dir}/loaded" ;;
+  bootout)
+    case "${MOCK_BOOTOUT_STATUS:-0}" in
+      0) rm "${dir}/loaded" ;;
+      36) touch "${dir}/stopping"; exit 36 ;;
+      *) exit "${MOCK_BOOTOUT_STATUS}" ;;
+    esac ;;
+  bootstrap)
+    [ ! -f "${dir}/stopping" ] || exit 1
+    if [ -f "${dir}/bootstrap-error" ]; then
+      status="$(cat "${dir}/bootstrap-error")"
+      rm "${dir}/bootstrap-error"
+      exit "${status}"
+    fi
+    touch "${dir}/loaded" ;;
+esac
+SCRIPT
   chmod 755 "${dir}"/{id,loginctl,systemctl,launchctl}
 }
 

@@ -8,6 +8,10 @@ enrollment_code="${TALOS_WORKER_CODE:-}"
 unset TALOS_WORKER_CODE
 tty_state=""
 service_temp=""
+service_backup=""
+previous_current=""
+restore_worker=0
+restore_service=0
 PROGRAM_NAME="talos-install"
 DEFAULT_RELEASE_BASE_URL="https://github.com/apilots/talos/releases"
 release_base_url="${TALOS_RELEASE_BASE_URL:-${DEFAULT_RELEASE_BASE_URL}}"
@@ -33,6 +37,7 @@ Worker installs a user service (systemd with linger on Linux, a login
 LaunchAgent on macOS). First installation requires a one-time code from
 Add Computer. Only use a command from your own account. Upgrade without a code.
 The installed Worker defaults to TALOS_HOME=$HOME/.talos-worker.
+If you customize TALOS_HOME, use that same directory on every upgrade.
 --package installs a local Talos-<TUI|Worker>-<version>-<platform>-<arch>.tar.gz
 with checksums.txt from the same directory, without downloading the bundle.
 First-time Worker registration still requires a network connection.
@@ -106,6 +111,12 @@ cleanup() {
   stop_progress
   if [ -n "${tty_state}" ]; then
     stty "${tty_state}" </dev/tty >/dev/null || true
+  fi
+  if [ "${restore_worker}" = 1 ]; then
+    rollback_worker || printf 'Could not restore the previous Worker. Check %s\n' "${service_path}" >&2
+  fi
+  if [ -n "${service_backup}" ] && [ "${restore_worker}" = 0 ]; then
+    rm -f "${service_backup}" || true
   fi
   if [ -n "${service_temp}" ]; then
     rm -f "${service_temp}" || true
@@ -356,6 +367,28 @@ read_key() {
   esac
 }
 
+# Consume a complete CSI or SS3 sequence, including bracketed-paste delimiters.
+# Never feed its parameters or final letter into the masked code input.
+read_escape() {
+  stty min 0 time 2 </dev/tty >/dev/null
+  sequence="$(dd bs=1 count=1 2>/dev/null </dev/tty)"
+  case "${sequence}" in
+    '['|O)
+      while :; do
+        byte="$(dd bs=1 count=1 2>/dev/null </dev/tty)"
+        [ -n "${byte}" ] || break
+        sequence="${sequence}${byte}"
+        # CSI parameter and intermediate bytes range from ASCII space through "?".
+        case "${byte}" in
+          [\ -?]) continue ;;
+          *) break ;;
+        esac
+      done
+      ;;
+  esac
+  stty min 1 time 0 </dev/tty >/dev/null
+}
+
 draw_choices() {
   tui_mark="  " worker_mark="  "
   if [ "${component}" = tui ]; then tui_mark="${accent}> "; else worker_mark="${accent}> "; fi
@@ -385,10 +418,8 @@ choose_component() {
         "${enter}") break ;;
         q|Q) die "installation cancelled" ;;
         "${escape}")
-          stty min 0 time 2 </dev/tty >/dev/null
-          arrow="$(dd bs=1 count=2 2>/dev/null </dev/tty)"
-          stty min 1 time 0 </dev/tty >/dev/null
-          case "${arrow}" in
+          read_escape
+          case "${sequence}" in
             '[A'|'[B'|OA|OB)
               if [ "${component}" = tui ]; then component=worker; else component=tui; fi
               ;;
@@ -439,6 +470,7 @@ prompt_code() {
           printf '\n  Expected 43 characters. Please paste the code again.\n  %sCode >%s ' "${accent}" "${reset}"
           enrollment_code=""
           ;;
+        "${escape}") read_escape ;;
         "${erase}"|"${backspace}")
           if [ -n "${enrollment_code}" ]; then
             enrollment_code="${enrollment_code%?}"
@@ -482,6 +514,7 @@ prepare_worker() {
     systemctl --user show -p Version --value >/dev/null || die "a running systemd user manager is required"
   else
     require_command launchctl
+    require_command sleep
     service_name=love.talos.worker
     service_dir="${HOME}/Library/LaunchAgents"
     service_path="${service_dir}/${service_name}.plist"
@@ -492,7 +525,7 @@ prepare_worker() {
     /*) ;;
     *) die "the service directory must be an absolute path" ;;
   esac
-  case "${launcher_target}${worker_home}${service_path}" in
+  case "${HOME}${launcher_target}${worker_home}${service_path}" in
     *[[:cntrl:]]*) die "invalid control character in Worker service paths" ;;
   esac
   if [ -L "${service_path}" ] || { [ -e "${service_path}" ] &&
@@ -507,6 +540,20 @@ prepare_worker() {
       || die "could not check user lingering; a systemd login session is required"
   else
     write_launch_agent >"${service_temp}"
+  fi
+  if [ -f "${service_path}" ]; then
+    # Compare the escaped binding as generated on each platform. Fail closed on
+    # missing, ambiguous or different bindings, before prompting or redeeming.
+    require_command cp
+    if [ "${platform}" = linux ]; then
+      selector='Environment="TALOS_HOME='
+    else
+      selector='<key>TALOS_HOME</key>'
+    fi
+    binding="$(grep -F "${selector}" "${service_temp}")"
+    if ! saved_binding="$(grep -F "${selector}" "${service_path}")" || [ "${binding}" != "${saved_binding}" ]; then
+      die "existing Worker service uses a different TALOS_HOME; retry with the original TALOS_HOME from ${service_path}"
+    fi
   fi
   if [ -n "${enrollment_code}" ]; then
     progress 3 "Registering this computer"
@@ -543,6 +590,7 @@ Description=Talos Personal Worker
 
 [Service]
 Environment="TALOS_HOME=$(systemd_escape "${worker_home}")"
+Environment="PATH=$(systemd_escape "${HOME}/.local/bin:${HOME}/bin"):/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
 ExecStart=:/bin/sh "$(systemd_escape "${launcher_target}")" --personal
 Restart=always
 RestartSec=5
@@ -578,7 +626,73 @@ write_launch_agent() {
 EOF
 }
 
+# launchd can return EINPROGRESS before the old process has shut down.
+unload_launch_agent() {
+  agent="${domain}/${service_name}"
+  if ! launchctl print "${agent}" >/dev/null 2>&1; then return 0; fi
+  result=0
+  launchctl bootout "${agent}" 2>"${temp_dir}/bootout.log" || result=$?
+  case "${result}" in
+    0|36) ;;
+    *) cat "${temp_dir}/bootout.log" >&2; return 1 ;;
+  esac
+  attempts=60
+  while launchctl print "${agent}" >/dev/null 2>&1; do
+    [ "${attempts}" -gt 0 ] || return 1
+    sleep 0.25
+    attempts=$((attempts - 1))
+  done
+}
+
+bootstrap_launch_agent() {
+  attempts=12
+  while :; do
+    result=0
+    launchctl bootstrap "${domain}" "${service_path}" 2>"${temp_dir}/bootstrap.log" || result=$?
+    case "${result}" in
+      0) return 0 ;;
+      5|36) [ "${attempts}" -gt 0 ] || break ;;
+      *) break ;;
+    esac
+    sleep 0.25
+    attempts=$((attempts - 1))
+  done
+  cat "${temp_dir}/bootstrap.log" >&2
+  return 1
+}
+
+# Keep the previous service and release available until the manager accepts the upgrade.
+save_worker_activation() {
+  if [ -L "${install_root}/current" ]; then
+    previous_current="$(readlink "${install_root}/current")"
+  fi
+  if [ -f "${service_path}" ]; then
+    service_backup="$(mktemp "${service_dir}/.talos-worker-backup.XXXXXX")"
+    cp "${service_path}" "${service_backup}"
+  fi
+  restore_worker=1
+}
+
+rollback_worker() {
+  if [ -n "${previous_current}" ]; then
+    rollback_link="${install_root}/.previous.$$"
+    ln -s "${previous_current}" "${rollback_link}" &&
+      replace_symlink_atomically "${rollback_link}" "${install_root}/current" || return 1
+  fi
+  if [ -n "${service_backup}" ]; then
+    mv -f "${service_backup}" "${service_path}" || return 1
+    if [ "${restore_service}" = 1 ]; then
+      if [ "${platform}" = linux ]; then
+        systemctl --user daemon-reload && systemctl --user restart "${service_name}" || return 1
+      elif ! launchctl print "${domain}/${service_name}" >/dev/null 2>&1; then
+        bootstrap_launch_agent || return 1
+      fi
+    fi
+  fi
+}
+
 start_worker_service() {
+  restore_service=1
   mv -f "${service_temp}" "${service_path}"
   service_temp=""
   if [ "${platform}" = linux ]; then
@@ -588,11 +702,9 @@ start_worker_service() {
     systemctl --user is-active --quiet "${service_name}" || die "check systemctl --user status ${service_name}"
     service_status="systemctl --user status ${service_name}"
   else
-    if launchctl print "${domain}/${service_name}" >/dev/null 2>&1; then
-      launchctl bootout "${domain}/${service_name}"
-    fi
+    unload_launch_agent || die "could not unload the previous Worker LaunchAgent"
     launchctl enable "${domain}/${service_name}"
-    launchctl bootstrap "${domain}" "${service_path}"
+    bootstrap_launch_agent || die "could not load the Worker LaunchAgent"
     launchctl print "${domain}/${service_name}" >/dev/null
     service_status="launchctl print ${domain}/${service_name}"
   fi
@@ -774,6 +886,7 @@ fi
 if [ "${component}" = worker ]; then
   prepare_worker
   progress 4 "Activating Worker"
+  save_worker_activation
 else
   progress 3 "Activating TUI"
 fi
@@ -792,6 +905,7 @@ fi
 if [ "${component}" = worker ]; then
   progress 5 "Starting Worker service"
   start_worker_service
+  restore_worker=0
   progress 6 "Worker service started"
 else
   progress 4 "TUI ready"
