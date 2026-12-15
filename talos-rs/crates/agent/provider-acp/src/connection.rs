@@ -310,10 +310,10 @@ pub(crate) async fn await_ready<T>(ready: oneshot::Receiver<Result<T, Error>>) -
 // shims at launch time so adapters can be installed after Worker startup.
 fn resolve_launch(launch: AcpAgentConfig) -> AcpAgentConfig {
     let env = launch.environment();
-    if !cfg!(windows) || env.keys().any(|key| key.eq_ignore_ascii_case("PATH")) {
+    if !cfg!(windows) {
         return launch;
     }
-    let Some(command) = talos_fs::find_executable_on_path(launch.command()) else {
+    let Some(command) = talos_fs::find_executable_in_env(launch.command(), env) else {
         return launch;
     };
     AcpAgentConfig::new(command)

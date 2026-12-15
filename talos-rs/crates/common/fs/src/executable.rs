@@ -1,20 +1,46 @@
 //! Executable lookup for commands launched through the process PATH.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// Resolve a bare command name without invoking a shell or starting the process.
 pub fn find_executable_on_path(command: &Path) -> Option<PathBuf> {
+    find_executable_in_env(command, &BTreeMap::new())
+}
+
+/// Resolve a bare command using the child's environment overrides before inherited values.
+pub fn find_executable_in_env(command: &Path, env: &BTreeMap<String, String>) -> Option<PathBuf> {
     if command.file_name() != Some(command.as_os_str()) {
         return None;
     }
-    let path = std::env::var_os("PATH")?;
     #[cfg(windows)]
     {
-        windows_executable(&path, command, std::env::var("PATHEXT").ok().as_deref())
+        windows_executable_in_env(command, env)
     }
     #[cfg(not(windows))]
-    executable(&path, command)
+    {
+        let path = env
+            .get("PATH")
+            .map(std::ffi::OsString::from)
+            .or_else(|| std::env::var_os("PATH"))?;
+        executable(&path, command)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn windows_executable_in_env(command: &Path, env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    // Command applies overrides in iteration order with case-insensitive keys.
+    let lookup = |name: &str| {
+        env.iter()
+            .rev()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| std::ffi::OsString::from(value))
+            .or_else(|| std::env::var_os(name))
+    };
+    let path = lookup("PATH")?;
+    let pathext = lookup("PATHEXT");
+    windows_executable(&path, command, pathext.as_deref().and_then(OsStr::to_str))
 }
 
 #[cfg(not(windows))]
@@ -44,8 +70,8 @@ fn windows_executable(path: &OsStr, command: &Path, pathext: Option<&str>) -> Op
         .filter(|ext| ext.starts_with('.') && ext.len() > 1 && !ext.contains(['/', '\\', ':']));
     std::env::split_paths(path).find_map(|directory| {
         let candidate = directory.join(command);
-        if command.extension().is_some() {
-            return candidate.is_file().then_some(candidate);
+        if command.extension().is_some() && candidate.is_file() {
+            return Some(candidate);
         }
         extensions
             .clone()

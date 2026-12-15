@@ -30,6 +30,34 @@ fn windows_lookup_respects_path_and_pathext_order_and_explicit_extensions() {
     );
 }
 
+#[test]
+fn windows_lookup_tries_the_exact_dotted_name_before_appending_extensions() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().as_os_str();
+    let command = Path::new("my.tool");
+    let shim = directory.path().join("my.tool.cmd");
+    std::fs::write(&shim, "").unwrap();
+    assert_eq!(windows_executable(path, command, Some(".cmd")), Some(shim));
+    let exact = directory.path().join(command);
+    std::fs::write(&exact, "").unwrap();
+    assert_eq!(windows_executable(path, command, Some(".cmd")), Some(exact));
+}
+
+#[test]
+fn windows_lookup_honors_child_path_and_pathext_case_insensitively() {
+    let directory = tempfile::tempdir().unwrap();
+    let command = Path::new("custom-adapter");
+    let shim = directory.path().join("custom-adapter.cmd");
+    std::fs::write(&shim, "").unwrap();
+    let mut env = BTreeMap::from([
+        ("Path".into(), directory.path().to_str().unwrap().into()),
+        ("PathExt".into(), ".exe;.cmd".into()),
+    ]);
+    assert_eq!(windows_executable_in_env(command, &env), Some(shim));
+    env.insert("PathExt".into(), ".exe".into());
+    assert_eq!(windows_executable_in_env(command, &env), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn adapter_detection_requires_an_executable_file() {
