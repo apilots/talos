@@ -1,0 +1,115 @@
+use super::*;
+use talos_store::swarm::DatabaseSwarmStore;
+use talos_types::{
+    SwarmBoardListRequest, SwarmBoardListResponse, SwarmCancelRequest, SwarmCancelResponse,
+    SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmStartRequest,
+    SwarmStartResponse, SwarmStatus,
+};
+
+#[tokio::test]
+async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
+    let state = test_state(false).await;
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
+        .await
+        .unwrap();
+    state
+        .app
+        .install_session_swarm(Arc::new(DatabaseSwarmStore::new(storage)))
+        .unwrap();
+
+    let start_resp = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/start",
+        serde_json::to_string(&SwarmStartRequest {
+            coordinator_session_id: "mock-session".into(),
+            client_request_id: "http-req-1".into(),
+            title: Some("HTTP Swarm".into()),
+            objective: "Verify HTTP gateway routing".into(),
+            max_concurrency: Some(2),
+            budget: None,
+        })
+        .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(start_resp.status(), StatusCode::OK);
+    let started: SwarmStartResponse = response_success_json(start_resp).await;
+    assert_eq!(started.swarm.status, SwarmStatus::PendingConfirmation);
+
+    let list_resp = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/list",
+        serde_json::to_string(&SwarmListRequest {
+            coordinator_session_id: "mock-session".into(),
+        })
+        .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let listed: SwarmListResponse = response_success_json(list_resp).await;
+    assert_eq!(listed.swarms.len(), 1);
+
+    let get_resp = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/get",
+        serde_json::to_string(&SwarmGetRequest {
+            swarm_id: started.swarm.swarm_id.clone(),
+        })
+        .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(get_resp.status(), StatusCode::OK);
+    let fetched: SwarmGetResponse = response_success_json(get_resp).await;
+    assert_eq!(fetched.swarm.swarm_id, started.swarm.swarm_id);
+
+    let board_resp = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/board/list",
+        serde_json::to_string(&SwarmBoardListRequest {
+            swarm_id: started.swarm.swarm_id.clone(),
+            after_seq: None,
+            before_seq: None,
+            limit: Some(10),
+            sender: None,
+            recipient: None,
+        })
+        .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(board_resp.status(), StatusCode::OK);
+    let board: SwarmBoardListResponse = response_success_json(board_resp).await;
+    assert_eq!(board.swarm_id, started.swarm.swarm_id);
+
+    let cancel_resp = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/cancel",
+        serde_json::to_string(&SwarmCancelRequest {
+            swarm_id: started.swarm.swarm_id.clone(),
+            reason: Some("test complete".into()),
+        })
+        .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(cancel_resp.status(), StatusCode::OK);
+    let cancelled: SwarmCancelResponse = response_success_json(cancel_resp).await;
+    assert_eq!(cancelled.swarm.status, SwarmStatus::Cancelled);
+
+    let missing_resp = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/get",
+        serde_json::to_string(&SwarmGetRequest {
+            swarm_id: "missing-swarm".into(),
+        })
+        .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+    let err_json: Value = response_json(missing_resp).await;
+    assert_eq!(err_json["error"]["code"], "resourceNotFound");
+    state.app.shutdown_session_swarm().await;
+}

@@ -10,7 +10,7 @@
 //! `EmbeddedServerClient` only adapts an already composed runtime; it cannot
 //! install executable entrypoints on behalf of an embedding application.
 
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

@@ -1,4 +1,4 @@
-import { createAutomationRpc, createBuiltinJobRpc, createMessageQueueRpc, createPluginRpc, type GatewayRpcCall } from "./generated/gateway-client";
+import { createAutomationRpc, createBuiltinJobRpc, createMessageQueueRpc, createPluginRpc, createSwarmRpc, type GatewayRpcCall } from "./generated/gateway-client";
 import type * as AutomationProtocol from "./generated/app-protocol";
 import { createTrajectoryClient } from "./trajectory";
 import type * as TrajectoryAPI from "./generated/app-protocol";
@@ -674,6 +674,13 @@ export class TalosClient {
   automation = createAutomationRpc(this.postGatewayRpc);
   builtinJobs = createBuiltinJobRpc(this.postGatewayRpc);
   messageQueue = createMessageQueueRpc(this.postGatewayRpc);
+  swarms = {
+    ...createSwarmRpc(this.postGatewayRpc),
+    listBoard: (request: AutomationProtocol.SwarmBoardListRequest) =>
+      this.postGatewayRpc("swarm/board/list", request),
+    switchMemberModel: (request: AutomationProtocol.SwarmMemberModelRequest) =>
+      this.postGatewayRpc("swarm/member/model", request),
+  };
 
   turns = {
     input: (request: SubmitTurnInputRequest): Promise<SubmitTurnInputResponse> =>

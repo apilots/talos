@@ -43,6 +43,7 @@ mod agent_node_resources_rpc;
 mod agent_node_rpc;
 mod application_automation_control;
 mod application_native_jobs;
+mod application_swarm_control;
 mod desktop_relay;
 #[cfg(feature = "server")]
 pub use agent_node_rpc::{
@@ -316,6 +317,7 @@ struct ProductDeliveryDrain {
 impl BackgroundTaskDrain for ProductDeliveryDrain {
     async fn drain(&self, timeout: Duration) -> TalosResult<()> {
         let result = self.automation.shutdown().await;
+        self.service.shutdown_session_swarm().await;
         self.service.begin_execution_drain();
         let result =
             application_automation::combine(result, self.worker.stop_execution(timeout).await);

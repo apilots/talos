@@ -53,10 +53,20 @@ fn main() {
     )
     .expect("gateway client typescript fixture should be written");
     fs::write(
+        ts_path.with_file_name("message-queue.ts"),
+        talos_app_protocol::schema::generate_message_queue_typescript(),
+    )
+    .expect("message queue typescript fixture should be written");
+    fs::write(
         ts_path.with_file_name("subagents.ts"),
         talos_app_protocol::schema::generate_subagents_typescript(),
     )
     .expect("subagents typescript fixture should be written");
+    fs::write(
+        ts_path.with_file_name("swarm.ts"),
+        talos_app_protocol::schema::generate_swarm_typescript(),
+    )
+    .expect("swarm typescript fixture should be written");
     fs::write(ts_path, talos_app_protocol::schema::generate_typescript())
         .expect("typescript fixture should be written");
 }

@@ -133,6 +133,14 @@ macro_rules! gateway_api_manifest {
             (UserCurrent, "user/current", current_user, $crate::__reexports::talos_types::UserCurrentRequest, $crate::__reexports::talos_types::UserCurrentResponse, [], obj, normal, none);
             (MemorySearch, "memory/search", search_memory, $crate::__reexports::talos_types::MemorySearchRequest, $crate::__reexports::talos_types::MemorySearchResponse, [], obj, normal, opt_node_id);
             (MemoryGet, "memory/get", get_memory, $crate::__reexports::talos_types::MemoryGetRequest, $crate::__reexports::talos_types::MemoryGetResponse, [], obj, normal, opt_node_id);
+            (SwarmStart, "swarm/start", start_swarm, $crate::__reexports::talos_types::SwarmStartRequest, $crate::__reexports::talos_types::SwarmStartResponse, [], obj, normal, none);
+            (SwarmConfirm, "swarm/confirm", confirm_swarm, $crate::__reexports::talos_types::SwarmConfirmRequest, $crate::__reexports::talos_types::SwarmConfirmResponse, [], obj, normal, none);
+            (SwarmList, "swarm/list", list_session_swarms, $crate::__reexports::talos_types::SwarmListRequest, $crate::__reexports::talos_types::SwarmListResponse, [], obj, normal, none);
+            (SwarmGet, "swarm/get", get_swarm, $crate::__reexports::talos_types::SwarmGetRequest, $crate::__reexports::talos_types::SwarmGetResponse, [], obj, normal, none);
+            (SwarmBoardList, "swarm/board/list", list_swarm_board, $crate::__reexports::talos_types::SwarmBoardListRequest, $crate::__reexports::talos_types::SwarmBoardListResponse, [], obj, normal, none);
+            (SwarmMessageMember, "swarm/messageMember", message_swarm_member, $crate::__reexports::talos_types::SwarmMessageMemberRequest, $crate::__reexports::talos_types::SwarmMessageMemberResponse, [], obj, normal, none);
+            (SwarmMemberModel, "swarm/member/model", switch_swarm_member_model, $crate::__reexports::talos_types::SwarmMemberModelRequest, $crate::__reexports::talos_types::SwarmMemberModelResponse, [], obj, normal, none);
+            (SwarmCancel, "swarm/cancel", cancel_swarm, $crate::__reexports::talos_types::SwarmCancelRequest, $crate::__reexports::talos_types::SwarmCancelResponse, [], obj, normal, none);
         }
     };
 }

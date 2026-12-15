@@ -18,6 +18,7 @@ import {
   createProjectRpc,
   createSessionRpc,
   createSkillsRpc,
+  createSwarmRpc,
   invokeGatewayRpc,
   type GatewayRpcCall,
 } from "./generated/gateway-client";
@@ -380,6 +381,14 @@ export class AppServerClient extends GeneratedGatewayClient {
   builtinJobs = createBuiltinJobRpc(this.call);
 
   messageQueue = createMessageQueueRpc(this.call);
+
+  swarms = {
+    ...createSwarmRpc(this.call),
+    listBoard: (request: AppProtocol.SwarmBoardListRequest) =>
+      this.call("swarm/board/list", request),
+    switchMemberModel: (request: AppProtocol.SwarmMemberModelRequest) =>
+      this.call("swarm/member/model", request),
+  };
 
   subscribeEvents(
     params: AppProtocol.SubscribeTimelineRequest,

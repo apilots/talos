@@ -6966,6 +6966,150 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/start"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmStartRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/confirm"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmConfirmRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/get"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmGetRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/board/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmBoardListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/messageMember"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmMessageMemberRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/member/model"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmMemberModelRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/cancel"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmCancelRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9742,6 +9886,30 @@
         "skills/suggest": {
           "$ref": "#/definitions/SkillsSuggestResponse"
         },
+        "swarm/board/list": {
+          "$ref": "#/definitions/SwarmBoardListResponse"
+        },
+        "swarm/cancel": {
+          "$ref": "#/definitions/SwarmCancelResponse"
+        },
+        "swarm/confirm": {
+          "$ref": "#/definitions/SwarmConfirmResponse"
+        },
+        "swarm/get": {
+          "$ref": "#/definitions/SwarmGetResponse"
+        },
+        "swarm/list": {
+          "$ref": "#/definitions/SwarmListResponse"
+        },
+        "swarm/member/model": {
+          "$ref": "#/definitions/SwarmMemberModelResponse"
+        },
+        "swarm/messageMember": {
+          "$ref": "#/definitions/SwarmMessageMemberResponse"
+        },
+        "swarm/start": {
+          "$ref": "#/definitions/SwarmStartResponse"
+        },
         "timeline/recover": {
           "$ref": "#/definitions/RecoverTimelineResponse"
         },
@@ -9901,6 +10069,14 @@
         "skills/refresh",
         "skills/resolve",
         "skills/suggest",
+        "swarm/board/list",
+        "swarm/cancel",
+        "swarm/confirm",
+        "swarm/get",
+        "swarm/list",
+        "swarm/member/model",
+        "swarm/messageMember",
+        "swarm/start",
         "timeline/recover",
         "trajectory/capabilities",
         "trajectory/readPayload",
@@ -19379,6 +19555,243 @@
       ],
       "type": "string"
     },
+    "SwarmBoardListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "afterSeq": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "beforeSeq": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recipient": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sender": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmBoardListResponse": {
+      "properties": {
+        "hasMore": {
+          "type": "boolean"
+        },
+        "latestSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "posts": {
+          "items": {
+            "$ref": "#/definitions/SwarmBoardPost"
+          },
+          "type": "array"
+        },
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hasMore",
+        "latestSeq",
+        "posts",
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmBoardPost": {
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/SwarmBoardPostKind"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmBoardPostOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recipients": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "replyToSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sender": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "body",
+        "createdAt",
+        "kind",
+        "recipients",
+        "sender",
+        "seq",
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmBoardPostKind": {
+      "enum": [
+        "brief",
+        "update",
+        "question",
+        "handoff",
+        "review",
+        "landing",
+        "monitor",
+        "summary",
+        "cancel"
+      ],
+      "type": "string"
+    },
+    "SwarmBoardPostOutcome": {
+      "enum": [
+        "done",
+        "approved",
+        "changesRequested",
+        "blocked",
+        "stalled",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "SwarmBudget": {
+      "properties": {
+        "maxCostMicros": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxDurationSeconds": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxTotalTokens": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SwarmCancelRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmCancelResponse": {
+      "properties": {
+        "swarm": {
+          "$ref": "#/definitions/SwarmSummary"
+        }
+      },
+      "required": [
+        "swarm"
+      ],
+      "type": "object"
+    },
     "SwarmCardNotice": {
       "additionalProperties": false,
       "properties": {
@@ -19444,6 +19857,591 @@
       ],
       "type": "object"
     },
+    "SwarmCheckEvidence": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "summary": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command",
+        "passed"
+      ],
+      "type": "object"
+    },
+    "SwarmConfirmRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmConfirmResponse": {
+      "properties": {
+        "swarm": {
+          "$ref": "#/definitions/SwarmSummary"
+        }
+      },
+      "required": [
+        "swarm"
+      ],
+      "type": "object"
+    },
+    "SwarmEvidence": {
+      "properties": {
+        "checks": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SwarmCheckEvidence"
+          },
+          "type": "array"
+        },
+        "commitRev": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "landing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmLandingEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "openBlockers": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skippedChecks": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "totalTokens": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "touchedPaths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SwarmGetRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmGetResponse": {
+      "properties": {
+        "members": {
+          "items": {
+            "$ref": "#/definitions/SwarmMemberInfo"
+          },
+          "type": "array"
+        },
+        "pendingApprovalCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "swarm": {
+          "$ref": "#/definitions/SwarmSummary"
+        }
+      },
+      "required": [
+        "members",
+        "pendingApprovalCount",
+        "swarm"
+      ],
+      "type": "object"
+    },
+    "SwarmLandingEvidence": {
+      "properties": {
+        "authorMember": {
+          "type": "string"
+        },
+        "deletions": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "filesChanged": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "insertions": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sourceRev": {
+          "type": "string"
+        },
+        "targetRev": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "authorMember",
+        "deletions",
+        "filesChanged",
+        "insertions",
+        "sourceRev",
+        "targetRev"
+      ],
+      "type": "object"
+    },
+    "SwarmListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "coordinatorSessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "coordinatorSessionId"
+      ],
+      "type": "object"
+    },
+    "SwarmListResponse": {
+      "properties": {
+        "swarms": {
+          "items": {
+            "$ref": "#/definitions/SwarmSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "swarms"
+      ],
+      "type": "object"
+    },
+    "SwarmMemberActivityState": {
+      "enum": [
+        "working",
+        "waiting",
+        "pausedApproval",
+        "pausedQuota",
+        "pausedAuth",
+        "removed"
+      ],
+      "type": "string"
+    },
+    "SwarmMemberInfo": {
+      "properties": {
+        "activityState": {
+          "$ref": "#/definitions/SwarmMemberActivityState"
+        },
+        "agentPath": {
+          "$ref": "#/definitions/AgentPath"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "exclusions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "landedRev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastPostSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "lastReadSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "memberName": {
+          "type": "string"
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ownedPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pauseReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingActionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingTurnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removedAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/definitions/SwarmMemberRole"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "workspaceMode": {
+          "$ref": "#/definitions/SwarmWorkspaceMode"
+        },
+        "worktreeBaseRev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktreeCheckoutRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "activityState",
+        "agentPath",
+        "createdAt",
+        "exclusions",
+        "lastPostSeq",
+        "lastReadSeq",
+        "memberName",
+        "ownedPaths",
+        "role",
+        "sessionId",
+        "swarmId",
+        "workspaceMode"
+      ],
+      "type": "object"
+    },
+    "SwarmMemberModelRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "memberName": {
+          "type": "string"
+        },
+        "modelSelection": {
+          "$ref": "#/definitions/ModelSelection"
+        },
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "memberName",
+        "modelSelection",
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmMemberModelResponse": {
+      "properties": {
+        "member": {
+          "$ref": "#/definitions/SwarmMemberInfo"
+        }
+      },
+      "required": [
+        "member"
+      ],
+      "type": "object"
+    },
+    "SwarmMemberRole": {
+      "enum": [
+        "worker",
+        "verifier",
+        "integrator"
+      ],
+      "type": "string"
+    },
+    "SwarmMessageMemberRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "memberName": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "swarmId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "memberName",
+        "message",
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmMessageMemberResponse": {
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "memberName": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "accepted",
+        "memberName",
+        "sessionId",
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmPlanMemberSpec": {
+      "properties": {
+        "exclusions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "ownedPaths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "responsibility": {
+          "default": "",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/SwarmMemberRole"
+        },
+        "workspaceMode": {
+          "$ref": "#/definitions/SwarmWorkspaceMode"
+        }
+      },
+      "required": [
+        "name",
+        "role",
+        "workspaceMode"
+      ],
+      "type": "object"
+    },
+    "SwarmPlanPreview": {
+      "properties": {
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "costWarning": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxConcurrency": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "members": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SwarmPlanMemberSpec"
+          },
+          "type": "array"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "rationale": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "successCriteria": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "maxConcurrency",
+        "objective"
+      ],
+      "type": "object"
+    },
+    "SwarmStartRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "clientRequestId": {
+          "type": "string"
+        },
+        "coordinatorSessionId": {
+          "type": "string"
+        },
+        "maxConcurrency": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "objective": {
+          "type": "string"
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "coordinatorSessionId",
+        "objective"
+      ],
+      "type": "object"
+    },
+    "SwarmStartResponse": {
+      "properties": {
+        "swarm": {
+          "$ref": "#/definitions/SwarmSummary"
+        }
+      },
+      "required": [
+        "swarm"
+      ],
+      "type": "object"
+    },
     "SwarmStatus": {
       "enum": [
         "pendingConfirmation",
@@ -19451,6 +20449,101 @@
         "completed",
         "cancelled",
         "failed"
+      ],
+      "type": "string"
+    },
+    "SwarmSummary": {
+      "properties": {
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmBudget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closedAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "coordinatorLastReadSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "coordinatorSessionId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "lastBoardAt": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "latestSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "maxConcurrency": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "planConfirmed": {
+          "type": "boolean"
+        },
+        "planPreview": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmPlanPreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/SwarmStatus"
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "coordinatorLastReadSeq",
+        "coordinatorSessionId",
+        "createdAt",
+        "latestSeq",
+        "maxConcurrency",
+        "objective",
+        "planConfirmed",
+        "status",
+        "swarmId",
+        "title"
+      ],
+      "type": "object"
+    },
+    "SwarmWorkspaceMode": {
+      "enum": [
+        "inherit",
+        "worktree"
       ],
       "type": "string"
     },

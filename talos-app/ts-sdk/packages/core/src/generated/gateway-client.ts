@@ -97,6 +97,14 @@ import type {
   StartTurnResponse,
   SubmitTurnInputResponse,
   SubscribeTimelineResponse,
+  SwarmBoardListResponse,
+  SwarmCancelResponse,
+  SwarmConfirmResponse,
+  SwarmGetResponse,
+  SwarmListResponse,
+  SwarmMemberModelResponse,
+  SwarmMessageMemberResponse,
+  SwarmStartResponse,
   TrajectoryCapabilitiesResponse,
   TrajectoryReadModelRequestResponse,
   TrajectoryReadPayloadResponse,
@@ -241,6 +249,14 @@ interface GatewayRpcResults {
   "user/current": UserCurrentResponse;
   "memory/search": MemorySearchResponse;
   "memory/get": MemoryGetResponse;
+  "swarm/start": SwarmStartResponse;
+  "swarm/confirm": SwarmConfirmResponse;
+  "swarm/list": SwarmListResponse;
+  "swarm/get": SwarmGetResponse;
+  "swarm/board/list": SwarmBoardListResponse;
+  "swarm/messageMember": SwarmMessageMemberResponse;
+  "swarm/member/model": SwarmMemberModelResponse;
+  "swarm/cancel": SwarmCancelResponse;
 }
 
 export type GatewayRpcMethodMap = {
@@ -791,6 +807,38 @@ export abstract class GeneratedGatewayClient {
   getMemory(request: GatewayRpcMethodMap["memory/get"]["params"]) {
     return this.call("memory/get", request);
   }
+
+  startSwarm(request: GatewayRpcMethodMap["swarm/start"]["params"]) {
+    return this.call("swarm/start", request);
+  }
+
+  confirmSwarm(request: GatewayRpcMethodMap["swarm/confirm"]["params"]) {
+    return this.call("swarm/confirm", request);
+  }
+
+  listSessionSwarms(request: GatewayRpcMethodMap["swarm/list"]["params"]) {
+    return this.call("swarm/list", request);
+  }
+
+  getSwarm(request: GatewayRpcMethodMap["swarm/get"]["params"]) {
+    return this.call("swarm/get", request);
+  }
+
+  listSwarmBoard(request: GatewayRpcMethodMap["swarm/board/list"]["params"]) {
+    return this.call("swarm/board/list", request);
+  }
+
+  messageSwarmMember(request: GatewayRpcMethodMap["swarm/messageMember"]["params"]) {
+    return this.call("swarm/messageMember", request);
+  }
+
+  switchSwarmMemberModel(request: GatewayRpcMethodMap["swarm/member/model"]["params"]) {
+    return this.call("swarm/member/model", request);
+  }
+
+  cancelSwarm(request: GatewayRpcMethodMap["swarm/cancel"]["params"]) {
+    return this.call("swarm/cancel", request);
+  }
 }
 
 export function createAgentRpc(call: GatewayGroupCall<"agent">) {
@@ -1008,6 +1056,23 @@ export function createSkillsRpc(call: GatewayGroupCall<"skills">) {
       call("skills/read", request),
     resolve: (request: GatewayRpcMethodMap["skills/resolve"]["params"]) =>
       call("skills/resolve", request),
+  };
+}
+
+export function createSwarmRpc(call: GatewayGroupCall<"swarm">) {
+  return {
+    start: (request: GatewayRpcMethodMap["swarm/start"]["params"]) =>
+      call("swarm/start", request),
+    confirm: (request: GatewayRpcMethodMap["swarm/confirm"]["params"]) =>
+      call("swarm/confirm", request),
+    list: (request: GatewayRpcMethodMap["swarm/list"]["params"]) =>
+      call("swarm/list", request),
+    get: (request: GatewayRpcMethodMap["swarm/get"]["params"]) =>
+      call("swarm/get", request),
+    messageMember: (request: GatewayRpcMethodMap["swarm/messageMember"]["params"]) =>
+      call("swarm/messageMember", request),
+    cancel: (request: GatewayRpcMethodMap["swarm/cancel"]["params"]) =>
+      call("swarm/cancel", request),
   };
 }
 

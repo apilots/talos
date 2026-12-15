@@ -496,6 +496,9 @@ mod messages;
 #[path = "tests/automation.rs"]
 mod automation;
 
+#[path = "tests/swarm.rs"]
+mod swarm;
+
 #[path = "tests/product_routing.rs"]
 mod product_routing_tests;
 

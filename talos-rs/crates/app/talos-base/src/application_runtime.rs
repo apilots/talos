@@ -236,6 +236,8 @@ pub(crate) async fn build_application_runtime_with_policy(
             ),
         ),
     )?;
+    let swarm_store = Arc::new(talos_store::swarm::DatabaseSwarmStore::new(storage.clone()));
+    service.install_session_swarm(swarm_store)?;
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
         storage: storage.clone(),
@@ -285,6 +287,24 @@ pub(crate) async fn build_application_runtime_with_policy(
                         ),
                     )),
                 })
+                })
+            }
+        });
+        worker.use_local_swarm_control({
+            let service = Arc::downgrade(&service);
+            move |_session| {
+                let service = service.clone();
+                Box::pin(async move {
+                    let service = service.upgrade().ok_or_else(|| {
+                        talos_error::TalosError::new(
+                            talos_error::ErrorCode::ServiceUnavailable,
+                            "Local application is shutting down",
+                        )
+                    })?;
+                    Ok(Some(Arc::new(
+                        super::application_swarm_control::ApplicationSwarmControl::new(service),
+                    )
+                        as Arc<dyn talos_tools::SwarmControl>))
                 })
             }
         });
@@ -650,6 +670,9 @@ pub(crate) async fn build_product_runtime(
             ),
         ),
     )?;
+    service.install_session_swarm_definitions(Arc::new(
+        talos_store::swarm::DatabaseSwarmStore::new(stores.storage),
+    ))?;
     let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(service.clone()));
     Ok(super::TalosProductRuntime {
         config,

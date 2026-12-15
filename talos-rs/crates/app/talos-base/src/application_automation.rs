@@ -47,6 +47,7 @@ pub(super) async fn shutdown_signal() {
 impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
         let automation_result = self.automation.shutdown().await;
+        self.service.shutdown_session_swarm().await;
         self.service.begin_execution_drain();
         let execution_result = match &self.worker {
             Some(worker) => worker.stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT).await,
@@ -208,6 +209,7 @@ pub(super) async fn shutdown_server(
         "draining background tasks before shutdown"
     );
     let result = automation.shutdown().await;
+    service.shutdown_session_swarm().await;
     service.begin_execution_drain();
     let result = match worker {
         Some(worker) => combine(

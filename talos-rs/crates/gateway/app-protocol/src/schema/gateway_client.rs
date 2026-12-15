@@ -33,6 +33,7 @@ const RPC_GROUPS: &[&str] = &[
     "project",
     "session",
     "skills",
+    "swarm",
     "trajectory",
 ];
 
