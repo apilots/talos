@@ -615,6 +615,18 @@ test_worker_service_upgrade() (
   cmp "${file}" "${root}/original"
   assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 ${platform}-amd64" "Worker after home mismatch"
   if [[ "${platform}" == macos ]]; then
+    python3 - "${file}" "${root}" <<'PYTHON'
+import plistlib
+import sys
+
+_, plist, root = sys.argv
+with open(plist, "rb") as service:
+    path = plistlib.load(service)["EnvironmentVariables"]["PATH"]
+assert path == (
+    f"{root}/bin:{root}/home/.local/bin:{root}/home/bin:{root}/home/.cargo/bin:"
+    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+), path
+PYTHON
     if MOCK_BOOTOUT_STATUS=1 install_version 1.0.1; then fail "hard bootout error ignored"; fi
     assert_file "${mock}/loaded"
     echo 1 >"${mock}/bootstrap-error"

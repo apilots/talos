@@ -7,11 +7,11 @@ import select
 import sys
 
 
-def check_prompt(installer, code, menu):
+def check_prompt(installer, code, menu, locale):
     pid, fd = pty.fork()
     if not pid:
         command = 'cat "$1" | sh' if menu else 'cat "$1" | sh -s -- --worker'
-        os.environ["TERM"] = "xterm-256color"
+        os.environ.update(TERM="xterm-256color", LANG=locale, LC_ALL=locale)
         os.execl("/bin/sh", "sh", "-c", command, "sh", installer)
 
     output = bytearray()
@@ -54,5 +54,11 @@ def check_prompt(installer, code, menu):
 
 
 if __name__ == "__main__":
-    for choose in (b"1", b"\x1b[B\r", b"2", None):
-        check_prompt(sys.argv[1], sys.argv[2].encode(), choose)
+    for choose, locale in (
+        (b"1", "C"),
+        (b"\x1b[B\r", "en_US.UTF-8"),
+        (b"\x1bOB\r", "zh_CN.UTF-8"),
+        (b"2", "C"),
+        (None, "en_US.UTF-8"),
+    ):
+        check_prompt(sys.argv[1], sys.argv[2].encode(), choose, locale)
