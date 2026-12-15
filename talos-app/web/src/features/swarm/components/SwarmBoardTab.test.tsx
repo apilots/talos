@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { AppProtocol } from "@talos/sdk-browser";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { i18n } from "@/shared/i18n/setup";
+import { SwarmBoardTab } from "./SwarmBoardTab";
+
+const swarmApi = vi.hoisted(() => ({
+  listBoard: vi.fn(),
+}));
+
+vi.mock("@/shared/api/client", async (original) => ({
+  ...(await original<typeof import("@/shared/api/client")>()),
+  getTalosClient: () => Promise.resolve({ swarms: swarmApi }),
+}));
+
+afterEach(async () => {
+  cleanup();
+  swarmApi.listBoard.mockReset();
+  await i18n.changeLanguage("en");
+});
+
+const members: AppProtocol.SwarmMemberInfo[] = [
+  {
+    swarmId: "sw-1",
+    memberName: "parser",
+    sessionId: "sub-1",
+    agentPath: "/root/swarm_1_parser",
+    role: "worker",
+    workspaceMode: "worktree",
+    worktreeCheckoutRoot: "/tmp/wt",
+    worktreeBaseRev: "abc",
+    landedRev: null,
+    ownedPaths: ["src/parser.rs"],
+    exclusions: [],
+    activityState: "working",
+    pauseReason: null,
+    pendingTurnId: null,
+    pendingActionId: null,
+    modelSelection: null,
+    lastReadSeq: 2,
+    lastPostSeq: 2,
+    createdAt: 1,
+    removedAt: null,
+  },
+];
+
+const posts: AppProtocol.SwarmBoardPost[] = [
+  {
+    swarmId: "sw-1",
+    seq: 2,
+    sender: "parser",
+    recipients: ["verifier"],
+    kind: "handoff",
+    outcome: "done",
+    replyToSeq: 1,
+    body: "Implemented lexer token stream and unit tests.",
+    evidence: {
+      landing: null,
+      checks: [{ command: "cargo test -p parser", passed: true, summary: "12 passed" }],
+      commitRev: "def123",
+      touchedPaths: ["src/parser.rs"],
+      skippedChecks: [],
+      openBlockers: [],
+      totalTokens: 1200,
+    },
+    createdAt: 1700000100,
+  },
+];
+
+describe("SwarmBoardTab", () => {
+  it("supports filtering, expansion, pagination cursors, and follow toggle", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    swarmApi.listBoard.mockResolvedValue({
+      swarmId: "sw-1",
+      latestSeq: 35,
+      posts,
+      hasMore: true,
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmBoardTab sessionId="sess-1" swarmId="sw-1" latestSeq={35} live members={members} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("#2")).toBeVisible();
+    expect(swarmApi.listBoard).toHaveBeenCalledWith(
+      expect.objectContaining({ swarmId: "sw-1", afterSeq: null, beforeSeq: 36 }),
+    );
+    expect(screen.getByText("Reply to #1")).toBeVisible();
+    expect(screen.getByText("#2–#2 / #35")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand details" }));
+    expect(screen.getByText("[PASS] cargo test -p parser")).toBeVisible();
+    expect(screen.getByText("Touched paths: src/parser.rs")).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText("Sender"), { target: { value: "parser" } });
+    await waitFor(() =>
+      expect(swarmApi.listBoard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ swarmId: "sw-1", sender: "parser", recipient: null }),
+      ),
+    );
+
+    fireEvent.change(screen.getByLabelText("Recipient"), { target: { value: "verifier" } });
+    await waitFor(() =>
+      expect(swarmApi.listBoard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ swarmId: "sw-1", sender: "parser", recipient: "verifier" }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Older" }));
+    await waitFor(() =>
+      expect(swarmApi.listBoard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ beforeSeq: 2, afterSeq: null }),
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Follow" })).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "First" }));
+    await waitFor(() =>
+      expect(swarmApi.listBoard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ afterSeq: 0, beforeSeq: null }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Latest" }));
+    await waitFor(() =>
+      expect(swarmApi.listBoard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ afterSeq: null, beforeSeq: 36 }),
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
+  });
+});

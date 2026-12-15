@@ -3,8 +3,10 @@ import { useRef, type ComponentProps, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
+import { useAppStore } from "@/shared/store/app-store";
 import { MessageList } from "@/widgets/message-list/MessageList";
 import { UserActionPanel } from "@/features/chat";
+import { SwarmCard } from "@/features/swarm";
 import { ChatSessionReconnectPanel } from "./ChatSessionReconnectPanel";
 import { ChatSessionErrorPanel, ChatSessionMessageActions } from "./ChatSessionStatusPanels";
 
@@ -30,6 +32,7 @@ interface ChatSessionTimelineProps {
   onRetryStream: () => Promise<void> | void;
   onScroll: (element: HTMLDivElement) => void;
   onStopResponse: () => Promise<void> | void;
+  sessionId?: string;
   sessionHistoryError?: unknown;
   showMessageList: boolean;
   showReconnectControls: boolean;
@@ -61,6 +64,7 @@ export function ChatSessionTimeline({
   onRetryStream,
   onScroll,
   onStopResponse,
+  sessionId,
   sessionHistoryError,
   showMessageList,
   showReconnectControls,
@@ -70,6 +74,7 @@ export function ChatSessionTimeline({
   viewportRef,
 }: ChatSessionTimelineProps) {
   const { t } = useTranslation("chat");
+  const openWorkspaceWindow = useAppStore((state) => state.openWorkspaceWindow);
   const previousScrollTop = useRef(0);
 
   return (
@@ -100,6 +105,19 @@ export function ChatSessionTimeline({
             emptyTitle={t("emptyReadyTitle")}
             liveUpdatesPaused={isCancelling || isReconnecting || showReconnectControls}
             pendingUserAction={pendingUserAction}
+            renderNotice={(notice) =>
+              notice.content.type === "swarmCard" ? (
+                <SwarmCard
+                  notice={notice.content.data}
+                  sessionId={sessionId}
+                  onOpenSwarm={
+                    sessionId
+                      ? (swarmId) => openWorkspaceWindow({ kind: "swarm", sessionId, swarmId })
+                      : undefined
+                  }
+                />
+              ) : null
+            }
             renderTurnActions={renderTurnActions}
             renderUserAction={onUserActionSubmit
               ? (action) => (

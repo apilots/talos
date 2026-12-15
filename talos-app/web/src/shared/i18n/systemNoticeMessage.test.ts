@@ -45,3 +45,28 @@ it("distinguishes checkout from creation in both locales", async () => {
   await i18n.changeLanguage("zh-CN");
   expect(systemNoticeMessage(notice)).toBe("已切换到分支 main。");
 });
+
+it("localizes swarm card notices in both locales", async () => {
+  const notice: AppProtocol.AgentSystemNotice = {
+    level: "info",
+    content: {
+      type: "swarmCard",
+      data: {
+        swarmId: "sw-1",
+        title: "Refactor parser",
+        objective: "Parallelize parsing",
+        status: "active",
+        planConfirmed: true,
+        memberCount: 3,
+        workingCount: 2,
+        waitingCount: 1,
+        pausedApprovalCount: 0,
+        latestSeq: 5,
+      },
+    },
+  };
+  await i18n.changeLanguage("en");
+  expect(systemNoticeMessage(notice)).toBe("Swarm “Refactor parser” (Active) · 3 members");
+  await i18n.changeLanguage("zh-CN");
+  expect(systemNoticeMessage(notice)).toBe("Swarm「Refactor parser」（运行中）· 3 名成员");
+});

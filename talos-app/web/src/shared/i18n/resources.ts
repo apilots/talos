@@ -11,12 +11,14 @@ import { filesResources } from "./filesResources";
 import { mcpResources } from "./mcpResources";
 import { modelSettingsResources } from "./modelSettings";
 import { settingsResources } from "./settingsResources";
+import { swarmResources } from "./swarmResources";
 import { webPreviewResources } from "./webPreviewResources";
 
 export const resources = {
   en: {
     agents: agentResources.en,
     automation: automationResources.en,
+    swarm: swarmResources.en,
     tracing: tracingResources.en,
     computers: computerResources.en,
     common: {
@@ -506,6 +508,7 @@ export const resources = {
   },
   "zh-CN": {
     automation: automationResources.zh,
+    swarm: swarmResources.zh,
     tracing: tracingResources.zh,
     computers: computerResources["zh-CN"],
     common: {

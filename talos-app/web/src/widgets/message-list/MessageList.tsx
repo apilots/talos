@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { PendingUserAction } from "@talos/sdk-browser";
+import type { AppProtocol, PendingUserAction } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
 
 import type { ChatRenderBlock } from "@/shared/types/ui";
@@ -18,6 +18,7 @@ interface MessageListProps {
   actions?: ReactNode;
   pendingUserAction?: PendingUserAction;
   renderTurnActions?: (turnId: string) => ReactNode;
+  renderNotice?: (notice: AppProtocol.AgentSystemNotice) => ReactNode;
   renderUserAction?: (action: PendingUserAction) => ReactNode;
   liveUpdatesPaused?: boolean;
 }
@@ -28,6 +29,7 @@ export function MessageList({
   emptyDetail,
   actions,
   pendingUserAction,
+  renderNotice,
   renderTurnActions,
   renderUserAction,
   liveUpdatesPaused,
@@ -59,7 +61,10 @@ export function MessageList({
   return (
     <div className="space-y-5 md:space-y-6">
       {blocks.map((block, index) => {
-        if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} />;
+        if (block.kind === "notice") {
+          const customNotice = renderNotice?.(block.notice);
+          return customNotice ? <div key={block.id}>{customNotice}</div> : <SystemNotice key={block.id} notice={block.notice} />;
+        }
         if (block.kind === "timeline") {
           return (
             <MessageTimelineBlock

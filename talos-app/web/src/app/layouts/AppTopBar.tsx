@@ -8,6 +8,7 @@ import { cn } from "@/shared/lib/cn";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useProjectsQuery, useSessionQuery } from "@/features/chat";
 import { SubagentsMenu } from "./SubagentsMenu";
+import { SwarmMenu } from "./SwarmMenu";
 import { SessionDesktopShortcut } from "@/features/computers";
 import { normalizeProjects } from "@/shared/store/ui-slice";
 
@@ -50,6 +51,7 @@ export function AppSessionContext() {
       <span className="truncate font-medium text-ink" title={title}>{title}</span>
     </div>
     {session ? <SessionDesktopShortcut nodeId={session.nodeId} /> : null}
+    {session?.sessionKind === "standard" ? <SwarmMenu key={`swarm:${session.id}`} sessionId={session.id} /> : null}
     {session?.sessionKind === "standard" ? <SubagentsMenu key={session.id} sessionId={session.id} project={project?.name} /> : null}
   </div>;
 }

@@ -27,6 +27,7 @@ void i18n.use(initReactI18next).init({
     "auth",
     "workspaceDocs",
     "plugins",
+    "swarm",
   ],
 });
 

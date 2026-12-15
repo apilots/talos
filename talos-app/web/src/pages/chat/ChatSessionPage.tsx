@@ -238,6 +238,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           onRetryStream={retryStream}
           onScroll={autoScroll.handleScroll}
           onStopResponse={stopResponse}
+          sessionId={sessionId}
           sessionHistoryError={session ? sessionHistoryError : undefined}
           showMessageList={shouldShowMessageList}
           showReconnectControls={showReconnectControls}
