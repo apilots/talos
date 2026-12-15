@@ -83,6 +83,12 @@ using definition creation time for Agents without a conversation. Definition
 reads and saves return null activity and do not read execution history. This
 is a read projection, not another persisted activity log or Worker polling API.
 
+`agent/list` combines the last published Provider availability with current
+Computer reachability. Installing or removing a CLI on the Worker's existing
+`PATH` can leave the list stale until the Worker reloads its configuration,
+publishes a definition change or reconnects. Use `agent/read` for the current
+definition or `agentProvider/list` for default launch commands.
+
 ### Personal Agent writes and recovery
 
 Agent management is coordinated by the Server for every Computer. AgentRef keeps the public Computer identity across management calls.

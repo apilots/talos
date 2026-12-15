@@ -5,6 +5,9 @@ use talos_agent_provider_acp::{
 };
 use talos_error::TalosResult;
 
+/// Adapter executable used when the launch command is not configured.
+pub const DEFAULT_COMMAND: &str = "codex-acp";
+
 /// Prepare Codex without starting its process.
 ///
 /// An omitted command uses `codex-acp` from the maintained
@@ -12,7 +15,7 @@ use talos_error::TalosResult;
 /// adapter. Explicit launch configuration and Provider identity are preserved.
 pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     if params.command.as_os_str().is_empty() {
-        params.command = "codex-acp".into();
+        params.command = DEFAULT_COMMAND.into();
     }
     let permissions = PermissionMapping::Modes(&[
         (AskForApproval, "workspace-write"),

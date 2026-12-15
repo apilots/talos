@@ -85,7 +85,7 @@ impl WorkerEnvironment for Manager {
                 .into_iter()
                 .map(|provider_kind| AgentProviderAvailability {
                     provider_kind,
-                    available: crate::definitions::provider_available(provider_kind),
+                    available: crate::definitions::default_provider_installed(provider_kind),
                 })
                 .collect(),
             })
@@ -499,7 +499,7 @@ impl WorkerEnvironment for Manager {
                 }
             }
             if let (Some(id), Some(agents)) = (params.agent_id, &self.definitions) {
-                let harness = agents.router().harness(&id)?;
+                let harness = agents.catalog_harness(&id)?;
                 if let Some(catalog) = harness
                     .model_catalog(agents.workspace(&context, &id)?)
                     .await?

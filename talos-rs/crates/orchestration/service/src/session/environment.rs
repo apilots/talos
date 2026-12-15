@@ -1,7 +1,9 @@
 //! Resolve execution inputs from the pinned Worker, including embedded execution.
 use super::*;
 use agent_protocol::{AgentSessionContext, WorkerEnvironment, WorkerEnvironmentContext};
-use talos_types::{ModelInfo, ModelSelection, SessionKind};
+use talos_types::{
+    AgentConfigValue, AgentProviderKind, ModelInfo, ModelSelection, ReasoningReset, SessionKind,
+};
 
 impl SessionService {
     pub(super) fn environment_context(
@@ -41,10 +43,11 @@ impl SessionService {
         self.coordinator.worker_environment(node_id, user_id).await
     }
     pub(super) fn resolve_catalog_selection(
+        agent_id: &str,
         catalog: talos_types::ModelListResponse,
         selection: &ModelSelection,
     ) -> TalosResult<Option<ModelInfo>> {
-        // The Provider owns option semantics, which can change after selecting a model.
+        // Native runtime options are ultimately applied and validated by the Provider.
         let default = &catalog.default_model_selection;
         if default.agent_options.is_some() {
             if selection.agent_options.is_none()
@@ -54,6 +57,44 @@ impl SessionService {
                     talos_error::ErrorCode::InvalidRequest,
                     "Model selection does not belong to the bound Agent Provider",
                 ));
+            }
+            if AgentProviderKind::is_session_agent_id(agent_id) {
+                let invalid =
+                    |message| TalosError::new(talos_error::ErrorCode::InvalidRequest, message);
+                if catalog.models.is_empty() {
+                    if selection.model_ref != default.model_ref
+                        || selection.reasoning_effort != default.reasoning_effort
+                    {
+                        return Err(invalid(
+                            "Agent Provider only exposes its default model selection",
+                        ));
+                    }
+                } else {
+                    let model = catalog
+                        .models
+                        .iter()
+                        .find(|model| {
+                            model.provider == selection.model_ref.provider
+                                && model.model.id == selection.model_ref.id
+                        })
+                        .ok_or_else(|| invalid("Model unavailable for this Agent Provider"))?;
+                    if selection.reasoning_effort.is_none()
+                        && model.reasoning_reset == Some(ReasoningReset::Required)
+                        && !catalog.agent_options.iter().any(|option| {
+                            option.category.as_deref() == Some("thought_level")
+                                && matches!(
+                                    selection.agent_options.as_ref().and_then(|values| values.get(&option.id)),
+                                    Some(AgentConfigValue::Id(value))
+                                        if option.choices.iter().any(|choice| choice.value == *value)
+                                )
+                        })
+                    {
+                        return Err(invalid("This model requires a reasoning effort"));
+                    }
+                    model
+                        .model
+                        .validate_reasoning_effort(selection.reasoning_effort)?;
+                }
             }
             return Ok(None);
         }
