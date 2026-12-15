@@ -29,7 +29,6 @@ pub struct AcpSession {
     provider: Arc<ProviderInner>,
     binding_file: PathBuf,
     terminal_stop_grace: Option<std::time::Duration>,
-    supports_compaction: bool,
     v1_concurrent_prompt: bool,
     live: Mutex<Option<LiveSession>>,
     work: crate::connection::SessionWork,
@@ -116,7 +115,6 @@ impl AcpSession {
         control: AgentOperationControl,
         provider: Arc<ProviderInner>,
         terminal_stop_grace: Option<std::time::Duration>,
-        supports_compaction: bool,
         v1_concurrent_prompt: bool,
     ) -> Self {
         let binding_file = binding::path(&provider.state_root, &provider.provider_id, &context);
@@ -126,7 +124,6 @@ impl AcpSession {
             provider,
             binding_file,
             terminal_stop_grace,
-            supports_compaction,
             v1_concurrent_prompt,
             live: Mutex::new(None),
             work: Default::default(),
@@ -514,19 +511,7 @@ impl AgentSession for AcpSession {
             // Session setup and configuration responses use SDK ordered callbacks.
             // All preceding replay/state updates are already queued here; discard
             // that prefix before publishing this Turn's prompt, not after its echo.
-            while let Ok(incoming) = live.native.incoming.try_recv() {
-                match incoming {
-                    Incoming::Update(update) => live.observe_update(&update),
-                    Incoming::Interaction(interaction) => {
-                        interaction.cancel().map_err(crate::sdk_error)?;
-                        return Err(TalosError::new(
-                            ErrorCode::ResourceExpired,
-                            "ACP resumed an interaction without a live Talos continuation",
-                        ));
-                    }
-                    Incoming::V1End(_) | Incoming::Overflow => {}
-                }
-            }
+            live.drain_idle_incoming()?;
             if self.is_cancelled(&turn.control) {
                 return Err(crate::cancelled());
             }

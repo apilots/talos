@@ -37,16 +37,11 @@ pub(super) fn try_question(
 pub(super) fn build_question_response(
     field: &str,
     custom_field: Option<&str>,
-    boolean: bool,
     params: &QuestionParams,
     response: &UserActionResponse,
 ) -> AgentResult<schema::CreateElicitationResponse> {
     UserActionParams::Question(params.clone()).validate_response(response)?;
     let (key, value) = match response {
-        UserActionResponse::Question(QuestionAnswer::SelectedOption { option_id }) if boolean => (
-            field.to_owned(),
-            schema::ElicitationContentValue::Boolean(option_id == "true"),
-        ),
         UserActionResponse::Question(QuestionAnswer::SelectedOption { option_id }) => (
             field.to_owned(),
             schema::ElicitationContentValue::String(option_id.clone()),
@@ -92,64 +87,35 @@ fn single_field_question(
     field: &str,
     property: &schema::ElicitationPropertySchema,
 ) -> Option<FormInteraction> {
-    let (title, description, options, boolean) = match property {
-        schema::ElicitationPropertySchema::String(string)
-            if string.min_length.is_none()
-                && string.max_length.is_none()
-                && string.format.is_none()
-                && string.default.is_none() =>
-        {
-            let options = match (&string.enum_values, &string.one_of) {
-                (None, None) => Vec::new(),
-                (Some(_), Some(_)) => return None,
-                (Some(values), None) if !values.is_empty() => values
-                    .iter()
-                    .map(|value| QuestionOption {
-                        id: value.clone(),
-                        label: value.clone(),
-                        description: String::new(),
-                    })
-                    .collect(),
-                (None, Some(values)) if !values.is_empty() => enum_options_to_question(values),
-                _ => return None,
-            };
-            (&string.title, &string.description, options, false)
-        }
-        schema::ElicitationPropertySchema::Boolean(value) if value.default.is_none() => (
-            &value.title,
-            &value.description,
-            vec![
-                QuestionOption {
-                    id: "true".into(),
-                    label: "true".into(),
-                    description: String::new(),
-                },
-                QuestionOption {
-                    id: "false".into(),
-                    label: "false".into(),
-                    description: String::new(),
-                },
-            ],
-            true,
-        ),
-        _ => return None,
+    // Only unconstrained free-text strings guarantee every Question response (`FreeForm`)
+    // is encodable; closed choices and booleans route through typed Form controls instead.
+    let schema::ElicitationPropertySchema::String(string) = property else {
+        return None;
     };
-    validate_question_options(&options)?;
+    if string.enum_values.is_some()
+        || string.one_of.is_some()
+        || string.min_length.is_some()
+        || string.max_length.is_some()
+        || string.format.is_some()
+        || string.default.is_some()
+    {
+        return None;
+    }
     Some(FormInteraction::Question {
         field: field.to_owned(),
         custom_field: None,
-        boolean,
         params: QuestionParams {
-            header: title
+            header: string
+                .title
                 .as_ref()
                 .or(schema.title.as_ref())
                 .map_or_else(|| field.to_owned(), Clone::clone),
             question: join_question(
                 message,
                 schema.description.as_deref(),
-                description.as_deref(),
+                string.description.as_deref(),
             ),
-            options,
+            options: Vec::new(),
         },
     })
 }
@@ -195,14 +161,13 @@ fn two_field_custom_question(
         || custom.max_length.is_some()
         || custom.format.is_some()
         || custom.default.is_some()
-        || !is_custom_answer_field(choice_key, custom_key, custom)
+        || !is_custom_answer_field(choice_key, custom_key)
     {
         return None;
     }
     Some(FormInteraction::Question {
         field: choice_key.to_owned(),
         custom_field: Some(custom_key.to_owned()),
-        boolean: false,
         params: QuestionParams {
             header: choice
                 .title
@@ -219,39 +184,16 @@ fn two_field_custom_question(
     })
 }
 
-fn is_custom_answer_field(
-    choice_key: &str,
-    custom_key: &str,
-    custom: &schema::StringPropertySchema,
-) -> bool {
+fn is_custom_answer_field(choice_key: &str, custom_key: &str) -> bool {
     let ck = custom_key.trim().to_ascii_lowercase();
     let pk = choice_key.trim().to_ascii_lowercase();
-    if matches!(
+    matches!(
         ck.as_str(),
-        "custom"
-            | "other"
-            | "custom_answer"
-            | "customanswer"
-            | "other_answer"
-            | "otheranswer"
-            | "freeform"
-            | "free_form"
-            | "_other"
-            | "_custom"
+        "custom_answer" | "customanswer" | "other_answer" | "otheranswer"
     ) || ck == format!("{pk}_custom")
         || ck == format!("{pk}_other")
         || ck == format!("custom_{pk}")
         || ck == format!("other_{pk}")
-    {
-        return true;
-    }
-    custom.title.as_deref().is_some_and(|title| {
-        let t = title.trim().to_ascii_lowercase();
-        matches!(
-            t.as_str(),
-            "other" | "custom" | "custom answer" | "other answer"
-        )
-    })
 }
 
 fn enum_options_to_question(values: &[schema::EnumOption]) -> Vec<QuestionOption> {

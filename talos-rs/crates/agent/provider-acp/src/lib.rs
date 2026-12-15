@@ -50,8 +50,8 @@ pub struct AcpProviderParams {
 pub struct AcpProvider {
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
-    supports_compaction: bool,
     v1_concurrent_prompt: bool,
+    capabilities: AgentCapabilities,
     inner: Arc<ProviderInner>,
 }
 
@@ -65,7 +65,6 @@ struct ProviderInner {
     save_file: files::SaveFile,
     file_limits: talos_config::FileStorageLimits,
     memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
-    capabilities: AgentCapabilities,
     started: Mutex<Option<StartedProvider>>,
 }
 
@@ -143,7 +142,7 @@ impl AcpProvider {
 
     /// Opt in when the ACP agent supports explicit `/compact` context compaction.
     pub fn supports_compaction(mut self) -> Self {
-        self.supports_compaction = true;
+        self.capabilities.context_compaction = true;
         self
     }
 
@@ -200,8 +199,19 @@ impl AcpProvider {
         Ok(Self {
             discover_on_new: false,
             terminal_stop_grace: None,
-            supports_compaction: false,
             v1_concurrent_prompt: false,
+            capabilities: AgentCapabilities {
+                rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
+                dynamic_input: true,
+                context_compaction: false,
+                native_sessions: true,
+                user_actions: vec![
+                    AgentUserActionKind::ExternalPermission,
+                    AgentUserActionKind::Question,
+                    AgentUserActionKind::Form,
+                ],
+                ..AgentCapabilities::default()
+            },
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
                 allow_v1,
@@ -214,18 +224,6 @@ impl AcpProvider {
                 save_file: params.save_file,
                 file_limits: params.file_limits,
                 memory_reader: params.memory_reader,
-                capabilities: AgentCapabilities {
-                    rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
-                    dynamic_input: true,
-                    context_compaction: true,
-                    native_sessions: true,
-                    user_actions: vec![
-                        AgentUserActionKind::ExternalPermission,
-                        AgentUserActionKind::Question,
-                        AgentUserActionKind::Form,
-                    ],
-                    ..AgentCapabilities::default()
-                },
                 started: Mutex::new(None),
             }),
         })
@@ -236,7 +234,7 @@ impl AgentProvider for AcpProvider {
     type Session = AcpSession;
 
     fn capabilities(&self) -> &AgentCapabilities {
-        &self.inner.capabilities
+        &self.capabilities
     }
 
     async fn supports_dynamic_input(&self) -> bool {
@@ -349,7 +347,6 @@ impl AgentProvider for AcpProvider {
             control,
             self.inner.clone(),
             self.terminal_stop_grace,
-            self.supports_compaction,
             self.v1_concurrent_prompt,
         ))
     }

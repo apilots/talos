@@ -90,6 +90,22 @@ fn v1_form_and_custom_question_map_and_reject_unsupported_modes() {
         .unwrap();
     assert!(matches!(reply.action, schema::ElicitationAction::Accept(_)));
 
+    let closed_v1 = api::ElicitationSchema::new().property(
+        "region",
+        api::StringPropertySchema::new()
+            .title("Region")
+            .enum_values(vec!["us".into(), "eu".into()]),
+        false,
+    );
+    let closed_req = api::CreateElicitationRequest::new(
+        api::ElicitationFormMode::new(api::ElicitationSessionScope::new("s1"), closed_v1),
+        "Pick region",
+    );
+    assert!(matches!(
+        form::from_v1(&closed_req).unwrap(),
+        FormInteraction::Form { .. }
+    ));
+
     let custom_schema = api::ElicitationSchema::new()
         .property(
             "choice",
@@ -99,7 +115,7 @@ fn v1_form_and_custom_question_map_and_reject_unsupported_modes() {
             false,
         )
         .property(
-            "other",
+            "choice_other",
             api::StringPropertySchema::new().title("Other"),
             false,
         );
@@ -118,7 +134,7 @@ fn v1_form_and_custom_question_map_and_reject_unsupported_modes() {
         panic!("expected Accept");
     };
     assert_eq!(
-        accept.content.unwrap().get("other"),
+        accept.content.unwrap().get("choice_other"),
         Some(&schema::ElicitationContentValue::String(
             "custom-val".into()
         ))

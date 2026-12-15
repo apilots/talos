@@ -351,9 +351,6 @@ impl AcpSession {
         &self,
         params: SessionCompactionParams,
     ) -> AgentResult<SessionCompactionResult> {
-        if !self.supports_compaction {
-            return Err(unsupported_compaction());
-        }
         let cancellation = params.control.cancellation();
         let session_cancellation = self.control.cancellation();
         if cancellation.is_requested() || session_cancellation.is_requested() {

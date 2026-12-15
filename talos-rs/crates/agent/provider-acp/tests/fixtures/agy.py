@@ -181,7 +181,7 @@ for line in sys.stdin:
                     "properties": {
                         "answer": {"type": "string", "title": "Region", "oneOf": [
                             {"const": "us", "title": "US"}, {"const": "eu", "title": "EU"}]},
-                        "custom": {"type": "string", "title": "Other"},
+                        "custom_answer": {"type": "string", "title": "Other"},
                     },
                 }})
         elif value == "/compact":

@@ -3,123 +3,23 @@
 use super::*;
 use talos_types::{QuestionAnswer, UserFormNumber, UserFormResponse, UserFormValue};
 
-struct CustomFixture {
-    _home: tempfile::TempDir,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
-    harness: Arc<dyn AgentHarness>,
-    session: AgentSessionContext,
-    log: std::path::PathBuf,
-}
-
-impl CustomFixture {
-    async fn new(
-        script: &str,
-        extra_args: &[&str],
-        supports_compaction: bool,
-        v1_concurrent_prompt: bool,
-    ) -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let workspace_base = home.path().join("workspaces");
-        let config = Config::default()
-            .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()))
-            .with_workspace_definition(WorkspaceDefinition::new("workspace-1", &workspace_base));
-        let workspace = config
-            .workspaces
-            .resolve(&config.talos_paths(), "workspace-1", "user-1")
-            .unwrap();
-        tokio::fs::create_dir_all(&workspace.root).await.unwrap();
-        tokio::fs::write(
-            workspace.root.join("IDENTITY.md"),
-            "Act as the isolated fixture identity.",
-        )
-        .await
-        .unwrap();
-        let log = home.path().join("native.jsonl");
-        let create = if script == "agy.py" {
-            AcpProvider::with_v1_fallback
-        } else {
-            AcpProvider::new
-        };
-        let script_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../agent/provider-acp/tests/fixtures")
-            .join(script);
-        let mut args = vec![
-            script_path.to_string_lossy().into_owned(),
-            log.to_string_lossy().into_owned(),
-        ];
-        args.extend(extra_args.iter().map(|s| (*s).to_owned()));
-        let params = AcpProviderParams {
-            provider_id: "fixture".into(),
-            command: "python3".into(),
-            args,
-            env: BTreeMap::new(),
-            state_root: home.path().join("native-bindings"),
-            file_limits: Default::default(),
-            save_file: Arc::new(|_, _, _| panic!("unexpected file save")),
-            attachment_reader: Arc::new(|_| panic!("unexpected file access")),
-            memory_reader: Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
-        };
-        let mut provider = create(
-            params,
-            talos_agent_provider_acp::PermissionMapping::Modes(&[
-                (UserPermissionMode::AskForApproval, "default"),
-                (UserPermissionMode::ApproveForMe, "auto"),
-            ]),
-        )
-        .unwrap()
-        .with_terminal_stop_grace(Duration::ZERO);
+async fn capability_fixture(
+    script: &str,
+    extra_args: &[&str],
+    supports_compaction: bool,
+    v1_concurrent_prompt: bool,
+) -> Fixture {
+    Fixture::with_provider(|home, log| {
+        let mut provider = make_provider_with(home, log, script, extra_args, true);
         if supports_compaction {
             provider = provider.supports_compaction();
         }
         if v1_concurrent_prompt {
             provider = provider.with_v1_concurrent_prompt();
         }
-        let journal = Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
-                .await
-                .unwrap(),
-        );
-        let harness = talos_agent::create_agent_harness(
-            TEST_AGENT_ID.into(),
-            provider,
-            journal.clone(),
-            Default::default(),
-        );
-        let mut session = session_params();
-        session.workspace = workspace;
-        Self {
-            _home: home,
-            journal,
-            harness,
-            session,
-            log,
-        }
-    }
-
-    fn params(&self, session_id: &str, turn_id: &str, text: &str) -> AgentRunParams {
-        let identity = AgentTurnRef::new(session_id, turn_id);
-        let mut params = run_params(identity, &format!("input-{turn_id}"));
-        params.context.session = self.session.clone();
-        params.context.session.session_id = session_id.into();
-        params.context.model = None;
-        params.context.model_selection.model_ref.provider = "fixture".into();
-        params.context.model_selection.agent_options = Some(BTreeMap::new());
-        params.context.model_selection.model_ref.id = "opaque-small".into();
-        params.context.permission_mode = None;
-        params.input.blocks = vec![block(AgentUserContent::Text { text: text.into() })];
-        params
-    }
-
-    fn requests(&self) -> Vec<serde_json::Value> {
-        match std::fs::read_to_string(&self.log) {
-            Ok(content) => content
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => panic!("failed reading {}: {error}", self.log.display()),
-        }
-    }
+        provider
+    })
+    .await
 }
 
 fn pending_action(events: &[AgentEvent]) -> talos_types::PendingUserAction {
@@ -134,12 +34,11 @@ fn pending_action(events: &[AgentEvent]) -> talos_types::PendingUserAction {
         .expect("expected WaitingForInput(UserAction)")
 }
 
-async fn run_compaction(
-    harness: &dyn AgentHarness,
+fn compact_context(
     session: AgentSessionContext,
     session_id: &str,
     turn_id: &str,
-) -> (Vec<AgentEvent>, AgentRunSettlement) {
+) -> agent_protocol::AgentContext {
     let mut context = run_params(AgentTurnRef::new(session_id, turn_id), "compact").context;
     context.session = session;
     context.session.session_id = session_id.into();
@@ -148,6 +47,16 @@ async fn run_compaction(
     context.model_selection.agent_options = Some(BTreeMap::new());
     context.model_selection.model_ref.id = "opaque-small".into();
     context.permission_mode = None;
+    context
+}
+
+async fn run_compaction(
+    harness: &dyn AgentHarness,
+    session: AgentSessionContext,
+    session_id: &str,
+    turn_id: &str,
+) -> (Vec<AgentEvent>, AgentRunSettlement) {
+    let context = compact_context(session, session_id, turn_id);
     tokio::time::timeout(Duration::from_secs(20), async {
         let mut execution = harness.compact_session(context).await.unwrap();
         let mut events = execution.admission.events;
@@ -170,7 +79,7 @@ async fn run_compaction(
 #[tokio::test]
 async fn v2_and_v1_multi_field_form_submit_and_cancel_roundtrip() {
     for (script, prefix) in [("agent.py", "multi-form:"), ("agy.py", "v1-form:")] {
-        let fixture = CustomFixture::new(script, &[], true, false).await;
+        let fixture = capability_fixture(script, &[], true, false).await;
         let harness = fixture.harness.as_ref();
 
         // Submit multi-field form
@@ -249,7 +158,7 @@ async fn v2_and_v1_multi_field_form_submit_and_cancel_roundtrip() {
 #[tokio::test]
 async fn v2_and_v1_one_question_plus_custom_answer_maps_to_question() {
     for (script, prefix) in [("agent.py", "ask-custom:"), ("agy.py", "v1-ask:")] {
-        let fixture = CustomFixture::new(script, &[], false, false).await;
+        let fixture = capability_fixture(script, &[], false, false).await;
         let harness = fixture.harness.as_ref();
 
         for (turn, answer, expected_key) in [
@@ -265,7 +174,7 @@ async fn v2_and_v1_one_question_plus_custom_answer_maps_to_question() {
                 QuestionAnswer::FreeForm {
                     text: "ap-south".into(),
                 },
-                "\"custom\":\"ap-south\"",
+                "\"custom_answer\":\"ap-south\"",
             ),
         ] {
             let mut params = fixture.params("session-1", turn, "ask-custom");
@@ -302,7 +211,7 @@ async fn v2_and_v1_one_question_plus_custom_answer_maps_to_question() {
 async fn v2_and_v1_usage_update_and_compaction_lifecycle_and_rejection() {
     for (script, expected_used, expected_size) in [("agent.py", 500, 10_000), ("agy.py", 400, 8000)]
     {
-        let fixture = CustomFixture::new(script, &[], true, false).await;
+        let fixture = capability_fixture(script, &[], true, false).await;
         let harness = fixture.harness.as_ref();
 
         let p1 = fixture.params("session-1", "t1", "usage-turn");
@@ -336,21 +245,34 @@ async fn v2_and_v1_usage_update_and_compaction_lifecycle_and_rejection() {
         harness.shutdown(Duration::from_secs(5)).await.unwrap();
     }
 
-    // Unsupported /compact: profile disabled OR available_commands missing compact.
-    for (script, args, supports_compaction) in [
-        ("agent.py", &[][..], false),
-        ("agy.py", &["--no-compact"][..], true),
-        ("agent.py", &["--no-compact"][..], true),
+    // Disabled profile is rejected statically before execution admission or adapter spawn.
+    let disabled = capability_fixture("agent.py", &[], false, false).await;
+    let err = disabled
+        .harness
+        .compact_session(compact_context(
+            disabled.session.clone(),
+            "session-1",
+            "t-compact-disabled",
+        ))
+        .await
+        .err()
+        .expect("static capability check must reject disabled compaction before admission");
+    assert!(err.is_code(ErrorCode::InvalidRequest));
+    assert!(disabled.requests().is_empty());
+    disabled.shutdown().await;
+
+    // Enabled profile still enforces live available_commands check per session.
+    for (script, args) in [
+        ("agy.py", &["--no-compact"][..]),
+        ("agent.py", &["--no-compact"][..]),
     ] {
-        let fixture = CustomFixture::new(script, args, supports_compaction, false).await;
+        let fixture = capability_fixture(script, args, true, false).await;
         let harness = fixture.harness.as_ref();
-        if supports_compaction {
-            finished(
-                invoke(harness, fixture.params("session-1", "t1", "fast"))
-                    .await
-                    .1,
-            );
-        }
+        finished(
+            invoke(harness, fixture.params("session-1", "t1", "fast"))
+                .await
+                .1,
+        );
         let (_, settlement) =
             run_compaction(harness, fixture.session.clone(), "session-1", "t-compact").await;
         assert!(
@@ -361,13 +283,13 @@ async fn v2_and_v1_usage_update_and_compaction_lifecycle_and_rejection() {
         assert!(!prompt_blocks(&requests)
             .iter()
             .any(|blocks| { blocks.iter().any(|b| b["text"] == "/compact") }));
-        harness.shutdown(Duration::from_secs(5)).await.unwrap();
+        fixture.shutdown().await;
     }
 }
 
 #[tokio::test]
 async fn v1_concurrent_steering_settles_only_after_all_in_flight_prompts_end() {
-    let fixture = CustomFixture::new("agy.py", &[], true, true).await;
+    let fixture = capability_fixture("agy.py", &[], true, true).await;
     let harness = fixture.harness.as_ref();
     let catalog = harness
         .model_catalog(fixture.session.workspace.clone())
@@ -539,7 +461,7 @@ async fn v1_concurrent_steering_settles_only_after_all_in_flight_prompts_end() {
 
 #[tokio::test]
 async fn v2_steering_ordering_cancel_and_settlement_race_regression() {
-    let fixture = CustomFixture::new("agent.py", &[], true, false).await;
+    let fixture = capability_fixture("agent.py", &[], true, false).await;
     let harness = fixture.harness.as_ref();
 
     // 1. V2 steering ordering
@@ -656,7 +578,7 @@ async fn v2_steering_ordering_cancel_and_settlement_race_regression() {
 
 #[tokio::test]
 async fn idle_identity_md_refresh_reopens_with_updated_system_prompt_only_when_work_is_idle() {
-    let fixture = CustomFixture::new("agent.py", &[], true, false).await;
+    let fixture = capability_fixture("agent.py", &[], true, false).await;
     let harness = fixture.harness.as_ref();
 
     // Initial Turn uses initial IDENTITY.md
@@ -752,7 +674,7 @@ async fn idle_identity_md_refresh_reopens_with_updated_system_prompt_only_when_w
 
 #[tokio::test]
 async fn model_catalog_isolates_and_caches_per_model_reasoning_across_set_option() {
-    let fixture = CustomFixture::new("agent.py", &[], true, false).await;
+    let fixture = capability_fixture("agent.py", &[], true, false).await;
     let harness = fixture.harness.as_ref();
 
     let initial = harness

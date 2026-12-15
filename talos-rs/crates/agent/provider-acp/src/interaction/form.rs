@@ -49,7 +49,6 @@ pub(crate) enum FormInteraction {
     Question {
         field: String,
         custom_field: Option<String>,
-        boolean: bool,
         params: QuestionParams,
     },
     Form {
@@ -73,15 +72,10 @@ impl FormInteraction {
             Self::Question {
                 field,
                 custom_field,
-                boolean,
                 params,
-            } => question::build_question_response(
-                field,
-                custom_field.as_deref(),
-                *boolean,
-                params,
-                response,
-            ),
+            } => {
+                question::build_question_response(field, custom_field.as_deref(), params, response)
+            }
             Self::Form { params } => {
                 UserActionParams::Form(params.clone()).validate_response(response)?;
                 let UserActionResponse::Form(form_response) = response else {
