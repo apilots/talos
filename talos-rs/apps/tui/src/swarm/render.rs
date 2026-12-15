@@ -2,8 +2,8 @@
 
 use talos_sdk::{
     AgentSystemNotice, SwarmCardNotice, SwarmGetResponse, SwarmMemberInfo,
-    SwarmMemberModelResponse, SwarmMessageMemberResponse, SwarmStatus, SwarmSummary,
-    SystemNoticeContent,
+    SwarmMemberModelResponse, SwarmMessageMemberResponse, SwarmResumeResponse, SwarmStatus,
+    SwarmSummary, SystemNoticeContent,
 };
 
 use crate::render_runtime::common::style::{StyledLine, StyledSegment, TextColor, TextStyle};
@@ -86,7 +86,10 @@ pub(crate) fn render_agent_system_notice_lines(notice: &AgentSystemNotice) -> Ve
 pub(crate) fn format_swarm_help() -> String {
     [
         "Swarm commands:",
-        "  /swarm <objective>                    Start a swarm (PendingConfirmation)",
+        "  /swarm <objective>                    Start or reuse session swarm with new objective",
+        "  /swarm start <objective>              Start or reuse session swarm with new objective",
+        "  /swarm new <objective>                Force-create a new swarm (PendingConfirmation)",
+        "  /swarm resume [swarm_id] <objective>  Resume a swarm on its existing board and team",
         "  /swarm confirm [swarm_id]             Confirm plan and start fan-out",
         "  /swarm status [swarm_id]              Show swarm objective, roster, and approvals",
         "  /swarm board [swarm_id] [--after N | --before N] [--limit N] [--sender X] [--recipient Y]",
@@ -219,6 +222,26 @@ pub(crate) fn format_member_model_result(res: &SwarmMemberModelResponse) -> Stri
         "◈ Updated @{} model -> {}",
         res.member.member_name,
         model_label(res.member.model_selection.as_ref())
+    )
+}
+
+pub(crate) fn format_resume_result(res: &SwarmResumeResponse) -> String {
+    let team = if res.standing_members.is_empty() {
+        "none".to_string()
+    } else {
+        res.standing_members
+            .iter()
+            .map(|m| format!("@{m}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "◈ Swarm resumed: {} ({}) [{}] · #{} · standing team: {team}\n  Objective: {}",
+        res.swarm.title,
+        res.swarm.swarm_id,
+        status_label(res.swarm.status),
+        res.resumed_seq,
+        res.swarm.objective,
     )
 }
 

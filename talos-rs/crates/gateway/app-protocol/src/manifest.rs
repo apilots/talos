@@ -141,6 +141,7 @@ macro_rules! gateway_api_manifest {
             (SwarmMessageMember, "swarm/messageMember", message_swarm_member, $crate::__reexports::talos_types::SwarmMessageMemberRequest, $crate::__reexports::talos_types::SwarmMessageMemberResponse, [], obj, normal, none);
             (SwarmMemberModel, "swarm/member/model", switch_swarm_member_model, $crate::__reexports::talos_types::SwarmMemberModelRequest, $crate::__reexports::talos_types::SwarmMemberModelResponse, [], obj, normal, none);
             (SwarmCancel, "swarm/cancel", cancel_swarm, $crate::__reexports::talos_types::SwarmCancelRequest, $crate::__reexports::talos_types::SwarmCancelResponse, [], obj, normal, none);
+            (SwarmResume, "swarm/resume", resume_swarm, $crate::__reexports::talos_types::SwarmResumeRequest, $crate::__reexports::talos_types::SwarmResumeResponse, [], obj, normal, none);
         }
     };
 }

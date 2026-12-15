@@ -7110,6 +7110,24 @@
             "params"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "swarm/resume"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SwarmResumeRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9907,6 +9925,9 @@
         "swarm/messageMember": {
           "$ref": "#/definitions/SwarmMessageMemberResponse"
         },
+        "swarm/resume": {
+          "$ref": "#/definitions/SwarmResumeResponse"
+        },
         "swarm/start": {
           "$ref": "#/definitions/SwarmStartResponse"
         },
@@ -10076,6 +10097,7 @@
         "swarm/list",
         "swarm/member/model",
         "swarm/messageMember",
+        "swarm/resume",
         "swarm/start",
         "timeline/recover",
         "trajectory/capabilities",
@@ -20381,6 +20403,73 @@
       "required": [
         "maxConcurrency",
         "objective"
+      ],
+      "type": "object"
+    },
+    "SwarmResumeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SwarmBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "maxConcurrency": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "objective": {
+          "type": "string"
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "objective",
+        "swarmId"
+      ],
+      "type": "object"
+    },
+    "SwarmResumeResponse": {
+      "properties": {
+        "resumedSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "standingMembers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "swarm": {
+          "$ref": "#/definitions/SwarmSummary"
+        }
+      },
+      "required": [
+        "resumedSeq",
+        "standingMembers",
+        "swarm"
       ],
       "type": "object"
     },

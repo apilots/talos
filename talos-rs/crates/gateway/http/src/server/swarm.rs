@@ -15,6 +15,7 @@ gateway_http_handlers! {
     json pub(super) message_swarm_member_handler => message_swarm_member;
     json pub(super) switch_swarm_member_model_handler => switch_swarm_member_model;
     json pub(super) cancel_swarm_handler => cancel_swarm;
+    json pub(super) resume_swarm_handler => resume_swarm;
 }
 
 pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
@@ -33,4 +34,5 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
             post(switch_swarm_member_model_handler),
         )
         .route("/v1/swarm/cancel", post(cancel_swarm_handler))
+        .route("/v1/swarm/resume", post(resume_swarm_handler))
 }

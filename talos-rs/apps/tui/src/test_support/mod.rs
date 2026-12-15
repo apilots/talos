@@ -810,6 +810,13 @@ impl GatewayClient for MockGatewayClient {
         self.mock_cancel_swarm(request)
     }
 
+    async fn resume_swarm(
+        &self,
+        request: talos_sdk::SwarmResumeRequest,
+    ) -> TalosResult<talos_sdk::SwarmResumeResponse> {
+        self.mock_resume_swarm(request)
+    }
+
     async fn shutdown(&self) -> TalosResult<()> {
         let mut state = self.state.lock().unwrap();
         state.shutdown_calls = state.shutdown_calls.saturating_add(1);

@@ -104,6 +104,7 @@ import type {
   SwarmListResponse,
   SwarmMemberModelResponse,
   SwarmMessageMemberResponse,
+  SwarmResumeResponse,
   SwarmStartResponse,
   TrajectoryCapabilitiesResponse,
   TrajectoryReadModelRequestResponse,
@@ -257,6 +258,7 @@ interface GatewayRpcResults {
   "swarm/messageMember": SwarmMessageMemberResponse;
   "swarm/member/model": SwarmMemberModelResponse;
   "swarm/cancel": SwarmCancelResponse;
+  "swarm/resume": SwarmResumeResponse;
 }
 
 export type GatewayRpcMethodMap = {
@@ -839,6 +841,10 @@ export abstract class GeneratedGatewayClient {
   cancelSwarm(request: GatewayRpcMethodMap["swarm/cancel"]["params"]) {
     return this.call("swarm/cancel", request);
   }
+
+  resumeSwarm(request: GatewayRpcMethodMap["swarm/resume"]["params"]) {
+    return this.call("swarm/resume", request);
+  }
 }
 
 export function createAgentRpc(call: GatewayGroupCall<"agent">) {
@@ -1073,6 +1079,8 @@ export function createSwarmRpc(call: GatewayGroupCall<"swarm">) {
       call("swarm/messageMember", request),
     cancel: (request: GatewayRpcMethodMap["swarm/cancel"]["params"]) =>
       call("swarm/cancel", request),
+    resume: (request: GatewayRpcMethodMap["swarm/resume"]["params"]) =>
+      call("swarm/resume", request),
   };
 }
 

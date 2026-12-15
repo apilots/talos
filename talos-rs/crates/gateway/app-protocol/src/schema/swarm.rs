@@ -34,6 +34,8 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::SwarmMemberModelResponse,
         talos_types::SwarmCancelRequest,
         talos_types::SwarmCancelResponse,
+        talos_types::SwarmResumeRequest,
+        talos_types::SwarmResumeResponse,
     )
 }
 

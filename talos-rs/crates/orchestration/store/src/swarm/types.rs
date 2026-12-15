@@ -72,6 +72,15 @@ pub struct CreateSwarmParams {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone)]
+pub struct ReopenSwarmParams {
+    pub swarm_id: String,
+    pub title: Option<String>,
+    pub objective: String,
+    pub max_concurrency: Option<u32>,
+    pub budget: Option<SwarmBudget>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateSwarmResult {
     pub swarm: SwarmRecord,

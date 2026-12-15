@@ -145,3 +145,28 @@ pub struct SwarmCancelRequest {
 pub struct SwarmCancelResponse {
     pub swarm: SwarmSummary,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SwarmResumeRequest {
+    pub swarm_id: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub title: Option<String>,
+    pub objective: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub max_concurrency: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub budget: Option<SwarmBudget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmResumeResponse {
+    pub swarm: SwarmSummary,
+    #[ts(type = "number")]
+    pub resumed_seq: u64,
+    pub standing_members: Vec<String>,
+}

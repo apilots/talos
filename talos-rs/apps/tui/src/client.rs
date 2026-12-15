@@ -235,6 +235,10 @@ pub trait GatewayClient: Send + Sync {
         &self,
         request: talos_sdk::SwarmCancelRequest,
     ) -> TalosResult<talos_sdk::SwarmCancelResponse>;
+    async fn resume_swarm(
+        &self,
+        request: talos_sdk::SwarmResumeRequest,
+    ) -> TalosResult<talos_sdk::SwarmResumeResponse>;
     /// Shut down the gateway client. After this call, the client must not be reused.
     async fn shutdown(&self) -> TalosResult<()>;
 }
@@ -781,6 +785,13 @@ impl<C: SdkRequestSource> GatewayClient for C {
     ) -> TalosResult<talos_sdk::SwarmCancelResponse> {
         let mut client = self.request().await;
         SdkGatewayClient::cancel_swarm(client.client(), request).await
+    }
+    async fn resume_swarm(
+        &self,
+        request: talos_sdk::SwarmResumeRequest,
+    ) -> TalosResult<talos_sdk::SwarmResumeResponse> {
+        let mut client = self.request().await;
+        SdkGatewayClient::resume_swarm(client.client(), request).await
     }
 
     async fn shutdown(&self) -> TalosResult<()> {

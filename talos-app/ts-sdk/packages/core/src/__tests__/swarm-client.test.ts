@@ -22,13 +22,14 @@ const modelReq = {
   modelSelection: { modelRef: { provider: "openai", id: "gpt-5" }, reasoningEffort: null },
 };
 const cancelReq = { swarmId: "sw-1", reason: "Done testing" };
+const resumeReq = { swarmId: "sw-1", objective: "Follow up on Wave 5A" };
 
 describe("swarm public clients", () => {
-  it("maps HTTP and AppServer transports to all 8 typed swarm operations", async () => {
+  it("maps HTTP and AppServer transports to all 9 typed swarm operations", async () => {
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
     const http = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, { stream: vi.fn() }, "http://localhost");
     const rpc = new AppServerClient({ request: request as import("../app-server").AppServerTransport["request"], onEvent: () => () => undefined });
-    const expectedBodies = [startReq, confirmReq, listReq, getReq, boardReq, messageReq, modelReq, cancelReq];
+    const expectedBodies = [startReq, confirmReq, listReq, getReq, boardReq, messageReq, modelReq, cancelReq, resumeReq];
     for (const client of [http, rpc]) {
       await client.swarms.start(startReq);
       await client.swarms.confirm(confirmReq);
@@ -38,8 +39,9 @@ describe("swarm public clients", () => {
       await client.swarms.messageMember(messageReq);
       await client.swarms.switchMemberModel(modelReq);
       await client.swarms.cancel(cancelReq);
+      await client.swarms.resume(resumeReq);
     }
-    expect(request.mock.calls.slice(0, 8).map(([url, options]) => [url, JSON.parse(typeof options?.body === "string" ? options.body : "") as unknown])).toEqual(
+    expect(request.mock.calls.slice(0, 9).map(([url, options]) => [url, JSON.parse(typeof options?.body === "string" ? options.body : "") as unknown])).toEqual(
       [
         "swarm/start",
         "swarm/confirm",
@@ -49,9 +51,10 @@ describe("swarm public clients", () => {
         "swarm/message-member",
         "swarm/member/model",
         "swarm/cancel",
+        "swarm/resume",
       ].map((path, index) => [`http://localhost/v1/${path}`, expectedBodies[index]]),
     );
-    expect(request.mock.calls.slice(8)).toEqual(
+    expect(request.mock.calls.slice(9)).toEqual(
       [
         "swarm/start",
         "swarm/confirm",
@@ -61,6 +64,7 @@ describe("swarm public clients", () => {
         "swarm/messageMember",
         "swarm/member/model",
         "swarm/cancel",
+        "swarm/resume",
       ].map((method, index) => [method, expectedBodies[index]]),
     );
   });

@@ -8,6 +8,12 @@ pub(crate) enum SwarmSubcommand {
     Start {
         objective: String,
     },
+    New {
+        objective: String,
+    },
+    Resume {
+        raw_args: String,
+    },
     Confirm {
         swarm_id: Option<String>,
     },
@@ -40,6 +46,20 @@ pub(crate) fn parse_swarm_command(args: &str) -> Result<SwarmSubcommand, String>
     let (head, rest) = split_first_token(trimmed);
     match head {
         "help" => Ok(SwarmSubcommand::Help),
+        "start" => parse_non_empty_objective(rest, "start")
+            .map(|objective| SwarmSubcommand::Start { objective }),
+        "new" => parse_non_empty_objective(rest, "new")
+            .map(|objective| SwarmSubcommand::New { objective }),
+        "resume" => {
+            let trimmed_rest = rest.trim();
+            if trimmed_rest.is_empty() {
+                Err("Usage: /swarm resume [swarm_id] <objective>".to_string())
+            } else {
+                Ok(SwarmSubcommand::Resume {
+                    raw_args: trimmed_rest.to_string(),
+                })
+            }
+        }
         "confirm" => parse_optional_id_command(rest, "confirm")
             .map(|swarm_id| SwarmSubcommand::Confirm { swarm_id }),
         "status" => parse_optional_id_command(rest, "status")
@@ -61,6 +81,15 @@ pub(crate) fn split_first_token(input: &str) -> (&str, &str) {
     match trimmed.find(char::is_whitespace) {
         Some(idx) => (&trimmed[..idx], trimmed[idx..].trim_start()),
         None => (trimmed, ""),
+    }
+}
+
+fn parse_non_empty_objective(rest: &str, name: &str) -> Result<String, String> {
+    let trimmed = rest.trim();
+    if trimmed.is_empty() {
+        Err(format!("Usage: /swarm {name} <objective>"))
+    } else {
+        Ok(trimmed.to_string())
     }
 }
 

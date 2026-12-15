@@ -2,8 +2,8 @@ use super::*;
 use talos_store::swarm::DatabaseSwarmStore;
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardListResponse, SwarmCancelRequest, SwarmCancelResponse,
-    SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmStartRequest,
-    SwarmStartResponse, SwarmStatus,
+    SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmResumeRequest,
+    SwarmResumeResponse, SwarmStartRequest, SwarmStartResponse, SwarmStatus,
 };
 
 #[tokio::test]
@@ -97,6 +97,27 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
     assert_eq!(cancel_resp.status(), StatusCode::OK);
     let cancelled: SwarmCancelResponse = response_success_json(cancel_resp).await;
     assert_eq!(cancelled.swarm.status, SwarmStatus::Cancelled);
+
+    let resume_resp = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/resume",
+        serde_json::to_string(&SwarmResumeRequest {
+            swarm_id: started.swarm.swarm_id.clone(),
+            title: None,
+            objective: "Resumed via HTTP".into(),
+            max_concurrency: None,
+            budget: None,
+        })
+        .unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(resume_resp.status(), StatusCode::OK);
+    let resumed: SwarmResumeResponse = response_success_json(resume_resp).await;
+    assert_eq!(resumed.swarm.swarm_id, started.swarm.swarm_id);
+    assert_eq!(resumed.swarm.objective, "Resumed via HTTP");
+    assert_eq!(resumed.swarm.status, SwarmStatus::PendingConfirmation);
+    assert!(resumed.resumed_seq >= 1);
 
     let missing_resp = post_json(
         test_router(state.clone()),

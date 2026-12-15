@@ -9,7 +9,8 @@ use talos_types::{
     SwarmConfirmRequest, SwarmConfirmResponse, SwarmControlResult, SwarmGetRequest,
     SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmMemberModelRequest,
     SwarmMemberModelResponse, SwarmMessageMemberRequest, SwarmMessageMemberResponse,
-    SwarmStartRequest, SwarmStartResponse, SwarmToolRequest,
+    SwarmResumeRequest, SwarmResumeResponse, SwarmStartRequest, SwarmStartResponse,
+    SwarmToolRequest,
 };
 
 use crate::service::{ServiceResult, TalosService};
@@ -177,5 +178,13 @@ impl TalosService {
         request: SwarmCancelRequest,
     ) -> ServiceResult<SwarmCancelResponse> {
         self.swarm_service()?.cancel(actor, request).await
+    }
+
+    pub async fn resume_swarm(
+        &self,
+        actor: &Actor,
+        request: SwarmResumeRequest,
+    ) -> ServiceResult<SwarmResumeResponse> {
+        self.swarm_service()?.resume(actor, request).await
     }
 }

@@ -65,3 +65,7 @@ export type SwarmMemberModelResponse = { member: SwarmMemberInfo, };
 export type SwarmCancelRequest = { swarmId: string, reason?: string | null, };
 
 export type SwarmCancelResponse = { swarm: SwarmSummary, };
+
+export type SwarmResumeRequest = { swarmId: string, title?: string | null, objective: string, maxConcurrency?: number | null, budget?: SwarmBudget | null, };
+
+export type SwarmResumeResponse = { swarm: SwarmSummary, resumedSeq: number, standingMembers: Array<string>, };

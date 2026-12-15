@@ -9,7 +9,8 @@ use talos_types::{SwarmBudget, SwarmPlanPreview, SwarmStatus};
 use super::types::{
     activity_state_str, conflict, encode_opt_json, not_found, parse_member_row, parse_swarm_row,
     require_changed, role_str, swarm_status_str, workspace_mode_str, AddMemberParams,
-    CreateSwarmParams, CreateSwarmResult, MemberStateUpdate, SwarmMemberRecord, SwarmRecord,
+    CreateSwarmParams, CreateSwarmResult, MemberStateUpdate, ReopenSwarmParams, SwarmMemberRecord,
+    SwarmRecord,
 };
 use crate::sqlite_helpers::encode_json;
 
@@ -155,6 +156,99 @@ impl SwarmStore {
         self.query_one_swarm(sql, &[swarm_status_str(status), &closed_at, swarm_id])
             .await?
             .ok_or_else(|| not_found("Swarm not found."))
+    }
+
+    pub async fn reopen_swarm(&self, params: ReopenSwarmParams) -> TalosResult<SwarmRecord> {
+        let mut tx = self.storage.begin_transaction().await?;
+        let rows = tx
+            .query(
+                "SELECT * FROM swarms WHERE swarm_id = ?",
+                &[&params.swarm_id],
+            )
+            .await?;
+        let Some(swarm) = rows.first().map(parse_swarm_row).transpose()? else {
+            tx.rollback().await?;
+            return Err(not_found("Swarm not found."));
+        };
+        let other_rows = tx
+            .query(
+                "SELECT 1 FROM swarms WHERE coordinator_session_id = ? AND swarm_id != ? AND status IN ('pending_confirmation', 'active') LIMIT 1",
+                &[&swarm.coordinator_session_id, &params.swarm_id],
+            )
+            .await?;
+        if !other_rows.is_empty() {
+            tx.rollback().await?;
+            return Err(conflict(
+                "Session already has another active or pending swarm.",
+            ));
+        }
+        let was_terminal = swarm.status.is_terminal();
+        let next_status = match swarm.status {
+            SwarmStatus::Active => SwarmStatus::Active,
+            SwarmStatus::PendingConfirmation => SwarmStatus::PendingConfirmation,
+            SwarmStatus::Completed | SwarmStatus::Failed | SwarmStatus::Cancelled => {
+                if swarm.plan_confirmed {
+                    SwarmStatus::Active
+                } else {
+                    SwarmStatus::PendingConfirmation
+                }
+            }
+        };
+        if was_terminal {
+            let latest = swarm.latest_seq.to_string();
+            tx.execute(
+                "UPDATE swarm_members SET last_read_seq = MAX(last_read_seq, CAST(? AS INTEGER)) WHERE swarm_id = ? AND activity_state != 'removed'",
+                &[&latest, &params.swarm_id],
+            )
+            .await?;
+        }
+        let next_title = params
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| swarm.title.clone());
+        let next_max_conc = params
+            .max_concurrency
+            .map(|c| c.max(1))
+            .unwrap_or(swarm.max_concurrency)
+            .to_string();
+        let budget_json = encode_opt_json(
+            params.budget.as_ref().or(swarm.budget.as_ref()),
+            "swarm budget",
+        )?;
+        let clear_terminal_state = if was_terminal { "1" } else { "0" };
+        let updated_rows = tx
+            .query(
+                "UPDATE swarms
+                 SET status = ?,
+                     objective = ?,
+                     title = ?,
+                     max_concurrency = CAST(? AS INTEGER),
+                     budget_json = NULLIF(?, ''),
+                     closed_at = NULL,
+                     stall_notified_seq = NULL,
+                     coordinator_last_read_seq = CASE WHEN ? = '1' THEN MAX(coordinator_last_read_seq, latest_seq) ELSE coordinator_last_read_seq END,
+                     coordinator_wakeup_pending = CASE WHEN ? = '1' THEN 0 ELSE coordinator_wakeup_pending END
+                 WHERE swarm_id = ?
+                 RETURNING *",
+                &[
+                    swarm_status_str(next_status),
+                    &params.objective,
+                    &next_title,
+                    &next_max_conc,
+                    &budget_json,
+                    clear_terminal_state,
+                    clear_terminal_state,
+                    &params.swarm_id,
+                ],
+            )
+            .await?;
+        let updated = updated_rows
+            .first()
+            .map(parse_swarm_row)
+            .transpose()?
+            .ok_or_else(|| not_found("Swarm not found."))?;
+        tx.commit().await?;
+        Ok(updated)
     }
 
     pub async fn set_coordinator_wakeup(&self, swarm_id: &str, pending: bool) -> TalosResult<()> {
@@ -334,6 +428,21 @@ impl SwarmStore {
         let seq = last_read_seq.to_string();
         let changed = self.storage.execute("UPDATE swarm_members SET last_read_seq = MAX(last_read_seq, CAST(? AS INTEGER)) WHERE swarm_id = ? AND member_name = ?", &[&seq, swarm_id, member_name]).await?;
         require_changed(changed, "Swarm member not found.")
+    }
+
+    pub async fn advance_standing_members_read_seq(
+        &self,
+        swarm_id: &str,
+        min_seq: u64,
+    ) -> TalosResult<()> {
+        let seq = min_seq.to_string();
+        self.storage
+            .execute(
+                "UPDATE swarm_members SET last_read_seq = MAX(last_read_seq, CAST(? AS INTEGER)) WHERE swarm_id = ? AND activity_state != 'removed'",
+                &[&seq, swarm_id],
+            )
+            .await?;
+        Ok(())
     }
 
     async fn query_one_swarm(

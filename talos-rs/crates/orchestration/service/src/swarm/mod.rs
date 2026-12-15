@@ -35,6 +35,9 @@ mod add_rollback_tests;
 #[path = "resilience_tests.rs"]
 mod resilience_tests;
 #[cfg(test)]
+#[path = "resume_tests.rs"]
+mod resume_tests;
+#[cfg(test)]
 #[path = "service_tests.rs"]
 mod service_tests;
 #[cfg(test)]

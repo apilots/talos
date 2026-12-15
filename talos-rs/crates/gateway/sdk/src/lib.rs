@@ -190,7 +190,7 @@ pub use talos_types::{
     SwarmEvidence, SwarmGetRequest, SwarmGetResponse, SwarmLandingEvidence, SwarmListRequest,
     SwarmListResponse, SwarmMemberActivityState, SwarmMemberInfo, SwarmMemberModelRequest,
     SwarmMemberModelResponse, SwarmMemberRole, SwarmMessageMemberRequest,
-    SwarmMessageMemberResponse, SwarmPlanMemberSpec, SwarmPlanPreview, SwarmStartRequest,
-    SwarmStartResponse, SwarmStatus, SwarmSummary, SwarmWorkspaceMode,
-    DEFAULT_SWARM_MAX_CONCURRENCY,
+    SwarmMessageMemberResponse, SwarmPlanMemberSpec, SwarmPlanPreview, SwarmResumeRequest,
+    SwarmResumeResponse, SwarmStartRequest, SwarmStartResponse, SwarmStatus, SwarmSummary,
+    SwarmWorkspaceMode, DEFAULT_SWARM_MAX_CONCURRENCY,
 };

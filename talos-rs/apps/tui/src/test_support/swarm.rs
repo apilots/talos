@@ -6,8 +6,8 @@ use talos_sdk::{
     SwarmCancelResponse, SwarmConfirmRequest, SwarmConfirmResponse, SwarmGetRequest,
     SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmMemberActivityState,
     SwarmMemberInfo, SwarmMemberModelRequest, SwarmMemberModelResponse, SwarmMessageMemberRequest,
-    SwarmMessageMemberResponse, SwarmStartRequest, SwarmStartResponse, SwarmStatus, SwarmSummary,
-    DEFAULT_SWARM_MAX_CONCURRENCY,
+    SwarmMessageMemberResponse, SwarmResumeRequest, SwarmResumeResponse, SwarmStartRequest,
+    SwarmStartResponse, SwarmStatus, SwarmSummary, DEFAULT_SWARM_MAX_CONCURRENCY,
 };
 
 use super::MockGatewayClient;
@@ -23,6 +23,7 @@ pub(crate) struct MockSwarmState {
     pub(crate) direct_messages: Vec<SwarmMessageMemberRequest>,
     pub(crate) model_switches: Vec<SwarmMemberModelRequest>,
     pub(crate) cancel_requests: Vec<SwarmCancelRequest>,
+    pub(crate) resume_requests: Vec<SwarmResumeRequest>,
     pub(crate) next_swarm_counter: u64,
 }
 
@@ -240,6 +241,88 @@ impl MockGatewayClient {
         swarm.closed_at = Some(99);
         Ok(SwarmCancelResponse {
             swarm: swarm.clone(),
+        })
+    }
+
+    pub(super) fn mock_resume_swarm(
+        &self,
+        request: SwarmResumeRequest,
+    ) -> TalosResult<SwarmResumeResponse> {
+        let mut state = self.state.lock().unwrap();
+        state.swarm.resume_requests.push(request.clone());
+        let idx = state
+            .swarm
+            .swarms
+            .iter()
+            .position(|s| s.swarm_id == request.swarm_id)
+            .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound, "Swarm not found"))?;
+        let coordinator_session_id = state.swarm.swarms[idx].coordinator_session_id.clone();
+        if state.swarm.swarms.iter().any(|s| {
+            s.coordinator_session_id == coordinator_session_id
+                && s.swarm_id != request.swarm_id
+                && s.status.is_active_or_pending()
+        }) {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Session already has another active or pending swarm.",
+            ));
+        }
+        let next_seq = state.swarm.swarms[idx].latest_seq + 1;
+        let next_status = match state.swarm.swarms[idx].status {
+            SwarmStatus::Active => SwarmStatus::Active,
+            SwarmStatus::PendingConfirmation => SwarmStatus::PendingConfirmation,
+            SwarmStatus::Completed | SwarmStatus::Failed | SwarmStatus::Cancelled => {
+                if state.swarm.swarms[idx].plan_confirmed {
+                    SwarmStatus::Active
+                } else {
+                    SwarmStatus::PendingConfirmation
+                }
+            }
+        };
+        let objective = request.objective.clone();
+        {
+            let swarm = &mut state.swarm.swarms[idx];
+            swarm.status = next_status;
+            swarm.objective = objective.clone();
+            if let Some(title) = request.title.filter(|t| !t.trim().is_empty()) {
+                swarm.title = title;
+            }
+            if let Some(max_conc) = request.max_concurrency {
+                swarm.max_concurrency = max_conc.max(1);
+            }
+            if let Some(budget) = request.budget {
+                swarm.budget = Some(budget);
+            }
+            swarm.closed_at = None;
+            swarm.latest_seq = next_seq;
+        }
+        let updated = state.swarm.swarms[idx].clone();
+        state.swarm.board_posts.push(SwarmBoardPost {
+            swarm_id: updated.swarm_id.clone(),
+            seq: next_seq,
+            sender: "coordinator".into(),
+            recipients: vec![],
+            kind: talos_sdk::SwarmBoardPostKind::Update,
+            outcome: None,
+            reply_to_seq: None,
+            body: format!("New turn objective: {objective}"),
+            evidence: None,
+            created_at: 100 + next_seq as i64,
+        });
+        let standing_members = state
+            .swarm
+            .members
+            .iter()
+            .filter(|m| {
+                m.swarm_id == updated.swarm_id
+                    && m.activity_state != SwarmMemberActivityState::Removed
+            })
+            .map(|m| m.member_name.clone())
+            .collect();
+        Ok(SwarmResumeResponse {
+            swarm: updated,
+            resumed_seq: next_seq,
+            standing_members,
         })
     }
 }

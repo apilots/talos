@@ -412,3 +412,108 @@ async fn help_and_command_suggestions_list_swarm() {
         .iter()
         .any(|cmd| cmd.insert_text == "/swarm"));
 }
+
+#[test]
+fn parser_supports_start_new_and_resume_subcommands() {
+    use super::parser::{parse_swarm_command, SwarmSubcommand};
+
+    assert_eq!(
+        parse_swarm_command("start Build feature").unwrap(),
+        SwarmSubcommand::Start {
+            objective: "Build feature".into(),
+        }
+    );
+    assert_eq!(
+        parse_swarm_command("Build feature").unwrap(),
+        SwarmSubcommand::Start {
+            objective: "Build feature".into(),
+        }
+    );
+    assert_eq!(
+        parse_swarm_command("new Fresh swarm").unwrap(),
+        SwarmSubcommand::New {
+            objective: "Fresh swarm".into(),
+        }
+    );
+    assert_eq!(
+        parse_swarm_command("resume swarm_1 Follow up").unwrap(),
+        SwarmSubcommand::Resume {
+            raw_args: "swarm_1 Follow up".into(),
+        }
+    );
+    assert!(parse_swarm_command("start").is_err());
+    assert!(parse_swarm_command("new").is_err());
+    assert!(parse_swarm_command("resume").is_err());
+
+    let help = super::render::format_swarm_help();
+    assert!(help.contains("/swarm start <objective>"));
+    assert!(help.contains("/swarm new <objective>"));
+    assert!(help.contains("/swarm resume [swarm_id] <objective>"));
+}
+
+#[tokio::test]
+async fn swarm_start_reuses_terminal_or_active_swarm_while_new_creates_fresh_swarm() {
+    let (mut app, state) = app_with_session();
+
+    // 1. Fresh session -> /swarm start creates swarm_1.
+    app.execute_command("/swarm start Round 1").await.unwrap();
+    app.execute_command("/swarm confirm swarm_1").await.unwrap();
+    {
+        let mut guard = state.lock().unwrap();
+        guard.swarm.swarms[0].status = SwarmStatus::Completed;
+        guard.swarm.swarms[0].closed_at = Some(50);
+        guard.swarm.members.push(sample_member(
+            "swarm_1",
+            "verifier",
+            SwarmMemberRole::Verifier,
+            SwarmWorkspaceMode::Inherit,
+            SwarmMemberActivityState::Waiting,
+            2,
+            None,
+            None,
+        ));
+    }
+
+    // 2. Completed swarm -> /swarm start reuses swarm_1 via resume_swarm!
+    app.execute_command("/swarm start Round 2").await.unwrap();
+    {
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.swarm.start_requests.len(), 1);
+        assert_eq!(guard.swarm.resume_requests.len(), 1);
+        assert_eq!(guard.swarm.resume_requests[0].swarm_id, "swarm_1");
+        assert_eq!(guard.swarm.resume_requests[0].objective, "Round 2");
+        assert_eq!(guard.swarm.swarms[0].status, SwarmStatus::Active);
+    }
+    let transcript = interactive_transcript_text(&app);
+    assert!(transcript.contains("Swarm resumed:"));
+    assert!(transcript.contains("@verifier"));
+
+    // 3. Explicit /swarm resume with explicit swarm_id works on Active/Cancelled swarms.
+    app.execute_command("/swarm cancel swarm_1 Done for now")
+        .await
+        .unwrap();
+    app.execute_command("/swarm resume swarm_1 Round 3")
+        .await
+        .unwrap();
+    {
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.swarm.resume_requests.len(), 2);
+        assert_eq!(guard.swarm.resume_requests[1].swarm_id, "swarm_1");
+        assert_eq!(guard.swarm.resume_requests[1].objective, "Round 3");
+        assert_eq!(guard.swarm.swarms[0].status, SwarmStatus::Active);
+    }
+
+    // 4. Explicit /swarm new forces start_swarm when no active/pending swarm exists.
+    app.execute_command("/swarm cancel swarm_1 Retire")
+        .await
+        .unwrap();
+    app.execute_command("/swarm new Brand new swarm")
+        .await
+        .unwrap();
+    {
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.swarm.start_requests.len(), 2);
+        assert_eq!(guard.swarm.start_requests[1].objective, "Brand new swarm");
+        assert_eq!(guard.swarm.swarms.len(), 2);
+    }
+}

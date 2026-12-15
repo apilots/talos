@@ -14,5 +14,5 @@ mod tests;
 pub use store::{DatabaseSwarmStore, SwarmStore};
 pub use types::{
     AddMemberParams, AppendBoardPostParams, BoardListQuery, CreateSwarmParams, CreateSwarmResult,
-    MemberStateUpdate, SwarmMemberRecord, SwarmRecord,
+    MemberStateUpdate, ReopenSwarmParams, SwarmMemberRecord, SwarmRecord,
 };
