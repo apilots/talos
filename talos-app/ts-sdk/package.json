@@ -1,6 +1,6 @@
 {
   "name": "talos-ts-sdk",
-  "version": "0.1.21-SNAPSHOT",
+  "version": "0.1.21",
   "license": "MIT",
   "private": true,
   "scripts": {

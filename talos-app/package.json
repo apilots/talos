@@ -1,6 +1,6 @@
 {
   "name": "talos-app",
-  "version": "0.1.21-SNAPSHOT",
+  "version": "0.1.21",
   "license": "MIT",
   "private": true,
   "packageManager": "pnpm@9.14.4",
