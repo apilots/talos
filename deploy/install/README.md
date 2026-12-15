@@ -36,6 +36,11 @@ Paste the code at the hidden prompt or run the generated command directly on you
 The Worker connects to `https://agent.talos.love` under the account that issued the code.
 Run `--worker` again without a code to upgrade and keep the same identity.
 
+One-time setup is available for the public Talos management server only.
+If setup times out or is interrupted, check your Computers list for an unused
+registration before generating a new code. Retry in the same directory.
+If you set `TALOS_HOME`, pass the same path on every upgrade.
+
 The code works once within 10 minutes. A new code invalidates the previous one. Shell history
 may retain the command. Keep both private and never run someone else's command since that
 would let them run tasks on your computer.

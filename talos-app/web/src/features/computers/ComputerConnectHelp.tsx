@@ -5,6 +5,7 @@ import { createElectronAppServerClient } from "@talos/sdk-app-server/desktop";
 import { getServerTalosClient } from "@/shared/api/client";
 import { withManagementTimeout } from "@/shared/api/desktop-product-owner";
 import { useAppStore } from "@/shared/store/app-store";
+import { resolveServerBaseUrl } from "@/shared/api/server-base-url";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { useCopyText } from "@/shared/hooks/useCopyText";
@@ -12,9 +13,15 @@ import { Button } from "@/shared/ui/Button";
 
 const installer = "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh";
 
+// The standalone installer redeems codes only at the public management server.
+function supportsWorkerEnrollment(endpoint: string | undefined) {
+  return endpoint && URL.canParse(endpoint) && new URL(endpoint).href === "https://agent.talos.love/";
+}
+
 export function ComputerConnectHelp({ scope }: { scope: string }) {
   const { t } = useTranslation("computers");
-  const signedIn = useAppStore((state) => state.connection.authStatus === "authenticated");
+  const { authStatus, controlPlaneEndpoint } = useAppStore((state) => state.connection);
+  const endpoint = getDesktopBridge() ? controlPlaneEndpoint : resolveServerBaseUrl();
   const queries = useQueryClient();
   const reconnect = useMutation({
     mutationFn: async () => {
@@ -28,7 +35,7 @@ export function ComputerConnectHelp({ scope }: { scope: string }) {
       <p>{t("addHelp")}</p>
       {getDesktopBridge() ? <Button variant="secondary" className="mt-3" disabled={reconnect.isPending} onClick={() => reconnect.mutate()}>{t("recover")}</Button> : null}
       {reconnect.error ? <p role="alert" className="mt-3 text-danger">{userVisibleErrorMessage(reconnect.error, t("loadError"))}</p> : null}
-      {signedIn ? <WorkerEnrollment key={scope} /> : null}
+      {authStatus === "authenticated" && supportsWorkerEnrollment(endpoint) ? <WorkerEnrollment key={scope} /> : null}
     </div>
   );
 }
@@ -39,10 +46,6 @@ function WorkerEnrollment() {
   const [grant, setGrant] = useState<{ code: string; expiresAt: number }>();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const command = grant ? `${installer} | TALOS_WORKER_CODE='${grant.code}' sh -s -- --worker` : "";
-  const commandCopy = useCopyText(command);
-  const codeCopy = useCopyText(grant?.code ?? "");
   useEffect(() => {
     if (!grant) return;
     const timer = setTimeout(() => setGrant(undefined), grant.expiresAt * 1000 - Date.now());
@@ -50,9 +53,10 @@ function WorkerEnrollment() {
   }, [grant]);
 
   async function issue() {
+    // The server may have invalidated the previous code even if the response is lost.
+    setGrant(undefined);
     setPending(true);
     setFailed(false);
-    setCopyFailed(false);
     try {
       const server = getServerTalosClient();
       setGrant(await withManagementTimeout((signal) => server.computers.issueWorkerEnrollment(signal)));
@@ -67,36 +71,47 @@ function WorkerEnrollment() {
     <>
       <p className="mt-3">{t("workerInstall")}</p>
       {failed ? <p role="alert">{t("workerIssueFailed")}</p> : null}
-      {!grant ? (
-        <Button variant="secondary" className="mt-1" disabled={pending} onClick={() => void issue()}>
-          {t("workerGenerate")}
-        </Button>
-      ) : (
-        <div className="mt-2 grid min-w-0 gap-2">
-          {[
-            { text: command, label: t("workerCopy"), ...commandCopy },
-            { text: grant.code, label: t("workerCopyCode"), ...codeCopy },
-          ].map(({ text, label, copy, copied }) => (
-            <div key={label} className="flex min-w-0 items-center gap-3 rounded-md bg-surface px-3 py-2">
-              <code className="min-w-0 flex-1 select-all break-all text-xs">{text}</code>
-              <Button
-                variant="secondary"
-                className="shrink-0 px-2 py-1 text-xs"
-                onClick={() => {
-                  if (grant.expiresAt * 1000 <= Date.now()) {
-                    setGrant(undefined);
-                    return;
-                  }
-                  setCopyFailed(false);
-                  void copy().catch(() => setCopyFailed(true));
-                }}
-              >
-                {copied ? t("workerCopied") : label}
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
+      <Button variant="secondary" className="mt-1" disabled={pending} onClick={() => void issue()}>
+        {grant ? t("workerRegenerate") : t("workerGenerate")}
+      </Button>
+      {grant && <WorkerGrant grant={grant} onExpire={() => setGrant(undefined)} />}
+    </>
+  );
+}
+
+function WorkerGrant({ grant, onExpire }: { grant: { code: string; expiresAt: number }; onExpire: () => void }) {
+  const { t } = useTranslation("computers");
+  const [copyFailed, setCopyFailed] = useState(false);
+  const command = `${installer} | TALOS_WORKER_CODE='${grant.code}' sh -s -- --worker`;
+  const commandCopy = useCopyText(command);
+  const codeCopy = useCopyText(grant.code);
+
+  return (
+    <>
+      <div className="mt-2 grid min-w-0 gap-2">
+        {[
+          { text: command, label: t("workerCopy"), ...commandCopy },
+          { text: grant.code, label: t("workerCopyCode"), ...codeCopy },
+        ].map(({ text, label, copy, copied }) => (
+          <div key={label} className="flex min-w-0 items-center gap-3 rounded-md bg-surface px-3 py-2">
+            <code className="min-w-0 flex-1 select-all break-all text-xs">{text}</code>
+            <Button
+              variant="secondary"
+              className="shrink-0 px-2 py-1 text-xs"
+              onClick={() => {
+                if (grant.expiresAt * 1000 <= Date.now()) {
+                  onExpire();
+                  return;
+                }
+                setCopyFailed(false);
+                void copy().catch(() => setCopyFailed(true));
+              }}
+            >
+              {copied ? t("workerCopied") : label}
+            </Button>
+          </div>
+        ))}
+      </div>
       {copyFailed ? <p role="alert">{t("workerCopyFailed")}</p> : null}
     </>
   );

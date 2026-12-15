@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { mocks, show } from "./ComputersPage.test-support";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { useAppStore } from "@/shared/store/app-store";
@@ -240,14 +240,18 @@ it("keeps the inspected Computer and its original actions when search filters th
   expect(mocks.select).not.toHaveBeenCalled();
 });
 
+afterEach(() => vi.unstubAllEnvs());
+
 it.each(["en", "zh-CN"] as const)("copies the standalone Worker command and its code separately (%s)", async (locale) => {
   const labels = computerResources[locale];
+  vi.stubEnv("VITE_API_BASE_URL", "https://agent.talos.love:443/");
   const code = "z".repeat(43);
+  let issued = code;
   const command = `curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | TALOS_WORKER_CODE='${code}' sh -s -- --worker`;
   mocks.fetch.mockImplementation((input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input);
     return Promise.resolve(url.endsWith("/v1/computers/enrollment")
-      ? Response.json({ status: "success", data: { code, expiresAt: Math.floor(Date.now() / 1000) + 600 } })
+      ? Response.json({ status: "success", data: { code: issued, expiresAt: Math.floor(Date.now() / 1000) + 600 } })
       : new Response(null, { status: 503 }));
   });
   const writeText = vi.fn().mockResolvedValue(undefined);
@@ -266,11 +270,37 @@ it.each(["en", "zh-CN"] as const)("copies the standalone Worker command and its 
   expect(screen.getByText(code)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: labels.workerCopyCode }));
   expect(writeText).toHaveBeenNthCalledWith(2, code);
-  fireEvent.click(toggle);
+  issued = "y".repeat(43);
+  fireEvent.click(screen.getByRole("button", { name: labels.workerRegenerate }));
+  expect(await screen.findByText(command.replace(code, issued))).toBeVisible();
+  expect(screen.getByRole("button", { name: labels.workerCopyCode })).toBeVisible();
+  expect(screen.queryByText(code)).not.toBeInTheDocument();
   expect(screen.queryByText(command)).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(screen.queryByText(issued)).not.toBeInTheDocument();
+});
+
+it.each(["https://self.example", "https://agent.talos.love.example", "http://agent.talos.love", "https://agent.talos.love/proxy"])("hides public enrollment for %s", async (endpoint) => {
+  vi.stubEnv("VITE_API_BASE_URL", endpoint);
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Connect a computer" }));
+  expect(screen.queryByText(computerResources.en.workerInstall)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Generate Worker command" })).not.toBeInTheDocument();
+});
+
+it("follows the Desktop relay's control plane instead of the Web origin", async () => {
+  mocks.desktop.mockReturnValue({});
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Connect a computer" }));
+  expect(screen.queryByText(computerResources.en.workerInstall)).not.toBeInTheDocument();
+  act(() => useAppStore.getState().setConnection({ controlPlaneEndpoint: "https://agent.talos.love" }));
+  expect(screen.getByText(computerResources.en.workerInstall)).toBeVisible();
+  act(() => useAppStore.getState().setConnection({ controlPlaneEndpoint: "https://self.example" }));
+  expect(screen.queryByText(computerResources.en.workerInstall)).not.toBeInTheDocument();
 });
 
 it("keeps private installation codes out of open sessions and failure messages", async () => {
+  vi.stubEnv("VITE_API_BASE_URL", "https://agent.talos.love");
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Connect a computer" }));
   fireEvent.click(screen.getByRole("button", { name: "Generate Worker command" }));
