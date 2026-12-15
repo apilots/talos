@@ -15,6 +15,10 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
             "/v1/computers",
             get(list_computers_handler).post(create_computer_handler),
         )
+        .route(
+            "/v1/computers/enrollment",
+            post(issue_worker_enrollment_handler),
+        )
         .route("/v1/computers/local", get(local_computer_handler))
         .route(
             "/v1/computers/managed-worker",
@@ -52,6 +56,23 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
             "/v1/computers/:node_id/credential",
             post(rotate_computer_credential_handler),
         )
+}
+
+async fn issue_worker_enrollment_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+) -> Result<Response, ApiError> {
+    let response = state
+        .app
+        .nodes
+        .issue_worker_enrollment(&shared_actor(&actor.0))
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        api_success(response),
+    )
+        .into_response())
 }
 
 async fn local_computer_handler(

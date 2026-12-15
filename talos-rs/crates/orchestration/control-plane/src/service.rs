@@ -42,6 +42,8 @@ mod directory_observer;
 #[path = "managed_worker.rs"]
 mod managed_worker;
 pub use managed_worker::ManagedDispatch;
+#[path = "enrollment.rs"]
+mod enrollment;
 #[path = "management.rs"]
 mod management;
 
@@ -52,6 +54,7 @@ pub struct AgentNodeService {
     agent_catalog: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
     store: Arc<dyn AgentNodeStore>,
     directory_observer: Arc<std::sync::RwLock<Option<crate::NodeDirectoryObserver>>>,
+    enrollments: Arc<Mutex<enrollment::PendingEnrollments>>,
     current: Arc<Mutex<HashMap<String, CurrentRegistration>>>,
     lifecycle: Arc<KeyedGates>,
     admission: Arc<crate::NodeAdmissionGates>,
@@ -96,6 +99,7 @@ impl AgentNodeService {
             store,
             agent_catalog: None,
             directory_observer: Default::default(),
+            enrollments: Default::default(),
             current: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: Default::default(),
             admission: Default::default(),

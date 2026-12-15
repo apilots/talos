@@ -360,3 +360,41 @@ async fn held_http_deletion_isolates_other_computer_reads_and_lifecycle() {
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Unauthenticated));
 }
+
+#[tokio::test]
+async fn worker_enrollment_requires_auth_and_ignores_forged_ownership() {
+    let state = test_state(false).await;
+    let app = auth_router(state.clone());
+    let path = "/v1/computers/enrollment";
+    let (status, _, _) = call(&app, "POST", path, None, Value::Null).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, headers, response) = call(
+        &app,
+        "POST",
+        path,
+        Some("owner"),
+        serde_json::json!({"ownerUserId":"other"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "no-store");
+    let data = &response["data"];
+    assert_eq!(data.as_object().unwrap().len(), 2);
+    let code = data["code"].as_str().unwrap();
+    assert!(data["expiresAt"].as_i64().unwrap() > chrono::Utc::now().timestamp());
+    let created = state
+        .app
+        .nodes
+        .server()
+        .unwrap()
+        .redeem_worker_enrollment(code, "Workstation".into())
+        .await
+        .unwrap();
+    let path = format!("/v1/computers/{}", created.node.node_id);
+    for (user, expected) in [("owner", StatusCode::OK), ("other", StatusCode::NOT_FOUND)] {
+        let (status, _, read) = call(&app, "GET", &path, Some(user), Value::Null).await;
+        assert_eq!(status, expected);
+        assert!(!read.to_string().contains(code));
+        assert!(!read.to_string().contains(&created.credential.token));
+    }
+}

@@ -26,6 +26,13 @@ struct Gateway {
 
 #[tonic::async_trait]
 impl pb::agent_node_management_server::AgentNodeManagement for Gateway {
+    async fn redeem_worker_enrollment(
+        &self,
+        _: Request<pb::RedeemWorkerEnrollmentRequest>,
+    ) -> Result<Response<pb::CreateNodeResponse>, Status> {
+        Err(Status::unimplemented("not used"))
+    }
+
     async fn get_deployments(
         &self,
         _: Request<pb::GetNodeRequest>,
