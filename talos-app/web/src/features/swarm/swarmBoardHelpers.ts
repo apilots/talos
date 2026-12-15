@@ -66,6 +66,25 @@ export function linkifyBoardMarkdown(body: string): string {
   return result;
 }
 
+export function extractReferencedSeqs(
+  body: string,
+  excludeSeqs: ReadonlyArray<number> = [],
+): number[] {
+  const excluded = new Set(excludeSeqs);
+  const seen = new Set<number>();
+  const refs: number[] = [];
+  const tokenPattern = /(```[\s\S]*?```|`[^`]*`|\[[^\]]+\]\([^)]+\)|https?:\/\/\S+)/g;
+  const plain = body.replace(tokenPattern, " ");
+  for (const match of plain.matchAll(/(?:^|[\s([{"'.,:;!?])#(\d+)\b/g)) {
+    const seq = Number.parseInt(match[1] ?? "", 10);
+    if (Number.isFinite(seq) && seq > 0 && !excluded.has(seq) && !seen.has(seq)) {
+      seen.add(seq);
+      refs.push(seq);
+    }
+  }
+  return refs;
+}
+
 export type SwarmLinkTarget =
   | { kind: "seq"; seq: number }
   | { kind: "member"; memberName: string };

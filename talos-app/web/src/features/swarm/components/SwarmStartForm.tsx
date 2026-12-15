@@ -11,9 +11,10 @@ interface SwarmStartFormProps {
   sessionId: string;
   loadError?: unknown;
   onStarted: (swarm: AppProtocol.SwarmSummary) => void;
+  onCancel?: () => void;
 }
 
-export function SwarmStartForm({ sessionId, loadError, onStarted }: SwarmStartFormProps) {
+export function SwarmStartForm({ sessionId, loadError, onStarted, onCancel }: SwarmStartFormProps) {
   const { t } = useTranslation("swarm");
   const startMutation = useStartSwarmMutation(sessionId);
   const [objective, setObjective] = useState("");
@@ -75,9 +76,16 @@ export function SwarmStartForm({ sessionId, loadError, onStarted }: SwarmStartFo
             {userVisibleErrorMessage(startMutation.error, t("errors.actionFailed"))}
           </p>
         ) : null}
-        <Button type="submit" className="h-8 px-3 py-1 text-xs" disabled={!objective.trim() || startMutation.isPending}>
-          {startMutation.isPending ? t("start.starting") : t("start.submit")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" className="h-8 px-3 py-1 text-xs" disabled={!objective.trim() || startMutation.isPending}>
+            {startMutation.isPending ? t("start.starting") : t("start.submit")}
+          </Button>
+          {onCancel ? (
+            <Button type="button" variant="ghost" className="h-8 px-3 py-1 text-xs" onClick={onCancel}>
+              {t("start.cancel")}
+            </Button>
+          ) : null}
+        </div>
       </form>
     </div>
   );

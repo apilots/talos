@@ -2,7 +2,6 @@ import type { AppProtocol } from "@talos/sdk-browser";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/shared/lib/cn";
 import { Badge } from "@/shared/ui/Badge";
 import {
   filterPostsUpToSeq,
@@ -10,7 +9,12 @@ import {
   layoutMentionsGraph,
   type GraphViewMode,
 } from "../swarmGraphLayout";
-import { buildSwarmMentionEdges, postOutcomeTone } from "../swarmPresentation";
+import {
+  buildSwarmMentionEdges,
+  countAllMentions,
+  postOutcomeTone,
+} from "../swarmPresentation";
+import { SwarmGraphHeader } from "./SwarmGraphHeader";
 import { SwarmGraphPlaybackBar, type PlaybackSpeed } from "./SwarmGraphPlaybackBar";
 import { SwarmGraphSvg } from "./SwarmGraphSvg";
 
@@ -22,6 +26,8 @@ interface SwarmGraphTabProps {
 export function SwarmGraphTab({ members, posts }: SwarmGraphTabProps) {
   const { t } = useTranslation("swarm");
   const [viewMode, setViewMode] = useState<GraphViewMode>("hive");
+  const [hideInactive, setHideInactive] = useState(false);
+  const [expandAll, setExpandAll] = useState(false);
   const [playbackSeq, setPlaybackSeq] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
@@ -51,39 +57,49 @@ export function SwarmGraphTab({ members, posts }: SwarmGraphTabProps) {
     () => filterPostsUpToSeq(posts, playbackSeq == null ? null : effectiveSeq),
     [posts, playbackSeq, effectiveSeq],
   );
-  const edges = useMemo(() => buildSwarmMentionEdges(visiblePosts), [visiblePosts]);
+  const directEdges = useMemo(() => buildSwarmMentionEdges(visiblePosts), [visiblePosts]);
+  const allMentionCount = useMemo(() => countAllMentions(visiblePosts), [visiblePosts]);
+  const expandTargets = useMemo(() => {
+    const connected = new Set<string>();
+    for (const edge of directEdges) {
+      connected.add(edge.from);
+      connected.add(edge.to);
+    }
+    const memberTargets = members
+      .filter(
+        (member) =>
+          member.activityState !== "removed" &&
+          (!hideInactive || member.activityState !== "waiting" || connected.has(member.memberName)),
+      )
+      .map((member) => member.memberName);
+    return ["coordinator", ...memberTargets];
+  }, [members, directEdges, hideInactive]);
+  const edges = useMemo(
+    () =>
+      viewMode === "mentions" && expandAll
+        ? buildSwarmMentionEdges(visiblePosts, { expandAll: true, allTargets: expandTargets })
+        : directEdges,
+    [viewMode, expandAll, visiblePosts, expandTargets, directEdges],
+  );
   const layout = useMemo(() => {
     const coordinatorLabel = t("graph.coordinator");
     const roleLabel = (role: AppProtocol.SwarmMemberRole) => t(`role.${role}`);
     return viewMode === "hive"
       ? layoutHiveGraph(members, coordinatorLabel, roleLabel)
-      : layoutMentionsGraph(members, edges, coordinatorLabel, roleLabel);
-  }, [viewMode, members, edges, t]);
+      : layoutMentionsGraph(members, edges, coordinatorLabel, roleLabel, { hideInactive });
+  }, [viewMode, members, edges, hideInactive, t]);
 
   return (
     <div className="space-y-4 overflow-y-auto p-4 text-xs text-ink">
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-ink">{t("graph.title")}</h3>
-          <p className="mt-0.5 text-xs text-muted">{t("graph.subtitle")}</p>
-        </div>
-        <div role="group" aria-label={t("graph.viewModeLabel")} className="inline-flex rounded-lg border border-border bg-surface p-0.5">
-          {(["hive", "mentions"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={viewMode === mode}
-              onClick={() => setViewMode(mode)}
-              className={cn(
-                "rounded-md px-2.5 py-1 text-xs font-medium transition",
-                viewMode === mode ? "bg-card text-ink shadow-sm" : "text-muted hover:text-ink",
-              )}
-            >
-              {t(`graph.${mode}View`)}
-            </button>
-          ))}
-        </div>
-      </header>
+      <SwarmGraphHeader
+        allMentionCount={allMentionCount}
+        expandAll={expandAll}
+        hideInactive={hideInactive}
+        onToggleExpandAll={() => setExpandAll((prev) => !prev)}
+        onToggleHideInactive={() => setHideInactive((prev) => !prev)}
+        onViewModeChange={setViewMode}
+        viewMode={viewMode}
+      />
 
       <SwarmGraphSvg
         currentMaxSeq={effectiveSeq}
@@ -126,6 +142,9 @@ export function SwarmGraphTab({ members, posts }: SwarmGraphTabProps) {
                 <ArrowRight aria-hidden="true" className="text-muted" size={12} />
                 <span className="font-mono font-medium">@{edge.to}</span>
                 <span className="font-mono text-[11px] text-muted tabular-nums">{t("graph.edgeCount", { count: edge.count })}</span>
+                {edge.viaAll ? (
+                  <Badge className="px-1.5 py-0 text-[10px]">{t("graph.legendViaAll")}</Badge>
+                ) : null}
                 {edge.latestOutcome ? (
                   <Badge tone={postOutcomeTone(edge.latestOutcome)} className="ml-auto px-1.5 py-0 text-[10px]">
                     {t(`outcome.${edge.latestOutcome}`)}

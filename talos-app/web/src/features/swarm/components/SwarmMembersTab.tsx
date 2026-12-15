@@ -78,16 +78,39 @@ export function SwarmMembersTab({
     );
   }, [members, query]);
 
+  const sendDirectMessage = (memberName: string, message: string, onDone: () => void) => {
+    messageMutation.mutate(
+      { swarmId, memberName, message },
+      {
+        onSuccess: () => {
+          onDone();
+          setLastSentTo(memberName);
+        },
+      },
+    );
+  };
+  const models = modelCatalog?.models ?? [];
+
   const inspected = inspectedMemberName
     ? members.find((member) => member.memberName === inspectedMemberName)
     : undefined;
   if (inspected) {
     return (
       <SwarmMemberTranscript
+        actionError={messageMutation.error ?? switchModelMutation.error}
         computerId={computerId}
         member={inspected}
+        models={models}
         onApprovalResolved={onApprovalResolved}
         onBack={() => onInspectMember(null)}
+        onJumpToBoardSeq={onJumpToBoardSeq}
+        onSendMessage={(message, onDone) => sendDirectMessage(inspected.memberName, message, onDone)}
+        onSwitchModel={(modelSelection) =>
+          switchModelMutation.mutate({ swarmId, memberName: inspected.memberName, modelSelection })
+        }
+        sendingMessage={messageMutation.isPending}
+        sentConfirmation={lastSentTo === inspected.memberName}
+        switchingModel={switchModelMutation.isPending}
       />
     );
   }
@@ -104,7 +127,6 @@ export function SwarmMembersTab({
       .includes(query);
 
   const groups = groupSwarmRoster(filteredMembers);
-  const models = modelCatalog?.models ?? [];
 
   return (
     <div ref={containerRef} className="space-y-4 overflow-y-auto p-4 text-xs text-ink">
@@ -164,17 +186,7 @@ export function SwarmMembersTab({
                       models={models}
                       onInspect={() => onInspectMember(member.memberName)}
                       onJumpToBoardSeq={onJumpToBoardSeq}
-                      onSendMessage={(message, onDone) => {
-                        messageMutation.mutate(
-                          { swarmId, memberName: member.memberName, message },
-                          {
-                            onSuccess: () => {
-                              onDone();
-                              setLastSentTo(member.memberName);
-                            },
-                          },
-                        );
-                      }}
+                      onSendMessage={(message, onDone) => sendDirectMessage(member.memberName, message, onDone)}
                       onSwitchModel={(modelSelection) =>
                         switchModelMutation.mutate({ swarmId, memberName: member.memberName, modelSelection })
                       }

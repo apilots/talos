@@ -9,6 +9,7 @@ export const swarmResources = {
     selectSwarm: "Select Swarm",
     header: {
       live: "Live",
+      newSwarm: "+ New",
     },
     tabs: {
       overview: "Overview",
@@ -114,6 +115,8 @@ export const swarmResources = {
       jumpToMember: "Member",
       jumpToBoard: "Board",
       coordinatorRole: "Coordinator",
+      teamHeading: "The team",
+      teamAll: "All",
     },
     board: {
       filterSender: "Sender",
@@ -200,6 +203,10 @@ export const swarmResources = {
       legendActive: "Active / Handoff",
       legendSuccess: "Approved / Done",
       legendAlert: "Blocked / Changes",
+      legendViaAll: "via @all",
+      hideInactive: "Hide inactive",
+      expandAll: "Expand @all",
+      allMentionsBadge: "@all · {{count}}",
     },
     start: {
       emptyTitle: "No Swarm in this session yet",
@@ -209,6 +216,15 @@ export const swarmResources = {
       maxConcurrencyLabel: "Max concurrency",
       submit: "Start Swarm",
       starting: "Starting…",
+      cancel: "Back",
+    },
+    resume: {
+      title: "Continue Swarm",
+      standingCount: "Reuse {{count}} standing members",
+      objectiveLabel: "Follow-up objective",
+      objectivePlaceholder: "Describe the next objective for this standing team…",
+      submit: "Resume Swarm",
+      submitting: "Resuming…",
     },
     errors: {
       loadFailed: "Unable to load Swarm state.",
@@ -225,6 +241,7 @@ export const swarmResources = {
     selectSwarm: "选择 Swarm",
     header: {
       live: "实时",
+      newSwarm: "+ 新建",
     },
     tabs: {
       overview: "概览",
@@ -330,6 +347,8 @@ export const swarmResources = {
       jumpToMember: "成员",
       jumpToBoard: "看板",
       coordinatorRole: "协调者",
+      teamHeading: "协作团队",
+      teamAll: "全部",
     },
     board: {
       filterSender: "发送者",
@@ -416,6 +435,10 @@ export const swarmResources = {
       legendActive: "活跃 / 交接",
       legendSuccess: "通过 / 完成",
       legendAlert: "阻塞 / 需修改",
+      legendViaAll: "通过 @all",
+      hideInactive: "隐藏非活跃",
+      expandAll: "展开 @all",
+      allMentionsBadge: "@all · {{count}}",
     },
     start: {
       emptyTitle: "当前会话还没有 Swarm",
@@ -425,6 +448,15 @@ export const swarmResources = {
       maxConcurrencyLabel: "最大并发数",
       submit: "启动 Swarm",
       starting: "启动中…",
+      cancel: "返回",
+    },
+    resume: {
+      title: "继续协作",
+      standingCount: "复用 {{count}} 位常驻成员",
+      objectiveLabel: "后续目标",
+      objectivePlaceholder: "输入交由当前常驻团队继续执行的后续目标…",
+      submit: "继续 Swarm",
+      submitting: "恢复中…",
     },
     errors: {
       loadFailed: "无法加载 Swarm 状态。",

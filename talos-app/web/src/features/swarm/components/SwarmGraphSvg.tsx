@@ -76,16 +76,21 @@ export function SwarmGraphSvg({
             const isRecent = currentMaxSeq > 0 && currentMaxSeq - edge.latestSeq <= 2;
             const markerId = isAlert ? "swarm-arrow-alert" : isSuccess ? "swarm-arrow-success" : "swarm-arrow-default";
             const strokeClass = isAlert ? "stroke-warning" : isSuccess ? "stroke-success" : "stroke-brand";
+            const isDashed = isAlert || Boolean(edge.viaAll);
 
             return (
-              <g key={`${edge.from}->${edge.to}`} data-graph-edge={`${edge.from}->${edge.to}`}>
+              <g
+                key={`${edge.from}->${edge.to}`}
+                data-graph-edge={`${edge.from}->${edge.to}`}
+                data-via-all={edge.viaAll ? "true" : undefined}
+              >
                 <path
                   d={geometry.path}
                   fill="none"
                   className={strokeClass}
                   strokeOpacity={isRecent ? 0.95 : 0.45}
-                  strokeWidth={Math.min(1.6 + edge.count * 0.5, 3.6)}
-                  strokeDasharray={isAlert ? "5 3" : undefined}
+                  strokeWidth={Math.min(1.6 + Math.max(0, edge.count - 1) * 0.7, 5)}
+                  strokeDasharray={isDashed ? "5 3" : undefined}
                   markerEnd={`url(#${markerId})`}
                 />
                 <circle cx={geometry.labelX} cy={geometry.labelY} r={8.5} className="fill-card stroke-divider" strokeWidth={1} />
@@ -127,6 +132,9 @@ export function SwarmGraphSvg({
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-warning" />{t("graph.legendAlert")}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-brand/70" />{t("graph.legendViaAll")}
         </span>
       </div>
     </div>

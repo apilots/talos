@@ -6,7 +6,11 @@ import { cn } from "@/shared/lib/cn";
 import { openResourceLink } from "@/shared/lib/open-resource";
 import { Badge } from "@/shared/ui/Badge";
 import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
-import { linkifyBoardMarkdown, parseSwarmLink } from "../swarmBoardHelpers";
+import {
+  extractReferencedSeqs,
+  linkifyBoardMarkdown,
+  parseSwarmLink,
+} from "../swarmBoardHelpers";
 import { formatSwarmTimestamp, postOutcomeTone } from "../swarmPresentation";
 
 interface SwarmBoardPostRowProps {
@@ -28,6 +32,14 @@ export function SwarmBoardPostRow({
 }: SwarmBoardPostRowProps) {
   const { t } = useTranslation("swarm");
   const markdownBody = useMemo(() => linkifyBoardMarkdown(post.body), [post.body]);
+  const referencedSeqs = useMemo(
+    () =>
+      extractReferencedSeqs(post.body, [
+        post.seq,
+        ...(post.replyToSeq != null ? [post.replyToSeq] : []),
+      ]),
+    [post.body, post.seq, post.replyToSeq],
+  );
 
   const handleOpenLink = async (href: string) => {
     const target = parseSwarmLink(href);
@@ -109,6 +121,21 @@ export function SwarmBoardPostRow({
         onOpenLink={handleOpenLink}
         text={markdownBody}
       />
+      {referencedSeqs.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" data-board-seq-refs={post.seq}>
+          {referencedSeqs.map((seq) => (
+            <button
+              key={seq}
+              type="button"
+              aria-label={t("board.jumpToPost", { seq })}
+              onClick={() => onJumpToSeq?.(seq)}
+              className="inline-flex items-center rounded-md border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] font-medium text-brand tabular-nums hover:border-brand/50 hover:underline"
+            >
+              #{seq}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {expanded && post.evidence ? (
         <div className="mt-2 rounded-lg border border-divider bg-surface/70 p-2 font-mono text-[11px] text-muted">
           <div className="font-sans text-[11px] font-medium text-ink">{t("board.evidence")}</div>

@@ -1,4 +1,4 @@
-import type { AppProtocol } from "@talos/sdk-browser";
+import type { AppProtocol, ModelInfo } from "@talos/sdk-browser";
 import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -12,10 +12,19 @@ import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import { MessageList } from "@/widgets/message-list/MessageList";
 import { memberActivityTone } from "../swarmPresentation";
+import { SwarmMemberDetailMeta } from "./SwarmMemberDetailMeta";
 
 interface SwarmMemberTranscriptProps {
   member: AppProtocol.SwarmMemberInfo;
   computerId: string;
+  models?: ReadonlyArray<ModelInfo>;
+  switchingModel?: boolean;
+  sendingMessage?: boolean;
+  sentConfirmation?: boolean;
+  actionError?: unknown;
+  onSwitchModel?: (selection: AppProtocol.ModelSelection) => void;
+  onSendMessage?: (message: string, onDone: () => void) => void;
+  onJumpToBoardSeq?: (seq: number) => void;
   onBack: () => void;
   onApprovalResolved?: () => void;
 }
@@ -23,6 +32,14 @@ interface SwarmMemberTranscriptProps {
 export function SwarmMemberTranscript({
   member,
   computerId,
+  models,
+  switchingModel,
+  sendingMessage,
+  sentConfirmation,
+  actionError,
+  onSwitchModel,
+  onSendMessage,
+  onJumpToBoardSeq,
   onBack,
   onApprovalResolved,
 }: SwarmMemberTranscriptProps) {
@@ -55,10 +72,22 @@ export function SwarmMemberTranscript({
         </Button>
         <span className="truncate font-mono text-sm font-medium text-ink">@{member.memberName}</span>
         <Badge className="px-1.5 py-0 text-[10px]">{t(`role.${member.role}`)}</Badge>
+        <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>
         <Badge tone={memberActivityTone(member.activityState)} className="ml-auto px-1.5 py-0 text-[10px]">
           {t(`activity.${member.activityState}`)}
         </Badge>
       </header>
+      <SwarmMemberDetailMeta
+        actionError={actionError}
+        member={member}
+        models={models}
+        onJumpToBoardSeq={onJumpToBoardSeq}
+        onSendMessage={onSendMessage}
+        onSwitchModel={onSwitchModel}
+        sendingMessage={sendingMessage}
+        sentConfirmation={sentConfirmation}
+        switchingModel={switchingModel}
+      />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {history.error || active.error || disconnected ? (
           <Button

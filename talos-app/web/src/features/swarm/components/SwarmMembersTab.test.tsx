@@ -223,5 +223,9 @@ describe("SwarmMembersTab", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
     expect(onInspect).toHaveBeenCalledWith("worker-a");
+
+    onInspect.mockClear();
+    fireEvent.click(screen.getByText("@worker-a"));
+    expect(onInspect).toHaveBeenCalledWith("worker-a");
   });
 });

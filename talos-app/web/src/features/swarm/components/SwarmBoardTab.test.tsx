@@ -196,4 +196,41 @@ describe("SwarmBoardTab", () => {
     fireEvent.click(pill);
     expect(screen.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("extracts inline #seq tokens into clickable jump chips that highlight the referenced post", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    Element.prototype.scrollIntoView = vi.fn();
+    const postsWithRefs: AppProtocol.SwarmBoardPost[] = [
+      ...posts,
+      {
+        swarmId: "sw-1",
+        seq: 3,
+        sender: "verifier",
+        recipients: ["parser"],
+        kind: "review",
+        outcome: "approved",
+        replyToSeq: null,
+        body: "Reviewed against #1 and #2; ready to land.",
+        evidence: null,
+        createdAt: 1700000150,
+      },
+    ];
+    swarmApi.listBoard.mockResolvedValue({
+      swarmId: "sw-1",
+      latestSeq: 3,
+      posts: postsWithRefs,
+      hasMore: false,
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmBoardTab latestSeq={3} live members={members} sessionId="sess-1" swarmId="sw-1" />
+      </QueryClientProvider>,
+    );
+
+    const jumpChip = await screen.findByRole("button", { name: "Jump to #1" });
+    expect(screen.getByRole("button", { name: "Jump to #2" })).toBeVisible();
+    fireEvent.click(jumpChip);
+    expect(document.querySelector('[data-board-seq="1"]')).toHaveAttribute("data-highlighted", "true");
+  });
 });

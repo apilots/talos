@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { AppProtocol } from "@talos/sdk-browser";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { i18n } from "@/shared/i18n/setup";
+import { SwarmPanel } from "./SwarmPanel";
+
+const swarmApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  get: vi.fn(),
+  listBoard: vi.fn(),
+  start: vi.fn(),
+  resume: vi.fn(),
+  confirm: vi.fn(),
+  cancel: vi.fn(),
+  messageMember: vi.fn(),
+  switchMemberModel: vi.fn(),
+}));
+
+vi.mock("@/shared/api/client", async (original) => ({
+  ...(await original<typeof import("@/shared/api/client")>()),
+  getTalosClient: () =>
+    Promise.resolve({
+      swarms: swarmApi,
+      models: { list: () => Promise.resolve({ models: [] }) },
+      sessions: {
+        get: () => Promise.resolve({ session: { id: "root", nodeId: "embedded", modelSelection: null } }),
+        history: () => Promise.resolve({ data: [], nextCursor: null, lastStableEventId: null }),
+        activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: null, lastCompletedEventSeq: 0 }),
+      },
+      turns: { events: () => new Promise(() => undefined), input: vi.fn() },
+    }),
+}));
+
+afterEach(async () => {
+  cleanup();
+  Object.values(swarmApi).forEach((fn) => fn.mockReset());
+  await i18n.changeLanguage("en");
+});
+
+const completedSwarm: AppProtocol.SwarmSummary = {
+  swarmId: "sw-10",
+  coordinatorSessionId: "root",
+  title: "Wave 5",
+  objective: "Ship reuse & polish",
+  status: "completed",
+  planConfirmed: true,
+  planPreview: null,
+  maxConcurrency: 4,
+  budget: null,
+  latestSeq: 4,
+  coordinatorLastReadSeq: 4,
+  lastBoardAt: 1700000100,
+  createdAt: 1700000000,
+  closedAt: 1700000200,
+};
+
+function makeMember(name: string, activityState: AppProtocol.SwarmMemberActivityState): AppProtocol.SwarmMemberInfo {
+  return {
+    swarmId: "sw-10",
+    memberName: name,
+    sessionId: `sub-${name}`,
+    agentPath: `/root/${name}`,
+    role: "worker",
+    workspaceMode: "worktree",
+    worktreeCheckoutRoot: `/tmp/wt-${name}`,
+    worktreeBaseRev: "abc",
+    landedRev: null,
+    ownedPaths: [],
+    exclusions: [],
+    activityState,
+    pauseReason: null,
+    pendingTurnId: null,
+    pendingActionId: null,
+    modelSelection: null,
+    lastReadSeq: 2,
+    lastPostSeq: 2,
+    createdAt: 1,
+    removedAt: activityState === "removed" ? 10 : null,
+  };
+}
+
+describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () => {
+  it("shows active+standing member count, SwarmResumeForm, Overview team strip jump, and + New back toggle", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const members = [
+      makeMember("alpha", "waiting"),
+      makeMember("beta", "working"),
+      makeMember("retired-one", "removed"),
+    ];
+    swarmApi.list.mockResolvedValue({ swarms: [completedSwarm] });
+    swarmApi.get.mockResolvedValue({ swarm: completedSwarm, members, pendingApprovalCount: 0 });
+    swarmApi.listBoard.mockResolvedValue({ swarmId: "sw-10", latestSeq: 4, posts: [], hasMore: false });
+    swarmApi.resume.mockResolvedValue({
+      swarm: { ...completedSwarm, status: "active", objective: "Follow-up pass" },
+      resumedSeq: 5,
+      standingMembers: ["alpha", "beta"],
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmPanel sessionId="root" visible />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("tab", { name: /Members\s*2/i })).toBeVisible();
+    expect(screen.getByText("Reuse 2 standing members")).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText("Follow-up objective"), { target: { value: "Follow-up pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Resume Swarm" }));
+    await waitFor(() =>
+      expect(swarmApi.resume).toHaveBeenCalledWith(
+        expect.objectContaining({ swarmId: "sw-10", objective: "Follow-up pass" }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "+ New" }));
+    expect(await screen.findByLabelText("Swarm objective")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByText("The team")).toBeVisible();
+
+    const teamStrip = document.querySelector('[data-swarm-team-strip="true"]') as HTMLElement;
+    fireEvent.click(within(teamStrip).getByRole("button", { name: "@alpha" }));
+    expect(await screen.findByRole("button", { name: "Back to members" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "All" }));
+    expect(screen.getByRole("tab", { name: /Members\s*2/i })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("STANDING BY")).toBeVisible();
+  });
+
+  it("hides + New button while Swarm is live", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const activeSwarm = { ...completedSwarm, status: "active" as const };
+    swarmApi.list.mockResolvedValue({ swarms: [activeSwarm] });
+    swarmApi.get.mockResolvedValue({ swarm: activeSwarm, members: [makeMember("alpha", "working")], pendingApprovalCount: 0 });
+    swarmApi.listBoard.mockResolvedValue({ swarmId: "sw-10", latestSeq: 4, posts: [], hasMore: false });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmPanel sessionId="root" visible />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Live")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
+  });
+
+  it("prefers an older active swarm by default and hides + New when viewing a completed swarm alongside a live swarm", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const olderActive: AppProtocol.SwarmSummary = {
+      ...completedSwarm,
+      swarmId: "sw-live-old",
+      title: "Older Live",
+      status: "active",
+      createdAt: 100,
+    };
+    swarmApi.list.mockResolvedValue({ swarms: [completedSwarm, olderActive] });
+    swarmApi.get.mockImplementation(({ swarmId }: { swarmId: string }) =>
+      Promise.resolve({
+        swarm: swarmId === "sw-live-old" ? olderActive : completedSwarm,
+        members: [makeMember("alpha", "working")],
+        pendingApprovalCount: 0,
+      }),
+    );
+    swarmApi.listBoard.mockResolvedValue({ swarmId: "sw-live-old", latestSeq: 4, posts: [], hasMore: false });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmPanel sessionId="root" visible />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Live")).toBeVisible();
+    expect(screen.getByLabelText("Select Swarm")).toHaveValue("sw-live-old");
+    expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Select Swarm"), { target: { value: "sw-10" } });
+    expect((await screen.findAllByText("Completed")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
+  });
+});

@@ -15,9 +15,12 @@ import { swarmStatusTone } from "../swarmPresentation";
 import { SwarmEvidenceSummary } from "./SwarmEvidenceSummary";
 import { SwarmOverviewCompletion } from "./SwarmOverviewCompletion";
 import { SwarmOverviewRunning } from "./SwarmOverviewRunning";
+import { SwarmOverviewTeamStrip } from "./SwarmOverviewTeamStrip";
 import { SwarmOverviewThreads } from "./SwarmOverviewThreads";
+import { SwarmResumeForm } from "./SwarmResumeForm";
 
 interface SwarmOverviewTabProps {
+  sessionId?: string;
   swarm: AppProtocol.SwarmSummary;
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>;
   rootSession?: AppProtocol.SessionInfo;
@@ -26,12 +29,15 @@ interface SwarmOverviewTabProps {
   onCancel: () => void;
   onJumpToMember?: (memberName: string) => void;
   onJumpToBoard?: (seq?: number) => void;
+  onOpenAllMembers?: () => void;
+  onOpenMemberDetail?: (memberName: string) => void;
   confirming?: boolean;
   cancelling?: boolean;
   actionError?: unknown;
 }
 
 export function SwarmOverviewTab({
+  sessionId,
   swarm,
   members,
   rootSession,
@@ -40,6 +46,8 @@ export function SwarmOverviewTab({
   onCancel,
   onJumpToMember,
   onJumpToBoard,
+  onOpenAllMembers,
+  onOpenMemberDetail,
   confirming = false,
   cancelling = false,
   actionError,
@@ -118,6 +126,10 @@ export function SwarmOverviewTab({
         ) : null}
       </section>
 
+      {sessionId && swarm.status !== "pendingConfirmation" ? (
+        <SwarmResumeForm members={members} sessionId={sessionId} swarm={swarm} />
+      ) : null}
+
       <SwarmOverviewRunning items={runningItems} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />
       <SwarmOverviewCompletion onJumpToMember={onJumpToMember} summary={completionSummary} />
       <SwarmOverviewThreads groups={threadGroups} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />
@@ -172,6 +184,14 @@ export function SwarmOverviewTab({
           {summaryPost.evidence ? <SwarmEvidenceSummary evidence={summaryPost.evidence} /> : null}
         </section>
       ) : null}
+
+      <SwarmOverviewTeamStrip
+        members={members}
+        onOpenAllMembers={onOpenAllMembers}
+        onOpenMemberDetail={onOpenMemberDetail}
+        rootSession={rootSession}
+        swarm={swarm}
+      />
     </div>
   );
 }

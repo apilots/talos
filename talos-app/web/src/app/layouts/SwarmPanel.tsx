@@ -20,6 +20,7 @@ import {
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { cn } from "@/shared/lib/cn";
 import { Badge } from "@/shared/ui/Badge";
+import { Button } from "@/shared/ui/Button";
 
 type SwarmTab = "overview" | "board" | "members" | "graph";
 
@@ -42,19 +43,26 @@ export function SwarmPanel({
   const [inspectedMember, setInspectedMember] = useState<string | null>(null);
   const [focusedMember, setFocusedMember] = useState<string | null>(null);
   const [jumpBoardSeq, setJumpBoardSeq] = useState<number | null>(null);
+  const [creatingNew, setCreatingNew] = useState(false);
 
   useEffect(() => {
-    if (initialSwarmId) setSelectedId(initialSwarmId);
+    if (initialSwarmId) {
+      setSelectedId(initialSwarmId);
+      setCreatingNew(false);
+    }
   }, [initialSwarmId]);
 
   const activeSwarmId =
     (selectedId && swarms.some((entry) => entry.swarmId === selectedId) ? selectedId : undefined) ??
     initialSwarmId ??
+    swarms.find((entry) => isLiveSwarmStatus(entry.status))?.swarmId ??
     swarms[0]?.swarmId;
 
   const detailQuery = useSwarmDetailQuery(sessionId, activeSwarmId, visible && Boolean(activeSwarmId));
   const detail = detailQuery.data;
-  const live = isLiveSwarmStatus(detail?.swarm.status);
+  const activeSummary = detail?.swarm ?? swarms.find((entry) => entry.swarmId === activeSwarmId);
+  const live = isLiveSwarmStatus(activeSummary?.status);
+  const hasAnyLiveSwarm = live || swarms.some((entry) => isLiveSwarmStatus(entry.status));
   const latestSeq = detail?.swarm.latestSeq ?? 0;
   const summaryBoard = useSwarmBoardQuery(
     sessionId,
@@ -68,11 +76,13 @@ export function SwarmPanel({
 
   if (!visible) return null;
 
-  if (!activeSwarmId && !listQuery.isPending) {
+  if (creatingNew || (!activeSwarmId && !listQuery.isPending)) {
     return (
       <SwarmStartForm
         loadError={listQuery.error}
+        onCancel={swarms.length > 0 ? () => setCreatingNew(false) : undefined}
         onStarted={(swarm) => {
+          setCreatingNew(false);
           setSelectedId(swarm.swarmId);
           setTab("overview");
         }}
@@ -85,7 +95,9 @@ export function SwarmPanel({
   const tabCount = (item: SwarmTab): number | null => {
     if (!detail) return null;
     if (item === "board") return detail.swarm.latestSeq;
-    if (item === "members") return detail.members.length;
+    if (item === "members") {
+      return detail.members.filter((member) => member.activityState !== "removed").length;
+    }
     return null;
   };
 
@@ -93,6 +105,18 @@ export function SwarmPanel({
     setTab("members");
     setInspectedMember(null);
     setFocusedMember(memberName);
+  };
+
+  const openAllMembers = () => {
+    setTab("members");
+    setFocusedMember(null);
+    setInspectedMember(null);
+  };
+
+  const openMemberDetail = (memberName: string) => {
+    setTab("members");
+    setFocusedMember(null);
+    setInspectedMember(memberName);
   };
 
   const jumpToBoard = (seq?: number) => {
@@ -140,6 +164,16 @@ export function SwarmPanel({
           <Badge tone={swarmStatusTone(detail.swarm.status)} className="px-2 py-0.5 text-[10px]">
             {t(`status.${detail.swarm.status}`)}
           </Badge>
+        ) : null}
+        {swarms.length > 0 && !hasAnyLiveSwarm ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-7 shrink-0 px-2 text-xs"
+            onClick={() => setCreatingNew(true)}
+          >
+            {t("header.newSwarm")}
+          </Button>
         ) : null}
       </header>
 
@@ -205,7 +239,10 @@ export function SwarmPanel({
             onConfirm={() => confirmMutation.mutate(detail.swarm.swarmId)}
             onJumpToBoard={jumpToBoard}
             onJumpToMember={jumpToMember}
+            onOpenAllMembers={openAllMembers}
+            onOpenMemberDetail={openMemberDetail}
             rootSession={rootSession}
+            sessionId={sessionId}
             swarm={detail.swarm}
           />
         ) : tab === "board" ? (

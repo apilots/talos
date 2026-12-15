@@ -48,13 +48,28 @@ export function SwarmMemberCard({
     <article
       data-swarm-member={member.memberName}
       data-focused={focused ? "true" : undefined}
+      onClick={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest("button, a, input, select, textarea, label, form, [data-member-drawer]")
+        ) {
+          return;
+        }
+        onInspect();
+      }}
       className={cn(
-        "space-y-2 rounded-xl border bg-card p-3 transition-shadow",
+        "cursor-pointer space-y-2 rounded-xl border bg-card p-3 transition-shadow hover:border-brand/50",
         focused ? "border-brand bg-brand/5 ring-2 ring-brand/40" : "border-border",
       )}
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-mono text-sm font-semibold text-ink">@{member.memberName}</span>
+        <button
+          type="button"
+          onClick={onInspect}
+          className="font-mono text-sm font-semibold text-ink hover:text-brand hover:underline"
+        >
+          @{member.memberName}
+        </button>
         <Badge className="px-1.5 py-0 text-[10px]">{t(`role.${member.role}`)}</Badge>
         <Badge className="px-1.5 py-0 text-[10px]">{t(`workspace.${member.workspaceMode}`)}</Badge>
         <Badge tone={memberActivityTone(member.activityState)} className="px-1.5 py-0 text-[10px]">

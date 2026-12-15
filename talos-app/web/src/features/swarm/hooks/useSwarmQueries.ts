@@ -133,6 +133,25 @@ export function useStartSwarmMutation(sessionId: string) {
   });
 }
 
+export function useResumeSwarmMutation(sessionId: string) {
+  const invalidate = useInvalidateSwarm(sessionId);
+  return useMutation({
+    mutationFn: async (request: AppProtocol.SwarmResumeRequest) => {
+      const client = await getTalosClient({ sessionId });
+      return client.swarms.resume({
+        swarmId: request.swarmId,
+        title: request.title ?? null,
+        objective: request.objective,
+        maxConcurrency: request.maxConcurrency ?? null,
+        budget: request.budget ?? null,
+      });
+    },
+    onSuccess: async (response) => {
+      await invalidate(response.swarm.swarmId);
+    },
+  });
+}
+
 export function useConfirmSwarmMutation(sessionId: string) {
   const invalidate = useInvalidateSwarm(sessionId);
   return useMutation({

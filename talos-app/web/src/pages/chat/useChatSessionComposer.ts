@@ -3,7 +3,7 @@ import { automationRequestError, prepareAutomationMessage } from "@/features/aut
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useProductScope } from "@/features/computers";
-import { useInvalidateSwarm } from "@/features/swarm";
+import { isLiveSwarmStatus, useInvalidateSwarm, useResumeSwarmMutation } from "@/features/swarm";
 import { getTalosClient } from "@/shared/api/client";
 import { useAppStore } from "@/shared/store/app-store";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
@@ -105,6 +105,7 @@ export function useChatSessionComposer({
   const automation = { ...useSessionAutomation(sessionId, Boolean(session)), activeTurn: chat.automationTurn };
   const scope = useProductScope();
   const invalidateSwarm = useInvalidateSwarm(sessionId);
+  const resumeSwarm = useResumeSwarmMutation(sessionId);
   const openWorkspaceWindow = useAppStore((state) => state.openWorkspaceWindow);
   const owner = JSON.stringify([scope, sessionId, session?.nodeId ?? nodeId]);
   const ownerRef = useRef<string | undefined>(owner);
@@ -217,14 +218,43 @@ export function useChatSessionComposer({
       const text = chat.draft;
       const swarmMatch = /^\/swarm(?:\s+([\s\S]+))?$/i.exec(text.trim());
       if (swarmMatch && sessionId) {
-        const objective = swarmMatch[1]?.trim();
-        if (!objective) {
+        const rawArg = swarmMatch[1]?.trim();
+        if (!rawArg) {
           openWorkspaceWindow?.({ kind: "swarm", sessionId });
           chat.setDraft("");
           return;
         }
+        const newMatch = /^new(?:\s+([\s\S]+))?$/i.exec(rawArg);
+        const newObjective = newMatch?.[1]?.trim();
+        if (newMatch && !newObjective) {
+          openWorkspaceWindow?.({ kind: "swarm", sessionId });
+          chat.setDraft("");
+          return;
+        }
+        const forceNew = Boolean(newMatch);
+        const objective = newObjective ?? rawArg;
         const client = await getTalosClient({ sessionId });
         if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+        if (!forceNew) {
+          const listResponse = await client.swarms.list({ coordinatorSessionId: sessionId });
+          if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+          const preferredSwarm =
+            listResponse.swarms.find((entry) => isLiveSwarmStatus(entry.status)) ??
+            listResponse.swarms[0];
+          const canReuse =
+            preferredSwarm != null &&
+            (preferredSwarm.status === "active" ||
+              preferredSwarm.status === "completed" ||
+              preferredSwarm.status === "failed" ||
+              preferredSwarm.status === "cancelled");
+          if (canReuse) {
+            const resumed = await resumeSwarm.mutateAsync({ swarmId: preferredSwarm.swarmId, objective });
+            if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+            openWorkspaceWindow?.({ kind: "swarm", sessionId, swarmId: resumed.swarm.swarmId });
+            chat.setDraft("");
+            return;
+          }
+        }
         const clientRequestId =
           typeof globalThis.crypto?.randomUUID === "function"
             ? `swarm_${globalThis.crypto.randomUUID()}`

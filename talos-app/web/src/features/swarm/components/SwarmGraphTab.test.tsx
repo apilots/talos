@@ -150,4 +150,64 @@ describe("SwarmGraphTab and layout geometry", () => {
     expect(screen.getByText("#3 / #3")).toBeVisible();
     expect(document.querySelector('[data-graph-edge="verifier->worker-a"]')).toBeInTheDocument();
   });
+
+  it("supports Hide inactive and Expand @all toggles with scaled stroke width and dashed via @all edges", () => {
+    const idleMember = { ...makeMember("idle-bob", "worker"), activityState: "waiting" as const };
+    const removedMember = { ...makeMember("retired-sam", "worker"), activityState: "removed" as const };
+    const team = [makeMember("worker-a", "worker"), makeMember("verifier", "verifier"), idleMember, removedMember];
+    const extendedPosts: AppProtocol.SwarmBoardPost[] = [
+      ...posts,
+      {
+        swarmId: "sw-1",
+        seq: 4,
+        sender: "coordinator",
+        recipients: ["all"],
+        kind: "brief",
+        outcome: null,
+        replyToSeq: null,
+        body: "Sync all members",
+        evidence: null,
+        createdAt: 4,
+      },
+      {
+        swarmId: "sw-1",
+        seq: 5,
+        sender: "worker-a",
+        recipients: ["verifier"],
+        kind: "handoff",
+        outcome: "done",
+        replyToSeq: null,
+        body: "Second handoff",
+        evidence: null,
+        createdAt: 5,
+      },
+    ];
+
+    render(<SwarmGraphTab members={team} posts={extendedPosts} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mentions" }));
+
+    expect(screen.getByText("@all · 1")).toBeVisible();
+    expect(document.querySelector('[data-graph-node="idle-bob"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-via-all="true"]')).toBeNull();
+
+    const heavyWidth = Number(
+      document.querySelector('[data-graph-edge="worker-a->verifier"] path')?.getAttribute("stroke-width"),
+    );
+    const singleWidth = Number(
+      document.querySelector('[data-graph-edge="coordinator->worker-a"] path')?.getAttribute("stroke-width"),
+    );
+    expect(heavyWidth).toBeGreaterThan(singleWidth);
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide inactive" }));
+    expect(document.querySelector('[data-graph-node="idle-bob"]')).toBeNull();
+    expect(document.querySelector('[data-graph-node="retired-sam"]')).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand @all" }));
+    expect(screen.queryByText("@all · 1")).toBeNull();
+    expect(document.querySelector('[data-graph-edge="coordinator->verifier"][data-via-all="true"] path')).toHaveAttribute(
+      "stroke-dasharray",
+      "5 3",
+    );
+    expect(screen.getAllByText("via @all").length).toBeGreaterThan(0);
+  });
 });

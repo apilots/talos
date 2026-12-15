@@ -95,18 +95,32 @@ export function layoutHiveGraph(
   return { nodes, width, height };
 }
 
+export interface MentionsLayoutOptions {
+  hideInactive?: boolean;
+}
+
 export function layoutMentionsGraph(
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
   edges: ReadonlyArray<SwarmMentionEdge>,
   coordinatorLabel: string,
   roleLabel: (role: AppProtocol.SwarmMemberRole) => string,
+  options?: MentionsLayoutOptions,
 ): GraphLayoutResult {
   const memberMap = new Map(members.map((member) => [member.memberName, member]));
+  const hideInactive = Boolean(options?.hideInactive);
+  const connectedIds = new Set<string>();
+  for (const edge of edges) {
+    connectedIds.add(edge.from);
+    connectedIds.add(edge.to);
+  }
   const orderedIds: string[] = ["coordinator"];
   const seen = new Set<string>(["coordinator"]);
 
   for (const member of members) {
     if (member.activityState === "removed") continue;
+    if (hideInactive && member.activityState === "waiting" && !connectedIds.has(member.memberName)) {
+      continue;
+    }
     if (!seen.has(member.memberName)) {
       seen.add(member.memberName);
       orderedIds.push(member.memberName);
@@ -114,6 +128,8 @@ export function layoutMentionsGraph(
   }
   for (const edge of edges) {
     for (const participant of [edge.from, edge.to]) {
+      const member = memberMap.get(participant);
+      if (hideInactive && member?.activityState === "removed") continue;
       if (!seen.has(participant)) {
         seen.add(participant);
         orderedIds.push(participant);

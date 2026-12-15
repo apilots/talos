@@ -10,6 +10,7 @@ export {
   useCancelSwarmMutation,
   useConfirmSwarmMutation,
   useInvalidateSwarm,
+  useResumeSwarmMutation,
   useSwarmBoardQuery,
   useSwarmDetailQuery,
   useSwarmListQuery,
