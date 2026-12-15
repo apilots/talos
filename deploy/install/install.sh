@@ -48,12 +48,62 @@ Environment:
 EOF
 }
 
+# The bar counts completed stages. Only curl knows how much of the archive arrived.
+progress_pid=""
+live_progress=0
+if [ -t 2 ] && [ "${TERM:-dumb}" != dumb ] && command -v sleep >/dev/null 2>&1; then
+  live_progress=1
+fi
+
+stop_progress() {
+  if [ -n "${progress_pid}" ]; then
+    kill "${progress_pid}" 2>/dev/null || true
+    wait "${progress_pid}" 2>/dev/null || true
+    progress_pid=""
+    printf '\r\033[2K' >&2
+  fi
+}
+
+progress() {
+  stop_progress
+  if [ "${live_progress}" = 0 ] || [ "${3:-}" = download ]; then
+    printf '  %s\n' "$2" >&2
+    return
+  fi
+  percent=$(( $1 * 100 / steps ))
+  filled=$(( $1 * 18 / steps ))
+  bar="" position=0
+  while [ "${position}" -lt 18 ]; do
+    if [ "${position}" -lt "${filled}" ]; then bar="${bar}█"; else bar="${bar}─"; fi
+    position=$((position + 1))
+  done
+  if [ -z "${NO_COLOR:-}" ]; then bar="$(printf '\033[1;36m%s\033[0m' "${bar}")"; fi
+  printf '  %s  %3d%%  %s' "${bar}" "${percent}" "$2" >&2
+  if [ "$1" = "${steps}" ]; then
+    printf '\n' >&2
+    return
+  fi
+  (
+    tick=0
+    while kill -0 "$$" 2>/dev/null; do
+      for frame in '◐' '◓' '◑' '◒'; do
+        printf '\r  %s  %3d%%  %s  %s  %ss' "${bar}" "${percent}" "$2" "${frame}" "$((tick / 4))" >&2
+        sleep 0.25
+        tick=$((tick + 1))
+      done
+    done
+  ) </dev/null &
+  progress_pid=$!
+}
+
 die() {
+  stop_progress
   printf '%s: %s\n' "${PROGRAM_NAME}" "$*" >&2
   exit 1
 }
 
 cleanup() {
+  stop_progress
   if [ -n "${tty_state}" ]; then
     stty "${tty_state}" </dev/tty >/dev/null || true
   fi
@@ -85,9 +135,14 @@ require_command() {
 download_file() {
   url="$1"
   output="$2"
+  if [ "${live_progress}" = 1 ] && [ "${output}" = "${archive_path}" ]; then
+    set -- -fSL --progress-bar
+  else
+    set -- -fsSL
+  fi
   case "${url}" in
-    https://*) curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${output}" ;;
-    file://*) curl -fsSL "${url}" -o "${output}" ;;
+    https://*) curl --proto '=https' --tlsv1.2 "$@" "${url}" -o "${output}" ;;
+    file://*) curl "$@" "${url}" -o "${output}" ;;
     *) die "release URL must use https or file: ${url}" ;;
   esac
 }
@@ -130,8 +185,8 @@ prepare_release_files() {
   fi
 
   download_base="${release_base_url}/download/v${version}"
-  printf 'Downloading Talos %s %s for %s-%s...\n' "${product}" "${version}" "${platform}" "${arch}"
   download_file "${download_base}/checksums.txt" "${checksums_path}"
+  progress 0 "Downloading Talos ${product} ${version}" download
   download_file "${download_base}/${asset_name}" "${archive_path}"
 }
 
@@ -411,6 +466,7 @@ setup_worker() {
 }
 
 prepare_worker() {
+  progress 3 "Checking service manager"
   require_command sed
   worker_home="${TALOS_HOME:-${HOME}/.talos-worker}"
   case "${worker_home}" in
@@ -452,10 +508,17 @@ prepare_worker() {
   else
     write_launch_agent >"${service_temp}"
   fi
+  if [ -n "${enrollment_code}" ]; then
+    progress 3 "Registering this computer"
+  else
+    progress 3 "Checking Worker registration"
+  fi
   status=0
   setup_worker || status=$?
   if [ "${status}" -eq 3 ] && [ -z "${enrollment_code}" ]; then
+    stop_progress
     prompt_code
+    progress 3 "Registering this computer"
     setup_worker || die "Worker registration failed"
   elif [ "${status}" -ne 0 ]; then
     die "Worker setup failed"
@@ -523,7 +586,7 @@ start_worker_service() {
     systemctl --user enable "${service_name}"
     systemctl --user restart "${service_name}"
     systemctl --user is-active --quiet "${service_name}" || die "check systemctl --user status ${service_name}"
-    printf 'Worker service started. Check status with systemctl --user status %s\n' "${service_name}"
+    service_status="systemctl --user status ${service_name}"
   else
     if launchctl print "${domain}/${service_name}" >/dev/null 2>&1; then
       launchctl bootout "${domain}/${service_name}"
@@ -531,7 +594,7 @@ start_worker_service() {
     launchctl enable "${domain}/${service_name}"
     launchctl bootstrap "${domain}" "${service_path}"
     launchctl print "${domain}/${service_name}" >/dev/null
-    printf 'Worker LaunchAgent installed. Check status with launchctl print %s/%s\n' "${domain}" "${service_name}"
+    service_status="launchctl print ${domain}/${service_name}"
   fi
 }
 
@@ -589,6 +652,8 @@ fi
 
 [ -n "${HOME:-}" ] || die "HOME must be set"
 release_base_url="${release_base_url%/}"
+steps=4
+if [ "${component}" = worker ]; then steps=6; fi
 
 platform=""
 os_name="$(uname -s)"
@@ -632,6 +697,7 @@ if [ -n "${local_package}" ]; then
   fi
   requested_version="${package_version}"
 elif [ -z "${requested_version}" ]; then
+  progress 0 "Finding the latest ${product} release"
   requested_version="$(resolve_latest_version)" \
     || die "could not resolve the latest version from ${release_base_url}"
 fi
@@ -674,11 +740,18 @@ fi
 temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/talos-install.XXXXXX")"
 mkdir -p "${install_root}/versions"
 if [ -n "${local_package}" ] || [ ! -d "${version_dir}" ]; then
+  if [ -n "${local_package}" ]; then
+    progress 0 "Reading local ${product} package"
+  else
+    progress 0 "Fetching ${product} release checksums"
+  fi
   prepare_release_files
+  progress 1 "Verifying SHA-256 checksum"
   verify_release_checksum
 fi
 already_installed=0
 if [ -d "${version_dir}" ]; then
+  progress 2 "Checking installed ${product} files"
   validate_installed_bundle "${version_dir}"
   if [ -n "${local_package}" ]; then
     [ "${actual_checksum}" = "${installed_checksum}" ] \
@@ -686,6 +759,7 @@ if [ -d "${version_dir}" ]; then
   fi
   already_installed=1
 else
+  progress 2 "Unpacking ${product} files"
   validate_archive_members "${archive_path}"
   staging_dir="${install_root}/versions/.${version_name}.installing.$$"
   mkdir "${staging_dir}"
@@ -699,6 +773,9 @@ fi
 
 if [ "${component}" = worker ]; then
   prepare_worker
+  progress 4 "Activating Worker"
+else
+  progress 3 "Activating TUI"
 fi
 write_launcher "${launcher_dir}"
 current_temp="${install_root}/.current.$$"
@@ -710,6 +787,14 @@ current_temp=""
 mkdir -p "${bin_dir}"
 if [ ! -L "${command_path}" ]; then
   ln -s "${launcher_target}" "${command_path}"
+fi
+
+if [ "${component}" = worker ]; then
+  progress 5 "Starting Worker service"
+  start_worker_service
+  progress 6 "Worker service started"
+else
+  progress 4 "TUI ready"
 fi
 
 if [ "${already_installed}" -eq 1 ]; then
@@ -724,5 +809,5 @@ case ":${PATH}:" in
 esac
 
 if [ "${component}" = worker ]; then
-  start_worker_service
+  printf 'Check status with %s\n' "${service_status}"
 fi

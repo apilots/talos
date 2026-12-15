@@ -16,6 +16,8 @@ def check_prompt(installer, code, menu):
 
     output = bytearray()
     replies = [(b"Code >", b"bad\r"), (b"Expected 43", b"x\x7f" + code + b"\r")]
+    if menu == b"1":
+        replies = []
     if menu:
         replies.insert(0, (b"Quick select", menu))
     try:
@@ -38,10 +40,17 @@ def check_prompt(installer, code, menu):
         _, status = os.waitpid(pid, 0)
     assert code not in output, "Installer echoed the code"
     assert b"stty:" not in output, "Terminal error during menu redraw"
+    assert status == 0 and not replies, output.decode()
+    if menu == b"1":
+        assert b"50%  Unpacking TUI" in output and b"100%  TUI ready" in output
+        assert b"Code >" not in output
+        return
+    assert b"33%  Unpacking" in output or b"33%  Checking installed" in output
+    assert b"50%  Registering" in output and b"100%  Worker service started" in output
     assert b"*" * len(code) in output, "Missing masked input"
-    assert status == 0 and not replies and b"enrolled " in output, output.decode()
+    assert b"enrolled " in output
 
 
 if __name__ == "__main__":
-    for choose in (b"\x1b[B\r", b"2", None):
+    for choose in (b"1", b"\x1b[B\r", b"2", None):
         check_prompt(sys.argv[1], sys.argv[2].encode(), choose)

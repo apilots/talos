@@ -3,7 +3,7 @@ set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${TEST_DIR}/service_fixture.sh"
-unset TALOS_WORKER_CODE XDG_CONFIG_HOME TALOS_HOME
+unset TALOS_WORKER_CODE XDG_CONFIG_HOME TALOS_HOME TALOS_RESOURCE_DIR
 INSTALLER="${TEST_DIR}/../install.sh"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/talos-install-tests.XXXXXX")"
 REAL_CURL="$(command -v curl)"
@@ -554,6 +554,7 @@ test_worker_enrollment() {
   local code=one_time_code_only_in_stdin_0123456789abcde
   local mock_bin="${root}/mock-bin"
   local releases="${root}/releases"
+  create_release_bundle "${releases}" 4.0.0 linux amd64
   create_release_bundle "${releases}" 4.0.0 linux amd64 valid Worker
   write_mock_uname "${mock_bin}"
   write_mock_release_curl "${mock_bin}"
