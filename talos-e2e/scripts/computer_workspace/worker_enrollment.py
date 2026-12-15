@@ -15,6 +15,9 @@ def run(cluster):
     cluster.start_control_plane()
     directory = cluster.url + '/v1/computers'
     alice, bob = (cluster.users[user]['access_token'] for user in ('alice', 'bob'))
+    # Restore the account context before calling authenticated product APIs.
+    for token in (alice, bob):
+        data(http(cluster.url + "/v1/user", token=token))
     ticket = data(http(directory + '/enrollment', token=alice, method='POST'))
     home = cluster.root / 'personal'
     env = cluster.config(home, {})
