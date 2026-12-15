@@ -75,7 +75,8 @@ const models: ModelInfo[] = [
 ];
 
 describe("SwarmMemberTranscript metadata and inline drawer", () => {
-  it("renders metadata pills, jumps to board seq, switches model, and sends direct message", () => {
+  it("renders metadata pills, jumps to board seq, switches model, and sends direct message", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const onJumpToBoardSeq = vi.fn();
     const onSwitchModel = vi.fn();
@@ -104,8 +105,8 @@ describe("SwarmMemberTranscript metadata and inline drawer", () => {
     expect(onJumpToBoardSeq).toHaveBeenCalledWith(4);
 
     fireEvent.click(screen.getByRole("button", { name: "Actions" }));
-    const select = screen.getByLabelText("Member model @web");
-    fireEvent.change(select, { target: { value: "anthropic:claude-4" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Member model @web" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "Claude 4" }));
     expect(onSwitchModel).toHaveBeenCalledWith({
       modelRef: { provider: "anthropic", id: "claude-4" },
       reasoningEffort: null,

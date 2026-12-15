@@ -2,6 +2,7 @@ import { Radio, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
+import { Select } from "@/shared/ui/Select";
 import { BOARD_POST_KINDS } from "../swarmBoardHelpers";
 
 interface SwarmBoardFiltersProps {
@@ -19,6 +20,8 @@ interface SwarmBoardFiltersProps {
   onToggleFollow: () => void;
 }
 
+const ALL_OPTION = "__all__";
+
 export function SwarmBoardFilters({
   searchQuery,
   kindFilter,
@@ -35,6 +38,19 @@ export function SwarmBoardFilters({
 }: SwarmBoardFiltersProps) {
   const { t } = useTranslation("swarm");
 
+  const kindOptions = [
+    { value: ALL_OPTION, label: t("board.allKinds") },
+    ...BOARD_POST_KINDS.map((kind) => ({ value: kind, label: t(`kind.${kind}`) })),
+  ];
+  const senderItems = [
+    { value: ALL_OPTION, label: t("board.allSenders") },
+    ...senderOptions.map((name) => ({ value: name, label: `@${name}` })),
+  ];
+  const recipientItems = [
+    { value: ALL_OPTION, label: t("board.allRecipients") },
+    ...recipientOptions.map((name) => ({ value: name, label: `@${name}` })),
+  ];
+
   return (
     <div className="space-y-2 border-b border-divider px-4 py-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-2">
@@ -48,41 +64,29 @@ export function SwarmBoardFilters({
             onChange={(event) => onSearchChange(event.target.value)}
           />
         </div>
-        <select
+        <Select
           aria-label={t("board.filterKind")}
-          value={kindFilter}
-          onChange={(event) => onKindChange(event.target.value)}
-          className="h-8 rounded-lg border border-border bg-card px-2 text-xs text-ink"
-        >
-          <option value="">{t("board.allKinds")}</option>
-          {BOARD_POST_KINDS.map((kind) => (
-            <option key={kind} value={kind}>{t(`kind.${kind}`)}</option>
-          ))}
-        </select>
+          className="h-8 w-auto min-w-[112px] rounded-lg px-2 text-xs"
+          options={kindOptions}
+          value={kindFilter || ALL_OPTION}
+          onValueChange={(value) => onKindChange(value === ALL_OPTION ? "" : value)}
+        />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <Select
           aria-label={t("board.filterSender")}
-          value={sender}
-          onChange={(event) => onSenderChange(event.target.value)}
-          className="h-8 rounded-lg border border-border bg-card px-2 text-xs text-ink"
-        >
-          <option value="">{t("board.allSenders")}</option>
-          {senderOptions.map((name) => (
-            <option key={name} value={name}>@{name}</option>
-          ))}
-        </select>
-        <select
+          className="h-8 w-auto min-w-[120px] rounded-lg px-2 text-xs"
+          options={senderItems}
+          value={sender || ALL_OPTION}
+          onValueChange={(value) => onSenderChange(value === ALL_OPTION ? "" : value)}
+        />
+        <Select
           aria-label={t("board.filterRecipient")}
-          value={recipient}
-          onChange={(event) => onRecipientChange(event.target.value)}
-          className="h-8 rounded-lg border border-border bg-card px-2 text-xs text-ink"
-        >
-          <option value="">{t("board.allRecipients")}</option>
-          {recipientOptions.map((name) => (
-            <option key={name} value={name}>@{name}</option>
-          ))}
-        </select>
+          className="h-8 w-auto min-w-[128px] rounded-lg px-2 text-xs"
+          options={recipientItems}
+          value={recipient || ALL_OPTION}
+          onValueChange={(value) => onRecipientChange(value === ALL_OPTION ? "" : value)}
+        />
         <Button
           type="button"
           variant={follow ? "primary" : "secondary"}

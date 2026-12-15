@@ -16,7 +16,7 @@ import {
 } from "../swarmPresentation";
 import { SwarmGraphHeader } from "./SwarmGraphHeader";
 import { SwarmGraphPlaybackBar, type PlaybackSpeed } from "./SwarmGraphPlaybackBar";
-import { SwarmGraphSvg } from "./SwarmGraphSvg";
+import { SwarmGraphFlow } from "./SwarmGraphFlow";
 
 interface SwarmGraphTabProps {
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>;
@@ -85,7 +85,7 @@ export function SwarmGraphTab({ members, posts }: SwarmGraphTabProps) {
     const coordinatorLabel = t("graph.coordinator");
     const roleLabel = (role: AppProtocol.SwarmMemberRole) => t(`role.${role}`);
     return viewMode === "hive"
-      ? layoutHiveGraph(members, coordinatorLabel, roleLabel)
+      ? layoutHiveGraph(members, coordinatorLabel, roleLabel, { hideInactive })
       : layoutMentionsGraph(members, edges, coordinatorLabel, roleLabel, { hideInactive });
   }, [viewMode, members, edges, hideInactive, t]);
 
@@ -101,12 +101,10 @@ export function SwarmGraphTab({ members, posts }: SwarmGraphTabProps) {
         viewMode={viewMode}
       />
 
-      <SwarmGraphSvg
+      <SwarmGraphFlow
         currentMaxSeq={effectiveSeq}
         edges={edges}
-        height={layout.height}
         nodes={layout.nodes}
-        width={layout.width}
       />
 
       <SwarmGraphPlaybackBar

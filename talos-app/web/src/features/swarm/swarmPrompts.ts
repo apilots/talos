@@ -13,7 +13,10 @@ export function buildSwarmConfirmPrompt(swarmId: string): string {
   return (
     `Swarm \`${swarmId}\` is confirmed and active.\n` +
     `Act as Coordinator: spawn the planned specialists with \`swarm\` (\`add\`), ` +
-    `coordinate their work via board posts, and call \`swarm\` (\`complete\`) when all objectives and checks pass.`
+    `coordinate their work via board posts, post a brief 1–2 line progress update in the main session ` +
+    `at each milestone (workers spawned, handoff/landing, verification, completion), ` +
+    `leave standing roles (\`verifier\`, \`integrator\`) in \`waiting\` (0 tokens) when completing a turn ` +
+    `rather than \`kill\`ing them, and call \`swarm\` (\`complete\`) when all objectives and checks pass.`
   );
 }
 
@@ -34,7 +37,9 @@ export function buildSwarmResumePrompt(
     `Swarm \`${swarmId}\` resumed on existing board (#${resumedSeq}) for new turn objective: ${objective}\n` +
     `Standing team (asleep until you @mention them): ${team}.\n` +
     `Act as Coordinator: read the board if needed, reuse standing members via \`boardPost\` (@member) ` +
-    `or \`add\` new specialists as needed, and call \`complete\` when this turn's objective is done.`
+    `or \`add\` new specialists as needed, post a brief 1–2 line progress update in the main session ` +
+    `at each milestone (workers spawned, handoff/landing, verification, completion), leave standing roles ` +
+    `(\`verifier\`, \`integrator\`) in \`waiting\` (0 tokens) rather than \`kill\`ing them, and call \`complete\` when this turn's objective is done.`
   );
 }
 

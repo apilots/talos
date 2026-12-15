@@ -6,11 +6,13 @@ export interface RunningMemberItem {
   lastPostSeq: number;
 }
 
-interface CompletionItem {
+export interface CompletionItem {
   name: string;
   role: AppProtocol.SwarmMemberRole;
   done: boolean;
+  failedOrBlocked: boolean;
   activityState?: AppProtocol.SwarmMemberActivityState;
+  landedRev: string | null;
   lastPostSeq: number;
   snippet: string;
 }
@@ -134,12 +136,21 @@ export function deriveCompletionSummary(
     seen.add(spec.name);
     const member = memberByName.get(spec.name);
     const done = isMemberDone(swarm, member, boardPosts, spec.name);
+    const latest = latestMemberPost(spec.name, boardPosts);
+    const failedOrBlocked =
+      !done &&
+      (member?.activityState === "pausedAuth" ||
+        latest?.outcome === "failed" ||
+        latest?.outcome === "blocked" ||
+        swarm.status === "failed");
     items.push({
       name: spec.name,
       role: member?.role ?? spec.role,
       done,
+      failedOrBlocked,
       activityState: member?.activityState,
-      lastPostSeq: member?.lastPostSeq ?? latestMemberPost(spec.name, boardPosts)?.seq ?? 0,
+      landedRev: member?.landedRev ?? null,
+      lastPostSeq: member?.lastPostSeq ?? latest?.seq ?? 0,
       snippet: memberSnippet(spec.name, member, spec, boardPosts),
     });
   }
@@ -147,11 +158,20 @@ export function deriveCompletionSummary(
   for (const member of members) {
     if (seen.has(member.memberName)) continue;
     const done = isMemberDone(swarm, member, boardPosts, member.memberName);
+    const latest = latestMemberPost(member.memberName, boardPosts);
+    const failedOrBlocked =
+      !done &&
+      (member.activityState === "pausedAuth" ||
+        latest?.outcome === "failed" ||
+        latest?.outcome === "blocked" ||
+        swarm.status === "failed");
     items.push({
       name: member.memberName,
       role: member.role,
       done,
+      failedOrBlocked,
       activityState: member.activityState,
+      landedRev: member.landedRev ?? null,
       lastPostSeq: member.lastPostSeq,
       snippet: memberSnippet(member.memberName, member, undefined, boardPosts),
     });

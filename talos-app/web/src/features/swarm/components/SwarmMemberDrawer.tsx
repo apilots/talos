@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { modelRefForKey, modelRefKey, modelSelectionForRef } from "@/features/chat";
 import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
+import { Select } from "@/shared/ui/Select";
 import { canSwitchMemberModel } from "../swarmPresentation";
 
 interface SwarmMemberDrawerProps {
@@ -16,6 +17,8 @@ interface SwarmMemberDrawerProps {
   onSwitchModel: (selection: AppProtocol.ModelSelection) => void;
   onSendMessage: (message: string, onDone: () => void) => void;
 }
+
+const NONE_MODEL = "__none__";
 
 export function SwarmMemberDrawer({
   member,
@@ -29,38 +32,41 @@ export function SwarmMemberDrawer({
   const { t } = useTranslation("swarm");
   const [draft, setDraft] = useState("");
   const currentModelKey = member.modelSelection ? modelRefKey(member.modelSelection.modelRef) : "";
+  const selectValue = currentModelKey || NONE_MODEL;
   const switchable = canSwitchMemberModel(member.activityState);
   const hasCurrentInCatalog = models.some(
     (model) => modelRefKey({ provider: model.provider, id: model.id }) === currentModelKey,
   );
+  const modelOptions = [
+    ...(!hasCurrentInCatalog
+      ? [{ value: selectValue, label: member.modelSelection?.modelRef.id || "—" }]
+      : []),
+    ...models.map((model) => ({
+      value: modelRefKey({ provider: model.provider, id: model.id }),
+      label: model.name,
+    })),
+  ];
 
   return (
     <div
       data-member-drawer={member.memberName}
       className="space-y-2.5 border-t border-divider pt-2.5"
     >
-      <label className="block space-y-1 text-[11px] text-muted">
-        <span>{t("members.modelLabel")}</span>
-        <select
+      <div className="space-y-1 text-[11px] text-muted">
+        <span className="block">{t("members.modelLabel")}</span>
+        <Select
           aria-label={`${t("members.modelLabel")} @${member.memberName}`}
-          className="h-8 w-full rounded-lg border border-border bg-surface px-2 text-xs text-ink disabled:opacity-55"
+          className="h-8 rounded-lg bg-surface px-2 text-xs"
           disabled={!switchable || switchingModel || models.length === 0}
-          title={switchable ? t("members.modelLabel") : t("members.modelSwitchLocked")}
-          value={currentModelKey}
-          onChange={(event) => {
-            const selection = modelSelectionForRef([...models], modelRefForKey(event.target.value));
+          options={modelOptions}
+          value={selectValue}
+          onValueChange={(value) => {
+            if (value === NONE_MODEL) return;
+            const selection = modelSelectionForRef([...models], modelRefForKey(value));
             if (selection) onSwitchModel(selection);
           }}
-        >
-          {!hasCurrentInCatalog ? (
-            <option value={currentModelKey}>{member.modelSelection?.modelRef.id || "—"}</option>
-          ) : null}
-          {models.map((model) => {
-            const value = modelRefKey({ provider: model.provider, id: model.id });
-            return <option key={value} value={value}>{model.name}</option>;
-          })}
-        </select>
-      </label>
+        />
+      </div>
 
       {member.activityState !== "removed" ? (
         <form

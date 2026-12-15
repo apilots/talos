@@ -152,6 +152,7 @@ describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () =>
   });
 
   it("prefers an older active swarm by default and hides + New when viewing a completed swarm alongside a live swarm", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const olderActive: AppProtocol.SwarmSummary = {
       ...completedSwarm,
@@ -177,10 +178,12 @@ describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () =>
     );
 
     expect(await screen.findByText("Live")).toBeVisible();
-    expect(screen.getByLabelText("Select Swarm")).toHaveValue("sw-live-old");
+    const switcher = screen.getByRole("combobox", { name: "Select Swarm" });
+    expect(switcher).toHaveTextContent("Older Live");
     expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("Select Swarm"), { target: { value: "sw-10" } });
+    fireEvent.keyDown(switcher, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "Wave 5" }));
     expect((await screen.findAllByText("Completed")).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
   });

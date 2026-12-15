@@ -1,6 +1,8 @@
+import * as Slider from "@radix-ui/react-slider";
 import { ChevronLeft, ChevronRight, Pause, Play, Radio, SkipBack } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/Button";
+import { Select } from "@/shared/ui/Select";
 
 export type PlaybackSpeed = 1 | 2 | 4;
 
@@ -20,6 +22,12 @@ interface SwarmGraphPlaybackBarProps {
   onResetLive: () => void;
 }
 
+const speedOptions = [
+  { value: "1", label: "1x" },
+  { value: "2", label: "2x" },
+  { value: "4", label: "4x" },
+];
+
 export function SwarmGraphPlaybackBar({
   minSeq,
   maxSeq,
@@ -37,6 +45,11 @@ export function SwarmGraphPlaybackBar({
 }: SwarmGraphPlaybackBarProps) {
   const { t } = useTranslation("swarm");
   const disabled = maxSeq <= 0;
+  const minVal = Math.max(minSeq, 1);
+  const maxVal = Math.max(maxSeq, 1);
+  const sliderMax = Math.max(maxVal, minVal + 1);
+  const sliderDisabled = disabled || maxVal <= minVal;
+  const clampedVal = Math.max(minVal, Math.min(currentSeq, maxVal));
 
   return (
     <div
@@ -57,31 +70,38 @@ export function SwarmGraphPlaybackBar({
         <ChevronRight aria-hidden="true" size={13} />
       </Button>
 
-      <input
-        type="range"
-        aria-label={t("graph.playbackScrubber")}
-        className="mx-1 min-w-[90px] flex-1 accent-brand"
-        disabled={disabled}
-        max={Math.max(maxSeq, 1)}
-        min={Math.max(minSeq, 1)}
-        value={Math.max(minSeq, Math.min(currentSeq, Math.max(maxSeq, 1)))}
-        onChange={(event) => onScrub(Number.parseInt(event.target.value, 10))}
-      />
+      <Slider.Root
+        className="relative mx-1 flex h-5 min-w-[90px] flex-1 touch-none select-none items-center data-[disabled]:opacity-50"
+        disabled={sliderDisabled}
+        max={sliderMax}
+        min={minVal}
+        step={1}
+        value={[clampedVal]}
+        onValueChange={([next]) => {
+          if (!sliderDisabled && typeof next === "number") onScrub(next);
+        }}
+      >
+        <Slider.Track className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-surface">
+          <Slider.Range className="absolute h-full rounded-full bg-brand" />
+        </Slider.Track>
+        <Slider.Thumb
+          aria-disabled={sliderDisabled}
+          aria-label={t("graph.playbackScrubber")}
+          className="block size-3.5 rounded-full border border-brand bg-card shadow-sm transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        />
+      </Slider.Root>
 
       <span className="font-mono text-[11px] text-muted tabular-nums">
         {t("graph.playbackStep", { seq: currentSeq, max: maxSeq })}
       </span>
 
-      <select
+      <Select
         aria-label={t("graph.playbackSpeed")}
-        className="h-7 rounded-md border border-border bg-surface px-1.5 font-mono text-[11px] text-ink"
-        value={speed}
-        onChange={(event) => onSpeedChange(Number.parseInt(event.target.value, 10) as PlaybackSpeed)}
-      >
-        <option value={1}>1x</option>
-        <option value={2}>2x</option>
-        <option value={4}>4x</option>
-      </select>
+        className="h-7 w-auto shrink-0 rounded-md px-2 font-mono text-[11px]"
+        options={speedOptions}
+        value={String(speed)}
+        onValueChange={(value) => onSpeedChange(Number.parseInt(value, 10) as PlaybackSpeed)}
+      />
 
       <Button
         type="button"

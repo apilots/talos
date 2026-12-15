@@ -2,6 +2,7 @@ export const swarmResources = {
   en: {
     title: "Swarm",
     openPanel: "Open Swarm",
+    openSwarmArrow: "Open Swarm →",
     openSwarmPanel: "Open Swarm panel",
     menuLabel: "Swarm overview",
     menuEmpty: "No Swarm started in this chat yet.",
@@ -230,10 +231,17 @@ export const swarmResources = {
       loadFailed: "Unable to load Swarm state.",
       actionFailed: "Swarm action failed.",
     },
+    composerTodo: {
+      running: "{{count}} running",
+      latestPost: "#{{seq}} @{{sender}}: {{body}}",
+      toggleList: "Toggle Swarm checklist",
+      noTasks: "Waiting for coordinator plan…",
+    },
   },
   zh: {
     title: "Swarm",
     openPanel: "打开 Swarm",
+    openSwarmArrow: "打开 Swarm →",
     openSwarmPanel: "打开 Swarm 面板",
     menuLabel: "Swarm 概览",
     menuEmpty: "当前会话尚未启动 Swarm。",
@@ -461,6 +469,12 @@ export const swarmResources = {
     errors: {
       loadFailed: "无法加载 Swarm 状态。",
       actionFailed: "Swarm 操作失败。",
+    },
+    composerTodo: {
+      running: "{{count}} 运行中",
+      latestPost: "#{{seq}} @{{sender}}: {{body}}",
+      toggleList: "展开或收起 Swarm 任务清单",
+      noTasks: "等待协调者生成分工计划…",
     },
   },
 } as const;

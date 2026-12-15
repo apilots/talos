@@ -135,6 +135,7 @@ const swarmSummary = {
 
 describe("SwarmMembersTab", () => {
   it("pins coordinator, groups active/standing-by/retired, filters by search, jumps to board, and opens action drawer", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const onInspect = vi.fn();
     const onJumpToBoardSeq = vi.fn();
@@ -190,13 +191,14 @@ describe("SwarmMembersTab", () => {
 
     const actionButtons = screen.getAllByRole("button", { name: "Actions" });
     fireEvent.click(actionButtons[0]);
-    expect(screen.getByLabelText("Member model @worker-a")).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Member model @worker-a" })).toBeDisabled();
 
     fireEvent.click(screen.getAllByRole("button", { name: "Actions" })[0]);
-    const waitingModelSelect = screen.getByLabelText("Member model @verifier");
+    const waitingModelSelect = screen.getByRole("combobox", { name: "Member model @verifier" });
     await waitFor(() => expect(waitingModelSelect).toBeEnabled());
 
-    fireEvent.change(waitingModelSelect, { target: { value: "anthropic:claude-4" } });
+    fireEvent.keyDown(waitingModelSelect, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "Claude 4" }));
     await waitFor(() =>
       expect(swarmApi.switchMemberModel).toHaveBeenCalledWith({
         swarmId: "sw-1",

@@ -23,6 +23,7 @@ import {
   useManagedWorkerStatus,
   useProductScope,
 } from "@/features/computers";
+import { SwarmComposerTodoBar } from "@/features/swarm";
 import { useAppStore } from "@/shared/store/app-store";
 import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-send-policy";
 import { isDesktopRuntime } from "@/shared/api/desktop-client";
@@ -65,6 +66,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     sessionQuery.error.code === AppProtocol.ErrorCode.ResourceNotFound;
   const scope = useProductScope();
   const selectComputer = useAppStore((state) => state.selectComputer);
+  const openWorkspaceWindow = useAppStore((state) => state.openWorkspaceWindow);
   const { data: sessionComputer, error: sessionComputerError } = useComputer(session?.nodeId);
   const checkManagedTalo = Boolean(
     !talo && (missingSession || session?.sessionKind === "talo" || sessionComputer?.managedWorkerPhase != null),
@@ -279,6 +281,12 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
       </div> : null}
       <div className={view === "conversation" ? "mt-4 shrink-0" : "hidden"}>
         <div className={agentRef ? "agent-composer-slot" : "mx-auto w-full max-w-[920px] px-7 pb-5"}>
+          {!talo && !agentRef && Boolean(sessionId) ? (
+            <SwarmComposerTodoBar
+              sessionId={sessionId}
+              onOpenSwarm={(swarmId) => openWorkspaceWindow({ kind: "swarm", sessionId, swarmId })}
+            />
+          ) : null}
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}

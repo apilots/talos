@@ -21,6 +21,7 @@ import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { cn } from "@/shared/lib/cn";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
+import { Select } from "@/shared/ui/Select";
 
 type SwarmTab = "overview" | "board" | "members" | "graph";
 
@@ -131,21 +132,18 @@ export function SwarmPanel({
       <header className="flex flex-wrap items-center gap-2 border-b border-divider px-4 py-2.5">
         <Network aria-hidden="true" className="shrink-0 text-brand" size={16} />
         {swarms.length > 1 ? (
-          <select
+          <Select
             aria-label={t("selectSwarm")}
-            className="h-7 min-w-0 max-w-56 flex-1 rounded-md border border-border bg-card px-2 text-xs font-medium text-ink"
+            className="h-7 min-w-0 max-w-56 flex-1 rounded-md px-2 text-xs font-medium"
+            options={swarms.map((entry) => ({ value: entry.swarmId, label: entry.title }))}
             value={activeSwarmId ?? ""}
-            onChange={(event) => {
-              setSelectedId(event.target.value);
+            onValueChange={(value) => {
+              setSelectedId(value);
               setInspectedMember(null);
               setFocusedMember(null);
               setJumpBoardSeq(null);
             }}
-          >
-            {swarms.map((entry) => (
-              <option key={entry.swarmId} value={entry.swarmId}>{entry.title}</option>
-            ))}
-          </select>
+          />
         ) : (
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
             {detail?.swarm.title ?? swarms[0]?.title ?? t("title")}

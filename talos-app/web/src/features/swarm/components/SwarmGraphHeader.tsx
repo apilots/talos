@@ -53,41 +53,43 @@ export function SwarmGraphHeader({
         </div>
       </header>
 
-      {viewMode === "mentions" ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-pressed={hideInactive}
-            onClick={onToggleHideInactive}
-            className={cn(
-              "rounded-md border px-2.5 py-1 text-xs font-medium transition",
-              hideInactive
-                ? "border-brand bg-brand/10 text-brand"
-                : "border-border bg-surface text-muted hover:text-ink",
-            )}
-          >
-            {t("graph.hideInactive")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={expandAll}
-            onClick={onToggleExpandAll}
-            className={cn(
-              "rounded-md border px-2.5 py-1 text-xs font-medium transition",
-              expandAll
-                ? "border-brand bg-brand/10 text-brand"
-                : "border-border bg-surface text-muted hover:text-ink",
-            )}
-          >
-            {t("graph.expandAll")}
-          </button>
-          {!expandAll && allMentionCount > 0 ? (
-            <Badge data-graph-all-badge="true" className="px-2 py-0.5 font-mono text-[10px] tabular-nums">
-              {t("graph.allMentionsBadge", { count: allMentionCount })}
-            </Badge>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-pressed={hideInactive}
+          onClick={onToggleHideInactive}
+          className={cn(
+            "rounded-md border px-2.5 py-1 text-xs font-medium transition",
+            hideInactive
+              ? "border-brand bg-brand/10 text-brand"
+              : "border-border bg-surface text-muted hover:text-ink",
+          )}
+        >
+          {t("graph.hideInactive")}
+        </button>
+        {viewMode === "mentions" ? (
+          <>
+            <button
+              type="button"
+              aria-pressed={expandAll}
+              onClick={onToggleExpandAll}
+              className={cn(
+                "rounded-md border px-2.5 py-1 text-xs font-medium transition",
+                expandAll
+                  ? "border-brand bg-brand/10 text-brand"
+                  : "border-border bg-surface text-muted hover:text-ink",
+              )}
+            >
+              {t("graph.expandAll")}
+            </button>
+            {!expandAll && allMentionCount > 0 ? (
+              <Badge data-graph-all-badge="true" className="px-2 py-0.5 font-mono text-[10px] tabular-nums">
+                {t("graph.allMentionsBadge", { count: allMentionCount })}
+              </Badge>
+            ) : null}
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

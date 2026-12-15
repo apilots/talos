@@ -84,6 +84,7 @@ const posts: AppProtocol.SwarmBoardPost[] = [
 
 describe("SwarmBoardTab", () => {
   it("supports filtering, expansion, pagination cursors, and follow toggle", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     swarmApi.listBoard.mockResolvedValue({
       swarmId: "sw-1",
@@ -109,14 +110,16 @@ describe("SwarmBoardTab", () => {
     expect(screen.getByText("[PASS] cargo test -p parser")).toBeVisible();
     expect(screen.getByText("Touched paths: src/parser.rs")).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText("Sender"), { target: { value: "parser" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Sender" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "@parser" }));
     await waitFor(() =>
       expect(swarmApi.listBoard).toHaveBeenLastCalledWith(
         expect.objectContaining({ swarmId: "sw-1", sender: "parser", recipient: null }),
       ),
     );
 
-    fireEvent.change(screen.getByLabelText("Recipient"), { target: { value: "verifier" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Recipient" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "@verifier" }));
     await waitFor(() =>
       expect(swarmApi.listBoard).toHaveBeenLastCalledWith(
         expect.objectContaining({ swarmId: "sw-1", sender: "parser", recipient: "verifier" }),
@@ -181,11 +184,13 @@ describe("SwarmBoardTab", () => {
     fireEvent.click(screen.getByRole("link", { name: "@verifier" }));
     expect(onFocusMember).toHaveBeenCalledWith("verifier");
 
-    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "handoff" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Kind" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "Handoff" }));
     expect(screen.queryByRole("button", { name: "#1" })).toBeNull();
     expect(screen.getByRole("button", { name: "#2" })).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Kind" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "All kinds" }));
     fireEvent.change(screen.getByLabelText("Search board"), { target: { value: "brief" } });
     expect(screen.getByRole("button", { name: "#1" })).toBeVisible();
     expect(screen.getByRole("button", { name: "#2" })).toBeVisible();

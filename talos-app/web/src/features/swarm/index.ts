@@ -1,6 +1,7 @@
 export { SwarmApprovalsBar } from "./components/SwarmApprovalsBar";
 export { SwarmBoardTab } from "./components/SwarmBoardTab";
 export { SwarmCard } from "./components/SwarmCard";
+export { SwarmComposerTodoBar } from "./components/SwarmComposerTodoBar";
 export { SwarmGraphTab } from "./components/SwarmGraphTab";
 export { SwarmMembersTab } from "./components/SwarmMembersTab";
 export { SwarmOverviewTab } from "./components/SwarmOverviewTab";

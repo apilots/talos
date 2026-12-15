@@ -65,7 +65,11 @@ pub(super) fn build_coordinator_wakeup_prompt(
         .collect::<Vec<_>>()
         .join(", ");
     let mut prompt = format!(
-        "Swarm '{}' coordinator wakeup (roster: [{}]):\n\n",
+        "Swarm '{}' coordinator wakeup (roster: [{}]):\n\
+         Progress narration: post a brief 1–2 line progress update in the main session at each milestone \
+         (workers spawned, handoff/landing, verification, completion) so the user sees live progress.\n\
+         Standing team: leave standing roles (`verifier`, `integrator`) in `waiting` (0 tokens) when \
+         completing a turn rather than `kill`ing them.\n\n",
         swarm.title, roster
     );
     let consumed = append_bounded_posts(
@@ -184,4 +188,40 @@ pub(super) fn select_stall_target(
         vec!["@coordinator".into()],
         "Swarm is quiescent with 0 active turns; review board state to dispatch follow-up work or complete the swarm.".into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_coordinator_wakeup_prompt;
+    use talos_store::swarm::SwarmRecord;
+    use talos_types::SwarmStatus;
+
+    #[test]
+    fn coordinator_wakeup_prompt_guides_progress_narration_and_standing_team_preservation() {
+        let swarm = SwarmRecord {
+            swarm_id: "sw-1".into(),
+            user_id: "alice".into(),
+            coordinator_session_id: "sess-1".into(),
+            client_request_id: "req-1".into(),
+            title: "Wave 6".into(),
+            objective: "Polish UX".into(),
+            status: SwarmStatus::Active,
+            plan_confirmed: true,
+            plan_preview: None,
+            max_concurrency: 4,
+            budget: None,
+            latest_seq: 1,
+            coordinator_last_read_seq: 0,
+            coordinator_wakeup_pending: false,
+            last_board_at: None,
+            stall_notified_seq: None,
+            created_at: 1,
+            closed_at: None,
+        };
+        let (prompt, _) = build_coordinator_wakeup_prompt(&swarm, &[], &[]);
+        assert!(prompt.contains("progress update in the main session"));
+        assert!(prompt.contains("verifier"));
+        assert!(prompt.contains("integrator"));
+        assert!(prompt.contains("waiting` (0 tokens)"));
+    }
 }

@@ -2,18 +2,23 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { AppProtocol } from "@talos/sdk-browser";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/shared/i18n/setup";
 import { SwarmGraphTab } from "./SwarmGraphTab";
 import {
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
-  buildCurvedEdgeGeometry,
   layoutHiveGraph,
   layoutMentionsGraph,
   type PositionedGraphNode,
 } from "../swarmGraphLayout";
 import { buildSwarmMentionEdges } from "../swarmPresentation";
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("DOMMatrixReadOnly", class { readonly m22 = 1; });
+  Element.prototype.scrollIntoView = vi.fn();
+});
 
 afterEach(() => {
   cleanup();
@@ -109,49 +114,49 @@ describe("SwarmGraphTab and layout geometry", () => {
       const mentions = layoutMentionsGraph(team, edges, "Coordinator", (role) => role);
       assertNoOverlap(mentions.nodes);
     }
-
-    const forward = buildCurvedEdgeGeometry({ x: 100, y: 100 }, { x: 320, y: 220 }, true);
-    const reverse = buildCurvedEdgeGeometry({ x: 320, y: 220 }, { x: 100, y: 100 }, true);
-    expect(forward.path).toContain("Q ");
-    expect(forward.labelX).not.toBe(reverse.labelX);
   });
 
-  it("toggles Hive/Mentions views, renders curved arrows, and scrubs seq timeline", () => {
-    vi.useFakeTimers();
+  it("renders @xyflow/react nodes, toggles views, and scrubs playback with Radix Slider & Select", async () => {
     const team = [makeMember("worker-a", "worker"), makeMember("verifier", "verifier")];
     render(<SwarmGraphTab members={team} posts={posts} />);
 
     expect(screen.getByRole("button", { name: "Hive" })).toHaveAttribute("aria-pressed", "true");
-    expect(document.querySelectorAll("svg marker")).toHaveLength(3);
-    expect(document.querySelector('[data-graph-edge="verifier->worker-a"] path')).toHaveAttribute("stroke-dasharray", "5 3");
+    expect(document.querySelector(".react-flow")).toBeInTheDocument();
+    expect(document.querySelector('[data-graph-node="worker-a"]')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Mentions" }));
     expect(screen.getByRole("button", { name: "Mentions" })).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Jump to start" }));
     expect(screen.getByText("#1 / #3")).toBeVisible();
-    expect(document.querySelector('[data-graph-edge="verifier->worker-a"]')).toBeNull();
+    expect(screen.queryByText("Changes requested")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Next step" }));
     expect(screen.getByText("#2 / #3")).toBeVisible();
-    expect(document.querySelector('[data-graph-edge="worker-a->verifier"]')).toBeInTheDocument();
+    expect(screen.getByText("Done")).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText("Playback speed"), { target: { value: "2" } });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Playback speed" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "2x" }));
+
+    const scrubber = screen.getByRole("slider", { name: "Board sequence scrubber" });
+    scrubber.focus();
+    fireEvent.keyDown(scrubber, { key: "Home" });
+    expect(screen.getByText("#1 / #3")).toBeVisible();
+
+    vi.useFakeTimers();
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
     act(() => {
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(1000);
     });
     expect(screen.getByText("#3 / #3")).toBeVisible();
-
-    fireEvent.change(screen.getByLabelText("Board sequence scrubber"), { target: { value: "1" } });
-    expect(screen.getByText("#1 / #3")).toBeVisible();
+    vi.useRealTimers();
 
     fireEvent.click(screen.getByRole("button", { name: "Live" }));
     expect(screen.getByText("#3 / #3")).toBeVisible();
-    expect(document.querySelector('[data-graph-edge="verifier->worker-a"]')).toBeInTheDocument();
+    expect(screen.getByText("Changes requested")).toBeVisible();
   });
 
-  it("supports Hide inactive and Expand @all toggles with scaled stroke width and dashed via @all edges", () => {
+  it("shows retired members in Hive by default unless Hide inactive is enabled, and supports Mentions toggles", () => {
     const idleMember = { ...makeMember("idle-bob", "worker"), activityState: "waiting" as const };
     const removedMember = { ...makeMember("retired-sam", "worker"), activityState: "removed" as const };
     const team = [makeMember("worker-a", "worker"), makeMember("verifier", "verifier"), idleMember, removedMember];
@@ -169,34 +174,20 @@ describe("SwarmGraphTab and layout geometry", () => {
         evidence: null,
         createdAt: 4,
       },
-      {
-        swarmId: "sw-1",
-        seq: 5,
-        sender: "worker-a",
-        recipients: ["verifier"],
-        kind: "handoff",
-        outcome: "done",
-        replyToSeq: null,
-        body: "Second handoff",
-        evidence: null,
-        createdAt: 5,
-      },
     ];
 
     render(<SwarmGraphTab members={team} posts={extendedPosts} />);
-    fireEvent.click(screen.getByRole("button", { name: "Mentions" }));
+    const retiredInHive = document.querySelector('[data-graph-node="retired-sam"]');
+    expect(retiredInHive).toBeInTheDocument();
+    expect(retiredInHive).toHaveAttribute("data-retired", "true");
 
+    fireEvent.click(screen.getByRole("button", { name: "Hide inactive" }));
+    expect(document.querySelector('[data-graph-node="retired-sam"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hide inactive" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Mentions" }));
     expect(screen.getByText("@all · 1")).toBeVisible();
     expect(document.querySelector('[data-graph-node="idle-bob"]')).toBeInTheDocument();
-    expect(document.querySelector('[data-via-all="true"]')).toBeNull();
-
-    const heavyWidth = Number(
-      document.querySelector('[data-graph-edge="worker-a->verifier"] path')?.getAttribute("stroke-width"),
-    );
-    const singleWidth = Number(
-      document.querySelector('[data-graph-edge="coordinator->worker-a"] path')?.getAttribute("stroke-width"),
-    );
-    expect(heavyWidth).toBeGreaterThan(singleWidth);
 
     fireEvent.click(screen.getByRole("button", { name: "Hide inactive" }));
     expect(document.querySelector('[data-graph-node="idle-bob"]')).toBeNull();
@@ -204,10 +195,6 @@ describe("SwarmGraphTab and layout geometry", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Expand @all" }));
     expect(screen.queryByText("@all · 1")).toBeNull();
-    expect(document.querySelector('[data-graph-edge="coordinator->verifier"][data-via-all="true"] path')).toHaveAttribute(
-      "stroke-dasharray",
-      "5 3",
-    );
     expect(screen.getAllByText("via @all").length).toBeGreaterThan(0);
   });
 });

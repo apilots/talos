@@ -129,6 +129,7 @@ const posts: AppProtocol.SwarmBoardPost[] = [
 describe("SwarmMenu and SwarmPanel", () => {
   it("opens independent swarm workspace window, shows live pill, tab counts, overview sections, and navigates tabs", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("DOMMatrixReadOnly", class { readonly m22 = 1; });
     const store = useAppStore.getState();
     store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, false);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

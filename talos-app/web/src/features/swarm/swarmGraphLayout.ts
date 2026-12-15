@@ -10,6 +10,8 @@ export interface PositionedGraphNode {
   x: number;
   y: number;
   tone: "brand" | "success" | "warning" | "danger" | "default";
+  activityState?: AppProtocol.SwarmMemberActivityState;
+  retired?: boolean;
 }
 
 export interface GraphLayoutResult {
@@ -18,14 +20,8 @@ export interface GraphLayoutResult {
   height: number;
 }
 
-export interface CurvedEdgeGeometry {
-  path: string;
-  labelX: number;
-  labelY: number;
-}
-
-export const GRAPH_NODE_WIDTH = 126;
-export const GRAPH_NODE_HEIGHT = 42;
+export const GRAPH_NODE_WIDTH = 136;
+export const GRAPH_NODE_HEIGHT = 48;
 
 function roleSortOrder(role: AppProtocol.SwarmMemberRole): number {
   switch (role) {
@@ -38,16 +34,22 @@ function roleSortOrder(role: AppProtocol.SwarmMemberRole): number {
   }
 }
 
+export interface GraphLayoutOptions {
+  hideInactive?: boolean;
+}
+
 export function layoutHiveGraph(
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
   coordinatorLabel: string,
   roleLabel: (role: AppProtocol.SwarmMemberRole) => string,
+  options?: GraphLayoutOptions,
 ): GraphLayoutResult {
-  const activeMembers = [...members]
-    .filter((member) => member.activityState !== "removed")
+  const hideInactive = Boolean(options?.hideInactive);
+  const visibleMembers = [...members]
+    .filter((member) => !hideInactive || member.activityState !== "removed")
     .sort((a, b) => roleSortOrder(a.role) - roleSortOrder(b.role) || a.memberName.localeCompare(b.memberName));
 
-  const ringCount = activeMembers.length <= 6 ? 1 : 1 + Math.ceil((activeMembers.length - 6) / 12);
+  const ringCount = visibleMembers.length <= 6 ? 1 : 1 + Math.ceil((visibleMembers.length - 6) / 12);
   const maxRx = ringCount === 1 ? 195 : 195 + (ringCount - 1) * 145;
   const maxRy = ringCount === 1 ? 135 : 135 + (ringCount - 1) * 105;
   const width = Math.max(640, Math.ceil(maxRx * 2 + GRAPH_NODE_WIDTH + 80));
@@ -68,9 +70,9 @@ export function layoutHiveGraph(
 
   let offset = 0;
   let ringIndex = 0;
-  while (offset < activeMembers.length) {
+  while (offset < visibleMembers.length) {
     const capacity = ringIndex === 0 ? 6 : 12;
-    const slice = activeMembers.slice(offset, offset + capacity);
+    const slice = visibleMembers.slice(offset, offset + capacity);
     const rx = 195 + ringIndex * 145;
     const ry = 135 + ringIndex * 105;
     const angleOffset = ringIndex % 2 === 0 ? -Math.PI / 2 : -Math.PI / 2 + Math.PI / capacity;
@@ -85,6 +87,8 @@ export function layoutHiveGraph(
         x: Math.round(cx + Math.cos(angle) * rx),
         y: Math.round(cy + Math.sin(angle) * ry),
         tone: memberActivityTone(member.activityState),
+        activityState: member.activityState,
+        retired: member.activityState === "removed",
       });
     });
 
@@ -95,16 +99,12 @@ export function layoutHiveGraph(
   return { nodes, width, height };
 }
 
-export interface MentionsLayoutOptions {
-  hideInactive?: boolean;
-}
-
 export function layoutMentionsGraph(
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
   edges: ReadonlyArray<SwarmMentionEdge>,
   coordinatorLabel: string,
   roleLabel: (role: AppProtocol.SwarmMemberRole) => string,
-  options?: MentionsLayoutOptions,
+  options?: GraphLayoutOptions,
 ): GraphLayoutResult {
   const memberMap = new Map(members.map((member) => [member.memberName, member]));
   const hideInactive = Boolean(options?.hideInactive);
@@ -170,59 +170,11 @@ export function layoutMentionsGraph(
       x: Math.round(cx + Math.cos(angle) * rx),
       y: Math.round(cy + Math.sin(angle) * ry),
       tone,
+      ...(member ? { activityState: member.activityState, retired: member.activityState === "removed" } : {}),
     };
   });
 
   return { nodes, width, height };
-}
-
-function clipToNodeBorder(
-  cx: number,
-  cy: number,
-  ux: number,
-  uy: number,
-  padding: number,
-): { x: number; y: number } {
-  const halfW = GRAPH_NODE_WIDTH / 2 + padding;
-  const halfH = GRAPH_NODE_HEIGHT / 2 + padding;
-  const tx = Math.abs(ux) > 1e-6 ? halfW / Math.abs(ux) : Number.POSITIVE_INFINITY;
-  const ty = Math.abs(uy) > 1e-6 ? halfH / Math.abs(uy) : Number.POSITIVE_INFINITY;
-  const t = Math.min(tx, ty);
-  return { x: cx + ux * t, y: cy + uy * t };
-}
-
-export function buildCurvedEdgeGeometry(
-  from: { x: number; y: number },
-  to: { x: number; y: number },
-  hasReverse: boolean,
-): CurvedEdgeGeometry {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 1) {
-    const topY = from.y - GRAPH_NODE_HEIGHT / 2 - 4;
-    return {
-      path: `M ${from.x - 16} ${topY} C ${from.x - 28} ${topY - 34}, ${from.x + 28} ${topY - 34}, ${from.x + 16} ${topY}`,
-      labelX: from.x,
-      labelY: topY - 30,
-    };
-  }
-
-  const ux = dx / dist;
-  const uy = dy / dist;
-  const nx = -uy;
-  const ny = ux;
-  const start = clipToNodeBorder(from.x, from.y, ux, uy, 2);
-  const end = clipToNodeBorder(to.x, to.y, -ux, -uy, 6);
-  const curveOffset = hasReverse ? 28 : 16;
-  const ctrlX = (start.x + end.x) / 2 + nx * curveOffset;
-  const ctrlY = (start.y + end.y) / 2 + ny * curveOffset;
-
-  return {
-    path: `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`,
-    labelX: Math.round(0.25 * start.x + 0.5 * ctrlX + 0.25 * end.x),
-    labelY: Math.round(0.25 * start.y + 0.5 * ctrlY + 0.25 * end.y),
-  };
 }
 
 export function filterPostsUpToSeq(
