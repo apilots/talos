@@ -186,7 +186,8 @@ if ! tui_wait_for_text "${TUI_SESSION_NAME}" "Choose what Talos is allowed to do
   echo "CASE tui_permissions_picker FAIL"
   exit 1
 fi
-tmux send-keys -t "${TUI_SESSION_NAME}" Up Up Enter >/dev/null
+# A fresh session starts on Worker default, one row above Ask for approval.
+tmux send-keys -t "${TUI_SESSION_NAME}" Down Enter >/dev/null
 for _ in $(seq 1 80); do
   effective_mode="$(sqlite3 -cmd ".timeout 5000" "${DATABASE_PATH}" "select json_extract(conf_json, '$.userPermissionMode') from sessions where session_key='${session_id}';")"
   if [[ "${effective_mode}" == "askForApproval" ]]; then
