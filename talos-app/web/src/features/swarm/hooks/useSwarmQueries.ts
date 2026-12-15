@@ -3,6 +3,12 @@ import type { AppProtocol } from "@talos/sdk-browser";
 import { getTalosClient } from "@/shared/api/client";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
+import {
+  buildSwarmConfirmPrompt,
+  buildSwarmResumePrompt,
+  buildSwarmStartPrompt,
+  dispatchCoordinatorTurnBestEffort,
+} from "../swarmPrompts";
 
 export type SwarmBoardQueryParams = {
   afterSeq?: number | null;
@@ -111,14 +117,19 @@ export function useInvalidateSwarm(sessionId: string) {
 export function useStartSwarmMutation(sessionId: string) {
   const invalidate = useInvalidateSwarm(sessionId);
   return useMutation({
-    mutationFn: async (request: Omit<AppProtocol.SwarmStartRequest, "coordinatorSessionId" | "clientRequestId"> & { clientRequestId?: string }) => {
+    mutationFn: async (
+      request: Omit<AppProtocol.SwarmStartRequest, "coordinatorSessionId" | "clientRequestId"> & {
+        clientRequestId?: string;
+        dispatchCoordinatorTurn?: boolean;
+      },
+    ) => {
       const client = await getTalosClient({ sessionId });
       const clientRequestId =
         request.clientRequestId ??
         (typeof globalThis.crypto?.randomUUID === "function"
           ? `swarm_${globalThis.crypto.randomUUID()}`
           : `swarm_${Date.now()}_${Math.random().toString(36).slice(2)}`);
-      return client.swarms.start({
+      const response = await client.swarms.start({
         coordinatorSessionId: sessionId,
         clientRequestId,
         title: request.title ?? null,
@@ -126,6 +137,14 @@ export function useStartSwarmMutation(sessionId: string) {
         maxConcurrency: request.maxConcurrency ?? null,
         budget: request.budget ?? null,
       });
+      if (request.dispatchCoordinatorTurn !== false) {
+        await dispatchCoordinatorTurnBestEffort(
+          client,
+          sessionId,
+          buildSwarmStartPrompt(response.swarm.swarmId, request.objective),
+        );
+      }
+      return response;
     },
     onSuccess: async (response) => {
       await invalidate(response.swarm.swarmId);
@@ -136,15 +155,29 @@ export function useStartSwarmMutation(sessionId: string) {
 export function useResumeSwarmMutation(sessionId: string) {
   const invalidate = useInvalidateSwarm(sessionId);
   return useMutation({
-    mutationFn: async (request: AppProtocol.SwarmResumeRequest) => {
+    mutationFn: async (request: AppProtocol.SwarmResumeRequest & { dispatchCoordinatorTurn?: boolean }) => {
       const client = await getTalosClient({ sessionId });
-      return client.swarms.resume({
+      const response = await client.swarms.resume({
         swarmId: request.swarmId,
         title: request.title ?? null,
         objective: request.objective,
         maxConcurrency: request.maxConcurrency ?? null,
         budget: request.budget ?? null,
       });
+      if (request.dispatchCoordinatorTurn !== false) {
+        await dispatchCoordinatorTurnBestEffort(
+          client,
+          sessionId,
+          buildSwarmResumePrompt(
+            response.swarm.swarmId,
+            request.objective,
+            response.standingMembers,
+            response.swarm.status,
+            response.resumedSeq,
+          ),
+        );
+      }
+      return response;
     },
     onSuccess: async (response) => {
       await invalidate(response.swarm.swarmId);
@@ -155,9 +188,19 @@ export function useResumeSwarmMutation(sessionId: string) {
 export function useConfirmSwarmMutation(sessionId: string) {
   const invalidate = useInvalidateSwarm(sessionId);
   return useMutation({
-    mutationFn: async (swarmId: string) => {
+    mutationFn: async (input: string | { swarmId: string; dispatchCoordinatorTurn?: boolean }) => {
+      const swarmId = typeof input === "string" ? input : input.swarmId;
+      const dispatch = typeof input === "string" ? true : input.dispatchCoordinatorTurn !== false;
       const client = await getTalosClient({ sessionId });
-      return client.swarms.confirm({ swarmId });
+      const response = await client.swarms.confirm({ swarmId });
+      if (dispatch) {
+        await dispatchCoordinatorTurnBestEffort(
+          client,
+          sessionId,
+          buildSwarmConfirmPrompt(response.swarm.swarmId),
+        );
+      }
+      return response;
     },
     onSuccess: async (response) => {
       await invalidate(response.swarm.swarmId);

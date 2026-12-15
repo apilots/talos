@@ -53,6 +53,17 @@ impl TuiApp {
                 self.swarm_panel.observe_summary(&res.swarm);
                 self.push_system_notice(render::format_confirm_result(&res.swarm));
                 self.push_right_event(format!("swarm confirmed: {}", res.swarm.swarm_id));
+                if !self.in_flight && !self.close_in_progress {
+                    let prompt = format!(
+                        "Swarm `{}` is confirmed and active.\n\
+                         Act as Coordinator: spawn the planned specialists with `swarm` (`add`), \
+                         coordinate their work via board posts, and call `swarm` (`complete`) when all objectives and checks pass.",
+                        res.swarm.swarm_id
+                    );
+                    let _ = self
+                        .send_user_message_with_skills(prompt, Vec::new(), Vec::new())
+                        .await?;
+                }
                 Ok(())
             }
             SwarmSubcommand::Status { swarm_id } => {

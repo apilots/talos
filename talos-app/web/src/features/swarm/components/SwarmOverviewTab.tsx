@@ -111,7 +111,7 @@ export function SwarmOverviewTab({
         {needsConfirmation || canCancel ? (
           <div className="mt-3 flex flex-wrap gap-2">
             {needsConfirmation ? (
-              <Button type="button" variant="primary" className="h-8 px-3 py-1 text-xs" disabled={confirming} onClick={onConfirm}>
+              <Button type="button" variant="primary" className="h-8 px-3 py-1 text-xs" disabled={confirming || !plan} onClick={onConfirm}>
                 <Check aria-hidden="true" size={13} />
                 {confirming ? t("card.confirming") : t("overview.confirmPlan")}
               </Button>

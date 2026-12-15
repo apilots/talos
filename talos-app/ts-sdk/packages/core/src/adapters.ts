@@ -283,6 +283,14 @@ const gitPlacementActions: Record<import("./generated/app-protocol").GitPlacemen
   branch: true, worktree: true, bind: true, remove: true, checkout: true,
 };
 
+const swarmCardStatuses: Record<import("./generated/app-protocol").SwarmStatus, true> = {
+  pendingConfirmation: true,
+  active: true,
+  completed: true,
+  cancelled: true,
+  failed: true,
+};
+
 function validateSystemNotice(notice: import("./generated/app-protocol").AgentSystemNotice): void {
   if (!notice || !["info", "warning", "error"].includes(notice.level)) throw new Error("Invalid Talos notice level.");
   if (notice.content?.type === "error") {
@@ -311,6 +319,27 @@ function validateSystemNotice(notice: import("./generated/app-protocol").AgentSy
       !(status.checkout === null || typeof status.checkout === "string")
     )) {
       throw new Error("Invalid Talos Git placement status.");
+    }
+  } else if (notice.content?.type === "swarmCard") {
+    const data = notice.content.data;
+    const isCount = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+    if (
+      !data
+      || typeof data !== "object"
+      || typeof data.swarmId !== "string"
+      || typeof data.title !== "string"
+      || typeof data.objective !== "string"
+      || typeof data.status !== "string"
+      || !Object.hasOwn(swarmCardStatuses, data.status)
+      || typeof data.planConfirmed !== "boolean"
+      || !isCount(data.memberCount)
+      || !isCount(data.workingCount)
+      || !isCount(data.waitingCount)
+      || !isCount(data.pausedApprovalCount)
+      || !isCount(data.latestSeq)
+      || (data.summary !== undefined && data.summary !== null && typeof data.summary !== "string")
+    ) {
+      throw new Error("Invalid Talos Swarm card notice.");
     }
   } else if (notice.content?.type !== "text" || typeof notice.content.data !== "string") {
     throw new Error("Invalid Talos notice content.");

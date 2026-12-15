@@ -145,7 +145,10 @@ describe("useChatSessionComposer /swarm shortcut", () => {
       ),
     );
     expect(swarmApi.resume).not.toHaveBeenCalled();
-    expect(sendTurn).not.toHaveBeenCalled();
+    expect(sendTurn).toHaveBeenCalledWith(
+      {},
+      expect.stringContaining("Swarm `sw-99` is pending confirmation for objective: Refactor auth module in parallel"),
+    );
     expect(invalidateSpy).toHaveBeenCalled();
     expect(setDraft).toHaveBeenCalledWith("");
     expect(
@@ -163,7 +166,7 @@ describe("useChatSessionComposer /swarm shortcut", () => {
       resumedSeq: 4,
       standingMembers: ["worker-a"],
     });
-    const { result, setDraft, invalidateSpy } = setupComposer("/swarm Round 2 audit");
+    const { result, setDraft, sendTurn, invalidateSpy } = setupComposer("/swarm Round 2 audit");
 
     await act(async () => {
       await result.current.props.onSend([]);
@@ -175,6 +178,10 @@ describe("useChatSessionComposer /swarm shortcut", () => {
       ),
     );
     expect(swarmApi.start).not.toHaveBeenCalled();
+    expect(sendTurn).toHaveBeenCalledWith(
+      {},
+      expect.stringContaining("Swarm `sw-prev` resumed on existing board (#4) for new turn objective: Round 2 audit"),
+    );
     expect(invalidateSpy).toHaveBeenCalled();
     expect(setDraft).toHaveBeenCalledWith("");
     expect(
@@ -186,7 +193,7 @@ describe("useChatSessionComposer /swarm shortcut", () => {
 
   it("forces a fresh Swarm via start on /swarm new <objective> even when reusable swarm exists", async () => {
     swarmApi.start.mockResolvedValue({ swarm: { ...baseSwarm, swarmId: "sw-fresh" } });
-    const { result, setDraft } = setupComposer("/swarm new Independent investigation");
+    const { result, setDraft, sendTurn } = setupComposer("/swarm new Independent investigation");
 
     await act(async () => {
       await result.current.props.onSend([]);
@@ -202,6 +209,10 @@ describe("useChatSessionComposer /swarm shortcut", () => {
     );
     expect(swarmApi.list).not.toHaveBeenCalled();
     expect(swarmApi.resume).not.toHaveBeenCalled();
+    expect(sendTurn).toHaveBeenCalledWith(
+      {},
+      expect.stringContaining("Swarm `sw-fresh` is pending confirmation for objective: Independent investigation"),
+    );
     expect(setDraft).toHaveBeenCalledWith("");
   });
 

@@ -3,7 +3,13 @@ import { automationRequestError, prepareAutomationMessage } from "@/features/aut
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useProductScope } from "@/features/computers";
-import { isLiveSwarmStatus, useInvalidateSwarm, useResumeSwarmMutation } from "@/features/swarm";
+import {
+  buildSwarmResumePrompt,
+  buildSwarmStartPrompt,
+  isLiveSwarmStatus,
+  useInvalidateSwarm,
+  useResumeSwarmMutation,
+} from "@/features/swarm";
 import { getTalosClient } from "@/shared/api/client";
 import { useAppStore } from "@/shared/store/app-store";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
@@ -248,10 +254,24 @@ export function useChatSessionComposer({
               preferredSwarm.status === "failed" ||
               preferredSwarm.status === "cancelled");
           if (canReuse) {
-            const resumed = await resumeSwarm.mutateAsync({ swarmId: preferredSwarm.swarmId, objective });
+            const resumed = await resumeSwarm.mutateAsync({
+              swarmId: preferredSwarm.swarmId,
+              objective,
+              dispatchCoordinatorTurn: false,
+            });
             if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
             openWorkspaceWindow?.({ kind: "swarm", sessionId, swarmId: resumed.swarm.swarmId });
             chat.setDraft("");
+            await chat.sendTurn(
+              {},
+              buildSwarmResumePrompt(
+                resumed.swarm.swarmId,
+                objective,
+                resumed.standingMembers,
+                resumed.swarm.status,
+                resumed.resumedSeq,
+              ),
+            );
             return;
           }
         }
@@ -271,6 +291,7 @@ export function useChatSessionComposer({
         await invalidateSwarm(response.swarm.swarmId);
         openWorkspaceWindow?.({ kind: "swarm", sessionId, swarmId: response.swarm.swarmId });
         chat.setDraft("");
+        await chat.sendTurn({}, buildSwarmStartPrompt(response.swarm.swarmId, objective));
         return;
       }
       const prepared = await prepareAutomationMessage(text, mode, nodeId, managedTalo);

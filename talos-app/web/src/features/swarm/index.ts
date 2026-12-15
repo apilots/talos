@@ -15,4 +15,8 @@ export {
   useSwarmDetailQuery,
   useSwarmListQuery,
 } from "./hooks/useSwarmQueries";
+export {
+  buildSwarmResumePrompt,
+  buildSwarmStartPrompt,
+} from "./swarmPrompts";
 export { swarmStatusTone } from "./swarmPresentation";

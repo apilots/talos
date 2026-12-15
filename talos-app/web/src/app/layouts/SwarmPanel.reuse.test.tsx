@@ -19,6 +19,8 @@ const swarmApi = vi.hoisted(() => ({
   switchMemberModel: vi.fn(),
 }));
 
+const turnsStart = vi.hoisted(() => vi.fn());
+
 vi.mock("@/shared/api/client", async (original) => ({
   ...(await original<typeof import("@/shared/api/client")>()),
   getTalosClient: () =>
@@ -30,13 +32,14 @@ vi.mock("@/shared/api/client", async (original) => ({
         history: () => Promise.resolve({ data: [], nextCursor: null, lastStableEventId: null }),
         activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: null, lastCompletedEventSeq: 0 }),
       },
-      turns: { events: () => new Promise(() => undefined), input: vi.fn() },
+      turns: { events: () => new Promise(() => undefined), input: vi.fn(), start: turnsStart },
     }),
 }));
 
 afterEach(async () => {
   cleanup();
   Object.values(swarmApi).forEach((fn) => fn.mockReset());
+  turnsStart.mockReset();
   await i18n.changeLanguage("en");
 });
 
@@ -180,5 +183,58 @@ describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () =>
     fireEvent.change(screen.getByLabelText("Select Swarm"), { target: { value: "sw-10" } });
     expect((await screen.findAllByText("Completed")).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
+  });
+
+  it("disables Confirm until planPreview arrives and dispatches coordinator turn on confirm & resume", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const pendingNoPlan: AppProtocol.SwarmSummary = {
+      ...completedSwarm,
+      swarmId: "sw-pend",
+      status: "pendingConfirmation",
+      planConfirmed: false,
+      planPreview: null,
+    };
+    const pendingWithPlan: AppProtocol.SwarmSummary = {
+      ...pendingNoPlan,
+      planPreview: {
+        objective: "Write notes",
+        successCriteria: ["Files exist"],
+        members: [],
+        maxConcurrency: 2,
+        budget: null,
+        costWarning: null,
+        rationale: null,
+      },
+    };
+    swarmApi.list.mockResolvedValue({ swarms: [pendingNoPlan] });
+    swarmApi.get.mockResolvedValue({ swarm: pendingNoPlan, members: [], pendingApprovalCount: 0 });
+    swarmApi.listBoard.mockResolvedValue({ swarmId: "sw-pend", latestSeq: 0, posts: [], hasMore: false });
+    swarmApi.confirm.mockResolvedValue({ swarm: { ...pendingWithPlan, status: "active", planConfirmed: true } });
+    turnsStart.mockResolvedValue({ turnId: "t-1", messageId: "m-1" });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmPanel sessionId="root" visible />
+      </QueryClientProvider>,
+    );
+
+    const confirmBtn = await screen.findByRole("button", { name: "Confirm & start Swarm" });
+    expect(confirmBtn).toBeDisabled();
+
+    swarmApi.get.mockResolvedValue({ swarm: pendingWithPlan, members: [], pendingApprovalCount: 0 });
+    await queryClient.invalidateQueries();
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <SwarmPanel sessionId="root" visible />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm & start Swarm" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & start Swarm" }));
+    await waitFor(() => expect(swarmApi.confirm).toHaveBeenCalledWith({ swarmId: "sw-pend" }));
+    await waitFor(() => expect(turnsStart).toHaveBeenCalledTimes(1));
+    const startedTurn = turnsStart.mock.calls[0]?.[0] as { sessionId?: string; input?: { content?: Array<{ text?: string }> } };
+    expect(startedTurn.sessionId).toBe("root");
+    expect(startedTurn.input?.content?.[0]?.text).toContain("Swarm `sw-pend` is confirmed and active");
   });
 });

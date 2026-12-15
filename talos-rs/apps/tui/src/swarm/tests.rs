@@ -107,6 +107,8 @@ async fn swarm_start_and_confirm_flow_uses_session_and_displays_guidance() {
     assert!(transcript.contains("[PendingConfirmation]"));
     assert!(transcript.contains("/swarm confirm swarm_1"));
 
+    // Simulate coordinator planning turn completion before user confirms.
+    app.in_flight = false;
     // Confirm without explicit swarm_id resolves active session swarm.
     app.execute_command("/swarm confirm").await.unwrap();
     {
@@ -119,6 +121,7 @@ async fn swarm_start_and_confirm_flow_uses_session_and_displays_guidance() {
     let transcript = interactive_transcript_text(&app);
     assert!(transcript.contains("Swarm confirmed:"));
     assert!(transcript.contains("[Active]"));
+    assert!(transcript.contains("is confirmed and active"));
 }
 
 #[tokio::test]
