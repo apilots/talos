@@ -436,6 +436,7 @@ fn waiting_input_line(session_id: &str, turn_id: &str, pending: &AgentPendingInp
                 }
                 UserActionParams::ExternalPermission(params) => ("external_permission", params.title.as_str()),
                 UserActionParams::Question(_) => ("question", "AskUserQuestion"),
+                UserActionParams::Form(params) => ("form", params.title.as_str()),
                 UserActionParams::DynamicToolResult(params) => {
                     ("user_action", params.tool_name.as_str())
                 }

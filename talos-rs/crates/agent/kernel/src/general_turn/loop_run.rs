@@ -407,17 +407,16 @@ async fn apply_general_turn_resume(
                 },
             );
         }
-        talos_types::UserActionResponse::Question(_) => {
-            user_action_responses.insert(resume.call_id.clone(), resume.response);
+        talos_types::UserActionResponse::Question(_)
+        | talos_types::UserActionResponse::Form(_)
+        | talos_types::UserActionResponse::SandboxApproval(_) => {
+            user_action_responses.insert(resume.call_id.clone(), resume.response.clone());
         }
         talos_types::UserActionResponse::ExternalPermission(_) => {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 "Kernel does not support external permission responses",
             ));
-        }
-        talos_types::UserActionResponse::SandboxApproval(_) => {
-            user_action_responses.insert(resume.call_id.clone(), resume.response.clone());
         }
     }
     let mut remaining_tool_calls = vec![FunctionCall::new(

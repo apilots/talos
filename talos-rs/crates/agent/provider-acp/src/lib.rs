@@ -50,6 +50,8 @@ pub struct AcpProviderParams {
 pub struct AcpProvider {
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
+    v1_concurrent_prompt: bool,
+    capabilities: AgentCapabilities,
     inner: Arc<ProviderInner>,
 }
 
@@ -63,7 +65,6 @@ struct ProviderInner {
     save_file: files::SaveFile,
     file_limits: talos_config::FileStorageLimits,
     memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
-    capabilities: AgentCapabilities,
     started: Mutex<Option<StartedProvider>>,
 }
 
@@ -83,7 +84,7 @@ impl ProviderInner {
             .and_then(connection::Connection::handle)
     }
 
-    async fn handle(&self) -> AgentResult<connection::Handle> {
+    async fn handle(&self, v1_concurrent_prompt: bool) -> AgentResult<connection::Handle> {
         let mut started = self.started.lock().await;
         let provider = started.as_mut().ok_or_else(|| {
             TalosError::new(
@@ -101,6 +102,7 @@ impl ProviderInner {
         let connection = connection::Connection::start(
             self.launch.clone(),
             self.allow_v1,
+            v1_concurrent_prompt,
             provider.control.clone(),
         )
         .await?;
@@ -135,6 +137,18 @@ impl AcpProvider {
     /// Opt in when closing a Session alone can leave detached shells behind.
     pub fn with_terminal_stop_grace(mut self, grace: std::time::Duration) -> Self {
         self.terminal_stop_grace = Some(grace);
+        self
+    }
+
+    /// Opt in when the ACP agent supports explicit `/compact` context compaction.
+    pub fn supports_compaction(mut self) -> Self {
+        self.capabilities.context_compaction = true;
+        self
+    }
+
+    /// Opt in when a V1 ACP agent accepts concurrent prompts for mid-Turn steering.
+    pub fn with_v1_concurrent_prompt(mut self) -> Self {
+        self.v1_concurrent_prompt = true;
         self
     }
 
@@ -185,6 +199,19 @@ impl AcpProvider {
         Ok(Self {
             discover_on_new: false,
             terminal_stop_grace: None,
+            v1_concurrent_prompt: false,
+            capabilities: AgentCapabilities {
+                rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
+                dynamic_input: true,
+                context_compaction: false,
+                native_sessions: true,
+                user_actions: vec![
+                    AgentUserActionKind::ExternalPermission,
+                    AgentUserActionKind::Question,
+                    AgentUserActionKind::Form,
+                ],
+                ..AgentCapabilities::default()
+            },
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
                 allow_v1,
@@ -197,16 +224,6 @@ impl AcpProvider {
                 save_file: params.save_file,
                 file_limits: params.file_limits,
                 memory_reader: params.memory_reader,
-                capabilities: AgentCapabilities {
-                    rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
-                    dynamic_input: true,
-                    native_sessions: true,
-                    user_actions: vec![
-                        AgentUserActionKind::ExternalPermission,
-                        AgentUserActionKind::Question,
-                    ],
-                    ..AgentCapabilities::default()
-                },
                 started: Mutex::new(None),
             }),
         })
@@ -217,7 +234,7 @@ impl AgentProvider for AcpProvider {
     type Session = AcpSession;
 
     fn capabilities(&self) -> &AgentCapabilities {
-        &self.inner.capabilities
+        &self.capabilities
     }
 
     async fn supports_dynamic_input(&self) -> bool {
@@ -247,7 +264,7 @@ impl AgentProvider for AcpProvider {
         agent_id: &str,
         session_id: Option<&str>,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
-        let connection = self.inner.handle().await?;
+        let connection = self.inner.handle(self.v1_concurrent_prompt).await?;
         let binding = if let Some(session_id) = session_id {
             let path = binding::path(
                 &self.inner.state_root,
@@ -301,7 +318,7 @@ impl AgentProvider for AcpProvider {
             agent_input.push(ModelInputKind::File);
         }
         let (models, reasoning_effort) =
-            configuration::models(&self.inner.provider_id, &agent_options, &agent_input);
+            configuration::models_for(&self.inner, workspace, &agent_options, &agent_input);
         Ok(Some(talos_types::ModelListResponse {
             permission_modes,
             default_permission_mode,
@@ -330,6 +347,7 @@ impl AgentProvider for AcpProvider {
             control,
             self.inner.clone(),
             self.terminal_stop_grace,
+            self.v1_concurrent_prompt,
         ))
     }
 

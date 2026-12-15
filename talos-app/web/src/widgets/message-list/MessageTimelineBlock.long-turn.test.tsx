@@ -29,11 +29,7 @@ it("bounds mounted steps and reaches the earliest step across the final partial 
   expect(screen.queryByRole("button", { name: /earlier steps/ })).toBeNull();
 });
 
-it("keeps an unanswered question visible and preserves its draft when activity is toggled", async () => {
-  const action = {
-    actionId: "question", itemId: "question", callId: "question", state: "pending" as const,
-    params: { type: "question" as const, params: { header: "Continue", question: "What next?", options: [] } },
-  };
+it("keeps a waitingForInput step visible when activity is toggled", async () => {
   render(<MessageTimelineBlock block={{
     id: "question-turn", kind: "timeline", live: true,
     items: [
@@ -41,20 +37,14 @@ it("keeps an unanswered question visible and preserves its draft when activity i
       { itemId: "question", kind: "tool_call", phase: "acting", status: "waitingForInput",
         callId: "question", toolName: "AskQuestion", arguments: null, progress: [], startedAtMs: 0 },
     ],
-  }} pendingUserAction={action}
-    renderUserAction={() => <textarea aria-label="Answer" defaultValue="" />}
-    copiedLabel="Copied" copyLabel="Copy" helpfulLabel="Helpful" notHelpfulLabel="Not helpful" />);
-  const answer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Answer" });
-  expect(answer.closest("details")).toBeNull();
+  }} copiedLabel="Copied" copyLabel="Copy" helpfulLabel="Helpful" notHelpfulLabel="Not helpful" />);
   expect(screen.getByText("Waiting for input")).toBeTruthy();
   expect(screen.queryByRole("status")).toBeNull();
-  fireEvent.change(answer, { target: { value: "Keep my draft" } });
   fireEvent.click(screen.getByText("Thinking"));
   await screen.findByText("Check with the user.");
   fireEvent.click(screen.getByRole("button", { name: /^Working/ }));
   expect(screen.queryByText("Thinking")).toBeNull();
-  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Answer" })).toBe(answer);
-  expect(answer.value).toBe("Keep my draft");
+  expect(screen.getByText("Waiting for input")).toBeTruthy();
 });
 
 it("pages interleaved history while keeping the latest commentary and active command accessible", () => {

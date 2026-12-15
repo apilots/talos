@@ -1,3 +1,5 @@
+pub(crate) mod form;
+
 use agent_client_protocol::v2::{schema, Responder};
 use agent_client_protocol::Error;
 use talos_agent::AgentResult;
@@ -5,11 +7,10 @@ use talos_agent_api::AgentMessage;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{
     ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionParams,
-    ExternalPermissionResponse, ExternalPermissionSubject,
+    ExternalPermissionResponse, ExternalPermissionSubject, UserActionParams, UserActionResponse,
 };
-use talos_types::{
-    QuestionAnswer, QuestionOption, QuestionParams, UserActionParams, UserActionResponse,
-};
+
+pub(crate) use form::{FormInteraction, FormResponder};
 
 /// Native Session identity and responder stay in the Provider, outside the user action.
 pub(crate) fn request_params(
@@ -100,7 +101,7 @@ pub(crate) fn permission_response(
     Ok(response_outcome(response.clone()))
 }
 
-fn action_response<'a>(
+pub(crate) fn action_response<'a>(
     action_id: &str,
     message: &'a AgentMessage,
 ) -> AgentResult<&'a UserActionResponse> {
@@ -174,11 +175,9 @@ pub(crate) enum Interaction {
         responder: PermissionResponder,
     },
     Form {
-        field: String,
-        boolean: bool,
-        question: QuestionParams,
+        interaction: Box<FormInteraction>,
         call_id: Option<String>,
-        responder: Responder<schema::CreateElicitationResponse>,
+        responder: FormResponder,
     },
 }
 
@@ -189,7 +188,7 @@ impl Interaction {
                 PermissionResponder::V2(r) => r.cancellation().is_cancelled(),
                 PermissionResponder::V1(r) => r.cancellation().is_cancelled(),
             },
-            Self::Form { responder, .. } => responder.cancellation().is_cancelled(),
+            Self::Form { responder, .. } => responder.is_cancelled(),
         }
     }
 
@@ -215,44 +214,10 @@ impl Interaction {
                     permission_response(request, action_id, message)?,
                 )))
             }
-            Self::Form {
-                question,
-                field,
-                boolean,
-                ..
-            } => {
+            Self::Form { interaction, .. } => {
                 let response = action_response(action_id, message)?;
-                UserActionParams::Question(question.clone()).validate_response(response)?;
-                let value = match response {
-                    UserActionResponse::Question(QuestionAnswer::SelectedOption { option_id })
-                        if *boolean =>
-                    {
-                        schema::ElicitationContentValue::Boolean(option_id == "true")
-                    }
-                    UserActionResponse::Question(QuestionAnswer::SelectedOption { option_id }) => {
-                        schema::ElicitationContentValue::String(option_id.clone())
-                    }
-                    UserActionResponse::Question(QuestionAnswer::FreeForm { text })
-                        if question.options.is_empty() =>
-                    {
-                        schema::ElicitationContentValue::String(text.clone())
-                    }
-                    _ => {
-                        return Err(TalosError::new(
-                            ErrorCode::InvalidRequest,
-                            "ACP choice requires an advertised option",
-                        ))
-                    }
-                };
-                let mut accept = schema::ElicitationAcceptAction::new();
-                accept
-                    .content
-                    .get_or_insert_with(Default::default)
-                    .insert(field.clone(), value);
                 Ok(schema::ClientResponse::CreateElicitationResponse(Box::new(
-                    schema::CreateElicitationResponse::new(schema::ElicitationAction::Accept(
-                        accept,
-                    )),
+                    interaction.build_response(response)?,
                 )))
             }
         }
@@ -273,84 +238,6 @@ impl Interaction {
     }
 }
 
-/// Talos questions represent a single text field or a single selection.
-/// Reject unsupported constraints before publishing a pending action.
-pub(crate) fn question(
-    request: &schema::CreateElicitationRequest,
-) -> Option<(String, bool, QuestionParams)> {
-    let schema::ElicitationMode::Form(form) = &request.mode else {
-        return None;
-    };
-    let schema = &form.requested_schema;
-    let (field, property) = schema.properties.first()?;
-    if schema.properties.len() != 1
-        || field.trim().is_empty()
-        || schema.required.iter().flatten().any(|key| key != field)
-    {
-        return None;
-    }
-    let option = |value: &str| QuestionOption {
-        id: value.into(),
-        label: value.into(),
-        description: String::new(),
-    };
-    let (title, description, options, boolean) = match property {
-        schema::ElicitationPropertySchema::String(string)
-            if string.min_length.is_none()
-                && string.max_length.is_none()
-                && string.format.is_none() =>
-        {
-            let options = match (&string.enum_values, &string.one_of) {
-                (None, None) => Vec::new(),
-                (Some(values), None) if !values.is_empty() => {
-                    values.iter().map(|value| option(value)).collect()
-                }
-                (None, Some(values)) if !values.is_empty() => values
-                    .iter()
-                    .map(|choice| QuestionOption {
-                        id: choice.value.clone(),
-                        label: choice.title.clone(),
-                        description: choice.description.clone().unwrap_or_default(),
-                    })
-                    .collect(),
-                _ => return None,
-            };
-            (&string.title, &string.description, options, false)
-        }
-        schema::ElicitationPropertySchema::Boolean(value) => (
-            &value.title,
-            &value.description,
-            vec![option("true"), option("false")],
-            true,
-        ),
-        _ => return None,
-    };
-    let mut ids = std::collections::HashSet::new();
-    if options.iter().any(|option| {
-        option.id.trim().is_empty() || option.label.trim().is_empty() || !ids.insert(&option.id)
-    }) {
-        return None;
-    }
-    let question = QuestionParams {
-        header: title
-            .as_ref()
-            .or(schema.title.as_ref())
-            .unwrap_or(field)
-            .clone(),
-        question: [
-            Some(request.message.as_str()),
-            schema.description.as_deref(),
-            description.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n"),
-        options,
-    };
-    Some((field.clone(), boolean, question))
-}
-
 #[cfg(test)]
-#[path = "interaction_tests.rs"]
+#[path = "../interaction_tests.rs"]
 mod tests;

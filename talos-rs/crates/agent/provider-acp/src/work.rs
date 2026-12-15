@@ -489,3 +489,7 @@ pub(crate) async fn cancel(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "work_tests.rs"]
+mod tests;

@@ -12,7 +12,7 @@ export {
   type ComposerCommandResponseState,
 } from "./components/command-response";
 export type { ComposerSessionCommandId } from "./components/composer-input/composer-suggestions";
-export { UserActionPanel } from "./components/user-action/UserActionPanel";
+export { UserActionDock } from "./components/user-action/UserActionDock";
 export {
   supportedAttachmentKinds,
   modelInfoForRef,

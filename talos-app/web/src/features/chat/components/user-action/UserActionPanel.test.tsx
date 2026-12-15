@@ -9,27 +9,30 @@ import { UserActionPanel } from "./UserActionPanel";
 describe("UserActionPanel", () => {
   afterEach(cleanup);
 
-  it("submits a server option or a free-form question answer", () => {
+  it("submits a server option via panel-scoped shortcuts or a free-form question answer", () => {
     const onSubmit = vi.fn();
-    render(
-      <UserActionPanel
-        action={{
-          actionId: "action-1",
-          callId: "call-1",
-          state: "pending",
-          params: {
-            type: "question",
+    const { container } = render(
+      <div>
+        <button type="button">Outside trigger</button>
+        <UserActionPanel
+          action={{
+            actionId: "action-1",
+            callId: "call-1",
+            state: "pending",
             params: {
-              header: "Release",
-              question: "How should this proceed?",
-              options: [
-                { id: "now", label: "Release now", description: "Publish immediately." },
-              ],
+              type: "question",
+              params: {
+                header: "Release",
+                question: "How should this proceed?",
+                options: [
+                  { id: "now", label: "Release now", description: "Publish immediately." },
+                ],
+              },
             },
-          },
-        }}
-        onSubmit={onSubmit}
-      />,
+          }}
+          onSubmit={onSubmit}
+        />
+      </div>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: /release now/i }));
@@ -38,8 +41,24 @@ describe("UserActionPanel", () => {
       response: { type: "selectedOption", optionId: "now" },
     });
 
+    onSubmit.mockClear();
+    fireEvent.keyDown(window, { key: "a" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Outside trigger" }), { key: "a" });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    const questionSection = container.querySelector('[data-user-action="question"]')!;
+    fireEvent.keyDown(questionSection, { key: "a" });
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      type: "question",
+      response: { type: "selectedOption", optionId: "now" },
+    });
+
+    onSubmit.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Other" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Other" }), {
+    const otherInput = screen.getByRole("textbox", { name: "Other" });
+    fireEvent.keyDown(otherInput, { key: "a" });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(otherInput, {
       target: { value: "Wait until tomorrow" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Submit response" }));
@@ -98,5 +117,45 @@ describe("UserActionPanel", () => {
     } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onSubmit).toHaveBeenLastCalledWith({ type: "externalPermission", response: { type: "cancelled" } });
+  });
+
+  it("dispatches form actions and disables controls in finished states", () => {
+    const onSubmit = vi.fn();
+    const formParams = {
+      type: "form" as const,
+      params: {
+        title: "Confirm Release",
+        description: null,
+        fields: [
+          {
+            name: "tag",
+            label: "Release Tag",
+            description: null,
+            required: true,
+            kind: { type: "text" as const, minLength: null, maxLength: null, format: null, default: "v1.0.0" },
+          },
+        ],
+      },
+    };
+    const { rerender } = render(
+      <UserActionPanel
+        action={{ actionId: "form-1", callId: "call-form", state: "pending", params: formParams }}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      type: "form",
+      response: { type: "submitted", values: { tag: { type: "text", value: "v1.0.0" } } },
+    });
+
+    rerender(
+      <UserActionPanel
+        action={{ actionId: "form-1", callId: "call-form", state: "cancelled", params: formParams }}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.getByText("Cancelled.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Submit" }).hasAttribute("disabled")).toBe(true);
   });
 });

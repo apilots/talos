@@ -1,5 +1,7 @@
 //! Discover and apply native ACP options.
 
+mod reasoning;
+
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -11,16 +13,23 @@ use agent_client_protocol::Agent;
 use moka::future::Cache;
 use sha2::{Digest, Sha256};
 use talos_agent::AgentResult;
-use talos_config::ReasoningEffort;
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{
-    AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection, ReasoningReset,
-};
+use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
 use tokio::sync::oneshot;
 
 use crate::connection::{Handle, NativeSession, Peer, Session};
+pub(crate) use reasoning::{models_for, record_native_options};
+use reasoning::{reasoning, reset_choice};
 
 pub(crate) async fn discover(
+    handle: &Handle,
+    workspace: &talos_config::EffectiveWorkspace,
+    provider: &crate::AcpProvider,
+) -> AgentResult<Vec<AgentConfigOption>> {
+    discover_raw(handle, workspace, provider).await
+}
+
+async fn discover_raw(
     handle: &Handle,
     workspace: &talos_config::EffectiveWorkspace,
     provider: &crate::AcpProvider,
@@ -145,90 +154,6 @@ fn choice(
     }
 }
 
-fn reasoning(value: &str) -> Option<ReasoningEffort> {
-    use ReasoningEffort::*;
-    match value {
-        "light" | "low" => Some(Light),
-        "medium" => Some(Medium),
-        "high" => Some(High),
-        "xhigh" | "extra_high" => Some(XHigh),
-        "max" => Some(Max),
-        _ => None,
-    }
-}
-
-fn reset_choice(option: &AgentConfigOption) -> Option<&AgentConfigChoice> {
-    option
-        .choices
-        .iter()
-        .find(|c| matches!(c.value.as_str(), "off" | "none" | "default"))
-}
-
-pub(crate) fn models(
-    provider: &str,
-    options: &[AgentConfigOption],
-    input: &[talos_types::ModelInputKind],
-) -> (Vec<talos_types::ModelInfo>, Option<ReasoningEffort>) {
-    let thought = options
-        .iter()
-        .find(|o| o.category.as_deref() == Some("thought_level"));
-    let efforts: Vec<_> = thought
-        .into_iter()
-        .flat_map(|o| &o.choices)
-        .filter_map(|c| reasoning(&c.value))
-        .collect();
-    let current = thought.and_then(|o| match &o.current {
-        AgentConfigValue::Id(id) => reasoning(id),
-        _ => None,
-    });
-    let reset = thought.map(|o| match reset_choice(o) {
-        Some(choice) if choice.value == "default" => ReasoningReset::Inherit,
-        Some(_) => ReasoningReset::Off,
-        None => ReasoningReset::Required,
-    });
-    let choices = options
-        .iter()
-        .filter(|o| o.category.as_deref() == Some("model"))
-        .flat_map(|o| &o.choices);
-    // Only abbreviate an explicit shared source. Keep the full native model ID for routing.
-    let source = choices
-        .clone()
-        .next()
-        .and_then(|first| first.value.split_once('/'))
-        .map(|(name, _)| name)
-        .filter(|name| {
-            !name.is_empty()
-                && choices.clone().all(|choice| {
-                    let prefix = format!("{name}/");
-                    choice.value.starts_with(&prefix) && choice.name.starts_with(&prefix)
-                })
-        });
-    let models = choices
-        .map(|choice| {
-            let mut model = talos_config::ProviderModelConfig::new(&choice.value);
-            model.name = choice.name.clone();
-            model.input = input.to_vec();
-            model.reasoning = !efforts.is_empty();
-            model.reasoning_efforts = Some(efforts.clone());
-            model.reasoning_effort = current.unwrap_or_default();
-            let mut info = talos_types::ModelInfo::from_provider_model(provider, model);
-            if let Some(name) = source {
-                info.provider_name = Some(name.to_owned());
-                info.model.name = choice.name[name.len() + 1..].to_owned();
-            }
-            info.reasoning_reset = reset;
-            info.selection_capabilities.default_reasoning_effort =
-                if matches!(reset, Some(ReasoningReset::Inherit | ReasoningReset::Off)) {
-                    None
-                } else {
-                    current
-                };
-            info
-        })
-        .collect();
-    (models, current)
-}
-
 pub(crate) fn current_mode(native: &NativeSession) -> AgentResult<String> {
     let options = native.config_options.lock().unwrap();
     let option = unique_option(&options, "mode")?;
@@ -243,13 +168,14 @@ pub(crate) fn current_mode(native: &NativeSession) -> AgentResult<String> {
 pub(crate) async fn apply(
     native: &NativeSession,
     selection: &ModelSelection,
-    provider_id: &str,
+    provider: &crate::ProviderInner,
+    workspace: &talos_config::EffectiveWorkspace,
     mode: Option<&str>,
 ) -> AgentResult<()> {
     let values = selection
         .agent_options
         .as_ref()
-        .filter(|_| selection.model_ref.provider == provider_id)
+        .filter(|_| selection.model_ref.provider == provider.provider_id)
         .ok_or_else(|| invalid("Model selection belongs to another Provider"))?;
     let session_id = native.session.session_id();
     let model = model_request(
@@ -258,7 +184,7 @@ pub(crate) async fn apply(
         selection,
     )?;
     if let Some(request) = model {
-        set_option(native, request).await?;
+        set_option(native, provider, workspace, request).await?;
     }
     for (key, value) in values {
         let request = {
@@ -272,7 +198,7 @@ pub(crate) async fn apply(
             option_request(session_id, option, value)?
         };
         if let Some(request) = request {
-            set_option(native, request).await?;
+            set_option(native, provider, workspace, request).await?;
         }
     }
     let effort_request = {
@@ -309,7 +235,7 @@ pub(crate) async fn apply(
         }
     };
     if let Some(request) = effort_request {
-        set_option(native, request).await?;
+        set_option(native, provider, workspace, request).await?;
     }
     if let Some(id) = mode {
         let request = {
@@ -321,7 +247,7 @@ pub(crate) async fn apply(
             request(session_id, option, &AgentConfigValue::Id(id.into()))?
         };
         if let Some(request) = request {
-            set_option(native, request).await?;
+            set_option(native, provider, workspace, request).await?;
         }
         if current_mode(native)? != id {
             return Err(invalid("ACP Agent did not apply the selected mode"));
@@ -332,33 +258,40 @@ pub(crate) async fn apply(
 
 async fn set_option(
     native: &NativeSession,
+    provider: &crate::ProviderInner,
+    workspace: &talos_config::EffectiveWorkspace,
     request: schema::SetSessionConfigOptionRequest,
 ) -> AgentResult<()> {
     let options = native.config_options.clone();
-    let session = match &native.session {
-        Session::V2(session) => session,
+    let result = match &native.session {
+        Session::V2(session) => {
+            let (ready_tx, ready) = oneshot::channel();
+            session
+                .connection()
+                .send_request_to(Agent, request)
+                .on_receiving_result(async move |result| {
+                    let result = result.map(|response| {
+                        *options.lock().unwrap() = response.config_options;
+                    });
+                    let _ = ready_tx.send(result);
+                    Ok(())
+                })
+                .map_err(crate::sdk_error)?;
+            crate::connection::await_ready(ready).await
+        }
         Session::V1(session) => {
             let updated = session
                 .set_option(request)
                 .await
                 .map_err(crate::sdk_error)?;
             *options.lock().unwrap() = updated;
-            return Ok(());
+            Ok(())
         }
     };
-    let (ready_tx, ready) = oneshot::channel();
-    session
-        .connection()
-        .send_request_to(Agent, request)
-        .on_receiving_result(async move |result| {
-            let result = result.map(|response| {
-                *options.lock().unwrap() = response.config_options;
-            });
-            let _ = ready_tx.send(result);
-            Ok(())
-        })
-        .map_err(crate::sdk_error)?;
-    crate::connection::await_ready(ready).await
+    if result.is_ok() {
+        record_native_options(provider, workspace, &native.config_options.lock().unwrap());
+    }
+    result
 }
 
 fn model_request(

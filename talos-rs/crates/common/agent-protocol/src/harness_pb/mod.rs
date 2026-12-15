@@ -89,3 +89,34 @@ pub(crate) fn decode_json_content(
         &value.json_utf8,
     )?))
 }
+
+pub(crate) fn encode_user_form_value(value: talos_types::UserFormValue) -> agent_pb::UserFormValue {
+    use agent_pb::user_form_value::Value as Wire;
+    let encoded = match value {
+        talos_types::UserFormValue::Text(v) => Wire::Text(v),
+        talos_types::UserFormValue::Single(v) => Wire::Single(v),
+        talos_types::UserFormValue::Multi(values) => {
+            Wire::Multi(agent_pb::UserFormMultiValue { values })
+        }
+        talos_types::UserFormValue::Boolean(v) => Wire::Boolean(v),
+        talos_types::UserFormValue::Number(v) => Wire::Number(v.get()),
+    };
+    agent_pb::UserFormValue {
+        value: Some(encoded),
+    }
+}
+
+pub(crate) fn decode_user_form_value(
+    value: agent_pb::UserFormValue,
+) -> talos_error::TalosResult<talos_types::UserFormValue> {
+    use agent_pb::user_form_value::Value as Wire;
+    match value.value.ok_or_else(invalid)? {
+        Wire::Text(v) => Ok(talos_types::UserFormValue::Text(v)),
+        Wire::Single(v) => Ok(talos_types::UserFormValue::Single(v)),
+        Wire::Multi(v) => Ok(talos_types::UserFormValue::Multi(v.values)),
+        Wire::Boolean(v) => Ok(talos_types::UserFormValue::Boolean(v)),
+        Wire::Number(v) => Ok(talos_types::UserFormValue::Number(
+            talos_types::UserFormNumber::new(v)?,
+        )),
+    }
+}

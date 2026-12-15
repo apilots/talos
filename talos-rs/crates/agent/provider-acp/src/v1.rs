@@ -16,7 +16,7 @@ use talos_error::{ErrorCode, TalosError};
 use crate::connection::{
     self, register, route, serve_peer, ClientSetup, Incoming, NativeSession, Routes,
 };
-use crate::interaction::{Interaction, PermissionResponder};
+use crate::interaction::{form, Interaction, PermissionResponder};
 use crate::sdk_error;
 
 pub(crate) struct Client(pub(crate) ClientSetup);
@@ -26,8 +26,13 @@ impl ConnectTo<Agent> for Client {
         self,
         agent: impl ConnectTo<agent_client_protocol::Client>,
     ) -> Result<(), Error> {
-        let ClientSetup { routes, ready } = self.0;
+        let ClientSetup {
+            routes,
+            ready,
+            v1_concurrent_prompt,
+        } = self.0;
         let permissions = routes.clone();
+        let forms = routes.clone();
         agent_client_protocol::Client
             .v1()
             .name("talos")
@@ -74,15 +79,44 @@ impl ConnectTo<Agent> for Client {
                 },
                 agent_client_protocol::on_receive_request!(),
             )
+            .on_receive_request(
+                async move |request: api::CreateElicitationRequest,
+                            responder: v1::Responder<api::CreateElicitationResponse>,
+                            _: ConnectionTo<Agent>| {
+                    let api::ElicitationScope::Session(scope) = request.scope() else {
+                        return responder.respond_with_error(
+                            Error::invalid_params().data("Expected a Session for ACP elicitation"),
+                        );
+                    };
+                    let form_interaction = match form::from_v1(&request) {
+                        Ok(parsed) => parsed,
+                        Err(error) => return responder.respond_with_error(error),
+                    };
+                    let id = schema::SessionId::from(scope.session_id.0.clone());
+                    let interaction = Interaction::Form {
+                        interaction: Box::new(form_interaction),
+                        call_id: scope.tool_call_id.as_ref().map(ToString::to_string),
+                        responder: form::FormResponder::V1(responder),
+                    };
+                    route(&forms, &id, Incoming::Interaction(Box::new(interaction))).await
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
             .connect_with(agent, async move |connection| {
                 let init = connection
                     .send_request(
                         api::InitializeRequest::new(ProtocolVersion::V1)
                             .client_capabilities(
-                                api::ClientCapabilities::new().session(
-                                    api::ClientSessionCapabilities::new()
-                                        .cursors(api::SessionCursorsCapabilities::new()),
-                                ),
+                                api::ClientCapabilities::new()
+                                    .session(
+                                        api::ClientSessionCapabilities::new()
+                                            .cursors(api::SessionCursorsCapabilities::new())
+                                            .compaction(api::CompactionCapabilities::new()),
+                                    )
+                                    .elicitation(
+                                        api::ElicitationCapabilities::new()
+                                            .form(api::ElicitationFormCapabilities::new()),
+                                    ),
                             )
                             .client_info(api::Implementation::new(
                                 "talos",
@@ -94,6 +128,7 @@ impl ConnectTo<Agent> for Client {
                 let peer = Peer {
                     connection: connection.clone(),
                     capabilities: Arc::new(init.agent_capabilities),
+                    concurrent_prompt: v1_concurrent_prompt,
                 };
                 serve_peer(ready, connection::Peer::V1(peer), connection.terminated()).await
             })
@@ -103,7 +138,9 @@ impl ConnectTo<Agent> for Client {
 
 // Only fields with the same serialized schema use this conversion. Method
 // dispatch, version negotiation and envelope validation belong to the SDK.
-fn shared<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> Result<T, Error> {
+pub(crate) fn shared<T: serde::de::DeserializeOwned>(
+    value: impl serde::Serialize,
+) -> Result<T, Error> {
     serde_json::to_value(value)
         .and_then(serde_json::from_value)
         .map_err(Error::into_internal_error)
@@ -187,6 +224,49 @@ fn update(update: api::SessionUpdate) -> Result<Option<schema::SessionUpdate>, E
         From::ConfigOptionUpdate(c) => {
             To::ConfigOptionUpdate(schema::ConfigOptionUpdate::new(options(c.config_options)?))
         }
+        From::UsageUpdate(usage) => To::UsageUpdate(
+            schema::UsageUpdate::new()
+                .used(usage.used)
+                .size(usage.size)
+                .cost(shared::<Option<schema::Cost>>(usage.cost)?),
+        ),
+        From::CompactionUpdate(compaction) => {
+            let status = match compaction.status {
+                api::CompactionStatus::InProgress => schema::CompactionStatus::InProgress,
+                api::CompactionStatus::Completed => schema::CompactionStatus::Completed,
+                api::CompactionStatus::Failed => schema::CompactionStatus::Failed,
+                api::CompactionStatus::Cancelled => schema::CompactionStatus::Cancelled,
+                api::CompactionStatus::Other(other) => schema::CompactionStatus::Other(other),
+                _ => schema::CompactionStatus::InProgress,
+            };
+            let mut mapped = schema::CompactionUpdate::new(compaction.compaction_id.0)
+                .status(status)
+                .error(compaction.error)
+                .meta(compaction.meta);
+            mapped.summary = shared(compaction.summary)?;
+            To::CompactionUpdate(mapped)
+        }
+        From::CompactionSummaryChunk(chunk) => To::CompactionSummaryChunk(
+            schema::CompactionSummaryChunk::new(chunk.compaction_id.0, shared(chunk.content)?)
+                .meta(chunk.meta),
+        ),
+        From::AvailableCommandsUpdate(commands) => {
+            let mapped = commands
+                .available_commands
+                .into_iter()
+                .map(|command| {
+                    let mut out =
+                        schema::Command::new(command.name, command.description).meta(command.meta);
+                    if let Some(api::AvailableCommandInput::Unstructured(input)) = command.input {
+                        out = out.input(schema::AvailableCommandInput::Text(
+                            schema::TextCommandInput::new(input.hint).meta(input.meta),
+                        ));
+                    }
+                    schema::AvailableCommand::Command(out)
+                })
+                .collect();
+            To::AvailableCommandsUpdate(schema::AvailableCommandsUpdate::new(mapped))
+        }
         _ => return Ok(None),
     }))
 }
@@ -195,6 +275,7 @@ fn update(update: api::SessionUpdate) -> Result<Option<schema::SessionUpdate>, E
 pub(crate) struct Peer {
     pub(crate) connection: ConnectionTo<Agent>,
     pub(crate) capabilities: Arc<api::AgentCapabilities>,
+    pub(crate) concurrent_prompt: bool,
 }
 
 #[derive(Clone)]
@@ -250,29 +331,48 @@ impl Peer {
         cwd: &Path,
         instructions: Option<String>,
     ) -> AgentResult<NativeSession> {
-        let response = self
-            .connection
+        let (ready_tx, ready) = tokio::sync::oneshot::channel();
+        let routes = routes.clone();
+        let peer = self.clone();
+        self.connection
             .send_request(
                 api::NewSessionRequest::new(cwd.to_owned())
                     .system_prompt(instructions.map(system_prompt)),
             )
-            .block_task()
-            .await
+            .on_receiving_result(async move |result| {
+                let result = result.and_then(|response| {
+                    let id = schema::SessionId::from(response.session_id.0);
+                    let config = options(response.config_options.unwrap_or_default())?;
+                    let (incoming, config_options, guard) = register(&routes, &id, config, None)?;
+                    Ok(NativeSession {
+                        incoming,
+                        config_options,
+                        available_commands: Vec::new(),
+                        initial_usage: None,
+                        _route: guard,
+                        session: connection::Session::V1(Session {
+                            id,
+                            peer,
+                            routes: routes.clone(),
+                        }),
+                    })
+                });
+                if let Err(Ok(NativeSession {
+                    session: connection::Session::V1(session),
+                    ..
+                })) = ready_tx.send(result)
+                {
+                    if let Some(close) = session.close_request() {
+                        close.detach();
+                    }
+                }
+                Ok(())
+            })
             .map_err(sdk_error)?;
-        let id = schema::SessionId::from(response.session_id.0);
-        let config = options(response.config_options.unwrap_or_default()).map_err(sdk_error)?;
-        let (incoming, config_options, guard) =
-            register(routes, &id, config, None).map_err(sdk_error)?;
-        Ok(NativeSession {
-            incoming,
-            config_options,
-            _route: guard,
-            session: connection::Session::V1(Session {
-                id,
-                peer: self.clone(),
-                routes: routes.clone(),
-            }),
-        })
+        ready
+            .await
+            .map_err(|_| connection::disconnected())?
+            .map_err(sdk_error)
     }
 
     pub(crate) async fn fork(
@@ -456,3 +556,7 @@ fn end(response: api::PromptResponse) -> Result<schema::IdleStateUpdate, Error> 
     idle.usage = shared(response.usage)?;
     Ok(idle)
 }
+
+#[cfg(test)]
+#[path = "v1_tests.rs"]
+mod tests;

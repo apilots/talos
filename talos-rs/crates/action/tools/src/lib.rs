@@ -86,6 +86,7 @@ pub mod tools {
         };
     }
 
+    pub mod ask_user_form;
     pub mod ask_user_question;
     pub mod automation;
     pub mod bash;
@@ -111,11 +112,12 @@ mod memory_tools_tests;
 
 // Re-export the built-in tools
 pub use tools::{
-    ask_user_question::AskUserQuestionTool, automation::AutomationTool, bash::BashTool,
-    edit::EditTool, glob::GlobTool, grep::GrepTool, memory_get::MemoryGetTool,
-    memory_search::MemorySearchTool, read::ReadTool, todo_write::TodoWriteTool,
-    tool_search::ToolSearchTool, user_workspace_memory_update::UserWorkspaceMemoryUpdateTool,
-    web_fetch::WebFetchTool, web_search::WebSearchTool, write::WriteTool,
+    ask_user_form::AskUserFormTool, ask_user_question::AskUserQuestionTool,
+    automation::AutomationTool, bash::BashTool, edit::EditTool, glob::GlobTool, grep::GrepTool,
+    memory_get::MemoryGetTool, memory_search::MemorySearchTool, read::ReadTool,
+    todo_write::TodoWriteTool, tool_search::ToolSearchTool,
+    user_workspace_memory_update::UserWorkspaceMemoryUpdateTool, web_fetch::WebFetchTool,
+    web_search::WebSearchTool, write::WriteTool,
 };
 
 use std::sync::Arc;
@@ -137,6 +139,7 @@ pub fn register_core_local_tools(registry: &ToolRegistry) {
     registry.register(Arc::new(ToolSearchTool));
     registry.register(Arc::new(TodoWriteTool));
     registry.register(Arc::new(AskUserQuestionTool));
+    registry.register(Arc::new(AskUserFormTool));
     registry.register(Arc::new(AutomationTool));
     registry.register(Arc::new(tools::worktree::WorktreeTool));
 }

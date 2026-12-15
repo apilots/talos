@@ -7319,6 +7319,7 @@ version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-pb",
  "bytes",
+ "chrono",
  "schemars 0.8.22",
  "serde",
  "serde_json",

@@ -6,8 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentEditorDialog } from "./AgentEditorDialog";
 
 const api = vi.hoisted(() => ({ agents: { create: vi.fn(), update: vi.fn() }, agentProviders: { list: vi.fn() }, workspaceDocs: { get: vi.fn(), put: vi.fn() } }));
+const getClient = vi.hoisted(() => vi.fn(() => api));
 const models = vi.hoisted(() => ({ query: vi.fn() }));
-vi.mock("@/shared/api/client", () => ({ getTalosClient: () => api }));
+vi.mock("@/shared/api/client", () => ({ getTalosClient: getClient }));
 vi.mock("../computers/hooks", () => ({
   useProductScope: () => "test",
   useEnvironmentKey: () => "test",
@@ -167,5 +168,7 @@ it("keeps the confirmed management revision and draft when identity saving fails
   await waitFor(() => expect(saved).toHaveBeenCalled());
   expect(api.agents.update).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedMetadataRevision: 2 }));
   expect(api.workspaceDocs.put).toHaveBeenNthCalledWith(2, "identity", expect.objectContaining({ content: "# Retained draft" }), source.summary.agentRef);
+  expect(getClient).toHaveBeenCalledWith({ service: "server" });
+  expect(getClient).toHaveBeenCalledWith({ nodeId: "worker" });
   cache.clear();
 });
