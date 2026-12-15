@@ -240,10 +240,10 @@ it("keeps the inspected Computer and its original actions when search filters th
   expect(mocks.select).not.toHaveBeenCalled();
 });
 
-it.each(["en", "zh-CN"] as const)("copies only the standalone Worker installation command (%s)", async (locale) => {
+it.each(["en", "zh-CN"] as const)("copies the standalone Worker command and its code separately (%s)", async (locale) => {
   const labels = computerResources[locale];
   const code = "z".repeat(43);
-  const command = `printf '%s\\n' '${code}' | (curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker --enroll) 3<&0`;
+  const command = `curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | TALOS_WORKER_CODE='${code}' sh -s -- --worker`;
   mocks.fetch.mockImplementation((input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input);
     return Promise.resolve(url.endsWith("/v1/computers/enrollment")
@@ -263,6 +263,9 @@ it.each(["en", "zh-CN"] as const)("copies only the standalone Worker installatio
   fireEvent.click(screen.getByRole("button", { name: labels.workerCopy }));
   expect(await screen.findByRole("button", { name: labels.workerCopied })).toBeVisible();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
+  expect(screen.getByText(code)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: labels.workerCopyCode }));
+  expect(writeText).toHaveBeenNthCalledWith(2, code);
   fireEvent.click(toggle);
   expect(screen.queryByText(command)).not.toBeInTheDocument();
 });

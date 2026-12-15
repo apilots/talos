@@ -26,11 +26,11 @@ def run(cluster):
     binary = os.environ['TALOS_E2E_WORKER_BIN']
     log = REPORT / 'personal-worker.log'
     with log.open('wb') as output:
-        process = subprocess.Popen([binary, '--enroll-stdin'], env=env, stdin=subprocess.PIPE,
+        subprocess.run([binary, '--setup'], env=env, check=True, timeout=60,
+                       input=(ticket['code'] + '\n').encode(), stdout=output, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([binary, '--personal'], env=env, stdin=subprocess.DEVNULL,
                                    stdout=output, stderr=subprocess.STDOUT)
         cluster.processes.append(process)
-        process.stdin.write((ticket['code'] + '\n').encode())
-        process.stdin.close()
 
     def online():
         require(process.poll() is None, 'Personal Worker stopped before registration')

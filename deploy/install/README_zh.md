@@ -8,27 +8,25 @@ macOS Intel 构建与原生安装 CI 已停用。历史 Intel 产物仍可通过
 Installer 根据当前 macOS 或 Linux CPU target 选择对应组件的 release bundle，校验 release
 checksum，安装不可变产品资源并启用稳定 launcher。
 
-安装最新版 TUI（默认组件，等价于 `--component tui`）：
+以下三条命令任选一条。第一条交互选择，后两条直接安装指定组件。
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL \
-  https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --tui
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --worker
 ```
 
-登录 Talos，打开 **Computer → 连接 Computer → 生成 Worker 安装命令**。
-在受信任的目标电脑上运行自己生成的命令，即可安装 Worker、向
-`https://agent.talos.love` 注册并连接到当前账号。Worker 在前台运行，请保持终端打开。
-按 Ctrl+C 停止，执行 `~/.local/bin/talos-worker` 可使用已保存的身份重新连接。
+首次安装 Worker 时，在 **Computer → 连接 Computer → 生成 Worker 安装命令** 复制安装码，
+在提示时粘贴（输入隐藏）。也可以直接在受信任的电脑执行页面生成的完整命令，无需再输入。
+Worker 自动连接 `https://agent.talos.love`，归属于生成安装码的账号。再次运行 `--worker` 可保留身份并升级。
 
-命令含 10 分钟内有效的一次性安装码，可能保存在终端历史中，请勿分享。
-生成新命令后旧码失效。请勿执行他人提供的命令，否则对方账号将获得在这台电脑上执行任务的权限。
+安装码 10 分钟内有效，只可使用一次。新码会使旧码失效。完整命令可能留在终端历史中。
+请勿分享命令或安装码，也不要运行他人提供的命令，否则对方可在你的电脑上执行任务。
 
-如果只需安装或升级 Worker，暂不注册，请执行以下命令。
+使用普通账号安装。安装完成后 Worker 立即在后台启动，关闭终端不受影响，进程退出后自动重启。
 
-```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker
-~/.local/bin/talos-worker --version
-```
+- Linux 需要正在运行的 systemd 用户管理器和 loginctl。安装器启用 linger，使用户服务开机启动并在注销后运行。若系统策略禁止该操作，请联系管理员。用 `systemctl --user status talos-worker.service` 查看状态。
+- macOS 通过用户级 LaunchAgent 在登录时自动启动，注销后停止。用 `launchctl print gui/$(id -u)/love.talos.worker` 查看状态。
 
 独立 Worker 默认使用 `TALOS_HOME=$HOME/.talos-worker`，显式设置的 `TALOS_HOME` 优先。
 每个 Worker 应使用独立目录。注册时会拒绝覆盖已有身份，注册凭据保存在 `conf/` 下，权限为 0600。
@@ -39,7 +37,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
   https://github.com/apilots/talos/releases/latest/download/install.sh \
-  | sh -s -- --version 0.1.7
+  | sh -s -- --tui --version 0.1.7
 ```
 
 离线安装本地 release 包，无需网络或 `curl`。保留原始
@@ -47,7 +45,7 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 `checksums.txt` 放在同一目录：
 
 ```bash
-sh install.sh --package ./Talos-TUI-0.1.12-linux-arm64.tar.gz
+sh install.sh --tui --package ./Talos-TUI-0.1.12-linux-arm64.tar.gz
 ```
 
 Installer 从文件名解析版本，并校验当前系统、架构、checksum 和包内资源。
@@ -55,8 +53,8 @@ Installer 从文件名解析版本，并校验当前系统、架构、checksum �
 校验输入包，并拒绝用不同内容替换已安装的同一版本。本地模式与在线模式共用
 安装目录和 launcher，不改变二进制对系统库的要求。
 
-安装指定版本或离线安装 Worker 时，添加 `--component worker` 参数。
-离线包使用 `Talos-Worker-<version>-<platform>-<arch>.tar.gz` 文件名。
+安装指定版本或离线安装 Worker 时，将 `--tui` 换成 `--worker`。
+首次注册仍需联网。离线包使用 `Talos-Worker-<version>-<platform>-<arch>.tar.gz` 文件名。
 
 两个组件可以独立升级。Worker 使用安装根目录下的 `worker/` 子目录。默认路径：
 
@@ -71,7 +69,7 @@ Installer 从文件名解析版本，并校验当前系统、架构、checksum �
 ```
 
 使用绝对路径 `TALOS_INSTALL_ROOT` 和 `TALOS_BIN_DIR` 覆盖安装位置。重复安装同一已验证
-版本是幂等操作。仅安装时不会写入 `$TALOS_HOME` 或 `~/.talos`。配置升级、Runtime
+版本是幂等操作。仅安装 TUI 时不会写入 `$TALOS_HOME` 或 `~/.talos`。配置升级、Runtime
 migration、数据库、日志和 workspace 仍由 Talos 启动流程负责。
 
 运行离线 installer 测试：

@@ -10,9 +10,7 @@ tty_state=""
 service_temp=""
 PROGRAM_NAME="talos-install"
 DEFAULT_RELEASE_BASE_URL="https://github.com/apilots/talos/releases"
-LEGACY_RELEASE_BASE_URL="https://github.com/apilots/talos-releases/releases"
-release_url_override="${TALOS_RELEASE_BASE_URL:-}"
-release_base_url="${release_url_override:-${DEFAULT_RELEASE_BASE_URL}}"
+release_base_url="${TALOS_RELEASE_BASE_URL:-${DEFAULT_RELEASE_BASE_URL}}"
 requested_version="${TALOS_VERSION:-}"
 local_package=""
 component=""
@@ -36,7 +34,8 @@ LaunchAgent on macOS). First installation requires a one-time code from
 Add Computer. Only use a command from your own account. Upgrade without a code.
 The installed Worker defaults to TALOS_HOME=$HOME/.talos-worker.
 --package installs a local Talos-<TUI|Worker>-<version>-<platform>-<arch>.tar.gz
-with checksums.txt from the same directory, without network access or curl.
+with checksums.txt from the same directory, without downloading the bundle.
+First-time Worker registration still requires a network connection.
 An explicit version must match the package filename.
 
 Environment:
@@ -110,16 +109,6 @@ resolve_latest_version() {
   esac
 }
 
-try_download_file() {
-  url="$1"
-  output="$2"
-  case "${url}" in
-    https://*) curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${output}" ;;
-    file://*) curl -fsSL "${url}" -o "${output}" ;;
-    *) return 1 ;;
-  esac
-}
-
 sha256_file() {
   path="$1"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -142,18 +131,8 @@ prepare_release_files() {
 
   download_base="${release_base_url}/download/v${version}"
   printf 'Downloading Talos %s %s for %s-%s...\n' "${product}" "${version}" "${platform}" "${arch}"
-  if [ -n "${release_url_override}" ] || [ "${component}" = worker ]; then
-    download_file "${download_base}/checksums.txt" "${checksums_path}"
-    download_file "${download_base}/${asset_name}" "${archive_path}"
-  elif ! try_download_file "${download_base}/checksums.txt" "${checksums_path}" \
-    || ! try_download_file "${download_base}/${asset_name}" "${archive_path}"; then
-    rm -f "${checksums_path}" "${archive_path}"
-    printf 'Talos release v%s is not available; checking the archived release.\n' "${version}" >&2
-    release_base_url="${LEGACY_RELEASE_BASE_URL}"
-    download_base="${release_base_url}/download/v${version}"
-    download_file "${download_base}/checksums.txt" "${checksums_path}"
-    download_file "${download_base}/${asset_name}" "${archive_path}"
-  fi
+  download_file "${download_base}/checksums.txt" "${checksums_path}"
+  download_file "${download_base}/${asset_name}" "${archive_path}"
 }
 
 verify_release_checksum() {
@@ -545,15 +524,8 @@ if [ -n "${local_package}" ]; then
   fi
   requested_version="${package_version}"
 elif [ -z "${requested_version}" ]; then
-  if [ -n "${release_url_override}" ] || [ "${component}" = worker ]; then
-    requested_version="$(resolve_latest_version)" \
-      || die "could not resolve the latest version from ${release_base_url}"
-  elif ! requested_version="$(resolve_latest_version)"; then
-    printf 'Talos releases are not available yet; checking archived releases.\n' >&2
-    release_base_url="${LEGACY_RELEASE_BASE_URL}"
-    requested_version="$(resolve_latest_version)" \
-      || die "could not resolve the latest version from ${release_base_url}"
-  fi
+  requested_version="$(resolve_latest_version)" \
+    || die "could not resolve the latest version from ${release_base_url}"
 fi
 version="${requested_version#v}"
 [ -n "${version}" ] || die "release version must not be empty"

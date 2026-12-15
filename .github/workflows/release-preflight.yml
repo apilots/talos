@@ -83,7 +83,9 @@ jobs:
         env:
           PROFILE: release
           CARGO_NET_OFFLINE: "true"
-        run: ./build.sh native
+        run: |
+          ./build.sh tui
+          ./build.sh worker
       - name: Verify native installation of the preflight product
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release

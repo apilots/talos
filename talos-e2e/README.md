@@ -174,10 +174,12 @@ backend and shared catalog fixture changes select both cases.
 
 `15_tui_install` runs in release and manual `release-preflight.yml` only. Native
 Linux AMD64/ARM64 and macOS ARM64 acceptance installs the TUI and standalone
-Worker side by side. It checks each launcher, verifies the Worker requires explicit
-configuration, and exercises TUI startup. For prebuilt products, point
+Worker side by side. A fixture supplies an existing test identity and records service
+manager calls so CI cannot register a real machine or alter host services.
+The test checks both launchers, verifies that a fresh Worker lacks an identity,
+and exercises TUI startup. For prebuilt products, point
 `TUI_INSTALL_PRODUCT_DIR` at the directory containing both `tui/` and `worker/`
-from `PROFILE=release ./build.sh native`. Linux Docker acceptance requires this
+from `PROFILE=release ./build.sh tui` and `PROFILE=release ./build.sh worker`. Linux Docker acceptance requires this
 directory and never compiles a replacement. Release and
 preflight run both architectures against independent Debian 12 and Ubuntu 24.04
 runtime containers. `TUI_INSTALL_DOCKERFILE` selects the fixed runtime Dockerfile;

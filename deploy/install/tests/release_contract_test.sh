@@ -48,8 +48,10 @@ esac
 printf '%s\n' "${binary}" >"${CARGO_TARGET_DIR}/debug/${binary}"
 EOF
 chmod 755 "${TEST_ROOT}/bin/cargo"
-PROFILE=dev PRODUCT_DIR="${TEST_ROOT}/products" CARGO_TARGET_DIR="${TEST_ROOT}/target" \
-  PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" native
+for product in tui worker; do
+  PROFILE=dev PRODUCT_DIR="${TEST_ROOT}/products" CARGO_TARGET_DIR="${TEST_ROOT}/target" \
+    PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
+done
 for product in tui worker; do
   PRODUCT_DIR="${TEST_ROOT}/products" "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" "${product}"
   [[ ! -e "${TEST_ROOT}/products/${product}/bin/stale" ]]
@@ -99,13 +101,7 @@ done
 cat >"${assets_dir}/install.sh" <<'EOF'
 #!/bin/sh
 set -eu
-case "${1:-}" in
-  --help)
-    if [ "${RELEASE_TEST_MODE}" = legacy ]; then
-      printf 'Usage: install.sh [--version <version>]\n'
-      exit 0
-    fi
-    ;;
+case "${2:-}" in
   --package)
     printf 'local attempt\n' >>"${RELEASE_TEST_LOCAL_CALLS}"
     if [ "${RELEASE_TEST_MODE}" != current ]; then
@@ -118,7 +114,7 @@ exec "${RELEASE_TEST_INSTALLER}" "$@"
 EOF
 chmod 755 "${assets_dir}/install.sh"
 
-for mode in legacy current broken; do
+for mode in current broken; do
   output="${TEST_ROOT}/${mode}.log"
   local_calls="${TEST_ROOT}/${mode}-local-calls"
   if RELEASE_TEST_MODE="${mode}" \
@@ -133,12 +129,7 @@ for mode in legacy current broken; do
     [[ "${mode}" == broken ]] || { cat "${output}" >&2; exit 1; }
     grep -Fq 'simulated unsupported or broken local installation' "${output}"
   fi
-  if [[ "${mode}" == legacy ]]; then
-    [[ ! -e "${local_calls}" ]] || {
-      echo "Current validation must not require --package from older tagged installers" >&2
-      exit 1
-    }
-  elif [[ "${mode}" == current ]]; then
+  if [[ "${mode}" == current ]]; then
     [[ "$(wc -l <"${local_calls}" | tr -d ' ')" == 2 ]] || {
       echo "Current installers must complete both local installation attempts" >&2
       exit 1

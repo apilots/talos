@@ -12,16 +12,14 @@ PRODUCT_DIR="${PRODUCT_DIR:-${REPO_ROOT}/dist/products/${PROFILE}}"
 
 usage() {
   cat <<'EOF'
-Usage: ./build.sh [all|server|server-bin|server-webui|tui|worker|native|webui|desktop|desktop-mac|desktop-linux]
+Usage: ./build.sh [all|server|server-bin|tui|worker|webui|desktop|desktop-mac|desktop-linux]
 
 Targets:
   all      Build deployable server+WebUI, TUI, Worker, and packaged Desktop products.
   server   Build a deployable server+WebUI tarball, and optionally a Docker image.
   server-bin  Build the Talos server and worker binaries.
-  server-webui  Compatibility alias for server.
   tui      Build the terminal UI bundle.
   worker   Build the standalone personal Worker bundle.
-  native   Build both TUI and standalone Worker bundles.
   webui    Build the browser WebUI bundle.
   desktop      Build the unpackaged Electron Desktop shell for local debug.
   desktop-mac    Build the macOS Desktop DMG package.
@@ -132,7 +130,11 @@ desktop_version() {
 }
 
 reset_product_dir() {
-  rm -rf "${PRODUCT_DIR}"
+  case "${TARGET}" in
+    tui|worker) rm -rf "${PRODUCT_DIR:?}/${TARGET}" ;;
+    all|server|server-bin|webui|desktop|desktop-mac|desktop-linux) rm -rf "${PRODUCT_DIR}" ;;
+    *) return ;;
+  esac
   mkdir -p "${PRODUCT_DIR}"
 }
 
@@ -382,17 +384,10 @@ case "${TARGET}" in
   server-bin)
     build_server
     ;;
-  server-webui)
-    build_server_product
-    ;;
   tui)
     build_tui
     ;;
   worker)
-    build_worker
-    ;;
-  native)
-    build_tui
     build_worker
     ;;
   webui)

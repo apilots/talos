@@ -60,9 +60,8 @@ build_tui_release_fixture() {
   local release_dir="${scenario_root}/releases/download/v${TUI_INSTALL_E2E_VERSION}"
 
   if [[ -z "${TUI_INSTALL_PRODUCT_DIR:-}" ]]; then
-    PROFILE=release \
-      PRODUCT_DIR="${product_dir}" \
-      "${REPO_ROOT}/build.sh" native
+    PROFILE=release PRODUCT_DIR="${product_dir}" "${REPO_ROOT}/build.sh" tui
+    PROFILE=release PRODUCT_DIR="${product_dir}" "${REPO_ROOT}/build.sh" worker
   fi
   PROFILE=release PRODUCT_DIR="${product_dir}" \
     "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" tui
@@ -106,13 +105,13 @@ run_installed_tui_acceptance() {
     TALOS_INSTALL_ROOT="${install_root}" \
     TALOS_BIN_DIR="${bin_dir}" \
     TALOS_RELEASE_BASE_URL="file://${release_root}" \
-    "${REPO_ROOT}/deploy/install/install.sh" --version "${TUI_INSTALL_E2E_VERSION}"
+    "${REPO_ROOT}/deploy/install/install.sh" --tui --version "${TUI_INSTALL_E2E_VERSION}"
 
-  HOME="${isolated_home}" \
-    TALOS_INSTALL_ROOT="${install_root}" \
+  source "${REPO_ROOT}/deploy/install/tests/service_fixture.sh"
+  TALOS_INSTALL_ROOT="${install_root}" \
     TALOS_BIN_DIR="${bin_dir}" \
     TALOS_RELEASE_BASE_URL="file://${release_root}" \
-    "${REPO_ROOT}/deploy/install/install.sh" --component worker --version "${TUI_INSTALL_E2E_VERSION}"
+    install_fixture_worker "${scenario_root}" "${REPO_ROOT}/deploy/install/install.sh" "${TUI_INSTALL_E2E_VERSION}"
   local worker_command="${bin_dir}/talos-worker"
   [[ -L "${worker_command}" ]]
   [[ "$("${worker_command}" --version)" == "talos-worker ${TUI_INSTALL_E2E_VERSION}" ]]

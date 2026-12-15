@@ -41,17 +41,15 @@ ownership authorizes execution and environment changes. See
 
 ## Install
 
-Install the latest terminal release:
+Run the installer and choose TUI or standalone Worker.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-The installer supports Linux (x86_64 or arm64) and macOS (Apple Silicon).
-It verifies the release archive against `checksums.txt` and installs the
-`talos` launcher in `~/.local/bin` without sudo. Follow the printed
-`PATH` hint if the command is not found. For system requirements or to
-select a specific TUI version, see the [TUI installer guide](deploy/install/README.md).
+Use `sh -s -- --tui` or `sh -s -- --worker` after the pipe to skip the menu.
+For a new Worker, enter a one-time code from **Connect a computer** or run the command generated there.
+Linux AMD64/ARM64 and Apple silicon Macs are supported. See the [installation guide](deploy/install/README.md).
 
 ## Quick start
 

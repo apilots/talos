@@ -10,7 +10,7 @@ import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { useCopyText } from "@/shared/hooks/useCopyText";
 import { Button } from "@/shared/ui/Button";
 
-const installer = "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker --enroll";
+const installer = "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh";
 
 export function ComputerConnectHelp({ scope }: { scope: string }) {
   const { t } = useTranslation("computers");
@@ -40,8 +40,9 @@ function WorkerEnrollment() {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
-  const command = grant ? `printf '%s\\n' '${grant.code}' | (${installer}) 3<&0` : "";
-  const { copy, copied } = useCopyText(command);
+  const command = grant ? `${installer} | TALOS_WORKER_CODE='${grant.code}' sh -s -- --worker` : "";
+  const commandCopy = useCopyText(command);
+  const codeCopy = useCopyText(grant?.code ?? "");
   useEffect(() => {
     if (!grant) return;
     const timer = setTimeout(() => setGrant(undefined), grant.expiresAt * 1000 - Date.now());
@@ -71,22 +72,29 @@ function WorkerEnrollment() {
           {t("workerGenerate")}
         </Button>
       ) : (
-        <div className="mt-1 flex items-center gap-2">
-          <code className="min-w-0 select-all break-all">{command}</code>
-          <Button
-            variant="secondary"
-            className="shrink-0 px-2 py-1 text-xs"
-            onClick={() => {
-              if (grant.expiresAt * 1000 <= Date.now()) {
-                setGrant(undefined);
-                return;
-              }
-              setCopyFailed(false);
-              void copy().catch(() => setCopyFailed(true));
-            }}
-          >
-            {copied ? t("workerCopied") : t("workerCopy")}
-          </Button>
+        <div className="mt-2 grid min-w-0 gap-2">
+          {[
+            { text: command, label: t("workerCopy"), ...commandCopy },
+            { text: grant.code, label: t("workerCopyCode"), ...codeCopy },
+          ].map(({ text, label, copy, copied }) => (
+            <div key={label} className="flex min-w-0 items-center gap-3 rounded-md bg-surface px-3 py-2">
+              <code className="min-w-0 flex-1 select-all break-all text-xs">{text}</code>
+              <Button
+                variant="secondary"
+                className="shrink-0 px-2 py-1 text-xs"
+                onClick={() => {
+                  if (grant.expiresAt * 1000 <= Date.now()) {
+                    setGrant(undefined);
+                    return;
+                  }
+                  setCopyFailed(false);
+                  void copy().catch(() => setCopyFailed(true));
+                }}
+              >
+                {copied ? t("workerCopied") : label}
+              </Button>
+            </div>
+          ))}
         </div>
       )}
       {copyFailed ? <p role="alert">{t("workerCopyFailed")}</p> : null}

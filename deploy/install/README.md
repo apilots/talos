@@ -23,31 +23,27 @@ The installer selects the requested release bundle for the current supported CPU
 verifies its release checksum, installs immutable product resources, and activates a stable
 launcher.
 
-Install the latest TUI (the default, equivalent to `--component tui`):
+Choose one command. The first opens a menu. The others select the product directly.
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL \
-  https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --tui
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --worker
 ```
 
-To connect a personal computer, sign in, open **Computers → Connect a computer**
-and select **Generate Worker command**. Run your own command on the trusted
-target computer. It installs the Worker, enrolls it under your account at
-`https://agent.talos.love` and runs it in the foreground. Keep the terminal open.
-Press Ctrl+C to stop and run `~/.local/bin/talos-worker` to reconnect with the
-stored identity.
+For a new Worker, sign in and open **Computers → Connect a computer → Generate Worker command**.
+Paste the code at the hidden prompt or run the generated command directly on your trusted computer.
+The Worker connects to `https://agent.talos.love` under the account that issued the code.
+Run `--worker` again without a code to upgrade and keep the same identity.
 
-Keep the command private. It contains a single-use code valid for 10 minutes
-and may be recorded in shell history. Generating another command invalidates
-the previous code. Never run a command supplied by someone else, since that
-would authorize their account to run tasks on this computer.
+The code works once within 10 minutes. A new code invalidates the previous one. Shell history
+may retain the command. Keep both private and never run someone else's command since that
+would let them run tasks on your computer.
 
-For installation or upgrades without enrollment, run
+Install as a regular user. The Worker starts immediately, survives terminal closure and restarts after exit.
 
-```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker
-~/.local/bin/talos-worker --version
-```
+- Linux requires an active systemd user manager and loginctl. The installer enables linger for startup at boot and operation after logout. Ask your administrator if local policy blocks this. Check `systemctl --user status talos-worker.service`.
+- macOS uses a per-user LaunchAgent. It starts at login and stops at logout. Check `launchctl print gui/$(id -u)/love.talos.worker`.
 
 The installed Worker defaults to `TALOS_HOME=$HOME/.talos-worker`. An explicit
 `TALOS_HOME` takes precedence. Use a dedicated home for each Worker. Enrollment
@@ -60,7 +56,7 @@ Install a specific TUI version:
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
   https://github.com/apilots/talos/releases/latest/download/install.sh \
-  | sh -s -- --version 0.1.7
+  | sh -s -- --tui --version 0.1.7
 ```
 
 Install a local release bundle without network access or `curl`. Keep the original
@@ -68,7 +64,7 @@ Install a local release bundle without network access or `curl`. Keep the origin
 `checksums.txt` in the same directory:
 
 ```bash
-sh install.sh --package ./Talos-TUI-0.1.12-linux-arm64.tar.gz
+sh install.sh --tui --package ./Talos-TUI-0.1.12-linux-arm64.tar.gz
 ```
 
 The installer derives the version from the filename and checks the current platform,
@@ -76,8 +72,8 @@ architecture, checksum and bundle contents. If `--version` or `TALOS_VERSION` is
 provided, it must match. A local repeat installation verifies the supplied archive
 again and rejects different contents for an already installed version. The local
 mode uses the same installation directories and launcher as online installation.
-For a Worker release, add `--component worker` to either command and use
-`Talos-Worker-<version>-<platform>-<arch>.tar.gz` for offline installation.
+For a Worker release, replace `--tui` with `--worker` and use
+`Talos-Worker-<version>-<platform>-<arch>.tar.gz` for local installation. First-time enrollment requires network access.
 It does not change the binary's system-library requirements.
 
 Default paths:
@@ -95,7 +91,7 @@ The TUI and Worker can be upgraded independently. The Worker always uses
 the `worker/` subdirectory of the installation root.
 Override installation paths with absolute `TALOS_INSTALL_ROOT` and `TALOS_BIN_DIR` values.
 Reinstalling the same verified version is idempotent and reports that it is already installed.
-Installation alone leaves `$TALOS_HOME` and `~/.talos` intact. Talos startup owns
+TUI installation alone leaves `$TALOS_HOME` and `~/.talos` intact. Talos startup owns
 config upgrades, runtime migrations, databases, logs, and workspaces.
 
 Run the offline installer tests with:
@@ -106,8 +102,6 @@ deploy/install/tests/install_test.sh
 
 `release_assets_test.sh` additionally verifies and installs from the fully assembled three-platform
 release asset directory. The release workflow runs it after generating the final checksum manifest.
-The TUI installer checks Talos releases first and falls back to archived `talos-releases` assets
-for versions that predate the migration.
 
 Run native and available Docker acceptance paths with:
 
