@@ -569,12 +569,15 @@ test_worker_enrollment() {
     if TALOS_WORKER_CODE="${code}" sh -s -- --tui <"${INSTALLER}"; then
       fail "TUI accepted enrollment"
     fi
+    if TALOS_BIN_DIR="${root}/bin:." TALOS_WORKER_CODE="${code}" sh -s -- --worker <"${INSTALLER}"; then
+      fail "accepted a PATH separator in the Worker bin directory"
+    fi
     [[ ! -e "${root}/bin" ]] || fail "invalid arguments installed commands"
     cat "${INSTALLER}" | TALOS_WORKER_CODE="${code}" sh -s -- --worker >"${root}/output" 2>&1
     grep -Fq "enrolled ${HOME}/.talos-worker" "${root}/output"
     local unit="${HOME}/.config/systemd/user/talos-worker.service"
     grep -Fxq 'Restart=always' "${unit}"
-    grep -Fq "Environment=\"PATH=${HOME}/.local/bin:${HOME}/bin:/usr/local/bin:/usr/bin:/bin" "${unit}"
+    grep -Fq "Environment=\"PATH=${TALOS_BIN_DIR}:${HOME}/.local/bin:${HOME}/bin:${HOME}/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "${unit}"
     grep -Fq -- '--personal' "${unit}"
     grep -Fxq 'systemctl --user enable talos-worker.service' "${mock_bin}/calls"
     if grep -Fq "${code}" "${root}/output" "${unit}"; then fail "installer leaked code"; fi
@@ -621,6 +624,8 @@ test_worker_service_upgrade() (
     assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 macos-amd64" "Worker after failed service upgrade"
     echo 5 >"${mock}/bootstrap-error"
     MOCK_BOOTOUT_STATUS=36 install_version 1.0.1
+    echo 37 >"${mock}/bootstrap-error"
+    install_version 1.0.1
     assert_file "${mock}/loaded"
   else
     touch "${mock}/restart-error"
