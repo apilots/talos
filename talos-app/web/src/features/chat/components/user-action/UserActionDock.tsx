@@ -53,15 +53,17 @@ export function UserActionDock({
             <ChevronDown size={13} />
           </button>
         </div>
-      ) : (
+      ) : null}
+      <div className={isCollapsed ? "hidden" : undefined}>
         <UserActionPanel
           action={action}
           disabled={disabled}
           error={error}
+          key={action.actionId}
           onCollapse={() => setCollapsedActionId(action.actionId)}
           onSubmit={onSubmit}
         />
-      )}
+      </div>
     </div>
   );
 }

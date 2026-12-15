@@ -250,10 +250,7 @@ fn is_custom_answer_field(
         matches!(
             t.as_str(),
             "other" | "custom" | "custom answer" | "other answer"
-        ) || t.starts_with("custom ")
-            || t.starts_with("other ")
-            || t.starts_with("or type ")
-            || t.starts_with("or enter ")
+        )
     })
 }
 

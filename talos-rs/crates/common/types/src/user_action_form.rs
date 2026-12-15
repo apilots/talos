@@ -5,6 +5,17 @@ use serde::{Deserialize, Serialize};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use ts_rs::TS;
 
+/// Largest positive integer guaranteed exact in IEEE-754 `f64` and JavaScript `number` (`2^53 - 1`).
+pub const MAX_SAFE_FORM_INTEGER: i64 = (1_i64 << 53) - 1;
+/// Smallest negative integer guaranteed exact in IEEE-754 `f64` and JavaScript `number` (`-(2^53 - 1)`).
+pub const MIN_SAFE_FORM_INTEGER: i64 = -MAX_SAFE_FORM_INTEGER;
+
+fn is_safe_form_integer_f64(value: f64) -> bool {
+    value.fract() == 0.0
+        && value >= MIN_SAFE_FORM_INTEGER as f64
+        && value <= MAX_SAFE_FORM_INTEGER as f64
+}
+
 /// Validated finite `f64` wrapper for structured form numeric constraints and values.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, JsonSchema, TS)]
 #[schemars(transparent)]
@@ -328,6 +339,18 @@ fn validate_field_definition(field: &UserFormField) -> TalosResult<()> {
             maximum,
             default,
         } => {
+            if *integer {
+                for bound in [minimum, maximum].into_iter().flatten() {
+                    if bound.get() < MIN_SAFE_FORM_INTEGER as f64
+                        || bound.get() > MAX_SAFE_FORM_INTEGER as f64
+                    {
+                        return Err(invalid_request(format!(
+                            "form field `{}` integer bounds exceed exact safe integer range",
+                            field.name
+                        )));
+                    }
+                }
+            }
             if let (Some(min), Some(max)) = (minimum, maximum) {
                 if min > max {
                     return Err(invalid_request(format!(
@@ -527,9 +550,9 @@ fn validate_number_value(
     maximum: Option<UserFormNumber>,
     number: UserFormNumber,
 ) -> TalosResult<()> {
-    if integer && number.get().fract() != 0.0 {
+    if integer && !is_safe_form_integer_f64(number.get()) {
         return Err(invalid_request(format!(
-            "form field `{field_name}` requires an integer value"
+            "form field `{field_name}` requires a safe integer value"
         )));
     }
     if let Some(min) = minimum {
@@ -598,104 +621,22 @@ fn is_valid_uri(value: &str) -> bool {
 }
 
 fn is_valid_date(value: &str) -> bool {
-    if !value.is_ascii() {
-        return false;
-    }
     let bytes = value.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return false;
-    }
-    let (Ok(year), Ok(month), Ok(day)) = (
-        value[0..4].parse::<u32>(),
-        value[5..7].parse::<u32>(),
-        value[8..10].parse::<u32>(),
-    ) else {
-        return false;
-    };
-    if !value[0..4].bytes().all(|b| b.is_ascii_digit())
-        || !value[5..7].bytes().all(|b| b.is_ascii_digit())
-        || !value[8..10].bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    let Some(max_day) = days_in_month(year, month) else {
-        return false;
-    };
-    (1..=max_day).contains(&day)
-}
-
-fn days_in_month(year: u32, month: u32) -> Option<u32> {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
-        4 | 6 | 9 | 11 => Some(30),
-        2 => {
-            let leap =
-                (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
-            Some(if leap { 29 } else { 28 })
-        }
-        _ => None,
-    }
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && value[0..4].bytes().all(|b| b.is_ascii_digit())
+        && value[5..7].bytes().all(|b| b.is_ascii_digit())
+        && value[8..10].bytes().all(|b| b.is_ascii_digit())
+        && chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok()
 }
 
 fn is_valid_date_time(value: &str) -> bool {
-    if !value.is_ascii() {
-        return false;
-    }
-    let Some(sep_idx) = value.find(['T', 't']) else {
-        return false;
-    };
-    let (date_part, time_and_tz) = value.split_at(sep_idx);
-    if !is_valid_date(date_part) {
-        return false;
-    }
-    let rest = &time_and_tz[1..];
-    if rest.len() < 9 {
-        return false;
-    }
-    let (tz_start, valid_tz) = if let Some(stripped) = rest.strip_suffix(['Z', 'z']) {
-        (stripped, true)
-    } else if rest.len() >= 6 {
-        let split = rest.len() - 6;
-        let (core, offset) = rest.split_at(split);
-        let bytes = offset.as_bytes();
-        let valid_offset = matches!(bytes[0], b'+' | b'-')
-            && bytes[3] == b':'
-            && offset[1..3].bytes().all(|b| b.is_ascii_digit())
-            && offset[4..6].bytes().all(|b| b.is_ascii_digit())
-            && offset[1..3].parse::<u32>().is_ok_and(|h| h <= 23)
-            && offset[4..6].parse::<u32>().is_ok_and(|m| m <= 59);
-        (core, valid_offset)
-    } else {
-        (rest, false)
-    };
-    if !valid_tz || tz_start.len() < 8 {
-        return false;
-    }
-    let (hms, frac) = match tz_start.split_once('.') {
-        Some((hms, frac)) => {
-            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
-                return false;
-            }
-            (hms, true)
-        }
-        None => (tz_start, true),
-    };
-    if !frac || hms.len() != 8 || hms.as_bytes()[2] != b':' || hms.as_bytes()[5] != b':' {
-        return false;
-    }
-    let (Ok(hour), Ok(minute), Ok(second)) = (
-        hms[0..2].parse::<u32>(),
-        hms[3..5].parse::<u32>(),
-        hms[6..8].parse::<u32>(),
-    ) else {
-        return false;
-    };
-    hms[0..2].bytes().all(|b| b.is_ascii_digit())
-        && hms[3..5].bytes().all(|b| b.is_ascii_digit())
-        && hms[6..8].bytes().all(|b| b.is_ascii_digit())
-        && hour <= 23
-        && minute <= 59
-        && second <= 60
+    value.len() >= 20
+        && value.is_ascii()
+        && is_valid_date(&value[..10])
+        && matches!(value.as_bytes().get(10), Some(b'T' | b't'))
+        && chrono::DateTime::parse_from_rfc3339(value).is_ok()
 }
 
 fn invalid_request(message: impl Into<String>) -> TalosError {

@@ -136,6 +136,22 @@ fn v1_form_and_custom_question_map_and_reject_unsupported_modes() {
         form::from_v1(&url_req).unwrap_err().code,
         Error::invalid_params().code
     );
+
+    let pattern_schema = api::ElicitationSchema::new().property(
+        "code",
+        api::StringPropertySchema::new()
+            .title("Code")
+            .pattern("^[0-9]{6}$"),
+        true,
+    );
+    let pattern_req = api::CreateElicitationRequest::new(
+        api::ElicitationFormMode::new(api::ElicitationSessionScope::new("s1"), pattern_schema),
+        "Enter verification code",
+    );
+    assert_eq!(
+        form::from_v1(&pattern_req).unwrap_err().code,
+        Error::invalid_params().code
+    );
 }
 
 #[test]

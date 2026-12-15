@@ -3,12 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v2::{schema, ConnectionTo};
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
+use agent_client_protocol::AcpAgentConfig;
 use talos_agent::{AgentEventPipeline, AgentEventReducer};
 use talos_agent_api::{AgentEventPayload, AgentTurnRef, AgentTurnStarted};
 use talos_run_control::{ActiveRunControl, CancellationPolicy, RunControlScope, RunTermination};
+use tokio::sync::mpsc;
 
 struct TempDir(PathBuf);
 
@@ -76,15 +75,26 @@ for line in sys.stdin:
         })
     elif method == "session/new":
         sid = "cmp-session-1"
+        respond(req, {"sessionId": sid, "configOptions": []})
         if mode != "no-command":
             update(sid, {
                 "sessionUpdate": "available_commands_update",
                 "availableCommands": [{"type": "command", "name": "compact", "description": "Compact context"}]
             })
-        respond(req, {"sessionId": sid, "configOptions": []})
     elif method == "session/prompt":
         sid = params["sessionId"]
         respond(req, {"messageId": "msg-compact"})
+        if mode == "interaction-before-running":
+            send({
+                "id": "perm-1",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": sid,
+                    "title": "Confirm",
+                    "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"}]
+                }
+            })
+            continue
         update(sid, {"sessionUpdate": "state_update", "state": "running", "background": []})
         if mode == "native":
             update(sid, {"sessionUpdate": "compaction_update", "compactionId": "c-1", "status": "in_progress"})
@@ -106,11 +116,17 @@ for line in sys.stdin:
         elif mode == "failed":
             update(sid, {"sessionUpdate": "compaction_update", "compactionId": "c-err", "status": "failed", "error": "adapter failed"})
             update(sid, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn", "background": []})
+        elif mode == "refusal":
+            update(sid, {"sessionUpdate": "agent_message_chunk", "messageId": "m-ref", "content": {"type": "text", "text": "Cannot compact right now"}})
+            update(sid, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "refusal", "background": []})
+        elif mode == "max-tokens":
+            update(sid, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "max_tokens", "background": []})
         elif mode == "cancel":
             update(sid, {"sessionUpdate": "compaction_update", "compactionId": "c-can", "status": "in_progress"})
     elif method == "session/cancel":
         sid = params["sessionId"]
-        update(sid, {"sessionUpdate": "compaction_update", "compactionId": "c-can", "status": "cancelled"})
+        if mode != "interaction-before-running":
+            update(sid, {"sessionUpdate": "compaction_update", "compactionId": "c-can", "status": "cancelled"})
         update(sid, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled", "background": []})
         respond(req, {})
     elif method == "session/close":
@@ -120,9 +136,9 @@ for line in sys.stdin:
 struct CompactFixture {
     _dir: TempDir,
     log_path: PathBuf,
-    session: Session,
-    incoming: mpsc::Receiver<Incoming>,
-    driver: tokio::task::JoinHandle<()>,
+    live: LiveSession,
+    control: Arc<ActiveRunControl>,
+    connection: crate::connection::Connection,
 }
 
 impl CompactFixture {
@@ -134,63 +150,44 @@ impl CompactFixture {
         std::fs::write(&script, COMPACT_FIXTURE_SCRIPT).unwrap();
         std::fs::create_dir_all(&cwd).unwrap();
 
-        let (ready_tx, mut ready_rx) = mpsc::channel(1);
-        let (incoming_tx, incoming_rx) = mpsc::channel(64);
+        let (control, _) = new_cancellation();
         let launch = AcpAgentConfig::new("python3").args([
             script.to_string_lossy().into_owned(),
             log_path.to_string_lossy().into_owned(),
             mode.to_owned(),
         ]);
+        let connection =
+            crate::connection::Connection::start_for_test(launch, false, false, &control)
+                .await
+                .unwrap();
+        let handle = connection.handle().expect("v2 connection handle");
+        let native = handle.create(&cwd, Default::default(), None).await.unwrap();
+        let binding = crate::binding::Binding::new(cwd, native.session.session_id().to_string());
+        let mut live = LiveSession::new(handle, binding, native, None);
 
-        let driver = tokio::spawn(async move {
-            let client = Client
-                .v2()
-                .name("talos-compact-test")
-                .on_receive_notification(
-                    async move |note: schema::UpdateSessionNotification, _: ConnectionTo<Agent>| {
-                        let _ = incoming_tx
-                            .send(Incoming::Update(Box::new(note.update)))
-                            .await;
-                        Ok(())
-                    },
-                    agent_client_protocol::on_receive_notification!(),
-                );
-            let res = client
-                .connect_with(AcpAgent::new(launch), async move |connection| {
-                    connection
-                        .send_request(schema::InitializeRequest::new(
-                            ProtocolVersion::V2,
-                            schema::Implementation::new("talos", "0.1.0"),
-                        ))
-                        .block_task()
-                        .await?;
-                    let started = connection
-                        .build_session_from(schema::NewSessionRequest::new(&cwd))
-                        .start_session()
-                        .block_task()
-                        .await?;
-                    let _ = ready_tx.send(started.session).await;
-                    connection.terminated().await;
-                    Ok(())
-                })
-                .await;
-            if let Err(err) = res {
-                panic!("compact fixture client failed: {err:?}");
-            }
-        });
-
-        let active = tokio::time::timeout(Duration::from_secs(10), ready_rx.recv())
-            .await
-            .expect("fixture timeout")
-            .expect("fixture started");
+        if mode != "no-command" {
+            wait_for_compact_command(&mut live).await;
+        }
 
         Self {
             _dir: dir,
             log_path,
-            session: Session::V2(active),
-            incoming: incoming_rx,
-            driver,
+            live,
+            control,
+            connection,
         }
+    }
+
+    async fn shutdown(self) {
+        let _ = self
+            .control
+            .settle(RunTermination::Cancelled {
+                policy: CancellationPolicy {
+                    grace: Duration::from_secs(1),
+                },
+            })
+            .await;
+        let _ = self.connection.shutdown().await;
     }
 
     fn logged_requests(&self) -> Vec<serde_json::Value> {
@@ -202,9 +199,18 @@ impl CompactFixture {
     }
 }
 
-impl Drop for CompactFixture {
-    fn drop(&mut self) {
-        self.driver.abort();
+async fn wait_for_compact_command(live: &mut LiveSession) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        live.drain_idle_incoming().unwrap();
+        if live.has_available_command("compact") {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for /compact available command update"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -255,22 +261,8 @@ async fn rejects_when_live_available_commands_omit_compact() {
     let (_pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t"));
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
-    let mut prompt = PromptState::Idle;
-    let mut v1_in_flight = 0;
-    let mut response = None;
-    let mut context_window = ContextWindowState::default();
-    let mut available_commands = Vec::new();
-    let mut target = CompactTarget {
-        session: &fixture.session,
-        incoming: &mut fixture.incoming,
-        prompt: &mut prompt,
-        v1_in_flight: &mut v1_in_flight,
-        response: &mut response,
-        context_window: &mut context_window,
-        available_commands: &mut available_commands,
-    };
 
-    let err = compact_target(&mut target, &events, &cancel, &session_cancel)
+    let err = compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::InvalidRequest));
@@ -281,6 +273,7 @@ async fn rejects_when_live_available_commands_omit_compact() {
             .any(|req| req["method"] == "session/prompt"),
         "must never send /compact when command is not advertised"
     );
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -294,22 +287,8 @@ async fn compact_dispatches_raw_command_and_updates_context_usage_and_summary() 
         .unwrap();
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
-    let mut prompt = PromptState::Idle;
-    let mut v1_in_flight = 0;
-    let mut response = None;
-    let mut context_window = ContextWindowState::default();
-    let mut available_commands = Vec::new();
-    let mut target = CompactTarget {
-        session: &fixture.session,
-        incoming: &mut fixture.incoming,
-        prompt: &mut prompt,
-        v1_in_flight: &mut v1_in_flight,
-        response: &mut response,
-        context_window: &mut context_window,
-        available_commands: &mut available_commands,
-    };
 
-    let result = compact_target(&mut target, &events, &cancel, &session_cancel)
+    let result = compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
         .await
         .unwrap();
     assert_eq!(result.usage.total_tokens, 15);
@@ -339,6 +318,7 @@ async fn compact_dispatches_raw_command_and_updates_context_usage_and_summary() 
     assert_eq!(content.stage, ContextCompactionStage::Completed);
     assert_eq!(content.outcome, Some(ContextCompactionOutcome::Applied));
     assert_eq!(content.message.as_deref(), Some("Kept decisions"));
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -352,22 +332,8 @@ async fn compact_uses_assistant_summary_fallback_when_no_compaction_update_arriv
         .unwrap();
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
-    let mut prompt = PromptState::Idle;
-    let mut v1_in_flight = 0;
-    let mut response = None;
-    let mut context_window = ContextWindowState::default();
-    let mut available_commands = Vec::new();
-    let mut target = CompactTarget {
-        session: &fixture.session,
-        incoming: &mut fixture.incoming,
-        prompt: &mut prompt,
-        v1_in_flight: &mut v1_in_flight,
-        response: &mut response,
-        context_window: &mut context_window,
-        available_commands: &mut available_commands,
-    };
 
-    compact_target(&mut target, &events, &cancel, &session_cancel)
+    compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
         .await
         .unwrap();
 
@@ -382,6 +348,7 @@ async fn compact_uses_assistant_summary_fallback_when_no_compaction_update_arriv
     assert_eq!(content.stage, ContextCompactionStage::Completed);
     assert_eq!(content.outcome, Some(ContextCompactionOutcome::Applied));
     assert_eq!(content.message.as_deref(), Some("Fallback summary"));
+    fixture.shutdown().await;
 }
 
 #[tokio::test]
@@ -394,32 +361,15 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
         .unwrap();
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
-    let mut prompt = PromptState::Idle;
-    let mut v1_in_flight = 0;
-    let mut response = None;
-    let mut context_window = ContextWindowState::default();
-    let mut available_commands = Vec::new();
-    let err = compact_target(
-        &mut CompactTarget {
-            session: &failed.session,
-            incoming: &mut failed.incoming,
-            prompt: &mut prompt,
-            v1_in_flight: &mut v1_in_flight,
-            response: &mut response,
-            context_window: &mut context_window,
-            available_commands: &mut available_commands,
-        },
-        &events,
-        &cancel,
-        &session_cancel,
-    )
-    .await
-    .unwrap_err();
+    let err = compact_live(&mut failed.live, &events, &cancel, &session_cancel)
+        .await
+        .unwrap_err();
     assert!(err.is_code(ErrorCode::ContextCompactionFailed));
     assert_eq!(
         pipeline.checkpoint().await.messages[0].status,
         AgentMessageStatus::Failed
     );
+    failed.shutdown().await;
 
     // Cancellation drains until Idle and returns ErrorCode::Cancelled.
     let mut cancelling = CompactFixture::start("cancel").await;
@@ -430,11 +380,6 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
         .unwrap();
     let (control, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
-    let mut prompt = PromptState::Idle;
-    let mut v1_in_flight = 0;
-    let mut response = None;
-    let mut context_window = ContextWindowState::default();
-    let mut available_commands = Vec::new();
 
     let control_clone = control.clone();
     tokio::spawn(async move {
@@ -448,24 +393,11 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
             .await;
     });
 
-    let err = compact_target(
-        &mut CompactTarget {
-            session: &cancelling.session,
-            incoming: &mut cancelling.incoming,
-            prompt: &mut prompt,
-            v1_in_flight: &mut v1_in_flight,
-            response: &mut response,
-            context_window: &mut context_window,
-            available_commands: &mut available_commands,
-        },
-        &events,
-        &cancel,
-        &session_cancel,
-    )
-    .await
-    .unwrap_err();
+    let err = compact_live(&mut cancelling.live, &events, &cancel, &session_cancel)
+        .await
+        .unwrap_err();
     assert!(err.is_code(ErrorCode::Cancelled));
-    assert!(prompt == PromptState::Idle);
+    assert!(cancelling.live.prompt == PromptState::Idle);
     assert!(cancelling
         .logged_requests()
         .iter()
@@ -474,6 +406,68 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
         pipeline.checkpoint().await.messages[0].status,
         AgentMessageStatus::Cancelled
     );
+    cancelling.shutdown().await;
+}
+
+#[tokio::test]
+async fn compact_interaction_before_running_cancels_cleanly_without_deadlock() {
+    let mut fixture = CompactFixture::start("interaction-before-running").await;
+    let (pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t-int"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let (_c1, cancel) = new_cancellation();
+    let (_c2, session_cancel) = new_cancellation();
+
+    let err = tokio::time::timeout(
+        Duration::from_secs(5),
+        compact_live(&mut fixture.live, &events, &cancel, &session_cancel),
+    )
+    .await
+    .expect("compact must not deadlock when interaction precedes Running")
+    .unwrap_err();
+    assert!(err.is_code(ErrorCode::InvalidRequest));
+    assert!(fixture.live.prompt == PromptState::Idle);
+    assert!(fixture.live.require_idle_prompt().is_ok());
+    assert!(fixture
+        .logged_requests()
+        .iter()
+        .any(|req| req["method"] == "session/cancel"));
+    assert_eq!(
+        pipeline.checkpoint().await.messages[0].status,
+        AgentMessageStatus::Failed
+    );
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn compact_rejects_refusal_and_max_tokens_without_marking_applied() {
+    for mode in ["refusal", "max-tokens"] {
+        let mut fixture = CompactFixture::start(mode).await;
+        let (pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", mode));
+        pipeline
+            .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+            .await
+            .unwrap();
+        let (_c1, cancel) = new_cancellation();
+        let (_c2, session_cancel) = new_cancellation();
+
+        let err = compact_live(&mut fixture.live, &events, &cancel, &session_cancel)
+            .await
+            .unwrap_err();
+        assert!(err.is_code(ErrorCode::ContextCompactionFailed));
+        assert!(fixture.live.prompt == PromptState::Idle);
+        let checkpoint = pipeline.checkpoint().await;
+        assert_eq!(checkpoint.messages[0].status, AgentMessageStatus::Failed);
+        let AgentMessageBlockContent::ContextCompaction(content) =
+            &checkpoint.messages[0].blocks[0].content
+        else {
+            panic!("expected ContextCompaction block");
+        };
+        assert_ne!(content.outcome, Some(ContextCompactionOutcome::Applied));
+        fixture.shutdown().await;
+    }
 }
 
 const V1_OVERFLOW_FIXTURE_SCRIPT: &str = r#"
@@ -560,8 +554,7 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
         }
     });
 
-    // Wait for `session/new` Update(AvailableCommands) to propagate into native.incoming
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    wait_for_compact_command(&mut live).await;
 
     let (pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t-v1"));
     pipeline
@@ -585,8 +578,7 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
         }
     });
 
-    let mut target = CompactTarget::from_live(&mut live);
-    let err = compact_target(&mut target, &events, &cancel, &session_cancel)
+    let err = compact_live(&mut live, &events, &cancel, &session_cancel)
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::ProviderUnavailable));

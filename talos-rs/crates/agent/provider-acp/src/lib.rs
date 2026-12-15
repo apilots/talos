@@ -286,11 +286,7 @@ impl AgentProvider for AcpProvider {
             .as_ref()
             .and_then(|b| connection.options(&b.session_id));
         let mut agent_options = match live {
-            Some(options) => {
-                let projected = configuration::project(&options)?;
-                configuration::record_observed_options(&self.inner, workspace, &projected);
-                projected
-            }
+            Some(options) => configuration::project(&options)?,
             None => {
                 talos_fs::create_directory(&workspace.root, true)?;
                 configuration::discover(&connection, workspace, self).await?

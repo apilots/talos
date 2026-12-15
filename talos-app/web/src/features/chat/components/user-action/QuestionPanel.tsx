@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import type { QuestionAnswer } from "@talos/sdk-browser";
 import type { AppProtocol } from "@talos/sdk-core";
 import { ChevronUp, Pencil, Send } from "lucide-react";
@@ -28,34 +28,25 @@ export function QuestionPanel({
   const [showOther, setShowOther] = useState(false);
   const [text, setText] = useState("");
 
-  useEffect(() => {
-    setShowOther(false);
-    setText("");
-  }, [params]);
-
-  useEffect(() => {
+  const handlePanelKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (disabled || showOther || params.options.length === 0) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      const index = SHORTCUT_LETTERS.indexOf(event.key.toUpperCase());
-      if (index >= 0 && index < params.options.length) {
-        event.preventDefault();
-        onSubmit({ type: "selectedOption", optionId: params.options[index].id });
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [disabled, showOther, params.options, onSubmit]);
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    const index = SHORTCUT_LETTERS.indexOf(event.key.toUpperCase());
+    if (index >= 0 && index < params.options.length) {
+      event.preventDefault();
+      onSubmit({ type: "selectedOption", optionId: params.options[index].id });
+    }
+  };
 
   const lastShortcut =
     params.options.length >= 2 && params.options.length <= SHORTCUT_LETTERS.length
@@ -63,7 +54,12 @@ export function QuestionPanel({
       : undefined;
 
   return (
-    <section className="px-5 pt-4 pb-3.5" data-user-action="question">
+    <section
+      className="px-5 pt-4 pb-3.5 focus:outline-none"
+      data-user-action="question"
+      onKeyDown={handlePanelKeyDown}
+      tabIndex={-1}
+    >
       <header className="mb-3 flex items-start justify-between gap-3">
         <div className="min-w-0">
           {params.header && params.header !== params.question ? (

@@ -282,9 +282,18 @@ fn parse_field(
             required,
             kind: UserFormFieldKind::Number {
                 integer: true,
-                minimum: integer.minimum.map(|v| form_number(v as f64)).transpose()?,
-                maximum: integer.maximum.map(|v| form_number(v as f64)).transpose()?,
-                default: integer.default.map(|v| form_number(v as f64)).transpose()?,
+                minimum: integer
+                    .minimum
+                    .map(|v| safe_form_integer(name, v))
+                    .transpose()?,
+                maximum: integer
+                    .maximum
+                    .map(|v| safe_form_integer(name, v))
+                    .transpose()?,
+                default: integer
+                    .default
+                    .map(|v| safe_form_integer(name, v))
+                    .transpose()?,
             },
         },
         schema::ElicitationPropertySchema::Boolean(boolean) => UserFormField {
@@ -389,6 +398,15 @@ fn form_number(value: f64) -> Result<UserFormNumber, Error> {
     UserFormNumber::new(value).map_err(|error| Error::invalid_params().data(error.to_string()))
 }
 
+fn safe_form_integer(field: &str, value: i64) -> Result<UserFormNumber, Error> {
+    if !(talos_types::MIN_SAFE_FORM_INTEGER..=talos_types::MAX_SAFE_FORM_INTEGER).contains(&value) {
+        return Err(Error::invalid_params().data(format!(
+            "ACP integer field `{field}` value {value} exceeds exact safe integer range"
+        )));
+    }
+    form_number(value as f64)
+}
+
 fn encode_form_value(
     field: &UserFormField,
     value: &UserFormValue,
@@ -410,12 +428,15 @@ fn encode_form_value(
             let value = number.get();
             if !value.is_finite()
                 || value.fract() != 0.0
-                || value < (i64::MIN as f64)
-                || value >= 9_223_372_036_854_775_808.0
+                || value < (talos_types::MIN_SAFE_FORM_INTEGER as f64)
+                || value > (talos_types::MAX_SAFE_FORM_INTEGER as f64)
             {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
-                    format!("ACP form field `{}` requires a 64-bit integer", field.name),
+                    format!(
+                        "ACP form field `{}` requires a safe 64-bit integer",
+                        field.name
+                    ),
                 ));
             }
             schema::ElicitationContentValue::Integer(value as i64)

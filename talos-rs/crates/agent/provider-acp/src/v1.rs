@@ -138,7 +138,9 @@ impl ConnectTo<Agent> for Client {
 
 // Only fields with the same serialized schema use this conversion. Method
 // dispatch, version negotiation and envelope validation belong to the SDK.
-fn shared<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> Result<T, Error> {
+pub(crate) fn shared<T: serde::de::DeserializeOwned>(
+    value: impl serde::Serialize,
+) -> Result<T, Error> {
     serde_json::to_value(value)
         .and_then(serde_json::from_value)
         .map_err(Error::into_internal_error)

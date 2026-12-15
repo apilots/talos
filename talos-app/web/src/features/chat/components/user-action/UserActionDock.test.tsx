@@ -45,21 +45,75 @@ describe("UserActionDock", () => {
   });
 
   it("collapses and expands independently and resets when actionId changes", () => {
+    const onSubmit = vi.fn();
     const first = makeQuestion("act-1", "First question?");
     const second = makeQuestion("act-2", "Second question?");
-    const { container, rerender } = render(<UserActionDock action={first} onSubmit={vi.fn()} />);
+    const { container, rerender } = render(<UserActionDock action={first} onSubmit={onSubmit} />);
 
     expect(container.querySelector('[data-user-action-dock="question"]')).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
     expect(screen.getByText("Waiting for response")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Proceed/ })).toBeNull();
+    const questionSection = container.querySelector('[data-user-action="question"]')!;
+    expect(questionSection.parentElement?.className).toContain("hidden");
+
+    // Global or collapsed shortcuts must never submit while hidden.
+    fireEvent.keyDown(window, { key: "a" });
+    expect(onSubmit).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Expand" }));
-    expect(screen.getByRole("button", { name: /Proceed/ })).toBeTruthy();
+    expect(questionSection.parentElement?.className ?? "").not.toContain("hidden");
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
-    rerender(<UserActionDock action={second} onSubmit={vi.fn()} />);
+    rerender(<UserActionDock action={second} onSubmit={onSubmit} />);
     expect(screen.getByText("Second question?")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Proceed/ })).toBeTruthy();
+    expect(
+      container.querySelector('[data-user-action="question"]')?.parentElement?.className ?? "",
+    ).not.toContain("hidden");
+  });
+
+  it("preserves form drafts across collapse/expand and same-action params refreshes", () => {
+    const makeFormAction = (actionId: string, defaultNote: string | null): PendingUserAction => ({
+      actionId,
+      callId: `call-${actionId}`,
+      state: "pending",
+      params: {
+        type: "form",
+        params: {
+          title: "Review Input",
+          description: null,
+          fields: [
+            {
+              name: "note",
+              label: "Release Note",
+              description: null,
+              required: true,
+              kind: { type: "text", minLength: null, maxLength: null, format: null, default: defaultNote },
+            },
+          ],
+        },
+      },
+    });
+
+    const onSubmit = vi.fn();
+    const { rerender } = render(
+      <UserActionDock action={makeFormAction("form-1", null)} onSubmit={onSubmit} />,
+    );
+
+    const input = screen.getByLabelText<HTMLInputElement>(/Release Note/);
+    fireEvent.change(input, { target: { value: "review draft" } });
+    expect(input.value).toBe("review draft");
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(screen.getByText("Waiting for response")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Expand" }));
+    expect(screen.getByLabelText<HTMLInputElement>(/Release Note/).value).toBe("review draft");
+
+    // Re-rendering with the same actionId but a fresh params object keeps the typed draft.
+    rerender(<UserActionDock action={makeFormAction("form-1", null)} onSubmit={onSubmit} />);
+    expect(screen.getByLabelText<HTMLInputElement>(/Release Note/).value).toBe("review draft");
+
+    // Switching to a new actionId resets the draft cleanly.
+    rerender(<UserActionDock action={makeFormAction("form-2", "fresh")} onSubmit={onSubmit} />);
+    expect(screen.getByLabelText<HTMLInputElement>(/Release Note/).value).toBe("fresh");
   });
 });

@@ -260,3 +260,77 @@ fn rejects_url_mode_and_unsupported_other_schemas_with_invalid_params() {
         Error::invalid_params().code
     );
 }
+
+#[test]
+fn narrows_custom_answer_titles_and_rejects_unsafe_integer_schema_bounds() {
+    let other_reqs = schema::ElicitationSchema::new()
+        .property(
+            "region",
+            schema::StringPropertySchema::new()
+                .title("Region")
+                .enum_values(vec!["us-east".into(), "eu-west".into()]),
+            false,
+        )
+        .property(
+            "notes",
+            schema::StringPropertySchema::new().title("Other requirements"),
+            false,
+        );
+    let parsed = from_v2(&v2_form_request("Provide deployment details", other_reqs)).unwrap();
+    let FormInteraction::Form { params } = &parsed else {
+        panic!("expected Form rather than collapsing 'Other requirements' into Question");
+    };
+    assert_eq!(params.fields.len(), 2);
+
+    let big_max = schema::ElicitationSchema::new().property(
+        "limit",
+        schema::IntegerPropertySchema::new().maximum(i64::MAX),
+        true,
+    );
+    assert_eq!(
+        from_v2(&v2_form_request("Unsafe integer max", big_max))
+            .unwrap_err()
+            .code,
+        Error::invalid_params().code
+    );
+
+    let big_default = schema::ElicitationSchema::new().property(
+        "limit",
+        schema::IntegerPropertySchema::new().default_value(9_007_199_254_740_993),
+        true,
+    );
+    assert_eq!(
+        from_v2(&v2_form_request("Unsafe integer default", big_default))
+            .unwrap_err()
+            .code,
+        Error::invalid_params().code
+    );
+
+    let safe_max = schema::ElicitationSchema::new().property(
+        "limit",
+        schema::IntegerPropertySchema::new().default_value(talos_types::MAX_SAFE_FORM_INTEGER),
+        true,
+    );
+    let safe_parsed = from_v2(&v2_form_request("Safe max integer", safe_max)).unwrap();
+    let mut values = BTreeMap::new();
+    values.insert(
+        "limit".into(),
+        UserFormValue::Number(
+            UserFormNumber::new(talos_types::MAX_SAFE_FORM_INTEGER as f64).unwrap(),
+        ),
+    );
+    let reply = safe_parsed
+        .build_response(&UserActionResponse::Form(UserFormResponse::Submitted {
+            values,
+        }))
+        .unwrap();
+    let schema::ElicitationAction::Accept(accept) = reply.action else {
+        panic!("expected Accept");
+    };
+    assert_eq!(
+        accept.content.unwrap().get("limit"),
+        Some(&schema::ElicitationContentValue::Integer(
+            talos_types::MAX_SAFE_FORM_INTEGER
+        ))
+    );
+}

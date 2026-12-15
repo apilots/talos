@@ -54,8 +54,34 @@ impl LiveSession {
         Ok(())
     }
 
+    pub(super) fn has_available_command(&self, name: &str) -> bool {
+        self.available_commands
+            .iter()
+            .any(|command| command.name().trim_start_matches('/') == name)
+    }
+
+    pub(super) fn drain_idle_incoming(&mut self) -> AgentResult<()> {
+        while let Ok(incoming) = self.native.incoming.try_recv() {
+            match incoming {
+                Incoming::Update(update) => self.observe_update(&update),
+                Incoming::Interaction(interaction) => {
+                    interaction.cancel().map_err(crate::sdk_error)?;
+                    return Err(TalosError::new(
+                        ErrorCode::ResourceExpired,
+                        "ACP resumed an interaction without a live Talos continuation",
+                    ));
+                }
+                Incoming::V1End(_) => {
+                    observe_v1_end(&mut self.v1_in_flight, &mut self.prompt);
+                }
+                Incoming::Overflow => {}
+            }
+        }
+        Ok(())
+    }
+
     // Ignore background-only idle updates until this foreground became active.
-    fn observe_prompt(&mut self, incoming: &Incoming) -> bool {
+    pub(super) fn observe_prompt(&mut self, incoming: &Incoming) -> bool {
         match incoming {
             Incoming::Overflow => {}
             Incoming::V1End(_) => {
@@ -63,7 +89,9 @@ impl LiveSession {
             }
             Incoming::Update(update) => match update.as_ref() {
                 schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)) => {
-                    if self.prompt != PromptState::Active {
+                    if self.prompt != PromptState::Active
+                        && !(self.prompt == PromptState::Submitted && self.response.is_none())
+                    {
                         return false;
                     }
                     self.prompt = PromptState::Idle;
@@ -71,6 +99,14 @@ impl LiveSession {
                 schema::SessionUpdate::StateUpdate(
                     schema::StateUpdate::Running(_) | schema::StateUpdate::RequiresAction(_),
                 ) => self.prompt = PromptState::Active,
+                schema::SessionUpdate::CompactionUpdate(_)
+                | schema::SessionUpdate::CompactionSummaryChunk(_)
+                | schema::SessionUpdate::AgentMessageChunk(_)
+                | schema::SessionUpdate::AgentMessage(_)
+                    if self.prompt == PromptState::Submitted =>
+                {
+                    self.prompt = PromptState::Active;
+                }
                 _ => {}
             },
             Incoming::Interaction(_) => self.prompt = PromptState::Active,
@@ -78,7 +114,7 @@ impl LiveSession {
         true
     }
 
-    fn discard(&mut self, incoming: Incoming) -> AgentResult<()> {
+    pub(super) fn discard(&mut self, incoming: Incoming) -> AgentResult<()> {
         self.observe_prompt(&incoming);
         match incoming {
             Incoming::Update(update) => self.observe_update(&update),
@@ -156,12 +192,11 @@ impl LiveSession {
             .map_err(crate::sdk_error)
     }
 
-    pub(super) fn request_cancel(&mut self) -> AgentResult<()> {
+    fn request_cancel_without_dropping_response(&mut self) -> AgentResult<()> {
         // Cancel only this native Session's foreground work. The exact interaction
         // belongs to that work; closing the Session would also discard resources
         // that must remain usable by the next Turn.
         let cancelled = self.native.session.cancel_active_work();
-        self.response = None;
         if let Some(delivery) = self.foreground.take().and_then(|fg| fg.delivery) {
             delivery.reject(crate::cancelled());
         }
@@ -171,22 +206,70 @@ impl LiveSession {
         cancelled.map_err(crate::sdk_error)
     }
 
-    pub(super) async fn cancel_foreground(
+    pub(super) fn request_cancel(&mut self) -> AgentResult<()> {
+        let cancelled = self.request_cancel_without_dropping_response();
+        self.response = None;
+        cancelled
+    }
+
+    pub(super) async fn cancel_foreground_until(
         &mut self,
-        control: &AgentOperationControl,
+        cancellation: &talos_run_control::Cancellation,
     ) -> AgentResult<()> {
-        self.request_cancel()?;
-        let cancellation = control.cancellation();
+        self.request_cancel_without_dropping_response()?;
         // Waiting ended the old event pipeline. Harness owns its canonical
         // cancellation settlement; consume native cleanup updates without writing
         // them through that closed sink, until the Agent confirms idle.
         while self.prompt != PromptState::Idle {
+            let response = async {
+                match self.response.as_mut() {
+                    Some(response) => response.as_mut().await,
+                    None => pending().await,
+                }
+            };
             tokio::select! {
-                incoming = self.native.incoming.recv() => self.discard(incoming.ok_or_else(crate::connection::disconnected)?)?,
-                _ = cancellation.requested() => return Err(crate::cancelled()),
+                biased;
+                result = response => {
+                    self.response = None;
+                    if result.is_err() && self.prompt == PromptState::Submitted {
+                        self.prompt = PromptState::Idle;
+                    }
+                }
+                incoming = self.native.incoming.recv() => {
+                    let incoming = incoming.ok_or_else(crate::connection::disconnected)?;
+                    if matches!(
+                        &incoming,
+                        Incoming::Update(update)
+                            if self.prompt == PromptState::Submitted
+                                && matches!(
+                                    update.as_ref(),
+                                    schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle))
+                                        if idle.stop_reason == Some(schema::StopReason::Cancelled)
+                                )
+                    ) {
+                        self.prompt = PromptState::Idle;
+                        if let Incoming::Update(update) = &incoming {
+                            self.observe_update(update);
+                        }
+                    } else {
+                        self.discard(incoming)?;
+                    }
+                }
+                _ = cancellation.requested() => {
+                    self.response = None;
+                    return Err(crate::cancelled());
+                }
             }
         }
+        self.response = None;
         Ok(())
+    }
+
+    pub(super) async fn cancel_foreground(
+        &mut self,
+        control: &AgentOperationControl,
+    ) -> AgentResult<()> {
+        self.cancel_foreground_until(&control.cancellation()).await
     }
 }
 

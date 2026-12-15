@@ -79,11 +79,16 @@ export function validateAndBuildFormValues(
       case "multiSelect": {
         const selected = Array.isArray(raw) ? raw : [];
         if (selected.length === 0) {
-          if (field.required) {
-            errors[field.name] = field.kind.minItems !== null
-              ? t("userForm.minItems", { count: field.kind.minItems })
-              : t("userForm.requiredField");
+          if (!field.required) {
+            break;
           }
+          if (field.kind.minItems === 0) {
+            values[field.name] = { type: "multi", value: [] };
+            break;
+          }
+          errors[field.name] = field.kind.minItems !== null
+            ? t("userForm.minItems", { count: field.kind.minItems })
+            : t("userForm.requiredField");
           break;
         }
         if (field.kind.minItems !== null && selected.length < field.kind.minItems) {
@@ -114,7 +119,7 @@ export function validateAndBuildFormValues(
           errors[field.name] = t("userForm.invalidNumber");
           break;
         }
-        if (field.kind.integer && !Number.isInteger(num)) {
+        if (field.kind.integer && !isSafeIntegerInput(text)) {
           errors[field.name] = t("userForm.invalidInteger");
           break;
         }
@@ -152,7 +157,7 @@ export function countRequiredProgress(
         if (typeof raw === "string" && raw.trim().length > 0) filled += 1;
         break;
       case "multiSelect":
-        if (Array.isArray(raw) && raw.length > 0) filled += 1;
+        if (Array.isArray(raw) && (raw.length > 0 || field.kind.minItems === 0)) filled += 1;
         break;
       case "boolean":
         filled += 1;
@@ -160,6 +165,61 @@ export function countRequiredProgress(
     }
   }
   return { filled, total };
+}
+
+const MIN_SAFE_INTEGER_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+function isSafeIntegerInput(text: string): boolean {
+  if (!/^[+-]?\d+$/.test(text)) {
+    return false;
+  }
+  const exact = BigInt(text);
+  return exact >= MIN_SAFE_INTEGER_BIGINT && exact <= MAX_SAFE_INTEGER_BIGINT;
+}
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCFullYear(year, month - 1, day);
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function isValidDateString(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  return isValidCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
+}
+
+function isValidDateTimeString(value: string): boolean {
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/.exec(
+      value,
+    );
+  if (!match) return false;
+  if (!isValidCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))) {
+    return false;
+  }
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (hour > 23 || minute > 59 || second > 59) {
+    return false;
+  }
+  if (match[7]) {
+    const offsetHour = Number(match[8]);
+    const offsetMinute = Number(match[9]);
+    if (offsetHour > 23 || offsetMinute > 59) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function textFormatError(
@@ -176,10 +236,8 @@ function textFormatError(
     case "uri":
       return /^[a-zA-Z][a-zA-Z0-9+.-]*:\S+$/.test(value) ? undefined : t("userForm.invalidUri");
     case "date":
-      return /^\d{4}-\d{2}-\d{2}$/.test(value) ? undefined : t("userForm.invalidDate");
+      return isValidDateString(value) ? undefined : t("userForm.invalidDate");
     case "dateTime":
-      return /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.test(value)
-        ? undefined
-        : t("userForm.invalidDateTime");
+      return isValidDateTimeString(value) ? undefined : t("userForm.invalidDateTime");
   }
 }

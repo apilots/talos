@@ -1,14 +1,14 @@
 //! Per-model `thought_level` isolation and bounded capability cache.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use agent_client_protocol::v2::schema;
+use moka::sync::Cache;
 use sha2::{Digest, Sha256};
 use talos_config::ReasoningEffort;
 use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ReasoningReset};
 
-const THOUGHT_CACHE_CAPACITY: usize = 512;
+const THOUGHT_CACHE_CAPACITY: u64 = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ObservedThought {
@@ -17,44 +17,11 @@ struct ObservedThought {
     reset: Option<ReasoningReset>,
 }
 
-#[derive(Default)]
-struct BoundedThoughtCache {
-    entries: HashMap<[u8; 32], (u64, ObservedThought)>,
-    tick: u64,
-}
-
-impl BoundedThoughtCache {
-    fn get(&mut self, key: &[u8; 32]) -> Option<ObservedThought> {
-        let next = self.tick.wrapping_add(1);
-        self.tick = next;
-        let (last_used, value) = self.entries.get_mut(key)?;
-        *last_used = next;
-        Some(value.clone())
-    }
-
-    fn insert(&mut self, key: [u8; 32], value: ObservedThought) {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        if let Some(entry) = self.entries.get_mut(&key) {
-            *entry = (tick, value);
-            return;
-        }
-        if self.entries.len() >= THOUGHT_CACHE_CAPACITY {
-            if let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, (used, _))| *used)
-                .map(|(k, _)| *k)
-            {
-                self.entries.remove(&oldest);
-            }
-        }
-        self.entries.insert(key, (tick, value));
-    }
-}
-
-static THOUGHT_CACHE: LazyLock<Mutex<BoundedThoughtCache>> =
-    LazyLock::new(|| Mutex::new(BoundedThoughtCache::default()));
+static THOUGHT_CACHE: LazyLock<Cache<([u8; 32], String), ObservedThought>> = LazyLock::new(|| {
+    Cache::builder()
+        .max_capacity(THOUGHT_CACHE_CAPACITY)
+        .build()
+});
 
 pub(super) fn reasoning(value: &str) -> Option<ReasoningEffort> {
     use ReasoningEffort::*;
@@ -114,14 +81,10 @@ fn extract_thought(options: &[AgentConfigOption]) -> ObservedThought {
     }
 }
 
-fn cache_key(
+fn scope_hash(
     provider: &crate::ProviderInner,
     workspace: &talos_config::EffectiveWorkspace,
-    model_id: &str,
 ) -> Option<[u8; 32]> {
-    if model_id.is_empty() {
-        return None;
-    }
     serde_json::to_vec(&(
         &provider.state_root,
         &provider.provider_id,
@@ -129,27 +92,16 @@ fn cache_key(
         &workspace.workspace_id,
         &workspace.user_id,
         &workspace.root,
-        model_id,
     ))
     .ok()
     .map(|bytes| Sha256::digest(bytes).into())
 }
 
-pub(crate) fn record_observed_options(
-    provider: &crate::ProviderInner,
-    workspace: &talos_config::EffectiveWorkspace,
-    options: &[AgentConfigOption],
-) {
+fn record_observed_with_scope(scope: [u8; 32], options: &[AgentConfigOption]) {
     let Some(model_id) = active_model_id(options) else {
         return;
     };
-    let Some(key) = cache_key(provider, workspace, model_id) else {
-        return;
-    };
-    THOUGHT_CACHE
-        .lock()
-        .unwrap()
-        .insert(key, extract_thought(options));
+    THOUGHT_CACHE.insert((scope, model_id.to_owned()), extract_thought(options));
 }
 
 pub(crate) fn record_native_options(
@@ -157,18 +109,12 @@ pub(crate) fn record_native_options(
     workspace: &talos_config::EffectiveWorkspace,
     options: &[schema::SessionConfigOption],
 ) {
+    let Some(scope) = scope_hash(provider, workspace) else {
+        return;
+    };
     if let Ok(projected) = super::project(options) {
-        record_observed_options(provider, workspace, &projected);
+        record_observed_with_scope(scope, &projected);
     }
-}
-
-#[cfg(test)]
-pub(crate) fn models(
-    provider: &str,
-    options: &[AgentConfigOption],
-    input: &[talos_types::ModelInputKind],
-) -> (Vec<talos_types::ModelInfo>, Option<ReasoningEffort>) {
-    models_scoped(None, provider, options, input)
 }
 
 pub(crate) fn models_for(
@@ -177,21 +123,10 @@ pub(crate) fn models_for(
     options: &[AgentConfigOption],
     input: &[talos_types::ModelInputKind],
 ) -> (Vec<talos_types::ModelInfo>, Option<ReasoningEffort>) {
-    record_observed_options(provider, workspace, options);
-    models_scoped(
-        Some((provider, workspace)),
-        &provider.provider_id,
-        options,
-        input,
-    )
-}
-
-fn models_scoped(
-    scope: Option<(&crate::ProviderInner, &talos_config::EffectiveWorkspace)>,
-    provider: &str,
-    options: &[AgentConfigOption],
-    input: &[talos_types::ModelInputKind],
-) -> (Vec<talos_types::ModelInfo>, Option<ReasoningEffort>) {
+    let scope = scope_hash(provider, workspace);
+    if let Some(hash) = scope {
+        record_observed_with_scope(hash, options);
+    }
     let active_id = active_model_id(options);
     let active_thought = extract_thought(options);
     let choices = options
@@ -215,11 +150,10 @@ fn models_scoped(
         .map(|choice| {
             let observed = if active_id == Some(choice.value.as_str()) {
                 Some(active_thought.clone())
+            } else if choice.value.is_empty() {
+                None
             } else {
-                scope.and_then(|(provider_inner, workspace)| {
-                    let key = cache_key(provider_inner, workspace, &choice.value)?;
-                    THOUGHT_CACHE.lock().unwrap().get(&key)
-                })
+                scope.and_then(|hash| THOUGHT_CACHE.get(&(hash, choice.value.clone())))
             };
             let mut model = talos_config::ProviderModelConfig::new(&choice.value);
             model.name = choice.name.clone();
@@ -246,7 +180,8 @@ fn models_scoped(
                     (Some(ReasoningReset::Inherit), None)
                 }
             };
-            let mut info = talos_types::ModelInfo::from_provider_model(provider, model);
+            let mut info =
+                talos_types::ModelInfo::from_provider_model(&provider.provider_id, model);
             if let Some(name) = source {
                 info.provider_name = Some(name.to_owned());
                 info.model.name = choice.name[name.len() + 1..].to_owned();

@@ -34,6 +34,7 @@ export function UserActionPanel({
         <QuestionPanel
           disabled={effectiveDisabled}
           error={error}
+          key={action.actionId}
           onCollapse={onCollapse}
           onSubmit={(answer) => onSubmit({ type: "question", response: answer })}
           params={action.params.params}
@@ -45,6 +46,7 @@ export function UserActionPanel({
         <FormPanel
           disabled={effectiveDisabled}
           error={error}
+          key={action.actionId}
           onCollapse={onCollapse}
           onSubmit={(response) => onSubmit({ type: "form", response })}
           params={action.params.params}

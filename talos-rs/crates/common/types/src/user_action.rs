@@ -7,7 +7,8 @@ use ts_rs::TS;
 mod form;
 pub use form::{
     UserFormField, UserFormFieldKind, UserFormNumber, UserFormOption, UserFormParams,
-    UserFormResponse, UserFormTextFormat, UserFormValue,
+    UserFormResponse, UserFormTextFormat, UserFormValue, MAX_SAFE_FORM_INTEGER,
+    MIN_SAFE_FORM_INTEGER,
 };
 
 /// Product permission mode selected for a Session.

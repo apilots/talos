@@ -6,6 +6,8 @@ use agent_client_protocol::v1::schema as api;
 use agent_client_protocol::v2::schema;
 use agent_client_protocol::Error;
 
+use crate::v1::shared;
+
 pub(super) fn convert_v1_schema(
     input: &api::ElicitationSchema,
 ) -> Result<schema::ElicitationSchema, Error> {
@@ -17,6 +19,16 @@ pub(super) fn convert_v1_schema(
     for (key, prop) in &input.properties {
         let converted = match prop {
             api::ElicitationPropertySchema::String(s) => {
+                if s.pattern.is_some() {
+                    return Err(Error::invalid_params().data(format!(
+                        "ACP form field `{key}` uses unsupported string pattern constraint"
+                    )));
+                }
+                let one_of = s
+                    .one_of
+                    .as_ref()
+                    .map(|opts| opts.iter().map(shared).collect::<Result<Vec<_>, _>>())
+                    .transpose()?;
                 let mut dst = schema::StringPropertySchema::new()
                     .title(s.title.clone())
                     .description(s.description.clone())
@@ -24,15 +36,7 @@ pub(super) fn convert_v1_schema(
                     .max_length(s.max_length)
                     .default_value(s.default.clone())
                     .enum_values(s.enum_values.clone())
-                    .one_of(s.one_of.as_ref().map(|opts| {
-                        opts.iter()
-                            .map(|o| {
-                                schema::EnumOption::new(o.value.clone(), o.title.clone())
-                                    .description(o.description.clone())
-                                    .meta(o.meta.clone())
-                            })
-                            .collect()
-                    }))
+                    .one_of(one_of)
                     .meta(s.meta.clone());
                 if let Some(format) = s.format {
                     dst = dst.format(match format {
@@ -45,34 +49,14 @@ pub(super) fn convert_v1_schema(
                 }
                 schema::ElicitationPropertySchema::String(dst)
             }
-            api::ElicitationPropertySchema::Number(n) => schema::ElicitationPropertySchema::Number(
-                schema::NumberPropertySchema::new()
-                    .title(n.title.clone())
-                    .description(n.description.clone())
-                    .minimum(n.minimum)
-                    .maximum(n.maximum)
-                    .default_value(n.default)
-                    .meta(n.meta.clone()),
-            ),
+            api::ElicitationPropertySchema::Number(n) => {
+                schema::ElicitationPropertySchema::Number(shared(n)?)
+            }
             api::ElicitationPropertySchema::Integer(i) => {
-                schema::ElicitationPropertySchema::Integer(
-                    schema::IntegerPropertySchema::new()
-                        .title(i.title.clone())
-                        .description(i.description.clone())
-                        .minimum(i.minimum)
-                        .maximum(i.maximum)
-                        .default_value(i.default)
-                        .meta(i.meta.clone()),
-                )
+                schema::ElicitationPropertySchema::Integer(shared(i)?)
             }
             api::ElicitationPropertySchema::Boolean(b) => {
-                schema::ElicitationPropertySchema::Boolean(
-                    schema::BooleanPropertySchema::new()
-                        .title(b.title.clone())
-                        .description(b.description.clone())
-                        .default_value(b.default)
-                        .meta(b.meta.clone()),
-                )
+                schema::ElicitationPropertySchema::Boolean(shared(b)?)
             }
             api::ElicitationPropertySchema::Array(a) => {
                 let mut dst = match &a.items {
@@ -80,17 +64,12 @@ pub(super) fn convert_v1_schema(
                         schema::MultiSelectPropertySchema::new(items.values.clone())
                     }
                     api::MultiSelectItems::Titled(items) => {
-                        schema::MultiSelectPropertySchema::titled(
-                            items
-                                .options
-                                .iter()
-                                .map(|o| {
-                                    schema::EnumOption::new(o.value.clone(), o.title.clone())
-                                        .description(o.description.clone())
-                                        .meta(o.meta.clone())
-                                })
-                                .collect(),
-                        )
+                        let options = items
+                            .options
+                            .iter()
+                            .map(shared)
+                            .collect::<Result<Vec<_>, _>>()?;
+                        schema::MultiSelectPropertySchema::titled(options)
                     }
                     api::MultiSelectItems::Other(_) | _ => {
                         return Err(Error::invalid_params().data(format!(
@@ -128,30 +107,7 @@ pub(super) fn v1_response(
                 .map(|entries| {
                     entries
                         .into_iter()
-                        .map(|(k, v)| {
-                            let converted = match v {
-                                schema::ElicitationContentValue::String(s) => {
-                                    api::ElicitationContentValue::String(s)
-                                }
-                                schema::ElicitationContentValue::Integer(i) => {
-                                    api::ElicitationContentValue::Integer(i)
-                                }
-                                schema::ElicitationContentValue::Number(n) => {
-                                    api::ElicitationContentValue::Number(n)
-                                }
-                                schema::ElicitationContentValue::Boolean(b) => {
-                                    api::ElicitationContentValue::Boolean(b)
-                                }
-                                schema::ElicitationContentValue::StringArray(arr) => {
-                                    api::ElicitationContentValue::StringArray(arr)
-                                }
-                                _ => {
-                                    return Err(Error::invalid_params()
-                                        .data("Unsupported ACP V1 form content value"))
-                                }
-                            };
-                            Ok((k, converted))
-                        })
+                        .map(|(k, v)| Ok((k, shared::<api::ElicitationContentValue>(v)?)))
                         .collect::<Result<BTreeMap<_, _>, Error>>()
                 })
                 .transpose()?;

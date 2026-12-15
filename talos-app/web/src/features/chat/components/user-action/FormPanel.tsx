@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { UserFormField, UserFormParams, UserFormResponse } from "@talos/sdk-browser";
 import { ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -31,11 +31,6 @@ export function FormPanel({
   const { t } = useTranslation("chat");
   const [draft, setDraft] = useState<FormDraft>(() => initialFormDraft(params.fields));
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    setDraft(initialFormDraft(params.fields));
-    setFieldErrors({});
-  }, [params]);
 
   const updateField = (name: string, value: FormDraftValue) => {
     setDraft((current) => ({ ...current, [name]: value }));

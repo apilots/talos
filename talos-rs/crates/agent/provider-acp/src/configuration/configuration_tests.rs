@@ -276,12 +276,14 @@ fn boolean_changes_require_a_unique_id_and_a_typed_value() {
 
 #[test]
 fn models_isolates_thought_level_to_active_model_and_inherits_unobserved_models() {
+    let provider = test_provider("fixture", "/bin/fixture", vec![]);
+    let ws = test_workspace("isolated");
     let projected = project(&multi_model_native_options(
         "model-a",
         Some(("high", &["low", "medium", "high"])),
     ))
     .unwrap();
-    let (catalog, current) = models("fixture", &projected, &[ModelInputKind::Text]);
+    let (catalog, current) = models_for(&provider.inner, &ws, &projected, &[ModelInputKind::Text]);
     assert_eq!(current, Some(ReasoningEffort::High));
     assert_eq!(catalog.len(), 3);
 

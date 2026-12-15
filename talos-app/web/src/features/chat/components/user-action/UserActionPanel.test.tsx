@@ -9,27 +9,30 @@ import { UserActionPanel } from "./UserActionPanel";
 describe("UserActionPanel", () => {
   afterEach(cleanup);
 
-  it("submits a server option or a free-form question answer", () => {
+  it("submits a server option via panel-scoped shortcuts or a free-form question answer", () => {
     const onSubmit = vi.fn();
-    render(
-      <UserActionPanel
-        action={{
-          actionId: "action-1",
-          callId: "call-1",
-          state: "pending",
-          params: {
-            type: "question",
+    const { container } = render(
+      <div>
+        <button type="button">Outside trigger</button>
+        <UserActionPanel
+          action={{
+            actionId: "action-1",
+            callId: "call-1",
+            state: "pending",
             params: {
-              header: "Release",
-              question: "How should this proceed?",
-              options: [
-                { id: "now", label: "Release now", description: "Publish immediately." },
-              ],
+              type: "question",
+              params: {
+                header: "Release",
+                question: "How should this proceed?",
+                options: [
+                  { id: "now", label: "Release now", description: "Publish immediately." },
+                ],
+              },
             },
-          },
-        }}
-        onSubmit={onSubmit}
-      />,
+          }}
+          onSubmit={onSubmit}
+        />
+      </div>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: /release now/i }));
@@ -40,6 +43,11 @@ describe("UserActionPanel", () => {
 
     onSubmit.mockClear();
     fireEvent.keyDown(window, { key: "a" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Outside trigger" }), { key: "a" });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    const questionSection = container.querySelector('[data-user-action="question"]')!;
+    fireEvent.keyDown(questionSection, { key: "a" });
     expect(onSubmit).toHaveBeenLastCalledWith({
       type: "question",
       response: { type: "selectedOption", optionId: "now" },

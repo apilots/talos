@@ -371,4 +371,112 @@ fn form_definition_validation_rejects_unsatisfiable_or_empty_schemas() {
         },
     }];
     assert!(required_zero_max.validate().is_err());
+
+    let mut unsafe_bounds = sample_form_params();
+    unsafe_bounds.fields = vec![UserFormField {
+        name: "big".into(),
+        label: "Big".into(),
+        description: None,
+        required: true,
+        kind: UserFormFieldKind::Number {
+            integer: true,
+            minimum: None,
+            maximum: Some(UserFormNumber::new((1_i64 << 53) as f64).unwrap()),
+            default: None,
+        },
+    }];
+    assert!(unsafe_bounds.validate().is_err());
+}
+
+#[test]
+fn form_validation_enforces_safe_integers_and_calendar_dates() {
+    let params = UserFormParams {
+        title: "Strict Checks".into(),
+        description: None,
+        fields: vec![
+            UserFormField {
+                name: "count".into(),
+                label: "Count".into(),
+                description: None,
+                required: true,
+                kind: UserFormFieldKind::Number {
+                    integer: true,
+                    minimum: None,
+                    maximum: None,
+                    default: None,
+                },
+            },
+            UserFormField {
+                name: "day".into(),
+                label: "Day".into(),
+                description: None,
+                required: true,
+                kind: UserFormFieldKind::Text {
+                    min_length: None,
+                    max_length: None,
+                    format: Some(UserFormTextFormat::Date),
+                    default: None,
+                },
+            },
+            UserFormField {
+                name: "ts".into(),
+                label: "Timestamp".into(),
+                description: None,
+                required: true,
+                kind: UserFormFieldKind::Text {
+                    min_length: None,
+                    max_length: None,
+                    format: Some(UserFormTextFormat::DateTime),
+                    default: None,
+                },
+            },
+        ],
+    };
+
+    let mut valid = std::collections::BTreeMap::new();
+    valid.insert(
+        "count".into(),
+        UserFormValue::Number(UserFormNumber::new(MAX_SAFE_FORM_INTEGER as f64).unwrap()),
+    );
+    valid.insert("day".into(), UserFormValue::Text("2024-02-29".into()));
+    valid.insert(
+        "ts".into(),
+        UserFormValue::Text("2024-02-29t12:34:56.789+08:00".into()),
+    );
+    assert!(params
+        .validate_response(&UserFormResponse::Submitted {
+            values: valid.clone(),
+        })
+        .is_ok());
+
+    for unsafe_int in [(1_i64 << 53) as f64, -((1_i64 << 53) as f64)] {
+        let mut bad = valid.clone();
+        bad.insert(
+            "count".into(),
+            UserFormValue::Number(UserFormNumber::new(unsafe_int).unwrap()),
+        );
+        assert!(params
+            .validate_response(&UserFormResponse::Submitted { values: bad })
+            .is_err());
+    }
+
+    for bad_date in ["2025-02-29", "2024-2-29", "+2024-02-29"] {
+        let mut bad = valid.clone();
+        bad.insert("day".into(), UserFormValue::Text(bad_date.into()));
+        assert!(params
+            .validate_response(&UserFormResponse::Submitted { values: bad })
+            .is_err());
+    }
+
+    for bad_ts in [
+        "2025-02-29T25:61:00Z",
+        "2024-02-29T12:34:56.Z",
+        "2024-02-29 12:34:56Z",
+    ] {
+        let mut bad = valid.clone();
+        bad.insert("ts".into(), UserFormValue::Text(bad_ts.into()));
+        assert!(params
+            .validate_response(&UserFormResponse::Submitted { values: bad })
+            .is_err());
+    }
 }

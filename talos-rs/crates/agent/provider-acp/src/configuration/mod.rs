@@ -18,9 +18,7 @@ use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelS
 use tokio::sync::oneshot;
 
 use crate::connection::{Handle, NativeSession, Peer, Session};
-#[cfg(test)]
-pub(crate) use reasoning::models;
-pub(crate) use reasoning::{models_for, record_native_options, record_observed_options};
+pub(crate) use reasoning::{models_for, record_native_options};
 use reasoning::{reasoning, reset_choice};
 
 pub(crate) async fn discover(
@@ -28,9 +26,7 @@ pub(crate) async fn discover(
     workspace: &talos_config::EffectiveWorkspace,
     provider: &crate::AcpProvider,
 ) -> AgentResult<Vec<AgentConfigOption>> {
-    let options = discover_raw(handle, workspace, provider).await?;
-    record_observed_options(&provider.inner, workspace, &options);
-    Ok(options)
+    discover_raw(handle, workspace, provider).await
 }
 
 async fn discover_raw(
