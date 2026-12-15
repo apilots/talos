@@ -576,6 +576,10 @@ test_worker_enrollment() {
     grep -Fq -- '--personal' "${unit}"
     grep -Fxq 'systemctl --user enable talos-worker.service' "${mock_bin}/calls"
     if grep -Fq "${code}" "${root}/output" "${unit}"; then fail "installer leaked code"; fi
+    if MOCK_SETUP_STATUS=1 MOCK_LINGER=no sh -s -- --worker <"${INSTALLER}"; then
+      fail "service installed after setup failure"
+    fi
+    if grep -Fq 'enable-linger' "${mock_bin}/calls"; then fail "failed setup enabled linger"; fi
     MOCK_SETUP_STATUS=3 python3 "${TEST_DIR}/interactive_install.py" "${INSTALLER}" "${code}"
     export TALOS_HOME="${root}/explicit"
     cat "${INSTALLER}" | TALOS_WORKER_CODE="${code}" sh -s -- --worker >"${root}/output" 2>&1

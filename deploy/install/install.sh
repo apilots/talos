@@ -55,7 +55,7 @@ die() {
 
 cleanup() {
   if [ -n "${tty_state}" ]; then
-    stty "${tty_state}" </dev/tty || true
+    stty "${tty_state}" </dev/tty >/dev/null || true
   fi
   if [ -n "${service_temp}" ]; then
     rm -f "${service_temp}" || true
@@ -265,15 +265,99 @@ acquire_install_lock() {
   lock_acquired=1
 }
 
-choose_component() {
-  { printf 'Install Talos [1] TUI or [2] Worker? ' >/dev/tty; } 2>/dev/null \
-    || die "no terminal available; specify --tui or --worker"
-  IFS= read -r choice </dev/tty || die "could not read selection"
-  case "${choice}" in
-    1|tui|TUI) component=tui ;;
-    2|worker|Worker) component=worker ;;
-    *) die "select 1 for TUI or 2 for Worker" ;;
+# curl | sh owns stdin. Read only the interactive steps from the controlling TTY.
+open_prompt() {
+  require_command stty
+  require_command dd
+  tty_state="$(stty -g 2>/dev/null </dev/tty)" || die "$1"
+  escape="$(printf '\033')"
+  enter="$(printf '\r')"
+  lf_marker="$(printf '\n.')"
+  erase="$(printf '\177')"
+  backspace="$(printf '\b')"
+  eof="$(printf '\004')"
+  accent="" bold="" reset=""
+  if [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
+    accent="${escape}[1;36m"
+    bold="${escape}[1m"
+    reset="${escape}[0m"
+  fi
+  stty -echo -icanon -icrnl min 1 time 0 </dev/tty >/dev/null
+}
+
+close_prompt() {
+  stty "${tty_state}" </dev/tty >/dev/null
+  tty_state=""
+  printf '\n' >/dev/tty
+}
+
+read_key() {
+  # Command substitution strips LF. Preserve an empty read separately from Enter.
+  key="$(dd bs=1 count=1 2>/dev/null </dev/tty && printf .)" || die "could not read terminal"
+  case "${key}" in
+    .|"${eof}.") die "installation cancelled" ;;
+    "${lf_marker}") key="${enter}" ;;
+    *) key="${key%.}" ;;
   esac
+}
+
+draw_choices() {
+  tui_mark="  " worker_mark="  "
+  if [ "${component}" = tui ]; then tui_mark="${accent}> "; else worker_mark="${accent}> "; fi
+  printf '  %s1  TUI      %sRun Talos in this terminal\n' "${tui_mark}" "${reset}"
+  printf '  %s2  Worker   %sConnect this computer in the background\n' "${worker_mark}" "${reset}"
+}
+
+choose_component() {
+  open_prompt "no terminal available; specify --tui or --worker"
+  component=tui
+  hint='↑ ↓ Move   Enter Select   1 / 2 Quick select   q Quit'
+  {
+    printf '\n  %sTalos%s  /  Install\n\n' "${bold}" "${reset}"
+    printf '  What would you like to install?\n\n'
+    if [ "${TERM:-dumb}" = dumb ]; then
+      draw_choices
+      printf '\n  Choose 1 or 2: '
+    else
+      draw_choices
+      printf '\n  %s' "${hint}"
+    fi
+    while :; do
+      read_key
+      case "${key}" in
+        1) component=tui; break ;;
+        2) component=worker; break ;;
+        "${enter}") break ;;
+        q|Q) die "installation cancelled" ;;
+        "${escape}")
+          stty min 0 time 2 </dev/tty >/dev/null
+          arrow="$(dd bs=1 count=2 2>/dev/null </dev/tty)"
+          stty min 1 time 0 </dev/tty >/dev/null
+          case "${arrow}" in
+            '[A'|'[B'|OA|OB)
+              if [ "${component}" = tui ]; then component=worker; else component=tui; fi
+              ;;
+            *) continue ;;
+          esac
+          if [ "${TERM:-dumb}" != dumb ]; then
+            printf '\r\033[3A'
+            draw_choices
+            printf '\n  %s' "${hint}"
+          fi
+          ;;
+      esac
+    done
+    if [ "${TERM:-dumb}" != dumb ]; then
+      printf '\r\033[3A'
+      draw_choices
+      printf '\n\033[2K'
+    fi
+    case "${component}" in
+      tui) printf '  %sSelected%s  TUI\n' "${accent}" "${reset}" ;;
+      worker) printf '  %sSelected%s  Worker\n' "${accent}" "${reset}" ;;
+    esac
+  } >/dev/tty
+  close_prompt
 }
 
 check_code() {
@@ -284,15 +368,39 @@ check_code() {
 }
 
 prompt_code() {
-  require_command stty
-  tty_state="$(stty -g 2>/dev/null </dev/tty)" \
-    || die "first installation requires a one-time Worker code from Add Computer; run in a terminal or use the command from your own account"
-  stty -echo </dev/tty
-  printf 'One-time Worker code from Add Computer (input hidden): ' >/dev/tty
-  IFS= read -r enrollment_code </dev/tty || die "could not read one-time Worker code"
-  stty "${tty_state}" </dev/tty
-  tty_state=""
-  printf '\n' >/dev/tty
+  open_prompt "first installation requires a one-time Worker code from Connect a computer; run in a terminal or use the command from your own account"
+  {
+    printf '\n  %sConnect this computer%s\n\n' "${bold}" "${reset}"
+    printf '  In Talos, open Computers → Connect a computer.\n'
+    printf '  Generate a Worker command and copy the one-time code.\n\n'
+    printf '  Paste your code below. It expires in 10 minutes.\n'
+    printf '  Enter Submit   Backspace Edit   Ctrl+C Cancel\n\n'
+    printf '  %sCode >%s ' "${accent}" "${reset}"
+    while :; do
+      read_key
+      case "${key}" in
+        "${enter}")
+          if [ "${#enrollment_code}" -eq 43 ]; then break; fi
+          printf '\n  Expected 43 characters. Please paste the code again.\n  %sCode >%s ' "${accent}" "${reset}"
+          enrollment_code=""
+          ;;
+        "${erase}"|"${backspace}")
+          if [ -n "${enrollment_code}" ]; then
+            enrollment_code="${enrollment_code%?}"
+            printf '\b \b'
+          fi
+          ;;
+        [A-Za-z0-9_-])
+          if [ "${#enrollment_code}" -lt 44 ]; then
+            enrollment_code="${enrollment_code}${key}"
+            printf '*'
+          fi
+          ;;
+        *) printf '\a' ;;
+      esac
+    done
+  } >/dev/tty
+  close_prompt
   check_code
 }
 
@@ -341,11 +449,6 @@ prepare_worker() {
     write_systemd_unit >"${service_temp}"
     linger="$(loginctl show-user "${user_id}" -p Linger --value)" \
       || die "could not check user lingering; a systemd login session is required"
-    if [ "${linger}" != yes ]; then
-      loginctl --no-ask-password enable-linger "${user_id}" \
-        && [ "$(loginctl show-user "${user_id}" -p Linger --value)" = yes ] \
-        || die "could not enable user lingering; ask your administrator to enable linger for this account"
-    fi
   else
     write_launch_agent >"${service_temp}"
   fi
@@ -358,6 +461,11 @@ prepare_worker() {
     die "Worker setup failed"
   fi
   unset enrollment_code
+  if [ "${platform}" = linux ] && [ "${linger:-}" != yes ]; then
+    loginctl --no-ask-password enable-linger "${user_id}" \
+      && [ "$(loginctl show-user "${user_id}" -p Linger --value)" = yes ] \
+      || die "could not enable user lingering; ask your administrator to enable linger for this account"
+  fi
 }
 
 systemd_escape() {

@@ -10,7 +10,10 @@ mock_worker_manager() {
 SCRIPT
   cat >"${dir}/loginctl" <<'SCRIPT'
 #!/bin/sh
-[ "$1" = show-user ] && echo yes
+case "$1" in
+  show-user) echo "${MOCK_LINGER:-yes}" ;;
+  *) echo "$*" >>"${0%/*}/calls" ;;
+esac
 SCRIPT
   cat >"${dir}/systemctl" <<'SCRIPT'
 #!/bin/sh
