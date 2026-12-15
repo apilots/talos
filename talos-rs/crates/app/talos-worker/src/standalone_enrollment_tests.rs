@@ -59,19 +59,39 @@ async fn saves_outbound_identity_once_and_never_overwrites_it() {
         .unwrap()
         .contains(&token));
     assert_eq!(
-        enroll(&mut config, &"a".repeat(43))
+        setup(&mut config, &"a".repeat(43))
             .await
             .unwrap_err()
             .error_code(),
         ErrorCode::Conflict
     );
+    assert!(setup(&mut config, "\n").await.unwrap());
     assert_eq!(store.load_agent_node().unwrap().runner.unwrap().node_id, id);
+    std::fs::remove_file(&runner.credential_file).unwrap();
+    assert!(setup(&mut config, "").await.is_err());
+    assert!(setup(&mut config, &"b".repeat(43)).await.is_err());
+    assert!(!store.node_enrollment_pending().unwrap());
+}
+
+#[tokio::test]
+async fn requests_code_only_for_fresh_installations() {
+    let (_home, mut config, store) = fixture();
+    assert!(!setup(&mut config, "").await.unwrap());
+    assert!(!store.node_enrollment_pending().unwrap());
+    store.begin_node_enrollment(None).unwrap();
+    for code in ["", &"a".repeat(43)] {
+        assert_eq!(
+            setup(&mut config, code).await.unwrap_err().error_code(),
+            ErrorCode::Conflict
+        );
+    }
+    assert!(store.node_enrollment_pending().unwrap());
 }
 
 #[tokio::test]
 async fn rejects_untrusted_destinations_and_bad_codes_before_network_or_persistence() {
     let (home, mut config, store) = fixture();
-    assert!(enroll(&mut config, "short").await.is_err());
+    assert!(setup(&mut config, "short").await.is_err());
     let ca = home.path().join("ca.pem");
     std::fs::write(&ca, "test-ca").unwrap();
     config.cloud.agent_trusted_ca_file = Some(ca);

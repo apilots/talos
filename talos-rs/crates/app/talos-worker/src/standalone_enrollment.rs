@@ -5,8 +5,35 @@ use talos_config::{
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-pub(super) async fn enroll(config: &mut Config, code: &str) -> TalosResult<()> {
+pub(super) async fn setup(config: &mut Config, code: &str) -> TalosResult<bool> {
     let code = code.strip_suffix('\n').unwrap_or(code);
+    if config.source_path() != config.talos_paths().config_file {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "One-time enrollment requires the default Talos cloud and managed configuration.",
+        ));
+    }
+    let store = YamlConfigStore::new(config.source_path());
+    if store.removed_registration_owner()?.is_some() || store.node_enrollment_pending()? {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Worker registration was removed or not confirmed. Recover the existing Computer first.",
+        ));
+    }
+    if let Some(runner) = &config.agent_node.runner {
+        if !code.is_empty() || runner.transport() != AgentNodeTransport::Outbound {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "This Worker already has a saved identity. Upgrade with --worker without a code.",
+            ));
+        }
+        super::read_credential(&runner.credential_file, &config.talos_paths().conf_dir)?;
+        return Ok(true);
+    }
+    let trust = enrollment_trust(&config.cloud)?;
+    if code.is_empty() {
+        return Ok(false);
+    }
     if code.len() != 43
         || !code
             .bytes()
@@ -17,17 +44,6 @@ pub(super) async fn enroll(config: &mut Config, code: &str) -> TalosResult<()> {
             "Invalid one-time Worker code.",
         ));
     }
-    if config.source_path() != config.talos_paths().config_file {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "One-time enrollment requires the default Talos cloud and managed configuration.",
-        ));
-    }
-    let store = YamlConfigStore::new(config.source_path());
-    if config.agent_node.runner.is_some() || store.removed_registration_owner()?.is_some() {
-        return Err(TalosError::new(ErrorCode::Conflict, "This Worker already has a saved identity. Restart it with talos-worker or choose a separate TALOS_HOME."));
-    }
-    let trust = enrollment_trust(&config.cloud)?;
     let name = talos_system_info::collect()
         .await?
         .hostname
@@ -50,7 +66,8 @@ pub(super) async fn enroll(config: &mut Config, code: &str) -> TalosResult<()> {
             return Err(error);
         }
     };
-    persist(config, &store, created)
+    persist(config, &store, created)?;
+    Ok(true)
 }
 
 fn persist(config: &mut Config, store: &YamlConfigStore, created: CreatedNode) -> TalosResult<()> {

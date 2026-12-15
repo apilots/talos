@@ -1,6 +1,13 @@
 #!/bin/sh
+set +x
 set -eu
 
+# Remove the secret from the environment before executing any subprocess.
+unset enrollment_code
+enrollment_code="${TALOS_WORKER_CODE:-}"
+unset TALOS_WORKER_CODE
+tty_state=""
+service_temp=""
 PROGRAM_NAME="talos-install"
 DEFAULT_RELEASE_BASE_URL="https://github.com/apilots/talos/releases"
 LEGACY_RELEASE_BASE_URL="https://github.com/apilots/talos-releases/releases"
@@ -8,8 +15,7 @@ release_url_override="${TALOS_RELEASE_BASE_URL:-}"
 release_base_url="${release_url_override:-${DEFAULT_RELEASE_BASE_URL}}"
 requested_version="${TALOS_VERSION:-}"
 local_package=""
-component=tui
-enroll=0
+component=""
 temp_dir=""
 staging_dir=""
 current_temp=""
@@ -22,18 +28,19 @@ usage() {
 Install the Talos TUI or standalone Worker release bundle for the current platform.
 
 Usage:
-  install.sh [--component tui|worker] [--enroll] [--version <version>] [--package <path>]
+  install.sh [--tui | --worker] [--version <version>] [--package <path>]
 
---component defaults to tui. Worker installs talos-worker under a separate
-worker/ subtree. By default, installation does not start either component.
---enroll reads a one-time Worker code on fd 3, enrolls this computer and
-starts the Worker in the foreground. Only use a command from your own account.
+Choose a component interactively or supply --tui or --worker.
+Worker installs a user service (systemd with linger on Linux, a login
+LaunchAgent on macOS). First installation requires a one-time code from
+Add Computer. Only use a command from your own account. Upgrade without a code.
 The installed Worker defaults to TALOS_HOME=$HOME/.talos-worker.
 --package installs a local Talos-<TUI|Worker>-<version>-<platform>-<arch>.tar.gz
 with checksums.txt from the same directory, without network access or curl.
 An explicit version must match the package filename.
 
 Environment:
+  TALOS_WORKER_CODE         One-time code for noninteractive Worker installation.
   TALOS_VERSION             Release version when --version is omitted.
   TALOS_INSTALL_ROOT        Managed installation root.
                             Default: $XDG_DATA_HOME/talos or $HOME/.local/share/talos
@@ -48,6 +55,12 @@ die() {
 }
 
 cleanup() {
+  if [ -n "${tty_state}" ]; then
+    stty "${tty_state}" </dev/tty || true
+  fi
+  if [ -n "${service_temp}" ]; then
+    rm -f "${service_temp}" || true
+  fi
   if [ -n "${staging_dir}" ] && [ -d "${staging_dir}" ]; then
     rm -rf "${staging_dir}" || true
   fi
@@ -244,6 +257,7 @@ if ! resource_dir="$(CDPATH= cd -- "${install_root}/current" && pwd -P)"; then
 fi
 export TALOS_RESOURCE_DIR="${TALOS_RESOURCE_DIR:-${resource_dir}}"
 if [ "${binary}" = talos-worker ]; then
+  unset TALOS_WORKER_CODE
   export TALOS_HOME="${TALOS_HOME:-${HOME}/.talos-worker}"
   if [ "$#" -eq 0 ]; then set -- --personal; fi
 fi
@@ -272,16 +286,174 @@ acquire_install_lock() {
   lock_acquired=1
 }
 
+choose_component() {
+  { printf 'Install Talos [1] TUI or [2] Worker? ' >/dev/tty; } 2>/dev/null \
+    || die "no terminal available; specify --tui or --worker"
+  IFS= read -r choice </dev/tty || die "could not read selection"
+  case "${choice}" in
+    1|tui|TUI) component=tui ;;
+    2|worker|Worker) component=worker ;;
+    *) die "select 1 for TUI or 2 for Worker" ;;
+  esac
+}
+
+check_code() {
+  case "${enrollment_code}" in
+    *[!A-Za-z0-9_-]*) die "invalid one-time Worker code" ;;
+  esac
+  [ "${#enrollment_code}" -eq 43 ] || die "invalid one-time Worker code"
+}
+
+prompt_code() {
+  require_command stty
+  tty_state="$(stty -g 2>/dev/null </dev/tty)" \
+    || die "first installation requires a one-time Worker code from Add Computer; run in a terminal or use the command from your own account"
+  stty -echo </dev/tty
+  printf 'One-time Worker code from Add Computer (input hidden): ' >/dev/tty
+  IFS= read -r enrollment_code </dev/tty || die "could not read one-time Worker code"
+  stty "${tty_state}" </dev/tty
+  tty_state=""
+  printf '\n' >/dev/tty
+  check_code
+}
+
+setup_worker() {
+  # Only this short-lived process receives the code, never the service manager.
+  printf '%s\n' "${enrollment_code}" | TALOS_HOME="${worker_home}" TALOS_RESOURCE_DIR="${version_dir}" \
+    "${version_dir}/bin/talos-worker" --setup
+}
+
+prepare_worker() {
+  require_command sed
+  worker_home="${TALOS_HOME:-${HOME}/.talos-worker}"
+  case "${worker_home}" in
+    /*) ;;
+    *) die "TALOS_HOME must be an absolute path" ;;
+  esac
+  if [ "${platform}" = linux ]; then
+    require_command systemctl
+    require_command loginctl
+    service_name=talos-worker.service
+    service_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+    service_path="${service_dir}/${service_name}"
+    systemctl --user show -p Version --value >/dev/null || die "a running systemd user manager is required"
+  else
+    require_command launchctl
+    service_name=love.talos.worker
+    service_dir="${HOME}/Library/LaunchAgents"
+    service_path="${service_dir}/${service_name}.plist"
+    domain="gui/${user_id}"
+    launchctl print "${domain}" >/dev/null || die "log in to a macOS GUI session to install the Worker"
+  fi
+  case "${service_dir}" in
+    /*) ;;
+    *) die "the service directory must be an absolute path" ;;
+  esac
+  case "${launcher_target}${worker_home}${service_path}" in
+    *[[:cntrl:]]*) die "invalid control character in Worker service paths" ;;
+  esac
+  if [ -L "${service_path}" ] || { [ -e "${service_path}" ] &&
+    { [ ! -f "${service_path}" ] || ! grep -Fq 'Generated by talos-install' "${service_path}"; }; }; then
+    die "refusing to overwrite unrelated service: ${service_path}"
+  fi
+  mkdir -p "${service_dir}"
+  service_temp="$(mktemp "${service_dir}/.talos-worker.XXXXXX")"
+  if [ "${platform}" = linux ]; then
+    write_systemd_unit >"${service_temp}"
+    linger="$(loginctl show-user "${user_id}" -p Linger --value)" \
+      || die "could not check user lingering; a systemd login session is required"
+    if [ "${linger}" != yes ]; then
+      loginctl --no-ask-password enable-linger "${user_id}" \
+        && [ "$(loginctl show-user "${user_id}" -p Linger --value)" = yes ] \
+        || die "could not enable user lingering; ask your administrator to enable linger for this account"
+    fi
+  else
+    write_launch_agent >"${service_temp}"
+  fi
+  status=0
+  setup_worker || status=$?
+  if [ "${status}" -eq 3 ] && [ -z "${enrollment_code}" ]; then
+    prompt_code
+    setup_worker || die "Worker registration failed"
+  elif [ "${status}" -ne 0 ]; then
+    die "Worker setup failed"
+  fi
+  unset enrollment_code
+}
+
+systemd_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g'
+}
+
+write_systemd_unit() {
+  cat <<EOF
+# Generated by talos-install
+[Unit]
+Description=Talos Personal Worker
+
+[Service]
+Environment="TALOS_HOME=$(systemd_escape "${worker_home}")"
+ExecStart=:/bin/sh "$(systemd_escape "${launcher_target}")" --personal
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+xml_escape() {
+  printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'
+}
+
+write_launch_agent() {
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Generated by talos-install -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${service_name}</string>
+  <key>ProgramArguments</key>
+  <array><string>$(xml_escape "${launcher_target}")</string><string>--personal</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>TALOS_HOME</key><string>$(xml_escape "${worker_home}")</string>
+    <key>PATH</key><string>$(xml_escape "${HOME}")/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>5</integer>
+</dict>
+</plist>
+EOF
+}
+
+start_worker_service() {
+  mv -f "${service_temp}" "${service_path}"
+  service_temp=""
+  if [ "${platform}" = linux ]; then
+    systemctl --user daemon-reload
+    systemctl --user enable "${service_name}"
+    systemctl --user restart "${service_name}"
+    systemctl --user is-active --quiet "${service_name}" || die "check systemctl --user status ${service_name}"
+    printf 'Worker service started. Check status with systemctl --user status %s\n' "${service_name}"
+  else
+    if launchctl print "${domain}/${service_name}" >/dev/null 2>&1; then
+      launchctl bootout "${domain}/${service_name}"
+    fi
+    launchctl enable "${domain}/${service_name}"
+    launchctl bootstrap "${domain}" "${service_path}"
+    launchctl print "${domain}/${service_name}" >/dev/null
+    printf 'Worker LaunchAgent installed. Check status with launchctl print %s/%s\n' "${domain}" "${service_name}"
+  fi
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --enroll)
-      enroll=1
+    --tui|--worker)
+      [ -z "${component}" ] || die "choose only one of --tui or --worker"
+      component="${1#--}"
       shift
-      ;;
-    --component)
-      [ "$#" -ge 2 ] || die "--component requires a value"
-      component="$2"
-      shift 2
       ;;
     --package)
       [ "$#" -ge 2 ] || die "--package requires a value"
@@ -298,24 +470,25 @@ while [ "$#" -gt 0 ]; do
       usage
       exit 0
       ;;
-    *) die "unknown argument: $1" ;;
+    *) die "unknown argument; see --help" ;;
   esac
 done
 
+[ -n "${component}" ] || choose_component
 case "${component}" in
   tui) product=TUI; binary=talos ;;
-  worker) product=Worker; binary=talos-worker ;;
-  *) die "--component must be tui or worker" ;;
+  worker)
+    product=Worker
+    binary=talos-worker
+    require_command id
+    user_id="$(id -u)"
+    [ "${user_id}" != 0 ] || die "install the Worker as your normal user, without sudo"
+    ;;
 esac
 
-if [ "${enroll}" -eq 1 ]; then
-  [ "${component}" = worker ] || die "--enroll requires --component worker"
-  IFS= read -r enrollment_code <&3 || die "--enroll requires a one-time code on fd 3"
-  exec 3<&-
-  case "${enrollment_code}" in
-    *[!A-Za-z0-9_-]*) die "invalid one-time Worker code" ;;
-  esac
-  [ "${#enrollment_code}" -eq 43 ] || die "invalid one-time Worker code"
+if [ -n "${enrollment_code}" ]; then
+  [ "${component}" = worker ] || die "TALOS_WORKER_CODE requires --worker"
+  check_code
 fi
 
 for command_name in tar mktemp awk tr find sort cmp cat grep mkdir rmdir rm mv ln chmod readlink dirname uname; do
@@ -365,7 +538,7 @@ if [ -n "${local_package}" ]; then
     Talos-${product}-*-${platform}-${arch}.tar.gz) ;;
     *) die "local package must be a Talos ${product} archive for ${platform}-${arch}: ${package_name}" ;;
   esac
-  package_version="${package_name#Talos-${product}-}"
+  package_version="${package_name#Talos-"${product}"-}"
   package_version="${package_version%-"${platform}"-"${arch}".tar.gz}"
   if [ -n "${requested_version}" ] && [ "${requested_version#v}" != "${package_version}" ]; then
     die "requested version does not match local package version: ${package_version}"
@@ -444,6 +617,9 @@ else
   staging_dir=""
 fi
 
+if [ "${component}" = worker ]; then
+  prepare_worker
+fi
 write_launcher "${launcher_dir}"
 current_temp="${install_root}/.current.$$"
 ln -s "versions/${version_name}" "${current_temp}"
@@ -467,9 +643,6 @@ case ":${PATH}:" in
   *) printf 'Add %s to PATH to run %s directly.\n' "${bin_dir}" "${binary}" ;;
 esac
 
-if [ "${enroll}" -eq 1 ]; then
-  # Release the installation lock before running the long-lived Worker.
-  cleanup
-  trap - EXIT HUP INT TERM
-  printf '%s\n' "${enrollment_code}" | "${command_path}" --enroll-stdin
+if [ "${component}" = worker ]; then
+  start_worker_service
 fi

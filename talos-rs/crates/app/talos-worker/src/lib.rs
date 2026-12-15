@@ -38,7 +38,7 @@ pub(crate) use provider::create_llm_provider;
 pub use registration::RegisteredWorker;
 pub use rpc_host::WorkerRpcHost;
 pub use runtime::{TalosWorker, TalosWorkerResources};
-pub use standalone::{run as run_standalone, run_personal};
+pub use standalone::{run as run_standalone, run_personal, setup_personal};
 
 pub use talos_browser::run_stdio as run_browser_mcp;
 

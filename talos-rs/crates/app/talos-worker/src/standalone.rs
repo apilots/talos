@@ -9,38 +9,43 @@ use talos_types::NodeType;
 mod enrollment;
 
 pub async fn run() -> TalosResult<()> {
-    start(NodeType::Managed, None).await
+    start(NodeType::Managed).await
 }
 
 /// A native personal Worker always declares Personal on registration and reconnect.
-pub async fn run_personal(enrollment_code: Option<String>) -> TalosResult<()> {
-    start(NodeType::Personal, enrollment_code).await
+pub async fn run_personal() -> TalosResult<()> {
+    start(NodeType::Personal).await
 }
 
-async fn start(node_type: NodeType, enrollment_code: Option<String>) -> TalosResult<()> {
+/// Return false only when a fresh installation needs a one-time code.
+pub async fn setup_personal(code: &str) -> TalosResult<bool> {
+    talos_upgrade::prepare_before_config_load()?;
+    let mut config = Config::load()?;
+    validate_standalone(&config)?;
+    enrollment::setup(&mut config, code).await
+}
+
+async fn start(node_type: NodeType) -> TalosResult<()> {
     talos_upgrade::prepare_before_config_load().inspect_err(talos_logging::report_error)?;
     let config = Config::load().inspect_err(talos_logging::report_error)?;
     let _log_guard = init_logging(&config).inspect_err(talos_logging::report_error)?;
-    run_with_config(config, node_type, enrollment_code)
+    run_with_config(config, node_type)
         .await
         .inspect_err(talos_logging::report_error)
 }
 
-async fn run_with_config(
-    mut config: Config,
-    node_type: NodeType,
-    enrollment_code: Option<String>,
-) -> TalosResult<()> {
+fn validate_standalone(config: &Config) -> TalosResult<()> {
     if config.agent_node.control_plane.is_some() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
             "Standalone Workers do not serve a control-plane listener",
         ));
     }
-    config.agent_node.validate(&config.gateway)?;
-    if let Some(code) = enrollment_code {
-        enrollment::enroll(&mut config, &code).await?;
-    }
+    config.agent_node.validate(&config.gateway)
+}
+
+async fn run_with_config(config: Config, node_type: NodeType) -> TalosResult<()> {
+    validate_standalone(&config)?;
     config.agent_node.runner.as_ref().ok_or_else(|| {
         TalosError::new(
             ErrorCode::InvalidRequest,
@@ -48,9 +53,6 @@ async fn run_with_config(
         )
     })?;
     let mut worker = crate::RegisteredWorker::start_for_host(config, node_type, None).await?;
-    if node_type == NodeType::Personal {
-        eprintln!("Talos Worker is running. Keep this terminal open. Press Ctrl+C to stop.");
-    }
     let result =
         tokio::select! { _ = shutdown_signal() => Ok(()), result = worker.wait() => result };
     let cleanup = worker.shutdown().await;

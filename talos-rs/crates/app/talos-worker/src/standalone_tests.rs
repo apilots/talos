@@ -11,7 +11,7 @@ async fn standalone_direct_worker_cannot_borrow_an_unserved_control_plane_tls_id
         tls_private_key_file: "server.key".into(),
     });
     assert_eq!(
-        run_with_config(config, NodeType::Managed, None)
+        run_with_config(config, NodeType::Managed)
             .await
             .unwrap_err()
             .error_code(),
