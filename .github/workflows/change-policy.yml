@@ -124,4 +124,17 @@ jobs:
 
       - name: Verify published Talos Server startup and HTTPS proxy
         if: ${{ steps.range.outputs.server_checks == 'true' }}
-        run: bash deploy/tests/talos_server_smoke.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The Compose examples can already name an unpublished release candidate.
+          version="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name')"
+          unset GH_TOKEN
+          formal_tag='^v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$'
+          if [[ ! "$version" =~ ${formal_tag} ]]; then
+            echo "Expected a published Talos release tag" >&2
+            exit 1
+          fi
+          echo "Testing published Talos Server $version"
+          TALOS_SERVER_VERSION="$version" bash deploy/tests/talos_server_smoke.sh
