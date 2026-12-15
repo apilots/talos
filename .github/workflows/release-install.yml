@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       version:
-        description: Version of the current run's TUI product.
+        description: Version of the current run's TUI and Worker products.
         type: string
         required: true
 permissions:
@@ -38,7 +38,12 @@ jobs:
         with:
           name: talos-tui-linux-${{ matrix.arch }}
           path: dist/products/release/tui
-      - name: Install and exercise the same release product
+      - name: Download this run's Linux Worker product
+        uses: actions/download-artifact@v4
+        with:
+          name: talos-worker-linux-${{ matrix.arch }}
+          path: dist/products/release/worker
+      - name: Install and exercise the same release products
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
           TUI_INSTALL_E2E_VERSION: ${{ inputs.version }}

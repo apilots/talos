@@ -239,3 +239,21 @@ it("keeps the inspected Computer and its original actions when search filters th
   expect(inspector.getByRole("button", { name: "Remove registration" })).toBeVisible();
   expect(mocks.select).not.toHaveBeenCalled();
 });
+
+it.each(["en", "zh-CN"] as const)("copies only the standalone Worker installation command (%s)", async (locale) => {
+  const labels = computerResources[locale];
+  const command = "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker";
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await show(locale);
+  const toggle = screen.getByRole("button", { name: labels.add });
+  expect(screen.queryByText(command)).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(screen.getByText(labels.workerInstall)).toBeVisible();
+  expect(screen.getByText(command)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: labels.workerCopy }));
+  expect(await screen.findByRole("button", { name: labels.workerCopied })).toBeVisible();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
+  fireEvent.click(toggle);
+  expect(screen.queryByText(command)).not.toBeInTheDocument();
+});

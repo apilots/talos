@@ -47,9 +47,18 @@ expected_checksum() {
   exit 1
 }
 
-for target in linux-amd64 linux-arm64 macos-arm64; do
-  asset_name="Talos-TUI-${VERSION}-${target}.tar.gz"
-  asset_path="${ASSETS_DIR}/${asset_name}"
+# Validation tooling can be newer than the tagged installer.
+installer_help="$("${ASSETS_DIR}/install.sh" --help)"
+products=(TUI)
+if grep -Fq -- '--component' <<<"${installer_help}"; then
+  products+=(Worker)
+fi
+
+verify_asset() {
+  local product="$1" target="$2"
+  local asset_name="Talos-${product}-${VERSION}-${target}.tar.gz"
+  local asset_path="${ASSETS_DIR}/${asset_name}"
+  local checksum
   [[ -f "${asset_path}" ]] || {
     echo "Final release assets are missing ${asset_name}" >&2
     exit 1
@@ -63,6 +72,12 @@ for target in linux-amd64 linux-arm64 macos-arm64; do
     echo "Final checksum does not match ${asset_name}" >&2
     exit 1
   }
+}
+
+for product in "${products[@]}"; do
+  for target in linux-amd64 linux-arm64 macos-arm64; do
+    verify_asset "${product}" "${target}"
+  done
 done
 
 case "$(uname -s)" in
@@ -97,9 +112,6 @@ version_output="$(HOME="${TEST_ROOT}/home" "${TEST_ROOT}/bin/talos" --version)"
   exit 1
 }
 
-# Retry tooling can come from a newer workflow revision than the tagged installer.
-# Enforce local installation only when that immutable source advertises the mode.
-installer_help="$("${ASSETS_DIR}/install.sh" --help)"
 if grep -Fq -- '--package' <<<"${installer_help}"; then
   for attempt in 1 2; do
     echo "Local release installation attempt ${attempt}"
@@ -115,6 +127,18 @@ if grep -Fq -- '--package' <<<"${installer_help}"; then
   }
 else
   echo "Tagged installer does not advertise --package; online installation validated."
+fi
+
+if grep -Fq -- '--component' <<<"${installer_help}"; then
+  worker_asset="Talos-Worker-${VERSION}-${platform}-${arch}.tar.gz"
+  cp "${ASSETS_DIR}/${worker_asset}" "${release_dir}/${worker_asset}"
+  HOME="${TEST_ROOT}/home" \
+    TALOS_INSTALL_ROOT="${TEST_ROOT}/install" \
+    TALOS_BIN_DIR="${TEST_ROOT}/bin" \
+    TALOS_RELEASE_BASE_URL="file://${TEST_ROOT}/releases" \
+    "${ASSETS_DIR}/install.sh" --component worker --version "${VERSION}"
+  [[ "$("${TEST_ROOT}/bin/talos-worker" --version)" == "talos-worker ${VERSION}" ]]
+  [[ "$("${TEST_ROOT}/bin/talos" --version)" == "${version_output}" ]]
 fi
 
 echo "Final release assets installation passed for ${platform}-${arch}."

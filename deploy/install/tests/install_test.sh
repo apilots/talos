@@ -135,12 +135,14 @@ create_release_bundle() {
   local arch="$4"
   local checksum_mode="${5:-valid}"
   local release_dir="${release_root}/download/v${version}"
-  local staging_dir="${TEST_ROOT}/bundle-${version}-${platform}-${arch}"
-  local asset="Talos-TUI-${version}-${platform}-${arch}.tar.gz"
+  local product="${6:-TUI}" binary=talos
+  if [[ "${product}" == Worker ]]; then binary=talos-worker; fi
+  local staging_dir="${TEST_ROOT}/bundle-${product}-${version}-${platform}-${arch}"
+  local asset="Talos-${product}-${version}-${platform}-${arch}.tar.gz"
 
   mkdir -p "${release_dir}" "${staging_dir}/bin" "${staging_dir}/conf/migrations/sqlite" \
     "${staging_dir}/conf/migrations/postgres"
-  cat >"${staging_dir}/bin/talos" <<EOF
+  cat >"${staging_dir}/bin/${binary}" <<EOF
 #!/bin/sh
 set -eu
 test -f "\${TALOS_RESOURCE_DIR:?}/conf/talos.yaml"
@@ -148,12 +150,15 @@ test -f "\${TALOS_RESOURCE_DIR}/conf/migrations/sqlite/001_init.sql"
 case "\${TALOS_RESOURCE_DIR}" in
   */current) exit 9 ;;
 esac
-printf 'talos ${version} ${platform}-${arch}\n'
+printf '${binary} ${version} ${platform}-${arch}\n'
 EOF
-  chmod 755 "${staging_dir}/bin/talos"
+  chmod 755 "${staging_dir}/bin/${binary}"
   printf 'gateway:\n  auth: false\n' >"${staging_dir}/conf/talos.yaml"
   printf 'SELECT 1;\n' >"${staging_dir}/conf/migrations/sqlite/001_init.sql"
   printf 'Reserved\n' >"${staging_dir}/conf/migrations/postgres/README.md"
+  if [[ "${product}" == Worker && "${platform}" == linux && "${checksum_mode}" != no-sandbox ]]; then
+    cp "${staging_dir}/bin/${binary}" "${staging_dir}/bin/talos-linux-sandbox-launcher"
+  fi
   tar -czf "${release_dir}/${asset}" -C "${staging_dir}" bin conf
 
   local checksum
@@ -161,7 +166,7 @@ EOF
   if [[ "${checksum_mode}" == "invalid" ]]; then
     checksum="$(printf '0%.0s' {1..64})"
   fi
-  printf '%s  ./%s\n' "${checksum}" "${asset}" >"${release_dir}/checksums.txt"
+  printf '%s  ./%s\n' "${checksum}" "${asset}" >>"${release_dir}/checksums.txt"
 }
 
 run_installer() {
@@ -292,6 +297,20 @@ test_installs_latest_release_by_default() {
     TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases" \
     "${INSTALLER}"
 
+  create_release_bundle "${release_root}" 4.0.0 linux amd64 valid Worker
+  HOME="${case_root}/home" \
+    PATH="${mock_bin}:${PATH}" \
+    MOCK_UNAME_S="Linux" \
+    MOCK_UNAME_M="x86_64" \
+    MOCK_RELEASE_ROOT="${release_root}" \
+    REAL_CURL="${REAL_CURL}" \
+    TALOS_INSTALL_ROOT="${case_root}/install" \
+    TALOS_BIN_DIR="${case_root}/bin" \
+    TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases" \
+    sh -s -- --component worker <"${INSTALLER}"
+
+  assert_eq "$("${case_root}/bin/talos-worker")" \
+    "talos-worker 4.0.0 linux-amd64" "latest Worker via stdin"
   assert_eq "$("${case_root}/bin/talos")" \
     "talos 4.0.0 linux-amd64" "latest release launcher"
 }
@@ -522,6 +541,40 @@ test_local_package_input_validation() {
   assert_eq "$("${case_root}/bin/talos")" "talos 2.0.0 linux-arm64" "relative local package path"
 }
 
+test_independent_worker_install() {
+  local root="${TEST_ROOT}/worker" version
+  local releases="${root}/releases"
+  for version in 1.0.0 1.0.1; do
+    create_release_bundle "${releases}" "${version}" linux amd64 valid Worker
+    create_release_bundle "${releases}" "${version}" linux amd64
+  done
+  run_installer "${root}" "${releases}" Linux amd64 1.0.0 --component worker
+  [[ ! -e "${root}/bin/talos" && ! -e "${root}/install/current" ]] || fail "Worker installed TUI"
+  run_installer "${root}" "${releases}" Linux amd64 1.0.0 --component tui
+  local package="${releases}/download/v1.0.1/Talos-Worker-1.0.1-linux-amd64.tar.gz"
+  if run_installer "${root}" "${releases}" Linux amd64 1.0.1 --package "${package}"; then
+    fail "TUI accepted a Worker archive"
+  fi
+  run_installer "${root}" "${releases}" Linux amd64 1.0.1 --component worker --package "${package}"
+  assert_eq "$("${root}/bin/talos")" "talos 1.0.0 linux-amd64" "TUI after Worker upgrade"
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 linux-amd64" "Worker local upgrade"
+  run_installer "${root}" "${releases}" Linux amd64 1.0.1
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 linux-amd64" "Worker after TUI upgrade"
+  create_release_bundle "${releases}" 1.0.2 linux amd64 invalid Worker
+  create_release_bundle "${releases}" 1.0.3 linux amd64 no-sandbox Worker
+  for version in 1.0.2 1.0.3; do
+    if run_installer "${root}" "${releases}" Linux amd64 "${version}" --component worker; then
+      fail "invalid Worker archive accepted"
+    fi
+  done
+  if run_installer "${root}" "${releases}" Linux amd64 1.0.0 --component invalid; then
+    fail "unknown component accepted"
+  fi
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 linux-amd64" "Worker after failed upgrade"
+  assert_eq "$("${root}/bin/talos")" "talos 1.0.1 linux-amd64" "TUI after failed upgrade"
+}
+
+test_independent_worker_install
 test_installs_linux_amd64_bundle
 test_installs_macos_arm64_bundle
 test_maps_remaining_target_aliases

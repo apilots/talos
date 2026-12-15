@@ -1,12 +1,12 @@
-# Talos TUI installer
+# Talos TUI and standalone Worker installer
 
 [Chinese](README_zh.md)
 
-Current TUI releases support Linux AMD64/ARM64 and macOS Apple Silicon (ARM64).
+Current TUI and Worker releases support Linux AMD64/ARM64 and macOS Apple Silicon (ARM64).
 macOS Intel builds and native CI installation are disabled. The installer can
 select older Intel bundles by explicit version when those assets exist.
 
-Portable Linux TUI/CLI builds use one package per architecture, with a Debian 12
+Portable Linux TUI and Worker builds use one package per architecture, with a Debian 12
 equivalent userspace baseline: glibc 2.36, OpenSSL 3.0 ABI (`libssl.so.3` and
 `libcrypto.so.3`), and `libgcc_s.so.1`. AMD64 uses generic x86-64/SSE2; ARM64 uses
 ARMv8-A/NEON. They are not separate distribution-specific packages. See the
@@ -19,18 +19,32 @@ namespace/seccomp capabilities permitted by the host. Capability failures remain
 explicit; the userspace baseline does not imply that every kernel or container
 security policy supports sandboxing. Acceptance records the actual host kernel.
 
-The installer selects the TUI release bundle for the current supported CPU target,
+The installer selects the requested release bundle for the current supported CPU target,
 verifies its release checksum, installs immutable product resources, and activates a stable
 launcher.
 
-Install the latest release:
+Install the latest TUI (the default, equivalent to `--component tui`):
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
   https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-Install a specific version:
+Install only the standalone Worker on a personal computer:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker
+~/.local/bin/talos-worker --version
+```
+
+Installation does not start or enroll the Worker. Use a dedicated `TALOS_HOME`
+for a standalone instance. Set `agent_node.runner` in its `conf/talos.yaml`
+with the registered Computer UUID, control plane endpoint, `outbound` transport
+and the absolute path to a private credential file (mode 0600 inside `conf/`).
+Then run `talos-worker`. The native package supports ACP adapters installed
+on that computer. It does not include a managed browser or third-party adapters.
+
+Install a specific TUI version:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -51,6 +65,8 @@ architecture, checksum and bundle contents. If `--version` or `TALOS_VERSION` is
 provided, it must match. A local repeat installation verifies the supplied archive
 again and rejects different contents for an already installed version. The local
 mode uses the same installation directories and launcher as online installation.
+For a Worker release, add `--component worker` to either command and use
+`Talos-Worker-<version>-<platform>-<arch>.tar.gz` for offline installation.
 It does not change the binary's system-library requirements.
 
 Default paths:
@@ -59,8 +75,13 @@ Default paths:
 ~/.local/share/talos/versions/<version>-<platform>-<arch>
 ~/.local/share/talos/current
 ~/.local/bin/talos
+~/.local/share/talos/worker/versions/<version>-<platform>-<arch>
+~/.local/share/talos/worker/current
+~/.local/bin/talos-worker
 ```
 
+The TUI and Worker can be upgraded independently. The Worker always uses
+the `worker/` subdirectory of the installation root.
 Override installation paths with absolute `TALOS_INSTALL_ROOT` and `TALOS_BIN_DIR` values.
 Reinstalling the same verified version is idempotent and reports that it is already installed.
 The installer does not write `$TALOS_HOME` or `~/.talos`; Talos startup continues to own
@@ -74,7 +95,7 @@ deploy/install/tests/install_test.sh
 
 `release_assets_test.sh` additionally verifies and installs from the fully assembled three-platform
 release asset directory. The release workflow runs it after generating the final checksum manifest.
-The installer checks Talos releases first and falls back to archived `talos-releases` assets
+The TUI installer checks Talos releases first and falls back to archived `talos-releases` assets
 for versions that predate the migration.
 
 Run native and available Docker acceptance paths with:

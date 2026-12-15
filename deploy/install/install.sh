@@ -8,6 +8,7 @@ release_url_override="${TALOS_RELEASE_BASE_URL:-}"
 release_base_url="${release_url_override:-${DEFAULT_RELEASE_BASE_URL}}"
 requested_version="${TALOS_VERSION:-}"
 local_package=""
+component=tui
 temp_dir=""
 staging_dir=""
 current_temp=""
@@ -17,12 +18,14 @@ atomic_mv_mode=""
 
 usage() {
   cat <<'EOF'
-Install the Talos TUI release bundle for the current platform.
+Install the Talos TUI or standalone Worker release bundle for the current platform.
 
 Usage:
-  install.sh [--version <version>] [--package <path>]
+  install.sh [--component tui|worker] [--version <version>] [--package <path>]
 
---package installs a local Talos-TUI-<version>-<platform>-<arch>.tar.gz
+--component defaults to tui. Worker installs talos-worker under a separate
+worker/ subtree without starting it or enrolling this computer.
+--package installs a local Talos-<TUI|Worker>-<version>-<platform>-<arch>.tar.gz
 with checksums.txt from the same directory, without network access or curl.
 An explicit version must match the package filename.
 
@@ -121,8 +124,8 @@ prepare_release_files() {
   fi
 
   download_base="${release_base_url}/download/v${version}"
-  printf 'Downloading Talos TUI %s for %s-%s...\n' "${version}" "${platform}" "${arch}"
-  if [ -n "${release_url_override}" ]; then
+  printf 'Downloading Talos %s %s for %s-%s...\n' "${product}" "${version}" "${platform}" "${arch}"
+  if [ -n "${release_url_override}" ] || [ "${component}" = worker ]; then
     download_file "${download_base}/checksums.txt" "${checksums_path}"
     download_file "${download_base}/${asset_name}" "${archive_path}"
   elif ! try_download_file "${download_base}/checksums.txt" "${checksums_path}" \
@@ -157,7 +160,10 @@ validate_bundle() {
   bundle_root="$1"
   bundle_symlink="$(find "${bundle_root}" -type l -print -quit)"
   [ -z "${bundle_symlink}" ] || die "bundle contains an unsupported symlink: ${bundle_symlink}"
-  [ -x "${bundle_root}/bin/talos" ] || die "bundle is missing executable bin/talos"
+  [ -x "${bundle_root}/bin/${binary}" ] || die "bundle is missing executable bin/${binary}"
+  if [ "${component}" = worker ] && [ "${platform}" = linux ]; then
+    [ -x "${bundle_root}/bin/talos-linux-sandbox-launcher" ] || die "bundle is missing Linux sandbox launcher"
+  fi
   [ -f "${bundle_root}/conf/talos.yaml" ] || die "bundle is missing conf/talos.yaml"
   [ -f "${bundle_root}/conf/migrations/postgres/README.md" ] \
     || die "bundle is missing the PostgreSQL migration marker"
@@ -210,7 +216,7 @@ validate_archive_members() {
 
 write_launcher() {
   launcher_dir="$1"
-  launcher_path="${launcher_dir}/talos"
+  launcher_path="${launcher_dir}/${binary}"
   launcher_temp="${launcher_dir}/.talos-launcher.$$"
   mkdir -p "${launcher_dir}"
   cat >"${launcher_temp}" <<'EOF'
@@ -225,14 +231,15 @@ while [ -L "${launcher_path}" ]; do
     *) launcher_path="$(dirname "${launcher_path}")/${link_target}" ;;
   esac
 done
+binary="${launcher_path##*/}"
 launcher_dir="$(CDPATH= cd -- "$(dirname -- "${launcher_path}")" && pwd)"
 install_root="$(dirname "${launcher_dir}")"
 if ! resource_dir="$(CDPATH= cd -- "${install_root}/current" && pwd -P)"; then
-  printf 'talos: active installation is missing under %s\n' "${install_root}" >&2
+  printf '%s: active installation is missing under %s\n' "${binary}" "${install_root}" >&2
   exit 1
 fi
 export TALOS_RESOURCE_DIR="${TALOS_RESOURCE_DIR:-${resource_dir}}"
-exec "${resource_dir}/bin/talos" "$@"
+exec "${resource_dir}/bin/${binary}" "$@"
 EOF
   chmod 755 "${launcher_temp}"
   mv -f "${launcher_temp}" "${launcher_path}"
@@ -259,6 +266,11 @@ acquire_install_lock() {
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --component)
+      [ "$#" -ge 2 ] || die "--component requires a value"
+      component="$2"
+      shift 2
+      ;;
     --package)
       [ "$#" -ge 2 ] || die "--package requires a value"
       [ -n "$2" ] || die "--package requires a value"
@@ -277,6 +289,12 @@ while [ "$#" -gt 0 ]; do
     *) die "unknown argument: $1" ;;
   esac
 done
+
+case "${component}" in
+  tui) product=TUI; binary=talos ;;
+  worker) product=Worker; binary=talos-worker ;;
+  *) die "--component must be tui or worker" ;;
+esac
 
 for command_name in tar mktemp awk tr find sort cmp cat grep mkdir rmdir rm mv ln chmod readlink dirname uname; do
   require_command "${command_name}"
@@ -322,17 +340,17 @@ if [ -n "${local_package}" ]; then
     || die "checksums.txt is required beside the local package"
   package_name="${local_package##*/}"
   case "${package_name}" in
-    Talos-TUI-*-${platform}-${arch}.tar.gz) ;;
-    *) die "local package must be a Talos TUI archive for ${platform}-${arch}: ${package_name}" ;;
+    Talos-${product}-*-${platform}-${arch}.tar.gz) ;;
+    *) die "local package must be a Talos ${product} archive for ${platform}-${arch}: ${package_name}" ;;
   esac
-  package_version="${package_name#Talos-TUI-}"
+  package_version="${package_name#Talos-${product}-}"
   package_version="${package_version%-"${platform}"-"${arch}".tar.gz}"
   if [ -n "${requested_version}" ] && [ "${requested_version#v}" != "${package_version}" ]; then
     die "requested version does not match local package version: ${package_version}"
   fi
   requested_version="${package_version}"
 elif [ -z "${requested_version}" ]; then
-  if [ -n "${release_url_override}" ]; then
+  if [ -n "${release_url_override}" ] || [ "${component}" = worker ]; then
     requested_version="$(resolve_latest_version)" \
       || die "could not resolve the latest version from ${release_base_url}"
   elif ! requested_version="$(resolve_latest_version)"; then
@@ -358,12 +376,15 @@ case "${bin_dir}" in
   /*) ;;
   *) die "TALOS_BIN_DIR must be an absolute path: ${bin_dir}" ;;
 esac
+if [ "${component}" = worker ]; then
+  install_root="${install_root}/worker"
+fi
 launcher_dir="${install_root}/launcher"
-launcher_target="${launcher_dir}/talos"
-command_path="${bin_dir}/talos"
+launcher_target="${launcher_dir}/${binary}"
+command_path="${bin_dir}/${binary}"
 version_name="${version}-${platform}-${arch}"
 version_dir="${install_root}/versions/${version_name}"
-asset_name="Talos-TUI-${version}-${platform}-${arch}.tar.gz"
+asset_name="Talos-${product}-${version}-${platform}-${arch}.tar.gz"
 
 acquire_install_lock
 if [ -e "${command_path}" ] || [ -L "${command_path}" ]; then
@@ -405,7 +426,7 @@ write_launcher "${launcher_dir}"
 current_temp="${install_root}/.current.$$"
 ln -s "versions/${version_name}" "${current_temp}"
 replace_symlink_atomically "${current_temp}" "${install_root}/current" \
-  || die "could not activate Talos TUI ${version}"
+  || die "could not activate Talos ${product} ${version}"
 current_temp=""
 
 mkdir -p "${bin_dir}"
@@ -414,12 +435,12 @@ if [ ! -L "${command_path}" ]; then
 fi
 
 if [ "${already_installed}" -eq 1 ]; then
-  printf 'Talos TUI %s is already installed at %s\n' "${version}" "${version_dir}"
+  printf 'Talos %s %s is already installed at %s\n' "${product}" "${version}" "${version_dir}"
 else
-  printf 'Talos TUI %s installed at %s\n' "${version}" "${version_dir}"
+  printf 'Talos %s %s installed at %s\n' "${product}" "${version}" "${version_dir}"
 fi
 printf 'Command: %s\n' "${command_path}"
 case ":${PATH}:" in
   *":${bin_dir}:"*) ;;
-  *) printf 'Add %s to PATH to run talos directly.\n' "${bin_dir}" ;;
+  *) printf 'Add %s to PATH to run %s directly.\n' "${bin_dir}" "${binary}" ;;
 esac

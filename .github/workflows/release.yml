@@ -277,28 +277,28 @@ jobs:
             runner: ubuntu-24.04-arm
             build_target: server-webui
             product_subdir: server
-          - name: TUI linux-amd64
+          - name: TUI and Worker linux-amd64
             install_platform: linux
             install_arch: amd64
             artifact_name: talos-tui-linux-amd64
             runner: ubuntu-24.04
             container_image: rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
-            build_target: tui
+            build_target: native
             product_subdir: tui
-          - name: TUI linux-arm64
+          - name: TUI and Worker linux-arm64
             install_platform: linux
             install_arch: arm64
             artifact_name: talos-tui-linux-arm64
             runner: ubuntu-24.04-arm
             container_image: rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
-            build_target: tui
+            build_target: native
             product_subdir: tui
-          - name: TUI macOS ARM64
+          - name: TUI and Worker macOS ARM64
             install_platform: macos
             install_arch: arm64
             artifact_name: talos-tui-macos-arm64
             runner: macos-26
-            build_target: tui
+            build_target: native
             product_subdir: tui
     steps:
       - name: Check out the tagged source
@@ -343,13 +343,13 @@ jobs:
           key: ${{ matrix.container_image }}
 
       - name: Install pnpm
-        if: ${{ matrix.build_target != 'tui' }}
+        if: ${{ matrix.build_target != 'native' }}
         uses: pnpm/action-setup@v4
         with:
           version: ${{ env.RELEASE_PNPM_VERSION }}
 
       - name: Install Node.js
-        if: ${{ matrix.build_target != 'tui' }}
+        if: ${{ matrix.build_target != 'native' }}
         uses: actions/setup-node@v6
         with:
           node-version: ${{ env.RELEASE_NODE_VERSION }}
@@ -357,7 +357,7 @@ jobs:
           cache-dependency-path: talos-app/pnpm-lock.yaml
 
       - name: Install frontend dependencies
-        if: ${{ matrix.build_target != 'tui' }}
+        if: ${{ matrix.build_target != 'native' }}
         run: pnpm --dir talos-app install --frozen-lockfile
 
       - name: Fetch the validated Rust dependency graph
@@ -370,6 +370,7 @@ jobs:
           DESKTOP_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
           SERVER_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
           TUI_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          WORKER_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           CARGO_NET_OFFLINE: "true"
         run: ./build.sh "${{ matrix.build_target }}"
@@ -379,19 +380,19 @@ jobs:
           test "$(shasum -a 256 talos-rs/Cargo.lock | cut -d ' ' -f 1)" = "$VALIDATED_LOCK_SHA256"
 
       - name: Verify packaged license and product contents
-        if: ${{ matrix.build_target != 'tui' }}
+        if: ${{ matrix.build_target != 'native' }}
         env:
           PROFILE: release
           PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
         run: bash build/scripts/verify-release-artifacts.sh "${{ matrix.product_subdir }}"
 
       - uses: taiki-e/install-action@v2
-        if: ${{ matrix.build_target == 'tui' }}
+        if: ${{ matrix.build_target == 'native' }}
         with:
           tool: just
 
-      - name: Verify native TUI installation
-        if: ${{ matrix.build_target == 'tui' }}
+      - name: Verify native TUI and Worker installation
+        if: ${{ matrix.build_target == 'native' }}
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
           TUI_INSTALL_EXPECTED_PLATFORM: ${{ matrix.install_platform }}
@@ -399,7 +400,7 @@ jobs:
         run: just e2e-case 15_tui_install/01_native_install
 
       - name: Upload native installation report
-        if: ${{ !cancelled() && matrix.build_target == 'tui' }}
+        if: ${{ !cancelled() && matrix.build_target == 'native' }}
         uses: actions/upload-artifact@v4
         with:
           name: native-install-report-${{ matrix.artifact_name }}
@@ -408,6 +409,17 @@ jobs:
             talos-e2e/reports/15_tui_install/01_native_install/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Upload standalone Worker package
+        if: ${{ matrix.build_target == 'native' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: talos-worker-${{ matrix.install_platform }}-${{ matrix.install_arch }}
+          path: |
+            dist/products/release/worker/*.tar.gz
+            dist/products/release/worker/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload product artifact
         uses: actions/upload-artifact@v4
@@ -853,7 +865,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Test final TUI release assets
+      - name: Test final TUI and Worker release assets
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: .release-tools/deploy/install/tests/release_assets_test.sh release-assets "${RELEASE_VERSION}"

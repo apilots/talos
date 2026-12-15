@@ -62,14 +62,17 @@ build_tui_release_fixture() {
   if [[ -z "${TUI_INSTALL_PRODUCT_DIR:-}" ]]; then
     PROFILE=release \
       PRODUCT_DIR="${product_dir}" \
-      "${REPO_ROOT}/build.sh" tui
+      "${REPO_ROOT}/build.sh" native
   fi
   PROFILE=release PRODUCT_DIR="${product_dir}" \
     "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" tui
 
   mkdir -p "${release_dir}"
   cp "${product_dir}/tui"/Talos-TUI-*.tar.gz "${release_dir}/"
-  cp "${product_dir}/tui/SHA256SUMS" "${release_dir}/checksums.txt"
+  PROFILE=release PRODUCT_DIR="${product_dir}" \
+    "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" worker
+  cp "${product_dir}/worker"/Talos-Worker-*.tar.gz "${release_dir}/"
+  cat "${product_dir}/tui/SHA256SUMS" "${product_dir}/worker/SHA256SUMS" >"${release_dir}/checksums.txt"
 }
 
 run_installed_tui_acceptance() {
@@ -104,6 +107,29 @@ run_installed_tui_acceptance() {
     TALOS_BIN_DIR="${bin_dir}" \
     TALOS_RELEASE_BASE_URL="file://${release_root}" \
     "${REPO_ROOT}/deploy/install/install.sh" --version "${TUI_INSTALL_E2E_VERSION}"
+
+  HOME="${isolated_home}" \
+    TALOS_INSTALL_ROOT="${install_root}" \
+    TALOS_BIN_DIR="${bin_dir}" \
+    TALOS_RELEASE_BASE_URL="file://${release_root}" \
+    "${REPO_ROOT}/deploy/install/install.sh" --component worker --version "${TUI_INSTALL_E2E_VERSION}"
+  local worker_command="${bin_dir}/talos-worker"
+  [[ -L "${worker_command}" ]]
+  [[ "$("${worker_command}" --version)" == "talos-worker ${TUI_INSTALL_E2E_VERSION}" ]]
+  if [[ "${platform}" == linux ]]; then
+    "${install_root}/worker/current/bin/talos-linux-sandbox-launcher" --probe-seccomp
+  fi
+  local worker_home="${scenario_root}/worker-home"
+  local worker_log
+  worker_log="$(scenario_report_path "installed_worker_first_run.log")"
+  if env -u TALOS_RESOURCE_DIR -u TALOS_CONFIG HOME="${isolated_home}" TALOS_HOME="${worker_home}" \
+      "${worker_command}" >"${worker_log}" 2>&1; then
+    echo "A fresh Worker must require an explicit runner configuration" >&2
+    exit 1
+  fi
+  grep -Fq "agent_node.runner is required" "${worker_log}" || { cat "${worker_log}" >&2; exit 1; }
+  cmp "${worker_home}/conf/talos.yaml" "${install_root}/worker/current/conf/talos.yaml"
+  echo "CASE worker_install_first_run PASS platform=${platform} arch=${architecture} enrollment_required=true"
 
   local talos_command="${bin_dir}/talos"
   [[ -L "${talos_command}" ]] || {

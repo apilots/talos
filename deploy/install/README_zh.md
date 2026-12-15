@@ -1,21 +1,33 @@
-# Talos TUI installer
+# Talos TUI 和独立 Worker 安装
 
 [English](README.md)
 
-当前 TUI release 支持 Linux AMD64/ARM64 和 macOS Apple Silicon（ARM64）。
+当前 TUI 和 Worker release 支持 Linux AMD64/ARM64 和 macOS Apple Silicon（ARM64）。
 macOS Intel 构建与原生安装 CI 已停用。历史 Intel 产物仍可通过指定已有版本安装。
 
-Installer 根据当前 macOS 或 Linux CPU target 选择 TUI release bundle，校验 release
+Installer 根据当前 macOS 或 Linux CPU target 选择对应组件的 release bundle，校验 release
 checksum，安装不可变产品资源并启用稳定 launcher。
 
-安装最新版本：
+安装最新版 TUI（默认组件，等价于 `--component tui`）：
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
   https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-安装指定版本：
+在个人电脑上单独安装 Worker：
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker
+~/.local/bin/talos-worker --version
+```
+
+安装不会自动启动或注册 Worker。建议为独立实例使用专用 `TALOS_HOME`。
+在其 `conf/talos.yaml` 中配置 `agent_node.runner`，填写已注册 Computer 的 UUID、
+控制面地址、`outbound` 传输方式和凭据文件的绝对路径（位于 `conf/` 内，权限 0600），
+再运行 `talos-worker`。原生包支持本机已安装的 ACP 适配器，不附带托管浏览器或第三方适配器。
+
+安装指定版本的 TUI：
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL \
@@ -36,12 +48,19 @@ Installer 从文件名解析版本，并校验当前系统、架构、checksum �
 校验输入包，并拒绝用不同内容替换已安装的同一版本。本地模式与在线模式共用
 安装目录和 launcher，不改变二进制对系统库的要求。
 
-默认路径：
+安装指定版本或离线安装 Worker 时，添加 `--component worker` 参数。
+离线包使用 `Talos-Worker-<version>-<platform>-<arch>.tar.gz` 文件名。
+
+两个组件可以独立升级。Worker 使用安装根目录下的 `worker/` 子目录。默认路径：
+
 
 ```text
 ~/.local/share/talos/versions/<version>-<platform>-<arch>
 ~/.local/share/talos/current
 ~/.local/bin/talos
+~/.local/share/talos/worker/versions/<version>-<platform>-<arch>
+~/.local/share/talos/worker/current
+~/.local/bin/talos-worker
 ```
 
 使用绝对路径 `TALOS_INSTALL_ROOT` 和 `TALOS_BIN_DIR` 覆盖安装位置。重复安装同一已验证

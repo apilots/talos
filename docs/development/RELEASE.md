@@ -129,11 +129,11 @@ is pushed, or when a maintainer manually retries an existing tag:
 1. Resolve the immutable tag to a SHA and validate version/history and annotation.
 2. Verify the successful release-branch candidate for that exact SHA, run/attempt,
    Notes, lock and toolchain. Import its source evidence without repeating tests.
-3. Build each of the seven formal product targets once using the validated lock.
+3. Build all products once across seven matrix jobs using the validated lock.
    Verify the build preserved that graph. Check the actual packages before upload;
-   each TUI's native acceptance checks and installs that same built bundle through
+   native acceptance checks and installs both TUI and standalone Worker bundles through
    `TUI_INSTALL_PRODUCT_DIR`. No second development package is made for verification.
-4. Download the same run's Linux AMD64 and ARM64 TUI products and run Debian 12 and Ubuntu 24.04 container
+4. Download the same run's Linux AMD64 and ARM64 TUI and Worker products and run Debian 12 and Ubuntu 24.04 container
    installation through `release-install.yml`. The container has no Rust toolchain
    or build volume; missing products and failed installation block image publication
    and release publication.
@@ -153,7 +153,7 @@ is pushed, or when a maintainer manually retries an existing tag:
 PR/main run lightweight installer shell/archive contracts only. Platform business
 E2E remains in affected module gates. For an unpublished installation preflight,
 dispatch `release-preflight.yml` with `source_ref`: it resolves one immutable SHA,
-builds and installs the three native TUI targets, then reuses each Linux
+builds and installs the TUI and Worker on three native targets, then reuses each Linux
 product for Debian 12 and Ubuntu container acceptance without publishing anything.
 
 All release jobs use GitHub-hosted runners with bounded durations. There is no
@@ -190,7 +190,7 @@ failures in ignored `output/release-<version>/`. After fixing a failure, rerun
 the affected scenarios and preserve the earlier results. An unavailable or
 unverified scenario blocks release until it passes.
 
-Linux TUI releases publish one general-purpose package per CPU architecture,
+Linux TUI and Worker releases each publish one package per CPU architecture,
 AMD64 and ARM64. They do not publish separate Ubuntu or glibc variants. The
 minimum supported Linux userspace is Debian 12 equivalent: glibc 2.36, OpenSSL
 3.0 ABI (`libssl.so.3` and `libcrypto.so.3`), and `libgcc_s.so.1`. AMD64 uses the
@@ -198,12 +198,12 @@ generic x86-64/SSE2 baseline; ARM64 uses ARMv8-A/NEON. Do not enable host-specif
 CPU flags such as `target-cpu=native` or `-march=native` for published packages.
 Optional accelerated routines must retain runtime feature detection.
 
-Linux TUI packages are built and natively exercised in the pinned Debian 12
+Linux TUI and Worker packages are built and natively exercised in the pinned Debian 12
 (bookworm) Rust container on both AMD64 and ARM64 hosted runners. Their cache
 keys include that image so binaries from a newer host libc cannot be reused.
 The same build environment is used by installation preflight. For each
 architecture, independent minimal Debian 12 and Ubuntu 24.04 runtime containers
-install that same product, without rebuilding it. Publication requires all four
+install those same products, without rebuilding it. Publication requires all four
 architecture/runtime combinations, including sandbox probes and normal CLI
 startup. The runtime containers have no Rust toolchain or build output volume. This keeps userspace compatibility independent of the hosted
 runner's newer kernel and libc; other product targets retain their existing
@@ -219,7 +219,7 @@ claim untested kernel versions from distribution names.
 ## Supported release targets
 
 Publish Desktop for macOS Apple Silicon and Linux AMD64, Server WebUI for Linux
-AMD64/ARM64, and TUI for Linux AMD64/ARM64 and macOS Apple Silicon. macOS Intel
+AMD64/ARM64, and TUI and standalone Worker for Linux AMD64/ARM64 and macOS Apple Silicon. macOS Intel
 builds and native installation CI are disabled.
 
 Final assembled-asset validation uses the tooling from the exact workflow commit

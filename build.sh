@@ -12,14 +12,16 @@ PRODUCT_DIR="${PRODUCT_DIR:-${REPO_ROOT}/dist/products/${PROFILE}}"
 
 usage() {
   cat <<'EOF'
-Usage: ./build.sh [all|server|server-bin|server-webui|tui|webui|desktop|desktop-mac|desktop-linux]
+Usage: ./build.sh [all|server|server-bin|server-webui|tui|worker|native|webui|desktop|desktop-mac|desktop-linux]
 
 Targets:
-  all      Build deployable server+WebUI, TUI, and packaged Desktop products.
+  all      Build deployable server+WebUI, TUI, Worker, and packaged Desktop products.
   server   Build a deployable server+WebUI tarball, and optionally a Docker image.
   server-bin  Build the Talos server and worker binaries.
   server-webui  Compatibility alias for server.
-  tui      Build the terminal UI binary.
+  tui      Build the terminal UI bundle.
+  worker   Build the standalone personal Worker bundle.
+  native   Build both TUI and standalone Worker bundles.
   webui    Build the browser WebUI bundle.
   desktop      Build the unpackaged Electron Desktop shell for local debug.
   desktop-mac    Build the macOS Desktop DMG package.
@@ -188,24 +190,17 @@ write_sha256sums() {
   ) >"${checksum_file}"
 }
 
-tui_package_version() {
+native_package_version() {
+  local product="$1"
   local source_version
   local version
   source_version="$(workspace_version)"
-  version="${TUI_PACKAGE_VERSION:-${source_version}}"
+  version="${2:-${source_version}}"
   if [[ "${version}" != "${source_version}" ]]; then
-    echo "TUI package version ${version} does not match Talos binary version ${source_version}." >&2
+    echo "${product} package version ${version} does not match Talos binary version ${source_version}." >&2
     exit 1
   fi
   printf '%s\n' "${version}"
-}
-
-create_tui_tarball() {
-  local package_dir="$1"
-  local version="$2"
-  local archive_path
-  archive_path="${package_dir}/Talos-TUI-${version}-$(package_platform)-$(package_arch).tar.gz"
-  tar -czf "${archive_path}" -C "${package_dir}" bin conf LICENSE NOTICE THIRD_PARTY_NOTICES
 }
 
 build_server() {
@@ -300,19 +295,33 @@ build_server_product() {
   fi
 }
 
+package_native() {
+  local package_dir="${PRODUCT_DIR}/$1"
+  local product="$2" binary="$3" version="$4"
+  local archive_path
+  archive_path="${package_dir}/Talos-${product}-${version}-$(package_platform)-$(package_arch).tar.gz"
+  copy_rust_binary_as "${binary}" "${package_dir}/bin/${binary}"
+  copy_linux_sandbox_runtime "${package_dir}/bin"
+  copy_conf_resource "${package_dir}"
+  copy_license_resources "${package_dir}"
+  tar -czf "${archive_path}" -C "${package_dir}" bin conf LICENSE NOTICE THIRD_PARTY_NOTICES
+  write_sha256sums "${package_dir}"
+}
+
 build_tui() {
   local version
-  version="$(tui_package_version)"
+  version="$(native_package_version TUI "${TUI_PACKAGE_VERSION:-}")"
   echo "Building Talos TUI..."
   cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-tui --bin talos
-  rm -rf "${PRODUCT_DIR}/tui"
-  mkdir -p "${PRODUCT_DIR}/tui"
-  copy_rust_binary_as "talos" "${PRODUCT_DIR}/tui/bin/talos"
-  copy_linux_sandbox_runtime "${PRODUCT_DIR}/tui/bin"
-  copy_conf_resource "${PRODUCT_DIR}/tui"
-  copy_license_resources "${PRODUCT_DIR}/tui"
-  create_tui_tarball "${PRODUCT_DIR}/tui" "${version}"
-  write_sha256sums "${PRODUCT_DIR}/tui"
+  package_native tui TUI talos "${version}"
+}
+
+build_worker() {
+  local version
+  version="$(native_package_version Worker "${WORKER_PACKAGE_VERSION:-}")"
+  echo "Building Talos Worker..."
+  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-worker-bin --bin talos-worker --features acp
+  package_native worker Worker talos-worker "${version}"
 }
 
 build_webui() {
@@ -363,6 +372,7 @@ case "${TARGET}" in
   all)
     build_server_product
     build_tui
+    build_worker
     build_desktop_dmg
     build_desktop_linux
     ;;
@@ -377,6 +387,13 @@ case "${TARGET}" in
     ;;
   tui)
     build_tui
+    ;;
+  worker)
+    build_worker
+    ;;
+  native)
+    build_tui
+    build_worker
     ;;
   webui)
     build_webui
