@@ -82,40 +82,44 @@ export function SwarmComposerTodoBar({ sessionId, onOpenSwarm }: SwarmComposerTo
       data-swarm-composer-todo={swarm.swarmId}
       className="mb-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 text-xs text-ink shadow-sm"
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <button
           type="button"
           aria-expanded={expanded}
           aria-label={t("composerTodo.toggleList")}
           onClick={() => setToggleState({ swarmId: swarm.swarmId, open: !expanded })}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded-md"
+          className="flex min-w-[min(210px,100%)] max-w-full flex-1 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
         >
-          <ChevronDown
-            aria-hidden="true"
-            size={14}
-            className={cn("shrink-0 text-muted transition", expanded ? "rotate-180" : "")}
-          />
-          <Network aria-hidden="true" className="shrink-0 text-brand" size={14} />
-          {swarm.status === "active" ? (
-            <span aria-hidden="true" data-swarm-todo-live="true" className="size-2 shrink-0 animate-pulse rounded-full bg-success" />
-          ) : null}
-          <span className="truncate font-semibold text-ink">{swarm.title}</span>
-          <Badge tone={swarmStatusTone(swarm.status)} className="shrink-0 px-1.5 py-0 text-[10px]">
-            {t(`status.${swarm.status}`)}
-          </Badge>
-          {summary.totalCount > 0 ? (
-            <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
-              {t("overview.completionSummary", { done: summary.doneCount, total: summary.totalCount })}
-            </span>
-          ) : null}
-          {runningCount > 0 ? (
-            <span className="shrink-0 font-mono text-[11px] text-success tabular-nums">
-              {t("composerTodo.running", { count: runningCount })}
-            </span>
-          ) : null}
+          <span className="flex min-w-0 max-w-full items-center gap-1.5">
+            <ChevronDown
+              aria-hidden="true"
+              size={14}
+              className={cn("shrink-0 text-muted transition", expanded ? "rotate-180" : "")}
+            />
+            <Network aria-hidden="true" className="shrink-0 text-brand" size={14} />
+            {swarm.status === "active" ? (
+              <span aria-hidden="true" data-swarm-todo-live="true" className="size-2 shrink-0 animate-pulse rounded-full bg-success" />
+            ) : null}
+            <span className="truncate font-semibold text-ink">{swarm.title}</span>
+          </span>
+          <span className="flex max-w-full flex-wrap items-center gap-1.5">
+            <Badge tone={swarmStatusTone(swarm.status)} className="max-w-full shrink-0 truncate px-1.5 py-0 text-[10px]">
+              {t(`status.${swarm.status}`)}
+            </Badge>
+            {summary.totalCount > 0 ? (
+              <span className="shrink-0 font-mono text-[11px] text-muted tabular-nums">
+                {t("overview.completionSummary", { done: summary.doneCount, total: summary.totalCount })}
+              </span>
+            ) : null}
+            {runningCount > 0 ? (
+              <span className="shrink-0 font-mono text-[11px] text-success tabular-nums">
+                {t("composerTodo.running", { count: runningCount })}
+              </span>
+            ) : null}
+          </span>
         </button>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {needsConfirmation ? (
             <Button
               type="button"
