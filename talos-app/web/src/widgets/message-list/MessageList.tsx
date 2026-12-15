@@ -15,7 +15,7 @@ interface MessageListProps {
   emptyTitle: string;
   emptyDetail: string;
   actions?: ReactNode;
-  renderTurnActions?: (turnId: string) => ReactNode;
+  renderTurnActions?: (turnId: string, standalone: boolean) => ReactNode;
   liveUpdatesPaused?: boolean;
 }
 
@@ -56,6 +56,7 @@ export function MessageList({
       {blocks.map((block, index) => {
         if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} />;
         if (block.kind === "timeline") {
+          const turnId = block.completedTurnId;
           return (
             <MessageTimelineBlock
               block={block}
@@ -65,7 +66,7 @@ export function MessageList({
               key={block.id}
               liveUpdatesPaused={liveUpdatesPaused}
               notHelpfulLabel={notHelpfulLabel}
-              responseActions={block.completedTurnId ? renderTurnActions?.(block.completedTurnId) : undefined}
+              renderResponseActions={turnId && renderTurnActions ? (standalone) => renderTurnActions(turnId, standalone) : undefined}
               showWaitingIndicator={index >= lastUserIndex && !showingWaitStatus}
             />
           );

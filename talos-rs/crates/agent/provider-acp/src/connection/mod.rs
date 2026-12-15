@@ -131,6 +131,7 @@ impl Connection {
         tasks: talos_run_control::RunTaskGroup,
         cancellation: talos_run_control::Cancellation,
     ) -> AgentResult<Self> {
+        let launch = resolve_launch(launch);
         let (ready_tx, mut ready) = mpsc::channel(1);
         let (stop, stop_rx) = oneshot::channel();
         let routes = Routes::default();
@@ -244,4 +245,19 @@ pub(crate) async fn await_ready<T>(ready: oneshot::Receiver<Result<T, Error>>) -
         .await
         .map_err(|_| disconnected())?
         .map_err(crate::sdk_error)
+}
+
+// The SDK passes the command directly to std::process::Command. Resolve Windows
+// shims at launch time so adapters can be installed after Worker startup.
+fn resolve_launch(launch: AcpAgentConfig) -> AcpAgentConfig {
+    let env = launch.environment();
+    if !cfg!(windows) {
+        return launch;
+    }
+    let Some(command) = talos_fs::find_executable_in_env(launch.command(), env) else {
+        return launch;
+    };
+    AcpAgentConfig::new(command)
+        .args(launch.arguments())
+        .envs(env)
 }

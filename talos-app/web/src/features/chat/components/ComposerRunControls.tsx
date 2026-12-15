@@ -1,5 +1,5 @@
 import type { SessionInfo } from "@talos/sdk-browser";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 
 import type { ComposerModelOption } from "../model-selection";
 import type { ReasoningLevel } from "./ChatComposer.types";
@@ -8,6 +8,7 @@ import { ComposerModelPicker } from "./ComposerModelPicker";
 import { ComposerSubmitButton } from "./ComposerSubmitButton";
 
 interface ComposerRunControlsProps {
+  agentProviderPicker?: ReactNode;
   canSubmit: boolean;
   compact: boolean;
   contextUsage?: SessionInfo["usage"]["context"];
@@ -27,6 +28,7 @@ interface ComposerRunControlsProps {
 }
 
 export function ComposerRunControls({
+  agentProviderPicker,
   canSubmit,
   compact,
   contextUsage,
@@ -46,6 +48,7 @@ export function ComposerRunControls({
 }: ComposerRunControlsProps) {
   return (
     <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_14rem] items-center justify-end gap-1">
+      {agentProviderPicker}
       {!compact ? (
         <ComposerModelPicker
           disabled={Boolean(disabled || isBusy)}

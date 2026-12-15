@@ -92,6 +92,25 @@ pub enum AgentProviderKind {
     Claude,
 }
 
+impl AgentProviderKind {
+    /// Stable route for ordinary Sessions using an external Provider.
+    pub fn session_agent_id(self) -> Option<&'static str> {
+        match self {
+            Self::Kernel => None,
+            Self::Codex => Some("session-provider-codex"),
+            Self::Antigravity => Some("session-provider-antigravity"),
+            Self::Pi => Some("session-provider-pi"),
+            Self::Claude => Some("session-provider-claude"),
+        }
+    }
+
+    pub fn is_session_agent_id(id: &str) -> bool {
+        [Self::Codex, Self::Antigravity, Self::Pi, Self::Claude]
+            .into_iter()
+            .any(|kind| kind.session_agent_id() == Some(id))
+    }
+}
+
 /// Per-Provider defaults for new Sessions.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]

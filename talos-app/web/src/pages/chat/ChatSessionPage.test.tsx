@@ -92,6 +92,27 @@ describe("ChatSessionPage", () => {
     expect(mocks.mutateModel).toHaveBeenCalledWith({ ...modelSelection, reasoningEffort: "high" }, expect.anything());
   });
 
+  it("reopens an ordinary ACP session with its bound catalog and no Provider selector", () => {
+    const modelSelection = { modelRef: { provider: "codex", id: "one" }, reasoningEffort: null, agentOptions: {} };
+    mocks.session = { ...mocks.session as object, agentId: "session-provider-codex", modelSelection };
+    const models = ["one", "two"].map(id => ({
+      id, name: id, provider: "codex",
+      request_parameters: {}, context_window: 8192, reasoning: false, reasoning_effort: "medium" as const,
+      speed: "standard" as const, input: ["text" as const], cost: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+      selection_capabilities: { reasoning: "none" as const, reasoning_efforts: [], fast: false, default_fast: false, default_reasoning_effort: null },
+    }));
+    mocks.catalog.mockReturnValue({ models, defaultModelSelection: modelSelection });
+    renderSessionPage();
+    expect(mocks.catalog).toHaveBeenCalledWith("embedded", "session-provider-codex");
+    expect(mocks.composerProps).toMatchObject({ selectedModel: "codex:one" });
+    const composer = mocks.composerProps as { agentProviderPicker?: unknown; onModelChange: (key: string) => void };
+    expect(composer.agentProviderPicker).toBeUndefined();
+    act(() => composer.onModelChange("codex:two"));
+    expect(mocks.mutateModel).toHaveBeenCalledWith({
+      ...modelSelection, modelRef: { provider: "codex", id: "two" },
+    }, expect.anything());
+  });
+
   it("keeps model and project changes local before the session exists", () => {
     mocks.session = undefined;
 

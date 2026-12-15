@@ -16,8 +16,28 @@ impl TalosService {
         actor: &Actor,
         request: GetNodeRequest,
     ) -> TalosResult<AgentProviderListResponse> {
-        self.agent_management_environment(actor, &request.node_id)
-            .await?
+        let node_id = self
+            .resolve_computer_metadata_node(actor, &request.node_id)
+            .await?;
+        let environment = if self.node_type == NodeType::Personal || node_id == "embedded" {
+            self.access.worker_environment(actor, &node_id).await?
+        } else {
+            // Remote inventory is an owner-scoped directory read, not a product
+            // execution request. Personal Computer execution still requires Relay.
+            self.nodes
+                .read_computer(
+                    actor,
+                    GetNodeRequest {
+                        node_id: node_id.clone(),
+                    },
+                )
+                .await?;
+            self.access
+                .coordinator()
+                .worker_environment(&node_id, &actor.user_id)
+                .await?
+        };
+        environment
             .list_agent_providers(crate::access::worker_environment_context(actor))
             .await
     }

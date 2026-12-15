@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
@@ -85,6 +85,25 @@ describe("MessageList", () => {
       expect(getByText("Waiting for server response")).not.toBeNull();
       expect(getByText("Talos is still preparing the first reply chunk.")).not.toBeNull();
     });
+  });
+
+  it("groups completed answer actions and time, but gives an answerless Turn a standalone action", () => {
+    const completedAtMs = Date.UTC(2026, 11, 15, 3, 0);
+    render(<MessageList blocks={[
+      { kind: "timeline", id: "answer", completedTurnId: "t1", live: false, items: [{
+        kind: "assistant_text", phase: "final_answer", status: "completed", itemId: "a1",
+        startedAtMs: completedAtMs - 1000, completedAtMs, text: "The release notes are ready.",
+      }] },
+      { kind: "timeline", id: "tool-only", completedTurnId: "t2", live: false, items: [] },
+    ]} emptyTitle="" emptyDetail=""
+      renderTurnActions={(_id, standalone) => <button type="button">{standalone ? "Branch directly" : "More actions"}</button>} />);
+
+    const more = screen.getByRole("button", { name: "More actions" });
+    const row = more.closest('[data-response-actions="true"]') as HTMLElement;
+    expect(within(row).getByRole("button", { name: "Copy block" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: /^Helpful$/ })).toBeTruthy();
+    expect(within(row).getByRole("time").getAttribute("datetime")).toBe(new Date(completedAtMs).toISOString());
+    expect(screen.getByRole("button", { name: "Branch directly" }).closest('[data-response-actions="true"]')).toBeNull();
   });
 
   it("does not show a copy action on user messages", () => {

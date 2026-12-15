@@ -118,18 +118,42 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         }
     }
     let online_node = expected_online.unwrap();
-    let providers = service
+    for node_id in ["embedded", online_node.as_str()] {
+        let providers = service
+            .list_agent_providers(
+                &actor,
+                GetNodeRequest {
+                    node_id: node_id.into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(providers.data.iter().any(|provider| {
+            provider.provider_kind == AgentProviderKind::Kernel && provider.available
+        }));
+    }
+
+    let other = Actor::regular("user-2").with_access_token("user-2");
+    let other_account = service
         .list_agent_providers(
-            &actor,
+            &other,
             GetNodeRequest {
                 node_id: online_node.clone(),
             },
         )
         .await
-        .unwrap();
-    assert!(providers.data.iter().any(|provider| {
-        provider.provider_kind == AgentProviderKind::Kernel && provider.available
-    }));
+        .unwrap_err();
+    assert!(other_account.is_code(talos_error::ErrorCode::ResourceNotFound));
+    let direct_execution = service
+        .workspace_info(
+            &actor,
+            talos_types::WorkspaceInfoRequest {
+                node_id: Some(online_node.clone()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(direct_execution.is_code(talos_error::ErrorCode::PermissionDenied));
     let page = service
         .list_agents(
             &actor,

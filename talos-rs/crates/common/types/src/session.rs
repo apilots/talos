@@ -282,7 +282,8 @@ impl SessionKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionInfo {
-    // Persisted Agent identity when explicitly requested; omitted for legacy-compatible reads.
+    // Ordinary ACP Sessions expose their immutable execution route in all projections.
+    // Other Sessions expose the persisted Agent identity only on opted-in reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub agent_id: Option<String>,
