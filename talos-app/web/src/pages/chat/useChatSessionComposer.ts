@@ -3,7 +3,9 @@ import { automationRequestError, prepareAutomationMessage } from "@/features/aut
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useProductScope } from "@/features/computers";
+import { useInvalidateSwarm } from "@/features/swarm";
 import { getTalosClient } from "@/shared/api/client";
+import { useAppStore } from "@/shared/store/app-store";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
 
 import {
@@ -102,6 +104,8 @@ export function useChatSessionComposer({
 
   const automation = { ...useSessionAutomation(sessionId, Boolean(session)), activeTurn: chat.automationTurn };
   const scope = useProductScope();
+  const invalidateSwarm = useInvalidateSwarm(sessionId);
+  const openWorkspaceWindow = useAppStore((state) => state.openWorkspaceWindow);
   const owner = JSON.stringify([scope, sessionId, session?.nodeId ?? nodeId]);
   const ownerRef = useRef<string | undefined>(owner);
   ownerRef.current = canSend ? owner : undefined;
@@ -211,6 +215,34 @@ export function useChatSessionComposer({
     onSend: async (attachments, mode) => {
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       const text = chat.draft;
+      const swarmMatch = /^\/swarm(?:\s+([\s\S]+))?$/i.exec(text.trim());
+      if (swarmMatch && sessionId) {
+        const objective = swarmMatch[1]?.trim();
+        if (!objective) {
+          openWorkspaceWindow?.({ kind: "swarm", sessionId });
+          chat.setDraft("");
+          return;
+        }
+        const client = await getTalosClient({ sessionId });
+        if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+        const clientRequestId =
+          typeof globalThis.crypto?.randomUUID === "function"
+            ? `swarm_${globalThis.crypto.randomUUID()}`
+            : `swarm_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const response = await client.swarms.start({
+          coordinatorSessionId: sessionId,
+          clientRequestId,
+          title: null,
+          objective,
+          maxConcurrency: null,
+          budget: null,
+        });
+        if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+        await invalidateSwarm(response.swarm.swarmId);
+        openWorkspaceWindow?.({ kind: "swarm", sessionId, swarmId: response.swarm.swarmId });
+        chat.setDraft("");
+        return;
+      }
       const prepared = await prepareAutomationMessage(text, mode, nodeId, managedTalo);
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       if (prepared.kind === "management") {

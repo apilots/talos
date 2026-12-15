@@ -40,6 +40,8 @@ export function SwarmPanel({
   const [selectedId, setSelectedId] = useState<string | undefined>(initialSwarmId);
   const [tab, setTab] = useState<SwarmTab>("overview");
   const [inspectedMember, setInspectedMember] = useState<string | null>(null);
+  const [focusedMember, setFocusedMember] = useState<string | null>(null);
+  const [jumpBoardSeq, setJumpBoardSeq] = useState<number | null>(null);
 
   useEffect(() => {
     if (initialSwarmId) setSelectedId(initialSwarmId);
@@ -80,6 +82,25 @@ export function SwarmPanel({
   }
 
   const tabs: ReadonlyArray<SwarmTab> = ["overview", "board", "members", "graph"];
+  const tabCount = (item: SwarmTab): number | null => {
+    if (!detail) return null;
+    if (item === "board") return detail.swarm.latestSeq;
+    if (item === "members") return detail.members.length;
+    return null;
+  };
+
+  const jumpToMember = (memberName: string) => {
+    setTab("members");
+    setInspectedMember(null);
+    setFocusedMember(memberName);
+  };
+
+  const jumpToBoard = (seq?: number) => {
+    setTab("board");
+    setInspectedMember(null);
+    setFocusedMember(null);
+    setJumpBoardSeq(seq && seq > 0 ? seq : null);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-swarm-panel={activeSwarmId ?? ""}>
@@ -93,6 +114,8 @@ export function SwarmPanel({
             onChange={(event) => {
               setSelectedId(event.target.value);
               setInspectedMember(null);
+              setFocusedMember(null);
+              setJumpBoardSeq(null);
             }}
           >
             {swarms.map((entry) => (
@@ -104,6 +127,15 @@ export function SwarmPanel({
             {detail?.swarm.title ?? swarms[0]?.title ?? t("title")}
           </h2>
         )}
+        {detail?.swarm.status === "active" ? (
+          <span
+            data-swarm-live-pill="true"
+            className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-success"
+          >
+            <span aria-hidden="true">●</span>
+            <span>{t("header.live")}</span>
+          </span>
+        ) : null}
         {detail ? (
           <Badge tone={swarmStatusTone(detail.swarm.status)} className="px-2 py-0.5 text-[10px]">
             {t(`status.${detail.swarm.status}`)}
@@ -117,30 +149,42 @@ export function SwarmPanel({
           pendingApprovalCount={detail.pendingApprovalCount}
           onResolveMember={(member) => {
             setTab("members");
+            setFocusedMember(null);
             setInspectedMember(member.memberName);
           }}
         />
       ) : null}
 
       <div role="tablist" aria-label={t("title")} className="flex shrink-0 items-center gap-1 border-b border-divider px-3 py-1.5">
-        {tabs.map((item) => (
-          <button
-            key={item}
-            type="button"
-            role="tab"
-            aria-selected={tab === item}
-            onClick={() => {
-              setTab(item);
-              if (item !== "members") setInspectedMember(null);
-            }}
-            className={cn(
-              "rounded-lg px-2.5 py-1 text-xs font-medium transition",
-              tab === item ? "bg-selected text-ink" : "text-muted hover:bg-hover hover:text-ink",
-            )}
-          >
-            {t(`tabs.${item}`)}
-          </button>
-        ))}
+        {tabs.map((item) => {
+          const count = tabCount(item);
+          return (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={tab === item}
+              onClick={() => {
+                setTab(item);
+                if (item !== "members") {
+                  setInspectedMember(null);
+                  setFocusedMember(null);
+                }
+              }}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition",
+                tab === item ? "bg-selected text-ink" : "text-muted hover:bg-hover hover:text-ink",
+              )}
+            >
+              <span>{t(`tabs.${item}`)}</span>
+              {count != null ? (
+                <span className="rounded-full bg-surface px-1.5 py-0 font-mono text-[10px] text-muted tabular-nums">
+                  {count}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -156,28 +200,39 @@ export function SwarmPanel({
             boardPosts={summaryBoard.data?.posts ?? []}
             cancelling={cancelMutation.isPending}
             confirming={confirmMutation.isPending}
+            members={detail.members}
             onCancel={() => cancelMutation.mutate({ swarmId: detail.swarm.swarmId })}
             onConfirm={() => confirmMutation.mutate(detail.swarm.swarmId)}
+            onJumpToBoard={jumpToBoard}
+            onJumpToMember={jumpToMember}
+            rootSession={rootSession}
             swarm={detail.swarm}
           />
         ) : tab === "board" ? (
           <SwarmBoardTab
+            jumpSeq={jumpBoardSeq}
             latestSeq={detail.swarm.latestSeq}
             live={live}
             members={detail.members}
+            onFocusMember={jumpToMember}
+            onJumpHandled={() => setJumpBoardSeq(null)}
             sessionId={sessionId}
             swarmId={detail.swarm.swarmId}
           />
         ) : tab === "members" ? (
           <SwarmMembersTab
             computerId={computerId}
+            focusedMemberName={focusedMember}
             inspectedMemberName={inspectedMember}
             members={detail.members}
             onApprovalResolved={() => {
               void detailQuery.refetch();
             }}
             onInspectMember={setInspectedMember}
+            onJumpToBoardSeq={jumpToBoard}
+            rootSession={rootSession}
             sessionId={sessionId}
+            swarm={detail.swarm}
             swarmId={detail.swarm.swarmId}
           />
         ) : (

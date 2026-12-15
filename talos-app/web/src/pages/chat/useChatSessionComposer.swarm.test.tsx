@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { AppProtocol, SessionInfo } from "@talos/sdk-browser";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import "@/shared/i18n/setup";
+import { useAppStore } from "@/shared/store/app-store";
+import { useChatSessionComposer } from "./useChatSessionComposer";
+
+const swarmApi = vi.hoisted(() => ({
+  start: vi.fn(),
+}));
+
+vi.mock("@/shared/api/client", async (original) => ({
+  ...(await original<typeof import("@/shared/api/client")>()),
+  getTalosClient: () =>
+    Promise.resolve({
+      swarms: swarmApi,
+      automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
+    }),
+}));
+
+vi.mock("@/features/automation", () => ({
+  useSessionAutomation: () => ({ tasks: [], commands: [], execute: vi.fn(), refresh: vi.fn(), command: vi.fn(), setEditing: vi.fn(), pending: false }),
+  prepareAutomationMessage: vi.fn(),
+  automationRequestError: vi.fn(),
+}));
+
+afterEach(() => {
+  cleanup();
+  swarmApi.start.mockReset();
+});
+
+describe("useChatSessionComposer /swarm shortcut", () => {
+  it("intercepts /swarm <objective>, starts Swarm, invalidates Swarm queries, opens swarm window, and clears draft", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const store = useAppStore.getState();
+    store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "sess-1" } }, false);
+
+    swarmApi.start.mockResolvedValue({
+      swarm: {
+        swarmId: "sw-99",
+        coordinatorSessionId: "sess-1",
+        title: "Refactor auth",
+        objective: "Refactor auth module in parallel",
+        status: "pendingConfirmation",
+        planConfirmed: false,
+        planPreview: null,
+        maxConcurrency: 4,
+        budget: null,
+        latestSeq: 0,
+        coordinatorLastReadSeq: 0,
+        lastBoardAt: null,
+        createdAt: 1,
+        closedAt: null,
+      } satisfies AppProtocol.SwarmSummary,
+    });
+
+    const setDraft = vi.fn();
+    const sendTurn = vi.fn();
+    const session = {
+      id: "sess-1",
+      nodeId: "embedded",
+      sessionKind: "standard",
+      title: "Root",
+      userId: "u-1",
+      sourceType: "http",
+      sourceProvider: "http",
+      modelSelection: { modelRef: { provider: "openai", id: "gpt-5" }, reasoningEffort: "medium" },
+      effectiveMode: null,
+      createdAt: 1,
+      lastActivity: 1,
+      messageCount: 0,
+      usage: { tokens: { input_tokens: 0, output_tokens: 0, total_tokens: 0 }, context: null },
+      projectId: null,
+      currentDirectory: null,
+      pinned: false,
+    } as SessionInfo;
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    const { result } = renderHook(
+      () =>
+        useChatSessionComposer({
+          chat: {
+            draft: "/swarm Refactor auth module in parallel",
+            setDraft,
+            sendTurn,
+            isStreaming: false,
+            isCancelling: false,
+            restartTimeline: vi.fn(),
+            contextCompaction: undefined,
+            setCompactionObservationActive: vi.fn(),
+            inputHistory: undefined,
+            messageQueue: {
+              queue: undefined,
+              delete: vi.fn(),
+              reorder: vi.fn(),
+              start: vi.fn(),
+              steer: vi.fn(),
+              update: vi.fn(),
+            },
+            automationTurn: undefined,
+            pendingUserAction: undefined,
+            stopResponse: vi.fn(),
+          } as unknown as Parameters<typeof useChatSessionComposer>[0]["chat"],
+          projectsView: {
+            activeProjectId: "__unbound_project__",
+            projects: [],
+            setActiveProjectId: vi.fn(),
+          } as unknown as Parameters<typeof useChatSessionComposer>[0]["projectsView"],
+          session,
+          sessionId: "sess-1",
+          nodeId: "embedded",
+          managedTalo: false,
+          canSend: true,
+          stageOfflineAttachments: false,
+        }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.props.onSend([]);
+    });
+
+    await waitFor(() =>
+      expect(swarmApi.start).toHaveBeenCalledWith(
+        expect.objectContaining({
+          coordinatorSessionId: "sess-1",
+          objective: "Refactor auth module in parallel",
+        }),
+      ),
+    );
+    expect(sendTurn).not.toHaveBeenCalled();
+    expect(invalidateSpy).toHaveBeenCalled();
+    expect(setDraft).toHaveBeenCalledWith("");
+    expect(
+      useAppStore.getState().workspaceWindows.some(
+        (win) => win.kind === "swarm" && win.sessionId === "sess-1" && win.swarmId === "sw-99",
+      ),
+    ).toBe(true);
+  });
+});

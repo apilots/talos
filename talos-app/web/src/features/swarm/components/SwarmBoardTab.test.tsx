@@ -50,13 +50,25 @@ const members: AppProtocol.SwarmMemberInfo[] = [
 const posts: AppProtocol.SwarmBoardPost[] = [
   {
     swarmId: "sw-1",
+    seq: 1,
+    sender: "coordinator",
+    recipients: ["parser"],
+    kind: "brief",
+    outcome: null,
+    replyToSeq: null,
+    body: "Implement **lexer** and ping @verifier when ready.",
+    evidence: null,
+    createdAt: 1700000050,
+  },
+  {
+    swarmId: "sw-1",
     seq: 2,
     sender: "parser",
     recipients: ["verifier"],
     kind: "handoff",
     outcome: "done",
     replyToSeq: 1,
-    body: "Implemented lexer token stream and unit tests.",
+    body: "Implemented lexer token stream; see #1 for brief.",
     evidence: {
       landing: null,
       checks: [{ command: "cargo test -p parser", passed: true, summary: "12 passed" }],
@@ -76,7 +88,7 @@ describe("SwarmBoardTab", () => {
     swarmApi.listBoard.mockResolvedValue({
       swarmId: "sw-1",
       latestSeq: 35,
-      posts,
+      posts: [posts[1]],
       hasMore: true,
     });
 
@@ -86,7 +98,7 @@ describe("SwarmBoardTab", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("#2")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "#2" })).toBeVisible();
     expect(swarmApi.listBoard).toHaveBeenCalledWith(
       expect.objectContaining({ swarmId: "sw-1", afterSeq: null, beforeSeq: 36 }),
     );
@@ -118,6 +130,7 @@ describe("SwarmBoardTab", () => {
       ),
     );
     expect(screen.getByRole("button", { name: "Follow" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Jump to latest posts" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "First" }));
     await waitFor(() =>
@@ -132,6 +145,55 @@ describe("SwarmBoardTab", () => {
         expect.objectContaining({ afterSeq: null, beforeSeq: 36 }),
       ),
     );
+    expect(screen.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("supports search, kind filter, Markdown rendering, #seq jump highlight, @member focus, and floating Latest pill", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onFocusMember = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
+    swarmApi.listBoard.mockResolvedValue({
+      swarmId: "sw-1",
+      latestSeq: 2,
+      posts,
+      hasMore: false,
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmBoardTab
+          latestSeq={2}
+          live
+          members={members}
+          onFocusMember={onFocusMember}
+          sessionId="sess-1"
+          swarmId="sw-1"
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("lexer")).toBeVisible();
+    expect(screen.getByText("lexer").tagName).toBe("STRONG");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reply to #1" }));
+    expect(document.querySelector('[data-board-seq="1"]')).toHaveAttribute("data-highlighted", "true");
+
+    fireEvent.click(screen.getByRole("link", { name: "@verifier" }));
+    expect(onFocusMember).toHaveBeenCalledWith("verifier");
+
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "handoff" } });
+    expect(screen.queryByRole("button", { name: "#1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "#2" })).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Search board"), { target: { value: "brief" } });
+    expect(screen.getByRole("button", { name: "#1" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "#2" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Following" }));
+    const pill = screen.getByRole("button", { name: "Jump to latest posts" });
+    expect(pill).toBeVisible();
+    fireEvent.click(pill);
     expect(screen.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
   });
 });

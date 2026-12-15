@@ -49,38 +49,47 @@ export function canSwitchMemberModel(state: AppProtocol.SwarmMemberActivityState
   return state === "waiting" || state === "pausedQuota";
 }
 
-export type MemberGroupKey = "working" | "waiting" | "paused" | "removed";
+export type RosterGroupKey = "active" | "standingBy" | "retired";
 
-export function groupSwarmMembers(
+export function groupSwarmRoster(
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
-): Array<{ key: MemberGroupKey; items: AppProtocol.SwarmMemberInfo[] }> {
-  const buckets: Record<MemberGroupKey, AppProtocol.SwarmMemberInfo[]> = {
-    working: [],
-    waiting: [],
-    paused: [],
-    removed: [],
+): Array<{ key: RosterGroupKey; items: AppProtocol.SwarmMemberInfo[] }> {
+  const buckets: Record<RosterGroupKey, AppProtocol.SwarmMemberInfo[]> = {
+    active: [],
+    standingBy: [],
+    retired: [],
   };
   for (const member of members) {
     switch (member.activityState) {
       case "working":
-        buckets.working.push(member);
-        break;
-      case "waiting":
-        buckets.waiting.push(member);
-        break;
       case "pausedApproval":
       case "pausedQuota":
       case "pausedAuth":
-        buckets.paused.push(member);
+        buckets.active.push(member);
+        break;
+      case "waiting":
+        buckets.standingBy.push(member);
         break;
       case "removed":
-        buckets.removed.push(member);
+        buckets.retired.push(member);
         break;
     }
   }
-  return (["working", "waiting", "paused", "removed"] as const)
+  return (["active", "standingBy", "retired"] as const)
     .map((key) => ({ key, items: buckets[key] }))
     .filter((group) => group.items.length > 0);
+}
+
+export function compactWorktreePath(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  if (parts.length <= 2) return path;
+  return `…/${parts.slice(-2).join("/")}`;
+}
+
+export function shortRev(rev: string | null | undefined): string | null {
+  if (!rev) return null;
+  return rev.length > 7 ? rev.slice(0, 7) : rev;
 }
 
 export interface SwarmMentionEdge {

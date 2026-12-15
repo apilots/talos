@@ -277,4 +277,15 @@ describe("ChatComposer suggestions", () => {
     expect(apiMocks.suggestSkills).not.toHaveBeenCalled();
   });
 
+  it("suggests /swarm and inserts /swarm prefix without dispatching onCommand", () => {
+    const onCommand = vi.fn();
+    renderControlledComposer({ initialDraft: "/sw", onCommand });
+
+    expect(screen.getByText("Swarm")).toBeInTheDocument();
+    fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(getComposerValue()).toBe("/swarm ");
+  });
+
 });

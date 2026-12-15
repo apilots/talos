@@ -49,11 +49,11 @@ const members: AppProtocol.SwarmMemberInfo[] = [
     agentPath: "/root/swarm_1_worker_a",
     role: "worker",
     workspaceMode: "worktree",
-    worktreeCheckoutRoot: "/tmp/wt-a",
-    worktreeBaseRev: "abc",
-    landedRev: null,
+    worktreeCheckoutRoot: "/tmp/worktrees/wt-a",
+    worktreeBaseRev: "abc1234",
+    landedRev: "fedcba987654",
     ownedPaths: ["src/a.ts"],
-    exclusions: [],
+    exclusions: ["src/b.ts"],
     activityState: "working",
     pauseReason: null,
     pendingTurnId: null,
@@ -86,26 +86,62 @@ const members: AppProtocol.SwarmMemberInfo[] = [
     createdAt: 1,
     removedAt: null,
   },
+  {
+    swarmId: "sw-1",
+    memberName: "retired-helper",
+    sessionId: "sub-r",
+    agentPath: "/root/swarm_1_retired",
+    role: "worker",
+    workspaceMode: "inherit",
+    worktreeCheckoutRoot: null,
+    worktreeBaseRev: null,
+    landedRev: null,
+    ownedPaths: [],
+    exclusions: [],
+    activityState: "removed",
+    pauseReason: null,
+    pendingTurnId: null,
+    pendingActionId: null,
+    modelSelection: null,
+    lastReadSeq: 1,
+    lastPostSeq: 1,
+    createdAt: 1,
+    removedAt: 2,
+  },
 ];
 
+const rootSession = {
+  id: "sess-1",
+  nodeId: "embedded",
+  modelSelection: { modelRef: { provider: "anthropic", id: "claude-opus" }, reasoningEffort: "high" },
+} as AppProtocol.SessionInfo;
+
+const swarmSummary = {
+  swarmId: "sw-1",
+  coordinatorSessionId: "sess-1",
+  title: "Parser team",
+  objective: "Coordinate parallel parser refactor",
+  status: "active",
+  planConfirmed: true,
+  planPreview: null,
+  maxConcurrency: 4,
+  budget: null,
+  latestSeq: 5,
+  coordinatorLastReadSeq: 4,
+  lastBoardAt: 100,
+  createdAt: 1,
+  closedAt: null,
+} as AppProtocol.SwarmSummary;
+
 describe("SwarmMembersTab", () => {
-  it("groups members, switches model for waiting members, and sends direct off-board messages", async () => {
+  it("pins coordinator, groups active/standing-by/retired, filters by search, jumps to board, and opens action drawer", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const onInspect = vi.fn();
+    const onJumpToBoardSeq = vi.fn();
     modelsApi.list.mockResolvedValue({
       models: [
-        {
-          provider: "openai",
-          id: "gpt-5",
-          name: "GPT-5",
-          selection_capabilities: { reasoning: "effort", default_reasoning_effort: "medium" },
-        },
-        {
-          provider: "anthropic",
-          id: "claude-4",
-          name: "Claude 4",
-          selection_capabilities: { reasoning: "none", default_reasoning_effort: null },
-        },
+        { provider: "openai", id: "gpt-5", name: "GPT-5", selection_capabilities: { reasoning: "effort", default_reasoning_effort: "medium" } },
+        { provider: "anthropic", id: "claude-4", name: "Claude 4", selection_capabilities: { reasoning: "none", default_reasoning_effort: null } },
       ],
       defaultModelSelection: { modelRef: { provider: "openai", id: "gpt-5" }, reasoningEffort: "medium" },
     });
@@ -125,22 +161,38 @@ describe("SwarmMembersTab", () => {
           inspectedMemberName={null}
           members={members}
           onInspectMember={onInspect}
+          onJumpToBoardSeq={onJumpToBoardSeq}
+          rootSession={rootSession}
           sessionId="sess-1"
+          swarm={swarmSummary}
           swarmId="sw-1"
         />
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText("Working (1)")).toBeVisible();
-    expect(screen.getByText("Waiting (1)")).toBeVisible();
-    expect(screen.getByText("Worktree")).toBeVisible();
-    expect(screen.getByText("Inherit")).toBeVisible();
-    expect(screen.getByText("Last post #3")).toBeVisible();
-    expect(screen.getAllByText("Direct to member · not posted to board")).toHaveLength(2);
+    expect(screen.getByText("@coordinator")).toBeVisible();
+    expect(screen.getByText("claude-opus")).toBeVisible();
+    expect(screen.getByText("Coordinate parallel parser refactor")).toBeVisible();
+    expect(screen.getByText("ACTIVE")).toBeVisible();
+    expect(screen.getByText("STANDING BY")).toBeVisible();
+    expect(screen.getByText("RETIRED")).toBeVisible();
+    expect(screen.queryByText("@retired-helper")).toBeNull();
 
-    const workingModelSelect = screen.getByLabelText("Member model @worker-a");
-    expect(workingModelSelect).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /RETIRED/i }));
+    expect(screen.getByText("@retired-helper")).toBeVisible();
 
+    expect(screen.getByText("…/worktrees/wt-a")).toBeVisible();
+    expect(screen.getByText("Landed fedcba9")).toBeVisible();
+    expect(screen.getByText("Excluded: src/b.ts")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Jump to #3" }));
+    expect(onJumpToBoardSeq).toHaveBeenCalledWith(3);
+
+    const actionButtons = screen.getAllByRole("button", { name: "Actions" });
+    fireEvent.click(actionButtons[0]);
+    expect(screen.getByLabelText("Member model @worker-a")).toBeDisabled();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Actions" })[0]);
     const waitingModelSelect = screen.getByLabelText("Member model @verifier");
     await waitFor(() => expect(waitingModelSelect).toBeEnabled());
 
@@ -149,10 +201,7 @@ describe("SwarmMembersTab", () => {
       expect(swarmApi.switchMemberModel).toHaveBeenCalledWith({
         swarmId: "sw-1",
         memberName: "verifier",
-        modelSelection: {
-          modelRef: { provider: "anthropic", id: "claude-4" },
-          reasoningEffort: null,
-        },
+        modelSelection: { modelRef: { provider: "anthropic", id: "claude-4" }, reasoningEffort: null },
       }),
     );
 
@@ -168,7 +217,11 @@ describe("SwarmMembersTab", () => {
     );
     expect(await screen.findByText("Sent directly to @verifier.")).toBeVisible();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Transcript" })[0]);
+    fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "worker-a" } });
+    expect(screen.queryByText("@verifier")).toBeNull();
+    expect(screen.getByText("@worker-a")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
     expect(onInspect).toHaveBeenCalledWith("worker-a");
   });
 });

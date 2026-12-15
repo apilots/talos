@@ -96,7 +96,7 @@ export function useSwarmBoardQuery(
   });
 }
 
-function useInvalidateSwarm(sessionId: string) {
+export function useInvalidateSwarm(sessionId: string) {
   const scope = useSwarmScope();
   const queryClient = useQueryClient();
   return async (swarmId?: string) => {

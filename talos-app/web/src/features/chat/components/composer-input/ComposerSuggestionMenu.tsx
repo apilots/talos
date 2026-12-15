@@ -1,6 +1,6 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import { Fragment, useLayoutEffect, useRef } from "react";
-import { Box, ChartNoAxesColumn, Eraser, Gauge, Package, type LucideIcon } from "lucide-react";
+import { Box, ChartNoAxesColumn, Eraser, Gauge, Network, Package, type LucideIcon } from "lucide-react";
 import { AutomationModeIcon } from "@/shared/ui/AutomationModeIcon";
 import { useTranslation } from "react-i18next";
 
@@ -24,6 +24,7 @@ const COMMAND_ICONS: Record<Exclude<ComposerCommandId, "goal" | "loop">, LucideI
   clear: Eraser,
   status: Gauge,
   model: ChartNoAxesColumn,
+  swarm: Network,
 };
 
 export function ComposerSuggestionMenu({

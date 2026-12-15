@@ -2,7 +2,7 @@ import type { SkillSuggestion } from "@talos/sdk-browser";
 
 const SESSION_COMMAND_IDS = ["compact", "clear", "status"] as const;
 
-export type ComposerCommandId = ComposerSessionCommandId | "model" | "goal" | "loop";
+export type ComposerCommandId = ComposerSessionCommandId | "model" | "goal" | "loop" | "swarm";
 export type ComposerSessionCommandId = (typeof SESSION_COMMAND_IDS)[number];
 
 export interface ComposerCommandSuggestion {
@@ -20,13 +20,16 @@ export type ComposerSuggestion = ComposerCommandSuggestion | ComposerSkillSugges
 export function availableComposerCommands({
   hasModels,
   hasSessionCommands,
+  hasSwarm = hasSessionCommands,
 }: {
   hasModels: boolean;
   hasSessionCommands: boolean;
+  hasSwarm?: boolean;
 }): ComposerCommandId[] {
   return [
     ...(hasSessionCommands ? SESSION_COMMAND_IDS : []),
     ...(hasModels ? (["model"] as const) : []),
+    ...(hasSwarm ? (["swarm"] as const) : []),
   ];
 }
 

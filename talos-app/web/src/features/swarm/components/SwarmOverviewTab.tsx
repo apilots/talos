@@ -1,17 +1,31 @@
 import type { AppProtocol } from "@talos/sdk-browser";
-import { AlertTriangle, Check, CheckCircle2, CircleSlash, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CircleSlash } from "lucide-react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import { isLiveSwarmStatus } from "../hooks/useSwarmQueries";
+import {
+  deriveCompletionSummary,
+  deriveRunningMembers,
+  deriveThreadGroups,
+} from "../swarmOverviewHelpers";
 import { swarmStatusTone } from "../swarmPresentation";
+import { SwarmEvidenceSummary } from "./SwarmEvidenceSummary";
+import { SwarmOverviewCompletion } from "./SwarmOverviewCompletion";
+import { SwarmOverviewRunning } from "./SwarmOverviewRunning";
+import { SwarmOverviewThreads } from "./SwarmOverviewThreads";
 
 interface SwarmOverviewTabProps {
   swarm: AppProtocol.SwarmSummary;
+  members: ReadonlyArray<AppProtocol.SwarmMemberInfo>;
+  rootSession?: AppProtocol.SessionInfo;
   boardPosts: ReadonlyArray<AppProtocol.SwarmBoardPost>;
   onConfirm: () => void;
   onCancel: () => void;
+  onJumpToMember?: (memberName: string) => void;
+  onJumpToBoard?: (seq?: number) => void;
   confirming?: boolean;
   cancelling?: boolean;
   actionError?: unknown;
@@ -19,9 +33,13 @@ interface SwarmOverviewTabProps {
 
 export function SwarmOverviewTab({
   swarm,
+  members,
+  rootSession,
   boardPosts,
   onConfirm,
   onCancel,
+  onJumpToMember,
+  onJumpToBoard,
   confirming = false,
   cancelling = false,
   actionError,
@@ -34,6 +52,19 @@ export function SwarmOverviewTab({
   const summaryPost = [...boardPosts]
     .reverse()
     .find((post) => post.kind === "summary" || post.kind === "cancel" || Boolean(post.evidence));
+
+  const runningItems = useMemo(
+    () => deriveRunningMembers(swarm, members, boardPosts),
+    [swarm, members, boardPosts],
+  );
+  const completionSummary = useMemo(
+    () => deriveCompletionSummary(swarm, members, boardPosts),
+    [swarm, members, boardPosts],
+  );
+  const threadGroups = useMemo(
+    () => deriveThreadGroups(swarm, members, boardPosts, rootSession),
+    [swarm, members, boardPosts, rootSession],
+  );
 
   return (
     <div className="space-y-4 p-4 text-sm text-ink">
@@ -87,15 +118,17 @@ export function SwarmOverviewTab({
         ) : null}
       </section>
 
+      <SwarmOverviewRunning items={runningItems} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />
+      <SwarmOverviewCompletion onJumpToMember={onJumpToMember} summary={completionSummary} />
+      <SwarmOverviewThreads groups={threadGroups} onJumpToBoard={onJumpToBoard} onJumpToMember={onJumpToMember} />
+
       <section className="rounded-xl border border-border bg-card p-3.5">
         <h3 className="text-xs font-medium uppercase tracking-wide text-muted">{t("overview.planSplit")}</h3>
         {!plan ? (
           <p className="mt-2 text-xs text-muted">{t("overview.noPlanYet")}</p>
         ) : (
           <div className="mt-2 space-y-3">
-            {plan.rationale ? (
-              <p className="text-xs leading-5 text-muted">{plan.rationale}</p>
-            ) : null}
+            {plan.rationale ? <p className="text-xs leading-5 text-muted">{plan.rationale}</p> : null}
             {plan.successCriteria.length > 0 ? (
               <div>
                 <h4 className="text-xs font-medium text-ink">{t("overview.successCriteria")}</h4>
@@ -136,52 +169,8 @@ export function SwarmOverviewTab({
         <section className="rounded-xl border border-border bg-card p-3.5">
           <h3 className="text-xs font-medium uppercase tracking-wide text-muted">{t("overview.finalReport")}</h3>
           <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-ink">{summaryPost.body}</p>
-          {summaryPost.evidence ? <EvidenceSummary evidence={summaryPost.evidence} /> : null}
+          {summaryPost.evidence ? <SwarmEvidenceSummary evidence={summaryPost.evidence} /> : null}
         </section>
-      ) : null}
-    </div>
-  );
-}
-
-function EvidenceSummary({ evidence }: { evidence: AppProtocol.SwarmEvidence }) {
-  const { t } = useTranslation("swarm");
-  const passed = evidence.checks.filter((check) => check.passed).length;
-  return (
-    <div className="mt-3 space-y-2 border-t border-divider pt-2.5 text-xs">
-      {evidence.checks.length > 0 ? (
-        <div className="space-y-1">
-          <p className="font-medium text-ink">
-            {t("overview.checksPassed", { passed, total: evidence.checks.length })}
-          </p>
-          {evidence.checks.map((check) => (
-            <div key={check.command} className="flex items-center gap-1.5 font-mono text-[11px]">
-              {check.passed ? (
-                <CheckCircle2 aria-hidden="true" className="shrink-0 text-success" size={12} />
-              ) : (
-                <XCircle aria-hidden="true" className="shrink-0 text-danger" size={12} />
-              )}
-              <span className="truncate">{check.command}</span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {evidence.landing ? (
-        <p className="text-muted">
-          {t("overview.landingStats", {
-            files: evidence.landing.filesChanged,
-            ins: evidence.landing.insertions,
-            del: evidence.landing.deletions,
-          })}
-        </p>
-      ) : null}
-      {evidence.skippedChecks.length > 0 ? (
-        <p className="text-warning">{t("overview.skippedChecks")}: {evidence.skippedChecks.join(", ")}</p>
-      ) : null}
-      {evidence.openBlockers.length > 0 ? (
-        <p className="text-danger">{t("overview.openBlockers")}: {evidence.openBlockers.join(", ")}</p>
-      ) : null}
-      {evidence.totalTokens != null ? (
-        <p className="tabular-nums text-muted">{t("overview.totalTokens", { count: evidence.totalTokens })}</p>
       ) : null}
     </div>
   );

@@ -1,46 +1,57 @@
 import type { AppProtocol, ModelInfo } from "@talos/sdk-browser";
-import { Eye, Send, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, Eye, FolderGit2, GitCommitHorizontal, ShieldAlert, SlidersHorizontal } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { modelRefForKey, modelRefKey, modelSelectionForRef } from "@/features/chat";
+import { cn } from "@/shared/lib/cn";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
-import { Input } from "@/shared/ui/Input";
-import { canSwitchMemberModel, memberActivityTone } from "../swarmPresentation";
+import { compactWorktreePath, memberActivityTone, shortRev } from "../swarmPresentation";
+import { SwarmMemberDrawer } from "./SwarmMemberDrawer";
 
 interface SwarmMemberCardProps {
   member: AppProtocol.SwarmMemberInfo;
   models: ReadonlyArray<ModelInfo>;
+  focused?: boolean;
   switchingModel: boolean;
   sendingMessage: boolean;
   sentConfirmation: boolean;
   onSwitchModel: (selection: AppProtocol.ModelSelection) => void;
   onSendMessage: (message: string, onDone: () => void) => void;
   onInspect: () => void;
+  onJumpToBoardSeq?: (seq: number) => void;
 }
 
 export function SwarmMemberCard({
   member,
   models,
+  focused = false,
   switchingModel,
   sendingMessage,
   sentConfirmation,
   onSwitchModel,
   onSendMessage,
   onInspect,
+  onJumpToBoardSeq,
 }: SwarmMemberCardProps) {
   const { t } = useTranslation("swarm");
-  const [draft, setDraft] = useState("");
-  const currentModelKey = member.modelSelection ? modelRefKey(member.modelSelection.modelRef) : "";
-  const switchable = canSwitchMemberModel(member.activityState);
-  const hasCurrentInCatalog = models.some(
-    (model) => modelRefKey({ provider: model.provider, id: model.id }) === currentModelKey,
-  );
+  const [drawerOpen, setDrawerOpen] = useState(focused);
+
+  useEffect(() => {
+    if (focused) setDrawerOpen(true);
+  }, [focused]);
+
+  const worktreePill = compactWorktreePath(member.worktreeCheckoutRoot);
+  const landedChip = shortRev(member.landedRev);
+  const modelId = member.modelSelection?.modelRef.id;
 
   return (
     <article
       data-swarm-member={member.memberName}
-      className="space-y-2.5 rounded-xl border border-border bg-card p-3"
+      data-focused={focused ? "true" : undefined}
+      className={cn(
+        "space-y-2 rounded-xl border bg-card p-3 transition-shadow",
+        focused ? "border-brand bg-brand/5 ring-2 ring-brand/40" : "border-border",
+      )}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-mono text-sm font-semibold text-ink">@{member.memberName}</span>
@@ -49,40 +60,61 @@ export function SwarmMemberCard({
         <Badge tone={memberActivityTone(member.activityState)} className="px-1.5 py-0 text-[10px]">
           {t(`activity.${member.activityState}`)}
         </Badge>
-        <span className="ml-auto font-mono text-[11px] text-muted tabular-nums">
-          {member.lastPostSeq > 0 ? t("members.lastPost", { seq: member.lastPostSeq }) : t("members.noPostYet")}
-        </span>
+        {modelId ? <Badge className="px-1.5 py-0 font-mono text-[10px]">{modelId}</Badge> : null}
+        {member.lastPostSeq > 0 ? (
+          <button
+            type="button"
+            aria-label={t("members.jumpToBoardSeq", { seq: member.lastPostSeq })}
+            onClick={() => onJumpToBoardSeq?.(member.lastPostSeq)}
+            className="ml-auto font-mono text-[11px] text-brand tabular-nums hover:underline"
+          >
+            {t("members.lastPost", { seq: member.lastPostSeq })}
+          </button>
+        ) : (
+          <span className="ml-auto font-mono text-[11px] text-muted tabular-nums">
+            {t("members.noPostYet")}
+          </span>
+        )}
       </div>
+
       {member.pauseReason ? <p className="text-[11px] text-warning">{member.pauseReason}</p> : null}
+
+      {worktreePill || landedChip ? (
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted">
+          {worktreePill ? (
+            <span
+              title={member.worktreeCheckoutRoot ?? undefined}
+              className="inline-flex items-center gap-1 rounded-md bg-surface px-2 py-0.5"
+            >
+              <FolderGit2 aria-hidden="true" size={11} />
+              {worktreePill}
+            </span>
+          ) : null}
+          {landedChip ? (
+            <span className="inline-flex items-center gap-1 rounded-md bg-success/15 px-2 py-0.5 text-success">
+              <GitCommitHorizontal aria-hidden="true" size={11} />
+              {t("members.landed", { rev: landedChip })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
       {member.ownedPaths.length > 0 ? (
         <p className="truncate font-mono text-[11px] text-muted">
           {t("overview.ownedPaths")}: {member.ownedPaths.join(", ")}
         </p>
       ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label={`${t("members.modelLabel")} @${member.memberName}`}
-          className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 text-xs text-ink disabled:opacity-55"
-          disabled={!switchable || switchingModel || models.length === 0}
-          title={switchable ? t("members.modelLabel") : t("members.modelSwitchLocked")}
-          value={currentModelKey}
-          onChange={(event) => {
-            const selection = modelSelectionForRef([...models], modelRefForKey(event.target.value));
-            if (selection) onSwitchModel(selection);
-          }}
-        >
-          {!hasCurrentInCatalog ? (
-            <option value={currentModelKey}>{member.modelSelection?.modelRef.id || "—"}</option>
-          ) : null}
-          {models.map((model) => {
-            const value = modelRefKey({ provider: model.provider, id: model.id });
-            return <option key={value} value={value}>{model.name}</option>;
-          })}
-        </select>
+      {member.exclusions.length > 0 ? (
+        <p className="truncate font-mono text-[11px] text-muted">
+          {t("overview.exclusions")}: {member.exclusions.join(", ")}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button
           type="button"
           variant={member.activityState === "pausedApproval" ? "primary" : "secondary"}
-          className="h-8 shrink-0 px-2.5 py-1 text-xs"
+          className="h-7 px-2.5 py-1 text-xs"
           onClick={onInspect}
         >
           {member.activityState === "pausedApproval" ? (
@@ -91,44 +123,29 @@ export function SwarmMemberCard({
             <><Eye aria-hidden="true" size={12} />{t("members.viewTranscript")}</>
           )}
         </Button>
-      </div>
-      {member.activityState !== "removed" ? (
-        <form
-          className="space-y-1 border-t border-divider pt-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const text = draft.trim();
-            if (!text || sendingMessage) return;
-            onSendMessage(text, () => setDraft(""));
-          }}
+        <Button
+          type="button"
+          variant="ghost"
+          aria-expanded={drawerOpen}
+          className="ml-auto h-7 px-2 py-1 text-xs text-muted"
+          onClick={() => setDrawerOpen((prev) => !prev)}
         >
-          <div className="flex items-center justify-between text-[11px] text-muted">
-            <span>{t("members.directMessageHint")}</span>
-            {sentConfirmation ? (
-              <span role="status" className="text-success">
-                {t("members.directSent", { member: member.memberName })}
-              </span>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Input
-              aria-label={`${t("members.directMessage")} @${member.memberName}`}
-              className="h-8 px-2.5 py-1 text-xs"
-              placeholder={t("members.directMessagePlaceholder", { member: member.memberName })}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <Button
-              type="submit"
-              variant="secondary"
-              className="h-8 shrink-0 px-2.5 py-1 text-xs"
-              disabled={!draft.trim() || sendingMessage}
-            >
-              <Send aria-hidden="true" size={12} />
-              {sendingMessage ? t("members.sendingDirect") : t("members.sendDirect")}
-            </Button>
-          </div>
-        </form>
+          <SlidersHorizontal aria-hidden="true" size={12} />
+          {drawerOpen ? t("members.hideActions") : t("members.actionsDrawer")}
+          <ChevronDown aria-hidden="true" size={12} className={drawerOpen ? "rotate-180 transition" : "transition"} />
+        </Button>
+      </div>
+
+      {drawerOpen ? (
+        <SwarmMemberDrawer
+          member={member}
+          models={models}
+          onSendMessage={onSendMessage}
+          onSwitchModel={onSwitchModel}
+          sendingMessage={sendingMessage}
+          sentConfirmation={sentConfirmation}
+          switchingModel={switchingModel}
+        />
       ) : null}
     </article>
   );

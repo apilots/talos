@@ -9,6 +9,7 @@ export {
   isLiveSwarmStatus,
   useCancelSwarmMutation,
   useConfirmSwarmMutation,
+  useInvalidateSwarm,
   useSwarmBoardQuery,
   useSwarmDetailQuery,
   useSwarmListQuery,

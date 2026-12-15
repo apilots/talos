@@ -27,7 +27,14 @@ vi.mock("@/shared/api/client", async (original) => ({
       swarms: swarmApi,
       models: { list: () => Promise.resolve({ models: [] }) },
       sessions: {
-        get: () => Promise.resolve({ session: { id: "root", nodeId: "embedded" } }),
+        get: () =>
+          Promise.resolve({
+            session: {
+              id: "root",
+              nodeId: "embedded",
+              modelSelection: { modelRef: { provider: "openai", id: "gpt-5" }, reasoningEffort: "medium" },
+            },
+          }),
         history: () => Promise.resolve({ data: [], nextCursor: null, lastStableEventId: null }),
         activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: null, lastCompletedEventSeq: 0 }),
       },
@@ -59,6 +66,14 @@ const summary: AppProtocol.SwarmSummary = {
         ownedPaths: ["talos-app/web/src/features/swarm/"],
         exclusions: ["SubagentsPanel.tsx"],
         responsibility: "Implement Swarm components",
+      },
+      {
+        name: "verifier",
+        role: "verifier",
+        workspaceMode: "inherit",
+        ownedPaths: [],
+        exclusions: [],
+        responsibility: "Verify Swarm UI",
       },
     ],
     maxConcurrency: 4,
@@ -112,7 +127,7 @@ const posts: AppProtocol.SwarmBoardPost[] = [
 ];
 
 describe("SwarmMenu and SwarmPanel", () => {
-  it("opens independent swarm workspace window, shows approvals bar, and navigates tabs", async () => {
+  it("opens independent swarm workspace window, shows live pill, tab counts, overview sections, and navigates tabs", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const store = useAppStore.getState();
     store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, false);
@@ -129,22 +144,16 @@ describe("SwarmMenu and SwarmPanel", () => {
       return (
         <>
           <SwarmMenu sessionId="root" />
-          {swarmWindow ? (
-            <SwarmPanel sessionId="root" initialSwarmId={swarmWindow.swarmId} visible />
-          ) : null}
+          {swarmWindow ? <SwarmPanel sessionId="root" initialSwarmId={swarmWindow.swarmId} visible /> : null}
         </>
       );
     }
 
     render(
       <QueryClientProvider client={queryClient}>
-        <SwarmMenuHarness />
+        <Harness />
       </QueryClientProvider>,
     );
-
-    function SwarmMenuHarness() {
-      return <Harness />;
-    }
 
     expect(await screen.findByLabelText("1 pending approval")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Swarm overview" }));
@@ -154,7 +163,17 @@ describe("SwarmMenu and SwarmPanel", () => {
     expect(useAppStore.getState().workspaceWindows.some((w) => w.kind === "subagents")).toBe(false);
 
     expect(await screen.findByText("1 pending approval across Swarm")).toBeVisible();
+    expect(screen.getByText("Live")).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Board\s*3/i })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /Members\s*1/i })).toBeVisible();
+    expect(screen.getByText("Running 0")).toBeVisible();
+    expect(await screen.findByText("1 of 2 done")).toBeVisible();
+    expect(screen.getByText("Threads")).toBeVisible();
+    expect(screen.getByText("Coordination")).toBeVisible();
+    expect(screen.getByText("Builders")).toBeVisible();
+    expect(screen.getByText("Review & QA")).toBeVisible();
     expect(screen.getByText("Runs 2 parallel sessions.")).toBeVisible();
+
     await waitFor(() =>
       expect(swarmApi.listBoard).toHaveBeenCalledWith(
         expect.objectContaining({ swarmId: "sw-42", afterSeq: null, beforeSeq: 4, limit: 100 }),
@@ -197,7 +216,7 @@ describe("SwarmMenu and SwarmPanel", () => {
     );
   });
 
-  it("does not show approvals bar for working members with pendingTurnId and no pendingActionId", async () => {
+  it("shows Overview Running section and does not show approvals bar for working members without pendingActionId", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const workingMember: AppProtocol.SwarmMemberInfo = {
       ...pausedMember,
@@ -216,7 +235,8 @@ describe("SwarmMenu and SwarmPanel", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("Runs 2 parallel sessions.")).toBeVisible();
+    expect(await screen.findByText("Running 1")).toBeVisible();
+    expect(screen.getByText("Runs 2 parallel sessions.")).toBeVisible();
     expect(screen.queryByText(/pending approval/i)).toBeNull();
   });
 });
