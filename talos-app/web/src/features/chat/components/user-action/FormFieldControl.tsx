@@ -1,13 +1,17 @@
 import { useId } from "react";
 import type { UserFormField } from "@talos/sdk-browser";
+import { useTranslation } from "react-i18next";
 
 import { Input } from "@/shared/ui/Input";
+import { BooleanSwitchControl } from "./BooleanSwitchControl";
+import { MultiSelectControl, SingleSelectControl } from "./FormChoiceControls";
 import type { FormDraftValue } from "./formValidation";
 
 interface FormFieldControlProps {
   field: UserFormField;
   value: FormDraftValue;
   disabled: boolean;
+  hideLabel?: boolean;
   error?: string;
   onChange: (value: FormDraftValue) => void;
 }
@@ -16,47 +20,86 @@ export function FormFieldControl({
   field,
   value,
   disabled,
+  hideLabel = false,
   error,
   onChange,
 }: FormFieldControlProps) {
   const inputId = useId();
   const errorId = error ? `${inputId}-error` : undefined;
+  const { t } = useTranslation("chat");
 
   if (field.kind.type === "boolean") {
     return (
-      <div className="space-y-1">
-        <label className="flex items-center gap-2 text-sm text-ink" htmlFor={inputId}>
-          <input
-            aria-describedby={errorId}
-            checked={Boolean(value)}
-            className="size-4 rounded border-border accent-brand disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={disabled}
-            id={inputId}
-            onChange={(event) => onChange(event.target.checked)}
-            type="checkbox"
-          />
-          <span className="font-medium">
-            {field.label}
-            {field.required ? <span className="ml-0.5 text-danger">*</span> : null}
-          </span>
-        </label>
-        {field.description ? <p className="text-[12px] text-muted">{field.description}</p> : null}
-        {error ? <p className="text-[12px] text-danger" id={errorId} role="alert">{error}</p> : null}
-      </div>
+      <BooleanSwitchControl
+        disabled={disabled}
+        error={error}
+        errorId={errorId}
+        field={field}
+        inputId={inputId}
+        onChange={onChange}
+        value={Boolean(value)}
+      />
     );
   }
 
+  const hint = fieldHint(field, value, t);
+
   return (
     <div className="space-y-1.5">
-      <label className="block text-[13px] font-medium text-ink" htmlFor={inputId}>
-        {field.label}
-        {field.required ? <span className="ml-0.5 text-danger">*</span> : null}
-      </label>
-      {field.description ? <p className="text-[12px] text-muted">{field.description}</p> : null}
+      {!hideLabel || hint ? (
+        <div className="flex items-center justify-between gap-2">
+          {!hideLabel ? (
+            <label className="text-xs font-medium text-ink" htmlFor={inputId}>
+              {field.label}
+              {field.required ? <span className="ml-0.5 text-danger">*</span> : null}
+            </label>
+          ) : (
+            <span />
+          )}
+          {hint ? <span className="text-xs text-muted tabular-nums">{hint}</span> : null}
+        </div>
+      ) : null}
+      {field.description ? <p className="text-xs leading-5 text-muted">{field.description}</p> : null}
       {renderKindControl(field, value, disabled, inputId, errorId, onChange)}
-      {error ? <p className="text-[12px] text-danger" id={errorId} role="alert">{error}</p> : null}
+      {error ? (
+        <p className="text-xs text-danger" id={errorId} role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
+}
+
+function fieldHint(
+  field: UserFormField,
+  value: FormDraftValue,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string | undefined {
+  switch (field.kind.type) {
+    case "text":
+      return field.kind.format && field.kind.format !== "plain" ? field.kind.format : undefined;
+    case "number": {
+      const parts: string[] = [];
+      if (field.kind.integer) parts.push(t("userForm.integerHint"));
+      if (field.kind.minimum !== null || field.kind.maximum !== null) {
+        parts.push(`${field.kind.minimum ?? "−∞"}–${field.kind.maximum ?? "+∞"}`);
+      }
+      return parts.length > 0 ? parts.join(" · ") : undefined;
+    }
+    case "multiSelect": {
+      const count = Array.isArray(value) ? value.length : 0;
+      if (field.kind.maxItems !== null) {
+        return t("userForm.selectedLimit", { count, max: field.kind.maxItems });
+      }
+      if (field.kind.minItems !== null && count < field.kind.minItems) {
+        return t("userForm.minItemsHint", { count: field.kind.minItems });
+      }
+      return count > 0 ? t("userForm.selectedCount", { count }) : undefined;
+    }
+    case "singleSelect":
+    case "boolean":
+      return undefined;
+  }
 }
 
 function renderKindControl(
@@ -70,28 +113,35 @@ function renderKindControl(
   switch (field.kind.type) {
     case "text": {
       const format = field.kind.format;
-      const type = format === "email" ? "email" : format === "uri" ? "url" : format === "date" ? "date" : "text";
-      const placeholder = format === "dateTime" ? "YYYY-MM-DDTHH:MM:SSZ" : undefined;
+      const type =
+        format === "email"
+          ? "email"
+          : format === "uri"
+            ? "url"
+            : format === "date"
+              ? "date"
+              : "text";
       return (
         <Input
           aria-describedby={errorId}
           aria-invalid={Boolean(errorId)}
+          className="rounded-xl bg-background px-3.5 py-2 text-sm"
           disabled={disabled}
           id={inputId}
           maxLength={field.kind.maxLength ?? undefined}
           onChange={(event) => onChange(event.target.value)}
-          placeholder={placeholder}
+          placeholder={format === "dateTime" ? "YYYY-MM-DDTHH:MM:SSZ" : undefined}
           type={type}
           value={typeof value === "string" ? value : ""}
         />
       );
     }
-    case "number": {
-      const text = typeof value === "string" ? value : "";
+    case "number":
       return (
         <Input
           aria-describedby={errorId}
           aria-invalid={Boolean(errorId)}
+          className="rounded-xl bg-background px-3.5 py-2 text-sm tabular-nums"
           disabled={disabled}
           id={inputId}
           inputMode={field.kind.integer ? "numeric" : "decimal"}
@@ -100,73 +150,31 @@ function renderKindControl(
           onChange={(event) => onChange(event.target.value)}
           step={field.kind.integer ? "1" : "any"}
           type="number"
-          value={text}
+          value={typeof value === "string" ? value : ""}
         />
       );
-    }
-    case "singleSelect": {
-      const selected = typeof value === "string" ? value : "";
+    case "singleSelect":
       return (
-        <div aria-describedby={errorId} className="space-y-1.5" id={inputId} role="radiogroup">
-          {field.kind.options.map((option) => (
-            <label
-              className="flex cursor-pointer items-start gap-2 rounded-[var(--radius-control)] border border-border/75 px-3 py-2 text-sm transition hover:border-brand/45"
-              key={option.id}
-            >
-              <input
-                checked={selected === option.id}
-                className="mt-1 accent-brand disabled:cursor-not-allowed"
-                disabled={disabled}
-                name={inputId}
-                onChange={() => onChange(option.id)}
-                type="radio"
-                value={option.id}
-              />
-              <span className="min-w-0">
-                <span className="block font-medium text-ink">{option.label}</span>
-                {option.description ? (
-                  <span className="block text-[12px] text-muted">{option.description}</span>
-                ) : null}
-              </span>
-            </label>
-          ))}
-        </div>
+        <SingleSelectControl
+          disabled={disabled}
+          errorId={errorId}
+          inputId={inputId}
+          onChange={onChange}
+          options={field.kind.options}
+          selected={typeof value === "string" ? value : ""}
+        />
       );
-    }
-    case "multiSelect": {
-      const selected = Array.isArray(value) ? value : [];
+    case "multiSelect":
       return (
-        <div aria-describedby={errorId} className="space-y-1.5" id={inputId}>
-          {field.kind.options.map((option) => {
-            const checked = selected.includes(option.id);
-            return (
-              <label
-                className="flex cursor-pointer items-start gap-2 rounded-[var(--radius-control)] border border-border/75 px-3 py-2 text-sm transition hover:border-brand/45"
-                key={option.id}
-              >
-                <input
-                  checked={checked}
-                  className="mt-1 accent-brand disabled:cursor-not-allowed"
-                  disabled={disabled}
-                  onChange={() =>
-                    onChange(
-                      checked ? selected.filter((id) => id !== option.id) : [...selected, option.id],
-                    )
-                  }
-                  type="checkbox"
-                />
-                <span className="min-w-0">
-                  <span className="block font-medium text-ink">{option.label}</span>
-                  {option.description ? (
-                    <span className="block text-[12px] text-muted">{option.description}</span>
-                  ) : null}
-                </span>
-              </label>
-            );
-          })}
-        </div>
+        <MultiSelectControl
+          disabled={disabled}
+          errorId={errorId}
+          inputId={inputId}
+          onChange={onChange}
+          options={field.kind.options}
+          selected={Array.isArray(value) ? value : []}
+        />
       );
-    }
     case "boolean":
       return null;
   }

@@ -78,11 +78,12 @@ export function validateAndBuildFormValues(
       }
       case "multiSelect": {
         const selected = Array.isArray(raw) ? raw : [];
-        if (field.required && field.kind.minItems === null && selected.length === 0) {
-          errors[field.name] = t("userForm.requiredField");
-          break;
-        }
-        if (!field.required && selected.length === 0 && field.kind.minItems === null) {
+        if (selected.length === 0) {
+          if (field.required) {
+            errors[field.name] = field.kind.minItems !== null
+              ? t("userForm.minItems", { count: field.kind.minItems })
+              : t("userForm.requiredField");
+          }
           break;
         }
         if (field.kind.minItems !== null && selected.length < field.kind.minItems) {
@@ -132,6 +133,33 @@ export function validateAndBuildFormValues(
   }
 
   return Object.keys(errors).length > 0 ? { errors } : { values, errors };
+}
+
+export function countRequiredProgress(
+  fields: UserFormField[],
+  draft: FormDraft,
+): { filled: number; total: number } {
+  let filled = 0;
+  let total = 0;
+  for (const field of fields) {
+    if (!field.required) continue;
+    total += 1;
+    const raw = draft[field.name];
+    switch (field.kind.type) {
+      case "text":
+      case "singleSelect":
+      case "number":
+        if (typeof raw === "string" && raw.trim().length > 0) filled += 1;
+        break;
+      case "multiSelect":
+        if (Array.isArray(raw) && raw.length > 0) filled += 1;
+        break;
+      case "boolean":
+        filled += 1;
+        break;
+    }
+  }
+  return { filled, total };
 }
 
 function textFormatError(

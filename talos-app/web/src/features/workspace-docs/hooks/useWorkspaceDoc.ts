@@ -7,7 +7,10 @@ export function useWorkspaceDoc(kind: WorkspaceDocKind, target: AppProtocol.Work
   const scope = useEnvironmentKey();
   return useQuery({
     queryKey: ["talos", scope, "workspace-doc", target, kind],
-    queryFn: async () => (await getTalosClient().workspaceDocs.get(kind, target)).doc,
+    queryFn: async () => {
+      const client = target.nodeId ? await getTalosClient({ nodeId: target.nodeId }) : getTalosClient();
+      return (await client.workspaceDocs.get(kind, target)).doc;
+    },
     refetchOnWindowFocus: false,
     enabled,
   });

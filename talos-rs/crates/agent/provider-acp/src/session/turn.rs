@@ -5,6 +5,17 @@ use std::future::pending;
 use talos_agent_api::AgentPendingInput;
 use talos_types::{PendingUserAction, UserActionParams, UserActionState};
 
+pub(super) fn observe_v1_end(v1_in_flight: &mut usize, prompt: &mut PromptState) -> bool {
+    if *v1_in_flight == 0 {
+        return false;
+    }
+    *v1_in_flight -= 1;
+    if *v1_in_flight == 0 {
+        *prompt = PromptState::Idle;
+    }
+    true
+}
+
 impl LiveSession {
     // A lost process invalidates the attachment, never the durable binding.
     // A status read may resume observation. Never resubmit a failed prompt.
@@ -48,13 +59,7 @@ impl LiveSession {
         match incoming {
             Incoming::Overflow => {}
             Incoming::V1End(_) => {
-                if self.v1_in_flight == 0 {
-                    return false;
-                }
-                self.v1_in_flight -= 1;
-                if self.v1_in_flight == 0 {
-                    self.prompt = PromptState::Idle;
-                }
+                return observe_v1_end(&mut self.v1_in_flight, &mut self.prompt);
             }
             Incoming::Update(update) => match update.as_ref() {
                 schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)) => {

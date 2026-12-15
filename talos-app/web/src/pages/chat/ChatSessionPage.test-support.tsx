@@ -21,6 +21,8 @@ const mocks = {
   sessionHistoryIsSuccess: true,
   sessionQueryEnabled: undefined as boolean | undefined,
   isStreaming: false,
+  pendingUserAction: undefined as import("@talos/sdk-browser").PendingUserAction | undefined,
+  activeTurnId: undefined as string | undefined,
   composerProps: undefined as unknown,
 };
 
@@ -66,6 +68,8 @@ export async function createChatFeatureMock(
       sendTurn: mocks.sendTurn,
       sendText: mocks.sendText,
       isStreaming: mocks.isStreaming,
+      pendingUserAction: mocks.pendingUserAction,
+      activeTurnId: mocks.activeTurnId,
       isCancelling: false,
       canRetryResponse: false,
       retryResponse: vi.fn(),
@@ -178,6 +182,9 @@ export function resetChatSessionPageMocks() {
   mocks.sessionHistoryError = undefined;
   mocks.sessionHistoryIsSuccess = true;
   mocks.isStreaming = false;
+  mocks.pendingUserAction = undefined;
+  mocks.activeTurnId = undefined;
+  mocks.submitUserAction.mockReset();
   mocks.composerProps = undefined;
   mocks.sessionQueryEnabled = undefined;
   mocks.setDraft.mockReset();

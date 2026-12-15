@@ -18,7 +18,7 @@ use talos_types::{
     ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger, TokenUsage,
 };
 
-use super::{busy, AcpSession, CancelOnDrop, LiveSession, PromptState};
+use super::{busy, turn::observe_v1_end, AcpSession, CancelOnDrop, LiveSession, PromptState};
 use crate::binding::Binding;
 use crate::connection::{Incoming, Session};
 use crate::output::{
@@ -40,6 +40,7 @@ pub(super) struct CompactTarget<'a> {
     pub(super) session: &'a Session,
     pub(super) incoming: &'a mut mpsc::Receiver<Incoming>,
     pub(super) prompt: &'a mut PromptState,
+    pub(super) v1_in_flight: &'a mut usize,
     pub(super) response:
         &'a mut Option<AgentFuture<'static, Result<schema::PromptResponse, Error>>>,
     pub(super) context_window: &'a mut ContextWindowState,
@@ -52,6 +53,7 @@ impl<'a> CompactTarget<'a> {
             session: &live.native.session,
             incoming: &mut live.native.incoming,
             prompt: &mut live.prompt,
+            v1_in_flight: &mut live.v1_in_flight,
             response: &mut live.response,
             context_window: &mut live.context_window,
             available_commands: &mut live.available_commands,
@@ -85,6 +87,7 @@ impl<'a> CompactTarget<'a> {
             Session::V1(session) => {
                 session.submit(prompt).map_err(crate::sdk_error)?;
                 *self.prompt = PromptState::Active;
+                *self.v1_in_flight += 1;
             }
         }
         Ok(())
@@ -98,7 +101,9 @@ impl<'a> CompactTarget<'a> {
                 incoming = self.incoming.recv() => {
                     let incoming = incoming.ok_or_else(crate::connection::disconnected)?;
                     match incoming {
-                        Incoming::V1End(_) => *self.prompt = PromptState::Idle,
+                        Incoming::V1End(_) => {
+                            observe_v1_end(self.v1_in_flight, self.prompt);
+                        }
                         Incoming::Update(update) => {
                             self.observe_update(&update);
                             match update.as_ref() {
@@ -184,7 +189,11 @@ fn drain_idle_incoming(target: &mut CompactTarget<'_>) -> AgentResult<()> {
                     "ACP resumed an interaction without a live Talos continuation",
                 ));
             }
-            Incoming::V1End(_) | Incoming::Overflow => {}
+            Incoming::V1End(_) | Incoming::Overflow => {
+                if matches!(incoming, Incoming::V1End(_)) {
+                    observe_v1_end(target.v1_in_flight, target.prompt);
+                }
+            }
         }
     }
     Ok(())
@@ -386,11 +395,15 @@ async fn receive_compact_incoming(
             "ACP Session event queue overflow",
         )),
         Incoming::V1End(result) => {
-            *target.prompt = PromptState::Idle;
+            if !observe_v1_end(target.v1_in_flight, target.prompt) {
+                return Ok(());
+            }
             let idle = result.map_err(crate::sdk_error)?;
-            run.idle_seen = true;
-            run.idle_usage = idle.usage.map(|u| *u);
-            run.stop_reason = idle.stop_reason;
+            if *target.prompt == PromptState::Idle {
+                run.idle_seen = true;
+                run.idle_usage = idle.usage.map(|u| *u);
+                run.stop_reason = idle.stop_reason;
+            }
             Ok(())
         }
         Incoming::Interaction(interaction) => {

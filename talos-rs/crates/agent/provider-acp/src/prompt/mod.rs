@@ -9,8 +9,7 @@ use talos_agent_api::AgentMessage;
 
 pub(crate) use input::AttachmentReaderResolver;
 pub(crate) use workspace::{
-    instructions_changed, instructions_fingerprint, native_title, session_instructions,
-    strip_workspace, ContextRevision,
+    instructions_fingerprint, native_title, session_instructions, strip_workspace, ContextRevision,
 };
 
 pub(crate) async fn build_turn(
@@ -18,7 +17,7 @@ pub(crate) async fn build_turn(
     reader: &AttachmentReaderResolver,
     memory: &dyn talos_memory::UserWorkspaceMemoryReader,
     previous: &ContextRevision,
-    supports_system_prompt: bool,
+    delivered_instructions: Option<&str>,
     capabilities: &schema::PromptCapabilities,
 ) -> AgentResult<(Vec<schema::ContentBlock>, ContextRevision)> {
     let mut blocks = user_input(&turn.initial_input, &turn.context, reader, capabilities).await?;
@@ -27,7 +26,7 @@ pub(crate) async fn build_turn(
         &turn.context.session,
         memory,
         previous,
-        supports_system_prompt,
+        delivered_instructions,
         capabilities,
     )
     .await?;

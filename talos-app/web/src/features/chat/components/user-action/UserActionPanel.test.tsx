@@ -38,8 +38,19 @@ describe("UserActionPanel", () => {
       response: { type: "selectedOption", optionId: "now" },
     });
 
+    onSubmit.mockClear();
+    fireEvent.keyDown(window, { key: "a" });
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      type: "question",
+      response: { type: "selectedOption", optionId: "now" },
+    });
+
+    onSubmit.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Other" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Other" }), {
+    const otherInput = screen.getByRole("textbox", { name: "Other" });
+    fireEvent.keyDown(otherInput, { key: "a" });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(otherInput, {
       target: { value: "Wait until tomorrow" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Submit response" }));

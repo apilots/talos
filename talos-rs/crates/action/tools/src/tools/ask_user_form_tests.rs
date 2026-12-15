@@ -272,3 +272,47 @@ async fn invalid_form_definition_or_response_fails_closed() {
         .await
         .is_err());
 }
+
+#[test]
+fn parameters_schema_describes_all_field_kinds_and_required_variant_properties() {
+    let schema = AskUserFormTool
+        .parameters_schema()
+        .expect("AskUserForm should expose JSON schema");
+    let variants = schema["properties"]["fields"]["items"]["properties"]["kind"]["oneOf"]
+        .as_array()
+        .expect("kind schema must expose oneOf variants");
+    assert_eq!(variants.len(), 5);
+
+    let find = |kind: &str| {
+        variants
+            .iter()
+            .find(|v| v["properties"]["type"]["const"] == kind)
+            .unwrap_or_else(|| panic!("missing variant schema for {kind}"))
+    };
+
+    let number = find("number");
+    assert_eq!(number["required"], serde_json::json!(["type", "integer"]));
+    assert!(number["properties"]["minimum"].is_object());
+    assert!(number["properties"]["maximum"].is_object());
+    assert!(number["properties"]["default"].is_object());
+
+    let single = find("singleSelect");
+    assert_eq!(single["required"], serde_json::json!(["type", "options"]));
+    assert_eq!(
+        single["properties"]["options"]["items"]["required"],
+        serde_json::json!(["id", "label"])
+    );
+
+    let multi = find("multiSelect");
+    assert_eq!(multi["required"], serde_json::json!(["type", "options"]));
+    assert!(multi["properties"]["minItems"].is_object());
+    assert!(multi["properties"]["maxItems"].is_object());
+
+    let text = find("text");
+    assert_eq!(text["required"], serde_json::json!(["type"]));
+    assert!(text["properties"]["format"]["enum"].is_array());
+
+    let boolean = find("boolean");
+    assert_eq!(boolean["required"], serde_json::json!(["type"]));
+    assert_eq!(boolean["properties"]["default"]["type"], "boolean");
+}

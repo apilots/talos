@@ -15,6 +15,11 @@ export const userFormResources = {
     invalidInteger: "Enter a whole number.",
     minNumber: "Must be at least {{min}}.",
     maxNumber: "Must be at most {{max}}.",
+    requiredProgress: "{{filled}}/{{total}} required",
+    selectedCount: "{{count}} selected",
+    selectedLimit: "{{count}}/{{max}} selected",
+    minItemsHint: "Select at least {{count}}",
+    integerHint: "integer",
   },
   zh: {
     submit: "提交",
@@ -32,5 +37,29 @@ export const userFormResources = {
     invalidInteger: "请输入整数。",
     minNumber: "不能小于 {{min}}。",
     maxNumber: "不能大于 {{max}}。",
+    requiredProgress: "{{filled}}/{{total}} 必填",
+    selectedCount: "已选 {{count}} 项",
+    selectedLimit: "已选 {{count}}/{{max}}",
+    minItemsHint: "至少选 {{count}} 项",
+    integerHint: "整数",
+  },
+} as const;
+
+export const userActionDockResources = {
+  en: {
+    collapse: "Collapse",
+    expand: "Expand",
+    quickSelectHint: "Press A–{{last}}",
+    otherPlaceholder: "Type your response and press Enter...",
+    acpBadge: "ACP",
+    waitingSummary: "Waiting for response",
+  },
+  zh: {
+    collapse: "收起",
+    expand: "展开",
+    quickSelectHint: "按 A–{{last}} 快选",
+    otherPlaceholder: "输入你的回答，按 Enter 发送…",
+    acpBadge: "ACP",
+    waitingSummary: "等待回复",
   },
 } as const;

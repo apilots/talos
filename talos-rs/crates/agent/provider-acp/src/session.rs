@@ -244,20 +244,25 @@ impl AcpSession {
         }
         let connection = self.handle().await?;
         connection.v2()?;
+        let instructions =
+            prompt::session_instructions(&self.context, connection.supports_system_prompt())
+                .await?;
+        let delivered_instructions = instructions
+            .as_deref()
+            .map(prompt::instructions_fingerprint);
         let native = connection
             .resume(
                 &binding.session_id,
                 &binding.cwd,
                 self.work.clone(),
-                prompt::session_instructions(&self.context, connection.supports_system_prompt())
-                    .await?,
+                instructions,
             )
             .await?;
         *state = Some(LiveSession::new(
             connection.clone(),
             binding.clone(),
             native,
-            None,
+            delivered_instructions,
         ));
         Ok(connection)
     }
@@ -463,15 +468,11 @@ impl AgentSession for AcpSession {
                 if live.connection.supports_system_prompt()
                     && !self.work.lock().unwrap().has_active()
                 {
-                    let changed = if live.binding.context.is_empty() {
-                        prompt::session_instructions(&self.context, true)
-                            .await?
-                            .as_deref()
-                            .map(prompt::instructions_fingerprint)
-                            != live.delivered_instructions
-                    } else {
-                        prompt::instructions_changed(&self.context, &live.binding.context).await?
-                    };
+                    let current_instructions = prompt::session_instructions(&self.context, true)
+                        .await?
+                        .as_deref()
+                        .map(prompt::instructions_fingerprint);
+                    let changed = current_instructions != live.delivered_instructions;
                     if changed {
                         let binding_snapshot = live.binding.clone();
                         let prev_context_window = live.context_window.clone();
@@ -506,7 +507,7 @@ impl AgentSession for AcpSession {
                 &self.provider.attachment_reader,
                 self.provider.memory_reader.as_ref(),
                 &live.binding.context,
-                live.connection.supports_system_prompt(),
+                live.delivered_instructions.as_deref(),
                 &live.connection.prompt_capabilities(),
             )
             .await?;

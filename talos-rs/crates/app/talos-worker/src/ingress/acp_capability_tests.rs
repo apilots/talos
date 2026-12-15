@@ -721,6 +721,32 @@ async fn idle_identity_md_refresh_reopens_with_updated_system_prompt_only_when_w
         .count();
     assert_eq!(close_count_before, close_count_after);
 
+    // Background work completed with `background: []` at the end of t4.
+    // The next idle Turn (t5) must still detect the deferred v3 edit and refresh.
+    finished(
+        invoke(harness, fixture.params("session-1", "t5", "fast"))
+            .await
+            .1,
+    );
+    let calls_after_t5 = fixture.requests();
+    assert_eq!(
+        calls_after_t5
+            .iter()
+            .filter(|c| c["method"] == "session/close")
+            .count(),
+        close_count_after + 1,
+    );
+    let resumed_with_v3 = calls_after_t5.iter().any(|c| {
+        c["method"] == "session/resume"
+            && c["params"]["systemPrompt"]["content"][0]["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("Updated fixture identity v3 during background."))
+    });
+    assert!(
+        resumed_with_v3,
+        "expected session/resume with deferred IDENTITY.md v3 after background ended: {calls_after_t5:?}"
+    );
+
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 

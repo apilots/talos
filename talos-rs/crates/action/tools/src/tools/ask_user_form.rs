@@ -78,9 +78,11 @@ impl Tool for AskUserFormTool {
     output_budget!(16 * 1024, preview_lines = 30, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
+        let option = option_schema();
         Some(serde_json::json!({
             "type": "object",
             "required": ["title", "fields"],
+            "additionalProperties": false,
             "properties": {
                 "title": { "type": "string", "minLength": 1 },
                 "description": { "type": "string" },
@@ -90,20 +92,70 @@ impl Tool for AskUserFormTool {
                     "items": {
                         "type": "object",
                         "required": ["name", "label", "kind"],
+                        "additionalProperties": false,
                         "properties": {
                             "name": { "type": "string", "minLength": 1 },
                             "label": { "type": "string", "minLength": 1 },
                             "description": { "type": "string" },
                             "required": { "type": "boolean" },
                             "kind": {
-                                "type": "object",
-                                "required": ["type"],
-                                "properties": {
-                                    "type": {
-                                        "type": "string",
-                                        "enum": ["text", "singleSelect", "multiSelect", "boolean", "number"]
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "required": ["type"],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "type": { "const": "text" },
+                                            "minLength": { "type": "integer", "minimum": 0 },
+                                            "maxLength": { "type": "integer", "minimum": 0 },
+                                            "format": { "type": "string", "enum": ["plain", "email", "uri", "date", "dateTime"] },
+                                            "default": { "type": "string" }
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "required": ["type", "options"],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "type": { "const": "singleSelect" },
+                                            "options": { "type": "array", "minItems": 1, "items": option.clone() },
+                                            "default": { "type": "string" }
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "required": ["type", "options"],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "type": { "const": "multiSelect" },
+                                            "options": { "type": "array", "minItems": 1, "items": option },
+                                            "minItems": { "type": "integer", "minimum": 0 },
+                                            "maxItems": { "type": "integer", "minimum": 0 },
+                                            "default": { "type": "array", "items": { "type": "string" } }
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "required": ["type"],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "type": { "const": "boolean" },
+                                            "default": { "type": "boolean" }
+                                        }
+                                    },
+                                    {
+                                        "type": "object",
+                                        "required": ["type", "integer"],
+                                        "additionalProperties": false,
+                                        "properties": {
+                                            "type": { "const": "number" },
+                                            "integer": { "type": "boolean" },
+                                            "minimum": { "type": "number" },
+                                            "maximum": { "type": "number" },
+                                            "default": { "type": "number" }
+                                        }
                                     }
-                                }
+                                ]
                             }
                         }
                     }
@@ -155,6 +207,19 @@ impl Tool for AskUserFormTool {
             .await
             .map(ToolDispatchOutcome::executed)
     }
+}
+
+fn option_schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "required": ["id", "label"],
+        "additionalProperties": false,
+        "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "label": { "type": "string", "minLength": 1 },
+            "description": { "type": "string" }
+        }
+    })
 }
 
 fn form_params(request: AskUserFormRequest) -> UserFormParams {

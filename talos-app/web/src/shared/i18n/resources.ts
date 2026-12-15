@@ -11,7 +11,7 @@ import { filesResources } from "./filesResources";
 import { mcpResources } from "./mcpResources";
 import { modelSettingsResources } from "./modelSettings";
 import { settingsResources } from "./settingsResources";
-import { userFormResources } from "./userActionResources";
+import { userActionDockResources, userFormResources } from "./userActionResources";
 import { webPreviewResources } from "./webPreviewResources";
 
 export const resources = {
@@ -160,6 +160,7 @@ export const resources = {
       projectDirectoryUnavailable: "Project directory is unavailable.",
       userActionOther: "Other",
       userActionSubmit: "Submit response",
+      userActionDock: userActionDockResources.en,
       userForm: userFormResources.en,
       userActionState: {
         responseAccepted: "Response accepted.",
@@ -652,6 +653,7 @@ export const resources = {
       projectDirectoryUnavailable: "项目目录不可用。",
       userActionOther: "其他",
       userActionSubmit: "提交回答",
+      userActionDock: userActionDockResources.zh,
       userForm: userFormResources.zh,
       userActionState: {
         responseAccepted: "已接受响应。",

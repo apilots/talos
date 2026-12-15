@@ -256,6 +256,7 @@ async fn rejects_when_live_available_commands_omit_compact() {
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
     let mut prompt = PromptState::Idle;
+    let mut v1_in_flight = 0;
     let mut response = None;
     let mut context_window = ContextWindowState::default();
     let mut available_commands = Vec::new();
@@ -263,6 +264,7 @@ async fn rejects_when_live_available_commands_omit_compact() {
         session: &fixture.session,
         incoming: &mut fixture.incoming,
         prompt: &mut prompt,
+        v1_in_flight: &mut v1_in_flight,
         response: &mut response,
         context_window: &mut context_window,
         available_commands: &mut available_commands,
@@ -293,6 +295,7 @@ async fn compact_dispatches_raw_command_and_updates_context_usage_and_summary() 
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
     let mut prompt = PromptState::Idle;
+    let mut v1_in_flight = 0;
     let mut response = None;
     let mut context_window = ContextWindowState::default();
     let mut available_commands = Vec::new();
@@ -300,6 +303,7 @@ async fn compact_dispatches_raw_command_and_updates_context_usage_and_summary() 
         session: &fixture.session,
         incoming: &mut fixture.incoming,
         prompt: &mut prompt,
+        v1_in_flight: &mut v1_in_flight,
         response: &mut response,
         context_window: &mut context_window,
         available_commands: &mut available_commands,
@@ -349,6 +353,7 @@ async fn compact_uses_assistant_summary_fallback_when_no_compaction_update_arriv
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
     let mut prompt = PromptState::Idle;
+    let mut v1_in_flight = 0;
     let mut response = None;
     let mut context_window = ContextWindowState::default();
     let mut available_commands = Vec::new();
@@ -356,6 +361,7 @@ async fn compact_uses_assistant_summary_fallback_when_no_compaction_update_arriv
         session: &fixture.session,
         incoming: &mut fixture.incoming,
         prompt: &mut prompt,
+        v1_in_flight: &mut v1_in_flight,
         response: &mut response,
         context_window: &mut context_window,
         available_commands: &mut available_commands,
@@ -389,6 +395,7 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
     let (_c1, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
     let mut prompt = PromptState::Idle;
+    let mut v1_in_flight = 0;
     let mut response = None;
     let mut context_window = ContextWindowState::default();
     let mut available_commands = Vec::new();
@@ -397,6 +404,7 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
             session: &failed.session,
             incoming: &mut failed.incoming,
             prompt: &mut prompt,
+            v1_in_flight: &mut v1_in_flight,
             response: &mut response,
             context_window: &mut context_window,
             available_commands: &mut available_commands,
@@ -423,6 +431,7 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
     let (control, cancel) = new_cancellation();
     let (_c2, session_cancel) = new_cancellation();
     let mut prompt = PromptState::Idle;
+    let mut v1_in_flight = 0;
     let mut response = None;
     let mut context_window = ContextWindowState::default();
     let mut available_commands = Vec::new();
@@ -444,6 +453,7 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
             session: &cancelling.session,
             incoming: &mut cancelling.incoming,
             prompt: &mut prompt,
+            v1_in_flight: &mut v1_in_flight,
             response: &mut response,
             context_window: &mut context_window,
             available_commands: &mut available_commands,
@@ -464,4 +474,147 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
         pipeline.checkpoint().await.messages[0].status,
         AgentMessageStatus::Cancelled
     );
+}
+
+const V1_OVERFLOW_FIXTURE_SCRIPT: &str = r#"
+import json
+import sys
+import time
+from pathlib import Path
+
+log_path = Path(sys.argv[1])
+
+def send(value):
+    print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
+
+def respond(req, result):
+    send({"id": req["id"], "result": result})
+
+def update(sid, upd):
+    send({"method": "session/update", "params": {"sessionId": sid, "update": upd}})
+
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get("method")
+    if method is None:
+        continue
+    params = req.get("params", {})
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"method": method}) + "\n")
+    if method == "initialize":
+        respond(req, {
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "promptCapabilities": {"embeddedContext": True},
+                "sessionCapabilities": {}
+            }
+        })
+    elif method == "session/new":
+        sid = "v1-cmp-1"
+        respond(req, {"sessionId": sid, "configOptions": []})
+        update(sid, {
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "compact", "description": "Compact context"}]
+        })
+    elif method == "session/prompt":
+        time.sleep(0.15)
+        respond(req, {"stopReason": "end_turn"})
+    elif method == "session/cancel":
+        pass
+"#;
+
+#[tokio::test]
+async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_end() {
+    let dir = TempDir::new("talos-v1-compact-test");
+    let script = dir.path().join("v1_adapter.py");
+    let log_path = dir.path().join("events.jsonl");
+    let cwd = dir.path().join("workspace");
+    std::fs::write(&script, V1_OVERFLOW_FIXTURE_SCRIPT).unwrap();
+    std::fs::create_dir_all(&cwd).unwrap();
+
+    let (op_control, _op_cancel) = new_cancellation();
+    let launch = AcpAgentConfig::new("python3").args([
+        script.to_string_lossy().into_owned(),
+        log_path.to_string_lossy().into_owned(),
+    ]);
+    let connection =
+        crate::connection::Connection::start_for_test(launch, true, false, &op_control)
+            .await
+            .unwrap();
+    let handle = connection.handle().expect("v1 connection handle");
+    let work: crate::connection::SessionWork = Default::default();
+    let native = handle.create(&cwd, work, None).await.unwrap();
+    let binding = crate::binding::Binding::new(cwd, native.session.session_id().to_string());
+    let mut live = LiveSession::new(handle, binding, native, None);
+
+    // Bridge native.incoming so we can inject Incoming::Overflow mid-compaction
+    // while still forwarding the eventual Incoming::V1End from the V1 peer.
+    let (tx, rx) = mpsc::channel(16);
+    let tx_forward = tx.clone();
+    let mut orig_rx = std::mem::replace(&mut live.native.incoming, rx);
+    let forward = tokio::spawn(async move {
+        while let Some(msg) = orig_rx.recv().await {
+            if tx_forward.send(msg).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // Wait for `session/new` Update(AvailableCommands) to propagate into native.incoming
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let (pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t-v1"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let (_c1, cancel) = new_cancellation();
+    let (_c2, session_cancel) = new_cancellation();
+
+    // Inject Overflow cleanly right after `session/prompt` arrives in the V1 peer log.
+    let log_clone = log_path.clone();
+    let tx_overflow = tx.clone();
+    tokio::spawn(async move {
+        for _ in 0..100 {
+            let text = std::fs::read_to_string(&log_clone).unwrap_or_default();
+            if text.contains("session/prompt") {
+                let _ = tx_overflow.send(Incoming::Overflow).await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    let mut target = CompactTarget::from_live(&mut live);
+    let err = compact_target(&mut target, &events, &cancel, &session_cancel)
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::ProviderUnavailable));
+    assert_eq!(live.v1_in_flight, 1);
+    assert!(live.prompt == PromptState::Active);
+
+    // Poll until the V1 peer's delayed V1End response arrives and clears v1_in_flight.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if live.require_idle_prompt().is_ok() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "V1End must drain cleanly when v1_in_flight was tracked during compaction"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(live.v1_in_flight, 0);
+    assert!(live.prompt == PromptState::Idle);
+
+    forward.abort();
+    let _ = op_control
+        .settle(RunTermination::Cancelled {
+            policy: CancellationPolicy {
+                grace: Duration::from_secs(1),
+            },
+        })
+        .await;
+    let _ = connection.shutdown().await;
 }

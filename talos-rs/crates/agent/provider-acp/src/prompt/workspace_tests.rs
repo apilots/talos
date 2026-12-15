@@ -151,7 +151,7 @@ impl talos_memory::UserWorkspaceMemoryReader for EmptyMemoryReader {
 }
 
 #[tokio::test]
-async fn system_prompt_tracks_instructions_fingerprint_and_detects_identity_edits() {
+async fn system_prompt_preserves_delivered_instructions_revision_across_unapplied_identity_edits() {
     let dir = std::env::temp_dir().join(format!(
         "talos-acp-workspace-test-{}-{}",
         std::process::id(),
@@ -175,25 +175,37 @@ async fn system_prompt_tracks_instructions_fingerprint_and_detects_identity_edit
         definition: None,
     };
 
+    let delivered_v1 = session_instructions(&session, true)
+        .await
+        .unwrap()
+        .as_deref()
+        .map(instructions_fingerprint);
+    assert!(delivered_v1.is_some());
+
+    // Edit IDENTITY.md without refreshing the live native session first (e.g. deferred
+    // while background work is active): append_updates must preserve the delivered v1
+    // fingerprint rather than marking v2 as already delivered.
+    std::fs::write(&identity, "Act as v2.").unwrap();
     let mut prompt = Vec::new();
     let revision = append_updates(
         &mut prompt,
         &session,
         &EmptyMemoryReader,
         &ContextRevision::default(),
-        true,
+        delivered_v1.as_deref(),
         &schema::PromptCapabilities::default(),
     )
     .await
     .unwrap();
-    // Instructions fingerprint is recorded even when delivered via systemPrompt,
-    // without duplicating instructions into the user prompt.
-    assert!(revision.instructions.is_some());
+    assert_eq!(revision.instructions, delivered_v1);
     assert!(prompt.is_empty());
-    assert!(!instructions_changed(&session, &revision).await.unwrap());
 
-    std::fs::write(&identity, "Act as v2.").unwrap();
-    assert!(instructions_changed(&session, &revision).await.unwrap());
+    let latest_v2 = session_instructions(&session, true)
+        .await
+        .unwrap()
+        .as_deref()
+        .map(instructions_fingerprint);
+    assert_ne!(latest_v2, delivered_v1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

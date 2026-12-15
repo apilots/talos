@@ -97,6 +97,40 @@ impl Connection {
         v1_concurrent_prompt: bool,
         control: AgentOperationControl,
     ) -> AgentResult<Self> {
+        Self::start_inner(
+            launch,
+            allow_v1,
+            v1_concurrent_prompt,
+            control.tasks(),
+            control.cancellation(),
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn start_for_test(
+        launch: AcpAgentConfig,
+        allow_v1: bool,
+        v1_concurrent_prompt: bool,
+        control: &talos_run_control::ActiveRunControl,
+    ) -> AgentResult<Self> {
+        Self::start_inner(
+            launch,
+            allow_v1,
+            v1_concurrent_prompt,
+            control.tasks(),
+            control.cancellation(),
+        )
+        .await
+    }
+
+    async fn start_inner(
+        launch: AcpAgentConfig,
+        allow_v1: bool,
+        v1_concurrent_prompt: bool,
+        tasks: talos_run_control::RunTaskGroup,
+        cancellation: talos_run_control::Cancellation,
+    ) -> AgentResult<Self> {
         let (ready_tx, mut ready) = mpsc::channel(1);
         let (stop, stop_rx) = oneshot::channel();
         let routes = Routes::default();
@@ -106,8 +140,7 @@ impl Connection {
             v1_concurrent_prompt,
         };
         let driver_routes = routes.clone();
-        let mut driver = control
-            .tasks()
+        let mut driver = tasks
             .spawn(move |cancellation| async move {
                 let v2 = client.clone();
                 let mut connector = Client
@@ -132,7 +165,6 @@ impl Connection {
                 )
             })?;
 
-        let cancellation = control.cancellation();
         tokio::select! {
             result = ready.recv() => match result {
                 Some(peer) => Ok(Self {
