@@ -30,18 +30,29 @@ curl --proto '=https' --tlsv1.2 -fsSL \
   https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-Install only the standalone Worker on a personal computer:
+To connect a personal computer, sign in, open **Computers → Connect a computer**
+and select **Generate Worker command**. Run your own command on the trusted
+target computer. It installs the Worker, enrolls it under your account at
+`https://agent.talos.love` and runs it in the foreground. Keep the terminal open.
+Press Ctrl+C to stop and run `~/.local/bin/talos-worker` to reconnect with the
+stored identity.
+
+Keep the command private. It contains a single-use code valid for 10 minutes
+and may be recorded in shell history. Generating another command invalidates
+the previous code. Never run a command supplied by someone else, since that
+would authorize their account to run tasks on this computer.
+
+For installation or upgrades without enrollment, run
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker
 ~/.local/bin/talos-worker --version
 ```
 
-Installation does not start or enroll the Worker. Use a dedicated `TALOS_HOME`
-for a standalone instance. Set `agent_node.runner` in its `conf/talos.yaml`
-with the registered Computer UUID, control plane endpoint, `outbound` transport
-and the absolute path to a private credential file (mode 0600 inside `conf/`).
-Then run `talos-worker`. The native package supports ACP adapters installed
+The installed Worker defaults to `TALOS_HOME=$HOME/.talos-worker`. An explicit
+`TALOS_HOME` takes precedence. Use a dedicated home for each Worker. Enrollment
+refuses to replace an existing identity. It stores the registration credential in
+`conf/` with mode 0600. The native package supports ACP adapters installed
 on that computer. It does not include a managed browser or third-party adapters.
 
 Install a specific TUI version:
@@ -84,7 +95,7 @@ The TUI and Worker can be upgraded independently. The Worker always uses
 the `worker/` subdirectory of the installation root.
 Override installation paths with absolute `TALOS_INSTALL_ROOT` and `TALOS_BIN_DIR` values.
 Reinstalling the same verified version is idempotent and reports that it is already installed.
-The installer does not write `$TALOS_HOME` or `~/.talos`; Talos startup continues to own
+Installation alone leaves `$TALOS_HOME` and `~/.talos` intact. Talos startup owns
 config upgrades, runtime migrations, databases, logs, and workspaces.
 
 Run the offline installer tests with:

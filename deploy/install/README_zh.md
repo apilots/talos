@@ -15,17 +15,24 @@ curl --proto '=https' --tlsv1.2 -fsSL \
   https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-在个人电脑上单独安装 Worker：
+登录 Talos，打开 **Computer → 连接 Computer → 生成 Worker 安装命令**。
+在受信任的目标电脑上运行自己生成的命令，即可安装 Worker、向
+`https://agent.talos.love` 注册并连接到当前账号。Worker 在前台运行，请保持终端打开。
+按 Ctrl+C 停止，执行 `~/.local/bin/talos-worker` 可使用已保存的身份重新连接。
+
+命令含 10 分钟内有效的一次性安装码，可能保存在终端历史中，请勿分享。
+生成新命令后旧码失效。请勿执行他人提供的命令，否则对方账号将获得在这台电脑上执行任务的权限。
+
+如果只需安装或升级 Worker，暂不注册，请执行以下命令。
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker
 ~/.local/bin/talos-worker --version
 ```
 
-安装不会自动启动或注册 Worker。建议为独立实例使用专用 `TALOS_HOME`。
-在其 `conf/talos.yaml` 中配置 `agent_node.runner`，填写已注册 Computer 的 UUID、
-控制面地址、`outbound` 传输方式和凭据文件的绝对路径（位于 `conf/` 内，权限 0600），
-再运行 `talos-worker`。原生包支持本机已安装的 ACP 适配器，不附带托管浏览器或第三方适配器。
+独立 Worker 默认使用 `TALOS_HOME=$HOME/.talos-worker`，显式设置的 `TALOS_HOME` 优先。
+每个 Worker 应使用独立目录。注册时会拒绝覆盖已有身份，注册凭据保存在 `conf/` 下，权限为 0600。
+原生包支持本机已安装的 ACP 适配器，不附带托管浏览器或第三方适配器。
 
 安装指定版本的 TUI：
 
@@ -64,7 +71,7 @@ Installer 从文件名解析版本，并校验当前系统、架构、checksum �
 ```
 
 使用绝对路径 `TALOS_INSTALL_ROOT` 和 `TALOS_BIN_DIR` 覆盖安装位置。重复安装同一已验证
-版本是幂等操作。Installer 不写入 `$TALOS_HOME` 或 `~/.talos`；配置升级、Runtime
+版本是幂等操作。仅安装时不会写入 `$TALOS_HOME` 或 `~/.talos`。配置升级、Runtime
 migration、数据库、日志和 workspace 仍由 Talos 启动流程负责。
 
 运行离线 installer 测试：

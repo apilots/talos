@@ -3,16 +3,34 @@ use std::path::Path;
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+use talos_types::NodeType;
+
+#[path = "standalone_enrollment.rs"]
+mod enrollment;
+
 pub async fn run() -> TalosResult<()> {
+    start(NodeType::Managed, None).await
+}
+
+/// A native personal Worker always declares Personal on registration and reconnect.
+pub async fn run_personal(enrollment_code: Option<String>) -> TalosResult<()> {
+    start(NodeType::Personal, enrollment_code).await
+}
+
+async fn start(node_type: NodeType, enrollment_code: Option<String>) -> TalosResult<()> {
     talos_upgrade::prepare_before_config_load().inspect_err(talos_logging::report_error)?;
     let config = Config::load().inspect_err(talos_logging::report_error)?;
     let _log_guard = init_logging(&config).inspect_err(talos_logging::report_error)?;
-    run_with_config(config)
+    run_with_config(config, node_type, enrollment_code)
         .await
         .inspect_err(talos_logging::report_error)
 }
 
-async fn run_with_config(config: Config) -> TalosResult<()> {
+async fn run_with_config(
+    mut config: Config,
+    node_type: NodeType,
+    enrollment_code: Option<String>,
+) -> TalosResult<()> {
     if config.agent_node.control_plane.is_some() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
@@ -20,13 +38,19 @@ async fn run_with_config(config: Config) -> TalosResult<()> {
         ));
     }
     config.agent_node.validate(&config.gateway)?;
+    if let Some(code) = enrollment_code {
+        enrollment::enroll(&mut config, &code).await?;
+    }
     config.agent_node.runner.as_ref().ok_or_else(|| {
         TalosError::new(
             ErrorCode::InvalidRequest,
             "agent_node.runner is required for talos-worker",
         )
     })?;
-    let mut worker = crate::RegisteredWorker::start(config).await?;
+    let mut worker = crate::RegisteredWorker::start_for_host(config, node_type, None).await?;
+    if node_type == NodeType::Personal {
+        eprintln!("Talos Worker is running. Keep this terminal open. Press Ctrl+C to stop.");
+    }
     let result =
         tokio::select! { _ = shutdown_signal() => Ok(()), result = worker.wait() => result };
     let cleanup = worker.shutdown().await;

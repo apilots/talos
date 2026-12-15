@@ -29,12 +29,20 @@ impl RegisteredWorker {
         config: Config,
         on_failure: Option<Arc<dyn Fn(TalosError) + Send + Sync>>,
     ) -> TalosResult<Self> {
+        Self::start_for_host(config, talos_types::NodeType::Managed, on_failure).await
+    }
+
+    pub(crate) async fn start_for_host(
+        config: Config,
+        node_type: talos_types::NodeType,
+        on_failure: Option<Arc<dyn Fn(TalosError) + Send + Sync>>,
+    ) -> TalosResult<Self> {
         config.agent_node.validate(&config.gateway)?;
         let runner = config.agent_node.runner.clone().ok_or_else(|| {
             TalosError::new(ErrorCode::InvalidRequest, "Worker identity is missing")
         })?;
         let (worker, adapter, node, lease_updates) =
-            prepare_registered_worker(config, &runner).await?;
+            prepare_registered_worker(config, &runner, node_type).await?;
         worker.activate_mcp()?;
         Ok(Self::spawn(
             Some(worker),
@@ -229,9 +237,10 @@ impl Drop for RegisteredWorker {
     }
 }
 
-pub(crate) async fn prepare_registered_worker(
+async fn prepare_registered_worker(
     config: Config,
     runner: &AgentNodeRunnerConfig,
+    node_type: talos_types::NodeType,
 ) -> TalosResult<(
     TalosWorker,
     AgentHarnessRpcAdapter,
@@ -321,7 +330,7 @@ pub(crate) async fn prepare_registered_worker(
         credential,
         worker.deployments(),
     )
-    .with_node_type(talos_types::NodeType::Managed)
+    .with_node_type(node_type)
     .with_system_info(worker.system_info().clone())
     .with_lease_observer(observer)
     .with_agent_inventory(worker.deployment_updates());

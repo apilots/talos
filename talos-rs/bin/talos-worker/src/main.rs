@@ -16,13 +16,29 @@ async fn main() {
         print_help();
         return;
     }
-    if let Some(command) = command {
-        eprintln!("unknown talos-worker argument: {command}");
-        print_help();
-        std::process::exit(2);
-    }
-
-    if let Err(error) = talos_worker::run_standalone().await {
+    let result = match command.as_deref() {
+        None => talos_worker::run_standalone().await,
+        Some("--personal") if std::env::args().len() == 2 => talos_worker::run_personal(None).await,
+        Some("--enroll-stdin") if std::env::args().len() == 2 => {
+            use std::io::Read;
+            let mut input = String::new();
+            if std::io::stdin()
+                .take(45)
+                .read_to_string(&mut input)
+                .is_err()
+            {
+                eprintln!("Could not read the one-time Worker code.");
+                std::process::exit(2);
+            }
+            talos_worker::run_personal(Some(input)).await
+        }
+        _ => {
+            eprintln!("Invalid talos-worker arguments");
+            print_help();
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = result {
         eprintln!("talos-worker error: {}", error.to_api_error().message);
         std::process::exit(1);
     }
@@ -30,7 +46,7 @@ async fn main() {
 
 fn print_help() {
     println!(
-        "Talos Worker {}\n\nUsage:\n  talos-worker\n  talos-worker --version\n  talos-worker --help",
+        "Talos Worker {}\n\nUsage:\n  talos-worker\n  talos-worker --personal\n  talos-worker --enroll-stdin\n  talos-worker --version\n  talos-worker --help",
         env!("CARGO_PKG_VERSION")
     );
 }

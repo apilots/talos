@@ -150,6 +150,14 @@ test -f "\${TALOS_RESOURCE_DIR}/conf/migrations/sqlite/001_init.sql"
 case "\${TALOS_RESOURCE_DIR}" in
   */current) exit 9 ;;
 esac
+if [ "\${1:-}" = --enroll-stdin ]; then
+  [ "\$#" = 1 ]
+  IFS= read -r code
+  [ "\${code}" = "one_time_code_only_in_stdin_0123456789abcde" ]
+  [ ! -e "\${TALOS_INSTALL_ROOT}/worker/.install-lock" ]
+  printf 'enrolled %s\\n' "\${TALOS_HOME}"
+  exit 0
+fi
 printf '${binary} ${version} ${platform}-${arch}\n'
 EOF
   chmod 755 "${staging_dir}/bin/${binary}"
@@ -574,6 +582,36 @@ test_independent_worker_install() {
   assert_eq "$("${root}/bin/talos")" "talos 1.0.1 linux-amd64" "TUI after failed upgrade"
 }
 
+test_worker_enrollment() {
+  local root="${TEST_ROOT}/enrollment"
+  local code=one_time_code_only_in_stdin_0123456789abcde
+  local mock_bin="${root}/mock-bin"
+  local releases="${root}/releases"
+  create_release_bundle "${releases}" 4.0.0 linux amd64 valid Worker
+  write_mock_uname "${mock_bin}"
+  write_mock_release_curl "${mock_bin}"
+  (
+    unset TALOS_HOME
+    export HOME="${root}/home" PATH="${mock_bin}:${PATH}" MOCK_UNAME_S=Linux MOCK_UNAME_M=x86_64
+    export MOCK_RELEASE_ROOT="${releases}" REAL_CURL TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases"
+    export TALOS_INSTALL_ROOT="${root}/install" TALOS_BIN_DIR="${root}/bin"
+    if printf 'invalid\n' | sh -s -- --component worker --enroll 3<&0 <"${INSTALLER}"; then
+      fail "bad one-time code accepted"
+    fi
+    if printf '%s\n' "${code}" | sh -s -- --component tui --enroll 3<&0 <"${INSTALLER}"; then
+      fail "TUI accepted enrollment"
+    fi
+    [[ ! -e "${root}/bin" ]] || fail "invalid arguments installed commands"
+    printf '%s\n' "${code}" | (cat "${INSTALLER}" | sh -s -- --component worker --enroll) 3<&0 >"${root}/output" 2>&1
+    grep -Fq "enrolled ${HOME}/.talos-worker" "${root}/output"
+    if grep -Fq "${code}" "${root}/output"; then fail "installer leaked code"; fi
+    export TALOS_HOME="${root}/explicit"
+    printf '%s\n' "${code}" | (cat "${INSTALLER}" | sh -s -- --component worker --enroll) 3<&0 >"${root}/output" 2>&1
+    grep -Fq "enrolled ${TALOS_HOME}" "${root}/output"
+  )
+}
+
+test_worker_enrollment
 test_independent_worker_install
 test_installs_linux_amd64_bundle
 test_installs_macos_arm64_bundle

@@ -242,7 +242,14 @@ it("keeps the inspected Computer and its original actions when search filters th
 
 it.each(["en", "zh-CN"] as const)("copies only the standalone Worker installation command (%s)", async (locale) => {
   const labels = computerResources[locale];
-  const command = "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker";
+  const code = "z".repeat(43);
+  const command = `printf '%s\\n' '${code}' | (curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh -s -- --component worker --enroll) 3<&0`;
+  mocks.fetch.mockImplementation((input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input);
+    return Promise.resolve(url.endsWith("/v1/computers/enrollment")
+      ? Response.json({ status: "success", data: { code, expiresAt: Math.floor(Date.now() / 1000) + 600 } })
+      : new Response(null, { status: 503 }));
+  });
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   await show(locale);
@@ -250,10 +257,24 @@ it.each(["en", "zh-CN"] as const)("copies only the standalone Worker installatio
   expect(screen.queryByText(command)).not.toBeInTheDocument();
   fireEvent.click(toggle);
   expect(screen.getByText(labels.workerInstall)).toBeVisible();
-  expect(screen.getByText(command)).toBeVisible();
+  expect(screen.queryByText(command)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: labels.workerGenerate }));
+  expect(await screen.findByText(command)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: labels.workerCopy }));
   expect(await screen.findByRole("button", { name: labels.workerCopied })).toBeVisible();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
   fireEvent.click(toggle);
   expect(screen.queryByText(command)).not.toBeInTheDocument();
+});
+
+it("keeps private installation codes out of open sessions and failure messages", async () => {
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Connect a computer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate Worker command" }));
+  expect(await screen.findByText(computerResources.en.workerIssueFailed)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
+  act(() => {
+    useAppStore.setState({ connection: { ...useAppStore.getState().connection, authStatus: "open" } });
+  });
+  expect(screen.queryByRole("button", { name: "Generate Worker command" })).not.toBeInTheDocument();
 });

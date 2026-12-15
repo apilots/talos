@@ -9,6 +9,7 @@ release_base_url="${release_url_override:-${DEFAULT_RELEASE_BASE_URL}}"
 requested_version="${TALOS_VERSION:-}"
 local_package=""
 component=tui
+enroll=0
 temp_dir=""
 staging_dir=""
 current_temp=""
@@ -21,10 +22,13 @@ usage() {
 Install the Talos TUI or standalone Worker release bundle for the current platform.
 
 Usage:
-  install.sh [--component tui|worker] [--version <version>] [--package <path>]
+  install.sh [--component tui|worker] [--enroll] [--version <version>] [--package <path>]
 
 --component defaults to tui. Worker installs talos-worker under a separate
-worker/ subtree without starting it or enrolling this computer.
+worker/ subtree. By default, installation does not start either component.
+--enroll reads a one-time Worker code on fd 3, enrolls this computer and
+starts the Worker in the foreground. Only use a command from your own account.
+The installed Worker defaults to TALOS_HOME=$HOME/.talos-worker.
 --package installs a local Talos-<TUI|Worker>-<version>-<platform>-<arch>.tar.gz
 with checksums.txt from the same directory, without network access or curl.
 An explicit version must match the package filename.
@@ -239,6 +243,10 @@ if ! resource_dir="$(CDPATH= cd -- "${install_root}/current" && pwd -P)"; then
   exit 1
 fi
 export TALOS_RESOURCE_DIR="${TALOS_RESOURCE_DIR:-${resource_dir}}"
+if [ "${binary}" = talos-worker ]; then
+  export TALOS_HOME="${TALOS_HOME:-${HOME}/.talos-worker}"
+  if [ "$#" -eq 0 ]; then set -- --personal; fi
+fi
 exec "${resource_dir}/bin/${binary}" "$@"
 EOF
   chmod 755 "${launcher_temp}"
@@ -266,6 +274,10 @@ acquire_install_lock() {
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --enroll)
+      enroll=1
+      shift
+      ;;
     --component)
       [ "$#" -ge 2 ] || die "--component requires a value"
       component="$2"
@@ -295,6 +307,16 @@ case "${component}" in
   worker) product=Worker; binary=talos-worker ;;
   *) die "--component must be tui or worker" ;;
 esac
+
+if [ "${enroll}" -eq 1 ]; then
+  [ "${component}" = worker ] || die "--enroll requires --component worker"
+  IFS= read -r enrollment_code <&3 || die "--enroll requires a one-time code on fd 3"
+  exec 3<&-
+  case "${enrollment_code}" in
+    *[!A-Za-z0-9_-]*) die "invalid one-time Worker code" ;;
+  esac
+  [ "${#enrollment_code}" -eq 43 ] || die "invalid one-time Worker code"
+fi
 
 for command_name in tar mktemp awk tr find sort cmp cat grep mkdir rmdir rm mv ln chmod readlink dirname uname; do
   require_command "${command_name}"
@@ -444,3 +466,10 @@ case ":${PATH}:" in
   *":${bin_dir}:"*) ;;
   *) printf 'Add %s to PATH to run %s directly.\n' "${bin_dir}" "${binary}" ;;
 esac
+
+if [ "${enroll}" -eq 1 ]; then
+  # Release the installation lock before running the long-lived Worker.
+  cleanup
+  trap - EXIT HUP INT TERM
+  printf '%s\n' "${enrollment_code}" | "${command_path}" --enroll-stdin
+fi
