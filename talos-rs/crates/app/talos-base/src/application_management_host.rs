@@ -199,7 +199,6 @@ impl ApplicationHost {
         actor: &RequestIdentity,
     ) -> TalosResult<Option<TalosError>> {
         if self.registration_policy == crate::ComputerRegistration::LocalOnly {
-            self.account_credential(actor)?;
             return Ok(None);
         }
         let mut enrollment_error = None;

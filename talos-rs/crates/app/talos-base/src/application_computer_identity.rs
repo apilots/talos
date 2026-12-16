@@ -27,16 +27,6 @@ impl ApplicationHost {
         if self.worker.is_none() || actor.auth_disabled {
             return Ok(false);
         }
-        if self.registration_policy == crate::ComputerRegistration::LocalOnly {
-            // Authorize the signed-in terminal independently of Desktop's saved UUID.
-            return Ok(actor.access_token.as_deref().is_some_and(|token| {
-                self.auth_service
-                    .local_identity(token)
-                    .is_ok_and(|identity| {
-                        !identity.auth_disabled && identity.user_id == actor.user_id
-                    })
-            }));
-        }
         if let Some(owner) = talos_config::YamlConfigStore::new(self.config.source_path())
             .removed_registration_owner()?
         {
@@ -63,9 +53,24 @@ impl ApplicationHost {
             .await?
             .is_some_and(|node| node.owner_user_id.as_deref() == Some(actor.user_id.as_str())))
     }
+    async fn can_use_local_worker(&self, actor: &Actor) -> TalosResult<bool> {
+        if self.registration_policy == crate::ComputerRegistration::LocalOnly {
+            // Authorize the signed-in terminal independently of Desktop's saved UUID.
+            return Ok(self.worker.is_some()
+                && !actor.auth_disabled
+                && actor.access_token.as_deref().is_some_and(|token| {
+                    self.auth_service
+                        .local_identity(token)
+                        .is_ok_and(|identity| {
+                            !identity.auth_disabled && identity.user_id == actor.user_id
+                        })
+                }));
+        }
+        self.owns_local_computer(actor).await
+    }
     pub(crate) async fn local_computer(&self, actor: &Actor) -> TalosResult<Option<String>> {
         let local = self.local_computer_id().await?;
-        Ok(self.owns_local_computer(actor).await?.then_some(local))
+        Ok(self.can_use_local_worker(actor).await?.then_some(local))
     }
     pub(crate) async fn local_node(&self, actor: &Actor, computer_id: &str) -> TalosResult<String> {
         if computer_id == "embedded" {
@@ -73,6 +78,9 @@ impl ApplicationHost {
                 return Err(local_computer_denied(actor, computer_id));
             }
             return Ok(computer_id.into());
+        }
+        if self.registration_policy == crate::ComputerRegistration::LocalOnly {
+            return Err(local_computer_denied(actor, computer_id));
         }
         if self.worker.is_some() && self.local_computer_id().await? == computer_id {
             if self.owns_local_computer(actor).await? {
@@ -87,7 +95,8 @@ impl ApplicationHost {
         actor: &Actor,
         computer_id: &str,
     ) -> TalosResult<String> {
-        if actor.auth_disabled {
+        if actor.auth_disabled || self.registration_policy == crate::ComputerRegistration::LocalOnly
+        {
             return self.local_node(actor, computer_id).await;
         }
         let local = self.local_computer_id().await?;
