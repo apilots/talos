@@ -12,8 +12,6 @@ name = "talos"
 path = "src/main.rs"
 
 [features]
-default = ["relay-client"]
-relay-client = ["talos-base/relay-client", "talos-sdk-embedded/relay-client"]
 acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
 acp-codex = ["talos-base/acp-codex", "talos-sdk-embedded/acp-codex"]
 acp-antigravity = ["talos-base/acp-antigravity", "talos-sdk-embedded/acp-antigravity"]

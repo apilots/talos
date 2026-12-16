@@ -27,6 +27,16 @@ impl ApplicationHost {
         if self.worker.is_none() || actor.auth_disabled {
             return Ok(false);
         }
+        if self.registration_policy == crate::ComputerRegistration::LocalOnly {
+            // Authorize the signed-in terminal independently of Desktop's saved UUID.
+            return Ok(actor.access_token.as_deref().is_some_and(|token| {
+                self.auth_service
+                    .local_identity(token)
+                    .is_ok_and(|identity| {
+                        !identity.auth_disabled && identity.user_id == actor.user_id
+                    })
+            }));
+        }
         if let Some(owner) = talos_config::YamlConfigStore::new(self.config.source_path())
             .removed_registration_owner()?
         {

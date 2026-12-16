@@ -96,8 +96,17 @@ impl Default for SessionOwnershipPolicy {
     }
 }
 
+/// Whether the host publishes its local Worker to the control plane.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ComputerRegistration {
+    #[default]
+    Enabled,
+    LocalOnly,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TalosServerOptions {
+    pub computer_registration: ComputerRegistration,
     pub host: Option<String>,
     pub port: Option<u16>,
     pub logging_stdout: Option<bool>,
@@ -470,6 +479,9 @@ async fn build_application_runtime_after_startup(
             .and_then(|options| options.session_ownership)
             .unwrap_or_default(),
         node_type,
+        options
+            .map(|options| options.computer_registration)
+            .unwrap_or_default(),
     )
     .await
 }

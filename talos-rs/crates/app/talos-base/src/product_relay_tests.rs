@@ -32,6 +32,7 @@ async fn runtime(label: &str, owner: NodeType) -> TalosApplicationRuntime {
         Some(&test_migrations_dir()),
         crate::SessionOwnershipPolicy::default(),
         owner,
+        Default::default(),
     )
     .await
     .unwrap()

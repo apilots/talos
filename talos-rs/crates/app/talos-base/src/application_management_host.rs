@@ -98,6 +98,9 @@ impl ApplicationHost {
 
     /// Read identity and durable removal locally; retirement belongs to maintenance.
     pub(crate) async fn local_computer_id(&self) -> TalosResult<String> {
+        if self.registration_policy == crate::ComputerRegistration::LocalOnly {
+            return Ok("embedded".into());
+        }
         let store = YamlConfigStore::new(self.config.source_path());
         if store.removed_registration_owner()?.is_some() {
             return Ok("embedded".into());
@@ -195,6 +198,10 @@ impl ApplicationHost {
         &self,
         actor: &RequestIdentity,
     ) -> TalosResult<Option<TalosError>> {
+        if self.registration_policy == crate::ComputerRegistration::LocalOnly {
+            self.account_credential(actor)?;
+            return Ok(None);
+        }
         let mut enrollment_error = None;
         let store = YamlConfigStore::new(self.config.source_path());
         self.refresh_removed_registration(actor).await?;

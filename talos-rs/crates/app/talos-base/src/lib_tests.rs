@@ -150,6 +150,7 @@ fn apply_runtime_options_updates_gateway_and_logging() {
         enable_channels: None,
         webui_dir: None,
         session_ownership: None,
+        computer_registration: Default::default(),
     };
 
     let updated = apply_runtime_options(config, Some(&options));
@@ -434,6 +435,7 @@ async fn personal_product_assembly_has_no_registration_or_managed_worker_authori
         Some(&test_migrations_dir()),
         Default::default(),
         talos_types::NodeType::Personal,
+        Default::default(),
     )
     .await
     .unwrap();
@@ -483,6 +485,7 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
         Some(&test_migrations_dir()),
         Default::default(),
         talos_types::NodeType::Managed,
+        Default::default(),
     )
     .await
     .unwrap();
@@ -516,6 +519,7 @@ async fn personal_build_rejects_server_composition_before_opening_storage() {
         Some(&workspace.join("missing-migrations")),
         Default::default(),
         talos_types::NodeType::Managed,
+        Default::default(),
     )
     .await
     .err()

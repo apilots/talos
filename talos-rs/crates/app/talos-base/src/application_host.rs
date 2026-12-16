@@ -13,6 +13,7 @@ pub(crate) struct ApplicationStores {
 }
 
 pub(crate) struct ApplicationHost {
+    pub registration_policy: crate::ComputerRegistration,
     pub self_weak: std::sync::Weak<Self>,
     pub computer_directory: super::application_computer_directory::ComputerDirectory,
     pub registration_retirement: tokio::sync::Mutex<()>,
