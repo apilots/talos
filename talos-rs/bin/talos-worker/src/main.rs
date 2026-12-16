@@ -18,7 +18,6 @@ async fn main() {
     }
     let result = match command.as_deref() {
         None => talos_worker::run_standalone().await,
-        Some("--personal") if std::env::args().len() == 2 => talos_worker::run_personal().await,
         Some("--setup") if std::env::args().len() == 2 => {
             use std::io::Read;
             let mut input = String::new();
@@ -30,7 +29,7 @@ async fn main() {
                 eprintln!("Could not read the one-time Worker code.");
                 std::process::exit(2);
             }
-            match talos_worker::setup_personal(&input).await {
+            match talos_worker::setup_standalone(&input).await {
                 Ok(true) => Ok(()),
                 // A fresh installation needs a code from the installer terminal.
                 Ok(false) => std::process::exit(3),
@@ -51,7 +50,7 @@ async fn main() {
 
 fn print_help() {
     println!(
-        "Talos Worker {}\n\nUsage:\n  talos-worker\n  talos-worker --personal\n  talos-worker --setup      Check identity or register from stdin, then exit\n  talos-worker --version\n  talos-worker --help",
+        "Talos Worker {}\n\nUsage:\n  talos-worker\n  talos-worker --setup      Check identity or register from stdin, then exit\n  talos-worker --version\n  talos-worker --help",
         env!("CARGO_PKG_VERSION")
     );
 }

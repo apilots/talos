@@ -29,20 +29,12 @@ impl RegisteredWorker {
         config: Config,
         on_failure: Option<Arc<dyn Fn(TalosError) + Send + Sync>>,
     ) -> TalosResult<Self> {
-        Self::start_for_host(config, talos_types::NodeType::Managed, on_failure).await
-    }
-
-    pub(crate) async fn start_for_host(
-        config: Config,
-        node_type: talos_types::NodeType,
-        on_failure: Option<Arc<dyn Fn(TalosError) + Send + Sync>>,
-    ) -> TalosResult<Self> {
         config.agent_node.validate(&config.gateway)?;
         let runner = config.agent_node.runner.clone().ok_or_else(|| {
             TalosError::new(ErrorCode::InvalidRequest, "Worker identity is missing")
         })?;
         let (worker, adapter, node, lease_updates) =
-            prepare_registered_worker(config, &runner, node_type).await?;
+            prepare_registered_worker(config, &runner).await?;
         worker.activate_mcp()?;
         Ok(Self::spawn(
             Some(worker),
@@ -240,7 +232,6 @@ impl Drop for RegisteredWorker {
 async fn prepare_registered_worker(
     config: Config,
     runner: &AgentNodeRunnerConfig,
-    node_type: talos_types::NodeType,
 ) -> TalosResult<(
     TalosWorker,
     AgentHarnessRpcAdapter,
@@ -330,7 +321,8 @@ async fn prepare_registered_worker(
         credential,
         worker.deployments(),
     )
-    .with_node_type(node_type)
+    // Standalone Workers have no local product host. The Server owns their sessions.
+    .with_node_type(talos_types::NodeType::Managed)
     .with_system_info(worker.system_info().clone())
     .with_lease_observer(observer)
     .with_agent_inventory(worker.deployment_updates());

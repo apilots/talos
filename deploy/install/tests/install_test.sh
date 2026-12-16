@@ -157,6 +157,9 @@ if [ "\${1:-}" = --setup ]; then
   printf 'enrolled %s\\n' "\${TALOS_HOME}"
   exit 0
 fi
+if [ "${binary}" = talos-worker ]; then
+  [ "\$#" = 0 ]
+fi
 printf '${binary} ${version} ${platform}-${arch}\n'
 EOF
   chmod 755 "${staging_dir}/bin/${binary}"
@@ -578,7 +581,7 @@ test_worker_enrollment() {
     local unit="${HOME}/.config/systemd/user/talos-worker.service"
     grep -Fxq 'Restart=always' "${unit}"
     grep -Fq "Environment=\"PATH=${TALOS_BIN_DIR}:${HOME}/.local/bin:${HOME}/bin:${HOME}/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "${unit}"
-    grep -Fq -- '--personal' "${unit}"
+    grep -Fxq "ExecStart=:/bin/sh \"${TALOS_INSTALL_ROOT}/worker/launcher/talos-worker\"" "${unit}"
     grep -Fxq 'systemctl --user enable talos-worker.service' "${mock_bin}/calls"
     if grep -Fq "${code}" "${root}/output" "${unit}"; then fail "installer leaked code"; fi
     if MOCK_SETUP_STATUS=1 MOCK_LINGER=no sh -s -- --worker <"${INSTALLER}"; then
@@ -621,7 +624,9 @@ import sys
 
 _, plist, root = sys.argv
 with open(plist, "rb") as service:
-    path = plistlib.load(service)["EnvironmentVariables"]["PATH"]
+    config = plistlib.load(service)
+assert config["ProgramArguments"] == [f"{root}/install/worker/launcher/talos-worker"]
+path = config["EnvironmentVariables"]["PATH"]
 assert path == (
     f"{root}/bin:{root}/home/.local/bin:{root}/home/bin:{root}/home/.cargo/bin:"
     "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
