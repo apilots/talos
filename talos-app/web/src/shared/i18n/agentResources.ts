@@ -1,5 +1,13 @@
 export const agentResources = {
   en: {
+    providerWarning: {
+      notBundled: "This build of Talos does not include this provider. Update Talos on the selected computer.",
+      missingCli: "Couldn’t find {{cli}} on this computer. Install the CLI or add it to PATH, then restart Talos.",
+      missingNode: "Install Node.js on this computer to run the ACP adapter.",
+      missingNpm: "Install npm on this computer so Talos can set up the ACP adapter.",
+      missingAdapter: "The ACP adapter isn’t ready yet. Talos checks for it in the background. If this persists, check the installation logs.",
+      unknown: "This provider is unavailable on the selected computer. Check the CLI and ACP adapter installations.",
+    },
     accountUsage: "Account and usage", noQuota: "No quota data", percentUsed: "{{value}}% used", remaining: "{{value}} {{unit}} remaining", resets: "Resets {{time}}",
     authState: { authenticated: "Credentials configured", unauthenticated: "Not signed in", notRequired: "No sign-in required", unknown: "Unknown sign-in status" },
     quotaState: { available: "Quota available", exhausted: "Quota exhausted", unavailable: "Quota unavailable", unknown: "Unknown quota status" },
@@ -11,6 +19,14 @@ export const agentResources = {
     title: "Agents", messageAgent: "Message {{name}}", stop: "Stop", stopFailed: "Could not stop this task.", startingBrief: "Starting brief", providers: "Agent Providers", moreComputers: "More Computers", providerDefault: "Provider default", useProviderDefault: "Use provider default", conversations: "Conversations", noLoadedFiles: "No outputs in the loaded history", sourceConversation: "Open conversation", bindingMismatch: "This conversation belongs to another agent.", conversationNotCreated: "This agent does not have a conversation yet.", allComputers: "All", allComputersOption: "All computers", filterComputer: "Filter agents by computer", newAgent: "New agent", search: "Search agents", noAgents: "No agents yet", noMatches: "No agents found", chooseAgent: "Choose an agent", instructions: "Instructions", instructionsPlaceholder: "What should this agent do?", name: "Name", computer: "Computer", provider: "Agent Provider", model: "Model", create: "Create agent", edit: "Edit agent", save: "Save", copy: "Duplicate", copyName: "{{name}} copy", delete: "Delete agent", deleteTitle: "Delete “{{name}}”?", deleteDescription: "The agent will be removed. Saved conversations and files are retained.", cancel: "Cancel", close: "Close", details: "Agent details", back: "Back to agents", activity: "Activity", library: "Library", noActivity: "No active tasks", noMemory: "No memories yet", noFiles: "No files yet", filesSearch: "Search files", allFiles: "All", media: "Media", files: "Files", newChat: "New chat", loading: "Loading…", loadMore: "Load more", loadFailed: "Agents could not be loaded.", saveFailed: "Agent could not be saved.", deleteFailed: "Agent could not be deleted.", sessionsFailed: "Conversations could not be loaded.", filesFailed: "Files could not be loaded.", providersFailed: "Agent Providers could not be loaded.", noProviders: "No Agent Providers available", offline: "Computer offline", available: "Available", supported: "Supported", unavailable: "Unavailable", chooseAvatar: "Choose avatar", chooseComputerForUpload: "Choose a Computer before uploading an image.", avatar: "Avatar", shape: "Shape", generate: "Generate", upload: "Upload", avatarColor: "Avatar color", uploadImage: "Drop image or browse", imageFormats: "PNG, JPG, WebP · Up to 2 MB", imageTooLarge: "Choose an image smaller than 2 MB.", invalidImage: "Choose a PNG, JPG, or WebP image.", imageReadFailed: "The image could not be read.", done: "Done", recent: "Recent", startPrompt: "What would you like to work on?",
   },
   zh: {
+    providerWarning: {
+      notBundled: "当前版本未包含此提供方，请更新所选电脑上的 Talos。",
+      missingCli: "在此电脑上找不到 {{cli}}。请安装对应的 CLI 或将它加入 PATH，然后重启 Talos。",
+      missingNode: "请在此电脑上安装 Node.js，以便运行 ACP 适配器。",
+      missingNpm: "请在此电脑上安装 npm，以便 Talos 自动安装 ACP 适配器。",
+      missingAdapter: "ACP 适配器尚未就绪。Talos 会在后台检查并安装，若长时间未就绪，请查看安装日志。",
+      unknown: "此提供方在所选电脑上不可用，请检查 CLI 和 ACP 适配器是否已安装。",
+    },
     accountUsage: "账号与用量", noQuota: "暂无额度数据", percentUsed: "已用 {{value}}%", remaining: "剩余 {{value}} {{unit}}", resets: "{{time}} 重置",
     authState: { authenticated: "已配置凭据", unauthenticated: "未登录", notRequired: "无需登录", unknown: "登录状态未知" },
     quotaState: { available: "额度可用", exhausted: "额度已用尽", unavailable: "额度不可用", unknown: "额度状态未知" },

@@ -36,6 +36,7 @@ impl RegisteredWorker {
         let (worker, adapter, node, lease_updates) =
             prepare_registered_worker(config, &runner).await?;
         worker.activate_mcp()?;
+        worker.start_acp_provisioning();
         Ok(Self::spawn(
             Some(worker),
             adapter,

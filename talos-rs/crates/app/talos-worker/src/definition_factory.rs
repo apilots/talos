@@ -98,11 +98,22 @@ impl DefinitionFactory {
                 "External Agent command must not be empty when configured.",
             ));
         }
-        create(AcpProviderParams {
+        let env = launch.env.clone();
+        #[cfg(feature = "acp-provisioning")]
+        let env = {
+            let mut env = env;
+            if let Some(adapter) =
+                crate::provisioning::adapter(kind).filter(|_| launch.command.is_none())
+            {
+                adapter.extend_path(&config.talos_paths().talos_home, &mut env);
+            }
+            env
+        };
+        let params = AcpProviderParams {
             provider_id: provider_id.into(),
             command: launch.command.clone().unwrap_or_default(),
             args: launch.args.clone(),
-            env: launch.env.clone(),
+            env,
             state_root: config.talos_paths().data_dir.join("acp"),
             file_limits: config.storage.files.limits.clone(),
             save_file: Arc::new({
@@ -118,8 +129,8 @@ impl DefinitionFactory {
                 move |context| Ok(bindings.file_resources(context)?.attachment_reader)
             }),
             memory_reader: self.user_workspace_memory.clone(),
-        })
-        .map(Some)
+        };
+        create(params).map(Some)
     }
 
     fn prepare_kernel(

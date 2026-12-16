@@ -15,6 +15,11 @@ export function useAgentProviders(nodeId: string | undefined, online: boolean) {
     enabled: Boolean(nodeId) && online,
     retry: false,
     refetchOnWindowFocus: false,
+    refetchInterval: ({ state }) => {
+      if (state.status !== "success" || !state.data?.data.some(item => item.unavailableReason === "missingAdapter")) return false;
+      // Follow initial setup, then slow down while the Worker waits to retry.
+      return state.dataUpdateCount < 24 ? 5_000 : 60_000;
+    },
   });
 }
 

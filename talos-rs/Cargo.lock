@@ -6261,7 +6261,9 @@ dependencies = [
  "talos-prompt",
  "talos-run-control",
  "talos-types",
+ "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

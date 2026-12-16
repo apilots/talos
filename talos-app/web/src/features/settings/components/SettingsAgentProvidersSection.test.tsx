@@ -23,6 +23,8 @@ const model = { provider: "openai", id: "a" };
 beforeEach(() => {
   const agentProviders = { list: vi.fn().mockResolvedValue({ data: [
     { providerKind: "kernel", available: true }, { providerKind: "codex", available: true },
+    { providerKind: "claude", available: false, unavailableReason: "missingCli" },
+    { providerKind: "pi", available: false, unavailableReason: "missingNpm" },
   ] }) };
   setTalosClientFactory(() => ({ config, agentProviders, models: { list } }) as unknown as TalosWebClient);
   config.get.mockResolvedValue({ type: "agentProviders", config: {} });
@@ -101,5 +103,35 @@ it("can reset stale defaults after catalog failure and warns before restoring un
   click("Save");
   await waitFor(() => expect(config.update).toHaveBeenCalledWith({
     type: "agentProviders", value: { providerKind: "kernel", defaults: null },
+  }, target));
+});
+
+it("shows only the selected unavailable provider's warning below the picker", async () => {
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("button", { name: /Alpha/ });
+  const picker = screen.getByRole("combobox", { name: "Agent Provider" });
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  await selectOption(picker, "Claude Code");
+  const warning = await screen.findByRole("status");
+  expect(warning).toHaveClass("text-warning");
+  expect(warning).toHaveTextContent(/find claude/);
+  expect(picker).not.toHaveTextContent(/find claude/);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await selectOption(picker, "Pi");
+  expect(await screen.findByRole("status")).toHaveTextContent(/Install npm/);
+  expect(list).toHaveBeenCalledTimes(1);
+  await selectOption(picker, "Talos");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("keeps reset available when the selected provider is missing", async () => {
+  config.get.mockResolvedValue({ type: "agentProviders", config: { claude: { model } } });
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("button", { name: /Alpha/ });
+  await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Claude Code");
+  click("Use provider default");
+  click("Save");
+  await waitFor(() => expect(config.update).toHaveBeenCalledWith({
+    type: "agentProviders", value: { providerKind: "claude", defaults: null },
   }, target));
 });

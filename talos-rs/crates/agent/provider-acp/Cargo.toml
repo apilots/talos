@@ -25,7 +25,9 @@ talos-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar = "2.7"
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tempfile = "3"
+tracing.workspace = true
 
 [lints]
 workspace = true

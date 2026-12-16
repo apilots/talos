@@ -87,3 +87,28 @@ it("refreshes a filtered Agent list on window focus and scoped catalog invalidat
     focusManager.setFocused(undefined);
   }
 });
+
+it("refreshes a pending ACP installation and stops when ready or disconnected", async () => {
+  vi.useFakeTimers();
+  const pending = { data: [{ providerKind: "pi", available: false, unavailableReason: "missingAdapter" }] };
+  mocks.providers.mockResolvedValueOnce(pending).mockResolvedValueOnce({ data: [{ providerKind: "pi", available: true }] })
+    .mockResolvedValueOnce(pending).mockRejectedValueOnce(new Error("offline"));
+  const cache = new QueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+  const { result, rerender, unmount } = renderHook((id: string) => useAgentProviders(id, true), { wrapper, initialProps: "a" });
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(5_100));
+    expect(result.current.data?.data[0]?.available).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(mocks.providers).toHaveBeenCalledTimes(2);
+    rerender("b");
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.isError).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(65_100));
+    expect(result.current.isError).toBe(true);
+    expect(mocks.providers).toHaveBeenCalledTimes(4);
+  } finally {
+    unmount();
+    cache.clear();
+  }
+});

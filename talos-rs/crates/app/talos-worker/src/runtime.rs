@@ -72,7 +72,21 @@ impl TalosWorker {
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
         let startup = crate::WorkerStartup::personal(&config).await?;
-        Self::build_with_startup(config, resources, host, startup).await
+        let worker = Self::build_with_startup(config, resources, host, startup).await?;
+        worker.start_acp_provisioning();
+        Ok(worker)
+    }
+
+    pub(crate) fn start_acp_provisioning(&self) {
+        #[cfg(feature = "acp-provisioning")]
+        crate::provisioning::register(
+            &self.background_tasks,
+            self.config
+                .read()
+                .expect("Worker config lock")
+                .talos_paths()
+                .talos_home,
+        );
     }
 
     async fn build_with_startup(

@@ -10,6 +10,7 @@ mod native;
 mod output;
 mod permissions;
 mod prompt;
+pub mod provisioning;
 mod session;
 mod v1;
 mod work;

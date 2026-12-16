@@ -8,7 +8,9 @@ use talos_config::{
     AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, YamlConfigStore,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{AgentDefinitionInfo, AgentProviderKind};
+use talos_types::{
+    AgentDefinitionInfo, AgentProviderKind, AgentProviderUnavailableReason as Reason,
+};
 
 pub(crate) type ProviderConfigPrepare =
     dyn Fn(&talos_config::Config, &AgentDefinition) -> TalosResult<ConfigReloadPlan> + Send + Sync;
@@ -25,17 +27,22 @@ pub(crate) struct AgentRuntime {
 #[derive(Clone)]
 pub struct AgentDefinitions {
     factory: crate::definition_factory::DefinitionFactory,
+    home: std::path::PathBuf,
     definitions: Arc<RwLock<Vec<AgentRuntime>>>,
     router: talos_agent::AgentRouter,
     deployment_changes: tokio::sync::watch::Sender<()>,
 }
 
 impl AgentRuntime {
-    fn available_harness(&self, definition: &AgentDefinition) -> Option<&Arc<dyn AgentHarness>> {
+    fn available_harness(
+        &self,
+        home: &std::path::Path,
+        definition: &AgentDefinition,
+    ) -> Option<&Arc<dyn AgentHarness>> {
         self.harness.as_ref().filter(|_| {
             crate::definition_factory::external_launch(&definition.provider)
                 .is_some_and(|launch| launch.command.is_some())
-                || default_provider_installed(definition.provider_kind())
+                || unavailable_reason(home, definition.provider_kind()).is_none()
         })
     }
 }
@@ -54,6 +61,7 @@ impl AgentDefinitions {
         let (deployment_changes, _) = tokio::sync::watch::channel(());
         Ok(Self {
             factory,
+            home: config.talos_paths().talos_home,
             definitions: Arc::new(RwLock::new(definitions)),
             router,
             deployment_changes,
@@ -85,7 +93,9 @@ impl AgentDefinitions {
                     name: definition.name.clone(),
                     enabled: definition.enabled,
                     provider_kind: definition.provider_kind(),
-                    provider_available: runtime.available_harness(&definition).is_some(),
+                    provider_available: runtime
+                        .available_harness(&self.home, &definition)
+                        .is_some(),
                     definition_revision: definition.revision,
                 }
             })
@@ -139,7 +149,7 @@ impl AgentDefinitions {
         context: &WorkerEnvironmentContext,
         kind: AgentProviderKind,
     ) -> TalosResult<talos_types::ModelListResponse> {
-        require_default_provider(kind)?;
+        require_default_provider(&self.home, kind)?;
         let config = self
             .factory
             .config
@@ -177,7 +187,7 @@ impl AgentDefinitions {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
         let definition = runtime.definition.read().expect("Worker definition lock");
         runtime
-            .available_harness(&definition)
+            .available_harness(&self.home, &definition)
             .cloned()
             .ok_or_else(provider_unavailable)
     }
@@ -185,7 +195,7 @@ impl AgentDefinitions {
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
         let definition = runtime.definition.read().expect("Worker definition lock");
-        Ok(definition.info(runtime.available_harness(&definition).is_some()))
+        Ok(definition.info(runtime.available_harness(&self.home, &definition).is_some()))
     }
 
     fn match_existing_create(
@@ -327,7 +337,7 @@ impl AgentDefinitions {
                 }
                 return Ok(existing);
             }
-            require_default_provider(params.provider_kind)?;
+            require_default_provider(&self.home, params.provider_kind)?;
             if resolved
                 .iter()
                 .any(|definition| definition.id.trim() == params.agent_id)
@@ -533,28 +543,39 @@ fn provider_config(kind: AgentProviderKind) -> Option<AgentProviderConfig> {
 
 // Keep compiled routes registered so installing an adapter does not require a restart.
 fn default_provider_command(kind: AgentProviderKind) -> Option<&'static str> {
+    #[cfg(feature = "acp-provisioning")]
+    if let Some(adapter) = crate::provisioning::adapter(kind) {
+        return Some(adapter.command);
+    }
     match kind {
-        #[cfg(feature = "acp-codex")]
-        AgentProviderKind::Codex => Some(talos_agent_provider_codex::DEFAULT_COMMAND),
         #[cfg(feature = "acp-antigravity")]
         AgentProviderKind::Antigravity => Some(talos_agent_provider_antigravity::DEFAULT_COMMAND),
-        #[cfg(feature = "acp-pi")]
-        AgentProviderKind::Pi => Some(talos_agent_provider_pi::DEFAULT_COMMAND),
-        #[cfg(feature = "acp-claude")]
-        AgentProviderKind::Claude => Some(talos_agent_provider_claude::DEFAULT_COMMAND),
         _ => None,
     }
 }
 
 /// Check the standard launch entrypoint without starting the adapter.
-pub(crate) fn default_provider_installed(kind: AgentProviderKind) -> bool {
-    kind == AgentProviderKind::Kernel
-        || default_provider_command(kind)
-            .is_some_and(|command| talos_fs::find_executable_on_path(command.as_ref()).is_some())
+pub(crate) fn unavailable_reason(
+    _home: &std::path::Path,
+    kind: AgentProviderKind,
+) -> Option<Reason> {
+    if kind == AgentProviderKind::Kernel {
+        return None;
+    }
+    #[cfg(feature = "acp-provisioning")]
+    if let Some(adapter) = crate::provisioning::adapter(kind) {
+        return adapter.unavailable_reason(_home);
+    }
+    let Some(command) = default_provider_command(kind) else {
+        return Some(Reason::NotBundled);
+    };
+    talos_fs::find_executable_on_path(command.as_ref())
+        .is_none()
+        .then_some(Reason::MissingCli)
 }
 
-fn require_default_provider(kind: AgentProviderKind) -> TalosResult<()> {
-    if default_provider_installed(kind) {
+fn require_default_provider(home: &std::path::Path, kind: AgentProviderKind) -> TalosResult<()> {
+    if unavailable_reason(home, kind).is_none() {
         Ok(())
     } else {
         Err(provider_unavailable())
