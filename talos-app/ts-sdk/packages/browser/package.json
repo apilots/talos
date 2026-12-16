@@ -1,6 +1,6 @@
 {
   "name": "@talos/sdk-browser",
-  "version": "0.1.22-SNAPSHOT",
+  "version": "0.1.22",
   "license": "MIT",
   "private": true,
   "type": "module",
