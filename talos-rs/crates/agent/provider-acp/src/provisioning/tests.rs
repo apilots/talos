@@ -90,3 +90,18 @@ async fn never_publishes_failed_or_incomplete_installs() {
         assert_eq!(PI.discover(home, &env), Some(Reason::MissingAdapter));
     }
 }
+
+#[test]
+fn logs_only_npm_error_codes() {
+    use super::installer::npm_error_code;
+    assert_eq!(
+        npm_error_code(b"npm warn notice\nnpm error code EAI_AGAIN\nnpm error https://private"),
+        "EAI_AGAIN"
+    );
+    assert_eq!(npm_error_code(b"npm ERR! code E404"), "E404");
+    assert_eq!(
+        npm_error_code(b"npm error code E403 https://private"),
+        "unknown"
+    );
+    assert_eq!(npm_error_code(b"npm error https://private"), "unknown");
+}

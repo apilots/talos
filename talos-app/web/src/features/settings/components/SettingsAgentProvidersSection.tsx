@@ -29,7 +29,8 @@ export function SettingsAgentProvidersSection() {
     queryFn: () => getAgentProvidersConfig(selectedId),
     enabled: Boolean(selectedId && selected?.available),
   });
-  const error = config.error ?? catalog.error;
+  const error = config.error ?? providers.error ?? (kind === "kernel" ? catalog.error : null);
+  const catalogUnavailable = kind !== "kernel" && catalog.error;
   return <section className="max-w-2xl space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <span className="flex min-w-0 items-center gap-2 text-sm text-muted">
@@ -40,14 +41,15 @@ export function SettingsAgentProvidersSection() {
         <AgentProviderSelect allowUnavailable value={kind} onChange={setKind} disabled={!selected?.available} />
       </div>
     </div>
+    {selected?.available && error && <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(error, t("providersFailed"))}</p>}
     {!selected?.available ? <p className="text-sm text-muted">{t("offline")}</p>
+      : providers.error ? null
       : providers.isLoading ? <p className="text-sm text-muted">{t("loading")}</p>
-      : !available ? <p role="status" className="flex items-start gap-2 text-sm text-warning">
+      : !available || catalogUnavailable ? <p role="status" className="flex items-start gap-2 text-sm text-warning">
         <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-        {providers.error ? t("providersFailed") : t(`providerWarning.${provider?.unavailableReason ?? "unknown"}`, { cli })}
+        {available ? t("providerWarning.catalog", { cli }) : t(`providerWarning.${provider?.unavailableReason ?? "unknown"}`, { cli })}
       </p>
-      : error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(error, t("providersFailed"))}</p>
-      : !catalog.data || !config.data ? <p className="text-sm text-muted">{t(catalog.isFetching || config.isLoading ? "loading" : "unavailable")}</p>
+      : !error && (!catalog.data || !config.data) ? <p className="text-sm text-muted">{t(catalog.isFetching || config.isLoading ? "loading" : "unavailable")}</p>
       : null}
     {selectedId && selected?.available && config.data && !config.error && (available || config.data.config[kind]) &&
       <Defaults key={JSON.stringify([queryKey, kind, config.data.config])} scope={scope} queryKey={queryKey}

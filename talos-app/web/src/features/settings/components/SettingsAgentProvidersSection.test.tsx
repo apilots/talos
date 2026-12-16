@@ -135,3 +135,29 @@ it("keeps reset available when the selected provider is missing", async () => {
     type: "agentProviders", value: { providerKind: "claude", defaults: null },
   }, target));
 });
+
+it("keeps raw ACP authentication payloads out of the provider details", async () => {
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("button", { name: /Alpha/ });
+  list.mockRejectedValue(new Error('Authentication required: {"authMethods":[{"type":"terminal"}]}'));
+  await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Codex");
+  expect(await screen.findByRole("status")).toHaveTextContent("codex");
+  expect(screen.queryByText(/authMethods/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("reports a config request failure separately from a missing CLI", async () => {
+  config.get.mockRejectedValue(new Error("Settings request failed"));
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Claude Code");
+  expect(await screen.findByRole("status")).toHaveTextContent("claude");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Settings request failed");
+});
+
+it("does not mistake a failed provider list request for an unavailable CLI", async () => {
+  const agentProviders = { list: vi.fn().mockRejectedValue(new Error("Provider request failed")) };
+  setTalosClientFactory(() => ({ config, agentProviders, models: { list } }) as unknown as TalosWebClient);
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Provider request failed");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});

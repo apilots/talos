@@ -4,6 +4,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use talos_fs::{find_executable_in_env, std_fs, FileSystem};
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use super::{Adapter, Reason};
@@ -76,6 +77,19 @@ impl Adapter {
                     "HTTPS_PROXY",
                     "HTTP_PROXY",
                     "NO_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "no_proxy",
+                    "npm_config_registry",
+                    "NPM_CONFIG_REGISTRY",
+                    "npm_config_proxy",
+                    "npm_config_https_proxy",
+                    "NPM_CONFIG_PROXY",
+                    "NPM_CONFIG_HTTPS_PROXY",
+                    "APPDATA",
+                    "LOCALAPPDATA",
+                    "COMSPEC",
+                    "PATHEXT",
                     "NODE_EXTRA_CA_CERTS",
                 ]
                 .into_iter()
@@ -98,16 +112,31 @@ impl Adapter {
             .arg(format!("{package}@{version}"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .map_err(|_| "spawn")?;
-        let status = tokio::time::timeout(Duration::from_secs(120), child.wait())
-            .await
-            .map_err(|_| "timeout")?
-            .map_err(|_| "wait")?;
+        let mut stderr = child.stderr.take().ok_or("stderr")?;
+        let mut prefix = Vec::new();
+        // Keep a bounded prefix and drain the pipe so verbose npm failures cannot block exit.
+        let drain = async {
+            (&mut stderr).take(8192).read_to_end(&mut prefix).await?;
+            tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await
+        };
+        let (status, _) = tokio::time::timeout(Duration::from_secs(120), async {
+            tokio::try_join!(child.wait(), drain)
+        })
+        .await
+        .map_err(|_| "timeout")?
+        .map_err(|_| "wait")?;
         if !status.success() {
-            tracing::warn!(package, version, code = status.code(), "npm install failed");
+            tracing::warn!(
+                package,
+                version,
+                code = status.code(),
+                npm_code = npm_error_code(&prefix),
+                "npm install failed"
+            );
             return Ok(());
         }
         if !self.cached(stage.path()) {
@@ -123,4 +152,24 @@ impl Adapter {
         tracing::info!(package, version, "Installed ACP adapter");
         Ok(())
     }
+}
+
+// npm diagnostics can contain credentials, registry URLs and local paths.
+pub(super) fn npm_error_code(stderr: &[u8]) -> &str {
+    std::str::from_utf8(stderr)
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let code = line
+                    .strip_prefix("npm error code ")
+                    .or_else(|| line.strip_prefix("npm ERR! code "))?;
+                (code.starts_with('E')
+                    && code.len() <= 40
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
+                .then_some(code)
+            })
+        })
+        .unwrap_or("unknown")
 }

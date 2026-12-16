@@ -2,6 +2,7 @@ export const agentResources = {
   en: {
     providerWarning: {
       notBundled: "This build of Talos does not include this provider. Update Talos on the selected computer.",
+      catalog: "Couldn’t load models. Run {{cli}} in a terminal on this computer to check sign-in and configuration.",
       missingCli: "Couldn’t find {{cli}} on this computer. Install the CLI or add it to PATH, then restart Talos.",
       missingNode: "Install Node.js on this computer to run the ACP adapter.",
       missingNpm: "Install npm on this computer so Talos can set up the ACP adapter.",
@@ -21,6 +22,7 @@ export const agentResources = {
   zh: {
     providerWarning: {
       notBundled: "当前版本未包含此提供方，请更新所选电脑上的 Talos。",
+      catalog: "无法加载模型。请在此电脑的终端运行 {{cli}}，检查登录状态和配置。",
       missingCli: "在此电脑上找不到 {{cli}}。请安装对应的 CLI 或将它加入 PATH，然后重启 Talos。",
       missingNode: "请在此电脑上安装 Node.js，以便运行 ACP 适配器。",
       missingNpm: "请在此电脑上安装 npm，以便 Talos 自动安装 ACP 适配器。",
