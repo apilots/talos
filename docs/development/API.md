@@ -89,6 +89,15 @@ Computer reachability. Installing or removing a CLI on the Worker's existing
 publishes a definition change or reconnects. Use `agent/read` for the current
 definition or `agentProvider/list` for default launch commands.
 
+An unavailable entry in `agentProvider/list` may carry `unavailableReason`.
+Older Workers omit it. Ready entries omit it as well. Settings can inspect any
+entry, while creation requires an available provider. The default route checks
+the original CLI on the Worker PATH, even when a cached adapter exists.
+Personal Desktop, TUI and standalone Workers check missing npm adapters at
+startup and every 15 minutes in the background. The Worker prefers PATH and
+publishes pinned adapters under `$TALOS_HOME/tool-bin/acp`. Explicit launch
+commands bypass managed discovery. Antigravity uses the built-in `agy acp`.
+
 ### Personal Agent writes and recovery
 
 Agent management is coordinated by the Server for every Computer. AgentRef keeps the public Computer identity across management calls.

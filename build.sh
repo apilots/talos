@@ -314,7 +314,7 @@ build_tui() {
   local version
   version="$(native_package_version TUI "${TUI_PACKAGE_VERSION:-}")"
   echo "Building Talos TUI..."
-  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-tui --bin talos
+  cargo_build --manifest-path "${RUST_DIR}/Cargo.toml" -p talos-tui --bin talos --features acp
   package_native tui TUI talos "${version}"
 }
 
@@ -350,6 +350,7 @@ build_desktop() {
 build_desktop_dmg() {
   echo "Building Talos Desktop DMG..."
   require_pnpm
+  TALOS_DESKTOP_APP_SERVER_FEATURES="acp${TALOS_DESKTOP_APP_SERVER_FEATURES:+,${TALOS_DESKTOP_APP_SERVER_FEATURES}}" \
   TALOS_DESKTOP_PACKAGE_TARGET="desktop-mac" \
   TALOS_DESKTOP_PACKAGE_DIR="${PRODUCT_DIR}/desktop-mac" \
     pnpm --dir "${REPO_ROOT}/talos-app" --filter talos-desktop package:mac
@@ -359,6 +360,7 @@ build_desktop_dmg() {
 build_desktop_linux() {
   echo "Building Talos Desktop Linux AppImage..."
   require_pnpm
+  TALOS_DESKTOP_APP_SERVER_FEATURES="acp${TALOS_DESKTOP_APP_SERVER_FEATURES:+,${TALOS_DESKTOP_APP_SERVER_FEATURES}}" \
   TALOS_DESKTOP_PACKAGE_TARGET="desktop-linux" \
   TALOS_PACKAGE_ARCH="$(package_arch)" \
   TALOS_DESKTOP_PACKAGE_DIR="${PRODUCT_DIR}/desktop-linux" \

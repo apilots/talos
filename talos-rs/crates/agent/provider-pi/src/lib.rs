@@ -4,7 +4,7 @@ use talos_agent_provider_acp::{AcpProvider, AcpProviderParams, PermissionMapping
 use talos_error::TalosResult;
 
 /// Adapter executable used when the launch command is not configured.
-pub const DEFAULT_COMMAND: &str = "pi-acp";
+pub const DEFAULT_COMMAND: &str = talos_agent_provider_acp::provisioning::PI.command;
 
 /// Prepare Pi without starting its process.
 ///

@@ -74,6 +74,12 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
         Box::pin(async move {
             actor(&context)?;
+            let home = self
+                .config
+                .read()
+                .expect("Worker config lock")
+                .talos_paths()
+                .talos_home;
             Ok(AgentProviderListResponse {
                 data: [
                     AgentProviderKind::Kernel,
@@ -83,9 +89,14 @@ impl WorkerEnvironment for Manager {
                     AgentProviderKind::Claude,
                 ]
                 .into_iter()
-                .map(|provider_kind| AgentProviderAvailability {
-                    provider_kind,
-                    available: crate::definitions::default_provider_installed(provider_kind),
+                .map(|provider_kind| {
+                    let unavailable_reason =
+                        crate::definitions::unavailable_reason(&home, provider_kind);
+                    AgentProviderAvailability {
+                        provider_kind,
+                        available: unavailable_reason.is_none(),
+                        unavailable_reason,
+                    }
                 })
                 .collect(),
             })

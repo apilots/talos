@@ -59,7 +59,9 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     #[cfg(feature = "acp-codex")]
     assert_eq!(
         available,
-        talos_fs::find_executable_on_path("codex-acp".as_ref()).is_some()
+        talos_agent_provider_acp::provisioning::CODEX
+            .unavailable_reason(home.path())
+            .is_none()
     );
     assert_eq!(definition.provider_available, available);
     assert_eq!(observed.provider_available, available);

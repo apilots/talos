@@ -15,6 +15,8 @@ mod memory_reflection;
 pub mod metrics;
 mod output_logs;
 mod provider;
+#[cfg(feature = "acp-provisioning")]
+mod provisioning;
 mod registration;
 mod resource_binding;
 mod resource_tools;

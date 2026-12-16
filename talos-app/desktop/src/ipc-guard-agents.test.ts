@@ -3,6 +3,19 @@ import { describe, expect, it } from "vitest";
 import { assertDesktopRendererInvoke } from "./ipc-guard";
 
 describe("desktop Agent and file list IPC guards", () => {
+  it("allows provider defaults reads, updates and resets on the addressed computer", () => {
+    const nodeId = "local";
+    expect(() => assertDesktopRendererInvoke("config/get", { nodeId, path: "agentProviders" })).not.toThrow();
+    const update = (value: unknown) => assertDesktopRendererInvoke("config/update", {
+      nodeId, value: { type: "agentProviders", value },
+    });
+    expect(() => update({ providerKind: "kernel", defaults: { permissionMode: "askForApproval" } })).not.toThrow();
+    expect(() => update({ providerKind: "codex", defaults: null })).not.toThrow();
+    for (const value of [null, { providerKind: "pi" }, { providerKind: "other", defaults: null },
+      { providerKind: "constructor", defaults: {} }, { providerKind: "claude", defaults: [] }]) {
+      expect(() => update(value)).toThrow("Invalid desktop renderer params");
+    }
+  });
   it("allows typed file methods without duplicating file business validation", () => {
     expect(() =>
       assertDesktopRendererInvoke("file/upload", {

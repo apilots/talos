@@ -6,7 +6,7 @@ use talos_agent_provider_acp::{
 use talos_error::TalosResult;
 
 /// Adapter executable used when the launch command is not configured.
-pub const DEFAULT_COMMAND: &str = "claude-agent-acp";
+pub const DEFAULT_COMMAND: &str = talos_agent_provider_acp::provisioning::CLAUDE.command;
 
 /// Use the ACP project's Claude Agent adapter without managing CLI settings.
 pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {

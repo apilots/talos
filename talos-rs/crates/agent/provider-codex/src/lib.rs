@@ -6,7 +6,7 @@ use talos_agent_provider_acp::{
 use talos_error::TalosResult;
 
 /// Adapter executable used when the launch command is not configured.
-pub const DEFAULT_COMMAND: &str = "codex-acp";
+pub const DEFAULT_COMMAND: &str = talos_agent_provider_acp::provisioning::CODEX.command;
 
 /// Prepare Codex without starting its process.
 ///

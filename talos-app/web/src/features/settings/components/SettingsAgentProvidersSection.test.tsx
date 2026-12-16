@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { onlineManager } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/shared/i18n/setup";
@@ -23,6 +24,8 @@ const model = { provider: "openai", id: "a" };
 beforeEach(() => {
   const agentProviders = { list: vi.fn().mockResolvedValue({ data: [
     { providerKind: "kernel", available: true }, { providerKind: "codex", available: true },
+    { providerKind: "claude", available: false, unavailableReason: "missingCli" },
+    { providerKind: "pi", available: false, unavailableReason: "missingNpm" },
   ] }) };
   setTalosClientFactory(() => ({ config, agentProviders, models: { list } }) as unknown as TalosWebClient);
   config.get.mockResolvedValue({ type: "agentProviders", config: {} });
@@ -102,4 +105,72 @@ it("can reset stale defaults after catalog failure and warns before restoring un
   await waitFor(() => expect(config.update).toHaveBeenCalledWith({
     type: "agentProviders", value: { providerKind: "kernel", defaults: null },
   }, target));
+});
+
+it("shows only the selected unavailable provider's warning below the picker", async () => {
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("button", { name: /Alpha/ });
+  const picker = screen.getByRole("combobox", { name: "Agent Provider" });
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  await selectOption(picker, "Claude Code");
+  const warning = await screen.findByRole("status");
+  expect(warning).toHaveClass("text-warning");
+  expect(warning).toHaveTextContent(/find claude/);
+  expect(picker).not.toHaveTextContent(/find claude/);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await selectOption(picker, "Pi");
+  expect(await screen.findByRole("status")).toHaveTextContent(/Install npm/);
+  expect(screen.getByRole("status")).not.toHaveClass("text-warning");
+  expect(list).toHaveBeenCalledTimes(1);
+  await selectOption(picker, "Talos");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("keeps reset available when the selected provider is missing", async () => {
+  config.get.mockResolvedValue({ type: "agentProviders", config: { claude: { model } } });
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("button", { name: /Alpha/ });
+  await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Claude Code");
+  click("Use provider default");
+  click("Save");
+  await waitFor(() => expect(config.update).toHaveBeenCalledWith({
+    type: "agentProviders", value: { providerKind: "claude", defaults: null },
+  }, target));
+});
+
+it("shows the actual model request error for an installed ACP provider", async () => {
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await screen.findByRole("button", { name: /Alpha/ });
+  list.mockRejectedValue(new Error("Authentication required. Sign in to Codex."));
+  await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Codex");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Authentication required. Sign in to Codex.");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("reports a config request failure separately from a missing CLI", async () => {
+  config.get.mockRejectedValue(new Error("Settings request failed"));
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Claude Code");
+  expect(await screen.findByRole("status")).toHaveTextContent("claude");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Settings request failed");
+});
+
+it("does not mistake a failed provider list request for an unavailable CLI", async () => {
+  const agentProviders = { list: vi.fn().mockRejectedValue(new Error("Provider request failed")) };
+  setTalosClientFactory(() => ({ config, agentProviders, models: { list } }) as unknown as TalosWebClient);
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Provider request failed");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("does not diagnose missing tools before the provider list has loaded", () => {
+  const online = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    renderWithQueryClient(<SettingsAgentProvidersSection />);
+    expect(screen.queryByText(/ACP adapter/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  } finally {
+    onlineManager.setOnline(online);
+  }
 });

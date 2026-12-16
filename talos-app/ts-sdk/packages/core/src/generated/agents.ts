@@ -6,7 +6,9 @@ export type AgentRef = { nodeId: string, agentId: string, };
 
 export type AgentProviderKind = "kernel" | "codex" | "antigravity" | "pi" | "claude";
 
-export type AgentProviderAvailability = { providerKind: AgentProviderKind, available: boolean, };
+export type AgentProviderUnavailableReason = "notBundled" | "missingCli" | "missingNode" | "missingNpm" | "missingAdapter";
+
+export type AgentProviderAvailability = { providerKind: AgentProviderKind, available: boolean, unavailableReason?: AgentProviderUnavailableReason, };
 
 export type AgentProviderListResponse = { data: Array<AgentProviderAvailability>, };
 

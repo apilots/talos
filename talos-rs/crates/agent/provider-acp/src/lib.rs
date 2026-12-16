@@ -10,6 +10,7 @@ mod native;
 mod output;
 mod permissions;
 mod prompt;
+pub mod provisioning;
 mod session;
 mod v1;
 mod work;
@@ -360,7 +361,7 @@ impl AgentProvider for AcpProvider {
     }
 }
 
-fn sdk_error(error: agent_client_protocol::Error) -> TalosError {
+fn sdk_error(mut error: agent_client_protocol::Error) -> TalosError {
     use agent_client_protocol::ErrorCode as AcpError;
     let code = match error.code {
         AcpError::REQUEST_CANCELLED => ErrorCode::Cancelled,
@@ -371,9 +372,36 @@ fn sdk_error(error: agent_client_protocol::Error) -> TalosError {
         }
         _ => ErrorCode::ProviderUnavailable,
     };
+    // Drop terminal commands and environment before formatting or retaining the error source.
+    if error.code == AcpError::AUTH_REQUIRED {
+        error.data = None;
+        if error.message.trim().is_empty() {
+            error.message = error.code.to_string();
+        }
+    }
     TalosError::from_source(code, format!("ACP Agent operation failed: {error}"), error)
 }
 
 fn cancelled() -> TalosError {
     TalosError::new(ErrorCode::Cancelled, "ACP Agent operation was cancelled")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn preserves_authentication_error_without_rendering_auth_methods() {
+        use agent_client_protocol::{Error, ErrorCode};
+        let error = Error::new(ErrorCode::AUTH_REQUIRED, "Sign in to Pi")
+            .data(serde_json::json!({"authMethods": [{"type": "terminal"}]}));
+        let mapped = super::sdk_error(error);
+        let message = mapped.to_string();
+        let source = std::error::Error::source(&mapped).unwrap();
+        assert!(!source.to_string().contains("authMethods"));
+        assert!(!format!("{mapped:?}").contains("authMethods"));
+        assert!(message.contains("Sign in to Pi"));
+        assert!(!message.contains("authMethods"));
+        let empty =
+            Error::new(ErrorCode::AUTH_REQUIRED, "").data(serde_json::json!({"authMethods": []}));
+        assert!(!super::sdk_error(empty).to_string().contains("authMethods"));
+    }
 }

@@ -31,7 +31,7 @@ fi
 grep -Fq "does not match Talos binary version" "${TEST_ROOT}/build.log"
 
 # Ensure a repeated native build takes only the selected binary and fresh resources.
-mkdir -p "${TEST_ROOT}/bin" "${TEST_ROOT}/target/debug"
+mkdir -p "${TEST_ROOT}/bin" "${TEST_ROOT}/target/release"
 for product in tui worker; do
   mkdir -p "${TEST_ROOT}/products/${product}/bin"
   touch "${TEST_ROOT}/products/${product}/bin/stale" "${TEST_ROOT}/products/${product}/stale.tar.gz"
@@ -40,16 +40,16 @@ cat >"${TEST_ROOT}/bin/cargo" <<'EOF'
 #!/bin/sh
 set -eu
 case "$*" in
-  *" -p talos-worker-bin --bin talos-worker --features acp") binary=talos-worker ;;
-  *" -p talos-tui --bin talos") binary=talos ;;
-  *" --bin talos-linux-sandbox-launcher") binary=talos-linux-sandbox-launcher ;;
+  *" -p talos-worker-bin --bin talos-worker --features acp --release") binary=talos-worker ;;
+  *" -p talos-tui --bin talos --features acp --release") binary=talos ;;
+  *" --bin talos-linux-sandbox-launcher --release") binary=talos-linux-sandbox-launcher ;;
   *) echo "Unexpected native build: $*" >&2; exit 1 ;;
 esac
-printf '%s\n' "${binary}" >"${CARGO_TARGET_DIR}/debug/${binary}"
+printf '%s\n' "${binary}" >"${CARGO_TARGET_DIR}/release/${binary}"
 EOF
 chmod 755 "${TEST_ROOT}/bin/cargo"
 for product in tui worker; do
-  PROFILE=dev PRODUCT_DIR="${TEST_ROOT}/products" CARGO_TARGET_DIR="${TEST_ROOT}/target" \
+  PROFILE=release PRODUCT_DIR="${TEST_ROOT}/products" CARGO_TARGET_DIR="${TEST_ROOT}/target" \
     PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
 done
 for product in tui worker; do
@@ -59,6 +59,28 @@ for product in tui worker; do
 done
 [[ ! -e "${TEST_ROOT}/products/worker/bin/talos" ]]
 [[ ! -e "${TEST_ROOT}/products/tui/bin/talos-worker" ]]
+
+# Both Desktop packages must enable ACP for the embedded app-server.
+cat >"${TEST_ROOT}/bin/pnpm" <<'EOF'
+#!/bin/sh
+set -eu
+case "$*" in
+  --version) exit 0 ;;
+  *" --filter talos-desktop package:mac"|*" --filter talos-desktop package:linux")
+    test "${TALOS_DESKTOP_APP_SERVER_FEATURES:-}" = acp || {
+      echo "Missing Desktop ACP features: $*" >&2
+      exit 1
+    }
+    mkdir -p "${TALOS_DESKTOP_PACKAGE_DIR}"
+    ;;
+  *) echo "Unexpected Desktop build: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod 755 "${TEST_ROOT}/bin/pnpm"
+for product in desktop-mac desktop-linux; do
+  PROFILE=release PRODUCT_DIR="${TEST_ROOT}/desktop-products" TALOS_DESKTOP_APP_SERVER_FEATURES="" \
+    PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
+done
 
 assets_dir="${TEST_ROOT}/release-assets"
 bundle_dir="${TEST_ROOT}/bundle"
