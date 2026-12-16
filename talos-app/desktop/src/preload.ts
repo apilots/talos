@@ -10,7 +10,9 @@ import type { DesktopUpdate } from "../../shared/desktop-updates";
 
 const bridge: TalosDesktopBridge = {
   updates: {
-    check: () => ipcRenderer.invoke(TALOS_IPC.updateCheck).then(response => unwrapTalosApiResponse<DesktopUpdate>(response)),
+    check: async () => {
+      unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateCheck));
+    },
     install: async locale => {
       unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateInstall, locale));
     },

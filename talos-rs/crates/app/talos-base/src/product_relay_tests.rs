@@ -16,7 +16,7 @@ use talos_gateway_http::{HttpServer, ProductRequestRouter, ProductRoute};
 use talos_types::*;
 use tower::ServiceExt;
 
-async fn runtime(label: &str, owner: NodeType) -> TalosApplicationRuntime {
+async fn runtime(label: &str, owner: crate::LocalProduct) -> TalosApplicationRuntime {
     let mut config = Config::default();
     isolate_runtime_workspace(&mut config, label);
     config.gateway.auth = false;
@@ -115,8 +115,8 @@ async fn call<T: serde::de::DeserializeOwned>(
 }
 #[tokio::test]
 async fn server_routes_personal_product_and_preview_without_copying_its_business_data() {
-    let server = runtime("relay-server-product", NodeType::Managed).await;
-    let host = runtime("relay-personal-product", NodeType::Personal).await;
+    let server = runtime("relay-server-product", crate::LocalProduct::Server).await;
+    let host = runtime("relay-personal-product", crate::LocalProduct::Desktop).await;
     let actor = talos_auth::Actor::regular("anonymous").with_username(Some("anonymous".into()));
     let created = server
         .node_service

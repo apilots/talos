@@ -19,7 +19,7 @@ export function isUpdatePage(url: string) {
 
 async function confirm(message: string, detail: string, action: string, zh: boolean) {
   const { response } = await updateDialog({
-    type: "question", message, detail, buttons: [action, zh ? "取消" : "Cancel"], cancelId: 1, defaultId: 1,
+    type: "warning", message, detail, buttons: [action, zh ? "取消" : "Cancel"], cancelId: 1, defaultId: 0,
   });
   return response === 0;
 }
@@ -53,7 +53,7 @@ async function installLinux(file: string, sha256: string, zh: boolean) {
 
 export class DesktopUpdates {
   private release: DesktopRelease | null = null;
-  private checking?: Promise<DesktopUpdate>;
+  private checking?: Promise<void>;
   private installing = false;
   private readonly shutdown = new AbortController();
   private download?: Promise<string>;
@@ -70,12 +70,14 @@ export class DesktopUpdates {
     return this.release && { version: this.release.version, progress: this.progress };
   }
 
-  check(): Promise<DesktopUpdate> {
-    if (this.installing) return Promise.resolve(this.state());
+  async check(): Promise<void> {
+    if (this.installing) {
+      this.publish(this.state());
+      return;
+    }
     this.checking ??= checkRelease(app.getVersion()).then(release => {
       this.release = release;
       this.publish(this.state());
-      return this.state();
     }).catch(error => {
       this.release = null;
       this.publish(null);
@@ -97,12 +99,12 @@ export class DesktopUpdates {
       const mac = process.platform === "darwin";
       const size = Math.ceil(release.size / 1024 ** 2);
       const detail = mac
-        ? (zh ? "校验完成后会打开磁盘映像。请退出 Talos TUI 和 Desktop，再将新版拖入“应用程序”。"
-          : "After verification, the disk image will open. Quit Talos TUI and Desktop, then drag the new app into Applications.")
-        : (zh ? "校验完成后，你可以选择替换 AppImage 并重启。"
-          : "After verification you can choose to replace the AppImage and restart.");
-      if (!await confirm(zh ? `下载 Talos Desktop ${release.version}（${size} MiB）？`
-        : `Download Talos Desktop ${release.version} (${size} MiB)?`, detail, zh ? "下载" : "Download", zh)) return;
+        ? (zh ? "下载并验证后会打开安装包。请退出 Talos Desktop 和 TUI，将新版拖入“应用程序”。退出会中断本机正在运行的会话。"
+          : "The verified disk image will open after download. Quit Talos Desktop and TUI, then drag the new app into Applications. Quitting interrupts active local sessions.")
+        : (zh ? "下载并验证后，你可以选择替换 AppImage 并重启。重启会中断本机正在运行的会话。"
+          : "After download and verification, you can replace the AppImage and restart. Restarting interrupts active local sessions.");
+      const message = zh ? `现在更新到 Talos Desktop ${release.version} 吗？` : `Update Talos Desktop to ${release.version} now?`;
+      if (!await confirm(message, detail + `\n\n${size} MiB`, zh ? "更新" : "Update", zh)) return;
       progress(0);
       this.shutdown.signal.throwIfAborted();
       this.download = this.fetchAsset(release, progress);

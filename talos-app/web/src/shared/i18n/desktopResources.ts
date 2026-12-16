@@ -1,5 +1,6 @@
 export const desktopResources = {
   en: {
+    updateHint: "Update",
     update: "Update to Talos Desktop {{version}}",
     downloading: "Downloading Talos Desktop {{version}} · {{progress}}%",
     updateFailed: "Update failed. Click to retry.",
@@ -32,6 +33,7 @@ export const desktopResources = {
     state: { browserDisabled: "Browser disabled", needsConnection: "Connect Chrome to continue", browserUnavailable: "Browser unavailable", unavailable: "Desktop unavailable", connecting: "Connecting…", disconnected: "View disconnected", idle: "Agent can operate", agent: "Agent is operating", handingOver: "Taking control…", human: "Manual control active", ownHuman: "You have control", suspended: "Automation paused" },
   },
   "zh-CN": {
+    updateHint: "更新",
     update: "升级到 Talos Desktop {{version}}",
     downloading: "正在下载 Talos Desktop {{version}} · {{progress}}%",
     updateFailed: "升级失败，点击重试。",

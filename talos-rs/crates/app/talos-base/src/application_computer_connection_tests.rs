@@ -422,7 +422,7 @@ impl Fixture {
             config,
             Some(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")),
             Default::default(),
-            talos_types::NodeType::Personal,
+            crate::LocalProduct::AppServer,
             policy,
         )
         .await

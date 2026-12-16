@@ -30,14 +30,6 @@ pub enum ClientAccess {
 }
 
 impl LocalProduct {
-    pub fn app_server() -> Self {
-        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--desktop-host")) {
-            Self::Desktop
-        } else {
-            Self::AppServer
-        }
-    }
-
     pub fn enter(self) -> TalosResult<ClientAccess> {
         self.admit(
             &TalosPaths::resolve(),

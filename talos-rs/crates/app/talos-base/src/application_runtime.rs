@@ -26,16 +26,16 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
     config: Config,
     migration_dir: &Path,
 ) -> TalosResult<TalosApplicationRuntime> {
-    let node_type = if config.agent_node.control_plane.is_some() {
-        talos_types::NodeType::Managed
+    let product = if config.agent_node.control_plane.is_some() {
+        crate::LocalProduct::Server
     } else {
-        talos_types::NodeType::Personal
+        crate::LocalProduct::AppServer
     };
     build_application_runtime_with_policy(
         config,
         Some(migration_dir),
         crate::SessionOwnershipPolicy::default(),
-        node_type,
+        product,
         Default::default(),
     )
     .await
@@ -45,9 +45,14 @@ pub(crate) async fn build_application_runtime_with_policy(
     config: Config,
     migration_dir: Option<&Path>,
     session_ownership: crate::SessionOwnershipPolicy,
-    node_type: talos_types::NodeType,
+    product: crate::LocalProduct,
     registration_policy: crate::ComputerRegistration,
 ) -> TalosResult<TalosApplicationRuntime> {
+    let node_type = if product == crate::LocalProduct::Server {
+        talos_types::NodeType::Managed
+    } else {
+        talos_types::NodeType::Personal
+    };
     #[cfg(not(feature = "server"))]
     if node_type == talos_types::NodeType::Managed {
         return Err(talos_error::TalosError::new(
@@ -65,20 +70,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         project_store_impl,
         file_service,
         event_service,
-    } = build_product_stores(
-        &config,
-        migration_dir,
-        match node_type {
-            talos_types::NodeType::Managed => crate::LocalProduct::Server,
-            talos_types::NodeType::Personal
-                if registration_policy == crate::ComputerRegistration::LocalOnly =>
-            {
-                crate::LocalProduct::Tui
-            }
-            talos_types::NodeType::Personal => crate::LocalProduct::app_server(),
-        },
-    )
-    .await?;
+    } = build_product_stores(&config, migration_dir, product).await?;
     file_service.reconcile_incomplete().await?;
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();

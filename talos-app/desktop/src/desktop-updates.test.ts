@@ -1,22 +1,36 @@
-import { rm, rmdir, rename, chmod } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { execFile } from "node:child_process";
 import { imageTarget, replaceImage } from "./app-image-update";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { app, dialog, shell } from "electron";
 import { DesktopUpdates, isUpdatePage } from "./desktop-updates";
 import { checkRelease, downloadRelease } from "./desktop-release";
 
 vi.mock("electron", () => ({
   BaseWindow: { getFocusedWindow: () => null },
-  app: { isPackaged: true, getAppPath: () => "/product", getVersion: () => "0.1.21", getPath: () => "/downloads", relaunch: vi.fn(), quit: vi.fn() },
+  app: { isPackaged: true, getAppPath: () => "/product", getVersion: () => "0.1.21", getPath: () => downloads, relaunch: vi.fn(), quit: vi.fn() },
   dialog: { showMessageBox: vi.fn() },
   shell: { openPath: vi.fn(), showItemInFolder: vi.fn() },
 }));
 vi.mock("./desktop-release", () => ({ checkRelease: vi.fn(), downloadRelease: vi.fn() }));
-vi.mock("node:fs/promises", () => ({ mkdtemp: () => "/downloads/private", rename: vi.fn(), rm: vi.fn(() => Promise.resolve()), rmdir: vi.fn(), chmod: vi.fn() }));
+vi.mock("./app-image-update", () => ({ imageTarget: vi.fn(), replaceImage: vi.fn() }));
+vi.mock("node:child_process", () => ({
+  execFile: vi.fn((_file: string, _args: string[], done: (err: null) => void) => done(null)),
+}));
 
 const release = { version: "0.1.21-1", name: "test", size: 32, sha256: "a".repeat(64) };
-afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); });
+let downloads: string;
+beforeEach(async () => {
+  downloads = await mkdtemp(path.join(tmpdir(), "talos-download-"));
+  vi.mocked(downloadRelease).mockImplementation((_release, file) => writeFile(file, "verified"));
+});
+afterEach(async () => {
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+  await rm(downloads, { recursive: true, force: true });
+});
 
 it("limits updates to the packaged product page", () => {
   expect(isUpdatePage("file:///product/web/dist/index.html#/settings")).toBe(true);
@@ -25,17 +39,23 @@ it("limits updates to the packaged product page", () => {
 });
 
 it("shares concurrent checks, waits for native confirmation and drops stale candidates on failure", async () => {
-  const updates = new DesktopUpdates(vi.fn());
+  const publish = vi.fn();
+  const updates = new DesktopUpdates(publish);
   vi.mocked(checkRelease).mockResolvedValueOnce(release).mockRejectedValueOnce(new Error("offline"));
   vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false });
-  const [result] = await Promise.all([updates.check(), updates.check()]);
+  await Promise.all([updates.check(), updates.check()]);
   expect(checkRelease).toHaveBeenCalledOnce();
-  expect(result).toEqual({ version: release.version, progress: null });
+  expect(publish).toHaveBeenCalledExactlyOnceWith({ version: release.version, progress: null });
   expect(dialog.showMessageBox).not.toHaveBeenCalled();
   await Promise.all([updates.install(true), updates.install(true)]);
   await expect(updates.check()).rejects.toThrow("offline");
+  expect(publish).toHaveBeenLastCalledWith(null);
   await updates.install(true);
   expect(dialog.showMessageBox).toHaveBeenCalledOnce();
+  expect(dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+    type: "warning", message: "现在更新到 Talos Desktop 0.1.21-1 吗？",
+    buttons: ["更新", "取消"],
+  }));
   expect(downloadRelease).not.toHaveBeenCalled();
 });
 
@@ -54,11 +74,6 @@ it("resets progress after a failed download without opening or executing anythin
   expect(app.relaunch).not.toHaveBeenCalled();
 });
 
-vi.mock("./app-image-update", () => ({ imageTarget: vi.fn(), replaceImage: vi.fn() }));
-vi.mock("node:child_process", () => ({
-  execFile: vi.fn((_file: string, _args: string[], done: (err: null) => void) => done(null)),
-}));
-
 function setup(platform: string) {
   const env = { ...process.env, APPIMAGE: "/private/Talos.AppImage", APPDIR: "/mount" };
   vi.stubGlobal("process", Object.create(process, {
@@ -73,8 +88,9 @@ it("waits for a pending check and opens the quarantined macOS image", async () =
   const updates = setup("darwin");
   await Promise.all([updates.check(), updates.install(true)]);
   expect(execFile).toHaveBeenCalledWith("/usr/bin/xattr", expect.arrayContaining(["com.apple.quarantine"]), expect.any(Function));
-  expect(rename).toHaveBeenCalledBefore(vi.mocked(shell.openPath));
-  expect(shell.openPath).toHaveBeenCalledWith("/downloads/private/test");
+  const file = path.join(downloads, (await readdir(downloads))[0], release.name);
+  expect(shell.openPath).toHaveBeenCalledWith(file);
+  expect(await readFile(file, "utf8")).toBe("verified");
 });
 
 it.each([true, false])("keeps the Linux download only when manual installation is needed (automatic %s)", async automatic => {
@@ -84,14 +100,14 @@ it.each([true, false])("keeps the Linux download only when manual installation i
   await updates.check();
   await updates.install(false);
   if (automatic) {
-    expect(replaceImage).toHaveBeenCalledWith(target, "/downloads/private/test", release.sha256);
-    expect(rmdir).toHaveBeenCalledWith("/downloads/private");
+    expect(replaceImage).toHaveBeenCalledWith(target, expect.any(String), release.sha256);
+    expect(await readdir(downloads)).toEqual([]);
     expect(app.relaunch).toHaveBeenCalledWith({ execPath: target.file, args: [] });
     expect(app.quit).toHaveBeenCalledOnce();
   } else {
-    expect(chmod).toHaveBeenCalledWith("/downloads/private/test", 0o700);
-    expect(shell.showItemInFolder).toHaveBeenCalledOnce();
-    expect(rm).not.toHaveBeenCalled();
+    const file = path.join(downloads, (await readdir(downloads))[0], release.name);
+    expect(shell.showItemInFolder).toHaveBeenCalledWith(file);
+    expect((await stat(file)).mode & 0o777).toBe(0o700);
     expect(app.quit).not.toHaveBeenCalled();
   }
 });
@@ -104,6 +120,6 @@ it("aborts a download on quit and waits for cleanup", async () => {
   const result = expect(updates.install(false)).rejects.toThrow("aborted");
   await vi.waitFor(() => expect(downloadRelease).toHaveBeenCalledOnce());
   await updates.close();
-  expect(rm).toHaveBeenCalledWith("/downloads/private", { recursive: true, force: true });
+  expect(await readdir(downloads)).toEqual([]);
   await result;
 });

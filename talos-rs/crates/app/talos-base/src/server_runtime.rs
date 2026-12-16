@@ -231,7 +231,7 @@ pub(super) async fn start_server_after_startup(
         config.clone(),
         migration_dir,
         options.as_ref(),
-        talos_types::NodeType::Managed,
+        crate::LocalProduct::Server,
     )
     .await?;
 

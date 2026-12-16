@@ -95,11 +95,17 @@ it.each(["en", "zh-CN"])("offers an available Desktop update only after a check 
   vi.stubEnv("VITE_TALOS_DESKTOP", "1");
   const install = vi.fn().mockResolvedValue(undefined);
   const unsubscribe = vi.fn();
-  const updates = { check: vi.fn().mockResolvedValue({ version: "0.1.21-1", progress: null }), install, onChange: vi.fn(() => unsubscribe) };
+  let publish!: (state: { version: string; progress: null }) => void;
+  const updates = {
+    check: () => Promise.resolve(publish({ version: "0.1.21-1", progress: null })),
+    install,
+    onChange(handler: typeof publish) { publish = handler; return unsubscribe; },
+  };
   vi.stubGlobal("talos", { updates });
   const { unmount } = await show(locale);
   const name = locale === "en" ? "Update to Talos Desktop 0.1.21-1" : "升级到 Talos Desktop 0.1.21-1";
   const button = await screen.findByRole("button", { name });
+  expect(button).toHaveTextContent(locale === "en" ? "Update" : "更新");
   expect(install).not.toHaveBeenCalled();
   fireEvent.click(button);
   expect(install).toHaveBeenCalledExactlyOnceWith(locale);
@@ -135,22 +141,4 @@ it("leaves no button when current and ignores clicks while a download is active"
   expect(install).not.toHaveBeenCalled();
   act(() => publish(null));
   expect(screen.queryByRole("button", { name: /Talos Desktop/ })).not.toBeInTheDocument();
-});
-
-it("ignores a stale update check after a download finishes", async () => {
-  vi.stubEnv("VITE_TALOS_DESKTOP", "1");
-  type State = { version: string; progress: number | null };
-  let publish!: (state: State) => void;
-  let resolve!: (state: State) => void;
-  const check = () => new Promise<State>(done => { resolve = done; });
-  vi.stubGlobal("talos", { updates: {
-    check, onChange(handler: typeof publish) { publish = handler; return () => undefined; },
-  } });
-  await show();
-  act(() => publish({ version: "0.1.22", progress: null }));
-  await act(async () => {
-    resolve({ version: "0.1.22", progress: 45 });
-    await Promise.resolve();
-  });
-  expect(screen.getByRole("button", { name: "Update to Talos Desktop 0.1.22" })).toHaveAttribute("aria-disabled", "false");
 });

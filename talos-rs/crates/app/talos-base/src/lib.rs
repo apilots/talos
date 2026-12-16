@@ -225,7 +225,7 @@ impl AgentControl for ApplicationAgentControl {
     }
 }
 
-pub async fn run_app_server() -> TalosResult<()> {
+pub async fn run_app_server(product: LocalProduct) -> TalosResult<()> {
     let logging_options = TalosServerOptions {
         logging_stdout: Some(false),
         ..TalosServerOptions::default()
@@ -235,7 +235,7 @@ pub async fn run_app_server() -> TalosResult<()> {
         let config = load_runtime_config()?;
         let config_source = resolve_config_source_path(&config);
         log_config_source(config_source);
-        run_json_rpc_stdio_after_startup(config).await
+        run_json_rpc_stdio_after_startup(config, product).await
     }
     .await
     .inspect_err(talos_logging::report_error)
@@ -263,7 +263,11 @@ pub async fn run_embedded_app_server(
             config,
             None,
             options,
-            talos_types::NodeType::Personal,
+            if options.is_some_and(|o| o.computer_registration == ComputerRegistration::LocalOnly) {
+                LocalProduct::Tui
+            } else {
+                LocalProduct::AppServer
+            },
         )
         .await
     }
@@ -344,7 +348,10 @@ pub fn init_logging(
     talos_logging::init_with_config(config.logging, &config.timezone)
 }
 
-async fn run_json_rpc_stdio_after_startup(config: Config) -> TalosResult<()> {
+async fn run_json_rpc_stdio_after_startup(
+    config: Config,
+    product: LocalProduct,
+) -> TalosResult<()> {
     let max_incoming_frame_bytes = usize::try_from(
         config
             .storage
@@ -370,7 +377,7 @@ async fn run_json_rpc_stdio_after_startup(config: Config) -> TalosResult<()> {
             .as_ref()
             .map(|_| desktop_session_options())
             .as_ref(),
-        talos_types::NodeType::Personal,
+        product,
     )
     .await?;
     let desktop_host_bridge = if desktop_host_name.is_some() {
@@ -471,7 +478,7 @@ async fn build_application_runtime_after_startup(
     config: Config,
     migration_dir: Option<&std::path::Path>,
     options: Option<&TalosServerOptions>,
-    node_type: talos_types::NodeType,
+    product: LocalProduct,
 ) -> TalosResult<TalosApplicationRuntime> {
     application_runtime::build_application_runtime_with_policy(
         config,
@@ -479,7 +486,7 @@ async fn build_application_runtime_after_startup(
         options
             .and_then(|options| options.session_ownership)
             .unwrap_or_default(),
-        node_type,
+        product,
         options
             .map(|options| options.computer_registration)
             .unwrap_or_default(),

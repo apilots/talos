@@ -20,17 +20,12 @@ import { TALOS_IPC, type TalosRuntimeState } from "./ipc";
 export function registerDesktopIpcHandlers(
   runtime: DesktopAppServerController,
   appIcons: Pick<DesktopAppIcons, "setAppIcon">,
-): DesktopUpdates {
-  const updates = new DesktopUpdates(state => {
-    for (const { view } of desktopWindows) {
-      if (!view.webContents.isDestroyed() && isUpdatePage(view.webContents.getURL())) {
-        view.webContents.send(TALOS_IPC.updateChanged, state);
-      }
-    }
-  });
-  ipcMain.handle(TALOS_IPC.updateCheck, event => ipcResponse(() => {
+  updates: Pick<DesktopUpdates, "check" | "install">,
+): void {
+  ipcMain.handle(TALOS_IPC.updateCheck, event => ipcResponse(async () => {
     assertProductRenderer(event);
-    return isUpdatePage(event.sender.getURL()) ? updates.check() : null;
+    if (isUpdatePage(event.sender.getURL())) await updates.check();
+    return null;
   }, "Could not check for desktop updates."));
   ipcMain.handle(TALOS_IPC.updateInstall, (event, locale: unknown) => ipcResponse(async () => {
     assertProductRenderer(event);
@@ -148,7 +143,6 @@ export function registerDesktopIpcHandlers(
     }
     return shell.openExternal(parsed.toString());
   });
-  return updates;
 }
 
 function assertProductRenderer(event: Electron.IpcMainInvokeEvent): void {
