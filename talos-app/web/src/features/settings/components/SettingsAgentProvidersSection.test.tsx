@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { onlineManager } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/shared/i18n/setup";
@@ -160,4 +161,16 @@ it("does not mistake a failed provider list request for an unavailable CLI", asy
   renderWithQueryClient(<SettingsAgentProvidersSection />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Provider request failed");
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("does not diagnose missing tools before the provider list has loaded", () => {
+  const online = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    renderWithQueryClient(<SettingsAgentProvidersSection />);
+    expect(screen.queryByText(/ACP adapter/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  } finally {
+    onlineManager.setOnline(online);
+  }
 });

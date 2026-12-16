@@ -361,7 +361,7 @@ impl AgentProvider for AcpProvider {
     }
 }
 
-fn sdk_error(error: agent_client_protocol::Error) -> TalosError {
+fn sdk_error(mut error: agent_client_protocol::Error) -> TalosError {
     use agent_client_protocol::ErrorCode as AcpError;
     let code = match error.code {
         AcpError::REQUEST_CANCELLED => ErrorCode::Cancelled,
@@ -372,17 +372,14 @@ fn sdk_error(error: agent_client_protocol::Error) -> TalosError {
         }
         _ => ErrorCode::ProviderUnavailable,
     };
-    // The SDK's Display appends authMethods, including terminal commands and environment.
-    let message = match error.code {
-        AcpError::AUTH_REQUIRED if error.message.trim().is_empty() => error.code.to_string(),
-        AcpError::AUTH_REQUIRED => error.message.clone(),
-        _ => error.to_string(),
-    };
-    TalosError::from_source(
-        code,
-        format!("ACP Agent operation failed: {message}"),
-        error,
-    )
+    // Drop terminal commands and environment before formatting or retaining the error source.
+    if error.code == AcpError::AUTH_REQUIRED {
+        error.data = None;
+        if error.message.trim().is_empty() {
+            error.message = error.code.to_string();
+        }
+    }
+    TalosError::from_source(code, format!("ACP Agent operation failed: {error}"), error)
 }
 
 fn cancelled() -> TalosError {
@@ -396,7 +393,11 @@ mod tests {
         use agent_client_protocol::{Error, ErrorCode};
         let error = Error::new(ErrorCode::AUTH_REQUIRED, "Sign in to Pi")
             .data(serde_json::json!({"authMethods": [{"type": "terminal"}]}));
-        let message = super::sdk_error(error).to_string();
+        let mapped = super::sdk_error(error);
+        let message = mapped.to_string();
+        let source = std::error::Error::source(&mapped).unwrap();
+        assert!(!source.to_string().contains("authMethods"));
+        assert!(!format!("{mapped:?}").contains("authMethods"));
         assert!(message.contains("Sign in to Pi"));
         assert!(!message.contains("authMethods"));
         let empty =
