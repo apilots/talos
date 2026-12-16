@@ -9,6 +9,7 @@ export class FakeBridge implements AppServerBridge {
   private eventHandler?: (event: AppProtocol.TimelineEvent) => void;
   private subscriptionTerminatedHandler?: (notification: AppProtocol.SubscriptionTerminatedNotification) => void;
   private exitHandler?: (status: { code: number | null; signal: NodeJS.Signals | null }) => void;
+  private stderrHandler?: (chunk: string) => void;
   private errorHandler?: (error: Error) => void;
 
   constructor(private readonly subscriptionPrefix = "sub") {}
@@ -77,9 +78,12 @@ export class FakeBridge implements AppServerBridge {
     };
   }
 
-  onStderr(): () => void {
-    return () => undefined;
+  onStderr(handler: (chunk: string) => void): () => void {
+    this.stderrHandler = handler;
+    return () => { this.stderrHandler = undefined; };
   }
+
+  emitStderr(chunk: string) { this.stderrHandler?.(chunk); }
 
   onServerRequest(): () => void {
     return () => undefined;
@@ -89,8 +93,8 @@ export class FakeBridge implements AppServerBridge {
     this.eventHandler?.(event);
   }
 
-  emitExit(): void {
-    this.exitHandler?.({ code: 1, signal: null });
+  emitExit(code = 1): void {
+    this.exitHandler?.({ code, signal: null });
   }
 
   emitError(error: Error): void {

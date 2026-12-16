@@ -16,13 +16,34 @@ async fn main() {
         print_help();
         return;
     }
-    if let Some(command) = command {
-        eprintln!("unknown app-server argument: {command}");
-        print_help();
-        std::process::exit(2);
-    }
+    let product = match command.as_deref() {
+        Some("--desktop-host") => talos_base::LocalProduct::Desktop,
+        None => talos_base::LocalProduct::AppServer,
+        Some(other) => {
+            eprintln!("unknown app-server argument: {other}");
+            print_help();
+            std::process::exit(2);
+        }
+    };
 
-    if let Err(error) = talos_base::run_app_server().await {
+    // Keep the shared-home lease until the app server has drained.
+    let _home = match product.enter() {
+        Ok(talos_base::ClientAccess::Granted(lease)) => lease,
+        Ok(talos_base::ClientAccess::RequiresHostUpgrade(version)) => {
+            eprintln!("Start Desktop or Server {version} to complete the pending upgrade.");
+            std::process::exit(78);
+        }
+        Ok(talos_base::ClientAccess::RequiresVersion(version)) => {
+            eprintln!("TALOS_DESKTOP_REQUIRED_VERSION={version}");
+            std::process::exit(78);
+        }
+        Ok(talos_base::ClientAccess::Busy(version)) => {
+            eprintln!("TALOS_DESKTOP_BUSY_VERSION={version}");
+            std::process::exit(78);
+        }
+        Err(error) => talos_base::exit_with_error("Desktop startup failed", error),
+    };
+    if let Err(error) = talos_base::run_app_server(product).await {
         talos_base::exit_with_error("app-server error", error);
     }
 }

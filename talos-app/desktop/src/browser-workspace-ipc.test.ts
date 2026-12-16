@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => {desktopWindows.clear();vi.restoreAllMocks();});
 function setup(invoke=vi.fn<() => Promise<unknown>>(()=>Promise.resolve(({ user: { user_id: "verified-alice" } })))) {
   const setAppIcon = vi.fn();
-  registerDesktopIpcHandlers({ invoke } as unknown as DesktopAppServerController, { setAppIcon });
+  registerDesktopIpcHandlers({ invoke } as unknown as DesktopAppServerController, { setAppIcon }, { check: vi.fn(), install: vi.fn() });
   return { invoke, request: fixture.handlers.get(TALOS_IPC.browserRequest)!, setAppIcon };
 }
 it("resolves browser ownership through the authenticated service instead of a supplied user ID",async()=>{

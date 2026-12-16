@@ -52,6 +52,22 @@ async fn run(
         return Ok(());
     }
     let mode = cli::parse_terminal_mode();
+    // Both product-only commands and interactive sessions prepare the same home.
+    let _home = match talos_base::LocalProduct::Tui.enter()? {
+        talos_base::ClientAccess::Granted(lease) => lease,
+        talos_base::ClientAccess::Busy(version) => {
+            return Err(format!(
+                "Talos {version} is using this data directory. Close it before upgrading."
+            )
+            .into());
+        }
+        talos_base::ClientAccess::RequiresHostUpgrade(version) => {
+            return Err(format!("Start Desktop or Server {version} to complete the pending upgrade before using TUI.").into());
+        }
+        talos_base::ClientAccess::RequiresVersion(version) => {
+            return Err(version_help(&version).into());
+        }
+    };
     let ownership = cli::session_ownership(&mode);
     match mode {
         cli::TerminalMode::Tui => run_embedded_tui(log_guard, ownership).await,
@@ -65,6 +81,15 @@ async fn run(
             cli::run_cli_with_client(command, client).await
         }
     }
+}
+
+fn version_help(version: &str) -> String {
+    let current = env!("CARGO_PKG_VERSION");
+    let message = format!("Talos TUI {current} cannot use this data directory. Use TUI {version} or upgrade the Desktop or Server that owns this directory.");
+    if version.contains("SNAPSHOT") {
+        return format!("{message} Use a separate TALOS_HOME for development builds.");
+    }
+    format!("{message}\nInstall the matching TUI with\n  curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/download/v{version}/install.sh | sh -s -- --tui --version {version}")
 }
 
 async fn create_embedded_client(

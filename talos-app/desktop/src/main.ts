@@ -4,6 +4,9 @@ import { hostname } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { app, type BaseWindow } from "electron";
+import { DesktopUpdates, isUpdatePage } from "./desktop-updates";
+import { TALOS_IPC } from "./ipc";
+import { showVersionBlock } from "./desktop-version-block";
 import { DesktopAppIcons } from "./desktop-app-icons";
 import { createDesktopWindow,desktopWindows } from "./desktop-window";
 
@@ -30,6 +33,13 @@ const appIcons = new DesktopAppIcons(dirname);
 const rendererDevUrl = process.env.TALOS_DESKTOP_RENDERER_URL;
 const serverUrl = process.env.TALOS_DESKTOP_SERVER_URL?.trim();
 
+const updates = new DesktopUpdates(state => {
+  for (const { view } of desktopWindows) {
+    if (!view.webContents.isDestroyed() && isUpdatePage(view.webContents.getURL())) {
+      view.webContents.send(TALOS_IPC.updateChanged, state);
+    }
+  }
+});
 let controller: DesktopAppServerController | undefined;
 
 function createController(): DesktopAppServerController {
@@ -46,6 +56,9 @@ function createController(): DesktopAppServerController {
     }),
     env: { ...env, TALOS_DESKTOP_HOSTNAME: hostname() },
     desktopHost: true,
+    onVersionBlock: block => {
+      void showVersionBlock(block).catch(error => console.error("Desktop version prompt failed", error)).finally(() => app.quit());
+    },
     clientName: "talos-desktop",
     clientVersion: app.getVersion(),
     clientKind: "desktop",
@@ -99,7 +112,7 @@ void app.whenReady().then(async () => {
   const server = serverUrl ? trustedServerUrl(serverUrl) : undefined;
   if (!server) {
     controller = createController();
-    registerDesktopIpcHandlers(controller, appIcons);
+    registerDesktopIpcHandlers(controller, appIcons, updates);
   }
   // The renderer owns initialization so startup failures remain visible through IPC.
   await createMainWindow(server);
@@ -118,7 +131,8 @@ app.on("before-quit", (event) => {
   if (quitState === "closing") { return; }
   quitState = "closing";
   desktopMediaHost.reset();
-  void (controller?.close() ?? Promise.resolve())
+  void Promise.allSettled([controller?.close(), updates.close()])
+    .then(results => { for (const result of results) if (result.status === "rejected") console.error("Desktop shutdown failed", result.reason); })
     .finally(()=>desktopBrowserHost.reset())
     .catch((error: unknown) => console.error("Desktop host shutdown failed", error))
     .finally(() => { quitState = "closed"; app.quit(); });

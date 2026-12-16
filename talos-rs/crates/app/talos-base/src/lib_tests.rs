@@ -434,7 +434,7 @@ async fn personal_product_assembly_has_no_registration_or_managed_worker_authori
         config,
         Some(&test_migrations_dir()),
         Default::default(),
-        talos_types::NodeType::Personal,
+        crate::LocalProduct::AppServer,
         Default::default(),
     )
     .await
@@ -484,7 +484,7 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
         config,
         Some(&test_migrations_dir()),
         Default::default(),
-        talos_types::NodeType::Managed,
+        crate::LocalProduct::Server,
         Default::default(),
     )
     .await
@@ -518,7 +518,7 @@ async fn personal_build_rejects_server_composition_before_opening_storage() {
         config,
         Some(&workspace.join("missing-migrations")),
         Default::default(),
-        talos_types::NodeType::Managed,
+        crate::LocalProduct::Server,
         Default::default(),
     )
     .await

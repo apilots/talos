@@ -14,12 +14,25 @@ import type { DesktopBrowserRequest } from "@talos/sdk-app-server/desktop";
 import type { DesktopAppServerController } from "./app-server-controller";
 import type { DesktopAppIcons } from "./desktop-app-icons";
 import { assertDesktopRendererInvoke } from "./ipc-guard";
+import { DesktopUpdates, isUpdatePage } from "./desktop-updates";
 import { TALOS_IPC, type TalosRuntimeState } from "./ipc";
 
 export function registerDesktopIpcHandlers(
   runtime: DesktopAppServerController,
   appIcons: Pick<DesktopAppIcons, "setAppIcon">,
+  updates: Pick<DesktopUpdates, "check" | "install">,
 ): void {
+  ipcMain.handle(TALOS_IPC.updateCheck, event => ipcResponse(async () => {
+    assertProductRenderer(event);
+    if (isUpdatePage(event.sender.getURL())) await updates.check();
+    return null;
+  }, "Could not check for desktop updates."));
+  ipcMain.handle(TALOS_IPC.updateInstall, (event, locale: unknown) => ipcResponse(async () => {
+    assertProductRenderer(event);
+    if (!isUpdatePage(event.sender.getURL())) throw new Error("Updates require the packaged renderer");
+    await updates.install(typeof locale === "string" && locale.startsWith("zh"));
+    return null;
+  }, "Could not install the desktop update."));
   const browserPreviews = new PreviewBrowserHost(session => filePreviews.installSession(session), TALOS_IPC.previewBrowserState);
   const filePreviews = new FilePreviewProtocol(runtime, () => browserPreviews.clear());
   const cloudFetch = controlPlaneFetch(runtime);

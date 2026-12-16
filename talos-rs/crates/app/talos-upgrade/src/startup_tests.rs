@@ -33,6 +33,7 @@ async fn startup_runs_versioned_product_tasks_in_real_migration_order() {
 
     let error = run_startup_upgrades_for_version(
         StartupUpgradeParams {
+            product: crate::LocalProduct::Desktop,
             config: &config,
             storage: &storage,
             database_migration_dir: &migrations,
@@ -49,6 +50,7 @@ async fn startup_runs_versioned_product_tasks_in_real_migration_order() {
 
     let report = run_startup_upgrades_for_version(
         StartupUpgradeParams {
+            product: crate::LocalProduct::Desktop,
             config: &config,
             storage: &storage,
             database_migration_dir: &migrations,
@@ -180,6 +182,7 @@ async fn pending_legacy_artifact_repair_uses_canonical_waiting_action_after_priv
     fs::write(&artifact, &broken).unwrap();
     let error = run_startup_upgrades_for_version(
         StartupUpgradeParams {
+            product: crate::LocalProduct::Desktop,
             config: &config,
             storage: &storage,
             database_migration_dir: &migrations,
@@ -200,6 +203,7 @@ async fn pending_legacy_artifact_repair_uses_canonical_waiting_action_after_priv
     fs::write(&artifact, format!("{complete}\n")).unwrap();
     let report = run_startup_upgrades_for_version(
         StartupUpgradeParams {
+            product: crate::LocalProduct::Desktop,
             config: &config,
             storage: &storage,
             database_migration_dir: &migrations,
