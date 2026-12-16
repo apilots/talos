@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { MemoryRouter } from "react-router-dom";
@@ -23,7 +23,7 @@ beforeEach(() => {
   mocks.list.mockReturnValue({ data: { pages: [{ data: [], total: 0 }] } });
   mocks.computers.mockReturnValue({ quickNodes, total: 9, select: vi.fn() });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 async function show(locale = "en") {
   const i18n = createInstance();
@@ -88,4 +88,69 @@ it.each([true, false])("uses Desktop-only runtime authority consistently in rail
 it("leaves sidebar presentation to application navigation", async () => {
  const { container } = await show();
  expect(container.querySelector('[aria-controls="talos-sidebar"]')).toBeNull();
+});
+
+
+it.each(["en", "zh-CN"])("offers an available Desktop update only after a check (%s)", async locale => {
+  vi.stubEnv("VITE_TALOS_DESKTOP", "1");
+  const install = vi.fn().mockResolvedValue(undefined);
+  const unsubscribe = vi.fn();
+  const updates = { check: vi.fn().mockResolvedValue({ version: "0.1.21-1", progress: null }), install, onChange: vi.fn(() => unsubscribe) };
+  vi.stubGlobal("talos", { updates });
+  const { unmount } = await show(locale);
+  const name = locale === "en" ? "Update to Talos Desktop 0.1.21-1" : "升级到 Talos Desktop 0.1.21-1";
+  const button = await screen.findByRole("button", { name });
+  expect(install).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(install).toHaveBeenCalledExactlyOnceWith(locale);
+  unmount();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("does not expose updates to the web build", async () => {
+  vi.stubEnv("VITE_TALOS_DESKTOP", "0");
+  const check = vi.fn();
+  vi.stubGlobal("talos", { updates: { check } });
+  await show();
+  expect(check).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /Talos Desktop/ })).not.toBeInTheDocument();
+});
+
+it("leaves no button when current and ignores clicks while a download is active", async () => {
+  vi.stubEnv("VITE_TALOS_DESKTOP", "1");
+  type State = { version: string; progress: number | null } | null;
+  let publish!: (state: State) => void;
+  const install = vi.fn();
+  vi.stubGlobal("talos", { updates: {
+    check: () => Promise.resolve(null),
+    install,
+    onChange(handler: typeof publish) { publish = handler; return () => undefined; },
+  } });
+  await show();
+  expect(screen.queryByRole("button", { name: /Talos Desktop/ })).not.toBeInTheDocument();
+  act(() => publish({ version: "0.1.21", progress: 45 }));
+  const button = screen.getByRole("button", { name: "Downloading Talos Desktop 0.1.21 · 45%" });
+  expect(button).toHaveTextContent("45%");
+  fireEvent.click(button);
+  expect(install).not.toHaveBeenCalled();
+  act(() => publish(null));
+  expect(screen.queryByRole("button", { name: /Talos Desktop/ })).not.toBeInTheDocument();
+});
+
+it("ignores a stale update check after a download finishes", async () => {
+  vi.stubEnv("VITE_TALOS_DESKTOP", "1");
+  type State = { version: string; progress: number | null };
+  let publish!: (state: State) => void;
+  let resolve!: (state: State) => void;
+  const check = () => new Promise<State>(done => { resolve = done; });
+  vi.stubGlobal("talos", { updates: {
+    check, onChange(handler: typeof publish) { publish = handler; return () => undefined; },
+  } });
+  await show();
+  act(() => publish({ version: "0.1.22", progress: null }));
+  await act(async () => {
+    resolve({ version: "0.1.22", progress: 45 });
+    await Promise.resolve();
+  });
+  expect(screen.getByRole("button", { name: "Update to Talos Desktop 0.1.22" })).toHaveAttribute("aria-disabled", "false");
 });

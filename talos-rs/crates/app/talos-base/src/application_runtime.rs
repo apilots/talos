@@ -65,7 +65,20 @@ pub(crate) async fn build_application_runtime_with_policy(
         project_store_impl,
         file_service,
         event_service,
-    } = build_product_stores(&config, migration_dir).await?;
+    } = build_product_stores(
+        &config,
+        migration_dir,
+        match node_type {
+            talos_types::NodeType::Managed => crate::LocalProduct::Server,
+            talos_types::NodeType::Personal
+                if registration_policy == crate::ComputerRegistration::LocalOnly =>
+            {
+                crate::LocalProduct::Tui
+            }
+            talos_types::NodeType::Personal => crate::LocalProduct::app_server(),
+        },
+    )
+    .await?;
     file_service.reconcile_incomplete().await?;
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
@@ -539,6 +552,7 @@ struct ProductStores {
 async fn build_product_stores(
     config: &Config,
     migration_dir: Option<&Path>,
+    product: crate::LocalProduct,
 ) -> TalosResult<ProductStores> {
     let storage_connection = application_storage::connect_application_storage(config).await?;
     talos_fs::with_file_lock(
@@ -553,6 +567,7 @@ async fn build_product_stores(
                 }
             };
             talos_upgrade::run_startup_upgrades(talos_upgrade::StartupUpgradeParams {
+                product,
                 config,
                 storage: &storage_connection,
                 database_migration_dir: migration_dir,
@@ -595,7 +610,7 @@ pub(crate) async fn build_product_runtime(
     config: Config,
     migration_dir: Option<&Path>,
 ) -> TalosResult<super::TalosProductRuntime> {
-    let stores = build_product_stores(&config, migration_dir).await?;
+    let stores = build_product_stores(&config, migration_dir, crate::LocalProduct::Tui).await?;
     use talos_store::node::AgentNodeStore;
     let embedded = stores
         .node_store

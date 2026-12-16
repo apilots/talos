@@ -5,6 +5,7 @@ import {
   type DesktopMainAppServerBridge,
 } from "@talos/sdk-app-server/desktop-main";
 
+import { versionBlockReader, type VersionBlock } from "./version-block-reader";
 import type { TalosRuntimeState } from "./ipc";
 
 export interface AppServerBridge {
@@ -38,6 +39,7 @@ export interface DesktopAppServerControllerOptions extends AppServerClientOption
   restartDelayMs?: number;
   /** Enable host enrollment only for the packaged Desktop composition. */
   desktopHost?: boolean;
+  onVersionBlock?: (block: VersionBlock) => void;
 }
 
 interface SubscriptionReplayState {
@@ -59,6 +61,7 @@ export class DesktopAppServerController {
   private runtimeState?: TalosRuntimeState;
   private reconnecting?: Promise<void>;
   private closed = false;
+  private versionBlock?: Error;
   private subscriptionEpoch = 0;
   private subscriptionAccount?: { token: string; userId: string };
   private subscriptionAccountRequest?: { token: string; response: Promise<string> };
@@ -68,6 +71,7 @@ export class DesktopAppServerController {
   constructor(private readonly options: DesktopAppServerControllerOptions) {}
 
   async connect(): Promise<AppProtocol.InitializeResponse> {
+    if (this.versionBlock) throw this.versionBlock;
     if (this.initializeResponse) {
       // A reloaded renderer has a new listener but the same native runtime.
       // Replay its current health, including errors, rather than inferring ready.
@@ -160,6 +164,7 @@ export class DesktopAppServerController {
   }
 
   private ensureBridge(): AppServerBridge {
+    if (this.versionBlock) throw this.versionBlock;
     if (this.bridge) {
       return this.bridge;
     }
@@ -189,8 +194,16 @@ export class DesktopAppServerController {
     bridge.onEvent((event) => { if (this.bridge === bridge) this.handleEvent(event); });
     bridge.onSubscriptionTerminated((notification) => { if (this.bridge === bridge) this.handleSubscriptionTerminated(notification); });
     bridge.onError((error) => { if (this.bridge === bridge) this.handleError(error); });
-    bridge.onExit((status) => { if (this.bridge === bridge) this.handleExit(status); });
+    const version = versionBlockReader(block => {
+      if (!this.closed) this.options.onVersionBlock?.(block);
+    });
+    bridge.onExit(status => {
+      if (this.bridge !== bridge) return;
+      this.handleExit(status);
+      if (status.code === 78) version.blocked();
+    });
     bridge.onStderr((chunk) => {
+      version.stderr(chunk);
       if (chunk.trim()) {
         console.error("App-server diagnostics:", chunk.trim());
       }
@@ -205,7 +218,9 @@ export class DesktopAppServerController {
       this.options.bridgeFactory ??
       ((options: AppServerClientOptions): DesktopMainAppServerBridge =>
         createDesktopMainAppServerBridge(options));
-    return bridgeFactory(this.options);
+    return bridgeFactory(this.options.desktopHost
+      ? { ...this.options, args: ["--desktop-host", ...(this.options.args ?? [])] }
+      : this.options);
   }
 
   private handleEvent(event: AppProtocol.TimelineEvent): void {
@@ -259,6 +274,11 @@ export class DesktopAppServerController {
       return;
     }
 
+    if (status.code === 78) {
+      this.versionBlock = new Error("The shared Talos data directory requires a compatible version.");
+      this.emitRuntimeState("error", this.versionBlock.message);
+      return;
+    }
     const message = `app-server exited: code=${status.code ?? "null"} signal=${status.signal ?? "null"}`;
     this.emitRuntimeState("restarting", message);
     const recovery = this.restartAndReplay().finally(() => {

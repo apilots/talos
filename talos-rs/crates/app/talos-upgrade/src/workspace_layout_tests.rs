@@ -38,6 +38,7 @@ async fn run_workspace_upgrade_at_version(
         &tasks,
         existing,
         current_version,
+        crate::LocalProduct::Desktop,
     )?
     .run()
     .await

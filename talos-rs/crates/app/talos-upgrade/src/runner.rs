@@ -12,7 +12,9 @@ use talos_config::{Config, TalosPaths};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::FileSystem;
 
+use clients::LocalProduct;
 mod cleanup;
+pub(crate) mod clients;
 use cleanup::UpgradeCleanupState;
 
 const STATE_SCHEMA_VERSION: u32 = 1;
@@ -121,6 +123,10 @@ pub struct UpgradeRunReport {
 struct UpgradeState {
     schema_version: u32,
     product_version: Version,
+    #[serde(default)]
+    products: BTreeSet<LocalProduct>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_version: Option<Version>,
     tasks: BTreeMap<String, UpgradeTaskState>,
 }
 
@@ -129,6 +135,8 @@ impl UpgradeState {
         Self {
             schema_version: STATE_SCHEMA_VERSION,
             product_version,
+            products: BTreeSet::new(),
+            pending_version: None,
             tasks: BTreeMap::new(),
         }
     }
@@ -162,6 +170,7 @@ pub(crate) struct ProductUpgradeRunner<'a> {
     tasks: &'a [Box<dyn UpgradeTask>],
     existing_installation: bool,
     current_version: Version,
+    product: LocalProduct,
 }
 
 impl<'a> ProductUpgradeRunner<'a> {
@@ -171,12 +180,14 @@ impl<'a> ProductUpgradeRunner<'a> {
         tasks: &'a [Box<dyn UpgradeTask>],
         existing_installation: bool,
         current_version: &str,
+        product: LocalProduct,
     ) -> TalosResult<Self> {
         Ok(Self {
             database_pool,
             config,
             tasks,
             existing_installation,
+            product,
             current_version: parse_version(current_version, "current Talos product version")?,
         })
     }
@@ -194,6 +205,7 @@ impl UpgradeRunner for ProductUpgradeRunner<'_> {
             &self.current_version,
             self.tasks,
             self.existing_installation,
+            self.product,
         )
         .await;
         if let Err(error) = &result {
@@ -210,6 +222,7 @@ async fn run_with_paths(
     current_version: &Version,
     tasks: &[Box<dyn UpgradeTask>],
     existing_installation: bool,
+    product: LocalProduct,
 ) -> TalosResult<UpgradeRunReport> {
     let ordered_tasks = validate_and_order_tasks(tasks)?;
     let task_target_ceiling = task_target_ceiling(current_version);
@@ -395,13 +408,16 @@ async fn run_with_paths(
         report.applied.push(definition.id.to_string());
     }
 
-    if &installed_version != current_version {
+    // Preserve all participating products when a host advances the shared version.
+    let first_use = state.products.insert(product);
+    if first_use || &installed_version != current_version || state.pending_version.is_some() {
+        state.pending_version = None;
         state.product_version = current_version.clone();
         write_state(&state_path, &state)?;
         tracing::info!(
             previous_version = %installed_version,
             current_version = %current_version,
-            "Talos product upgrade version advanced"
+            ?product, "Talos product version and participants recorded"
         );
     }
     cleanup::run(&ordered_tasks, &context, &state_path, &mut state).await;

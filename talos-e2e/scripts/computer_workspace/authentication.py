@@ -65,6 +65,13 @@ def run(cluster):
         require(lease and desktop_lease() == lease and registered_host() == node_id,
                 'CLI replaced or disconnected the Desktop registration')
         proof('terminal_preserves_live_desktop_lease')
+        server = json.loads((cluster.server_home / 'upgrades/state.json').read_text())
+        local = json.loads((home / 'upgrades/state.json').read_text())
+        require(server['products'] == ['server'], 'Server home recorded the wrong product')
+        require(set(local['products']) == {'desktop', 'tui'}, 'Shared home lost a client')
+        require(server['product_version'] == local['product_version'], 'Unexpected product version mismatch')
+        require('pending_version' not in server and 'pending_version' not in local, 'Upgrade did not finish')
+        proof('shared_home_records_participating_products')
     finally:
         host.close()
     config_file = home / 'conf/talos.yaml'

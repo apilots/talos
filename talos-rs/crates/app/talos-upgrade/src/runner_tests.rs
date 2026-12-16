@@ -100,9 +100,16 @@ async fn run_at_version(
         database_pool: &pool,
         paths: &paths,
     })?;
-    ProductUpgradeRunner::for_version(config, &pool, tasks, existing, current_version)?
-        .run()
-        .await
+    ProductUpgradeRunner::for_version(
+        config,
+        &pool,
+        tasks,
+        existing,
+        current_version,
+        LocalProduct::Desktop,
+    )?
+    .run()
+    .await
 }
 
 #[tokio::test]
@@ -217,6 +224,30 @@ async fn tasks_run_when_their_target_version_is_reached() {
     );
     assert!(temp.path().join("first-ran").is_file());
     assert!(temp.path().join("second-ran").is_file());
+}
+
+#[tokio::test]
+async fn completed_upgrade_preserves_participants_and_clears_the_pending_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = test_config(temp.path());
+    let first = run_at_version(&config, "0.1.21", &[], fresh_install)
+        .await
+        .unwrap();
+    let mut state = load_state(&first.state_path).unwrap().unwrap();
+    state.products.insert(LocalProduct::Tui);
+    state.pending_version = Some(Version::new(0, 1, 22));
+    write_state(&first.state_path, &state).unwrap();
+
+    run_at_version(&config, "0.1.22", &[], legacy_install)
+        .await
+        .unwrap();
+    let state = load_state(&first.state_path).unwrap().unwrap();
+    assert_eq!(state.pending_version, None);
+    assert_eq!(state.product_version, Version::new(0, 1, 22));
+    assert_eq!(
+        state.products,
+        BTreeSet::from([LocalProduct::Desktop, LocalProduct::Tui])
+    );
 }
 
 #[tokio::test]

@@ -33,6 +33,7 @@ use talos_types::{
     SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest, SubagentSnapshot,
     SubagentSpawnResult, WaitSubagentRequest,
 };
+pub use talos_upgrade::{ClientAccess, LocalProduct};
 use tracing::info;
 
 #[cfg(feature = "server")]

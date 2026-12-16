@@ -9,7 +9,9 @@ import type {
 import type { TalosWebClient } from "./client";
 import type { AppIconDesktopBridge } from "@/shared/app-icons/catalog";
 
-type ProductDesktopBridge = DesktopRendererBridge & Partial<AppIconDesktopBridge>;
+import type { DesktopUpdateBridge } from "../../../../shared/desktop-updates";
+
+type ProductDesktopBridge = DesktopRendererBridge & Partial<AppIconDesktopBridge & DesktopUpdateBridge>;
 
 interface DesktopWindow {
   talos?: ProductDesktopBridge;

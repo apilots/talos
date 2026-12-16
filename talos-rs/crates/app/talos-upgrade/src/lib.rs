@@ -20,10 +20,12 @@ mod workspace_layout;
 pub use database_migration::DatabaseMigrationReport;
 pub use execution_history::run_worker_execution_upgrade;
 pub use preparation::{BeforeConfigLoadReport, RuntimeResourcesReport};
+pub use runner::clients::{ClientAccess, LocalProduct};
 pub use runner::UpgradeRunReport;
 
 /// Inputs for the serial upgrade boundary executed before runtime assembly.
 pub struct StartupUpgradeParams<'a> {
+    pub product: LocalProduct,
     pub config: &'a Config,
     pub storage: &'a Arc<SqliteStorage>,
     pub database_migration_dir: &'a Path,
@@ -127,6 +129,7 @@ async fn run_startup_upgrades_for_version(
         &tasks,
         existing_installation,
         current_version,
+        params.product,
     )?
     .run()
     .await?;

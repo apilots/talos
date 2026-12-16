@@ -1,7 +1,12 @@
 import type { AppProtocol } from "@talos/sdk-core";
 import type { AppIconDesktopBridge } from "../../shared/app-icons";
 
+import type { DesktopUpdateBridge } from "../../shared/desktop-updates";
+
 export const TALOS_IPC = {
+  updateCheck: "talos:update-check",
+  updateInstall: "talos:update-install",
+  updateChanged: "talos:update-changed",
   browserRequest: "talos:browser-workspace-request",
   browserState: "talos:browser-workspace-state",
   desktopFrame:"talos:desktop-frame",
@@ -27,7 +32,7 @@ export const TALOS_IPC = {
 export type {  TalosRuntimeState } from "@talos/sdk-app-server/desktop";
 import type { TalosRuntimeState } from "@talos/sdk-app-server/desktop";
 
-export interface TalosDesktopBridge extends AppIconDesktopBridge {
+export interface TalosDesktopBridge extends AppIconDesktopBridge, DesktopUpdateBridge {
   preview: import("@talos/sdk-app-server/desktop").DesktopPreviewBridge;
   browserWorkspace: import("@talos/sdk-app-server/desktop").DesktopBrowserBridge;
   onDesktopFrame(handler:(frame:AppProtocol.DesktopMediaFrame)=>void):()=>void;
