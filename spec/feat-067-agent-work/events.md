@@ -1,83 +1,86 @@
-# 2 · Work events and source identity
+# 2 · Work triggers and lifecycle events
 
 [Agent Work](design.md) · [Owner #295](https://github.com/apilots/talos/issues/295) · [Transport #292](https://github.com/apilots/talos/issues/292) · [Continuation](continuation.md)
 
-## One source per event
+## Why did A start a new Turn?
 
-`WorkEvent.source` identifies **who acted**. `WorkEvent.kind` describes **what happened**. Each source carries the identity needed to verify it. A Turn locates an Agent action. A grant permits an operation. Neither becomes a sender.
+**B can send a message, or A can arrange its own follow-up.** Both paths use the same Session queue. Inspect the operation that requested the Turn to tell them apart.
 
 ```mermaid
 flowchart TD
-    U["User U authorizes a task"] --> A["Agent A sends message M"]
-    A -->|"Message ID"| D["System records delivery of M"]
-    D --> B["Agent B executes"]
-    B --> F["Committed Turn fact for B"]
-    F --> C["System records work completion"]
-    C --> N["System posts a notice"]
-    C --> W["System queues a continuation"]
-    W --> A2["Agent A makes a new decision"]
+    B["B chooses to send a message"] --> Send["Verify B and authorize the send"]
+    Send --> Agent["Agent · B's identity and message reference"]
+    Fact["B's committed execution facts"] --> Check{"Work criteria satisfied?"}
+    Check -->|"Yes"| Done["WorkEventKind · Completed"]
+    Done --> Wait{"A registered an eligible Wake?"}
+    Wait -->|"Yes"| Claim["Claim A's continuation once"]
+    Claim --> Auto["Continuation · registered ID"]
+    Wait -->|"No"| Passive["No automatic Turn"]
+    Agent --> Q["Checked Session queue for A"]
+    Auto --> Q
+    Q --> T["Admit a fresh Turn when eligible"]
 ```
 
-### Proposed data contract
+| `WorkTriggerSource` | Business meaning | Verified reference |
+| --- | --- | --- |
+| `User` | A person requests work or selects a follow-up. | Authenticated request and user ID |
+| `Agent` | An Agent chooses to send a message or delegate work during its Turn. | AgentRef and immutable message linked to the originating Session, Turn and invocation |
+| `Continuation` | A previously registered follow-up requests a Turn when its condition is met. | Claimed continuation ID, wait revision and matching outcome references |
+| `Automation` | A configured job directly requests execution. | Job and scheduled occurrence |
+| `External` | A verified integration directly requests work within a configured responsibility. | Integration and external event ID |
+
+### Proposed contract
 
 ```rust
-enum WorkEventSource {
-    User { user_id: UserId },
-    Agent { agent: AgentRef, turn: AgentTurnRef },
-    System { component: SystemComponent },
-    Automation { job_id: JobId },
-    External { integration_id: IntegrationId },
+enum WorkTriggerSource {
+    User(UserId),
+    Agent(AgentRef),
+    Continuation(ContinuationId),
+    Automation(JobId),
+    External(IntegrationId),
 }
 
 struct WorkEvent {
     id: WorkEventId,
     work_id: WorkId,
-    source: WorkEventSource,
     kind: WorkEventKind,
     cause_id: Option<WorkEventId>,
     occurred_at: Timestamp,
 }
 ```
 
-`WorkEventKind` carries the data specific to the change, such as a message ID, result reference or pending action. Keep ordering, objective revision, deduplication keys and authority references in the owning records described in [persistence](recovery.md). The event has one source on disk and on the wire. Reject absent, unknown or forged sources. Never infer identity from a message prefix.
+Bind one `WorkTriggerSource` to each executable Agent Work request. Persist it with the dispatch intent and preserve it through enqueue, admission and recovery. Resolve the associated evidence from the referenced records. The trusted adapter derives the source. Reject missing, unknown or forged values. A grant authorizes an effect and a Turn supplies execution context.
 
-| Action | `source` | What proves it |
-| --- | --- | --- |
-| U explicitly mentions B | `User` | Authenticated structured request |
-| A delegates, asks a question or sends a follow-up | `Agent` | Admitted Agent, Session and Turn, plus the recorded invocation when applicable |
-| The delivery service accepts A's message | `System` | Delivery receipt referencing A's immutable message |
-| The work owner confirms B met the objective | `System` | Committed Worker cursor, execution binding and evidence for this revision |
-| A registered follow-up wakes A | `System` | Authorized one-shot continuation and matching outcome |
-| A scheduled check fires | `Automation` | Job and occurrence record |
-| A repository reports a check | `External` | Authenticated integration and external event ID |
+`WorkEventKind` describes what happened to the work, including progress, completion, failure and cancellation. A lifecycle fact can exist with **zero** execution requests. Keep its evidence, revision and deduplication key in the [work records](recovery.md). A [Session delivery receipt](communication.md) describes transport. Neither a receipt nor a completion fact needs a trigger field. Preserve authorship on the immutable message. Use `cause_id` for a preceding work event and retain the full outcome set on an `All` wait.
 
-### Example — a message and its receipt
+### Same result, different requests
 
-The following JSON excerpts show only the fields relevant to attribution. The receipt points to the original event through `cause_id`. Both reference the same immutable message in [#292](communication.md).
+These illustrative dispatch excerpts show two independent cases. Both target A after A1 ends.
 
 ```json
 [
   {
-    "id": "e1",
-    "source": {
+    "target_session_id": "session-a",
+    "trigger_source": {
       "type": "Agent",
-      "agent": { "node_id": "local", "agent_id": "a" },
-      "turn": { "session_id": "s1", "turn_id": "t1" }
+      "agent": { "node_id": "local", "agent_id": "b" }
     },
-    "kind": { "type": "MessageSent", "message_id": "m1" }
+    "message_id": "message-b7"
   },
   {
-    "id": "e2",
-    "source": { "type": "System", "component": "SessionDelivery" },
-    "kind": { "type": "DeliveryAccepted", "message_id": "m1" },
-    "cause_id": "e1"
+    "target_session_id": "session-a",
+    "trigger_source": {
+      "type": "Continuation",
+      "continuation_id": "review-after-fix"
+    },
+    "outcome_event_ids": ["work-b-completed"]
   }
 ]
 ```
 
-Forwarding unchanged content preserves message `m1` and its author A. A rewrite gets a fresh message ID and the actual author's identity. A standalone Session send can exist without any work event. Use its immutable delivery reference when no earlier work event exists.
-
-If a schedule starts a Turn and the Agent then sends a message, the schedule event has source `Automation` and the send has source `Agent`. The same rule applies when the target is another authorized Session owned by that Agent. Same-Session echoes remain forbidden. A status message from B alone cannot establish completion or authorize a wake.
+- **B asks A to review.** B explicitly invokes a permitted send. Its message remains authored by B even if a schedule started B's Turn. Text such as “done” cannot prove completion, satisfy a wait or claim a continuation. Ordinary approval, scope, cycle and hop checks still apply.
+- **A arranged a review in advance.** The work owner verifies the result and claims A's registered `Wake`. B need not send a message. B remains the executor and the result retains its original author. Only the claimed continuation can use the reserved return route.
+- **A only requested a notice.** Display the verified result without an execution trigger. If the user later selects “Review”, that new request has source `User`.
 
 ## Deriving a business outcome
 
@@ -107,9 +110,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    U["Explicit user request"] --> G["Verify source and bound scope"]
+    U["Explicit user request"] --> G["Verify evidence and scope"]
     A["Agent-authored message"] --> G
-    J["Worker settlement"] --> G
+    J["Committed execution fact"] --> G
     T["Scheduled occurrence"] --> G
     X["Verified external event"] --> G
     G --> D{"Authorized and unseen?"}
@@ -118,7 +121,7 @@ flowchart TD
     R -->|"No"| Ignore["No work effect"]
     R -->|"Yes"| Change{"Meaningful change?"}
     Change -->|"No"| Quiet["Update observation only"]
-    Change -->|"Yes"| Event["Commit WorkEvent and evaluate policy"]
+    Change -->|"Yes"| Event["Commit work fact and evaluate policy"]
 ```
 
 Only configured repositories, branches, checks and event types can create or update proactive work. A configured schedule may reuse the existing automation clock. Goal owns pursuit of a Session objective, Loop owns periodic activation, and a continuation waits for a specific work outcome. One input must have a single activation owner. Do not let a Loop tick and a work change independently wake the same Session for the same observation.

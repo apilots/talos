@@ -18,14 +18,14 @@ sequenceDiagram
     W->>B: Admit work in B's execution Session
     B-->>W: Committed fix and evidence
     W->>W: Verify result and claim review once
-    W->>A: Queue result in original Session
+    W->>A: Queue review via Continuation
     Note over A: A2 reviews the fix
     A->>W: Delegate to C and register summary
     W-->>A: Durable receipt
     Note over A: A2 ends
     W->>C: Admit regression check
     C-->>W: Committed test results
-    W->>A: Queue summary request
+    W->>A: Queue summary via Continuation
     Note over A: A3 inspects evidence
     A-->>U: Report the fix and test outcome
 ```
@@ -55,7 +55,9 @@ This trace assumes the user's grant covers each delegation. The original Turn is
 | `AskUser` | Show the result and choices such as review, request more information or stop | Only a later explicit choice may submit new work |
 | `Wake` | Queue the authorized next instruction with bounded evidence | One fresh Turn when eligible |
 
-The wake has [source](events.md) `System` and refers to the triggering work event. If the awakened Agent sends a message, that new event has source `Agent` bound to its new Turn. Neither event inherits user identity.
+Only `Wake` creates an automatic execution request with [`WorkTriggerSource::Continuation`](events.md). The registered condition selects the outcome to wait for. The continuation ID identifies why A starts again. If A2 then delegates to C, C's request has source `Agent(A)`. A user choosing a follow-up on an `AskUser` card initiates a `User` request.
+
+An independently authorized message from B can reach A before or after the registered wake. Preserve each operation's own identity and deduplication key. A message cannot claim the wait, and handling a completion must never synthesize a second send on B's behalf. If the user only wants automatic review, register one wake and skip any redundant executable completion message.
 
 A model can request a narrower action. It cannot grant itself a wake, new scope or additional delegation. A business question after completion belongs to the work card. A live tool approval remains bound to the exact original Session, Turn and action through [user action resume](../../talos-rs/crates/orchestration/service/src/turn/user_action_resume.rs). An unrelated work item can continue. Use a form for non-secret parameters and a trusted sign-in surface for credentials, codes and passkeys.
 
@@ -71,8 +73,8 @@ flowchart TD
     D -->|"Wake"| G{"Origin still authorized?"}
     G -->|"No"| S["Block or cancel with reason"]
     G -->|"Yes"| B["Build bounded input"]
-    B --> T["Normal Session queue"]
-    U --> T
+    B -->|"Continuation"| T["Normal Session queue"]
+    U -->|"User"| T
 ```
 
 ### Two different kinds of waiting
@@ -99,7 +101,7 @@ sequenceDiagram
 
 ## What survives history compaction
 
-Persist `WorkContinuation` with its ID, original Agent and Session generation, optional source work and objective revision, originating Turn if any, exact target work revisions, trigger, action, bounded next instruction, authority reference, chain and remaining budget. Distinguish objective revision from row version. Routine progress increments the row version only. Changing the goal invalidates pending instructions tied to an earlier objective.
+Persist `WorkContinuation` with its ID, original Agent and Session generation, optional source work and objective revision, originating Turn if any, exact target work revisions, outcome condition, action, bounded next instruction, authority reference, chain and remaining budget. Distinguish objective revision from row version. Routine progress increments the row version only. Changing the goal invalidates pending instructions tied to an earlier objective.
 
 ```mermaid
 flowchart TD
