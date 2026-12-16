@@ -3,6 +3,10 @@ import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { useProductScope } from "../computers/hooks";
 import { getTalosClient } from "@/shared/api/client";
 
+function workerUnavailable(error: unknown) {
+  return error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.ServiceUnavailable;
+}
+
 export function agentPath(ref: AppProtocol.AgentRef) {
   return `/agents/${encodeURIComponent(ref.nodeId)}/${encodeURIComponent(ref.agentId)}`;
 }
@@ -13,7 +17,8 @@ export function useAgentProviders(nodeId: string | undefined, online: boolean) {
     queryKey: ["talos", scope, "agent-providers", nodeId],
     queryFn: async () => (await getTalosClient({ nodeId })).agentProviders.list({ nodeId: nodeId! }),
     enabled: Boolean(nodeId) && online,
-    retry: false,
+    // A Computer can be listed as online before its execution route is ready.
+    retry: (count, error) => count < 4 && workerUnavailable(error),
     refetchOnWindowFocus: false,
     refetchInterval: ({ state }) => {
       if (state.status !== "success" || !state.data?.data.some(item => item.unavailableReason === "missingAdapter")) return false;
@@ -42,7 +47,7 @@ export function useAgent(ref?: AppProtocol.AgentRef, enabled = true) {
     queryKey: ["talos", scope, "agent", ref],
     queryFn: async () => (await getTalosClient({ service: "server" })).agents.read({ agentRef: ref! }),
     enabled: Boolean(ref) && enabled,
-    refetchInterval: query => query.state.error instanceof TalosApiError && query.state.error.code === AppProtocol.ErrorCode.ServiceUnavailable ? 5_000 : false,
+    refetchInterval: query => workerUnavailable(query.state.error) ? 5_000 : false,
     retry: false,
   });
 }

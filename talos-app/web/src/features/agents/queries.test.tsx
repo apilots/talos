@@ -112,3 +112,25 @@ it("refreshes a pending ACP installation and stops when ready or disconnected", 
     cache.clear();
   }
 });
+
+it("recovers provider choices during Worker registration and bounds retries", async () => {
+  vi.useFakeTimers();
+  const unavailable = new TalosApiError({ code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Worker is reconnecting", localization: null });
+  const ready = { data: [{ providerKind: "pi", available: true }] };
+  mocks.providers.mockRejectedValueOnce(unavailable).mockResolvedValueOnce(ready).mockRejectedValue(unavailable);
+  const cache = new QueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+  const { result, rerender, unmount } = renderHook((id: string) => useAgentProviders(id, true), { wrapper, initialProps: "a" });
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(1_100));
+    expect(result.current.data).toEqual(ready);
+    expect(result.current.isError).toBe(false);
+    rerender("b");
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(result.current.isError).toBe(true);
+    expect(mocks.providers).toHaveBeenCalledTimes(7);
+  } finally {
+    unmount();
+    cache.clear();
+  }
+});
