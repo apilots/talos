@@ -29,8 +29,8 @@ export function SettingsAgentProvidersSection() {
     queryFn: () => getAgentProvidersConfig(selectedId),
     enabled: Boolean(selectedId && selected?.available),
   });
-  const error = config.error ?? providers.error ?? (kind === "kernel" ? catalog.error : null);
-  const catalogUnavailable = kind !== "kernel" && catalog.error;
+  const error = config.error ?? providers.error ?? (available ? catalog.error : null);
+  const reason = provider?.unavailableReason ?? "unknown";
   return <section className="max-w-2xl space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <span className="flex min-w-0 items-center gap-2 text-sm text-muted">
@@ -45,10 +45,11 @@ export function SettingsAgentProvidersSection() {
     {!selected?.available ? <p className="text-sm text-muted">{t("offline")}</p>
       : providers.error ? null
       : providers.isLoading ? <p className="text-sm text-muted">{t("loading")}</p>
-      : !available || catalogUnavailable ? <p role="status" className="flex items-start gap-2 text-sm text-warning">
+      : !available && reason === "missingCli" ? <p role="status" className="flex items-start gap-2 text-sm text-warning">
         <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-        {available ? t("providerWarning.catalog", { cli }) : t(`providerWarning.${provider?.unavailableReason ?? "unknown"}`, { cli })}
+        {t("providerWarning.missingCli", { cli })}
       </p>
+      : !available ? <p role="status" className="text-sm text-muted">{t(`providerWarning.${reason}`, { cli })}</p>
       : !error && (!catalog.data || !config.data) ? <p className="text-sm text-muted">{t(catalog.isFetching || config.isLoading ? "loading" : "unavailable")}</p>
       : null}
     {selectedId && selected?.available && config.data && !config.error && (available || config.data.config[kind]) &&

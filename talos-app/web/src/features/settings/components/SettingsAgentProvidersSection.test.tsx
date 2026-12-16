@@ -119,6 +119,7 @@ it("shows only the selected unavailable provider's warning below the picker", as
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   await selectOption(picker, "Pi");
   expect(await screen.findByRole("status")).toHaveTextContent(/Install npm/);
+  expect(screen.getByRole("status")).not.toHaveClass("text-warning");
   expect(list).toHaveBeenCalledTimes(1);
   await selectOption(picker, "Talos");
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -136,14 +137,13 @@ it("keeps reset available when the selected provider is missing", async () => {
   }, target));
 });
 
-it("keeps raw ACP authentication payloads out of the provider details", async () => {
+it("shows the actual model request error for an installed ACP provider", async () => {
   renderWithQueryClient(<SettingsAgentProvidersSection />);
   await screen.findByRole("button", { name: /Alpha/ });
-  list.mockRejectedValue(new Error('Authentication required: {"authMethods":[{"type":"terminal"}]}'));
+  list.mockRejectedValue(new Error("Authentication required. Sign in to Codex."));
   await selectOption(screen.getByRole("combobox", { name: "Agent Provider" }), "Codex");
-  expect(await screen.findByRole("status")).toHaveTextContent("codex");
-  expect(screen.queryByText(/authMethods/)).not.toBeInTheDocument();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Authentication required. Sign in to Codex.");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
 it("reports a config request failure separately from a missing CLI", async () => {
