@@ -36,6 +36,7 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
         Some(migration_dir),
         crate::SessionOwnershipPolicy::default(),
         node_type,
+        Default::default(),
     )
     .await
 }
@@ -45,6 +46,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     migration_dir: Option<&Path>,
     session_ownership: crate::SessionOwnershipPolicy,
     node_type: talos_types::NodeType,
+    registration_policy: crate::ComputerRegistration,
 ) -> TalosResult<TalosApplicationRuntime> {
     #[cfg(not(feature = "server"))]
     if node_type == talos_types::NodeType::Managed {
@@ -351,9 +353,18 @@ pub(crate) async fn build_application_runtime_with_policy(
         worker.activate_mcp()?;
     }
     let worker_failures = tokio::sync::watch::channel(None).0;
-    let registration = if let (Some(worker), Some(worker_rpc), Some(runner)) =
-        (&worker, &worker_rpc, &config.agent_node.runner)
-    {
+    // A shared home can contain another host's runner. Leave it untouched.
+    let registration = if let (
+        crate::ComputerRegistration::Enabled,
+        Some(worker),
+        Some(worker_rpc),
+        Some(runner),
+    ) = (
+        registration_policy,
+        &worker,
+        &worker_rpc,
+        &config.agent_node.runner,
+    ) {
         let failures = worker_failures.clone();
         match talos_worker::RegisteredWorker::attach(
             worker,
@@ -382,6 +393,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     let worker_registration = Arc::new(tokio::sync::Mutex::new(registration));
     let host = Arc::new_cyclic(|host| super::application_host::ApplicationHost {
         self_weak: host.clone(),
+        registration_policy,
         computer_directory: Default::default(),
         registration_retirement: Default::default(),
         #[cfg(feature = "relay-client")]
@@ -431,9 +443,11 @@ pub(crate) async fn build_application_runtime_with_policy(
             }
         }));
     }
-    host.install_peer_access();
-    #[cfg(feature = "relay-client")]
-    host.refresh_product_relay().await?;
+    if registration_policy == crate::ComputerRegistration::Enabled {
+        host.install_peer_access();
+        #[cfg(feature = "relay-client")]
+        host.refresh_product_relay().await?;
+    }
     let native_job_host: Arc<dyn talos_service::NativeJobHost> =
         Arc::new(super::application_native_jobs::ApplicationNativeJobHost {
             host: Arc::downgrade(&host),

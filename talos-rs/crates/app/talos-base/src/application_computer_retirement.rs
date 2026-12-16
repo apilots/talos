@@ -35,6 +35,9 @@ impl ApplicationHost {
         computer: &'a str,
     ) -> agent_protocol::AgentFuture<'a, TalosResult<()>> {
         Box::pin(async move {
+            if self.registration_policy == crate::ComputerRegistration::LocalOnly {
+                return Ok(());
+            }
             let _retirement = self.registration_retirement.lock().await;
             let store = YamlConfigStore::new(self.config.source_path());
             if store

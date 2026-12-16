@@ -219,8 +219,9 @@ Agent in JSON-RPC `result.data` and that reads preserve the saved data. Scenario
 `17_multi_node`, and `18_computer_workspace` still
 use the configured Cloud fixture executable for isolated account setup.
 `11_auth/cloud_gateway` uses real device approval and personal Computer registration
-before restoring App-server/CLI sessions. It checks the owned model catalog and
-offline Auth rejection; no provider completion is required.
+before restoring App-server/CLI sessions. It checks that terminal execution
+preserves the live Desktop lease, reads the owned model catalog and rejects
+offline authentication. No provider completion is required.
 `09_app_server/computer_deletion` runs real Chrome, HTTP Gateway/Service/Store and
 node gRPC with an explicitly selected secretless upstream Auth contract fixture.
 It covers owner isolation, offline inspection, disable/enable, cancel/confirm,

@@ -67,8 +67,11 @@ login enrolls or restores this same Worker's personal UUID through the central
 Server. Registration does not replace the management runtime or its data.
 After persisting the Worker credential, Desktop publishes the Server-confirmed
 registration through the existing Computer directory before exposing its UUID.
-Rust stdio and embedded clients initialize the existing host registration lifecycle
-after verified login or cached-session restoration.
+Desktop restores registration after verified login or cached-session restoration.
+TUI and CLI use the in-process Gateway in local-only mode. They authenticate
+the account and execute on the embedded Worker without publishing a Computer,
+claiming a saved Desktop lease, or starting Product Relay. A shared Talos home
+does not transfer registration ownership to the terminal.
 Remote dispatch stays inside `agent-client`; credentials never reach the renderer.
 The production UI requires sign-in. Anonymous development keeps local execution
 without registering a cloud node.

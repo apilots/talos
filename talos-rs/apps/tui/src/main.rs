@@ -74,6 +74,7 @@ async fn create_embedded_client(
     let logging_options = talos_base::TalosServerOptions {
         logging_stdout: Some(false),
         session_ownership: Some(session_ownership),
+        computer_registration: talos_base::ComputerRegistration::LocalOnly,
         ..Default::default()
     };
     let app_server = talos_base::run_embedded_app_server(Some(&logging_options)).await?;
