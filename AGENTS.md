@@ -3,7 +3,7 @@
 Read [lessons from merged work](LESSONS.md) before starting a change.
 
 - Ask the maintainer when product intent, security boundaries or acceptance criteria are ambiguous.
-- Obtain explicit authorization before merging, publishing or deploying.
+- Obtain explicit authorization before an official product release or a deployment to production.
 - An explicit request to run tests or release acceptance authorizes use of the project's configured test credentials only as needed for those checks. Respect any narrower limits the user sets. Ask before using credentials outside that scope, and keep secrets out of logs and reports.
 - Keep tests, lint and Git hooks enabled throughout validation.
 - Run Rust tests with `just test -p <package>` (Nextest). Run frontend repository checks with `pnpm --dir talos-app check:repo`.
