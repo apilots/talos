@@ -117,7 +117,7 @@ identity to confirm the current definition and metadata before submitting
 any new changes. An identical delete can finish retiring the catalog entry
 after the Worker definition has already been removed.
 
-## Personal Worker enrollment
+## Standalone Worker enrollment
 
 An authenticated `POST /v1/computers/enrollment` on the management Server takes
 no parameters. Its non-cacheable data contains a secret `code` and Unix-second
@@ -126,9 +126,15 @@ The authoritative control plane holds only a digest and the issuing account ID
 for ten minutes. A Server restart invalidates pending codes. Issuance and
 redemption must reach the same Server instance.
 
-The personal Worker calls `AgentNodeManagement.RedeemWorkerEnrollment` over
+The standalone Worker calls `AgentNodeManagement.RedeemWorkerEnrollment` over
 trusted TLS with the code and its display name. The control plane consumes
 the code before creating a fresh outbound Computer owned by the issuer.
-The Worker stores its own credential and registers through the existing
-Personal Worker lifecycle. A failed or interrupted exchange may require
-a fresh code. Never log the code or pass it in a URL.
+The Worker saves its credential and registers as `Managed`. The Server owns
+the product session and sends Worker RPCs over the outbound Agent Connect
+stream. The account owns the Computer. Enrollment does not provision a Talo
+or give the Server control of the local systemd or launchd service.
+
+Desktop and TUI host their own product services and register as `Personal`.
+Only those hosts use Product Relay for cross-machine product requests.
+A failed or interrupted exchange may require a fresh code. Never log the
+code or pass it in a URL.

@@ -304,7 +304,6 @@ export TALOS_RESOURCE_DIR="${TALOS_RESOURCE_DIR:-${resource_dir}}"
 if [ "${binary}" = talos-worker ]; then
   unset TALOS_WORKER_CODE
   export TALOS_HOME="${TALOS_HOME:-${HOME}/.talos-worker}"
-  if [ "$#" -eq 0 ]; then set -- --personal; fi
 fi
 exec "${resource_dir}/bin/${binary}" "$@"
 EOF
@@ -599,7 +598,7 @@ Description=Talos Personal Worker
 [Service]
 Environment="TALOS_HOME=$(systemd_escape "${worker_home}")"
 Environment="PATH=$(systemd_escape "${user_path}"):/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
-ExecStart=:/bin/sh "$(systemd_escape "${launcher_target}")" --personal
+ExecStart=:/bin/sh "$(systemd_escape "${launcher_target}")"
 Restart=always
 RestartSec=5
 
@@ -620,7 +619,7 @@ write_launch_agent() {
 <dict>
   <key>Label</key><string>${service_name}</string>
   <key>ProgramArguments</key>
-  <array><string>$(xml_escape "${launcher_target}")</string><string>--personal</string></array>
+  <array><string>$(xml_escape "${launcher_target}")</string></array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>TALOS_HOME</key><string>$(xml_escape "${worker_home}")</string>

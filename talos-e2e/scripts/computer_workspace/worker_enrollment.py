@@ -1,4 +1,4 @@
-"""Redeem the authenticated owner's short-lived code on a signed-out personal Worker."""
+"""Redeem the authenticated owner's short-lived code on a signed-out standalone Worker."""
 import os
 from pathlib import Path
 import subprocess
@@ -28,7 +28,7 @@ def run(cluster):
     with log.open('wb') as output:
         subprocess.run([binary, '--setup'], env=env, check=True, timeout=60,
                        input=(ticket['code'] + '\n').encode(), stdout=output, stderr=subprocess.STDOUT)
-        process = subprocess.Popen([binary, '--personal'], env=env, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen([binary], env=env, stdin=subprocess.DEVNULL,
                                    stdout=output, stderr=subprocess.STDOUT)
         cluster.processes.append(process)
 
@@ -55,9 +55,33 @@ def run(cluster):
     require(credential.parent == home / 'conf' and credential.stat().st_mode & 0o777 == 0o600,
             'Insecure Worker credential location or permissions')
     require(not (home / 'auth/cloud-session.json').exists(), 'Worker saved an account login')
+    # Exercise the SDK's selected-Computer path, not just registration and heartbeat.
+    selected = node['nodeId']
+
+    def read(path):
+        status, response = http_json_response(cluster.url + '/v1/' + path, token=alice, computer_id=selected)
+        require(status == 200, f'Selected Worker {path} returned HTTP {status}')
+        return data(response)
+
+    require(Path(read('fs/directory')['directory']['path']) == home, 'Directory resolved on the wrong host')
+    require(Path(read('workspace/info')['userWorkspaceDir']).is_relative_to(home), 'Wrong Workspace host')
+    require(read('models')['models'], 'Missing Worker model catalog')
+    require(http_json_response(cluster.url + '/v1/fs/directory', token=bob, computer_id=selected)[0] == 404,
+            'Another account could route to the Worker')
+    marker = home / 'enrollment-test'
+    data(http(cluster.url + '/v1/fs/directory',
+              {'nodeId': selected, 'parent': str(home), 'name': marker.name}, alice))
+    require(marker.is_dir(), 'Directory write did not reach the Worker')
+    saved_credential = credential.read_bytes()
     cluster.stop(process)
-    process = cluster.start_process('personal-restart', [binary, '--personal'], env)
+    with log.open('ab') as output:
+        subprocess.run([binary, '--setup'], env=env, check=True, timeout=60,
+                       input=b'\n', stdout=output, stderr=subprocess.STDOUT)
+    require(credential.read_bytes() == saved_credential, 'Setup replaced the Worker credential')
+    process = cluster.start_process('personal-restart', [binary], env)
     require(wait_for(online, 'Personal Worker restart')['nodeId'] == node['nodeId'], 'Restart changed identity')
+    require(Path(read('fs/directory')['directory']['path']) == home and marker.is_dir(),
+            'Restart lost the selected Worker workspace')
     require(all(value not in log.read_text() for value in (ticket['code'], credential.read_text().strip(), alice)),
             'Registration leaked credentials')
     print('CASE owner_bound_personal_worker PASS available=true replay=false restart=true', flush=True)

@@ -44,9 +44,12 @@ def http_json_response(
     *,
     method: str | None = None,
     cafile: str | None = None,
+    computer_id: str | None = None,
 ) -> tuple[int, Any]:
     """Perform a proxy-bypassed JSON HTTP request and return `(status, parsed_body)`."""
     headers = {"Content-Type": "application/json"}
+    if computer_id:
+        headers["x-talos-computer"] = computer_id
     if token:
         headers["Authorization"] = f"Bearer {token}"
     data = None if body is None else json.dumps(body).encode()

@@ -3,33 +3,22 @@ use std::path::Path;
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use talos_types::NodeType;
-
 #[path = "standalone_enrollment.rs"]
 mod enrollment;
 
-pub async fn run() -> TalosResult<()> {
-    start(NodeType::Managed).await
-}
-
-/// A native personal Worker always declares Personal on registration and reconnect.
-pub async fn run_personal() -> TalosResult<()> {
-    start(NodeType::Personal).await
-}
-
 /// Return false only when a fresh installation needs a one-time code.
-pub async fn setup_personal(code: &str) -> TalosResult<bool> {
+pub async fn setup_standalone(code: &str) -> TalosResult<bool> {
     talos_upgrade::prepare_before_config_load()?;
     let mut config = Config::load()?;
     validate_standalone(&config)?;
     enrollment::setup(&mut config, code).await
 }
 
-async fn start(node_type: NodeType) -> TalosResult<()> {
+pub async fn run() -> TalosResult<()> {
     talos_upgrade::prepare_before_config_load().inspect_err(talos_logging::report_error)?;
     let config = Config::load().inspect_err(talos_logging::report_error)?;
     let _log_guard = init_logging(&config).inspect_err(talos_logging::report_error)?;
-    run_with_config(config, node_type)
+    run_with_config(config)
         .await
         .inspect_err(talos_logging::report_error)
 }
@@ -44,7 +33,7 @@ fn validate_standalone(config: &Config) -> TalosResult<()> {
     config.agent_node.validate(&config.gateway)
 }
 
-async fn run_with_config(config: Config, node_type: NodeType) -> TalosResult<()> {
+async fn run_with_config(config: Config) -> TalosResult<()> {
     validate_standalone(&config)?;
     config.agent_node.runner.as_ref().ok_or_else(|| {
         TalosError::new(
@@ -52,7 +41,7 @@ async fn run_with_config(config: Config, node_type: NodeType) -> TalosResult<()>
             "agent_node.runner is required for talos-worker",
         )
     })?;
-    let mut worker = crate::RegisteredWorker::start_for_host(config, node_type, None).await?;
+    let mut worker = crate::RegisteredWorker::start(config).await?;
     let result =
         tokio::select! { _ = shutdown_signal() => Ok(()), result = worker.wait() => result };
     let cleanup = worker.shutdown().await;
