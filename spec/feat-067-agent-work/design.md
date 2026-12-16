@@ -19,7 +19,7 @@ Prioritize a working Agent path. First deliver the #292 primitives needed to sen
 | Sub-spec | Questions and diagrams |
 | --- | --- |
 | [1 · Session communication](communication.md) | Who can read or send? How do Tool, UI and Runtime calls converge? How do busy Sessions and lost acknowledgements recover? |
-| [2 · Work events and identity](events.md) | Who produced this event, authored its message and authorized its effect? How do execution facts become work facts? |
+| [2 · Work events and identity](events.md) | How do `WorkEventSource` and `WorkEventKind` identify who acted and what happened? How do execution facts become work facts? |
 | [3 · Continuation and user experience](continuation.md) | How does A wake after its Turn ends? What if B needs approval or several Agents finish together? |
 | [4 · Persistence and acceptance](recovery.md) | Who commits each record? Which failure windows, permissions, causal loops and recovery cases must tests cover? |
 
@@ -66,6 +66,7 @@ flowchart TD
     W1 -->|"Attributed result"| Source
 ```
 
+- Each `WorkEvent` records its direct actor once in `source`. Use `kind` for the action and `cause_id` to trace a preceding event. System-generated receipts reference the original message so the author remains identifiable.
 - Use `AgentWork` across Agent types. Preserve [existing Personal Agent constraints](../feat-064-personal-agents/design.md) where applicable. The fixed main conversation remains the user's contact point. A short question can finish there.
 - Bind each work item to one dedicated execution Session with the same stable Agent identity. Record the originating Session, its history generation and optional Turn separately. A card reply resolves the work ID, never the latest conversation or a mutable name.
 - A work Session is a primary tree root with an internal work purpose. Only trusted creation may register it. Verify the durable owner, Computer, Agent, Workspace, Session and work binding at admission and on reuse. Keep generic creation and default discovery closed to that purpose. Never accept a client-supplied purpose as proof.

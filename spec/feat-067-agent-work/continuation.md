@@ -55,6 +55,8 @@ This trace assumes the user's grant covers each delegation. The original Turn is
 | `AskUser` | Show the result and choices such as review, request more information or stop | Only a later explicit choice may submit new work |
 | `Wake` | Queue the authorized next instruction with bounded evidence | One fresh Turn when eligible |
 
+The wake has [source](events.md) `System` and refers to the triggering work event. If the awakened Agent sends a message, that new event has source `Agent` bound to its new Turn. Neither event inherits user identity.
+
 A model can request a narrower action. It cannot grant itself a wake, new scope or additional delegation. A business question after completion belongs to the work card. A live tool approval remains bound to the exact original Session, Turn and action through [user action resume](../../talos-rs/crates/orchestration/service/src/turn/user_action_resume.rs). An unrelated work item can continue. Use a form for non-secret parameters and a trusted sign-in surface for credentials, codes and passkeys.
 
 ```mermaid

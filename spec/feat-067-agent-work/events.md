@@ -1,78 +1,83 @@
-# 2 · Work events and producer identity
+# 2 · Work events and source identity
 
 [Agent Work](design.md) · [Owner #295](https://github.com/apilots/talos/issues/295) · [Transport #292](https://github.com/apilots/talos/issues/292) · [Continuation](continuation.md)
 
-## Every message and every event has an explicit producer
+## One source per event
 
-Three questions must have independent answers. Who produced this event? Who authored the message it carries? Which authority permits its effect? A user's grant to Agent A leaves A as the author of A's own message. A Runtime delivery receipt about that message belongs to Runtime. Neither event can impersonate the user.
+`WorkEvent.source` identifies **who acted**. `WorkEvent.kind` describes **what happened**. Each source carries the identity needed to verify it. A Turn locates an Agent action. A grant permits an operation. Neither becomes a sender.
 
 ```mermaid
 flowchart TD
-    U["User U grants a scoped task"] -->|"Authority reference"| A["Agent A authors message M"]
-    A --> E["MessageSent by Agent A"]
-    E --> D["DeliveryAccepted by Runtime"]
+    U["User U authorizes a task"] --> A["Agent A sends message M"]
+    A -->|"Message ID"| D["System records delivery of M"]
     D --> B["Agent B executes"]
     B --> F["Committed Turn fact for B"]
-    F --> C["WorkCompleted by Runtime"]
-    C --> N["Notification by Runtime"]
-    C --> W["Continuation wake by Runtime"]
-    W --> A2["Agent A authors next decision"]
+    F --> C["System records work completion"]
+    C --> N["System posts a notice"]
+    C --> W["System queues a continuation"]
+    W --> A2["Agent A makes a new decision"]
 ```
 
 ### Proposed data contract
 
-Use an explicit discriminated actor. Preserve the typed sender on #292 envelopes even if there is no associated work. Reuse the same identity representation in both layers. The following Rust sketches define required fields, independent of storage encoding.
-
 ```rust
-enum Producer {
+enum WorkEventSource {
     User { user_id: UserId },
-    Agent { agent: AgentRef, turn: AgentTurnRef, tool_call_id: Option<String> },
-    Runtime { node_id: NodeId, component: RuntimeComponent },
-    Automation { job_id: JobId, occurrence_id: String },
-    External { integration_id: IntegrationId, principal_id: String },
-}
-
-struct WorkEventSource {
-    producer: Producer,
-    evidence: SourceEvidence,
+    Agent { agent: AgentRef, turn: AgentTurnRef },
+    System { component: SystemComponent },
+    Automation { job_id: JobId },
+    External { integration_id: IntegrationId },
 }
 
 struct WorkEvent {
     id: WorkEventId,
     work_id: WorkId,
-    objective_revision: u64,
-    sequence: u64,
-    producer: Producer,
     source: WorkEventSource,
     kind: WorkEventKind,
-    message: Option<MessageRef>,
-    cause_id: Option<EventOrDeliveryId>,
-    chain_id: ChainId,
-    authorization_ref: Option<GrantRef>,
+    cause_id: Option<WorkEventId>,
     occurred_at: Timestamp,
-}
-
-struct MessageRef {
-    message_id: MessageId,
-    author: Producer,
 }
 ```
 
-**Invariant** — `event.producer == event.source.producer` including stable identity, never just the actor kind. The trusted constructor takes the source once, projects its producer to the event header and exposes both on the wire. Store one canonical producer. Reject missing, mismatched or malformed identities at construction, decoding and replay. Never default an unknown sender to User, Agent or Runtime. Validate `message.author` against the immutable original message. A forward that introduces new content has a new ID, its actual author and a causal reference to the original.
+`WorkEventKind` carries the data specific to the change, such as a message ID, result reference or pending action. Keep ordering, objective revision, deduplication keys and authority references in the owning records described in [persistence](recovery.md). The event has one source on disk and on the wire. Reject absent, unknown or forged sources. Never infer identity from a message prefix.
 
-`SourceEvidence` identifies what proves the event, independently of who produced it. Examples include a verified request, a bound Tool invocation and delivery ID, a Worker cursor and Turn, a continuation ID and trigger, an automation occurrence or a verified external event ID. Require the appropriate evidence for every variant. The authenticated account, acting Agent, execution subject, target Session and authorization grant are distinct. A bare Turn ID, text prefix or Agent display name proves none of them.
+| Action | `source` | What proves it |
+| --- | --- | --- |
+| U explicitly mentions B | `User` | Authenticated structured request |
+| A delegates, asks a question or sends a follow-up | `Agent` | Admitted Agent, Session and Turn, plus the recorded invocation when applicable |
+| The delivery service accepts A's message | `System` | Delivery receipt referencing A's immutable message |
+| The work owner confirms B met the objective | `System` | Committed Worker cursor, execution binding and evidence for this revision |
+| A registered follow-up wakes A | `System` | Authorized one-shot continuation and matching outcome |
+| A scheduled check fires | `Automation` | Job and occurrence record |
+| A repository reports a check | `External` | Authenticated integration and external event ID |
 
-| Event | Both producer fields | Message author or execution subject | Proof |
-| --- | --- | --- | --- |
-| User explicitly mentions B | User U | U | Authenticated structured request |
-| A calls `agent_delegate` or sends a follow-up | Agent A | A, even with a grant from U | Bound AgentRef, Session, Turn and invocation |
-| Runtime forwards A's unchanged message | Runtime on the owning node | Original author A | Immutable delivery and predecessor |
-| B sends a permitted question or update | Agent B | B | B's bound Turn and authorized route |
-| Work completion derived from B's execution | Runtime settlement handler | Execution subject B, optional result authored by B | Committed cursor and objective revision |
-| Automatic wake in A's Session | Runtime continuation handler | Runtime wake instruction, referenced B result retains B's authorship | One-shot continuation and matching observation |
-| Scheduled check or repository event | Automation job or verified external principal | Originating job or integration | Occurrence ID or authenticated source event |
+### Example — a message and its receipt
 
-Agent-authored messages are first-class. An Agent writing to another authorized Session it owns still has producer `Agent`. The same-Session echo rule and communication policy still apply. When a Tool call originates in a Turn started by automation, its author is the acting Agent. The automation occurrence remains in the cause chain. An Agent cannot forge a completion, approval, user message or system wake by choosing the text. Reports may say “B finished” while preserving Runtime as the event producer and B as the executor.
+The following JSON excerpts show only the fields relevant to attribution. The receipt points to the original event through `cause_id`. Both reference the same immutable message in [#292](communication.md).
+
+```json
+[
+  {
+    "id": "e1",
+    "source": {
+      "type": "Agent",
+      "agent": { "node_id": "local", "agent_id": "a" },
+      "turn": { "session_id": "s1", "turn_id": "t1" }
+    },
+    "kind": { "type": "MessageSent", "message_id": "m1" }
+  },
+  {
+    "id": "e2",
+    "source": { "type": "System", "component": "SessionDelivery" },
+    "kind": { "type": "DeliveryAccepted", "message_id": "m1" },
+    "cause_id": "e1"
+  }
+]
+```
+
+Forwarding unchanged content preserves message `m1` and its author A. A rewrite gets a fresh message ID and the actual author's identity. A standalone Session send can exist without any work event. Use its immutable delivery reference when no earlier work event exists.
+
+If a schedule starts a Turn and the Agent then sends a message, the schedule event has source `Automation` and the send has source `Agent`. The same rule applies when the target is another authorized Session owned by that Agent. Same-Session echoes remain forbidden. A status message from B alone cannot establish completion or authorize a wake.
 
 ## Deriving a business outcome
 
@@ -102,7 +107,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    U["Explicit user request"] --> G["Verify producer and bound scope"]
+    U["Explicit user request"] --> G["Verify source and bound scope"]
     A["Agent-authored message"] --> G
     J["Worker settlement"] --> G
     T["Scheduled occurrence"] --> G

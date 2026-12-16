@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Session delivery and queue reservation | #292, scoped request key and unique target message ID | Recover the same queue position and admitted Turn mapping. |
 | `agent_work` | #295, owning Worker, unique execution Session and creation key | Persist objective, revision, scope, stable Agent and Session references, evidence and source. Reuse allocated IDs. |
-| `work_events` | #295, unique work, objective revision, source fact key and event kind | Assign a per-work sequence. Project cards from the latest current state. Preserve immutable producer evidence. |
+| `work_events` | #295, unique work, objective revision, source fact key and event kind | Assign a per-work sequence. Project cards from the latest current state. Persist one verified `source` and retain immutable message and cause references. |
 | `work_continuations` | #295, unique continuation ID and wait revision | Store condition, expected outcomes, authority, action, dispatch key and receipt. Claim once. |
 | Worker admission, approvals and terminal facts | Existing Harness and execution store | Reconcile from stable identity and committed receipts. Work state cannot override execution truth. |
 | Timeline and card delivery | Existing product writer, unique destination generation, event ID and effect kind | Retry only the missing projection. Collapse identical main and source destinations. |
@@ -16,7 +16,7 @@
 ```mermaid
 flowchart TD
     J["Worker commits execution fact"] --> R["Recover pending settlements"]
-    R --> F["Resolve work and validate producer"]
+    R --> F["Resolve work and verify source"]
     F --> TX["Local transaction"]
     TX --> State["Apply evidence and work event once"]
     State --> Intent["Claim matching wait and persist effect"]
@@ -42,12 +42,12 @@ Use a deterministic Harness, temporary SQLite stores and counters for Tool side 
 | ID | Scenario | Required evidence |
 | --- | --- | --- |
 | S1 · #292 | List and page history including an oversized item, clear the target and replay the cursor | Only authorized canonical content, ≤10K tokens per item, stale cursor refused, zero target calls or mutation. |
-| S2 · #292 | Forge sender, target scope, generation or grant. Change the approved payload. Attempt a cycle and an over-budget send | No unauthorized read or queue row. Only verified user intent or exact approval allows a send. |
+| S2 · #292 | Forge sender, target scope, generation or grant. Change the approved payload. Attempt a cycle and an over-budget send | An authorized forward preserves the original message ID and sender across restart. No unauthorized read or queue row. Only verified user intent or exact approval allows a send. |
 | S3 · #292 | Race 100 identical sends while busy, then change one payload under that key | One receipt, one logical admission, conflict for different content. No user steering or automation activation. |
 | S4 · #292 | Crash before commit, after enqueue before ACK and after admission before ACK. Expire command TTL and race dispatchers | No false acceptance, no loss after ACK, same Turn on confirmed admission, unresolved claims never blindly replayed. |
 | S5 · #292 | Queue behind active and waiting Turns. Cancel, revoke access, clear history or delete the target before admission | Respect user ordering, approval and cancellation. No implicit recreation, rerouting or late execution. |
 | W1 · #295 | Agent A delegates to B and ends A1. Crash during Session registration and restart after B completes | One work binding, one isolated execution Session, same original A Session for A2 and no live parent requirement. |
-| W2 · #295 | Compare a user mention, Agent send, forwarded payload, settlement, automation and external event before and after restart | Both producer fields match the verified actor. Message author, executor and grant stay separate. Forged, missing or conflicting producers are rejected. |
+| W2 · #295 | Compare a user mention, Agent send, forwarded payload, settlement, automation and external event before and after restart | Round-trip all five `source` variants with one identity per event. A system receipt links back to the Agent-authored message. Reject forged, missing or unknown sources. Neither forwarding nor replay changes authorization. |
 | W3 · #295 | Replay a result with each of Record, Notify, AskUser and Wake | Respectively zero, zero, zero and one automatic A Turns. At most one notice per intended destination. AskUser needs a later explicit choice. |
 | W4 · #295 | B finishes before registration is observed, A is busy, and several final results race for All | One aggregate Turn with every outcome, including failure and cancellation. Blockers never count as success. |
 | W5 · #295 | Crash after work commit before settlement ACK, after queue admission or after Timeline write before receipt | Exactly one logical effect per key, no duplicate B execution or repeated A decision. Older pending facts survive a newer Turn. |

@@ -22,6 +22,8 @@ flowchart TD
 
 Use the [AutomationControl port](../../talos-rs/crates/action/tools/src/automation_control.rs) as the dependency pattern. Model Tools call a narrow port, the [application adapter](../../talos-rs/crates/app/talos-base/src/application_automation_control.rs) supplies a verified caller and the service enforces policy. UI and Runtime use the same service directly. Any future CLI, Skill or ACP adapter goes through it too. A model never selects an owner, sender, grant, routing address, hop count, queue priority or provenance.
 
+Record the authenticated sender once on the immutable message. A Tool call from Agent A stays attributed to A even when the user authorized it. Forward by message ID. A system receipt references the message without changing its author. When #295 derives a [work event](events.md), it maps the verified actor to `WorkEventSource` and the action to `WorkEventKind`. Plain Session sends require no Agent Work types.
+
 | Operation | Input and output | Effect |
 | --- | --- | --- |
 | `session_list` | Authorized discovery scope and cursor → limited metadata and next cursor | Filter before paging. Exclude private work Sessions unless the work binding authorizes them. |
