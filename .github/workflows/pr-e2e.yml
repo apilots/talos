@@ -2,18 +2,20 @@ name: Talos CI · module gates
 on:
   workflow_dispatch:
   pull_request:
-    types: [opened, reopened, synchronize]
+    # Retargeting to main must rerun checks against the new base.
+    types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
 permissions:
   contents: read
   actions: read
+# Title and description edits must not cancel or satisfy checks for the current head.
 concurrency:
-  group: talos-ci-${{ github.event.pull_request.number || github.ref }}
+  group: talos-ci-${{ github.event.action == 'edited' && !github.event.changes.base && format('metadata-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   scope:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base) }}
     name: Detect · module and dependency changes
     runs-on: ubuntu-24.04
     outputs:
@@ -151,8 +153,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   frontend-gate:
-    name: frontend-app-quality
-    if: ${{ !cancelled() }}
+    name: frontend-app-quality${{ github.event.action == 'edited' && !github.event.changes.base && '-metadata' || '' }}
+    if: ${{ !cancelled() && !(needs.scope.result == 'skipped') }}
     needs: [scope, webui, desktop]
     runs-on: ubuntu-24.04
     steps:
@@ -163,8 +165,8 @@ jobs:
           CI_PLAN: ${{ needs.scope.outputs.plan }}
         run: python3 .github/scripts/ci_gate.py frontend
   rust-gate:
-    name: rust-format-and-check
-    if: ${{ !cancelled() }}
+    name: rust-format-and-check${{ github.event.action == 'edited' && !github.event.changes.base && '-metadata' || '' }}
+    if: ${{ !cancelled() && !(needs.scope.result == 'skipped') }}
     needs: [scope, server, tui]
     runs-on: ubuntu-24.04
     steps:
@@ -175,8 +177,8 @@ jobs:
           CI_PLAN: ${{ needs.scope.outputs.plan }}
         run: python3 .github/scripts/ci_gate.py rust
   e2e-gate:
-    name: talos-pr-e2e
-    if: ${{ !cancelled() }}
+    name: talos-pr-e2e${{ github.event.action == 'edited' && !github.event.changes.base && '-metadata' || '' }}
+    if: ${{ !cancelled() && !(needs.scope.result == 'skipped') }}
     needs: [scope, build, tests, webui, desktop, server, tui, harness]
     runs-on: ubuntu-24.04
     steps:
@@ -187,8 +189,8 @@ jobs:
           CI_PLAN: ${{ needs.scope.outputs.plan }}
         run: python3 .github/scripts/ci_gate.py e2e
   installer-gate:
-    name: talos-tui-install-gate
-    if: ${{ !cancelled() }}
+    name: talos-tui-install-gate${{ github.event.action == 'edited' && !github.event.changes.base && '-metadata' || '' }}
+    if: ${{ !cancelled() && !(needs.scope.result == 'skipped') }}
     needs: [scope, installer]
     runs-on: ubuntu-24.04
     steps:

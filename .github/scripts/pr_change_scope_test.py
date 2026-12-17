@@ -519,9 +519,10 @@ class GitScopeTests(unittest.TestCase):
             file = self.root / path
             file.write_text(with_version(path, file.read_text(), version))
 
-    def classify(self, event, head, scope='tui-install'):
+    def classify(self, event, head, scope='tui-install', *, base_ref='main'):
         output = self.root / 'scope.outputs'
-        env = dict(os.environ, GITHUB_EVENT_NAME=event, PR_BASE_SHA=self.base,
+        env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_BASE_REF=base_ref,
+                   PR_BASE_SHA=self.base,
                    PR_HEAD_SHA=head, PUSH_BASE_SHA=self.base, PUSH_HEAD_SHA=head,
                    GITHUB_OUTPUT=str(output))
         result = subprocess.run(['python3', str(ROOT / '.github/scripts/pr_change_scope.py'), scope],
@@ -601,6 +602,12 @@ class GitScopeTests(unittest.TestCase):
             'tui': [],
             'server': [],
         })
+
+        self.classify('pull_request', head, 'ci', base_ref='release/example')
+        values = dict(line.split('=', 1) for line in (self.root / 'scope.outputs').read_text().splitlines())
+        self.assertEqual(values['preview'], 'false')
+        light = json.loads(values['plan'])
+        self.assertFalse(any(task['scenarios']['include'] for task in light['categories'].values()))
 
     def test_preview_image_inputs_select_both_preview_cases(self):
         for path in ('.github/preview-apt-base.env', '.github/scripts/preview-system-packages.txt'):

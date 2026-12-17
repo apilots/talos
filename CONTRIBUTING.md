@@ -49,6 +49,13 @@ or unmerged work. Verify cleanup before reporting the task complete.
   perform. Keep only credentials required by an active workflow, such as the
   release workflow's optional R2 publishing credentials.
 
+PRs targeting branches other than `main` run repository policy and affected
+module quality checks, including formatting, compilation and unit tests.
+The shared Rust test archives and sandbox helper support these checks.
+PRs targeting `main`, pushes to `main` and manual runs retain the full
+change-based selection, including product feature combinations, installer,
+platform and E2E checks. Retargeting a PR reevaluates the destination.
+
 Keep PR checks deterministic and secretless. Run the full E2E suite locally
 before release, including cases that require real models. If a regression test is disabled
 because of an unresolved problem and has no other execution path, link its
