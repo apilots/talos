@@ -1,4 +1,5 @@
 //! Schedule only the npm adapters compiled into this personal Worker.
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -31,23 +32,32 @@ pub(crate) fn adapter(kind: AgentProviderKind) -> Option<&'static Adapter> {
         .map(|(_, adapter)| adapter)
 }
 
-pub(crate) fn register(tasks: &talos_guard_task::GuardTasks, home: PathBuf) {
+pub(crate) fn register(
+    tasks: &talos_guard_task::GuardTasks,
+    home: PathBuf,
+    env: BTreeMap<String, String>,
+) {
     let spec = GuardTaskSpec {
         name: "acp_provisioning",
         run_on_start: true,
         interval: Duration::from_secs(900),
     };
-    if let Err(error) = tasks.register(spec, Provision(home)) {
+    if let Err(error) = tasks.register(spec, Provision { home, env }) {
         talos_logging::report_error(&error);
     }
 }
 
-struct Provision(PathBuf);
+struct Provision {
+    home: PathBuf,
+    env: BTreeMap<String, String>,
+}
 
 impl GuardTask for Provision {
     async fn run(&self, context: GuardTaskContext) -> talos_error::TalosResult<()> {
         // A slow registry request for one CLI must not delay the others.
-        let installs = ADAPTERS.iter().map(|(_, adapter)| adapter.ensure(&self.0));
+        let installs = ADAPTERS
+            .iter()
+            .map(|(_, adapter)| adapter.install(&self.home, &self.env));
         tokio::select! {
             biased;
             _ = context.cancelled() => {}

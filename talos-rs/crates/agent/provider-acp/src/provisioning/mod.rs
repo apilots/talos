@@ -27,13 +27,9 @@ impl Adapter {
     /// Append only to this default launch. A user installation always wins.
     /// The directory may appear after the Worker has already composed its routes.
     pub fn extend_path(&self, home: &Path, env: &mut BTreeMap<String, String>) {
-        let path = env
-            .get("PATH")
-            .map(std::ffi::OsString::from)
-            .or_else(|| std::env::var_os("PATH"));
-        let Some(path) = path else { return };
+        let Some(path) = env.get("PATH") else { return };
         if let Ok(path) = std::env::join_paths(
-            std::env::split_paths(&path).chain([self.directory(home).join("node_modules/.bin")]),
+            std::env::split_paths(path).chain([self.directory(home).join("node_modules/.bin")]),
         ) {
             if let Ok(path) = path.into_string() {
                 env.insert("PATH".into(), path);
@@ -42,11 +38,7 @@ impl Adapter {
     }
 
     /// Check both PATH and the published cache using the normal executable rules.
-    pub fn unavailable_reason(&self, home: &Path) -> Option<Reason> {
-        self.discover(home, &BTreeMap::new())
-    }
-
-    fn discover(&self, home: &Path, env: &BTreeMap<String, String>) -> Option<Reason> {
+    pub fn discover(&self, home: &Path, env: &BTreeMap<String, String>) -> Option<Reason> {
         let found = |name: &str| find_executable_in_env(name.as_ref(), env).is_some();
         if !found(self.cli) {
             return Some(Reason::MissingCli);

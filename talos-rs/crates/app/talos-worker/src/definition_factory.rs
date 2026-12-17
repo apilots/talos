@@ -3,6 +3,7 @@ use super::runtime::WorkerSkillRootsResolver;
 use crate::manager::plugins::PluginManagerService;
 use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
 use agent_protocol::AttachmentReader;
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 use talos_agent::{create_agent_harness, AgentDefinition, AgentProvider, AgentUserContentKind};
 use talos_agent_provider_kernel::{
@@ -16,6 +17,7 @@ use talos_types::AgentProviderKind;
 
 #[derive(Clone)]
 pub(crate) struct DefinitionFactory {
+    pub provider_env: BTreeMap<String, String>,
     pub config: Arc<RwLock<Config>>,
     pub llm_provider_router: Arc<dyn LlmProviderRouter>,
     pub tool_registry: Arc<ToolRegistry>,
@@ -29,6 +31,23 @@ pub(crate) struct DefinitionFactory {
     pub browser: Arc<talos_browser::BrowserRuntime>,
 }
 impl DefinitionFactory {
+    pub(crate) fn launch_environment(
+        &self,
+        launch: &ExternalAgentLaunchConfig,
+    ) -> BTreeMap<String, String> {
+        let mut env = self.provider_env.clone();
+        for (key, value) in &launch.env {
+            // Windows applies environment overrides case-insensitively.
+            let key = if cfg!(windows) && key.eq_ignore_ascii_case("PATH") {
+                "PATH"
+            } else {
+                key
+            };
+            env.insert(key.to_owned(), value.clone());
+        }
+        env
+    }
+
     pub fn prepare(
         &self,
         definition: talos_agent::AgentDefinition,
@@ -98,15 +117,15 @@ impl DefinitionFactory {
                 "External Agent command must not be empty when configured.",
             ));
         }
-        let env = launch.env.clone();
+        let env = self.launch_environment(launch);
         #[cfg(feature = "acp-provisioning")]
-        let env = {
+        let env = if let Some(adapter) =
+            crate::provisioning::adapter(kind).filter(|_| launch.command.is_none())
+        {
             let mut env = env;
-            if let Some(adapter) =
-                crate::provisioning::adapter(kind).filter(|_| launch.command.is_none())
-            {
-                adapter.extend_path(&config.talos_paths().talos_home, &mut env);
-            }
+            adapter.extend_path(&config.talos_paths().talos_home, &mut env);
+            env
+        } else {
             env
         };
         let params = AcpProviderParams {

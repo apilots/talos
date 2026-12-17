@@ -79,14 +79,7 @@ impl TalosWorker {
 
     pub(crate) fn start_acp_provisioning(&self) {
         #[cfg(feature = "acp-provisioning")]
-        crate::provisioning::register(
-            &self.background_tasks,
-            self.config
-                .read()
-                .expect("Worker config lock")
-                .talos_paths()
-                .talos_home,
-        );
+        self.agents.start_provisioning(&self.background_tasks);
     }
 
     async fn build_with_startup(
@@ -127,6 +120,19 @@ impl TalosWorker {
             Path::new(&config.agent.kernel.workspace_dir),
         )
         .await;
+        let paths = config.talos_paths();
+        let roots: Vec<_> = config
+            .workspaces
+            .definitions
+            .iter()
+            .map(|workspace| workspace.resolved_root_prefix(&paths))
+            .collect();
+        let mut roots: Vec<_> = roots.iter().map(|root| root.as_path()).collect();
+        roots.push(Path::new(&config.agent.kernel.workspace_dir));
+        let provider_env = std::collections::BTreeMap::from([(
+            "PATH".into(),
+            tool_environment.executable_path(&roots),
+        )]);
         let tool_environment = if std::env::var_os("TALOS_WORKER_PACKAGING")
             .is_some_and(|packaging| packaging == "official-container")
         {
@@ -251,6 +257,7 @@ impl TalosWorker {
         let resource_bindings =
             crate::resource_binding::ResourceBindings::new(local_history.clone());
         let definition_factory = crate::definition_factory::DefinitionFactory {
+            provider_env,
             config: active_config.clone(),
             llm_provider_router: llm_provider_router.clone(),
             tool_registry: tool_registry.clone(),
