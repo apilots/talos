@@ -9,6 +9,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | ID | Directory | Status |
 | --- | --- | --- |
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
+| feat-067 | [Agent Work and authorized Session communication](feat-067-agent-work/design.md) | draft |
 | feat-066 | [ACP capability completion for Codex, Claude and Agy](feat-066-acp-capability-completion/design.md) | implemented |
 | refactor-052 | [Post-271 architecture upgrade and redundancy cleanup](refactor-052-post-271-architecture-and-simplification/design.md) | implemented |
 | refactor-051 | [Architecture upgrade](refactor-051-architecture-upgrade/design.md) | draft |
