@@ -83,7 +83,13 @@ impl DefinitionFactory {
             feature = "acp-claude"
         ))]
         if let Some(provider) = self.prepare_acp(config, kind, launch)? {
-            let generate_title = provider.title_generator();
+            let generate_title = match kind {
+                #[cfg(feature = "acp-pi")]
+                AgentProviderKind::Pi => {
+                    crate::session_title::from_user_input(self.execution_store.clone())
+                }
+                _ => provider.title_generator(),
+            };
             return Ok(self.assemble(definition, provider, prepare_config, generate_title));
         }
 

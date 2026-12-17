@@ -363,6 +363,28 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 panic!("expected completed Turn");
             };
             result.unwrap();
+            if index == 1 {
+                let title = harness
+                    .generate_session_title(AgentSessionTitleParams {
+                        session: params.context.session.clone(),
+                        identity: params.context.identity(),
+                        mode: AgentSessionTitleMode::Generate,
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let expected = if kind == AgentProviderKind::Pi {
+                    "snapshot"
+                } else {
+                    "Native snapshot"
+                };
+                assert_eq!(
+                    title.outcome,
+                    AgentSessionTitleOutcome::Generated {
+                        title: expected.into()
+                    }
+                );
+            }
         }
         // Another process can own an otherwise idle Session during handoff.
         let peer = talos_run_control::SessionOwner::new(

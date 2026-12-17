@@ -122,7 +122,7 @@ Workspace and Library bytes, including after a service restart.
 | Preview native history | ✓ | ✓ | ✓ | ✓ | [Read-only preview][cursor] needs an idle Session and a bounded transcript. Talos pairs the last closing marker with the nearest opening marker to preserve preceding user text. Preview does not import files. |
 | Reopen a surviving native Session | ✓ | ✓ | ✓ | ◐ | V2 resumes. [Agy][agy-sessions] resumed across restarts and loaded history separately. [Pi][pi-load] drains replay using its saved mapping. Missing bindings fail explicitly. |
 | Retry an interrupted Turn automatically | ✗ | ✗ | ✗ | ✗ | **Policy** · A restored Session cannot prove the prior command had no side effects. No automatic prompt replay. |
-| Suggest a Talos title | ✓ | ✓ | ✓ | ✓ | Accept native suggestions or fall back to visible input. Manual titles take precedence. |
+| Suggest a Talos title | ✓ | ✓ | ✓ | ✓ | Pi uses committed user text. Other Providers accept native suggestions or fall back to visible input. Manual titles take precedence. |
 | Preserve literal Workspace markers in fallback titles | ✓ | ✓ | ✓ | ✓ | `native_title` now delegates to `strip_workspace`, stripping only trailing injected framing (`workspace_tests.rs`). |
 | Propagate a rename back to the vendor | ✗ | ✗ | ✗ | ✗ | **Policy** · Talos owns local Session titles and does not mutate vendor-side titles, even where [Codex][codex-router] or [Claude][claude-management] expose title mutation. |
 | Close a native attachment or clear the Talos binding | ✓ | ✓ | ✓ | ✓ | [Close and Clear][session] have separate scopes. Clear removes Talos binding data. |
