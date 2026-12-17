@@ -14,12 +14,17 @@ mod history;
 mod read;
 mod recovery;
 mod schema;
+mod session_list;
 mod session_title;
 pub(crate) mod supplement_merge;
 mod turn;
 mod worktree;
 mod write;
 pub use history::ExecutionHistoryMessages;
+pub use session_list::{
+    WorkerCallerSessionInfo, WorkerPrimarySessionEntry, WorkerPrimarySessionPage,
+    WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
+};
 pub use session_title::ExecutionTitleText;
 pub use turn::{RecordRange, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};

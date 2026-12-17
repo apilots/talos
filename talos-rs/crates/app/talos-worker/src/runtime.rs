@@ -148,6 +148,9 @@ impl TalosWorker {
                     talos_types::resolve_model_catalog(&config.llm)
                 }),
         );
+        tool_registry.set_session_control(Arc::new(crate::session_tool::WorkerSessionToolControl(
+            execution_store.clone(),
+        )));
         tool_registry.set_worktree_control(Arc::new(crate::worktree::WorkerWorktreeToolControl(
             worktrees.clone(),
         )));

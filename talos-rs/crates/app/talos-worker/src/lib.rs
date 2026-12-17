@@ -46,6 +46,7 @@ pub use talos_browser::run_stdio as run_browser_mcp;
 
 mod configured_provider;
 
+mod session_tool;
 mod worktree;
 
 mod definition_factory;

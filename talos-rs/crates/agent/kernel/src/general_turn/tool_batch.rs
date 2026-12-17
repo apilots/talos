@@ -1,7 +1,7 @@
 use super::*;
 use crate::execution::ReplayDynamicToolResult;
 use crate::ToolExecutionOutput;
-use talos_tools::ToolResultEnvelope;
+use talos_tools::{output_budget::model_payload_from_envelope, ToolResultEnvelope};
 use talos_types::{DynamicToolResultParams, UserActionParams};
 
 pub(crate) fn parse_retrieved_memory_items(
@@ -228,28 +228,6 @@ fn collect_bounded_tool_batch(
         pending_user_action,
         logs,
         error_count,
-    })
-}
-
-fn model_payload_from_envelope(envelope: &ToolResultEnvelope) -> Value {
-    if envelope.content_items.len() == 1 {
-        let mut value =
-            serde_json::to_value(&envelope.content_items[0]).unwrap_or(serde_json::Value::Null);
-        if let Some(object) = value.as_object_mut() {
-            object.insert(
-                "summary".to_string(),
-                envelope
-                    .compact_summary
-                    .clone()
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
-            );
-        }
-        return value;
-    }
-    serde_json::json!({
-        "summary": envelope.compact_summary.clone(),
-        "content_items": envelope.content_items.clone(),
     })
 }
 
