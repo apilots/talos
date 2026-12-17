@@ -23,13 +23,7 @@ impl FileLock {
     /// writes a new inode would drop the lock, so callers that store holder
     /// metadata must overwrite the locked descriptor in place.
     pub fn overwrite(&self, bytes: &[u8]) -> TalosResult<()> {
-        let Some(file) = &self.file else {
-            return Ok(());
-        };
-        let mut writer = file.try_clone().map_err(|err| {
-            let diagnostic = format!("clone lock file `{}`: {err}", self.path.display());
-            storage_error("clone lock file", err).context(diagnostic)
-        })?;
+        let mut writer = self.try_clone_file()?;
         writer.seek(SeekFrom::Start(0)).map_err(|err| {
             let diagnostic = format!("rewind lock file `{}`: {err}", self.path.display());
             storage_error("rewind lock file", err).context(diagnostic)
@@ -43,6 +37,20 @@ impl FileLock {
             storage_error("write lock file", err).context(diagnostic)
         })?;
         Ok(())
+    }
+
+    /// Duplicate the open file description for a child process. On Unix this
+    /// keeps the advisory lock alive if the parent dies without unlocking it.
+    /// Normal guard drop still unlocks all duplicates.
+    pub fn try_clone_file(&self) -> TalosResult<File> {
+        self.file
+            .as_ref()
+            .expect("unlock consumes the guard")
+            .try_clone()
+            .map_err(|err| {
+                let diagnostic = format!("clone lock file `{}`: {err}", self.path.display());
+                storage_error("clone lock file", err).context(diagnostic)
+            })
     }
 
     /// Release the lock before the guard is dropped.
