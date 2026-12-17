@@ -97,6 +97,11 @@ def changed_paths(base: str, head: str) -> list[str]:
     return relevant
 
 
+def lightweight_pr(event: str | None, base_ref: str | None) -> bool:
+    """Select by PR destination only. Missing base metadata keeps full checks."""
+    return event == "pull_request" and bool(base_ref) and base_ref != "main"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=SCOPES)
@@ -127,7 +132,7 @@ def main() -> int:
     values = {"run_workflow": str(relevant).lower()}
     if args.scope == "ci":
         from ci_plan import plan
-        selected = plan(paths)
+        selected = plan(paths, lightweight=lightweight_pr(event, os.environ.get("GITHUB_BASE_REF")))
         values.update({"plan": json.dumps(selected, separators=(",", ":"))})
         values.update({category: str(bool(task["quality"] or task["scenarios"]["include"])).lower()
                        for category, task in selected["categories"].items()})

@@ -2,13 +2,16 @@ name: CI · repository policy
 
 on:
   workflow_dispatch:
-  pull_request: {}
+  pull_request:
+    # Retargeting to main must rerun checks against the new base.
+    types: [opened, reopened, synchronize, edited]
   push:
     branches:
       - main
 
+# Title and description edits must not cancel or satisfy checks for the current head.
 concurrency:
-  group: talos-policy-${{ github.event.pull_request.number || github.ref }}
+  group: talos-policy-${{ github.event.action == 'edited' && !github.event.changes.base && format('metadata-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -16,7 +19,8 @@ permissions:
 
 jobs:
   changed-files:
-    name: changed-file-policy
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base) }}
+    name: changed-file-policy${{ github.event.action == 'edited' && !github.event.changes.base && '-metadata' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -58,8 +58,14 @@ def family(path: str) -> str:
     return 'runtime'
 
 
-def plan(paths: list[str], root: Path = ROOT) -> dict:
+def plan(paths: list[str], root: Path = ROOT, *, lightweight: bool = False) -> dict:
     selected, rust = impact(paths, root), rust_graph(root)
+    if lightweight:
+        # Keep dependency closure, quality jobs and their build prerequisites.
+        # Filter before computing artifacts so no scenario-only builds remain.
+        for targets in selected.targets.values():
+            targets.clear()
+        selected.installer = selected.mcp = selected.harness = False
     categories = {c: {'quality': [], 'scenarios': {'include': []}} for c in CATEGORIES}
     for category, packages, ecosystem in (
         ('webui', selected.frontend - {'talos-desktop'}, 'frontend'),
@@ -74,6 +80,9 @@ def plan(paths: list[str], root: Path = ROOT) -> dict:
                 rust=sorted(packages) if ecosystem == 'rust' else [],
                 frontend=sorted(packages) if ecosystem == 'frontend' else [],
                 binaries=[], node=ecosystem == 'frontend', chrome=False, docker=False))
+            if lightweight and ecosystem == 'rust':
+                # Include the profile in the task fingerprint used by the cache.
+                categories[category]['quality'][0]['lightweight'] = True
     # A shared product scenario has one execution owner even when both its UI
     # and backend change. Unioning categories must not duplicate the same case.
     registration = SERVER_TARGETS['registration']

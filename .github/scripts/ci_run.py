@@ -180,7 +180,8 @@ def execute(task: dict, directory: Path) -> None:
             run('just', 'fmt-check')
             run('just', 'deps-check')
             run('just', 'clippy', '--locked', '--all-targets', *args)
-            check_product_features(task['rust'])
+            if not task.get('lightweight'):
+                check_product_features(task['rust'])
             archive = os.environ.get('TALOS_TEST_ARCHIVE')
             if archive:
                 verified(Path(archive))
