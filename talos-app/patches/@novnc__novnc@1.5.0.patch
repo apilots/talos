@@ -53,3 +53,21 @@ index 8fb819d4ae513e42743efc0edbbb819da33e7679..e2b66d2cfa85888c3d6aa09107411ad4
        this.viewportChangePos(0, 0);
      }
    }, {
+diff --git a/lib/util/cursor.js b/lib/util/cursor.js
+--- a/lib/util/cursor.js
++++ b/lib/util/cursor.js
+@@ -99,11 +99,12 @@
+       this._position.y = this._position.y + this._hotSpot.y - hoty;
+       this._hotSpot.x = hotx;
+       this._hotSpot.y = hoty;
+-      var ctx = this._canvas.getContext('2d');
++      // The cursor is synchronously exported as a data URL during RFB
++      // dispatch. Keep its small bitmap CPU-backed to avoid a GPU round trip.
++      var ctx = this._canvas.getContext('2d', { willReadFrequently: true });
+       this._canvas.width = w;
+       this._canvas.height = h;
+       var img = new ImageData(new Uint8ClampedArray(rgba), w, h);
+-      ctx.clearRect(0, 0, w, h);
+       ctx.putImageData(img, 0, 0);
+       if (useFallback) {
+         this._updatePosition();
