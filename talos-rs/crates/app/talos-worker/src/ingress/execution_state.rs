@@ -1,5 +1,25 @@
 use super::*;
 impl WorkerExecution {
+    pub(crate) async fn durable_state_if_available(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<agent_protocol::SessionExecutionState> {
+        if self.harness(&session.agent_id).is_ok() {
+            return self.durable_state(session).await;
+        }
+        let marker = self.session_gate.read(session)?;
+        let Some(store) = &self.execution_store else {
+            return Ok(marker);
+        };
+        let Some(mut state) = store.execution_state(session).await? else {
+            return Ok(marker);
+        };
+        state.active_turn = state.active_turn.or(marker.active_turn);
+        state.coordinator_id = marker.coordinator_id;
+        state.handoff_ready = state.active_turn.is_none() && marker.handoff_ready;
+        Ok(state)
+    }
+
     pub(super) async fn durable_state(
         &self,
         session: &agent_protocol::AgentSessionContext,

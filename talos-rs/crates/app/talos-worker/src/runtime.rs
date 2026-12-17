@@ -48,6 +48,7 @@ pub struct TalosWorker {
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
+    pub(crate) delivery_gate: crate::session_delivery::SessionDeliveryGate,
 }
 
 impl TalosWorker {
@@ -309,6 +310,7 @@ impl TalosWorker {
             worktrees,
             execution_namespace,
             execution_boundary,
+            delivery_gate: crate::session_delivery::SessionDeliveryGate::default(),
             background_tasks,
             system_info,
             resource_bindings,

@@ -709,23 +709,31 @@ async fn real_harness_and_kernel_delivery_turn_cannot_activate_goal_from_text() 
         .await
         .unwrap();
 
-    let identity = AgentTurnRef::new("session-1", "turn-delivery-goal");
-    let mut input = user_message();
-    input.message_id = receipt.delivery_id.clone();
-    input.turn_id = identity.turn_id.clone();
-    input.blocks[0].content = AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-        text: "/goal Keep running until done".into(),
-    });
+    let seed_ctx = context(seed_identity.clone(), temp_dir.path());
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prepared) = journal
+        .prepare_delivery_admission(
+            &receipt.delivery_id,
+            "user-1",
+            true,
+            false,
+            Ok(talos_agent_store::WorkerDeliveryPreparedContext {
+                history_cursor: seed_ctx.history_cursor.clone(),
+                project_id: seed_ctx.project_id.clone(),
+                working_directory: seed_ctx.working_directory.clone(),
+                environment: seed_ctx.environment.clone(),
+                model: seed_ctx.model.clone(),
+                model_selection: seed_ctx.model_selection.clone(),
+                permission_mode: seed_ctx.permission_mode,
+            }),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready from prepare_delivery_admission");
+    };
+    let identity = AgentTurnRef::new("session-1", &prepared.turn_id);
     let execution = harness
-        .start(AgentRunParams {
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            delivery_input: Some(receipt.delivery_id.clone()),
-            context: context(identity.clone(), temp_dir.path()),
-            input,
-            intent: talos_agent::AgentRunIntent::Start,
-        })
+        .start(prepared.canonical_run_params())
         .await
         .unwrap();
     execution.admission.permit.consume().await.unwrap();

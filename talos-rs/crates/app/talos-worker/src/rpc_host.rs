@@ -17,12 +17,17 @@ pub(crate) struct WorkerBoundary {
 pub struct WorkerRpcHost {
     pub(crate) execution: WorkerExecution,
     binder: AgentInvocationResourceBinder,
+    local_coordinator_id: String,
     finished: CancellationToken,
 }
 
 impl WorkerRpcHost {
     pub fn session_owner(&self) -> talos_run_control::SessionOwner {
         self.execution.session_owner()
+    }
+
+    pub(crate) fn local_coordinator_id(&self) -> &str {
+        &self.local_coordinator_id
     }
 
     pub(crate) fn local_resources(&self) -> crate::ingress::LocalResourceBinder {
@@ -77,6 +82,38 @@ impl crate::TalosWorker {
         })
     }
 
+    pub(crate) async fn ensure_local_execution(
+        &self,
+        preferred_kind: Option<talos_error::SessionOwnerKind>,
+    ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
+        let existing = {
+            let boundary = self
+                .execution_boundary
+                .lock()
+                .expect("Worker boundary lock");
+            boundary
+                .as_ref()
+                .map(|entry| (entry.host.clone(), entry.auth.clone(), entry.kind))
+        };
+        if let Some((host, auth, kind)) = existing {
+            if preferred_kind.is_some_and(|wanted| wanted != kind) {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Worker execution entry policy is already fixed.",
+                ));
+            }
+            if host.is_finished() {
+                return Err(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Worker execution entry has stopped.",
+                ));
+            }
+            return Ok((host, auth));
+        }
+        self.start_local(preferred_kind.unwrap_or(talos_error::SessionOwnerKind::Server))
+            .await
+    }
+
     pub(crate) fn execution_host(
         &self,
         node_id: &str,
@@ -120,6 +157,7 @@ impl crate::TalosWorker {
         let host = Arc::new(WorkerRpcHost {
             execution,
             binder: self.resource_binder(),
+            local_coordinator_id: uuid::Uuid::new_v4().to_string(),
             finished: CancellationToken::new(),
         });
         *boundary = Some(WorkerBoundary {

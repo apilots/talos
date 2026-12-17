@@ -22,9 +22,12 @@ mod turn;
 mod worktree;
 mod write;
 pub use delivery::{
-    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin, WorkerDeliveryInput,
-    WorkerDeliveryLimits, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
-    WorkerDeliveryRequester, WorkerDeliveryReservationRequest,
+    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin,
+    WorkerDeliveryContextResolution, WorkerDeliveryInput, WorkerDeliveryLimits,
+    WorkerDeliveryPreparationOutcome, WorkerDeliveryPreparedContext,
+    WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
+    WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliverySubmissionOutcome,
+    WorkerDeliveryTargetInfo,
 };
 pub use history::ExecutionHistoryMessages;
 pub use session_list::{

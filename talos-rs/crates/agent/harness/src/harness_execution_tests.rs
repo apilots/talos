@@ -380,15 +380,33 @@ async fn harness_delivery_roundtrip_replay_and_negative_validation() {
 
     // 2. Delivery Turn roundtrips with real reserved delivery_id and authorized text.
     provider.started.store(false, Ordering::Release);
-    let delivery_id = AgentTurnRef::new("session-1", "turn-delivery");
-    let mut delivery_params = run_params(delivery_id.clone(), &receipt.delivery_id);
-    delivery_params.delivery_input = Some(receipt.delivery_id.clone());
-    delivery_params.input.blocks = vec![text_block("b-deliv", "delivered hello")];
-    delivery_params.command = Some(agent_protocol::AgentCommandIdentity {
-        command: talos_types::IdempotentCommand::TurnSubmission,
-        idempotency_key: format!("delivery:{}", receipt.delivery_id),
-        request_id: "req-delivery-1".into(),
-    });
+    let prepared_ctx = talos_agent_store::WorkerDeliveryPreparedContext {
+        history_cursor: None,
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: None,
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "test".into(),
+            id: "model".into(),
+        }),
+        permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
+    };
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prepared_delivery) = store
+        .prepare_delivery_admission(
+            &receipt.delivery_id,
+            "user-1",
+            true,
+            false,
+            Ok(prepared_ctx.clone()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready for receipt");
+    };
+    let delivery_id = AgentTurnRef::new("session-1", &prepared_delivery.turn_id);
+    let delivery_params = prepared_delivery.canonical_run_params();
     let (_progress, delivery_settlement) =
         start_live(&harness, &provider, delivery_params.clone()).await;
     provider.release.notify_one();
@@ -458,6 +476,59 @@ async fn harness_delivery_roundtrip_replay_and_negative_validation() {
         .is_code(talos_error::ErrorCode::IdempotencyConflict));
 
     // 3. Negative cases before admission (never reach Provider).
+    // Direct unprepared reservation call is rejected before reaching Provider.
+    let mut unprepared = run_params(
+        AgentTurnRef::new("session-1", "turn-unprepared"),
+        &other_receipt.delivery_id,
+    );
+    unprepared.delivery_input = Some(other_receipt.delivery_id.clone());
+    unprepared.input.blocks = vec![text_block("b-unprep", "second delivery")];
+    assert_eq!(
+        harness.start(unprepared).await.err().unwrap().error_code(),
+        talos_error::ErrorCode::Conflict
+    );
+
+    // Prepare remaining negative fixtures legitimately before tampering text/target/account.
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prep_other) = store
+        .prepare_delivery_admission(
+            &other_receipt.delivery_id,
+            "user-1",
+            true,
+            false,
+            Ok(prepared_ctx.clone()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready for other_receipt");
+    };
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prep_s2) = store
+        .prepare_delivery_admission(
+            &session2_receipt.delivery_id,
+            "user-1",
+            true,
+            false,
+            Ok(prepared_ctx.clone()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready for session2_receipt");
+    };
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prep_u2) = store
+        .prepare_delivery_admission(
+            &user2_receipt.delivery_id,
+            "user-2",
+            true,
+            false,
+            Ok(prepared_ctx),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready for user2_receipt");
+    };
+
     // Forged delivery_id (not reserved) rejected.
     let mut forged = run_params(AgentTurnRef::new("session-1", "turn-forged"), "forged-id");
     forged.delivery_input = Some("forged-id".into());
@@ -468,24 +539,19 @@ async fn harness_delivery_roundtrip_replay_and_negative_validation() {
     );
 
     // Mismatched text rejected.
-    let mut bad_text = run_params(
-        AgentTurnRef::new("session-1", "turn-bad-text"),
-        &other_receipt.delivery_id,
-    );
-    bad_text.delivery_input = Some(other_receipt.delivery_id.clone());
-    bad_text.input.blocks = vec![text_block("b-tamper", "tampered text")];
+    let mut bad_text = prep_other.canonical_run_params();
+    bad_text.input.blocks[0].content =
+        AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+            text: "tampered text".into(),
+        });
     assert_eq!(
         harness.start(bad_text).await.err().unwrap().error_code(),
         talos_error::ErrorCode::InvalidRequest
     );
 
     // Wrong target session rejected.
-    let mut wrong_target = run_params(
-        AgentTurnRef::new("session-1", "turn-wrong-tgt"),
-        &session2_receipt.delivery_id,
-    );
-    wrong_target.delivery_input = Some(session2_receipt.delivery_id.clone());
-    wrong_target.input.blocks = vec![text_block("b-s2", "for session 2")];
+    let mut wrong_target = prep_s2.canonical_run_params();
+    wrong_target.context.session.session_id = "session-1".into();
     assert_eq!(
         harness
             .start(wrong_target)
@@ -497,12 +563,9 @@ async fn harness_delivery_roundtrip_replay_and_negative_validation() {
     );
 
     // Wrong account rejected.
-    let mut wrong_account = run_params(
-        AgentTurnRef::new("session-1", "turn-wrong-acct"),
-        &user2_receipt.delivery_id,
-    );
-    wrong_account.delivery_input = Some(user2_receipt.delivery_id.clone());
-    wrong_account.input.blocks = vec![text_block("b-u2", "for user 2")];
+    let mut wrong_account = prep_u2.canonical_run_params();
+    wrong_account.context.session.session_id = "session-1".into();
+    wrong_account.context.session.workspace.user_id = "user-1".into();
     assert_eq!(
         harness
             .start(wrong_account)

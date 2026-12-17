@@ -7,6 +7,7 @@ pub mod agent;
 mod browser_host;
 mod builtin_model;
 pub mod config;
+mod delivery_resource_binding;
 mod execution_history;
 mod ingress;
 pub mod manager;
@@ -46,6 +47,8 @@ pub use talos_browser::run_stdio as run_browser_mcp;
 
 mod configured_provider;
 
+mod session_delivery;
+pub use session_delivery::{WorkerAdmitDeliveryOutcome, WorkerAdmitDeliveryRequest};
 mod session_tool;
 mod worktree;
 

@@ -513,58 +513,103 @@ async fn harness_dream_memory_omits_delivery_turns_while_advancing_coverage() {
         text: &str,
         delivery_input: Option<&str>,
     ) {
-        let identity = AgentTurnRef::new(&scope.session_id, turn_id);
-        let msg = AgentMessage {
-            message_id: message_id.into(),
-            turn_id: turn_id.into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![AgentMessageBlock {
-                block_id: format!("b-{message_id}"),
-                status: AgentMessageBlockStatus::Completed,
-                content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                    text: text.into(),
-                }),
-                started_at: 1_784_251_800,
+        let (turn_id, command, msg, events) = if let Some(delivery_id) = delivery_input {
+            let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prepared) = store
+                .prepare_delivery_admission(
+                    delivery_id,
+                    &scope.workspace.user_id,
+                    true,
+                    false,
+                    Ok(talos_agent_store::WorkerDeliveryPreparedContext {
+                        history_cursor: None,
+                        project_id: None,
+                        working_directory: None,
+                        environment: None,
+                        model: None,
+                        model_selection: talos_types::ModelSelection::without_reasoning(
+                            talos_types::ModelRef {
+                                provider: "test".into(),
+                                id: "model".into(),
+                            },
+                        ),
+                        permission_mode: None,
+                    }),
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected Ready from prepare_delivery_admission");
+            };
+            let identity = AgentTurnRef::new(&scope.session_id, &prepared.turn_id);
+            let run_params = prepared.canonical_run_params();
+            let msg = run_params.input.clone();
+            let command = AgentExecutionCommand::Run {
+                params: Box::new(run_params),
+            };
+            let mut events = vec![AgentEvent {
+                identity: identity.clone(),
+                sequence: 1,
+                occurred_at: prepared.prepared_at,
+                payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+            }];
+            events.extend(completed_message_events(&identity, &msg, 1));
+            (prepared.turn_id, command, msg, events)
+        } else {
+            let identity = AgentTurnRef::new(&scope.session_id, turn_id);
+            let msg = AgentMessage {
+                message_id: message_id.into(),
+                turn_id: turn_id.into(),
+                role: AgentMessageRole::User,
+                status: AgentMessageStatus::Completed,
+                blocks: vec![AgentMessageBlock {
+                    block_id: format!("b-{message_id}"),
+                    status: AgentMessageBlockStatus::Completed,
+                    content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+                        text: text.into(),
+                    }),
+                    started_at: 1_784_251_800,
+                    completed_at: Some(1_784_251_800),
+                }],
+                created_at: 1_784_251_800,
                 completed_at: Some(1_784_251_800),
-            }],
-            created_at: 1_784_251_800,
-            completed_at: Some(1_784_251_800),
+            };
+            let command = AgentExecutionCommand::Run {
+                params: Box::new(agent_protocol::AgentRunParams {
+                    subagent_limit: None,
+                    command: None,
+                    automation_origin: None,
+                    delivery_input: None,
+                    context: AgentContext {
+                        tree_identity: talos_types::SessionTreeIdentity::Primary,
+                        history_cursor: None,
+                        session: scope.clone(),
+                        turn_id: turn_id.into(),
+                        project_id: None,
+                        working_directory: None,
+                        environment: None,
+                        model: None,
+                        model_selection: talos_types::ModelSelection::without_reasoning(
+                            talos_types::ModelRef {
+                                provider: "test".into(),
+                                id: "model".into(),
+                            },
+                        ),
+                        permission_mode: None,
+                    },
+                    input: msg.clone(),
+                    intent: agent_protocol::AgentRunIntent::Start,
+                }),
+            };
+            let mut events = vec![AgentEvent {
+                identity: identity.clone(),
+                sequence: 1,
+                occurred_at: 1_784_251_800,
+                payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+            }];
+            events.extend(completed_message_events(&identity, &msg, 1));
+            (turn_id.to_owned(), command, msg, events)
         };
-        let command = AgentExecutionCommand::Run {
-            params: Box::new(agent_protocol::AgentRunParams {
-                subagent_limit: None,
-                command: None,
-                automation_origin: None,
-                delivery_input: delivery_input.map(str::to_owned),
-                context: AgentContext {
-                    tree_identity: talos_types::SessionTreeIdentity::Primary,
-                    history_cursor: None,
-                    session: scope.clone(),
-                    turn_id: turn_id.into(),
-                    project_id: None,
-                    working_directory: None,
-                    environment: None,
-                    model: None,
-                    model_selection: talos_types::ModelSelection::without_reasoning(
-                        talos_types::ModelRef {
-                            provider: "test".into(),
-                            id: "model".into(),
-                        },
-                    ),
-                    permission_mode: None,
-                },
-                input: msg.clone(),
-                intent: agent_protocol::AgentRunIntent::Start,
-            }),
-        };
-        let mut events = vec![AgentEvent {
-            identity: identity.clone(),
-            sequence: 1,
-            occurred_at: 1_784_251_800,
-            payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
-        }];
-        events.extend(completed_message_events(&identity, &msg, 1));
+        let identity = AgentTurnRef::new(&scope.session_id, &turn_id);
         let ckpt = AgentRunCheckpoint {
             last_sequence: events.last().unwrap().sequence,
             messages: vec![msg],

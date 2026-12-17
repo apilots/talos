@@ -25,7 +25,16 @@ impl WorkerExecutionStore {
         events: Vec<AgentEvent>,
         checkpoint: &AgentRunCheckpoint,
     ) -> TalosResult<()> {
-        let lease = Arc::new(self.session_gate(&session.session_id)?.write_owned().await);
+        let forward_source = match command {
+            AgentExecutionCommand::Run { params } => match params.delivery_input.as_deref() {
+                Some(delivery_id) => self.delivery_forward_source_session(delivery_id).await?,
+                None => None,
+            },
+            _ => None,
+        };
+        let (lease, _forward_gate) = self
+            .acquire_admit_gates(&session.session_id, forward_source.as_deref())
+            .await?;
         let first = events.first().ok_or_else(conflict)?;
         let identity = first.identity.clone();
         if let AgentExecutionCommand::Run { params } = command {
@@ -50,7 +59,7 @@ impl WorkerExecutionStore {
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        let (generation, active) = Self::binding(&mut tx, session).await?;
+        let (generation, active) = Self::reserve_writer_binding(&mut tx, session).await?;
         let retired: i64 = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_id=?")
             .bind(&session.session_id)
             .fetch_one(&mut *tx)
@@ -82,6 +91,7 @@ impl WorkerExecutionStore {
         }
         if let AgentExecutionCommand::Run { params } = command {
             delivery::validate_run_delivery_admission(
+                self,
                 &mut tx,
                 session,
                 generation,
@@ -126,6 +136,19 @@ impl WorkerExecutionStore {
         sqlx::query("INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES (?,?,?,?,?,?,?)")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).bind(input_id).bind(request).bind(first_offset).bind(last_offset)
             .execute(&mut *tx).await.map_err(database_error)?;
+        if let AgentExecutionCommand::Run { params } = command {
+            if let Some(delivery_id) = params.delivery_input.as_deref() {
+                delivery::commit_delivery_admission(
+                    &mut tx,
+                    &session.session_id,
+                    generation,
+                    &identity.turn_id,
+                    delivery_id,
+                    params.command.as_ref(),
+                )
+                .await?;
+            }
+        }
         sqlx::query("UPDATE sessions SET active_turn_id = ?,log_end=? WHERE session_id = ?")
             .bind(&identity.turn_id)
             .bind(ranges.last().copied().ok_or_else(conflict)?.end())

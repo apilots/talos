@@ -1,6 +1,6 @@
 //! Delivery payload resolution and visible forward message extraction.
 
-use agent_protocol::{AgentSessionContext, MAX_EXECUTION_EVENT_BYTES};
+use agent_protocol::{AgentExecutionCommand, AgentSessionContext, MAX_EXECUTION_EVENT_BYTES};
 use sqlx::{Sqlite, Transaction};
 use talos_agent_api::{
     AgentAssistantTextPhase, AgentEventPayload, AgentMessage, AgentMessageBlockContent,
@@ -10,13 +10,193 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::AgentUserContent;
 
 use super::types::{
-    ResolvedContent, WorkerDeliveryAuthor, WorkerDeliveryInput, WorkerDeliveryRequester,
-    WorkerDeliveryReservationRequest,
+    ResolvedContent, WorkerDeliveryAuthor, WorkerDeliveryInput, WorkerDeliveryPreparedContext,
+    WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliveryTargetInfo,
 };
 use super::validation::{text_too_large, validate_primary_session};
-use crate::execution::{database_error, turn::RecordRange, WorkerExecutionStore};
+use crate::execution::{database_error, decode, turn::RecordRange, WorkerExecutionStore};
 
 impl WorkerExecutionStore {
+    /// Load minimal target info for a delivery owned by `user_id` before locking Session ownership.
+    pub async fn delivery_target_info(
+        &self,
+        delivery_id: &str,
+        user_id: &str,
+    ) -> TalosResult<WorkerDeliveryTargetInfo> {
+        if user_id.trim().is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
+        if delivery_id.trim().is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Delivery ID cannot be empty.",
+            ));
+        }
+        type Row = (String, String, i64, Option<String>);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT d.user_id, d.target_session_id, d.target_generation, s.binding_json
+             FROM session_deliveries d
+             LEFT JOIN sessions s ON s.session_id = d.target_session_id
+             WHERE d.delivery_id = ?",
+        )
+        .bind(delivery_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let (owner_user_id, target_session_id, target_generation, binding_json) =
+            row.ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ResourceNotFound,
+                    "Session delivery reservation does not exist.",
+                )
+            })?;
+        if owner_user_id != user_id {
+            return Err(TalosError::authorization_denied());
+        }
+        let target_binding = binding_json.as_deref().map(decode).transpose()?;
+        let target_generation = u64::try_from(target_generation)
+            .map_err(|_| TalosError::internal("Worker delivery generation is negative."))?;
+        Ok(WorkerDeliveryTargetInfo {
+            target_session_id,
+            target_generation,
+            target_binding,
+        })
+    }
+
+    /// Read the latest admitted Run/Compaction context on `session_id` at `generation`.
+    pub async fn latest_session_prepared_context(
+        &self,
+        session_id: &str,
+        generation: u64,
+    ) -> TalosResult<Option<WorkerDeliveryPreparedContext>> {
+        let request_json: Option<String> = sqlx::query_scalar(
+            "SELECT request_json
+             FROM turn_admissions
+             WHERE session_id = ?
+               AND generation = ?
+               AND json_extract(request_json, '$.type') IN ('run', 'compaction')
+             ORDER BY first_offset DESC
+             LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(generation as i64)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let Some(request_json) = request_json else {
+            return Ok(None);
+        };
+        let command: AgentExecutionCommand = decode(&request_json)?;
+        let context = match command {
+            AgentExecutionCommand::Run { params } => params.context,
+            AgentExecutionCommand::Compaction { context } => *context,
+            AgentExecutionCommand::Input { .. } => return Ok(None),
+        };
+        Ok(Some(WorkerDeliveryPreparedContext {
+            history_cursor: None,
+            project_id: context.project_id,
+            working_directory: context.working_directory,
+            environment: context.environment,
+            model: context.model,
+            model_selection: context.model_selection,
+            permission_mode: context.permission_mode,
+        }))
+    }
+}
+
+pub(super) struct LoadedForwardSource {
+    pub message_id: String,
+    pub author: WorkerDeliveryAuthor,
+    pub text: String,
+    pub generation: u64,
+}
+
+impl WorkerExecutionStore {
+    pub(super) async fn load_forward_source_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        user_id: &str,
+        source_session_id: &str,
+        source_turn_id: &str,
+        message_id: &str,
+        expected_generation: Option<u64>,
+    ) -> TalosResult<LoadedForwardSource> {
+        let source = validate_primary_session(tx, source_session_id, user_id).await?;
+        if let Some(expected_gen) = expected_generation {
+            if source.generation != expected_gen {
+                return Err(TalosError::new(
+                    ErrorCode::EventCursorExpired,
+                    "Forwarded Session history generation changed.",
+                ));
+            }
+        }
+        let turn_finished: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM agent_events
+                WHERE session_id = ? AND generation = ? AND turn_id = ?
+                  AND json_extract(settlement_json, '$.type') = 'finished'
+            )",
+        )
+        .bind(source_session_id)
+        .bind(source.generation as i64)
+        .bind(source_turn_id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(database_error)?;
+        if !turn_finished {
+            return Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Forwarded Turn is not completed or does not exist.",
+            ));
+        }
+        let range: Option<(i64, i64)> = sqlx::query_as(
+            "SELECT body_offset, body_bytes
+             FROM agent_events
+             WHERE session_id = ? AND generation = ? AND turn_id = ?
+               AND event_kind = 'messageCompleted' AND message_id = ?
+             ORDER BY event_offset DESC LIMIT 1",
+        )
+        .bind(source_session_id)
+        .bind(source.generation as i64)
+        .bind(source_turn_id)
+        .bind(message_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(database_error)?;
+        let (offset, bytes) = range.ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Forwarded message does not exist in completed Turn.",
+            )
+        })?;
+        if bytes > MAX_EXECUTION_EVENT_BYTES as i64 {
+            return Err(TalosError::new(
+                ErrorCode::ContextWindowExceeded,
+                "Forwarded message exceeds the bounded execution event limit.",
+            ));
+        }
+        let event = self
+            .read_turn_event(
+                source_session_id,
+                source.generation,
+                RecordRange { offset, bytes },
+            )
+            .await?;
+        let AgentEventPayload::MessageCompleted(message) = event.payload else {
+            return Err(TalosError::internal(
+                "Worker message index references another record kind.",
+            ));
+        };
+        let (author, text) =
+            extract_forward_visible_message(&message, &source.binding, source_turn_id, message_id)?;
+        Ok(LoadedForwardSource {
+            message_id: message.message_id,
+            author,
+            text,
+            generation: source.generation,
+        })
+    }
+
     pub(super) async fn resolve_delivery_content(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -47,94 +227,42 @@ impl WorkerExecutionStore {
                 source_turn,
                 message_id,
             } => {
-                let source = validate_primary_session(tx, &source_turn.session_id, user_id).await?;
-                let turn_finished: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(
-                        SELECT 1 FROM agent_events
-                        WHERE session_id = ? AND generation = ? AND turn_id = ?
-                          AND json_extract(settlement_json, '$.type') = 'finished'
-                    )",
-                )
-                .bind(&source_turn.session_id)
-                .bind(source.generation as i64)
-                .bind(&source_turn.turn_id)
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(database_error)?;
-                if !turn_finished {
-                    return Err(TalosError::new(
-                        ErrorCode::ResourceNotFound,
-                        "Forwarded Turn is not completed or does not exist.",
-                    ));
-                }
-                let range: Option<(i64, i64)> = sqlx::query_as(
-                    "SELECT body_offset, body_bytes
-                     FROM agent_events
-                     WHERE session_id = ? AND generation = ? AND turn_id = ?
-                       AND event_kind = 'messageCompleted' AND message_id = ?
-                     ORDER BY event_offset DESC LIMIT 1",
-                )
-                .bind(&source_turn.session_id)
-                .bind(source.generation as i64)
-                .bind(&source_turn.turn_id)
-                .bind(message_id)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(database_error)?;
-                let (offset, bytes) = range.ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::ResourceNotFound,
-                        "Forwarded message does not exist in completed Turn.",
-                    )
-                })?;
-                if bytes > MAX_EXECUTION_EVENT_BYTES as i64 {
-                    return Err(TalosError::new(
-                        ErrorCode::ContextWindowExceeded,
-                        "Forwarded message exceeds the bounded execution event limit.",
-                    ));
-                }
-                let event = self
-                    .read_turn_event(
+                let loaded = self
+                    .load_forward_source_in_tx(
+                        tx,
+                        user_id,
                         &source_turn.session_id,
-                        source.generation,
-                        RecordRange { offset, bytes },
+                        &source_turn.turn_id,
+                        message_id,
+                        None,
                     )
                     .await?;
-                let AgentEventPayload::MessageCompleted(message) = event.payload else {
-                    return Err(TalosError::internal(
-                        "Worker message index references another record kind.",
-                    ));
-                };
-                let (author, text) = extract_forward_visible_message(
-                    &message,
-                    &source.binding,
-                    &source_turn.turn_id,
-                    message_id,
-                )?;
                 Ok(ResolvedContent {
                     input_kind: "forward",
-                    message_id: message.message_id,
-                    author,
-                    text,
+                    message_id: loaded.message_id,
+                    author: loaded.author,
+                    text: loaded.text,
                     forward_source_session_id: Some(source_turn.session_id.clone()),
                     forward_source_turn_id: Some(source_turn.turn_id.clone()),
-                    forward_source_generation: Some(source.generation),
+                    forward_source_generation: Some(loaded.generation),
                 })
             }
         }
     }
 }
 
-fn extract_forward_visible_message(
+pub(super) fn extract_forward_visible_message(
     message: &AgentMessage,
     source_binding: &AgentSessionContext,
     expected_turn_id: &str,
     expected_message_id: &str,
 ) -> TalosResult<(WorkerDeliveryAuthor, String)> {
-    if message.message_id != expected_message_id
-        || message.turn_id != expected_turn_id
-        || message.status != AgentMessageStatus::Completed
-    {
+    if message.message_id != expected_message_id || message.turn_id != expected_turn_id {
+        return Err(TalosError::internal(
+            "Worker message index references another message.",
+        ));
+    }
+    if message.status != AgentMessageStatus::Completed {
         return Err(TalosError::new(
             ErrorCode::ResourceNotFound,
             "Forwarded message is not completed.",

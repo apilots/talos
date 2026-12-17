@@ -517,15 +517,35 @@ async fn reflection_skips_delivery_attributed_turns() {
         .await
         .unwrap();
 
-    let identity = AgentTurnRef::new(&scope.session_id, "turn-delivery");
-    let mut input = message(AgentMessageBlockContent::UserContent(
-        AgentUserContent::Text {
-            text: "DELIVERED_TEXT_NEVER_REFLECT".into(),
-        },
-    ));
-    input.role = AgentMessageRole::User;
-    input.message_id = receipt.delivery_id.clone();
-    input.turn_id = identity.turn_id.clone();
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prepared) = history
+        .prepare_delivery_admission(
+            &receipt.delivery_id,
+            &scope.workspace.user_id,
+            true,
+            false,
+            Ok(talos_agent_store::WorkerDeliveryPreparedContext {
+                history_cursor: None,
+                project_id: None,
+                working_directory: None,
+                environment: None,
+                model: None,
+                model_selection: talos_types::ModelSelection::without_reasoning(
+                    talos_types::ModelRef {
+                        provider: "test".into(),
+                        id: "model".into(),
+                    },
+                ),
+                permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
+            }),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready from prepare_delivery_admission");
+    };
+    let identity = AgentTurnRef::new(&scope.session_id, &prepared.turn_id);
+    let run_params = prepared.canonical_run_params();
+    let input = run_params.input.clone();
 
     let mut answer = message(AgentMessageBlockContent::AssistantText(
         talos_agent_api::AgentAssistantText {
@@ -542,31 +562,10 @@ async fn reflection_skips_delivery_attributed_turns() {
         messages: vec![input.clone()],
         metrics: Default::default(),
     };
-    let context = agent_protocol::AgentContext {
-        tree_identity: SessionTreeIdentity::Primary,
-        history_cursor: None,
-        session: scope.clone(),
-        turn_id: identity.turn_id.clone(),
-        project_id: None,
-        working_directory: None,
-        environment: None,
-        model: Some(model),
-        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
-            provider: "test".into(),
-            id: "model".into(),
-        }),
-        permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
-    };
+    let mut context = run_params.context.clone();
+    context.model = Some(model);
     let command = agent_protocol::AgentExecutionCommand::Run {
-        params: Box::new(agent_protocol::AgentRunParams {
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            delivery_input: Some(receipt.delivery_id),
-            context: context.clone(),
-            input: input.clone(),
-            intent: agent_protocol::AgentRunIntent::Start,
-        }),
+        params: Box::new(run_params),
     };
     let events = vec![
         AgentEvent {

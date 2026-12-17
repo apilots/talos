@@ -192,6 +192,10 @@ impl WorkerExecution {
         self.session_owner.clone()
     }
 
+    pub(crate) fn authorize_caller(&self, auth: &NodeAuth) -> TalosResult<()> {
+        self.authorize(auth).map(|_| ())
+    }
+
     fn authorize(&self, auth: &NodeAuth) -> TalosResult<Lease> {
         let lease = self.authorize_transport(auth)?;
         self.authorize_admission(&lease)?;

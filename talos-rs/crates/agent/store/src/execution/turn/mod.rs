@@ -39,7 +39,7 @@ impl TurnLog {
         Self { root: root.into() }
     }
 
-    fn path(&self, session: &str, generation: u64) -> PathBuf {
+    pub(in crate::execution) fn path(&self, session: &str, generation: u64) -> PathBuf {
         let digest = Sha256::digest(session.as_bytes());
         self.root.join(format!("{digest:x}-{generation}.jsonl"))
     }
