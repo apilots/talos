@@ -11,7 +11,8 @@ use super::{Adapter, Reason};
 
 impl Adapter {
     /// Best effort. The Worker owns scheduling, retries and cancellation.
-    pub async fn install(&self, home: &Path, env: &BTreeMap<String, String>) {
+    pub async fn install(&self, home: &Path, path: &str) {
+        let env = &BTreeMap::from([("PATH".into(), path.to_owned())]);
         let package = self.package;
         let version = self.version;
         match self.discover(home, env) {
@@ -90,7 +91,7 @@ impl Adapter {
                 .into_iter()
                 .filter_map(|k| std::env::var_os(k).map(|v| (k, v))),
             )
-            .env("PATH", env.get("PATH").ok_or("path")?)
+            .env("PATH", &env["PATH"])
             .args([
                 "install",
                 "--prefix",

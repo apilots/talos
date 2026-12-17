@@ -565,7 +565,11 @@ fn default_provider_command(kind: AgentProviderKind) -> Option<&'static str> {
 impl AgentDefinitions {
     #[cfg(feature = "acp-provisioning")]
     pub(crate) fn start_provisioning(&self, tasks: &talos_guard_task::GuardTasks) {
-        crate::provisioning::register(tasks, self.home.clone(), self.factory.provider_env.clone());
+        crate::provisioning::register(
+            tasks,
+            self.home.clone(),
+            self.factory.provider_env["PATH"].clone(),
+        );
     }
 
     /// Check the standard launch entrypoint without starting the adapter.

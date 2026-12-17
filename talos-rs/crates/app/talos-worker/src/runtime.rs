@@ -120,6 +120,7 @@ impl TalosWorker {
             Path::new(&config.agent.kernel.workspace_dir),
         )
         .await;
+        // Capture the account PATH before adding tool-only ripgrep recovery directories.
         let provider_env =
             crate::definition_factory::provider_environment(&config, &tool_environment);
         let tool_environment = if std::env::var_os("TALOS_WORKER_PACKAGING")
