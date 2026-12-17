@@ -1,7 +1,7 @@
 mod automation_control;
 mod session_control;
 mod worktree_control;
-pub use session_control::{SessionControl, SessionListFuture};
+pub use session_control::{SessionControl, SessionListFuture, SessionReadFuture};
 pub use worktree_control::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
 mod image;
 pub use automation_control::{AutomationControl, AutomationControlFuture};

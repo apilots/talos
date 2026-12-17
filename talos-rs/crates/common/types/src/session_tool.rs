@@ -1,5 +1,5 @@
-//! Worker-local Session discovery types consumed by the Kernel `session` Tool.
-use crate::AgentCaller;
+//! Worker-local Session discovery and read types consumed by the Kernel `session` Tool.
+use crate::{AgentCaller, AgentTurnRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,16 @@ use serde::{Deserialize, Serialize};
 pub enum SessionToolAction {
     List {
         #[serde(default)]
+        #[schemars(rename = "projectId")]
         project_id: Option<String>,
+        #[serde(default)]
+        cursor: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    Read {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
         #[serde(default)]
         cursor: Option<String>,
         #[serde(default)]
@@ -47,4 +56,43 @@ pub struct SessionToolListItem {
 pub struct SessionToolListResult {
     pub data: Vec<SessionToolListItem>,
     pub next_cursor: Option<String>,
+}
+
+/// Trusted Worker-local read request constructed from live invocation context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionToolReadRequest {
+    pub caller: AgentCaller,
+    pub user_id: String,
+    pub max_output_bytes: usize,
+    pub session_id: String,
+    pub cursor: Option<String>,
+    pub limit: Option<usize>,
+}
+
+/// Canonical message author role projected by the Kernel `session` Tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionToolReadRole {
+    User,
+    Agent,
+}
+
+/// Projected canonical message item returned by `session` `read`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionToolReadItem {
+    pub turn: AgentTurnRef,
+    pub message_id: String,
+    pub role: SessionToolReadRole,
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Paginated canonical message response returned by the Kernel `session` Tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionToolReadResult {
+    pub data: Vec<SessionToolReadItem>,
+    pub next_cursor: Option<String>,
+    pub active_turn: Option<AgentTurnRef>,
 }

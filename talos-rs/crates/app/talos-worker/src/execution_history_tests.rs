@@ -10,7 +10,7 @@ use talos_agent_api::{
 };
 use talos_error::ErrorCode;
 
-fn completed_message_events(
+pub(crate) fn completed_message_events(
     identity: &AgentTurnRef,
     message: &AgentMessage,
     after_sequence: u64,

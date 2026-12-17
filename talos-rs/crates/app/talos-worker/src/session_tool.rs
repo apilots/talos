@@ -13,6 +13,8 @@ use talos_tools::tools::session::{
 use talos_tools::{SessionControl, SessionListFuture, ToolOutputPayload};
 use talos_types::{SessionToolListItem, SessionToolListRequest, SessionToolListResult};
 
+mod read;
+
 const DEFAULT_SESSION_LIST_LIMIT: usize = 50;
 const MAX_SESSION_LIST_LIMIT: usize = 100;
 const CURSOR_VERSION: u8 = 1;
@@ -20,6 +22,13 @@ const CURSOR_VERSION: u8 = 1;
 pub(crate) struct WorkerSessionToolControl(pub Arc<WorkerExecutionStore>);
 
 impl SessionControl for WorkerSessionToolControl {
+    fn read<'a>(
+        &'a self,
+        request: talos_types::SessionToolReadRequest,
+    ) -> talos_tools::SessionReadFuture<'a> {
+        Box::pin(read::read_session(&self.0, request))
+    }
+
     fn list<'a>(&'a self, request: SessionToolListRequest) -> SessionListFuture<'a> {
         Box::pin(async move { list_sessions(&self.0, request).await })
     }
@@ -34,17 +43,37 @@ struct SessionListCursorPayload {
     session_id: String,
 }
 
+async fn caller_generation(
+    store: &WorkerExecutionStore,
+    caller: &talos_types::AgentCaller,
+    user_id: &str,
+) -> TalosResult<u64> {
+    if caller.session_id.trim().is_empty()
+        || caller.turn_id.trim().is_empty()
+        || caller.agent_id.trim().is_empty()
+        || user_id.trim().is_empty()
+    {
+        return Err(TalosError::authorization_denied());
+    }
+    let info = store
+        .caller_session_info(&caller.session_id)
+        .await?
+        .ok_or_else(TalosError::authorization_denied)?;
+    if info.retired
+        || info.active_turn_id.as_deref() != Some(caller.turn_id.as_str())
+        || info.binding.session_id != caller.session_id
+        || info.binding.workspace.user_id != user_id
+        || info.binding.agent_id != caller.agent_id
+    {
+        return Err(TalosError::authorization_denied());
+    }
+    Ok(info.generation)
+}
+
 async fn list_sessions(
     store: &WorkerExecutionStore,
     request: SessionToolListRequest,
 ) -> TalosResult<SessionToolListResult> {
-    if request.caller.session_id.trim().is_empty()
-        || request.caller.turn_id.trim().is_empty()
-        || request.caller.agent_id.trim().is_empty()
-        || request.user_id.trim().is_empty()
-    {
-        return Err(TalosError::authorization_denied());
-    }
     if request
         .requested_project_id
         .as_deref()
@@ -66,19 +95,7 @@ async fn list_sessions(
         .unwrap_or(DEFAULT_SESSION_LIST_LIMIT)
         .clamp(1, MAX_SESSION_LIST_LIMIT);
 
-    let info = store
-        .caller_session_info(&request.caller.session_id)
-        .await?
-        .ok_or_else(TalosError::authorization_denied)?;
-    if info.retired
-        || info.active_turn_id.as_deref() != Some(request.caller.turn_id.as_str())
-        || info.binding.session_id != request.caller.session_id
-        || info.binding.workspace.user_id != request.user_id
-        || info.binding.agent_id != request.caller.agent_id
-    {
-        return Err(TalosError::authorization_denied());
-    }
-    let caller_generation = info.generation;
+    let caller_generation = caller_generation(store, &request.caller, &request.user_id).await?;
     let scope_hash = compute_scope_hash(
         &request.user_id,
         request.requested_project_id.as_deref(),
@@ -145,13 +162,17 @@ fn fits_budget(
         data: data.to_vec(),
         next_cursor: next_cursor.map(str::to_owned),
     };
-    let payload_bytes = serde_json::to_vec(&candidate)
-        .map_err(|error| TalosError::internal_with_source("Measure Session list result.", error))?
+    result_fits(&candidate, max_output_bytes)
+}
+
+fn result_fits(candidate: &impl Serialize, max_output_bytes: usize) -> TalosResult<bool> {
+    let payload_bytes = serde_json::to_vec(candidate)
+        .map_err(|error| TalosError::internal_with_source("Measure Session result.", error))?
         .len();
     if payload_bytes > MAX_SESSION_RESULT_BYTES {
         return Ok(false);
     }
-    let payload = ToolOutputPayload::success_json(&candidate, "encode session list result")?;
+    let payload = ToolOutputPayload::success_json(candidate, "encode session result")?;
     let serialized_bytes = session_model_envelope_bytes(&payload)?;
     Ok(serialized_bytes <= MAX_SESSION_SERIALIZED_BYTES.min(max_output_bytes))
 }

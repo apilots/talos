@@ -169,23 +169,34 @@ fn caller_context(
         .with_agent_id("agent-1")
 }
 
+#[path = "session_read_tests.rs"]
+mod read_tests;
+
 async fn invoke_list(
     registry: &ToolRegistry,
     context: ToolContext,
     args: serde_json::Value,
 ) -> TalosResult<SessionToolListResult> {
+    invoke_session(registry, context, args).await
+}
+
+async fn invoke_session<T: serde::de::DeserializeOwned>(
+    registry: &ToolRegistry,
+    context: ToolContext,
+    args: serde_json::Value,
+) -> TalosResult<T> {
     let max_bytes = context
         .kernel_config()
         .map_or(MAX_SESSION_SERIALIZED_BYTES, |config| {
             config.tool_result_max_bytes
         });
-    let invocation = registry.build_function_invocation("call-session-list", "session", args)?;
+    let invocation = registry.build_function_invocation("call-session", "session", args)?;
     let outcome = registry
         .execute_invocation_with_context(invocation, context)
         .await
         .map_err(|failure| failure.into_error())?;
     let ToolDispatchOutcome::Executed { payload } = outcome else {
-        panic!("session list must never suspend for approval UI");
+        panic!("session must never suspend for approval UI");
     };
     let payload_bytes = payload.content().len();
     assert!(
@@ -388,6 +399,20 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     );
     assert_eq!(p4.next_cursor, None);
 
+    for target in ["bob-s", "absent", "child-s", "retired-s", "unknown-s"] {
+        assert!(
+            invoke_session::<talos_types::SessionToolReadResult>(
+                &registry,
+                ctx.clone(),
+                serde_json::json!({"action":"read","sessionId":target})
+            )
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied),
+            "{target}"
+        );
+    }
+
     // Cursor isolation: reject cursor across user, caller, mismatched projectId filter, and malformed input.
     for (id, user) in [
         ("bob-s", "bob"),
@@ -538,7 +563,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     assert!(invoke_list(
         &registry,
         ctx.clone(),
-        serde_json::json!({"action": "read", "sessionId": "target-a"}),
+        serde_json::json!({"action": "send", "sessionId": "target-a"}),
     )
     .await
     .unwrap_err()
