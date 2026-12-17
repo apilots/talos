@@ -7,6 +7,29 @@ use talos_types::TalosContentItem;
 pub const MAX_MODEL_TOOL_BYTES: usize = 10_000;
 const MARKER: &str = "...[truncated]";
 
+/// Project successful content exactly as it appears in model tool results.
+pub fn model_payload_from_envelope(envelope: &crate::ToolResultEnvelope) -> Value {
+    if envelope.content_items.len() == 1 {
+        let mut value =
+            serde_json::to_value(&envelope.content_items[0]).unwrap_or(serde_json::Value::Null);
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "summary".to_string(),
+                envelope
+                    .compact_summary
+                    .clone()
+                    .map(Value::String)
+                    .unwrap_or(Value::Null),
+            );
+        }
+        return value;
+    }
+    serde_json::json!({
+        "summary": envelope.compact_summary.clone(),
+        "content_items": envelope.content_items.clone(),
+    })
+}
+
 /// Truncate `text` to the largest valid UTF-8 prefix of at most `max_bytes`.
 pub(crate) fn floor_char_boundary_str(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {

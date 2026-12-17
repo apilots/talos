@@ -8,7 +8,7 @@ An Agent can delegate work, end its Turn, and later act on a result in the right
 
 | Issue | Owns | Dependency |
 | --- | --- | --- |
-| [#292 · Session communication](https://github.com/apilots/talos/issues/292) | Discover and read authorized Sessions, send to one existing Session, persist acceptance, recover admission and carry provenance | Extend `TalosService` using `SessionService`, `SessionHistoryService`, `ResourceAccessService` and `TurnService`. Can ship independently. |
+| [#292 · Session communication](https://github.com/apilots/talos/issues/292) | Discover and read authorized Sessions, send to one existing Session, persist acceptance, recover admission and carry provenance | Run the Kernel Tool on the Worker. Keep client ingress in `TalosService`. Can ship independently. |
 | [#295 · Agent Work](https://github.com/apilots/talos/issues/295) | Bind independent work Sessions, delegate, decide completion, attribute events, apply outcome rules, report results and route approvals | Uses the Session operations from #292. Does not depend on model Tool availability or Swarm. |
 | [#279 · Swarm](https://github.com/apilots/talos/issues/279) | Team membership, coordination, board visibility, ownership, integration and independent verification | Parallel design. Integration consumes #295 work bindings, events and wake-ups over #292 delivery. |
 
@@ -43,38 +43,32 @@ Implement Agent Work in `talos-service`. Expose it through the existing [`TalosS
 flowchart TD
     UI["Client SDK"] --> Gateway["HTTP, App Server or embedded Gateway"]
     Gateway --> API["TalosService"]
-    Tool["Kernel Tool in talos-worker"] --> Adapter["Tool control in talos-base"]
-    Adapter --> API
-    subgraph Service["talos-service"]
-        API --> Work["AgentWorkService (proposed)"]
-        API --> Comm["Session operations (#292)"]
-        Work -->|"Delegate or wake"| Comm
-        Comm --> Access["ResourceAccessService and operation checks"]
-        Access -->|"Read"| History["SessionHistoryService"]
-        Turn["TurnService"] -->|"Admission and settlement"| Work
-    end
-    Access -->|"Send"| Store["talos-store · pending delivery"]
-    Store --> Turn
-    Turn --> Coordinator["AgentCoordinator"]
-    Coordinator --> Harness["Worker · AgentHarness and AgentProvider"]
-    Harness --> Journal["WorkerExecutionStore"]
-    Journal -->|"Committed events via AgentCoordinator"| Turn
+    Tool["Kernel session Tool"] --> Local["Worker Session operations"]
+    API --> Work["AgentWorkService"]
+    API -->|"Checked client send"| Local
+    Work --> Store["talos-store · work and delivery intent"]
+    Store -->|"Retry with stable key"| Local
+    Local --> Journal["WorkerExecutionStore"]
+    Local -->|"Admit delivery locally"| Harness["Worker Harness"]
+    Harness --> Journal
+    Journal -->|"Committed facts via AgentCoordinator"| Turn["TurnService"]
+    Turn --> Work
 ```
 
 ### Where the code runs
 
-[`talos-base`](../../talos-rs/crates/app/talos-base/src/application_runtime.rs) constructs `TalosService` and connects it to the Worker through `AgentCoordinator`. Phase one requires both Sessions to use the same embedded Worker.
+[`talos-base`](../../talos-rs/crates/app/talos-base/src/application_runtime.rs) constructs `TalosService` and connects it to the Worker through `AgentCoordinator`. The Session Tool operates on one Worker, including a standalone Worker. The initial Agent Work integration requires one embedded Worker.
 
 | Deployment | Execution path |
 | --- | --- |
 | Desktop App Server or [embedded TUI](../../talos-rs/crates/app/talos-base/src/lib.rs) | The local process runs `TalosService` and the embedded Worker. Local delegation and recovery require no connection to Talos Server. |
 | [Talos Server](../../talos-rs/crates/app/talos-base/src/server_runtime.rs) with an embedded Worker | The Server process runs the same services. An authenticated remote client can request work there. |
-| [Standalone Worker](../../talos-rs/crates/app/talos-worker/src/registration.rs) | Existing remote Tool calls such as [automation](../../talos-rs/crates/app/talos-base/src/agent_resource_automation.rs) call back to Talos Server over RPC. They do not provide Agent Work operations. Reject standalone and cross-Worker dispatch before creating work in phase one. |
+| [Standalone Worker](../../talos-rs/crates/app/talos-worker/src/registration.rs) | Existing remote Tool calls such as [automation](../../talos-rs/crates/app/talos-base/src/agent_resource_automation.rs) call back to Talos Server over RPC. They do not provide Agent Work operations. Reject standalone and cross-Worker Agent Work dispatch before creation. Local Session operations remain available independently. |
 
 ### Who does what
 
-- [`ResourceAccessService`](../../talos-rs/crates/orchestration/service/src/access/service.rs) checks access to the target. `AgentWorkService` verifies the user's permission for delegation and follow-up, evaluates completion and selects the next action.
-- [`SessionService`](../../talos-rs/crates/orchestration/service/src/session/service.rs) creates the execution Session. `talos-store` persists the work, its Session ID, delivery receipts and pending actions.
+- [`ResourceAccessService`](../../talos-rs/crates/orchestration/service/src/access/service.rs) checks client and work access to the target. The Worker derives the account from the admitted caller. The Session Tool lists and reads its ordinary local primary Sessions across workspaces and projects. Child and work Sessions keep separate Tool paths. `AgentWorkService` verifies the user's permission for delegation and follow-up, evaluates completion and selects the next action.
+- [`SessionService`](../../talos-rs/crates/orchestration/service/src/session/service.rs) creates the execution Session. `talos-store` persists the work, its Session ID, delivery intents and pending actions.
 - [`TurnService`](../../talos-rs/crates/orchestration/service/src/turn/service.rs) submits eligible inputs and reconciles committed events through [`AgentCoordinator`](../../talos-rs/crates/orchestration/coordinator/src/trait.rs). The Worker validates execution scope, runs the Turn and records admission, pending input and outcomes in [`WorkerExecutionStore`](../../talos-rs/crates/agent/store/src/execution/mod.rs).
 
 Kernel and capable [ACP Providers](../docs-001-acp-capability-matrix/design.md) can execute bounded tasks. Clients can delegate from an authorized Session, including ACP. Only Kernel models with the relevant Tools can delegate or fetch additional evidence themselves. An ACP wake must be self-contained. If required evidence cannot fit, show a review card. Never inject Talos Tools or MCP into ACP.
@@ -95,7 +89,7 @@ Use the [Gateway manifest](../../talos-rs/crates/gateway/app-protocol/src/manife
 
 Every mutation takes `clientRequestId`. Except for create, require `workId` and `expectedRevision`. Return the saved result on an identical retry. Reject stale or conflicting writes. Only `revise` with `objective` changes the task and increments `objectiveRevision`. Changing an outcome action keeps the same objective. Request changes via `revise`. Keep [live Turn input](outcome-rules.md#two-different-kinds-of-waiting) on the existing Turn API.
 
-Register two Kernel Tools only when their respective control ports are injected. [`session`](communication.md#session-operations) owns list, read and send. `agent_work` owns list, read, create and objective revision. Outcome edits are client-only. Use the same typed arguments, deriving caller, source Session and request key from the invocation. The model cannot approve or delete work. No Tool accepts a trigger source, execution binding or authorization grant.
+Register each Kernel Tool only when its implementation is available. Bind `session` directly inside the Worker. [`session`](communication.md#session-operations) owns list, read and send. `agent_work` owns list, read, create and objective revision. Outcome edits are client-only. Use the same typed arguments, deriving caller, source Session and request key from the invocation. The model cannot approve or delete work. No Tool accepts a trigger source, execution binding or authorization grant.
 
 Publish [`agentWork/changed`](../../talos-rs/crates/gateway/app-protocol/src/notifications.rs) with only `workId` through existing [`TimelineSubscription`](../../talos-rs/crates/orchestration/service/src/timeline/types.rs) streams for authorized source, execution and existing fixed Sessions. Deliver the same invalidation over HTTP Session events, App Server and embedded clients. Recheck visibility before delivery and on refresh. On open and reconnect, call `agentWork/list` by `AgentRef` even if the fixed Session has no row. An uncreated Session has no live subscription.
 
@@ -106,6 +100,8 @@ Publish [`agentWork/changed`](../../talos-rs/crates/gateway/app-protocol/src/not
 - Keep `SessionTreeIdentity::Primary` and [`AgentExecutionPurpose::Turn`](../../talos-rs/crates/common/agent-protocol/src/execution_events.rs). Add an optional, unique `work_id` to [`SessionRecord`](../../talos-rs/crates/orchestration/store/src/session/types.rs) for dedicated execution Sessions. No new public Session kind or execution mode is needed.
 
 ### Identity and execution
+
+Work coordinates an objective, revisions, evidence and outcomes above the existing Agent Harness. The Harness continues to execute ordinary Turns. The proposed private primary Session per work isolates history and preserves continuity across revisions. This allocation belongs to #295. Session discovery in #292 introduces no work binding or new execution path.
 
 ```mermaid
 flowchart TD

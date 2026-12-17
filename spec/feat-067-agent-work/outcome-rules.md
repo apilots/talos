@@ -52,7 +52,7 @@ The user authorized both delegations and both wakes. A1, A2 and A3 are distinct 
 
 The `create` action of `agent_work` takes a target Agent, bounded brief, completion criteria, selected evidence and proposed outcome actions. The Tool takes `AgentCaller` and the call ID from `ToolContext`. `AgentWorkService` checks the selected Agent against the committed mention and requests approval for the complete operation. Without a mention, the user must confirm the resolved Agent in that approval. Never infer an ID from a name. A retry returns the original work ID and execution Session. A saved delegation confirms the objective and chosen action. A [delivery receipt](communication.md) confirms enqueue. Worker admission confirms the Turn.
 
-Use `list` and `read` for passive inspection. An `objective` change via `revise` checks the work ID and expected revision. In one transaction increment the objective revision, expire old decisions and rules, record `Revised`, register the newly authorized actions and reserve [delivery](communication.md) to the same execution Session. A plain send cannot revise work. Never carry over a consumed wake. A card choice that requests review in A targets the saved origin instead.
+Use `list` and `read` for passive inspection. An `objective` change via `revise` checks the work ID and expected revision. In one transaction increment the objective revision, expire old decisions and rules, record `Revised`, register the newly authorized actions and record an intent for [delivery](communication.md) to the same execution Session. A plain send cannot revise work. Never carry over a consumed wake. A card choice that requests review in A targets the saved origin instead.
 
 The example asks B for a proposal using supplied evidence, without repository access. The client passes the same fields without the Tool action tag. Optional `evidence` contains authorized message references. Optional `onCompleted`, `onFailed` and `onCancelled` select actions. Require `instruction` for `wake` and reject it for other actions. A reviews the patch and test evidence. The [completion criterion](events.md#deriving-a-business-outcome) identifies what B owes.
 
@@ -77,7 +77,7 @@ The example asks B for a proposal using supplied evidence, without repository ac
 | `AskUser` | Show the result and offer review or a request for changes | Only a later explicit choice may submit new work |
 | `Wake` | Queue the authorized next instruction with bounded evidence | One fresh Turn when eligible |
 
-Store one `WorkOutcomeRule` value per terminal outcome on `WorkRecord` for the current objective revision. Each has an immutable ID and one authorized action. Omission defaults to `Notify` where allowed, otherwise `Record`. At settlement select the matching rule once. Record the applied rule ID against the terminal event and reserve any wake atomically. If capacity is exhausted, retain the terminal event and [retry the unapplied rule](recovery.md#local-ownership-and-atomicity). Refreshing a card has no side effects.
+Store one `WorkOutcomeRule` value per terminal outcome on `WorkRecord` for the current objective revision. Each has an immutable ID and one authorized action. Omission defaults to `Notify` where allowed, otherwise `Record`. At settlement select the matching rule once. Record the applied rule ID against the terminal event and save any wake intent atomically. If capacity is exhausted, retain the terminal event and [retry the pending intent](recovery.md#local-ownership-and-atomicity). Refreshing a card has no side effects.
 
 `TalosService` resolves `AgentRef` on the authorized local Computer before [exact approval](communication.md#one-boundary-for-reads-and-sends).
 
@@ -126,7 +126,7 @@ sequenceDiagram
         W-->>Card: Show result and choices
         U->>Card: Request changes from B
         Card->>W: Revise objective via TalosService
-        W->>T: Submit a new authorized delivery
+        W->>T: Submit a new delivery intent
         T->>B: Start a new Turn when eligible
     end
 ```
