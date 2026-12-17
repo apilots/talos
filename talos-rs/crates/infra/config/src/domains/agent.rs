@@ -12,6 +12,23 @@ fn is_empty_description(description: &Option<String>) -> bool {
     description.as_deref().is_none_or(str::is_empty)
 }
 
+/// Worker-owned reservation limits, independent of the editable composer queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionDeliveryConfig {
+    pub max_pending_per_target: NonZeroU32,
+    pub max_automatic_hops: NonZeroU32,
+}
+
+impl Default for SessionDeliveryConfig {
+    fn default() -> Self {
+        Self {
+            max_pending_per_target: NonZeroU32::new(32).unwrap(),
+            max_automatic_hops: NonZeroU32::new(8).unwrap(),
+        }
+    }
+}
+
 /// Admission limits shared by all descendants of a primary Session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -304,6 +321,9 @@ pub struct AgentConfig {
     /// Session-scoped in-memory message queue settings.
     pub message_queue: MessageQueueConfig,
 
+    /// Durable Session deliveries accepted by the Worker.
+    pub session_delivery: SessionDeliveryConfig,
+
     /// Admission policy for child Turns, independent of the Agent Provider.
     pub subagent_admission: SubagentAdmissionConfig,
 
@@ -345,6 +365,7 @@ impl Default for AgentConfig {
             inner_model: None,
             providers: BTreeMap::new(),
             message_queue: MessageQueueConfig::default(),
+            session_delivery: SessionDeliveryConfig::default(),
             subagent_admission: SubagentAdmissionConfig::default(),
             timeline_replay_batch_size: 1_024,
             command_idempotency_ttl_hours: 24,

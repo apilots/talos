@@ -181,6 +181,9 @@ agent:
   message_queue:
     max_messages_per_session: 10
     default_send_policy: queue
+  session_delivery:
+    max_pending_per_target: 32
+    max_automatic_hops: 8
   subagent_admission:
     max_depth: 3
     max_active_turns: 20

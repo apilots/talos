@@ -6,9 +6,12 @@ mod sqlite_helpers;
 
 pub use execution::{
     ExecutionHistoryMessages, ExecutionTitleText, RecordRange, TurnLog, WorkerCallerSessionInfo,
-    WorkerExecutionStore, WorkerPrimarySessionEntry, WorkerPrimarySessionPage,
-    WorkerSessionHistoryState, WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
-    WorktreeOperationRecord, WorktreeRemoval, TURN_LOG_SCHEMA_VERSION,
+    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin, WorkerDeliveryInput,
+    WorkerDeliveryLimits, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
+    WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerExecutionStore,
+    WorkerPrimarySessionEntry, WorkerPrimarySessionPage, WorkerSessionHistoryState,
+    WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope, WorktreeOperationRecord,
+    WorktreeRemoval, TURN_LOG_SCHEMA_VERSION,
 };
 
 #[cfg(feature = "test-support")]

@@ -7,8 +7,8 @@ use ts_rs::TS;
 
 pub use talos_config::{
     LlmConfig, ModelReadiness, ProviderKeyStatus, ProviderProtocolCapabilities,
-    SessionMessageSendPolicy, WebSearchProviderConfig, WebSearchProviderRuntimeConfig,
-    WebSearchToolConfig,
+    SessionDeliveryConfig, SessionMessageSendPolicy, WebSearchProviderConfig,
+    WebSearchProviderRuntimeConfig, WebSearchToolConfig,
 };
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

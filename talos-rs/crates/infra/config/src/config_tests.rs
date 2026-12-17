@@ -48,6 +48,27 @@ fn memory_reflection_defaults_to_enabled_and_can_be_disabled() {
 }
 
 #[test]
+fn delivery_limits_are_nonzero_and_independent_of_composer_capacity() {
+    let defaults = Config::default().agent.session_delivery;
+    assert_eq!(defaults.max_pending_per_target.get(), 32);
+    assert_eq!(defaults.max_automatic_hops.get(), 8);
+    let agent: AgentConfig =
+        serde_yaml::from_str("session_delivery: { max_pending_per_target: 3 }").unwrap();
+    assert_eq!(agent.session_delivery.max_pending_per_target.get(), 3);
+    assert_eq!(
+        agent.session_delivery.max_automatic_hops,
+        defaults.max_automatic_hops
+    );
+    assert_eq!(agent.message_queue.max_messages_per_session, 10);
+    for key in ["max_pending_per_target", "max_automatic_hops", "unknown"] {
+        assert!(
+            serde_yaml::from_str::<AgentConfig>(&format!("session_delivery: {{ {key}: 0 }}"))
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn message_queue_config_parses_custom_capacity() {
     let config: Config = serde_yaml::from_str(
         r#"
