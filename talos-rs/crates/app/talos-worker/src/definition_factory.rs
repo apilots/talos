@@ -15,6 +15,24 @@ use talos_llm_provider::LlmProviderRouter;
 use talos_tools::ToolRegistry;
 use talos_types::AgentProviderKind;
 
+/// Default providers run before a specific Agent workspace is selected.
+/// Exclude implicit entries from every workspace and forward only PATH.
+pub(crate) fn provider_environment(
+    config: &Config,
+    tool_environment: &talos_tools::WorkerToolEnvironment,
+) -> BTreeMap<String, String> {
+    let paths = config.talos_paths();
+    let roots: Vec<_> = config
+        .workspaces
+        .definitions
+        .iter()
+        .map(|workspace| workspace.resolved_root_prefix(&paths))
+        .collect();
+    let mut roots: Vec<_> = roots.iter().map(|root| root.as_path()).collect();
+    roots.push(std::path::Path::new(&config.agent.kernel.workspace_dir));
+    BTreeMap::from([("PATH".into(), tool_environment.executable_path(&roots))])
+}
+
 #[derive(Clone)]
 pub(crate) struct DefinitionFactory {
     pub provider_env: BTreeMap<String, String>,

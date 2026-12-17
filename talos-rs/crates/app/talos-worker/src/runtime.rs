@@ -120,19 +120,8 @@ impl TalosWorker {
             Path::new(&config.agent.kernel.workspace_dir),
         )
         .await;
-        let paths = config.talos_paths();
-        let roots: Vec<_> = config
-            .workspaces
-            .definitions
-            .iter()
-            .map(|workspace| workspace.resolved_root_prefix(&paths))
-            .collect();
-        let mut roots: Vec<_> = roots.iter().map(|root| root.as_path()).collect();
-        roots.push(Path::new(&config.agent.kernel.workspace_dir));
-        let provider_env = std::collections::BTreeMap::from([(
-            "PATH".into(),
-            tool_environment.executable_path(&roots),
-        )]);
+        let provider_env =
+            crate::definition_factory::provider_environment(&config, &tool_environment);
         let tool_environment = if std::env::var_os("TALOS_WORKER_PACKAGING")
             .is_some_and(|packaging| packaging == "official-container")
         {
