@@ -28,8 +28,9 @@ pub(crate) struct SourceScanResult {
 pub(crate) fn scan_source(
     state: &PluginStateStore,
     source: &MarketplaceSource,
+    lease: &talos_fs::FileLock,
 ) -> TalosResult<SourceScanResult> {
-    let materialized = materialize_source(state, source)?;
+    let materialized = materialize_source(state, source, lease)?;
     let (plugins, warnings) = scan_materialized_plugins(source, &materialized.root)?;
     if source.kind == MarketplaceSourceKind::LocalPackage
         && !matches!(&plugins[..], [plugin] if plugin.path_in_source.as_deref()

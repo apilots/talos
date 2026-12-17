@@ -19,7 +19,7 @@ enum Target {
 
 pub(super) struct StagingDirectory {
     path: PathBuf,
-    _lease: talos_fs::FileLock,
+    pub(super) lease: talos_fs::FileLock,
 }
 
 impl StagingDirectory {
@@ -33,10 +33,7 @@ impl StagingDirectory {
             .join(uuid::Uuid::new_v4().to_string());
         talos_fs::create_directory(&path, true)?;
         let lease = talos_fs::std_fs().with_file_lock(&path.join("lease"))?;
-        Ok(Self {
-            path,
-            _lease: lease,
-        })
+        Ok(Self { path, lease })
     }
     pub(super) fn path(&self) -> &Path {
         &self.path
