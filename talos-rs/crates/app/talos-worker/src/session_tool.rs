@@ -70,26 +70,18 @@ async fn list_sessions(
         .caller_session_info(&request.caller.session_id)
         .await?
         .ok_or_else(TalosError::authorization_denied)?;
-    let workspace_id = info.binding.workspace.workspace_id;
-    let project_id = info.project_id;
     if info.retired
-        || !info.scope_known
         || info.active_turn_id.as_deref() != Some(request.caller.turn_id.as_str())
         || info.binding.session_id != request.caller.session_id
         || info.binding.workspace.user_id != request.user_id
         || info.binding.agent_id != request.caller.agent_id
-        || request
-            .requested_project_id
-            .as_ref()
-            .is_some_and(|id| Some(id) != project_id.as_ref())
     {
         return Err(TalosError::authorization_denied());
     }
     let caller_generation = info.generation;
     let scope_hash = compute_scope_hash(
         &request.user_id,
-        &workspace_id,
-        project_id.as_deref(),
+        request.requested_project_id.as_deref(),
         &request.caller.session_id,
         caller_generation,
     )?;
@@ -104,8 +96,7 @@ async fn list_sessions(
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: request.user_id,
-                workspace_id,
-                project_id,
+                project_id: request.requested_project_id,
             },
             after,
             limit,
@@ -167,16 +158,14 @@ fn fits_budget(
 
 fn compute_scope_hash(
     user_id: &str,
-    workspace_id: &str,
-    project_id: Option<&str>,
+    requested_project_id: Option<&str>,
     caller_session_id: &str,
     caller_generation: u64,
 ) -> TalosResult<String> {
     let encoded = serde_json::to_vec(&(
         "session-list-cursor-v1",
         user_id,
-        workspace_id,
-        project_id,
+        requested_project_id,
         caller_session_id,
         caller_generation,
     ))

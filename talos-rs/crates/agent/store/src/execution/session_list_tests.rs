@@ -112,7 +112,7 @@ async fn filters_primary_nonretired_and_known_scope_before_pagination() {
         .await
         .unwrap();
 
-    // Out-of-scope / excluded rows with higher sort keys so they precede target rows.
+    // Mix accounts, workspaces, projects and excluded rows before paging.
     let other_user = session_ctx("other-user", "bob", "ws-1");
     admit_run(
         &store,
@@ -130,7 +130,7 @@ async fn filters_primary_nonretired_and_known_scope_before_pagination() {
         &store,
         &other_ws,
         "t1",
-        Some("proj-1"),
+        Some("proj-2"),
         SessionTreeIdentity::Primary,
         99,
         true,
@@ -244,7 +244,6 @@ async fn filters_primary_nonretired_and_known_scope_before_pagination() {
 
     let scope = WorkerSessionScope {
         user_id: "alice".into(),
-        workspace_id: "ws-1".into(),
         project_id: Some("proj-1".into()),
     };
 
@@ -308,12 +307,11 @@ async fn filters_primary_nonretired_and_known_scope_before_pagination() {
         }]
     );
 
-    // Non-project caller sees only known no-project sessions, never proj-1 or unknown.
-    let no_proj_page = store
+    // Without a filter the same account spans workspaces, projects and unassigned Sessions.
+    let all_page = store
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: None,
             },
             after: None,
@@ -322,12 +320,12 @@ async fn filters_primary_nonretired_and_known_scope_before_pagination() {
         .await
         .unwrap();
     assert_eq!(
-        no_proj_page
+        all_page
             .entries
             .iter()
             .map(|e| e.session_id.as_str())
             .collect::<Vec<_>>(),
-        vec!["no-proj"]
+        vec!["other-ws", "other-proj", "no-proj", "s-a", "s-b", "s-c"]
     );
 }
 
@@ -365,7 +363,6 @@ async fn preserves_scope_across_restart_clear_and_fork() {
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: Some("proj-1".into()),
             },
             after: None,
@@ -386,7 +383,6 @@ async fn preserves_scope_across_restart_clear_and_fork() {
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: Some("proj-2".into()),
             },
             after: None,
@@ -442,7 +438,7 @@ fn compaction_command(
 }
 
 #[tokio::test]
-async fn caller_session_info_tracks_active_turn_scope_and_retirement() {
+async fn caller_session_info_tracks_active_turn_and_retirement() {
     let dir = tempfile::tempdir().unwrap();
     let store = WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
         .await
@@ -476,13 +472,6 @@ async fn caller_session_info_tracks_active_turn_scope_and_retirement() {
     assert_eq!(active_info.generation, 0);
     assert!(!active_info.retired);
     assert_eq!(active_info.active_turn_id.as_deref(), Some("t1"));
-    assert!(active_info.scope_known);
-    assert_eq!(
-        active_info.tree_identity,
-        Some(SessionTreeIdentity::Primary)
-    );
-    assert_eq!(active_info.project_id.as_deref(), Some("proj-1"));
-
     let mut done = event(
         2,
         AgentEventPayload::TurnCompleted(AgentTurnCompleted {
@@ -539,9 +528,6 @@ async fn caller_session_info_tracks_active_turn_scope_and_retirement() {
         .await
         .unwrap()
         .unwrap();
-    assert!(!unknown_info.scope_known);
-    assert_eq!(unknown_info.tree_identity, None);
-    assert_eq!(unknown_info.project_id, None);
     assert_eq!(unknown_info.active_turn_id.as_deref(), Some("t1"));
 }
 
@@ -643,7 +629,7 @@ async fn legacy_run_and_compaction_fallback_survives_clear_and_fork() {
     )
     .await;
 
-    // Input-only session with no scoped admission must never match even for project_id = None.
+    // Input alone cannot establish a primary tree identity.
     let input_only = session_ctx("input-only", "alice", "ws-1");
     let mut unknown_started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
     unknown_started.identity = AgentTurnRef::new(&input_only.session_id, "t1");
@@ -669,7 +655,6 @@ async fn legacy_run_and_compaction_fallback_survives_clear_and_fork() {
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: Some("proj-1".into()),
             },
             after: None,
@@ -686,11 +671,10 @@ async fn legacy_run_and_compaction_fallback_survives_clear_and_fork() {
         vec![("legacy-compact", true, 0), ("legacy-run", false, 0),]
     );
 
-    let noproj_page = store
+    let account_page = store
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: None,
             },
             after: None,
@@ -699,29 +683,20 @@ async fn legacy_run_and_compaction_fallback_survives_clear_and_fork() {
         .await
         .unwrap();
     assert_eq!(
-        noproj_page
+        account_page
             .entries
             .iter()
             .map(|e| e.session_id.as_str())
             .collect::<Vec<_>>(),
-        vec!["legacy-noproj"]
+        vec!["legacy-compact", "legacy-noproj", "legacy-run"]
     );
 
     sqlx::query("UPDATE turn_admissions SET request_json = json_remove(request_json, '$.params.context.project_id') WHERE session_id = 'legacy-noproj'")
         .execute(&store.pool).await.unwrap();
-    assert!(
-        !store
-            .caller_session_info("legacy-noproj")
-            .await
-            .unwrap()
-            .unwrap()
-            .scope_known
-    );
     let unknown = store
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: None,
             },
             after: None,
@@ -729,7 +704,7 @@ async fn legacy_run_and_compaction_fallback_survives_clear_and_fork() {
         })
         .await
         .unwrap();
-    assert!(unknown.entries.is_empty());
+    assert_eq!(unknown.entries, account_page.entries);
 
     // Forking a legacy session copies its resolved scope, and clearing a legacy session keeps its scope.
     let forked_legacy = session_ctx("forked-legacy", "alice", "ws-1");
@@ -739,23 +714,10 @@ async fn legacy_run_and_compaction_fallback_survives_clear_and_fork() {
         .unwrap();
     store.clear(&legacy_run, 0).await.unwrap();
 
-    let cleared_info = store
-        .caller_session_info("legacy-run")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(cleared_info.scope_known);
-    assert_eq!(
-        cleared_info.tree_identity,
-        Some(SessionTreeIdentity::Primary)
-    );
-    assert_eq!(cleared_info.project_id.as_deref(), Some("proj-1"));
-
     let after_clear = store
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: Some("proj-1".into()),
             },
             after: None,
@@ -815,7 +777,6 @@ async fn streaming_append_does_not_update_last_activity_while_subsequent_admit_d
 
     let scope = WorkerSessionScope {
         user_id: "alice".into(),
-        workspace_id: "ws-1".into(),
         project_id: Some("proj-1".into()),
     };
     let page1 = store
@@ -877,7 +838,6 @@ async fn list_primary_sessions_propagates_corrupt_json_errors() {
         .list_primary_sessions(&WorkerSessionListQuery {
             scope: WorkerSessionScope {
                 user_id: "alice".into(),
-                workspace_id: "ws-1".into(),
                 project_id: Some("proj-1".into()),
             },
             after: None,

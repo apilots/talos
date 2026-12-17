@@ -223,7 +223,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     )
     .await;
 
-    // Out-of-scope / excluded rows with higher timestamps before visible targets.
+    // Mix accounts, workspaces, project assignments and excluded targets.
     let bob = session_ctx("bob-s", "bob", "ws-1");
     seed_run(
         &store,
@@ -322,7 +322,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     )
     .await;
 
-    // Page through with limit = 1 to verify equal sort keys and no skipped rows.
+    // Page through proj-1 with limit = 1 to verify cross-workspace visibility, equal sort keys, and no skipped rows.
     let ctx = caller_context(&registry, "caller-1", "alice", "turn-live");
     let p1 = invoke_list(
         &registry,
@@ -334,8 +334,8 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     assert_eq!(
         p1.data,
         vec![talos_types::SessionToolListItem {
-            session_id: "target-a".into(),
-            has_active_turn: false,
+            session_id: "ws2-s".into(),
+            has_active_turn: true,
         }]
     );
     let c1 = p1.next_cursor.clone().unwrap();
@@ -343,15 +343,15 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     let p2 = invoke_list(
         &registry,
         ctx.clone(),
-        serde_json::json!({"action": "list", "cursor": c1, "limit": 1}),
+        serde_json::json!({"action": "list", "cursor": c1, "limit": 1, "projectId": "proj-1"}),
     )
     .await
     .unwrap();
     assert_eq!(
         p2.data,
         vec![talos_types::SessionToolListItem {
-            session_id: "target-b".into(),
-            has_active_turn: true,
+            session_id: "target-a".into(),
+            has_active_turn: false,
         }]
     );
     let c2 = p2.next_cursor.clone().unwrap();
@@ -359,20 +359,36 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     let p3 = invoke_list(
         &registry,
         ctx.clone(),
-        serde_json::json!({"action": "list", "cursor": c2, "limit": 1}),
+        serde_json::json!({"action": "list", "cursor": c2, "limit": 1, "projectId": "proj-1"}),
     )
     .await
     .unwrap();
     assert_eq!(
         p3.data,
         vec![talos_types::SessionToolListItem {
+            session_id: "target-b".into(),
+            has_active_turn: true,
+        }]
+    );
+    let c3 = p3.next_cursor.clone().unwrap();
+
+    let p4 = invoke_list(
+        &registry,
+        ctx.clone(),
+        serde_json::json!({"action": "list", "cursor": c3, "limit": 1, "projectId": "proj-1"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        p4.data,
+        vec![talos_types::SessionToolListItem {
             session_id: "caller-1".into(),
             has_active_turn: true,
         }]
     );
-    assert_eq!(p3.next_cursor, None);
+    assert_eq!(p4.next_cursor, None);
 
-    // Cursor isolation: reject cursor across user, workspace, project, caller, and malformed input.
+    // Cursor isolation: reject cursor across user, caller, mismatched projectId filter, and malformed input.
     for (id, user) in [
         ("bob-s", "bob"),
         ("target-b", "alice"),
@@ -384,21 +400,49 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
         assert!(invoke_list(
             &registry,
             other,
-            serde_json::json!({"action":"list","cursor": c1})
+            serde_json::json!({"action": "list", "cursor": c1, "projectId": "proj-1"})
         )
         .await
         .unwrap_err()
         .is_code(ErrorCode::InvalidCursor));
     }
-    for id in ["target-a", "absent"] {
+    for bad_filter_args in [
+        serde_json::json!({"action": "list", "cursor": c1}),
+        serde_json::json!({"action": "list", "cursor": c1, "projectId": "proj-2"}),
+    ] {
+        assert!(invoke_list(&registry, ctx.clone(), bad_filter_args)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidCursor));
+    }
+    for id in ["target-a", "retired-s", "absent"] {
         let stale = caller_context(&registry, id, "alice", "t1");
         assert!(
-            invoke_list(&registry, stale, serde_json::json!({"action":"list"}))
+            invoke_list(&registry, stale, serde_json::json!({"action": "list"}))
                 .await
                 .unwrap_err()
                 .is_code(ErrorCode::PermissionDenied)
         );
     }
+    assert!(invoke_list(
+        &registry,
+        caller_context(&registry, "caller-1", "alice", "wrong-turn"),
+        serde_json::json!({"action": "list"}),
+    )
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::PermissionDenied));
+    assert!(invoke_list(
+        &registry,
+        registry
+            .build_context("caller-1", "alice", None)
+            .with_turn_id("turn-live")
+            .with_agent_id("wrong-agent"),
+        serde_json::json!({"action": "list"}),
+    )
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::PermissionDenied));
     assert!(invoke_list(
         &registry,
         ctx.clone(),
@@ -408,45 +452,84 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     .unwrap_err()
     .is_code(ErrorCode::InvalidCursor));
 
+    // Unassigned caller sees all live sessions for the account (incl. no-project, across workspaces/projects)
+    // and can filter any projectId.
     let unassigned = caller_context(&registry, "noproj-s", "alice", "t1");
     let page = invoke_list(
         &registry,
         unassigned.clone(),
-        serde_json::json!({"action":"list"}),
+        serde_json::json!({"action": "list"}),
     )
     .await
     .unwrap();
     assert_eq!(
-        page.data,
-        vec![talos_types::SessionToolListItem {
-            session_id: "noproj-s".into(),
-            has_active_turn: true,
-        }]
+        page.data
+            .iter()
+            .map(|row| row.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["ws2-s", "proj2-s", "noproj-s", "target-a", "target-b", "caller-1"]
     );
-    assert_eq!(page.next_cursor, None);
+    let unfiltered = invoke_list(
+        &registry,
+        ctx.clone(),
+        serde_json::json!({"action":"list", "limit":1}),
+    )
+    .await
+    .unwrap();
+    let cursor = unfiltered.next_cursor.unwrap();
     assert!(invoke_list(
         &registry,
-        unassigned,
-        serde_json::json!({"action":"list","projectId":"proj-1"})
+        ctx.clone(),
+        serde_json::json!({"action":"list","cursor":cursor,"projectId":"proj-1"})
     )
     .await
     .unwrap_err()
-    .is_code(ErrorCode::PermissionDenied));
+    .is_code(ErrorCode::InvalidCursor));
+    assert_eq!(page.next_cursor, None);
 
-    // Forged caller data in tool arguments and forged ToolContext vs saved binding.
-    assert!(invoke_list(
+    let unassigned_proj1 = invoke_list(
+        &registry,
+        unassigned,
+        serde_json::json!({"action": "list", "projectId": "proj-1"}),
+    )
+    .await
+    .unwrap();
+    assert!(unassigned_proj1
+        .data
+        .iter()
+        .any(|entry| entry.session_id == "ws2-s"));
+
+    // Caller in proj-1 can filter any other projectId (e.g. proj-2).
+    let proj2_page = invoke_list(
         &registry,
         ctx.clone(),
         serde_json::json!({"action": "list", "projectId": "proj-2"}),
     )
     .await
-    .unwrap_err()
-    .is_code(ErrorCode::PermissionDenied));
+    .unwrap();
+    assert_eq!(
+        proj2_page.data,
+        vec![talos_types::SessionToolListItem {
+            session_id: "proj2-s".into(),
+            has_active_turn: true,
+        }]
+    );
+    assert_eq!(proj2_page.next_cursor, None);
 
+    // Forged caller data in tool arguments and forged ToolContext vs saved binding.
     assert!(invoke_list(
         &registry,
         ctx.clone(),
         serde_json::json!({"action": "list", "userId": "bob"}),
+    )
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::InvalidRequest));
+
+    assert!(invoke_list(
+        &registry,
+        ctx.clone(),
+        serde_json::json!({"action": "list", "projectId": "   "}),
     )
     .await
     .unwrap_err()
@@ -471,18 +554,22 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     .unwrap_err()
     .is_code(ErrorCode::PermissionDenied));
 
+    // The active caller binding establishes account ownership without project metadata.
     let unknown_caller_ctx = registry
         .build_context("unknown-s", "alice", None)
         .with_turn_id("turn-input")
         .with_agent_id("agent-1");
-    assert!(invoke_list(
+    let unknown_caller_page = invoke_list(
         &registry,
         unknown_caller_ctx,
-        serde_json::json!({"action": "list"}),
+        serde_json::json!({"action": "list", "projectId": "proj-1"}),
     )
     .await
-    .unwrap_err()
-    .is_code(ErrorCode::PermissionDenied));
+    .unwrap();
+    assert!(unknown_caller_page
+        .data
+        .iter()
+        .any(|entry| entry.session_id == "caller-1"));
 
     // Fork, clear, and restart: scope survives, and caller clear invalidates old cursor.
     let forked = session_ctx("target-fork", "alice", "ws-1");
@@ -543,7 +630,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     assert!(invoke_list(
         &restarted_registry,
         restarted_ctx.clone(),
-        serde_json::json!({"action": "list", "cursor": c1}),
+        serde_json::json!({"action": "list", "cursor": c1, "projectId": "proj-1"}),
     )
     .await
     .unwrap_err()
@@ -552,7 +639,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     let all_after_restart = invoke_list(
         &restarted_registry,
         restarted_ctx,
-        serde_json::json!({"action": "list", "limit": 10}),
+        serde_json::json!({"action": "list", "projectId": "proj-1", "limit": 10}),
     )
     .await
     .unwrap();
@@ -562,7 +649,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
             .iter()
             .map(|entry| entry.session_id.as_str())
             .collect::<Vec<_>>(),
-        vec!["target-a", "target-b", "target-fork", "caller-1"]
+        vec!["ws2-s", "target-a", "target-b", "target-fork", "caller-1"]
     );
 }
 

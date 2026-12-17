@@ -20,7 +20,7 @@ impl Tool for SessionTool {
     }
 
     fn description(&self) -> &str {
-        "List primary Sessions on this Worker within the current user, workspace and project scope. Session identity, user and workspace come from the current trusted invocation."
+        "List this account's primary Sessions on this Worker across all workspaces and projects, including unassigned Sessions. Optionally filter by projectId."
     }
 
     fn parameters_schema(&self) -> Option<Value> {

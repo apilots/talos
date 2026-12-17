@@ -67,7 +67,7 @@ flowchart TD
 
 ### Who does what
 
-- [`ResourceAccessService`](../../talos-rs/crates/orchestration/service/src/access/service.rs) checks client and work access to the target. The Worker checks local Tool scope from the admitted caller. `AgentWorkService` verifies the user's permission for delegation and follow-up, evaluates completion and selects the next action.
+- [`ResourceAccessService`](../../talos-rs/crates/orchestration/service/src/access/service.rs) checks client and work access to the target. The Worker derives the account from the admitted caller. The Session Tool lists and reads its ordinary local primary Sessions across workspaces and projects. Child and work Sessions keep separate Tool paths. `AgentWorkService` verifies the user's permission for delegation and follow-up, evaluates completion and selects the next action.
 - [`SessionService`](../../talos-rs/crates/orchestration/service/src/session/service.rs) creates the execution Session. `talos-store` persists the work, its Session ID, delivery intents and pending actions.
 - [`TurnService`](../../talos-rs/crates/orchestration/service/src/turn/service.rs) submits eligible inputs and reconciles committed events through [`AgentCoordinator`](../../talos-rs/crates/orchestration/coordinator/src/trait.rs). The Worker validates execution scope, runs the Turn and records admission, pending input and outcomes in [`WorkerExecutionStore`](../../talos-rs/crates/agent/store/src/execution/mod.rs).
 
@@ -100,6 +100,8 @@ Publish [`agentWork/changed`](../../talos-rs/crates/gateway/app-protocol/src/not
 - Keep `SessionTreeIdentity::Primary` and [`AgentExecutionPurpose::Turn`](../../talos-rs/crates/common/agent-protocol/src/execution_events.rs). Add an optional, unique `work_id` to [`SessionRecord`](../../talos-rs/crates/orchestration/store/src/session/types.rs) for dedicated execution Sessions. No new public Session kind or execution mode is needed.
 
 ### Identity and execution
+
+Work coordinates an objective, revisions, evidence and outcomes above the existing Agent Harness. The Harness continues to execute ordinary Turns. The proposed private primary Session per work isolates history and preserves continuity across revisions. This allocation belongs to #295. Session discovery in #292 introduces no work binding or new execution path.
 
 ```mermaid
 flowchart TD

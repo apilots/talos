@@ -18,7 +18,7 @@ pub(crate) struct StoredSessionScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerSessionScope {
     pub user_id: String,
-    pub workspace_id: String,
+    /// None lists all projects and unassigned Sessions for this account.
     pub project_id: Option<String>,
 }
 
@@ -54,9 +54,6 @@ pub struct WorkerCallerSessionInfo {
     pub generation: u64,
     pub retired: bool,
     pub active_turn_id: Option<String>,
-    pub scope_known: bool,
-    pub tree_identity: Option<SessionTreeIdentity>,
-    pub project_id: Option<String>,
 }
 
 pub(crate) fn extract_stored_session_scope(
@@ -66,9 +63,6 @@ pub(crate) fn extract_stored_session_scope(
     let Some(scope) = value.get(SESSION_SCOPE_FIELD) else {
         return Ok(None);
     };
-    if scope.get("project_id").is_none() {
-        return Ok(None);
-    }
     serde_json::from_value(scope.clone())
         .map(Some)
         .map_err(|error| {
@@ -120,20 +114,11 @@ impl WorkerExecutionStore {
             return Ok(None);
         };
         let binding: AgentSessionContext = decode(&binding_json)?;
-        let metadata =
-            resolve_session_scope(&self.pool, session_id, &binding_json, generation, None).await?;
-        let (scope_known, tree_identity, project_id) = match metadata {
-            Some(scope) => (true, Some(scope.tree_identity), scope.project_id),
-            None => (false, None, None),
-        };
         Ok(Some(WorkerCallerSessionInfo {
             binding,
             generation: generation as u64,
             retired: retired != 0,
             active_turn_id,
-            scope_known,
-            tree_identity,
-            project_id,
         }))
     }
 
@@ -142,7 +127,6 @@ impl WorkerExecutionStore {
         query: &WorkerSessionListQuery,
     ) -> TalosResult<WorkerPrimarySessionPage> {
         if query.scope.user_id.trim().is_empty()
-            || query.scope.workspace_id.trim().is_empty()
             || query
                 .scope
                 .project_id
@@ -185,17 +169,15 @@ impl WorkerExecutionStore {
                 WHERE s.retired = 0
                   AND json_extract(s.binding_json, '$.session_id') = s.session_id
                   AND json_extract(s.binding_json, '$.workspace.user_id') = ?
-                  AND json_extract(s.binding_json, '$.workspace.workspace_id') = ?
             )
             SELECT session_id, active_turn_id IS NOT NULL, last_activity FROM candidates
             WHERE json_extract(scope, '$.tree_identity.type') = 'primary'
-              AND json_type(scope, '$.project_id') IN ('null','text')
-              AND json_extract(scope, '$.project_id') IS ?
+              AND (? IS NULL OR json_extract(scope, '$.project_id') = ?)
               AND (? IS NULL OR last_activity < ? OR (last_activity = ? AND session_id > ?))
             ORDER BY last_activity DESC, session_id ASC LIMIT ?",
         )
         .bind(&query.scope.user_id)
-        .bind(&query.scope.workspace_id)
+        .bind(project_id)
         .bind(project_id)
         .bind(after_session_id)
         .bind(after_last_activity)
@@ -239,8 +221,7 @@ where
     {
         return extract_stored_session_scope(binding_json);
     }
-    // Legacy admissions store the typed context at different paths. A missing
-    // project field cannot establish membership in the no-project scope.
+    // Legacy admissions store the typed context at different paths.
     let raw: Option<String> = sqlx::query_scalar(
         "SELECT CASE json_extract(request_json, '$.type')
             WHEN 'run' THEN json_extract(request_json, '$.params.context')
@@ -259,9 +240,6 @@ where
     .map_err(database_error)?;
     let Some(raw) = raw else { return Ok(None) };
     let mut value: serde_json::Value = decode(&raw)?;
-    if value.get("project_id").is_none() {
-        return Ok(None);
-    }
     value["last_activity"] = 0.into();
     serde_json::from_value(value)
         .map(Some)
