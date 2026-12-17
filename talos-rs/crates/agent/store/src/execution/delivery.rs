@@ -1,8 +1,11 @@
 //! Durable Worker-local delivery reservation, deduplication, and causal chain accounting.
 
+mod admission;
+pub(super) mod canonical;
 mod chain;
 mod content;
-mod types;
+pub(super) mod reconciliation;
+pub(super) mod types;
 mod validation;
 
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -11,9 +14,12 @@ use types::StoredReceiptRow;
 #[cfg(test)]
 use types::{StoredDeliveryRow, WorkerDeliveryRecord};
 pub use types::{
-    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin, WorkerDeliveryInput,
-    WorkerDeliveryLimits, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
-    WorkerDeliveryRequester, WorkerDeliveryReservationRequest,
+    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin,
+    WorkerDeliveryContextResolution, WorkerDeliveryInput, WorkerDeliveryLimits,
+    WorkerDeliveryPreparationOutcome, WorkerDeliveryPreparedContext,
+    WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
+    WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliverySubmissionOutcome,
+    WorkerDeliveryTargetInfo,
 };
 
 use super::{database_error, encode, WorkerExecutionStore};

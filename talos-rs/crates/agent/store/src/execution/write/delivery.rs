@@ -1,11 +1,16 @@
 use agent_protocol::AgentSessionContext;
 use sqlx::{Sqlite, Transaction};
 use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlockContent, AgentMessageRole,
+    AgentEvent, AgentEventPayload, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus,
     AgentTurnRef,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+use super::super::delivery::canonical::{
+    has_cancellation_after_in_tx, verify_caller_scope_in_tx, verify_forward_source_in_tx,
+    verify_prepared_run_params,
+};
+use super::super::delivery::reconciliation::SELECT_ADMISSION_ROW;
 use super::super::{conflict, database_error, decode, WorkerExecutionStore};
 
 impl WorkerExecutionStore {
@@ -28,6 +33,11 @@ impl WorkerExecutionStore {
         if params.context.tree_identity != talos_types::SessionTreeIdentity::Primary {
             return Err(TalosError::authorization_denied());
         }
+        let forward_source = self.delivery_forward_source_session(delivery_id).await?;
+        let _gates = self
+            .acquire_sorted_read_gates(&session.session_id, forward_source.as_deref())
+            .await?;
+
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let row: Option<(String, i64, i64, Option<String>)> = sqlx::query_as(
             "SELECT binding_json, generation, retired, active_turn_id FROM sessions WHERE session_id = ?",
@@ -61,19 +71,70 @@ impl WorkerExecutionStore {
             TalosError::internal("Worker execution Session generation is negative.")
         })?;
         validate_delivery_reservation(
+            self,
             &mut tx,
             session,
             generation,
             &params.context.turn_id,
             delivery_id,
-            &params.input,
+            params,
         )
         .await?;
-        tx.commit().await.map_err(database_error)
+        tx.commit().await.map_err(database_error)?;
+        Ok(())
     }
 }
 
+pub(super) async fn commit_delivery_admission(
+    tx: &mut Transaction<'_, Sqlite>,
+    session_id: &str,
+    generation: u64,
+    turn_id: &str,
+    delivery_id: &str,
+    command: Option<&agent_protocol::AgentCommandIdentity>,
+) -> TalosResult<()> {
+    let Some(cmd) = command else {
+        return Err(conflict());
+    };
+    if cmd.command != talos_types::IdempotentCommand::TurnSubmission {
+        return Err(conflict());
+    }
+    let result = sqlx::query(
+        "UPDATE session_deliveries
+         SET status = 'admitted',
+             admitted_turn_id = ?,
+             rejected_reason = NULL,
+             submission_state = 'admitted'
+         WHERE delivery_id = ?
+           AND target_session_id = ?
+           AND target_generation = ?
+           AND status = 'pending'
+           AND submission_state = 'submitting_uncertain'
+           AND prepared_turn_id = ?
+           AND prepared_command_key = ?
+           AND prepared_request_id = ?
+           AND prepared_input_id = ?
+           AND prepared_at IS NOT NULL",
+    )
+    .bind(turn_id)
+    .bind(delivery_id)
+    .bind(session_id)
+    .bind(generation as i64)
+    .bind(turn_id)
+    .bind(&cmd.idempotency_key)
+    .bind(&cmd.request_id)
+    .bind(delivery_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    if result.rows_affected() != 1 {
+        return Err(conflict());
+    }
+    Ok(())
+}
+
 pub(super) async fn validate_run_delivery_admission(
+    store: &WorkerExecutionStore,
     tx: &mut Transaction<'_, Sqlite>,
     session: &AgentSessionContext,
     generation: u64,
@@ -88,7 +149,7 @@ pub(super) async fn validate_run_delivery_admission(
         if active.is_some() {
             return Err(conflict());
         }
-        validate_delivery_reservation(tx, session, generation, turn_id, delivery_id, &params.input)
+        validate_delivery_reservation(store, tx, session, generation, turn_id, delivery_id, params)
             .await?;
     } else {
         let claimed_delivery: bool = sqlx::query_scalar(
@@ -187,19 +248,34 @@ pub(super) fn validate_delivery_initial_events(
                 if start.message.message_id == delivery_id
                     && start.message.turn_id == identity.turn_id
                     && start.message.role == AgentMessageRole::User
+                    && start.message.status == AgentMessageStatus::InProgress
+                    && start.message.created_at == params.input.created_at
+                    && start.message.completed_at.is_none()
+                    && start.message.blocks.is_empty()
         ) {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Session delivery admission initial MessageStarted does not match delivery_id.",
             ));
         }
-        for pair in middle[1..].as_chunks::<2>().0 {
+        for (pair, expected_block) in middle[1..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(params.input.blocks.iter())
+        {
             if !matches!(
                 (&pair[0].payload, &pair[1].payload),
                 (
                     AgentEventPayload::MessageBlockStarted(started),
                     AgentEventPayload::MessageBlockCompleted(completed),
-                ) if started.message_id == delivery_id && completed.message_id == delivery_id
+                ) if started.message_id == delivery_id
+                    && completed.message_id == delivery_id
+                    && started.block.block_id == expected_block.block_id
+                    && started.block.started_at == expected_block.started_at
+                    && started.block.status == AgentMessageBlockStatus::Running
+                    && started.block.completed_at.is_none()
+                    && completed.block == *expected_block
             ) {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
@@ -212,12 +288,13 @@ pub(super) fn validate_delivery_initial_events(
 }
 
 async fn validate_delivery_reservation(
+    store: &WorkerExecutionStore,
     tx: &mut Transaction<'_, Sqlite>,
     session: &AgentSessionContext,
     generation: u64,
     turn_id: &str,
     delivery_id: &str,
-    input: &AgentMessage,
+    params: &agent_protocol::AgentRunParams,
 ) -> TalosResult<()> {
     let has_turn_history: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -241,54 +318,24 @@ async fn validate_delivery_reservation(
         return Err(conflict());
     }
 
-    let reservation: Option<(String, String, i64, String, String)> = sqlx::query_as(
-        "SELECT user_id, target_session_id, target_generation, status, message_text
-         FROM session_deliveries
-         WHERE delivery_id = ?",
-    )
-    .bind(delivery_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(database_error)?;
-    let (owner_user_id, target_session_id, target_generation, status, authorized_text) =
-        reservation.ok_or_else(|| {
+    let row = load_admission_row_opt(tx, delivery_id)
+        .await?
+        .ok_or_else(|| {
             TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Session delivery reservation does not exist.",
             )
         })?;
-    if owner_user_id != session.workspace.user_id || target_session_id != session.session_id {
+    if row.user_id != session.workspace.user_id || row.target_session_id != session.session_id {
         return Err(TalosError::authorization_denied());
     }
-    if target_generation != generation as i64 || status != "pending" {
+    if row.target_generation != generation as i64
+        || row.status != "pending"
+        || row.submission_state != "submitting_uncertain"
+    {
         return Err(conflict());
     }
-    if input.message_id != delivery_id || input.turn_id != turn_id {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Session delivery input identity does not match the reserved delivery.",
-        ));
-    }
-    let [block] = input.blocks.as_slice() else {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Session delivery input must contain one authorized text block.",
-        ));
-    };
-    let AgentMessageBlockContent::UserContent(talos_types::AgentUserContent::Text { text }) =
-        &block.content
-    else {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Session delivery input must contain only authorized text.",
-        ));
-    };
-    if *text != authorized_text {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Session delivery input text does not match the reserved delivery.",
-        ));
-    }
+    verify_prepared_run_params(params, &row, session)?;
 
     let already_admitted: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -307,5 +354,35 @@ async fn validate_delivery_reservation(
     if already_admitted {
         return Err(conflict());
     }
+
+    if !verify_caller_scope_in_tx(tx, &row).await? {
+        return Err(conflict());
+    }
+    if !verify_forward_source_in_tx(store, tx, &row).await? {
+        return Err(conflict());
+    }
+    if has_cancellation_after_in_tx(
+        store,
+        tx,
+        &session.session_id,
+        generation,
+        row.authorized_after_event_seq,
+    )
+    .await?
+    {
+        return Err(conflict());
+    }
+
     Ok(())
+}
+
+async fn load_admission_row_opt(
+    tx: &mut Transaction<'_, Sqlite>,
+    delivery_id: &str,
+) -> TalosResult<Option<super::super::delivery::types::StoredDeliveryAdmissionRow>> {
+    sqlx::query_as(SELECT_ADMISSION_ROW)
+        .bind(delivery_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(database_error)
 }

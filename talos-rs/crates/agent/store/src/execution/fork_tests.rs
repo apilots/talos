@@ -67,9 +67,6 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
 #[tokio::test]
 async fn fork_preserves_delivery_input_attribution_without_copying_deliveries() {
     use agent_protocol::{AgentContext, AgentExecutionCommand, AgentRunIntent, AgentRunParams};
-    use talos_agent_api::{
-        AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus, AgentUserContent,
-    };
     use talos_types::{ModelRef, ModelSelection, SessionTreeIdentity};
 
     let directory = tempfile::tempdir().unwrap();
@@ -143,17 +140,14 @@ async fn fork_preserves_delivery_input_attribution_without_copying_deliveries() 
         .await
         .unwrap();
 
-    let run_cmd = AgentExecutionCommand::Run {
-        params: Box::new(AgentRunParams {
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            delivery_input: Some(receipt.delivery_id.clone()),
-            context: AgentContext {
-                tree_identity: SessionTreeIdentity::Primary,
+    let WorkerDeliveryPreparationOutcome::Ready(prepared) = store
+        .prepare_delivery_admission(
+            &receipt.delivery_id,
+            &source.workspace.user_id,
+            true,
+            false,
+            Ok(WorkerDeliveryPreparedContext {
                 history_cursor: None,
-                session: source.clone(),
-                turn_id: "turn".into(),
                 project_id: None,
                 working_directory: None,
                 environment: None,
@@ -163,46 +157,38 @@ async fn fork_preserves_delivery_input_attribution_without_copying_deliveries() 
                     id: "model".into(),
                 }),
                 permission_mode: None,
-            },
-            input: AgentMessage {
-                message_id: receipt.delivery_id.clone(),
-                turn_id: "turn".into(),
-                role: AgentMessageRole::User,
-                status: AgentMessageStatus::Completed,
-                blocks: vec![AgentMessageBlock {
-                    block_id: "block-fork".into(),
-                    status: AgentMessageBlockStatus::Completed,
-                    content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                        text: "hello fork delivery".into(),
-                    }),
-                    started_at: 1,
-                    completed_at: Some(1),
-                }],
-                created_at: 1,
-                completed_at: Some(1),
-            },
-            intent: AgentRunIntent::Start,
-        }),
+            }),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready from prepare_delivery_admission");
+    };
+
+    let run_cmd = AgentExecutionCommand::Run {
+        params: Box::new(prepared.canonical_run_params()),
     };
     let AgentExecutionCommand::Run { params } = &run_cmd else {
         unreachable!()
     };
-    let started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
-    let user_msg = event(2, AgentEventPayload::MessageCompleted(params.input.clone()));
+    let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    started.identity = AgentTurnRef::new(&source.session_id, &prepared.turn_id);
+    let mut user_msg = event(2, AgentEventPayload::MessageCompleted(params.input.clone()));
+    user_msg.identity = started.identity.clone();
     let mut ckpt = checkpoint(2);
     ckpt.messages.push(params.input.clone());
     store
         .admit(&source, &run_cmd, vec![started, user_msg], &ckpt)
         .await
         .unwrap();
-    finish_turn(&store, &source, "turn", 3).await;
+    finish_turn(&store, &source, &prepared.turn_id, 3).await;
 
     store
-        .fork_session_history(&source, &target, "turn", async { Ok(()) })
+        .fork_session_history(&source, &target, &prepared.turn_id, async { Ok(()) })
         .await
         .unwrap();
 
-    let forked_turn = AgentTurnRef::new("child-delivery", "turn");
+    let forked_turn = AgentTurnRef::new("child-delivery", &prepared.turn_id);
     assert_eq!(
         store.turn_delivery_input(&forked_turn).await.unwrap(),
         Some(receipt.delivery_id.clone())

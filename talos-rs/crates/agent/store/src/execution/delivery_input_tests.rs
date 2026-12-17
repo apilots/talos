@@ -8,6 +8,42 @@ use talos_agent_api::{
 };
 use talos_types::{ModelRef, ModelSelection, SessionTreeIdentity};
 
+fn default_prepared_context() -> WorkerDeliveryPreparedContext {
+    WorkerDeliveryPreparedContext {
+        history_cursor: None,
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: None,
+        model_selection: ModelSelection::without_reasoning(ModelRef {
+            provider: "test".into(),
+            id: "model".into(),
+        }),
+        permission_mode: None,
+    }
+}
+
+async fn prepare_delivery(
+    store: &WorkerExecutionStore,
+    delivery_id: &str,
+    user_id: &str,
+) -> WorkerDeliveryPreparedSubmission {
+    let WorkerDeliveryPreparationOutcome::Ready(prepared) = store
+        .prepare_delivery_admission(
+            delivery_id,
+            user_id,
+            true,
+            false,
+            Ok(default_prepared_context()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready from prepare_delivery_admission");
+    };
+    *prepared
+}
+
 fn delivery_run_command(
     session: &AgentSessionContext,
     turn_id: &str,
@@ -165,20 +201,40 @@ async fn delivery_admission_preserves_delivery_id_separately_from_original_messa
     assert_ne!(receipt.delivery_id, receipt.message_id);
 
     // Destination Turn uses delivery_id as input.message_id while session_deliveries retains receipt.message_id.
-    let dest_turn = AgentTurnRef::new(&target.session_id, "dest-turn");
-    let dest_cmd = delivery_run_command(
+    // Direct unprepared admission without prepare_delivery_admission is rejected.
+    let unprepared_turn = AgentTurnRef::new(&target.session_id, "unprepared-turn");
+    let unprepared_cmd = delivery_run_command(
         &target,
-        "dest-turn",
+        "unprepared-turn",
         &receipt.delivery_id,
         Some(&receipt.delivery_id),
         "hello target",
     );
+    assert_eq!(
+        store
+            .admit(
+                &target,
+                &unprepared_cmd,
+                admission_events(&unprepared_turn, &unprepared_cmd),
+                &checkpoint(2),
+            )
+            .await
+            .unwrap_err()
+            .error_code(),
+        ErrorCode::Conflict
+    );
+
+    let prepared = prepare_delivery(&store, &receipt.delivery_id, &target.workspace.user_id).await;
+    let dest_turn = AgentTurnRef::new(&target.session_id, &prepared.turn_id);
+    let dest_cmd = AgentExecutionCommand::Run {
+        params: Box::new(prepared.canonical_run_params()),
+    };
     let dest_events = admission_events(&dest_turn, &dest_cmd);
     store
         .admit(&target, &dest_cmd, dest_events, &checkpoint(2))
         .await
         .unwrap();
-    finish_turn(&store, &target, "dest-turn", 3).await;
+    finish_turn(&store, &target, &prepared.turn_id, 3).await;
 
     let saved_receipt = store
         .delivery_receipt(&receipt.delivery_id, &target.workspace.user_id)
@@ -406,6 +462,9 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         .await
         .unwrap();
 
+    // Prepare the reservation legitimately so negative tamper tests exercise scope, text, and replay checks.
+    let prepared = prepare_delivery(&store, &receipt.delivery_id, &target.workspace.user_id).await;
+
     // 1. Forged delivery_id not in session_deliveries is rejected.
     let forged_turn = AgentTurnRef::new(&target.session_id, "forged-turn");
     let forged_cmd = delivery_run_command(
@@ -427,14 +486,12 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
     assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
 
     // 2. Mismatched target session is rejected.
-    let wrong_target_turn = AgentTurnRef::new(&other_session.session_id, "wrong-tgt-turn");
-    let wrong_target_cmd = delivery_run_command(
-        &other_session,
-        "wrong-tgt-turn",
-        &receipt.delivery_id,
-        Some(&receipt.delivery_id),
-        "authorized body",
-    );
+    let mut wrong_target_params = prepared.canonical_run_params();
+    wrong_target_params.context.session = other_session.clone();
+    let wrong_target_turn = AgentTurnRef::new(&other_session.session_id, &prepared.turn_id);
+    let wrong_target_cmd = AgentExecutionCommand::Run {
+        params: Box::new(wrong_target_params),
+    };
     let err = store
         .admit(
             &other_session,
@@ -447,14 +504,12 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
     assert_eq!(err.error_code(), ErrorCode::PermissionDenied);
 
     // 3. Mismatched account (user_id) is rejected.
-    let wrong_user_turn = AgentTurnRef::new(&other_user.session_id, "wrong-user-turn");
-    let wrong_user_cmd = delivery_run_command(
-        &other_user,
-        "wrong-user-turn",
-        &receipt.delivery_id,
-        Some(&receipt.delivery_id),
-        "authorized body",
-    );
+    let mut wrong_user_params = prepared.canonical_run_params();
+    wrong_user_params.context.session = other_user.clone();
+    let wrong_user_turn = AgentTurnRef::new(&other_user.session_id, &prepared.turn_id);
+    let wrong_user_cmd = AgentExecutionCommand::Run {
+        params: Box::new(wrong_user_params),
+    };
     let err = store
         .admit(
             &other_user,
@@ -467,14 +522,15 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
     assert_eq!(err.error_code(), ErrorCode::PermissionDenied);
 
     // 4. Mismatched text is rejected.
-    let tampered_turn = AgentTurnRef::new(&target.session_id, "tampered-turn");
-    let tampered_cmd = delivery_run_command(
-        &target,
-        "tampered-turn",
-        &receipt.delivery_id,
-        Some(&receipt.delivery_id),
-        "tampered body",
-    );
+    let mut tampered_params = prepared.canonical_run_params();
+    tampered_params.input.blocks[0].content =
+        AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+            text: "tampered body".into(),
+        });
+    let tampered_turn = AgentTurnRef::new(&target.session_id, &prepared.turn_id);
+    let tampered_cmd = AgentExecutionCommand::Run {
+        params: Box::new(tampered_params),
+    };
     let err = store
         .admit(
             &target,
@@ -487,14 +543,10 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
     assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
 
     // 5. Extra/late steer event in admission batch is rejected.
-    let late_turn = AgentTurnRef::new(&target.session_id, "late-events-turn");
-    let late_cmd = delivery_run_command(
-        &target,
-        "late-events-turn",
-        &receipt.delivery_id,
-        Some(&receipt.delivery_id),
-        "authorized body",
-    );
+    let late_turn = AgentTurnRef::new(&target.session_id, &prepared.turn_id);
+    let late_cmd = AgentExecutionCommand::Run {
+        params: Box::new(prepared.canonical_run_params()),
+    };
     let mut late_events = admission_events(&late_turn, &late_cmd);
     late_events.insert(
         1,
@@ -504,7 +556,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
             occurred_at: 1,
             payload: AgentEventPayload::MessageCompleted(AgentMessage {
                 message_id: "prior-msg".into(),
-                turn_id: "late-events-turn".into(),
+                turn_id: prepared.turn_id.clone(),
                 role: AgentMessageRole::User,
                 status: AgentMessageStatus::Completed,
                 blocks: vec![],
@@ -520,22 +572,11 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         .unwrap_err();
     assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
 
-    // 6. Valid admission with command identity succeeds (and does not settle receipt).
-    let valid_turn = AgentTurnRef::new(&target.session_id, "valid-turn-1");
-    let mut valid_cmd = delivery_run_command(
-        &target,
-        "valid-turn-1",
-        &receipt.delivery_id,
-        Some(&receipt.delivery_id),
-        "authorized body",
-    );
-    if let AgentExecutionCommand::Run { params } = &mut valid_cmd {
-        params.command = Some(agent_protocol::AgentCommandIdentity {
-            command: talos_types::IdempotentCommand::TurnSubmission,
-            idempotency_key: "key-1".into(),
-            request_id: "req-1".into(),
-        });
-    }
+    // 6. Valid admission with prepared command identity succeeds and commits admitted mapping + FIFO retirement.
+    let valid_turn = AgentTurnRef::new(&target.session_id, &prepared.turn_id);
+    let valid_cmd = AgentExecutionCommand::Run {
+        params: Box::new(prepared.canonical_run_params()),
+    };
     store
         .admit(
             &target,
@@ -546,7 +587,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         .await
         .unwrap();
 
-    // Receipt remains pending (no settlement in PR 2.2).
+    // Receipt transitions atomically to Admitted and retires from pending FIFO queue.
     assert_eq!(
         store
             .delivery_receipt(&receipt.delivery_id, &target.workspace.user_id)
@@ -554,8 +595,15 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
             .unwrap()
             .unwrap()
             .status,
-        WorkerDeliveryReceiptStatus::Pending
+        WorkerDeliveryReceiptStatus::Admitted {
+            turn: valid_turn.clone(),
+        }
     );
+    assert!(store
+        .pending_deliveries_for_target(&target.session_id, &target.workspace.user_id)
+        .await
+        .unwrap()
+        .is_empty());
 
     // Replay of the exact admitted command succeeds.
     assert!(store
@@ -564,7 +612,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         .unwrap()
         .is_some());
 
-    finish_turn(&store, &target, "valid-turn-1", 3).await;
+    finish_turn(&store, &target, &prepared.turn_id, 3).await;
 
     // 7. Second Turn trying to reuse the same delivery_id (with a different command key or None) is rejected.
     let reuse_turn = AgentTurnRef::new(&target.session_id, "reuse-turn-2");
@@ -619,7 +667,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         .await
         .unwrap();
     sqlx::query(
-        "UPDATE session_deliveries SET status = 'admitted', admitted_turn_id = 'valid-turn-1' WHERE delivery_id = ?",
+        "UPDATE session_deliveries SET status = 'admitted', admitted_turn_id = 'other-admitted-turn' WHERE delivery_id = ?",
     )
     .bind(&r_admitted.delivery_id)
     .execute(&store.pool)

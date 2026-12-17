@@ -676,6 +676,41 @@ async fn committed_user_steer_retains_bound_definition_management() {
     assert!(rejected.is_code(talos_error::ErrorCode::PermissionDenied));
 }
 
+async fn prepare_delivery_run_params(
+    service: &crate::TalosService,
+    journal: &talos_agent_store::WorkerExecutionStore,
+    session: &talos_store::session::SessionRecord,
+    delivery_id: &str,
+) -> AgentRunParams {
+    let base_context = service
+        .sessions
+        .build_agent_context(session, AgentTurnRef::new(&session.id, "prepare"))
+        .await
+        .unwrap();
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prepared) = journal
+        .prepare_delivery_admission(
+            delivery_id,
+            &session.user_id,
+            true,
+            false,
+            Ok(talos_agent_store::WorkerDeliveryPreparedContext {
+                history_cursor: base_context.history_cursor,
+                project_id: base_context.project_id,
+                working_directory: base_context.working_directory,
+                environment: base_context.environment,
+                model: base_context.model,
+                model_selection: base_context.model_selection,
+                permission_mode: base_context.permission_mode,
+            }),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready from prepare_delivery_admission");
+    };
+    prepared.canonical_run_params()
+}
+
 #[tokio::test]
 async fn worker_only_and_split_projection_delivery_turns_fail_closed_for_automation() {
     let (service, store, journal) = fixture_with_worker().await;
@@ -738,22 +773,12 @@ async fn worker_only_and_split_projection_delivery_turns_fail_closed_for_automat
         )
         .await
         .unwrap();
-    let delivery_turn = AgentTurnRef::new(&session.id, "turn-worker-only-deliv");
-    let context = service
-        .sessions
-        .build_agent_context(&session, delivery_turn.clone())
-        .await
-        .unwrap();
-    let input = crate::turn::completed_agent_user_input(
-        &delivery_turn.turn_id,
-        &receipt.delivery_id,
-        crate::test_support::test_user_input("deliver work"),
-        10,
-    )
-    .unwrap();
+    let run_params =
+        prepare_delivery_run_params(&service, &journal, &session, &receipt.delivery_id).await;
+    let delivery_turn = AgentTurnRef::new(&session.id, &run_params.context.turn_id);
     let events = crate::test_support::canonical_user_admission(
         delivery_turn.clone(),
-        input.clone(),
+        run_params.input.clone(),
         1,
         true,
     );
@@ -763,17 +788,9 @@ async fn worker_only_and_split_projection_delivery_turns_fail_closed_for_automat
     }
     journal
         .admit(
-            &context.session.clone(),
+            &run_params.context.session.clone(),
             &agent_protocol::AgentExecutionCommand::Run {
-                params: Box::new(AgentRunParams {
-                    subagent_limit: None,
-                    command: None,
-                    automation_origin: None,
-                    delivery_input: Some(receipt.delivery_id),
-                    context,
-                    input,
-                    intent: agent_protocol::AgentRunIntent::Start,
-                }),
+                params: Box::new(run_params),
             },
             events,
             &reducer.checkpoint(),
@@ -928,38 +945,24 @@ async fn active_delivery_turn_with_command_text_does_not_block_queue_validation_
             )
             .await
             .unwrap();
-        let turn_ref = AgentTurnRef::new(&session.id, turn_id);
-        let context = service
-            .sessions
-            .build_agent_context(session, turn_ref.clone())
-            .await
-            .unwrap();
-        let input = crate::turn::completed_agent_user_input(
-            &turn_ref.turn_id,
-            &receipt.delivery_id,
-            crate::test_support::test_user_input(text),
-            10,
-        )
-        .unwrap();
-        let events =
-            crate::test_support::canonical_user_admission(turn_ref.clone(), input.clone(), 1, true);
+        let run_params =
+            prepare_delivery_run_params(service, journal, session, &receipt.delivery_id).await;
+        let turn_ref = AgentTurnRef::new(&session.id, &run_params.context.turn_id);
+        let events = crate::test_support::canonical_user_admission(
+            turn_ref.clone(),
+            run_params.input.clone(),
+            1,
+            true,
+        );
         let mut reducer = agent_protocol::AgentEventReducer::new(turn_ref);
         for event in &events {
             reducer.apply(event.clone()).unwrap();
         }
         journal
             .admit(
-                &context.session.clone(),
+                &run_params.context.session.clone(),
                 &agent_protocol::AgentExecutionCommand::Run {
-                    params: Box::new(AgentRunParams {
-                        subagent_limit: None,
-                        command: None,
-                        automation_origin: None,
-                        delivery_input: Some(receipt.delivery_id),
-                        context,
-                        input,
-                        intent: agent_protocol::AgentRunIntent::Start,
-                    }),
+                    params: Box::new(run_params),
                 },
                 events,
                 &reducer.checkpoint(),

@@ -24,7 +24,106 @@ impl AutomationSkillResolver for TestDeliverySkills {
     }
 }
 
+async fn prepare_service_delivery(
+    service: &TurnService,
+    journal: &talos_agent_store::WorkerExecutionStore,
+    session: &SessionRecord,
+    delivery_id: &str,
+    input: &AgentUserInput,
+) -> TalosResult<PreparedTurnSubmission> {
+    let base_context = service
+        .execution
+        .sessions
+        .build_agent_context(session, AgentTurnRef::new(&session.id, "prepare"))
+        .await?;
+    let prepared_worker = match journal
+        .prepare_delivery_admission(
+            delivery_id,
+            &session.user_id,
+            true,
+            false,
+            Ok(talos_agent_store::WorkerDeliveryPreparedContext {
+                history_cursor: base_context.history_cursor,
+                project_id: base_context.project_id,
+                working_directory: base_context.working_directory,
+                environment: base_context.environment,
+                model: base_context.model,
+                model_selection: base_context.model_selection,
+                permission_mode: base_context.permission_mode,
+            }),
+        )
+        .await?
+    {
+        talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(prepared) => prepared,
+        _ => {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "Expected prepared delivery admission.",
+            ))
+        }
+    };
+    let request_hash =
+        crate::turn::turn_submission_hash(&session.id, input, None, Some(delivery_id))?;
+    let now_ms = prepared_worker.prepared_at * 1_000;
+    let talos_store::session::IdempotencyReservation::Reserved(command) = service
+        .execution
+        .reserve_command(talos_store::session::CommandReservation {
+            session_id: session.id.clone(),
+            command: talos_store::session::IdempotentCommand::TurnSubmission,
+            idempotency_key: prepared_worker.command.idempotency_key.clone(),
+            request_hash,
+            request_id: prepared_worker.command.request_id.clone(),
+            turn_id: prepared_worker.turn_id.clone(),
+            message_id: prepared_worker.input_id.clone(),
+            lease_id: format!("lease_{}", uuid::Uuid::new_v4().simple()),
+            now: now_ms,
+            lease_expires_at: now_ms + 30_000,
+            record_expires_at: Some(now_ms + 86_400_000),
+        })
+        .await?
+    else {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::Conflict,
+            "Expected fresh command lease.",
+        ));
+    };
+    Ok(PreparedTurnSubmission {
+        request_id: command.request_id.clone(),
+        turn_id: command.turn_id.clone(),
+        message_id: command.message_id.clone(),
+        delivery_input: Some(delivery_id.to_owned()),
+        command: Some(command),
+    })
+}
+
 async fn submit_delivery(
+    service: &TurnService,
+    journal: &talos_agent_store::WorkerExecutionStore,
+    session: SessionRecord,
+    delivery_id: String,
+    input: AgentUserInput,
+) -> TalosResult<talos_types::StartTurnResponse> {
+    let prepared =
+        Some(prepare_service_delivery(service, journal, &session, &delivery_id, &input).await?);
+    service
+        .submit_turn(
+            session,
+            TurnSubmission {
+                origin: None,
+                delivery_input: Some(delivery_id),
+                queue_message_id: None,
+                input,
+                retry_of_message_id: None,
+                git_placement: None,
+            },
+            None,
+            prepared,
+            None,
+        )
+        .await
+}
+
+async fn submit_delivery_raw(
     service: &TurnService,
     session: SessionRecord,
     delivery_id: String,
@@ -158,6 +257,7 @@ async fn delivery_turn_bypasses_normalization_and_queue_fallback_and_blocks_auto
     // Submit a delivery whose text starts with `/goal ...`.
     let accepted = submit_delivery(
         &service,
+        &journal,
         session,
         delivery_id.clone(),
         test_user_input(delivery_text),
@@ -263,9 +363,15 @@ async fn delivery_turn_cannot_activate_or_mutate_automation_tools() {
     .await;
     let delivery_id = reserve_worker_delivery(&journal, &session, "cli-req-tool", "do work").await;
 
-    let accepted = submit_delivery(&service, session, delivery_id, test_user_input("do work"))
-        .await
-        .unwrap();
+    let accepted = submit_delivery(
+        &service,
+        &journal,
+        session,
+        delivery_id,
+        test_user_input("do work"),
+    )
+    .await
+    .unwrap();
     execution.provider_reached.notified().await;
 
     let automation = service.installed_automation().unwrap();
@@ -392,6 +498,7 @@ async fn active_delivery_turn_with_malformed_command_allows_queue_validation_and
         reserve_worker_delivery(&journal, &session, "cli-req-malformed-cmd", delivery_text).await;
     submit_delivery(
         &service,
+        &journal,
         session.clone(),
         delivery_id,
         test_user_input(delivery_text),
@@ -557,7 +664,7 @@ async fn turn_service_rejects_dual_origin_queue_retry_and_skill_misuse_for_deliv
     assert!(err.is_code(talos_error::ErrorCode::InvalidRequest));
 
     // 5. Empty delivery_input rejected.
-    let err = submit_delivery(
+    let err = submit_delivery_raw(
         &service,
         test_session(),
         "   ".into(),
@@ -568,7 +675,7 @@ async fn turn_service_rejects_dual_origin_queue_retry_and_skill_misuse_for_deliv
     assert!(err.is_code(talos_error::ErrorCode::InvalidRequest));
 
     // 6. Goal/Loop SkillSelection rejected.
-    let err = submit_delivery(
+    let err = submit_delivery_raw(
         &service,
         test_session(),
         "d1".into(),
@@ -587,7 +694,7 @@ async fn turn_service_rejects_dual_origin_queue_retry_and_skill_misuse_for_deliv
     assert!(err.is_code(talos_error::ErrorCode::InvalidRequest));
 
     // 7. UserActionResponse rejected.
-    let err = submit_delivery(
+    let err = submit_delivery_raw(
         &service,
         test_session(),
         "d1".into(),
@@ -673,6 +780,7 @@ async fn rebuild_and_fork_preserve_delivery_identity_without_replaying_provider(
 
     let accepted = submit_delivery(
         &turn_service,
+        &journal,
         session,
         delivery_id.clone(),
         test_user_input("hello from delivery"),
@@ -841,6 +949,23 @@ async fn prepared_delivery_preserves_identity_and_releases_lease_on_validation_f
         StartTurnReservation::Ready(prepared) => prepared,
         StartTurnReservation::Completed(_) => panic!("expected fresh reservation after release"),
     };
+    service.release_start_turn(retry_prepared).await;
+
+    let worker_prepared = prepare_service_delivery(
+        &service,
+        &journal,
+        &session,
+        &delivery_id,
+        &test_user_input("prepared text"),
+    )
+    .await
+    .unwrap();
+    let prepared_key = worker_prepared
+        .command
+        .as_ref()
+        .unwrap()
+        .idempotency_key
+        .clone();
     let accepted = service
         .submit_turn(
             session.clone(),
@@ -853,7 +978,7 @@ async fn prepared_delivery_preserves_identity_and_releases_lease_on_validation_f
                 git_placement: None,
             },
             None,
-            Some(retry_prepared),
+            Some(worker_prepared),
             None,
         )
         .await
@@ -886,7 +1011,7 @@ async fn prepared_delivery_preserves_identity_and_releases_lease_on_validation_f
                 retry_of_message_id: None,
                 git_placement: None,
             },
-            Some("prep-deliv-key".into()),
+            Some(prepared_key),
             None,
             None,
         )
@@ -965,6 +1090,7 @@ async fn delivery_completion_preserves_cancelled_dispatch_boundary_and_blocks_au
         reserve_worker_delivery(&journal, &session, "cli-req-cancel", "delivery ok").await;
     submit_delivery(
         &service,
+        &journal,
         session.clone(),
         delivery_id,
         test_user_input("delivery ok"),

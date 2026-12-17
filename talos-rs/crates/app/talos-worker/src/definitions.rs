@@ -116,6 +116,28 @@ impl AgentDefinitions {
             .cloned()
     }
 
+    pub(crate) fn policy_for_session(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+    ) -> Result<(), String> {
+        let Some(runtime) = self.runtime(agent_id) else {
+            return Err("Target Agent is unavailable.".to_owned());
+        };
+        let definition = runtime.definition.read().expect("Worker definition lock");
+        if !definition.enabled {
+            return Err("Target Agent is disabled.".to_owned());
+        }
+        if definition
+            .conversation_session_id
+            .as_deref()
+            .is_some_and(|id| id != session_id)
+        {
+            return Err("Target Session scope or ownership is no longer valid.".to_owned());
+        }
+        Ok(())
+    }
+
     pub(crate) fn router(&self) -> &talos_agent::AgentRouter {
         &self.router
     }

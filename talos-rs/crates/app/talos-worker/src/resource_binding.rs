@@ -123,6 +123,15 @@ impl ResourceBindings {
             let client = remote.for_invocation(auth.clone(), context, caller.cloned())?;
             client_resources(client)
         };
+        self.insert_bound(auth, context, resources)
+    }
+
+    pub(crate) fn insert_bound(
+        &self,
+        auth: &NodeAuth,
+        context: &AgentSessionContext,
+        resources: TalosWorkerResources,
+    ) -> TalosResult<Box<dyn Send>> {
         let key = (context.agent_id.clone(), context.session_id.clone());
         let id = uuid::Uuid::new_v4().to_string();
         let mut active = self.active.write().expect("Worker resource lock poisoned");
@@ -145,6 +154,11 @@ impl ResourceBindings {
             key,
             id,
         }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_local_resolver_for_test(&self, resolver: LocalResolver) {
+        *self.local.write().expect("Worker resource lock poisoned") = Some(resolver);
     }
 }
 

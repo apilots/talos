@@ -11,10 +11,14 @@ use talos_types::{AgentCaller, ModelRef, ModelSelection, SessionTreeIdentity};
 
 use crate::execution::test_fixtures::{checkpoint, event};
 
+#[path = "delivery_tests/admission_tests.rs"]
+mod admission_tests;
 #[path = "delivery_tests/chain_tests.rs"]
 mod chain_tests;
 #[path = "delivery_tests/forward_tests.rs"]
 mod forward_tests;
+#[path = "delivery_tests/reconciliation_tests.rs"]
+mod reconciliation_tests;
 #[path = "delivery_tests/reservation_tests.rs"]
 mod reservation_tests;
 #[path = "delivery_tests/scope_tests.rs"]
