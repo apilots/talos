@@ -45,7 +45,7 @@ pub type TalosTimezone = chrono_tz::Tz;
 pub use domains::agent::{
     validate_agent_id, AgentConfig, AgentDefinitionConfig, AgentProviderConfig,
     AgentProviderDefaults, AgentProviderKind, AgentWorkspaceScope, ExternalAgentLaunchConfig,
-    MessageQueueConfig, PlannerMode, SessionMessageSendPolicy,
+    MessageQueueConfig, PlannerMode, SessionDeliveryConfig, SessionMessageSendPolicy,
 };
 pub use domains::agent_node::{
     AgentNodeConfig, AgentNodeControlConfig, AgentNodeRunnerConfig, AgentNodeTransport,

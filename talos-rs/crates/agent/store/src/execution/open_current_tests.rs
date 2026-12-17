@@ -89,3 +89,49 @@ async fn shared_join_is_writable_but_cannot_recover_another_writers_log() {
         .is_err());
     assert!(owner.execution_state(&session()).await.unwrap().is_some());
 }
+
+#[tokio::test]
+async fn only_maintenance_adds_reservations_to_an_existing_turn_log_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("execution.sqlite");
+    let pool = connect(connection_options(&path).create_if_missing(true))
+        .await
+        .unwrap();
+    let previous = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|m| m.version <= TURN_LOG_SCHEMA_VERSION)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    let binding = session();
+    sqlx::query("INSERT INTO sessions(session_id, binding_json) VALUES (?, ?)")
+        .bind(&binding.session_id)
+        .bind(encode(&binding).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    assert!(WorkerExecutionStore::open_current(&path).await.is_err());
+    let owner = WorkerExecutionStore::open(&path).await.unwrap();
+    let joined = WorkerExecutionStore::open_current(&path).await.unwrap();
+    assert_eq!(
+        joined
+            .caller_session_info(&binding.session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .binding,
+        binding
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM session_deliveries")
+        .fetch_one(&owner.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}

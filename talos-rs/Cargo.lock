@@ -6347,6 +6347,7 @@ dependencies = [
  "talos-types",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

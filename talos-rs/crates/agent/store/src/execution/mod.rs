@@ -9,6 +9,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+mod delivery;
 mod dream;
 mod history;
 mod read;
@@ -20,6 +21,11 @@ pub(crate) mod supplement_merge;
 mod turn;
 mod worktree;
 mod write;
+pub use delivery::{
+    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin, WorkerDeliveryInput,
+    WorkerDeliveryLimits, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
+    WorkerDeliveryRequester, WorkerDeliveryReservationRequest,
+};
 pub use history::ExecutionHistoryMessages;
 pub use session_list::{
     WorkerCallerSessionInfo, WorkerPrimarySessionEntry, WorkerPrimarySessionPage,
@@ -183,7 +189,7 @@ fn command_key(command: &agent_protocol::AgentExecutionCommand) -> TalosResult<S
         AgentExecutionCommand::Compaction { context } => {
             return encode(&ExecutionCommandKey::Compaction {
                 turn_id: &context.turn_id,
-            })
+            });
         }
     };
     match identity {
@@ -229,7 +235,7 @@ fn command_metadata(
                     talos_agent_api::AgentEventPayload::TurnStarted(_)
                 ) && !context.model_selection.model_ref.id.is_empty())
                 .then(|| context.model_selection.model_ref.clone()),
-            )
+            );
         }
     };
     if matches!(&event.payload, talos_agent_api::AgentEventPayload::MessageCompleted(message) if &message.message_id == message_id)

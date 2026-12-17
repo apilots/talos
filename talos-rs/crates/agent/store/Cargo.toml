@@ -25,6 +25,7 @@ talos-fs = { workspace = true }
 talos-memory = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
+uuid = { workspace = true }
 
 [dev-dependencies]
 talos-config = { workspace = true }
