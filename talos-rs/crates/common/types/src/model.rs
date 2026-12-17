@@ -276,7 +276,18 @@ pub fn resolve_default_model_selection(llm: &LlmConfig) -> crate::TalosResult<Mo
         .into_iter()
         .find(|model| model.provider == model_ref.provider && model.model.id == model_ref.id)
         .ok_or_else(|| {
-            crate::TalosError::localized(talos_error::ErrorLocalization::DefaultModelNotConfigured)
+            // The existing wire descriptor requires non-empty display parameters.
+            let label = |id: &str| {
+                if id.trim().is_empty() {
+                    "—".to_owned()
+                } else {
+                    id.to_owned()
+                }
+            };
+            crate::TalosError::localized(talos_error::ErrorLocalization::ModelNotConfigured {
+                provider: label(&model_ref.provider),
+                model: label(&model_ref.id),
+            })
         })?;
     Ok(ModelSelection::from_model(model_ref, &model.model))
 }

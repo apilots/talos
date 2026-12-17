@@ -72,12 +72,15 @@ export function SettingsLlmConfigEditor({ nodeId }: { nodeId?: string } = {}) {
 
   function updateProvider(key: string, patch: Partial<ProviderConfig>) {
     if (!draft) return;
-    const model = key === draft.provider && patch.models ? selectedModel(patch.models, draft.model) : draft.model;
+    const { models } = patch;
+    const hasDefault = providerConfig(draft, draft.provider)?.models.some((entry) => entry.id === draft.model);
+    const provider = models?.length && !hasDefault ? key : draft.provider;
+    const model = key === provider && models ? selectedModel(models, draft.model) : draft.model;
     if (Object.hasOwn(PROVIDER_LABELS, key)) {
-      setDraft({ ...draft, model, [key]: { ...draft[key as ProviderKey], ...patch } });
+      setDraft({ ...draft, provider, model, [key]: { ...draft[key as ProviderKey], ...patch } });
     } else {
       const existing = draft.custom_providers?.[key];
-      if (existing) setDraft({ ...draft, model, custom_providers: { ...draft.custom_providers, [key]: { ...existing, ...patch } } });
+      if (existing) setDraft({ ...draft, provider, model, custom_providers: { ...draft.custom_providers, [key]: { ...existing, ...patch } } });
     }
   }
 

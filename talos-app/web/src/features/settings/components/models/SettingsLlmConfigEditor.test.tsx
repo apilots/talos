@@ -62,9 +62,9 @@ describe("SettingsLlmConfigEditor", () => {
     vi.unstubAllGlobals();
   });
 
-  it("saves the first model added to an empty default provider as the selected model", async () => {
+  it.each(["anthropic", "openai", "deepseek"])("selects a new model only when %s lacks a valid default", async (current) => {
     const response = customProviderFixture();
-    response.config.provider = "anthropic";
+    response.config.provider = current;
     getLlmConfig.mockResolvedValue(response);
     updateLlmConfig.mockResolvedValue(response);
     render(<SettingsLlmConfigEditor />, { wrapper: createQueryWrapper() });
@@ -72,7 +72,7 @@ describe("SettingsLlmConfigEditor", () => {
     fireEvent.change(screen.getByPlaceholderText("claude-3-5-sonnet"), { target: { value: "first" } });
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(updateLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ model: "first" })));
+    await waitFor(() => expect(updateLlmConfig).toHaveBeenCalledWith(expect.objectContaining(current === "deepseek" ? { provider: current, model: "model" } : { provider: "anthropic", model: "first" })));
   });
 
   it("saves a new custom provider without randomUUID on an HTTP origin", async () => {

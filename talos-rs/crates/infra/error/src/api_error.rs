@@ -130,7 +130,6 @@ pub enum ErrorLocalization {
     ComputerDeletionActive,
     ComputerRegistrationRemoved,
     ComputerDeletionUnverified,
-    DefaultModelNotConfigured,
     ModelNotConfigured {
         provider: String,
         model: String,
@@ -171,9 +170,7 @@ impl ErrorLocalization {
             Self::ComputerDeletionActive => ErrorCode::ActiveTurnRunning,
             Self::ComputerRegistrationRemoved => ErrorCode::ResourceExpired,
             Self::ComputerDeletionUnverified => ErrorCode::ServiceUnavailable,
-            Self::DefaultModelNotConfigured | Self::ModelNotConfigured { .. } => {
-                ErrorCode::ProviderUnavailable
-            }
+            Self::ModelNotConfigured { .. } => ErrorCode::ProviderUnavailable,
             Self::AttachmentCountExceeded { .. } => ErrorCode::AttachmentLimitExceeded,
             Self::SessionHeld { .. } => ErrorCode::SessionHeld,
         }
@@ -198,7 +195,6 @@ impl ErrorLocalization {
             Self::ComputerDeletionActive => "Finish or stop this Computer's active Turns before removing its registration.".into(),
             Self::ComputerRegistrationRemoved => "This Computer registration was removed. Use Connect a computer to enroll again.".into(),
             Self::ComputerDeletionUnverified => "Computer admission cannot be verified yet. Retry after its connection is restored or its lease expires.".into(),
-            Self::DefaultModelNotConfigured => "No default model is configured.".into(),
             Self::ModelNotConfigured { provider, model } => {
                 format!("Model \"{model}\" is not configured for provider \"{provider}\".")
             }
@@ -224,8 +220,7 @@ impl ErrorLocalization {
             Self::BrowserCapabilityUnavailable { .. } => true,
             Self::ComputerDeletionActive
             | Self::ComputerRegistrationRemoved
-            | Self::ComputerDeletionUnverified
-            | Self::DefaultModelNotConfigured => true,
+            | Self::ComputerDeletionUnverified => true,
             Self::ModelNotConfigured { provider, model } => [provider, model].iter().all(|value| {
                 !value.trim().is_empty() && value.chars().count() <= MAX_PARAMETER_CHARS
             }),

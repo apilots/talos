@@ -15,7 +15,7 @@ it("keeps the Cloud Talo draft until its model is configured, without blocking L
   computer.phase = "ready";
   composer.catalog.mockReturnValue(new TalosApiError({
     code: "providerUnavailable", message: "Missing default model.",
-    localization: { type: "defaultModelNotConfigured" },
+    localization: { type: "modelNotConfigured", provider: "anthropic", model: "missing" },
   }));
   render(<MemoryRouter><ChatHomePage /></MemoryRouter>);
   expect(screen.queryByText("No model configured")).toBeNull();

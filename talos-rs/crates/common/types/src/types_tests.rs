@@ -696,7 +696,15 @@ fn unconfigured_catalog_identifies_the_missing_default_model() {
         let error = ModelListResponse::configured(&config, None).unwrap_err();
         assert_eq!(
             error.to_api_error().localization,
-            Some(talos_error::ErrorLocalization::DefaultModelNotConfigured)
+            Some(talos_error::ErrorLocalization::ModelNotConfigured {
+                provider: config.llm.provider.clone(),
+                model: if model.trim().is_empty() {
+                    "—"
+                } else {
+                    model
+                }
+                .into(),
+            })
         );
     }
 }

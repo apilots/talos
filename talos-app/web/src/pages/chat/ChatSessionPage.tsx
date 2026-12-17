@@ -9,6 +9,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   ChatComposer,
+  isModelNotConfigured,
   SessionClearConfirmationDialog,
   UserActionDock,
   useChatSession,
@@ -35,7 +36,6 @@ import { ChatTurnNavigation } from "./ChatTurnNavigation";
 import { useChatSessionAutoScroll } from "./useChatSessionAutoScroll";
 import { useChatSessionComposer } from "./useChatSessionComposer";
 import { sessionRouteComputer } from "@/shared/api/session-route";
-import { taloModelSetup } from "./TaloModelSetup";
 
 export function ChatSessionPage() {
   const sessionId = useParams().sessionId ?? "";
@@ -96,8 +96,8 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     agentRef?.agentId ?? session?.agentId ?? undefined,
   );
   const { data: modelCatalog, refetch: refreshModels, isError: catalogError } = catalog;
-  const modelSetup = taloModelSetup(reservedTalo?.nodeId, catalog.error);
-  const waitingForModel = Boolean(reservedTalo && (catalog.isPending || modelSetup));
+  const modelSetupRequired = reservedTalo && isModelNotConfigured(catalog.error);
+  const waitingForModel = Boolean(reservedTalo && (catalog.isPending || modelSetupRequired));
   const computerOffline = computer?.status !== "disabled" &&
     (computerError ? isServiceUnavailable(computerError) : computer?.available === false);
   const stageOfflineAttachments = Boolean(!canSend && isDesktopRuntime() && session?.sessionKind === "standard" &&
@@ -286,7 +286,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}
             submitDisabled={waitingForModel}
-            modelSetup={modelSetup}
+            modelSetupRequired={modelSetupRequired}
             placeholder={composerPlaceholder}
           />
         </div>

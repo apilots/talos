@@ -22,6 +22,7 @@ import { useComposerInputHistory } from "./composer-input/useComposerInputHistor
 import { EMPTY_ATTACHMENT_KINDS } from "./ChatComposer.defaults";
 import type * as Composer from "./ChatComposer.types";
 import { useChatComposerAttachmentDraft } from "./useChatComposerAttachmentDraft";
+import { TaloModelSetup } from "./TaloModelSetup";
 import { WaitingMessages } from "./WaitingMessages";
 import { ComposerCommandResponse } from "./command-response";
 
@@ -30,15 +31,12 @@ export function ChatComposer({
   nodeId, automationCommands,
   onDraftChange, onSend, onCommand,
   commandResponse, commandStatus, onDismissCommandResponse,
-  onCancel,
-  inputHistory,
-  disabled, attachmentsDisabled = disabled, submitDisabled, modelSetup,
+  onCancel, inputHistory,
+  disabled, attachmentsDisabled = disabled, submitDisabled, modelSetupRequired,
   defaultPermissionMode, permissionMode = null,
   permissionModeDisabled = false, onPermissionModeChange,
-  isStreaming,
-  isCancelling = false,
-  contextUsage,
-  sessionTotalTokens,
+  isStreaming, isCancelling = false,
+  contextUsage, sessionTotalTokens,
   agentProviderPicker, models, selectedModel, onModelChange, permissionModes,
   projects,
   activeProjectId,
@@ -115,7 +113,7 @@ export function ChatComposer({
     session: composerSuggestions,
   });
 
-  const canSubmit = !modelSetup && !submitDisabled && !submitting && attachmentDraft.canSubmit(draft);
+  const canSubmit = !modelSetupRequired && !submitDisabled && !submitting && attachmentDraft.canSubmit(draft);
   const handleSend = async () => {
     if (disabled || !canSubmit) return;
     inputHistoryNavigation.reset();
@@ -142,7 +140,9 @@ export function ChatComposer({
         />
       ) : null}
       {gitReadError ? <p role="status" className="mb-2 text-xs text-danger">{gitReadError}</p> : null}
-      {modelSetup}
+      {nodeId && modelSetupRequired !== undefined && (
+        <TaloModelSetup key={nodeId} nodeId={nodeId} required={modelSetupRequired} editorRef={editorRef} />
+      )}
       <Panel className="overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none">
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
@@ -221,7 +221,7 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          {!modelSetup && onPermissionModeChange && <ComposerPermissionModeSelect
+          {!modelSetupRequired && onPermissionModeChange && <ComposerPermissionModeSelect
             defaultMode={disabled ? undefined : defaultPermissionMode}
             disabled={permissionModeDisabled || submitting}
             onChange={onPermissionModeChange}
@@ -237,7 +237,7 @@ export function ChatComposer({
             isBusy={isBusy}
             isCancelling={isCancelling}
             modelTriggerRef={modelTriggerRef}
-            models={modelSetup ? undefined : models}
+            models={modelSetupRequired ? undefined : models}
             onCancel={onCancel}
             onModelChange={onModelChange}
             onModelPickerOpenChange={setModelPickerOpen}

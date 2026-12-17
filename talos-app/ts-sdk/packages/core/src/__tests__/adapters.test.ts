@@ -32,12 +32,6 @@ describe("shared error contract", () => {
     }
   });
 
-  it("validates the default model reason against its business code", () => {
-    const error = { code: ErrorCode.ProviderUnavailable, message: "Provider unavailable.", localization: { type: "defaultModelNotConfigured" } };
-    expect(decodeApiError(error)).toEqual(error);
-    expect(() => decodeApiError({ ...error, code: ErrorCode.ServiceUnavailable })).toThrow("Invalid Talos API response.");
-  });
-
   it.each([
     { ...valid, code: "futureCode" },
     { ...valid, code: ErrorCode.InternalError },

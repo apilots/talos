@@ -66,7 +66,7 @@ describe("ChatSessionPage", () => {
     mocks.draft = "Run tests";
     mocks.catalogError = new TalosApiError({
       code: "providerUnavailable", message: "Provider unavailable.",
-      localization: missing ? { type: "defaultModelNotConfigured" } : null,
+      localization: missing ? { type: "modelNotConfigured", provider: "anthropic", model: "missing" } : null,
     });
     renderSessionPage(true);
     if (missing) expect(screen.queryByText("This chat is ready.")).toBeNull();

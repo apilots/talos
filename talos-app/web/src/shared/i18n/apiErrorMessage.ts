@@ -14,7 +14,6 @@ export function apiErrorMessage(error: AppProtocol.ApiError | TalosApiError): st
     case "computerDeletionActive":
     case "computerRegistrationRemoved":
     case "computerDeletionUnverified":
-    case "defaultModelNotConfigured":
     case "modelNotConfigured":
     case "attachmentCountExceeded":
     case "sessionHeld":
