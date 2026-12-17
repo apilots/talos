@@ -104,11 +104,10 @@ fn git_output(args: &[&str], cwd: &Path, lease: &talos_fs::FileLock) -> TalosRes
 
 fn run_git_command(args: &[&str], cwd: &Path, lease: &talos_fs::FileLock) -> TalosResult<Output> {
     let mut command = git_command(args, cwd);
-    // These noninteractive Git commands never read stdin. Inherit the empty
-    // lease there so a killed Worker cannot leave Git writing into a directory
-    // that another Worker has already reclaimed.
+    // Git and its pack helpers may outlive a killed Worker. Keep the
+    // preparation leased until those writers exit, even if they redirect stdin.
     #[cfg(unix)]
-    command.stdin(Stdio::from(lease.try_clone_file()?));
+    lease.inherit_on_spawn(&mut command)?;
     #[cfg(not(unix))]
     let _ = lease;
     let mut child = command
