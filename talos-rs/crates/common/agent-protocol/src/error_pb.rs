@@ -151,6 +151,7 @@ mod tests {
                 provider: "p".into(),
                 model: "m".into(),
             },
+            ErrorLocalization::DefaultModelNotConfigured,
             ErrorLocalization::ComputerDeletionActive,
             ErrorLocalization::ComputerRegistrationRemoved,
             ErrorLocalization::ComputerDeletionUnverified,

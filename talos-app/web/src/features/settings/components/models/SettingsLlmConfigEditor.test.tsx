@@ -62,6 +62,19 @@ describe("SettingsLlmConfigEditor", () => {
     vi.unstubAllGlobals();
   });
 
+  it("saves the first model added to an empty default provider as the selected model", async () => {
+    const response = customProviderFixture();
+    response.config.provider = "anthropic";
+    getLlmConfig.mockResolvedValue(response);
+    updateLlmConfig.mockResolvedValue(response);
+    render(<SettingsLlmConfigEditor />, { wrapper: createQueryWrapper() });
+    await userEvent.click(await screen.findByRole("button", { name: "Add model" }));
+    fireEvent.change(screen.getByPlaceholderText("claude-3-5-sonnet"), { target: { value: "first" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(updateLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ model: "first" })));
+  });
+
   it("saves a new custom provider without randomUUID on an HTTP origin", async () => {
     vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const response = customProviderFixture();

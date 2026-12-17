@@ -10,7 +10,7 @@ import { setTalosClientFactory, resetTalosClientFactory, type TalosWebClient } f
 export { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
 
 let testProjects = createDefaultProjects();
-const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | null | undefined>() }));
+const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | Error | null | undefined>() }));
 const startTurn = vi.hoisted(() => vi.fn());
 const computer = vi.hoisted(() => ({ phase: undefined as "ready" | "sleeping" | undefined }));
 const createProjectMutateAsync = vi.fn();
@@ -46,6 +46,7 @@ vi.mock("@/features/chat", async (importOriginal) => {
   generateSessionId: () => `session-${++composer.nextSession}`,
   useModelsQuery: (nodeId?: string, agentId?: string) => {
     const catalog = composer.catalog(nodeId, agentId);
+    if (catalog instanceof Error) return { error: catalog, isError: true };
     return { data: catalog === null ? undefined : catalog ?? {
       defaultPermissionMode: "approveForMe",
       defaultModelSelection: {

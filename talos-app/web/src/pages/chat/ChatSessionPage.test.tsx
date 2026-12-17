@@ -60,6 +60,20 @@ describe("ChatSessionPage", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([true, false])("only offers model setup for an unconfigured Talo, missing=%s", (missing) => {
+    mocks.session = undefined;
+    mocks.realComposer = true;
+    mocks.draft = "Run tests";
+    mocks.catalogError = new TalosApiError({
+      code: "providerUnavailable", message: "Provider unavailable.",
+      localization: missing ? { type: "defaultModelNotConfigured" } : null,
+    });
+    renderSessionPage(true);
+    if (missing) expect(screen.queryByText("This chat is ready.")).toBeNull();
+    expect(Boolean(screen.queryByRole("button", { name: "Set up a model" }))).toBe(missing);
+    expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(missing);
+  });
+
   it.each(["saved", "unsaved"] as const)("selects attachments for a %s session reached via its Server conversation URL", async (kind) => {
     if (kind === "unsaved") mocks.session = undefined;
     mocks.realComposer = true;

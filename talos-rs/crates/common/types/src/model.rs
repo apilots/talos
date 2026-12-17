@@ -276,10 +276,7 @@ pub fn resolve_default_model_selection(llm: &LlmConfig) -> crate::TalosResult<Mo
         .into_iter()
         .find(|model| model.provider == model_ref.provider && model.model.id == model_ref.id)
         .ok_or_else(|| {
-            crate::TalosError::new(
-                talos_error::ErrorCode::ProviderUnavailable,
-                format!("{}:{}", model_ref.provider, model_ref.id),
-            )
+            crate::TalosError::localized(talos_error::ErrorLocalization::DefaultModelNotConfigured)
         })?;
     Ok(ModelSelection::from_model(model_ref, &model.model))
 }

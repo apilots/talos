@@ -29,12 +29,10 @@ export function ChatComposer({
   placeholder, draft, initialMode, initialFileIds, onInputChange,
   nodeId, automationCommands,
   onDraftChange, onSend, onCommand,
-  commandResponse,
-  commandStatus,
-  onDismissCommandResponse,
+  commandResponse, commandStatus, onDismissCommandResponse,
   onCancel,
   inputHistory,
-  disabled, attachmentsDisabled = disabled, submitDisabled,
+  disabled, attachmentsDisabled = disabled, submitDisabled, modelSetup,
   defaultPermissionMode, permissionMode = null,
   permissionModeDisabled = false, onPermissionModeChange,
   isStreaming,
@@ -117,7 +115,7 @@ export function ChatComposer({
     session: composerSuggestions,
   });
 
-  const canSubmit = !submitDisabled && !submitting && attachmentDraft.canSubmit(draft);
+  const canSubmit = !modelSetup && !submitDisabled && !submitting && attachmentDraft.canSubmit(draft);
   const handleSend = async () => {
     if (disabled || !canSubmit) return;
     inputHistoryNavigation.reset();
@@ -144,6 +142,7 @@ export function ChatComposer({
         />
       ) : null}
       {gitReadError ? <p role="status" className="mb-2 text-xs text-danger">{gitReadError}</p> : null}
+      {modelSetup}
       <Panel className="overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none">
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
@@ -222,7 +221,7 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          {onPermissionModeChange && <ComposerPermissionModeSelect
+          {!modelSetup && onPermissionModeChange && <ComposerPermissionModeSelect
             defaultMode={disabled ? undefined : defaultPermissionMode}
             disabled={permissionModeDisabled || submitting}
             onChange={onPermissionModeChange}
@@ -238,7 +237,7 @@ export function ChatComposer({
             isBusy={isBusy}
             isCancelling={isCancelling}
             modelTriggerRef={modelTriggerRef}
-            models={models}
+            models={modelSetup ? undefined : models}
             onCancel={onCancel}
             onModelChange={onModelChange}
             onModelPickerOpenChange={setModelPickerOpen}

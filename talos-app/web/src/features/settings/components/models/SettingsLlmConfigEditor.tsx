@@ -39,6 +39,10 @@ function providerConfig(llm: LlmConfig, id: string): ProviderConfig | undefined 
   return Object.hasOwn(PROVIDER_LABELS, id) ? llm[id as ProviderKey] : llm.custom_providers?.[id];
 }
 
+function selectedModel(models: ProviderConfig["models"], current: string) {
+  return models.some((model) => model.id === current) ? current : models[0]?.id ?? "";
+}
+
 const PROVIDERS = Object.entries(PROVIDER_LABELS).map(([key, label]) => ({
   key: key as ProviderKey,
   label,
@@ -68,18 +72,19 @@ export function SettingsLlmConfigEditor({ nodeId }: { nodeId?: string } = {}) {
 
   function updateProvider(key: string, patch: Partial<ProviderConfig>) {
     if (!draft) return;
+    const model = key === draft.provider && patch.models ? selectedModel(patch.models, draft.model) : draft.model;
     if (Object.hasOwn(PROVIDER_LABELS, key)) {
-      setDraft({ ...draft, [key]: { ...draft[key as ProviderKey], ...patch } });
+      setDraft({ ...draft, model, [key]: { ...draft[key as ProviderKey], ...patch } });
     } else {
       const existing = draft.custom_providers?.[key];
-      if (existing) setDraft({ ...draft, custom_providers: { ...draft.custom_providers, [key]: { ...existing, ...patch } } });
+      if (existing) setDraft({ ...draft, model, custom_providers: { ...draft.custom_providers, [key]: { ...existing, ...patch } } });
     }
   }
 
   function setDefaultProvider(key: string) {
     if (!draft) return;
     const models = providerConfig(draft, key)?.models ?? [];
-    setDraft({ ...draft, provider: key, model: models.some((model) => model.id === draft.model) ? draft.model : models[0]?.id ?? "" });
+    setDraft({ ...draft, provider: key, model: selectedModel(models, draft.model) });
   }
 
   function saveCustomProvider(provider: CustomProviderConfig) {

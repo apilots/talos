@@ -41,6 +41,7 @@ import type {
   UserPermissionMode,
 } from "@talos/sdk-browser";
 
+import { taloModelSetup } from "./TaloModelSetup";
 import { useSessionProviderDraft } from "./useSessionProviderDraft";
 
 interface HomeLocationState {
@@ -264,7 +265,8 @@ export function ChatHomeForm({
           automationCommands={commands.data?.data}
           activeProjectId={local?.projects.activeProjectId ?? UNBOUND_PROJECT_ID}
           disabled={!canSend}
-          submitDisabled={!providerReady}
+          submitDisabled={!providerReady || (destination.kind === "cloudTalo" && catalog.isPending)}
+          modelSetup={destination.kind === "cloudTalo" && taloModelSetup(nodeId, catalog.error)}
           agentProviderPicker={providerPicker}
           draft={draft}
           isStreaming={false}
