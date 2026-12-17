@@ -193,7 +193,7 @@ pub(super) fn validate_delivery_initial_events(
                 "Session delivery admission initial MessageStarted does not match delivery_id.",
             ));
         }
-        for pair in middle[1..].chunks_exact(2) {
+        for pair in middle[1..].as_chunks::<2>().0 {
             if !matches!(
                 (&pair[0].payload, &pair[1].payload),
                 (
