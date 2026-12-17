@@ -1219,5 +1219,8 @@ mod explicit_dispatch_tests;
 #[path = "preparation_tests.rs"]
 mod preparation_tests;
 
+#[path = "delivery_priority_tests.rs"]
+mod delivery_priority_tests;
+
 #[path = "cross_runtime_tests.rs"]
 mod cross_runtime_tests;

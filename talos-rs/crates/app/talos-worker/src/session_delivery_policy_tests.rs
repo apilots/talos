@@ -99,7 +99,7 @@ async fn configured_worker_exercises_resolver_sentinel_and_unconfigured_normal_p
     });
 
     // Simulate a configured custom/registered Worker host (`node_id != "embedded"`).
-    conf.execution_host("node-configured-1", SessionOwnerKind::Server, || {
+    conf.execution_host("node-configured-1", SessionOwnerKind::Server, true, || {
         crate::ingress::WorkerExecution::new("node-configured-1".into(), conf.config(), vec![])
             .with_session_policy(SessionOwnerKind::Server)
     })
@@ -215,6 +215,7 @@ async fn changed_permission_mode_and_transient_errors_preserve_safety_and_pendin
     let worker = TalosWorker::build(config.clone(), worker_resources())
         .await
         .unwrap();
+    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let target =
         seed_primary_session(&worker, "target-policy", "default", "alice", "seed", true).await;
     let store = worker.execution_store();
@@ -532,6 +533,7 @@ async fn cleared_and_retired_deliveries_reject_deterministically_without_default
     let home = tempfile::tempdir().unwrap();
     let cfg = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
     let worker = TalosWorker::build(cfg, worker_resources()).await.unwrap();
+    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let target_clear = seed_primary_session(
         &worker,
         "target-no-llm-clear",
@@ -631,6 +633,7 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
     let worker = TalosWorker::build(config, worker_resources())
         .await
         .unwrap();
+    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let store = worker.execution_store();
     let pool = execution_sqlite_pool(&worker).await;

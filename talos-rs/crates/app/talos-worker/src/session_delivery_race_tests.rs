@@ -420,6 +420,7 @@ async fn policy_denials_forward_revalidation_and_unconfirmed_session_gate_behave
     let worker = TalosWorker::build(config, worker_resources())
         .await
         .unwrap();
+    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let store = worker.execution_store();
 
     // 1. Valid forward delivery preserves original message_id & author; cleared forward source rejects.
@@ -774,7 +775,7 @@ async fn concurrent_same_worker_admit_serializes_single_provider_call_valid_sett
         AgentRunSettlement::Finished { result: Ok(()), .. }
     ));
     assert_eq!(llm.call_count(), 1);
-    assert_eq!(worker.delivery_gate.in_flight_count(), 0);
+    assert_eq!(worker.delivery_admission.delivery_gate.in_flight_count(), 0);
 
     // SessionGate remains usable for subsequent Turns after the same-Worker race.
     let next_turn = run_ordinary_harness_turn(&worker, &target, "post-race-turn", "still ok").await;
@@ -797,6 +798,7 @@ async fn pre_start_busy_contention_restores_prepared_and_error_classification_pr
     let worker = TalosWorker::build(config, worker_resources())
         .await
         .unwrap();
+    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let target = seed_primary_session(
         &worker,

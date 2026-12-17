@@ -61,6 +61,8 @@ mod message_queue;
 mod plugins;
 #[path = "project_fs.rs"]
 mod project_fs;
+#[path = "queue_priority.rs"]
+mod queue_priority;
 #[path = "session_deletion.rs"]
 mod session_deletion;
 
@@ -124,20 +126,6 @@ impl TalosService {
 
     pub fn set_coordinator_id(&self, peer_id: String) {
         self.sessions.set_coordinator_id(peer_id);
-    }
-
-    /// Share the local runtime fence with the cohosted Worker through composition.
-    pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
-        self.turns.set_session_owner(owner);
-    }
-
-    /// Configure product scheduling independently of the local runtime fence.
-    pub fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
-        self.turns.set_session_scan_scope(scope);
-    }
-
-    pub fn background_scan_enabled(&self) -> bool {
-        self.turns.background_scan_enabled()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -792,7 +780,12 @@ impl TalosService {
             .await;
         self.ensure_session_write_allowed(&session).await?;
         self.turns.prepare_session_destruction(&session).await?;
-        self.access.clear_session(session).await
+        let info = self.access.clear_session(session.clone()).await?;
+        self.turns.mark_session_queue_priority_dirty(&session);
+        self.turns
+            .publish_session_queue_priority_best_effort(&session)
+            .await;
+        Ok(info)
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {

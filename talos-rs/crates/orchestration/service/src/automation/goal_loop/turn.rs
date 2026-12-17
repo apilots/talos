@@ -71,6 +71,7 @@ impl TurnService {
         }
         if self.canonical_active_turn(&session.id).await?.is_some()
             || !self.message_queue.list(&session.id)?.messages.is_empty()
+            || self.has_pending_session_delivery(&session).await?
         {
             return Ok(());
         }

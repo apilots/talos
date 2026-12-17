@@ -48,7 +48,9 @@ pub struct TalosWorker {
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
-    pub(crate) delivery_gate: crate::session_delivery::SessionDeliveryGate,
+    pub(crate) delivery_admission: Arc<crate::session_delivery::DeliveryAdmissionRuntime>,
+    pub(crate) delivery_drain: Arc<crate::session_delivery_drain::SessionDeliveryDrainState>,
+    pub(crate) queue_owner_leases: Arc<crate::session_delivery_drain::QueueOwnerLeases>,
 }
 
 impl TalosWorker {
@@ -97,6 +99,13 @@ impl TalosWorker {
         startup: crate::WorkerStartup,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
+        let queue_owner_leases = Arc::new(crate::session_delivery_drain::QueueOwnerLeases::new(
+            config
+                .talos_paths()
+                .data_dir
+                .join("worker")
+                .join("queue-owners"),
+        ));
         let worktrees = Arc::new(crate::workspace::WorkerWorktreeService::new(
             execution_store.clone(),
             config.talos_paths().talos_home.clone(),
@@ -305,12 +314,25 @@ impl TalosWorker {
             agents.clone(),
             output_logs_changed.clone(),
         );
-        Ok(Self {
+        let delivery_admission = Arc::new(crate::session_delivery::DeliveryAdmissionRuntime {
+            execution_store: execution_store.clone(),
+            delivery_gate: crate::session_delivery::SessionDeliveryGate::default(),
+            agents: agents.clone(),
+            router: router.clone(),
+            config: active_config.clone(),
+            resource_bindings: resource_bindings.clone(),
+            execution_namespace: execution_namespace.clone(),
+        });
+        let delivery_drain =
+            Arc::new(crate::session_delivery_drain::SessionDeliveryDrainState::default());
+        let worker = Self {
             execution_store,
             worktrees,
             execution_namespace,
             execution_boundary,
-            delivery_gate: crate::session_delivery::SessionDeliveryGate::default(),
+            delivery_admission,
+            delivery_drain: delivery_drain.clone(),
+            queue_owner_leases,
             background_tasks,
             system_info,
             resource_bindings,
@@ -326,7 +348,17 @@ impl TalosWorker {
             browser,
             mcp_credentials,
             config_service,
-        })
+        };
+        let drain_handle = worker.background_tasks.register(
+            talos_guard_task::GuardTaskSpec {
+                name: "session_delivery_drain",
+                interval: crate::session_delivery_drain::DELIVERY_DRAIN_INTERVAL,
+                run_on_start: true,
+            },
+            crate::session_delivery_drain::SessionDeliveryDrainTask::new(&worker),
+        )?;
+        delivery_drain.set_wake_handle(drain_handle);
+        Ok(worker)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -410,6 +442,7 @@ impl TalosWorker {
     /// Stop only this physical Worker's executions, preserving resources and source reads.
     /// The owning coordinator performs final Harness teardown after product delivery drains.
     pub async fn stop_execution(&self, timeout: std::time::Duration) -> TalosResult<()> {
+        self.delivery_drain.begin_stop();
         let deadline = tokio::time::Instant::now() + timeout;
         for (_, harness) in self.harnesses() {
             harness
@@ -480,6 +513,8 @@ impl TalosWorker {
     /// Stop and join node-local maintenance without closing Harnesses owned by a coordinator.
     /// Embedded hosts must call this before releasing Plugin resources or the data directory.
     pub async fn shutdown_background_tasks(&self) -> TalosResult<()> {
+        self.delivery_drain.begin_stop();
+        self.queue_owner_leases.release_all();
         self.background_tasks.shutdown().await
     }
 }

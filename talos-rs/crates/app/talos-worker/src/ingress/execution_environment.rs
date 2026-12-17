@@ -114,7 +114,6 @@ impl WorkerEnvironment for LocalEnvironment {
             tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = self.host.durable_state(&session) => result.map(Some) }
         })
     }
-
     agent_protocol::for_each_submit_rpc!(expand_local_submit_environment);
     fn worktree(
         &self,

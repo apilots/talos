@@ -108,7 +108,7 @@ pub(super) async fn start_maintenance(
     memory_config: DreamMemoryMaintenanceConfig,
     timezone: TalosTimezone,
     initial_paused: Vec<talos_types::BuiltinJobId>,
-    loop_service: Option<std::sync::Weak<talos_service::TalosService>>,
+    session_loop_service: Option<std::sync::Weak<talos_service::TalosService>>,
 ) -> TalosResult<Automation> {
     let retention = ProfileUsageRetention::new(profiles, profile_config.clone());
     let mut jobs = vec![
@@ -139,7 +139,7 @@ pub(super) async fn start_maintenance(
             run_once: true,
         }),
     ];
-    if let Some(service) = loop_service {
+    if let Some(service) = session_loop_service {
         jobs.push(AutomationJob::cron(
             "session-loop-scan",
             "*/1 * * * * *",
@@ -148,9 +148,14 @@ pub(super) async fn start_maintenance(
                 let service = service.clone();
                 async move {
                     if let Some(service) = service.upgrade() {
-                        service
-                            .scan_session_loops(chrono::Utc::now().timestamp())
-                            .await?;
+                        if let Err(error) = service.recover_embedded_session_queues().await {
+                            talos_logging::report_error(&error);
+                        }
+                        if service.background_scan_enabled() {
+                            service
+                                .scan_session_loops(chrono::Utc::now().timestamp())
+                                .await?;
+                        }
                     }
                     Ok(())
                 }

@@ -239,10 +239,18 @@ impl WorkerExecution {
                             }
                             result => result,
                         };
-                        host.active.lock().expect("Agent active lock poisoned").remove(&(agent_id, identity.session_id, identity.turn_id));
+                        let notify_idle = matches!(
+                            &result,
+                            Ok(agent_protocol::AgentRunSettlement::Finished { .. })
+                        );
+                        host.active.lock().expect("Agent active lock poisoned").remove(&(agent_id, identity.session_id.clone(), identity.turn_id));
                         drop(reservation);
+                        drop(ownership);
                         if let Err(Err(error) | Ok(agent_protocol::AgentRunSettlement::Finished { result:Err(error),.. })) = settlement_tx.send(result) {
                             talos_logging::report_error(&error);
+                        }
+                        if notify_idle {
+                            host.notify_session_idle(&identity.session_id);
                         }
                         return;
                     }

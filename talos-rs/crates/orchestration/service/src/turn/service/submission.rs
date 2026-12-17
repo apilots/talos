@@ -27,6 +27,7 @@ pub(in crate::turn) struct TurnSubmission {
 
 pub(super) struct PreparedExecutionSubmission {
     pub(super) ownership: Option<talos_run_control::SessionLease>,
+    pub(super) _delivery_gate_guard: Option<super::queue_priority::EmbeddedSessionDeliveryGuard>,
     pub(super) _automation_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
     pub(super) _admission_guard: tokio::sync::OwnedRwLockReadGuard<()>,
     pub(super) request_id: String,
@@ -264,6 +265,30 @@ impl TurnService {
         };
 
         let (mut ids, has_prepared) = SubmissionIds::from_submission(&submission, prepared.take());
+        let _delivery_gate_guard =
+            if submission.origin.is_some() && self.uses_embedded_queue_priority(session) {
+                match self.try_acquire_session_delivery_gate(&session.id) {
+                    Some(guard) => Some(guard),
+                    None => {
+                        self.release_command(ids.command_lease.take()).await;
+                        return Err(TalosError::new(
+                            talos_error::ErrorCode::Conflict,
+                            "A local Session delivery is currently being admitted.",
+                        ));
+                    }
+                }
+            } else {
+                None
+            };
+        if _delivery_gate_guard.is_some() {
+            // Refresh before taking the automation mutex so projection/queue-priority
+            // updates never run under the automation guard, while the delivery gate and
+            // SessionOwner pin serialize against local deliveries through admission.
+            if let Err(error) = self.refresh_active_turn(session).await {
+                self.release_command(ids.command_lease.take()).await;
+                return Err(error);
+            }
+        }
         let automation = self.automation.get().cloned();
         let _automation_guard = if let Some(automation) = automation.as_ref() {
             Some(automation.lock(&session.id).await)
@@ -334,6 +359,7 @@ impl TurnService {
             Ok(AdmissionPreflight::Proceed) => Ok(SubmissionPreparation::Ready(Box::new(
                 PreparedExecutionSubmission {
                     ownership,
+                    _delivery_gate_guard,
                     _automation_guard,
                     _admission_guard,
                     request_id: ids.request_id,
@@ -392,6 +418,12 @@ impl TurnService {
                     return Err(TalosError::new(
                         talos_error::ErrorCode::Conflict,
                         "Automatic work must wait for queued User messages.",
+                    ));
+                }
+                if self.has_pending_session_delivery(session).await? {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "Automatic work must wait for pending Session deliveries.",
                     ));
                 }
             }

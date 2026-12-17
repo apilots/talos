@@ -5,6 +5,22 @@ impl TurnService {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<StartTurnResponse>> {
+        self.try_dispatch_next_inner(session_id, false).await
+    }
+
+    pub(crate) async fn try_dispatch_next_user(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<StartTurnResponse>> {
+        self.try_dispatch_next_inner(session_id, true).await
+    }
+
+    async fn try_dispatch_next_inner(
+        &self,
+        session_id: &str,
+        user_only: bool,
+    ) -> TalosResult<Option<StartTurnResponse>> {
+        self.flush_session_queue_priority_if_dirty(session_id).await;
         let auto_dispatch = self.can_auto_dispatch(session_id).await?;
         let reservation = match self.message_queue.reserve_front(session_id) {
             Ok(Some(reservation)) => reservation,
@@ -15,6 +31,10 @@ impl TurnService {
             }
             Err(error) => return Err(error),
         };
+        if user_only && reservation.source() != &talos_types::QueuedMessageSource::User {
+            self.message_queue.release(reservation)?;
+            return Ok(None);
+        }
         if !auto_dispatch {
             let allowed = if let talos_types::QueuedMessageSource::Loop { loop_id, .. } =
                 reservation.source()
@@ -55,6 +75,22 @@ impl TurnService {
                 return Err(error);
             }
         };
+        if matches!(
+            reservation.source(),
+            talos_types::QueuedMessageSource::Loop { .. }
+        ) {
+            match self.has_pending_session_delivery(&session).await {
+                Ok(true) => {
+                    self.message_queue.release(reservation)?;
+                    return Ok(None);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    self.message_queue.release(reservation)?;
+                    return Err(error);
+                }
+            }
+        }
         match self
             .defer_managed_dispatch(&session, super::managed_wake::WakeCandidate::Queue)
             .await
@@ -174,11 +210,17 @@ impl TurnService {
     ) -> TalosResult<StartTurnResponse> {
         let source = reservation.source().clone();
         let session_id = session.id.clone();
+        let is_embedded = self.uses_embedded_queue_priority(&session);
         let preparation = self.prepare_queued_automation(&session, &reservation).await;
         let (input, origin) = match preparation {
             Ok(Some(value)) => value,
             Ok(None) => {
                 self.message_queue.discard(reservation)?;
+                if source == talos_types::QueuedMessageSource::User && is_embedded {
+                    self.mark_session_queue_priority_dirty_by_id(&session_id);
+                    self.publish_session_queue_priority_by_id_best_effort(&session_id)
+                        .await;
+                }
                 return Err(TalosError::new(
                     talos_error::ErrorCode::Conflict,
                     "Loop is no longer eligible for admission.",
@@ -219,8 +261,15 @@ impl TurnService {
             .await;
         match result {
             Ok(result) => {
-                self.message_queue
+                let user_removed = self
+                    .message_queue
                     .acknowledge_admission(&session_id, reservation.message_id())?;
+                if (user_removed || source == talos_types::QueuedMessageSource::User) && is_embedded
+                {
+                    self.mark_session_queue_priority_dirty_by_id(&session_id);
+                    self.publish_session_queue_priority_by_id_best_effort(&session_id)
+                        .await;
+                }
                 let _ = auto_dispatch_tx.send(());
                 Ok(result)
             }
@@ -331,6 +380,7 @@ impl TurnService {
                 |command| command.created_at / 1_000,
             ),
         )?;
+        let is_embedded = self.uses_embedded_queue_priority(&session);
         self.execution
             .admit_queued_running_input(
                 AgentInputParams {
@@ -342,8 +392,13 @@ impl TurnService {
                 command,
                 self.message_queue.clone(),
                 reservation,
+                is_embedded,
             )
             .await?;
+        if is_embedded {
+            self.publish_session_queue_priority_by_id_best_effort(&session_id)
+                .await;
+        }
         Ok(())
     }
 

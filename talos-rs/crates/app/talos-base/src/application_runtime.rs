@@ -122,6 +122,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     ));
     use talos_store::node::AgentNodeStore;
     let (worker_rpc, embedded) = if let Some(worker) = &worker {
+        worker.set_delivery_scan_scope(session_ownership.scan_scope);
         let (rpc, local_auth) = worker.start_local(session_ownership.kind).await?;
         let environment = worker.local_environment(&rpc, local_auth.clone())?;
         let factory_host = rpc.clone();
@@ -227,12 +228,22 @@ pub(crate) async fn build_application_runtime_with_policy(
             config.talos_paths().talos_home,
         ))?;
     service.set_coordinator_id(host_id.as_str().into());
-    let loop_scan_enabled = if let Some(rpc) = &worker_rpc {
+    let session_loop_service = if let Some(rpc) = &worker_rpc {
+        if let Some(worker) = &worker {
+            service.set_embedded_session_delivery_port(Arc::new(EmbeddedWorkerDeliveryPort(
+                worker.clone(),
+            )));
+        }
         service.set_session_owner(rpc.session_owner());
         service.set_session_scan_scope(session_ownership.scan_scope);
-        service.background_scan_enabled()
+        if let Err(error) = service.reconcile_session_queue_owner().await {
+            talos_logging::report_error(&error);
+        }
+        Some(Arc::downgrade(&service))
+    } else if node_type == talos_types::NodeType::Managed {
+        Some(Arc::downgrade(&service))
     } else {
-        node_type == talos_types::NodeType::Managed
+        None
     };
     service.install_session_automation(
         session_store_impl.automation_store(),
@@ -349,7 +360,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         config.automation.dream_memory_maintenance.clone(),
         talos_config::parse_timezone(&config.timezone)?,
         initial_paused,
-        loop_scan_enabled.then(|| Arc::downgrade(&service)),
+        session_loop_service,
     )
     .await?;
 
@@ -680,3 +691,67 @@ pub(crate) async fn build_product_runtime(
         gateway,
     })
 }
+
+/// Direct in-process adapter connecting `TalosService` to its cohosted embedded `TalosWorker`.
+struct EmbeddedWorkerDeliveryPort(TalosWorker);
+
+impl talos_service::EmbeddedSessionDeliveryPort for EmbeddedWorkerDeliveryPort {
+    fn claim_session_queue_owner<'a>(
+        &'a self,
+        owner_id: &'a str,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<u64>> {
+        Box::pin(async move { self.0.claim_session_queue_owner(owner_id).await })
+    }
+
+    fn publish_session_queue_priority<'a>(
+        &'a self,
+        update: agent_protocol::SessionQueuePriorityUpdate,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
+        Box::pin(async move { self.0.publish_session_queue_priority(update).await })
+    }
+
+    fn reconcile_session_queue_owner<'a>(
+        &'a self,
+        reconcile: agent_protocol::SessionQueueOwnerReconcile,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
+        Box::pin(async move { self.0.reconcile_session_queue_owner(reconcile).await })
+    }
+
+    fn release_session_queue_owner<'a>(
+        &'a self,
+        owner_id: &'a str,
+        owner_epoch: u64,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
+        Box::pin(async move {
+            self.0
+                .release_session_queue_owner(owner_id, owner_epoch)
+                .await
+        })
+    }
+
+    fn has_pending_session_delivery<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<bool>> {
+        Box::pin(async move { self.0.has_pending_session_delivery(session_id).await })
+    }
+
+    fn try_acquire_session_delivery_gate(
+        &self,
+        session_id: &str,
+    ) -> Option<talos_service::EmbeddedSessionDeliveryGuard> {
+        self.0.try_acquire_session_delivery_gate(session_id)
+    }
+
+    fn set_delivery_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
+        self.0.set_delivery_scan_scope(scope);
+    }
+
+    fn select_delivery_scan_session(&self, session_id: &str) {
+        self.0.select_delivery_scan_session(session_id);
+    }
+}
+
+#[cfg(test)]
+#[path = "application_runtime_queue_tests.rs"]
+mod queue_tests;

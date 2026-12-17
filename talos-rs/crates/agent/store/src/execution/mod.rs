@@ -27,7 +27,7 @@ pub use delivery::{
     WorkerDeliveryPreparationOutcome, WorkerDeliveryPreparedContext,
     WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
     WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliverySubmissionOutcome,
-    WorkerDeliveryTargetInfo,
+    WorkerDeliveryTargetInfo, WorkerPendingDeliveryHead,
 };
 pub use history::ExecutionHistoryMessages;
 pub use session_list::{

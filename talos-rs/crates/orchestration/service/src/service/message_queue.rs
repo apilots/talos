@@ -36,9 +36,25 @@ impl TalosService {
         } else {
             request.input
         };
-        self.message_queue.add(&request.session_id, input)?;
+        if self.turns.uses_embedded_queue_priority(&session) {
+            self.turns
+                .enqueue_embedded_user_message(&session, input)
+                .await?;
+        } else {
+            self.message_queue.add(&request.session_id, input)?;
+        }
         drop(guard);
         drop(admission);
+        if self.turns.uses_embedded_queue_priority(&session) {
+            if let Err(error) = self.turns.refresh_active_turn(&session).await {
+                tracing::warn!(
+                    session_id = %request.session_id,
+                    error = %error,
+                    "queued message was retained after embedded worker projection refresh failed"
+                );
+                return self.message_queue.list(&request.session_id);
+            }
+        }
         if let Err(error) = self.turns.try_dispatch_next(&request.session_id).await {
             tracing::warn!(
                 session_id = %request.session_id,
@@ -101,8 +117,14 @@ impl TalosService {
             .ensure_execution_supported(&session.id)
             .await?;
 
-        self.message_queue
-            .delete(&request.session_id, &request.message_id)
+        let queue = self
+            .message_queue
+            .delete(&request.session_id, &request.message_id)?;
+        self.turns.mark_session_queue_priority_dirty(&session);
+        self.turns
+            .publish_session_queue_priority_best_effort(&session)
+            .await;
+        Ok(queue)
     }
 
     /// Applies one complete queue permutation for an authorized Session.

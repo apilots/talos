@@ -40,6 +40,8 @@ enum SessionMaintenance {
     Retire,
     Close,
 }
+type SessionIdleHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub type ManagedDesktopAdmission = Arc<
     dyn Fn(
             agent_protocol::RegistrationAdmission,
@@ -99,6 +101,7 @@ pub struct WorkerExecution {
     execution_store: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
     environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
+    session_idle_hook: Option<SessionIdleHook>,
     managed_desktop_admission: Option<ManagedDesktopAdmission>,
     config: Arc<std::sync::RwLock<Config>>,
     router: talos_agent::AgentRouter,
@@ -158,6 +161,7 @@ impl WorkerExecution {
             execution_store: None,
             environment: None,
             registration_revoked: None,
+            session_idle_hook: None,
             managed_desktop_admission: None,
             config,
             router: talos_agent::AgentRouter::new(harnesses),
@@ -353,6 +357,18 @@ impl WorkerExecution {
     ) -> Self {
         self.registration_revoked = Some(hook);
         self
+    }
+
+    #[must_use]
+    pub(crate) fn with_session_idle_hook(mut self, hook: SessionIdleHook) -> Self {
+        self.session_idle_hook = Some(hook);
+        self
+    }
+
+    pub(super) fn notify_session_idle(&self, session_id: &str) {
+        if let Some(hook) = &self.session_idle_hook {
+            hook(session_id);
+        }
     }
 
     pub(crate) fn clear_registration(&self) {
