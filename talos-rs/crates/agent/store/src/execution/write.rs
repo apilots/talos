@@ -1,3 +1,5 @@
+mod delivery;
+
 use std::sync::Arc;
 
 use agent_protocol::{
@@ -26,6 +28,12 @@ impl WorkerExecutionStore {
         let lease = Arc::new(self.session_gate(&session.session_id)?.write_owned().await);
         let first = events.first().ok_or_else(conflict)?;
         let identity = first.identity.clone();
+        if let AgentExecutionCommand::Run { params } = command {
+            params.validate()?;
+            if params.delivery_input.is_some() {
+                delivery::validate_delivery_initial_events(&identity, params, &events)?;
+            }
+        }
         let input_id = super::command_key(command)?;
         let (staged_generation, ranges) = self
             .stage_events(
@@ -73,6 +81,15 @@ impl WorkerExecutionStore {
             };
         }
         if let AgentExecutionCommand::Run { params } = command {
+            delivery::validate_run_delivery_admission(
+                &mut tx,
+                session,
+                generation,
+                active.as_deref(),
+                &identity.turn_id,
+                params,
+            )
+            .await?;
             if let (
                 Some(limit),
                 talos_types::SessionTreeIdentity::Subagent {
@@ -92,6 +109,14 @@ impl WorkerExecutionStore {
                     }
                 }
             }
+        } else if let AgentExecutionCommand::Input { params } = command {
+            delivery::validate_input_delivery_rejection(
+                &mut tx,
+                &session.session_id,
+                generation,
+                &params.input.message_id,
+            )
+            .await?;
         }
         let (first_offset, last_offset) =
             append(&mut tx, generation, &events, &ranges, None, Some(command)).await?;
@@ -485,7 +510,7 @@ async fn append(
         {
             return Err(conflict());
         }
-        let (command, automation_input, execution_model) = admission
+        let (command, automation_input, delivery_input, execution_model) = admission
             .map(|command| super::command_metadata(command, event))
             .unwrap_or_default();
         let history_supplement = if event.payload.is_terminal() {
@@ -515,6 +540,7 @@ async fn append(
             settlement: terminal_metadata.cloned(),
             command,
             automation_input,
+            delivery_input,
         };
         if encode(&fact)?.len() > MAX_EXECUTION_EVENT_BYTES {
             return Err(TalosError::new(

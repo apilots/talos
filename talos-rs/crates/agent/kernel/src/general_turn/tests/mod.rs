@@ -97,6 +97,8 @@ impl TestMemoryStore {
             turn_id: turn_id.clone(),
             completed_event_seq,
             completed_at: completed_event_seq,
+            omitted: false,
+            delivery_attributed: false,
         });
         context
             .prompt
@@ -977,6 +979,7 @@ fn build_ctx_with_stream_for_session(
         session_prompt_context_source: kernel_state.clone(),
         memory_progress_store: kernel_state,
         stream_tx,
+        allow_automation_registration: true,
     }
 }
 

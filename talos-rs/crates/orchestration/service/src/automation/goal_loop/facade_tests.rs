@@ -212,34 +212,33 @@ fn task(id: &str, mode: LoopSchedule) -> SessionLoop {
 async fn admitted(
     service: &TalosService,
     store: &DatabaseSessionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     origin: Option<AutomationTurnOrigin>,
     input: AgentUserInput,
 ) -> (AgentTurnRef, WorkerProjectionCommit) {
     let identity = AgentTurnRef::new("alice", format!("test-turn-{}", uuid::Uuid::new_v4()));
     let message = crate::turn::completed_agent_user_input(
         &identity.turn_id,
-        "input-1",
+        &format!("input-{}", identity.turn_id),
         input,
         chrono::Utc::now().timestamp(),
     )
     .unwrap();
-    let commit = store
-        .project_test_events(TestWorkerEvents {
-            automation_origin: origin,
-            ..TestWorkerEvents::new(crate::test_support::canonical_user_admission(
-                identity.clone(),
-                message,
-                1,
-                true,
-            ))
-        })
-        .await
-        .unwrap();
-    let _ = service;
+    let commit = crate::test_worker::seed_worker_events_with_origin(
+        service.sessions.as_ref(),
+        store,
+        journal,
+        crate::test_support::canonical_user_admission(identity.clone(), message, 1, true),
+        None,
+        origin,
+    )
+    .await;
     (identity, commit)
 }
 async fn normal_end(
+    service: &TalosService,
     store: &DatabaseSessionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     identity: AgentTurnRef,
     commit: WorkerProjectionCommit,
 ) -> CanonicalAgentEvent {
@@ -251,22 +250,19 @@ async fn normal_end(
             stop_reason: talos_agent_api::AgentStopReason::EndTurn,
         }),
     };
-    store
-        .project_test_events(TestWorkerEvents::new(vec![event.clone()]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    crate::test_worker::seed_worker_events(
+        service.sessions.as_ref(),
+        store,
+        journal,
+        vec![event.clone()],
+        None,
+    )
+    .await;
     event
 }
 #[tokio::test]
 async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     db.create_loop(&task("loop", LoopSchedule::ModelDecided {}))
         .await
@@ -274,6 +270,7 @@ async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
     let (identity, commit) = admitted(
         &service,
         &store,
+        &journal,
         Some(AutomationTurnOrigin::Loop {
             loop_id: "loop".into(),
             occurrence_id: "o".into(),
@@ -310,7 +307,7 @@ async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
         .await
         .unwrap();
     assert_eq!(db.loop_task("loop").await.unwrap().next_due_at, None);
-    let event = normal_end(&store, identity, commit).await;
+    let event = normal_end(&service, &store, &journal, identity, commit).await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let automation = service.turns.automation_service().unwrap();
     automation
@@ -321,7 +318,7 @@ async fn dynamic_decision_schedules_next_run_after_normal_terminal() {
 }
 #[tokio::test]
 async fn goal_budget_is_charged_from_bound_metrics_and_pauses_at_boundary() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let input = AgentUserInput {
         content: vec![
             AgentUserContent::Text {
@@ -333,7 +330,7 @@ async fn goal_budget_is_charged_from_bound_metrics_and_pauses_at_boundary() {
             },
         ],
     };
-    let (identity, commit) = admitted(&service, &store, None, input).await;
+    let (identity, commit) = admitted(&service, &store, &journal, None, input).await;
     let caller = AgentCaller {
         session_id: "alice".into(),
         turn_id: identity.turn_id.clone(),
@@ -371,7 +368,7 @@ async fn goal_budget_is_charged_from_bound_metrics_and_pauses_at_boundary() {
             objective_revision: 1
         }
     );
-    let event = normal_end(&store, identity, commit).await;
+    let event = normal_end(&service, &store, &journal, identity, commit).await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let mut metrics = AgentRunMetrics {
         tool_calls: 1,
@@ -536,7 +533,7 @@ async fn automation_changes_have_typed_notifications_independent_of_queue_revisi
 }
 #[tokio::test]
 async fn same_prompt_loops_read_the_exact_admitted_bound_origin() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     let first = task("first", LoopSchedule::ModelDecided {});
     let second = task("second", LoopSchedule::ModelDecided {});
@@ -551,6 +548,7 @@ async fn same_prompt_loops_read_the_exact_admitted_bound_origin() {
     let (identity, _) = admitted(
         &service,
         &store,
+        &journal,
         Some(expected.clone()),
         crate::test_support::test_user_input(second.prompt),
     )
@@ -587,7 +585,7 @@ async fn same_prompt_loops_read_the_exact_admitted_bound_origin() {
 }
 #[tokio::test]
 async fn committed_user_steer_retains_bound_definition_management() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     db.create_goal(&goal("g", "alice", GoalStatus::Active), None)
         .await
@@ -595,6 +593,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
     let (identity, commit) = admitted(
         &service,
         &store,
+        &journal,
         Some(AutomationTurnOrigin::Goal {
             goal_id: "g".into(),
             objective_revision: 1,
@@ -624,17 +623,19 @@ async fn committed_user_steer_retains_bound_definition_management() {
         chrono::Utc::now().timestamp(),
     )
     .unwrap();
-    store
-        .project_test_events(TestWorkerEvents::new(
-            crate::test_support::canonical_user_admission(
-                identity.clone(),
-                message,
-                commit.events.last().unwrap().event.sequence + 1,
-                false,
-            ),
-        ))
-        .await
-        .unwrap();
+    crate::test_worker::seed_worker_events(
+        service.sessions.as_ref(),
+        &store,
+        &journal,
+        crate::test_support::canonical_user_admission(
+            identity.clone(),
+            message,
+            commit.events.last().unwrap().event.sequence + 1,
+            false,
+        ),
+        None,
+    )
+    .await;
     assert!(db.has_user_steer(&identity).await.unwrap());
     let caller = AgentCaller {
         session_id: "alice".into(),
@@ -673,6 +674,522 @@ async fn committed_user_steer_retains_bound_definition_management() {
         .await
         .unwrap_err();
     assert!(rejected.is_code(talos_error::ErrorCode::PermissionDenied));
+}
+
+#[tokio::test]
+async fn worker_only_and_split_projection_delivery_turns_fail_closed_for_automation() {
+    let (service, store, journal) = fixture_with_worker().await;
+    let session = store.get_session_record("alice").await.unwrap().unwrap();
+    let seed_turn = AgentTurnRef::new(&session.id, "seed-turn-worker-only");
+    let seed_msg = crate::turn::completed_agent_user_input(
+        &seed_turn.turn_id,
+        "seed-msg-worker-only",
+        crate::test_support::test_user_input("seed"),
+        1,
+    )
+    .unwrap();
+    let mut seed_events =
+        crate::test_support::canonical_user_admission(seed_turn.clone(), seed_msg, 1, true);
+    let done_seq = seed_events.last().unwrap().sequence + 1;
+    seed_events.push(crate::test_support::canonical_event(
+        seed_turn,
+        done_seq,
+        2,
+        CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+        }),
+    ));
+    crate::test_worker::seed_worker_events(
+        service.sessions.as_ref(),
+        &store,
+        &journal,
+        seed_events,
+        None,
+    )
+    .await;
+    service
+        .turns
+        .reconcile_worker_events(&session.id)
+        .await
+        .unwrap();
+
+    store
+        .automation_store()
+        .create_goal(&goal("g-paused", "alice", GoalStatus::Paused), None)
+        .await
+        .unwrap();
+
+    // 1. Worker-only admission (not yet projected to product store): execute_automation_model
+    //    must project from Worker before authorizing and reject mutation with PermissionDenied.
+    let receipt = journal
+        .reserve_delivery(
+            &talos_agent_store::WorkerDeliveryReservationRequest {
+                requester: talos_agent_store::WorkerDeliveryRequester::Client {
+                    user_id: session.user_id.clone(),
+                    client_request_id: "cli-worker-only".into(),
+                },
+                target_session_id: session.id.clone(),
+                input: talos_agent_store::WorkerDeliveryInput::Text {
+                    text: "deliver work".into(),
+                },
+                authorization_boundary: None,
+            },
+            talos_agent_store::WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+    let delivery_turn = AgentTurnRef::new(&session.id, "turn-worker-only-deliv");
+    let context = service
+        .sessions
+        .build_agent_context(&session, delivery_turn.clone())
+        .await
+        .unwrap();
+    let input = crate::turn::completed_agent_user_input(
+        &delivery_turn.turn_id,
+        &receipt.delivery_id,
+        crate::test_support::test_user_input("deliver work"),
+        10,
+    )
+    .unwrap();
+    let events = crate::test_support::canonical_user_admission(
+        delivery_turn.clone(),
+        input.clone(),
+        1,
+        true,
+    );
+    let mut reducer = agent_protocol::AgentEventReducer::new(delivery_turn.clone());
+    for event in &events {
+        reducer.apply(event.clone()).unwrap();
+    }
+    journal
+        .admit(
+            &context.session.clone(),
+            &agent_protocol::AgentExecutionCommand::Run {
+                params: Box::new(AgentRunParams {
+                    subagent_limit: None,
+                    command: None,
+                    automation_origin: None,
+                    delivery_input: Some(receipt.delivery_id),
+                    context,
+                    input,
+                    intent: agent_protocol::AgentRunIntent::Start,
+                }),
+            },
+            events,
+            &reducer.checkpoint(),
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .get_agent_active_turn(&session.id)
+        .await
+        .unwrap()
+        .is_none());
+
+    let err = service
+        .execute_automation_model(AutomationModelRequest {
+            caller: AgentCaller {
+                session_id: session.id.clone(),
+                turn_id: delivery_turn.turn_id,
+                agent_id: session.agent_id.clone(),
+            },
+            call_id: "call-resume".into(),
+            action: AutomationAction::Goal {
+                action: GoalAction::Resume {
+                    goal_id: "g-paused".into(),
+                },
+            },
+        })
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::PermissionDenied));
+
+    // 2. Split-page projection (seq=1 projected without seq=2 initial input): automation
+    //    authorization must fail closed instead of treating delivery_input IS NULL as ordinary.
+    let bob = store.get_session_record("bob").await.unwrap().unwrap();
+    store
+        .automation_store()
+        .create_goal(&goal("g-split", "bob", GoalStatus::Paused), None)
+        .await
+        .unwrap();
+    let split_turn = AgentTurnRef::new("bob", "turn-split");
+    store
+        .project_test_events(TestWorkerEvents::new(vec![
+            crate::test_support::canonical_event(
+                split_turn.clone(),
+                1,
+                1,
+                CanonicalAgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+            ),
+        ]))
+        .await
+        .unwrap();
+    let automation = service.turns.automation_service().unwrap();
+    let err = automation
+        .execute(
+            &bob,
+            AutomationAction::Goal {
+                action: GoalAction::Resume {
+                    goal_id: "g-split".into(),
+                },
+            },
+            crate::automation::goal_loop::AutomationCaller::Model {
+                caller: &AgentCaller {
+                    session_id: bob.id.clone(),
+                    turn_id: split_turn.turn_id,
+                    agent_id: bob.agent_id.clone(),
+                },
+                call_id: "call-split",
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+}
+
+#[tokio::test]
+async fn active_delivery_turn_with_command_text_does_not_block_queue_validation_or_goal_resume() {
+    let (service, store, journal) = fixture_with_worker().await;
+    let alice = store.get_session_record("alice").await.unwrap().unwrap();
+    let bob = store.get_session_record("bob").await.unwrap().unwrap();
+
+    async fn seed_completed_primary(
+        service: &TalosService,
+        store: &DatabaseSessionStore,
+        journal: &talos_agent_store::WorkerExecutionStore,
+        session: &talos_store::session::SessionRecord,
+        turn_id: &str,
+        msg_id: &str,
+    ) {
+        let seed_turn = AgentTurnRef::new(&session.id, turn_id);
+        let seed_msg = crate::turn::completed_agent_user_input(
+            &seed_turn.turn_id,
+            msg_id,
+            crate::test_support::test_user_input("seed"),
+            1,
+        )
+        .unwrap();
+        let mut seed_events =
+            crate::test_support::canonical_user_admission(seed_turn.clone(), seed_msg, 1, true);
+        let done_seq = seed_events.last().unwrap().sequence + 1;
+        seed_events.push(crate::test_support::canonical_event(
+            seed_turn,
+            done_seq,
+            2,
+            CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+            }),
+        ));
+        crate::test_worker::seed_worker_events(
+            service.sessions.as_ref(),
+            store,
+            journal,
+            seed_events,
+            None,
+        )
+        .await;
+        service
+            .turns
+            .reconcile_worker_events(&session.id)
+            .await
+            .unwrap();
+    }
+
+    async fn admit_active_delivery(
+        service: &TalosService,
+        store: &DatabaseSessionStore,
+        journal: &talos_agent_store::WorkerExecutionStore,
+        session: &talos_store::session::SessionRecord,
+        turn_id: &str,
+        client_request_id: &str,
+        text: &str,
+    ) {
+        seed_completed_primary(
+            service,
+            store,
+            journal,
+            session,
+            &format!("seed-{turn_id}"),
+            &format!("seed-msg-{turn_id}"),
+        )
+        .await;
+        let receipt = journal
+            .reserve_delivery(
+                &talos_agent_store::WorkerDeliveryReservationRequest {
+                    requester: talos_agent_store::WorkerDeliveryRequester::Client {
+                        user_id: session.user_id.clone(),
+                        client_request_id: client_request_id.into(),
+                    },
+                    target_session_id: session.id.clone(),
+                    input: talos_agent_store::WorkerDeliveryInput::Text { text: text.into() },
+                    authorization_boundary: None,
+                },
+                talos_agent_store::WorkerDeliveryLimits::default(),
+            )
+            .await
+            .unwrap();
+        let turn_ref = AgentTurnRef::new(&session.id, turn_id);
+        let context = service
+            .sessions
+            .build_agent_context(session, turn_ref.clone())
+            .await
+            .unwrap();
+        let input = crate::turn::completed_agent_user_input(
+            &turn_ref.turn_id,
+            &receipt.delivery_id,
+            crate::test_support::test_user_input(text),
+            10,
+        )
+        .unwrap();
+        let events =
+            crate::test_support::canonical_user_admission(turn_ref.clone(), input.clone(), 1, true);
+        let mut reducer = agent_protocol::AgentEventReducer::new(turn_ref);
+        for event in &events {
+            reducer.apply(event.clone()).unwrap();
+        }
+        journal
+            .admit(
+                &context.session.clone(),
+                &agent_protocol::AgentExecutionCommand::Run {
+                    params: Box::new(AgentRunParams {
+                        subagent_limit: None,
+                        command: None,
+                        automation_origin: None,
+                        delivery_input: Some(receipt.delivery_id),
+                        context,
+                        input,
+                        intent: agent_protocol::AgentRunIntent::Start,
+                    }),
+                },
+                events,
+                &reducer.checkpoint(),
+            )
+            .await
+            .unwrap();
+        service
+            .turns
+            .reconcile_worker_events(&session.id)
+            .await
+            .unwrap();
+        assert!(store
+            .get_agent_active_turn(&session.id)
+            .await
+            .unwrap()
+            .is_some());
+    }
+
+    // 1. Active delivery Turn with `/goal ...` text must not block queue add/update for `/goal` or `/loop`.
+    admit_active_delivery(
+        &service,
+        &store,
+        &journal,
+        &alice,
+        "turn-deliv-goal-text",
+        "cli-deliv-goal-text",
+        "/goal review status",
+    )
+    .await;
+    let added = service
+        .add_queued_message(
+            &Actor::regular("alice"),
+            MessageQueueAddRequest {
+                session_id: "alice".into(),
+                input: crate::test_support::test_user_input("/goal New goal"),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.messages.len(), 1);
+    let updated = service
+        .update_queued_message(
+            &Actor::regular("alice"),
+            MessageQueueUpdateRequest {
+                session_id: "alice".into(),
+                message_id: added.messages[0].id.clone(),
+                input: crate::test_support::test_user_input("/loop Check CI"),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.messages.len(), 1);
+    service
+        .delete_queued_message(
+            &Actor::regular("alice"),
+            MessageQueueDeleteRequest {
+                session_id: "alice".into(),
+                message_id: updated.messages[0].id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 2. Active delivery Turn with malformed command-looking text (`/loop edit`) must neither
+    //    reject queue validation nor block Goal resume.
+    admit_active_delivery(
+        &service,
+        &store,
+        &journal,
+        &bob,
+        "turn-deliv-malformed",
+        "cli-deliv-malformed",
+        "/loop edit",
+    )
+    .await;
+    store
+        .automation_store()
+        .create_goal(&goal("g-bob", "bob", GoalStatus::Paused), None)
+        .await
+        .unwrap();
+    let resumed = service
+        .execute_automation(
+            &Actor::regular("bob"),
+            AutomationRequest {
+                session_id: "bob".into(),
+                action: AutomationAction::Goal {
+                    action: GoalAction::Resume {
+                        goal_id: "g-bob".into(),
+                    },
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(resumed.snapshot.goal.unwrap().status, GoalStatus::Active);
+
+    service
+        .execute_automation(
+            &Actor::regular("bob"),
+            AutomationRequest {
+                session_id: "bob".into(),
+                action: AutomationAction::Goal {
+                    action: GoalAction::Clear {
+                        goal_id: "g-bob".into(),
+                    },
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let bob_queued = service
+        .add_queued_message(
+            &Actor::regular("bob"),
+            MessageQueueAddRequest {
+                session_id: "bob".into(),
+                input: crate::test_support::test_user_input("/goal After malformed delivery"),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(bob_queued.messages.len(), 1);
+
+    // 3. Ordinary (non-delivery) active Turn with `/loop ...` still blocks Goal resume, and
+    //    split-page projection still fails closed.
+    let (carol_service, carol_store, carol_journal) = fixture_with_worker().await;
+    let _carol = carol_store
+        .get_session_record("alice")
+        .await
+        .unwrap()
+        .unwrap();
+    carol_store
+        .automation_store()
+        .create_goal(&goal("g-carol", "alice", GoalStatus::Paused), None)
+        .await
+        .unwrap();
+    admitted(
+        &carol_service,
+        &carol_store,
+        &carol_journal,
+        None,
+        crate::test_support::test_user_input("/loop Check status"),
+    )
+    .await;
+    let err = carol_service
+        .execute_automation(
+            &Actor::regular("alice"),
+            AutomationRequest {
+                session_id: "alice".into(),
+                action: AutomationAction::Goal {
+                    action: GoalAction::Resume {
+                        goal_id: "g-carol".into(),
+                    },
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+
+    // Ordinary active `/loop` Turn also still rejects queueing `/goal` with Conflict.
+    carol_service
+        .execute_automation(
+            &Actor::regular("alice"),
+            AutomationRequest {
+                session_id: "alice".into(),
+                action: AutomationAction::Goal {
+                    action: GoalAction::Clear {
+                        goal_id: "g-carol".into(),
+                    },
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let err = carol_service
+        .add_queued_message(
+            &Actor::regular("alice"),
+            MessageQueueAddRequest {
+                session_id: "alice".into(),
+                input: crate::test_support::test_user_input("/goal Conflicts with ordinary loop"),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+
+    // Split-page projection (seq=1 without seq=2 initial input) still fails closed on queue validation and resume.
+    carol_store
+        .automation_store()
+        .create_goal(&goal("g-bob-split", "bob", GoalStatus::Paused), None)
+        .await
+        .unwrap();
+    let split_turn = AgentTurnRef::new("bob", "turn-split-mode");
+    carol_store
+        .project_test_events(TestWorkerEvents::new(vec![
+            crate::test_support::canonical_event(
+                split_turn,
+                1,
+                1,
+                CanonicalAgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+            ),
+        ]))
+        .await
+        .unwrap();
+    let err = carol_service
+        .add_queued_message(
+            &Actor::regular("bob"),
+            MessageQueueAddRequest {
+                session_id: "bob".into(),
+                input: crate::test_support::test_user_input("/goal Split fail closed"),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+    let err = carol_service
+        .execute_automation(
+            &Actor::regular("bob"),
+            AutomationRequest {
+                session_id: "bob".into(),
+                action: AutomationAction::Goal {
+                    action: GoalAction::Resume {
+                        goal_id: "g-bob-split".into(),
+                    },
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
 }
 
 #[path = "no_progress_tests.rs"]

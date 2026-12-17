@@ -207,9 +207,10 @@ fn command_metadata(
 ) -> (
     Option<agent_protocol::AgentCommandIdentity>,
     Option<talos_types::AutomationInputOrigin>,
+    Option<String>,
     Option<talos_types::ModelRef>,
 ) {
-    let (message_id, identity, origin, model) = match command {
+    let (message_id, identity, origin, delivery_input, model) = match command {
         agent_protocol::AgentExecutionCommand::Run { params } => (
             &params.input.message_id,
             params.command.clone(),
@@ -220,14 +221,20 @@ fn command_metadata(
                     message_id: params.input.message_id.clone(),
                     origin,
                 }),
+            params.delivery_input.clone(),
             (!params.context.model_selection.model_ref.id.is_empty())
                 .then(|| params.context.model_selection.model_ref.clone()),
         ),
-        agent_protocol::AgentExecutionCommand::Input { params } => {
-            (&params.input.message_id, params.command.clone(), None, None)
-        }
+        agent_protocol::AgentExecutionCommand::Input { params } => (
+            &params.input.message_id,
+            params.command.clone(),
+            None,
+            None,
+            None,
+        ),
         agent_protocol::AgentExecutionCommand::Compaction { context } => {
             return (
+                None,
                 None,
                 None,
                 (matches!(
@@ -238,11 +245,16 @@ fn command_metadata(
             );
         }
     };
-    if matches!(&event.payload, talos_agent_api::AgentEventPayload::MessageCompleted(message) if &message.message_id == message_id)
-    {
-        (identity, origin, model)
+    if matches!(
+        &event.payload,
+        talos_agent_api::AgentEventPayload::MessageCompleted(message)
+            if message.role == talos_agent_api::AgentMessageRole::User
+                && event.sequence >= 2
+                && &message.message_id == message_id
+    ) {
+        (identity, origin, delivery_input, model)
     } else {
-        (None, None, None)
+        (None, None, None, None)
     }
 }
 
@@ -291,10 +303,10 @@ mod compaction_tests {
             1,
             talos_agent_api::AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
         );
-        let (_, _, empty_model) = command_metadata(&compaction_command(""), &started);
+        let (_, _, _, empty_model) = command_metadata(&compaction_command(""), &started);
         assert_eq!(empty_model, None);
 
-        let (_, _, explicit_model) = command_metadata(&compaction_command("sonnet"), &started);
+        let (_, _, _, explicit_model) = command_metadata(&compaction_command("sonnet"), &started);
         assert_eq!(
             explicit_model,
             Some(talos_types::ModelRef {

@@ -59,13 +59,17 @@ pub async fn run_general_turn_with_resume(
     message_rx: Option<mpsc::Receiver<crate::ActiveTurnInputDelivery>>,
     run_tasks: RunTaskGroup,
 ) -> TalosResult<GeneralTurnResult> {
-    let registration = crate::tool_execution::registration::RegistrationGuard::from_initial(
-        input,
-        skill_options
-            .as_ref()
-            .map(|options| options.selected.as_slice())
-            .unwrap_or_default(),
-    )?;
+    let registration = if ctx.allow_automation_registration {
+        crate::tool_execution::registration::RegistrationGuard::from_initial(
+            input,
+            skill_options
+                .as_ref()
+                .map(|options| options.selected.as_slice())
+                .unwrap_or_default(),
+        )?
+    } else {
+        None
+    };
     if let Some(guard) = &registration {
         // Request metadata uses the same trusted port and cached classification
         // as actual dispatch; this read creates no model Tool call or ledger row.

@@ -134,6 +134,7 @@ async fn rebuild_prompt_assembly(
             include_summary: load_policy.include_session_summary,
             summary_recent_count: load_policy.session_summary_recent_count,
             summary_max_chars: load_policy.session_summary_max_chars,
+            exclude_delivery_inputs: false,
         })
         .await?;
     let mut assembly = build_prompt_builder(

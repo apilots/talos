@@ -157,6 +157,18 @@ impl SessionAutomationService {
             "The original User input is not available.",
         ))
     }
+    async fn active_explicit_mode(
+        &self,
+        turn: &AgentTurnRef,
+    ) -> TalosResult<Option<AutomationMode>> {
+        // Ensure initial_input is projected before checking delivery_input so
+        // split-page or incomplete projection fails closed.
+        let input = self.initial_input(turn).await?;
+        if self.store.delivery_input(turn).await?.is_some() {
+            return Ok(None);
+        }
+        explicit_automation_mode(&input)
+    }
     pub(crate) async fn validate_mode(
         &self,
         session: &str,
@@ -201,9 +213,7 @@ impl SessionAutomationService {
         }
         if let Some(active) = self.execution.get_agent_active_turn(session).await? {
             if Some(active.identity.turn_id.as_str()) != own_turn {
-                if let Some(pending) =
-                    explicit_automation_mode(&self.initial_input(&active.identity).await?)?
-                {
+                if let Some(pending) = self.active_explicit_mode(&active.identity).await? {
                     if mode == AutomationMode::Goal || pending == AutomationMode::Goal {
                         return Err(conflict());
                     }

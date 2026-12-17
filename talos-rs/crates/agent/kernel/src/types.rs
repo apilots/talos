@@ -309,6 +309,7 @@ pub struct InvocationContext {
     pub session_prompt_context_source: std::sync::Arc<dyn crate::SessionPromptContextSource>,
     pub memory_progress_store: std::sync::Arc<dyn KernelMemoryProgressStore>,
     pub stream_tx: Option<mpsc::Sender<AgentKernelEvent>>,
+    pub allow_automation_registration: bool,
 }
 
 impl InvocationContext {

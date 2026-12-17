@@ -131,6 +131,16 @@ impl TalosService {
         &self,
         request: AutomationModelRequest,
     ) -> ServiceResult<AutomationControlResult> {
+        if request.caller.session_id.trim().is_empty()
+            || request.caller.turn_id.trim().is_empty()
+            || request.caller.agent_id.trim().is_empty()
+            || request.call_id.trim().is_empty()
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "A trusted caller session, turn, agent, and call identity are required.",
+            ));
+        }
         let session = self
             .sessions
             .load_record(&request.caller.session_id)
@@ -141,9 +151,16 @@ impl TalosService {
                     "Automation Session was not found.",
                 )
             })?;
+        if session.agent_id != request.caller.agent_id {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "Session automation conflicts with an existing definition or activation.",
+            ));
+        }
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
+        self.turns.refresh_active_turn(&session).await?;
         self.turns
             .automation_service()?
             .execute(

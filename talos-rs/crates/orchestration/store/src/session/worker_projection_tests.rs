@@ -39,6 +39,7 @@ fn fact(offset: i64, sequence: u64, payload: AgentEventPayload) -> AgentCommitte
         },
         settlement,
         automation_input: None,
+        delivery_input: None,
         command: None,
         execution_model: None,
     }
@@ -721,3 +722,416 @@ mod rebuild;
 
 #[path = "agent_execution_query_tests.rs"]
 mod query_tests;
+
+#[tokio::test]
+async fn delivery_input_projects_internal_identity_separately_and_rejects_misuse() {
+    use crate::automation::goal_loop::DatabaseAutomationStore;
+    let (s, _dir) = store().await;
+
+    // 1. Old/no-origin Turn leaves delivery_input absent.
+    let ordinary = completed();
+    let ordinary_commit = s.project_worker_events(params(ordinary)).await.unwrap();
+    assert!(ordinary_commit.delivery_message_ids.is_empty());
+    s.complete_worker_settlement(&ordinary_commit.cursor)
+        .await
+        .unwrap();
+
+    // 2. Delivery Turn projects internal delivery_input and marks delivery_message_ids.
+    let mut delivery_started = fact(20, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    delivery_started.event.identity.turn_id = "turn-delivery".into();
+    let mut delivery_msg = fact(
+        25,
+        2,
+        AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: "delivery-1".into(),
+            turn_id: "turn-delivery".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 10,
+            completed_at: Some(10),
+        }),
+    );
+    delivery_msg.event.identity.turn_id = "turn-delivery".into();
+    delivery_msg.delivery_input = Some("delivery-1".into());
+    let mut delivery_done = fact(
+        30,
+        3,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    );
+    delivery_done.event.identity.turn_id = "turn-delivery".into();
+    let delivery_events = vec![delivery_started, delivery_msg.clone(), delivery_done];
+
+    let mut page = params(delivery_events[..2].to_vec());
+    page.after_cursor = Some(ordinary_commit.cursor.clone());
+    let running_commit = s.project_worker_events(page).await.unwrap();
+    assert!(running_commit.delivery_message_ids.contains("delivery-1"));
+
+    let ordinary_turn = AgentTurnRef::new("session-1", "turn-1");
+    let delivery_turn = AgentTurnRef::new("session-1", "turn-delivery");
+
+    // Binding an automation origin onto an active delivery Turn fails with Conflict.
+    let automation = DatabaseAutomationStore::new(s.storage.clone());
+    assert!(automation
+        .bind_origin(
+            &delivery_turn,
+            &talos_types::AutomationTurnOrigin::Goal {
+                goal_id: "goal-1".into(),
+                objective_revision: 1,
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+
+    let mut done_page = params(vec![delivery_events[2].clone()]);
+    done_page.after_cursor = Some(running_commit.cursor);
+    let delivery_commit = s.project_worker_events(done_page).await.unwrap();
+    s.complete_worker_settlement(&delivery_commit.cursor)
+        .await
+        .unwrap();
+
+    let ids = s
+        .read_delivery_input_ids(&[ordinary_turn.clone(), delivery_turn.clone()])
+        .await
+        .unwrap();
+    assert_eq!(ids, vec![(delivery_turn.clone(), "delivery-1".into())]);
+    assert!(s
+        .read_automation_input_origins(&[ordinary_turn, delivery_turn.clone()])
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Replay of identical delivery facts succeeds; mutating delivery_input fails with Conflict.
+    let mut replay_page = params(delivery_events.clone());
+    replay_page.after_cursor = Some(ordinary_commit.cursor.clone());
+    assert!(s
+        .project_worker_events(replay_page)
+        .await
+        .unwrap()
+        .events
+        .is_empty());
+
+    for variant in 0..5 {
+        let mut bad = delivery_events.clone();
+        match variant {
+            0 => bad[1].delivery_input = None,
+            1 => bad[1].delivery_input = Some("delivery-changed".into()),
+            2 => {
+                bad[1].automation_input = Some(talos_types::AutomationInputOrigin {
+                    message_id: "delivery-1".into(),
+                    origin: talos_types::AutomationTurnOrigin::Goal {
+                        goal_id: "goal-1".into(),
+                        objective_revision: 1,
+                    },
+                });
+            }
+            3 => bad[0].delivery_input = Some("delivery-1".into()),
+            4 => bad[1].delivery_input = Some("  ".into()),
+            _ => unreachable!(),
+        }
+        let mut bad_page = params(bad);
+        bad_page.after_cursor = Some(ordinary_commit.cursor.clone());
+        assert!(
+            s.project_worker_events(bad_page)
+                .await
+                .unwrap_err()
+                .is_code(ErrorCode::Conflict),
+            "variant {variant}"
+        );
+    }
+
+    // WaitingForInput carrying delivery_input is rejected.
+    let mut bad_waiting = waiting_fact(AgentRunMetrics::default());
+    bad_waiting.cursor.offset = 35;
+    bad_waiting.event.identity.turn_id = "turn-waiting".into();
+    bad_waiting.delivery_input = Some("delivery-wait".into());
+    let mut waiting_page = params(vec![bad_waiting]);
+    waiting_page.after_cursor = Some(delivery_commit.cursor);
+    assert!(s
+        .project_worker_events(waiting_page)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+}
+
+#[tokio::test]
+async fn fork_projection_restores_delivery_identity_without_completing_commands() {
+    let (s, _dir) = store().await;
+    let mut child = test_session_record("session-fork");
+    s.insert_session_with_fork_boundary(&child, &child.user_id, 14)
+        .await
+        .unwrap();
+    child.id = "session-fork".into();
+
+    let mut events = completed();
+    for event in &mut events {
+        event.cursor.session_id = "session-fork".into();
+        event.event.identity.session_id = "session-fork".into();
+    }
+    if let AgentEventPayload::MessageCompleted(msg) = &mut events[1].event.payload {
+        msg.message_id = "delivery-fork".into();
+    }
+    events[1].delivery_input = Some("delivery-fork".into());
+    events[1].command = Some(agent_protocol::AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnSubmission,
+        idempotency_key: "key-should-not-complete".into(),
+        request_id: "req-1".into(),
+    });
+    s.reserve_command(crate::session::CommandReservation {
+        session_id: "session-fork".into(),
+        command: talos_types::IdempotentCommand::TurnSubmission,
+        idempotency_key: "key-should-not-complete".into(),
+        request_hash: "h".into(),
+        request_id: "req-1".into(),
+        turn_id: "turn-1".into(),
+        message_id: "delivery-fork".into(),
+        lease_id: "lease-1".into(),
+        now: 1,
+        lease_expires_at: 100_000,
+        record_expires_at: None,
+    })
+    .await
+    .unwrap();
+
+    let mut page = params(events);
+    page.session_id = "session-fork".into();
+    s.project_worker_events(page).await.unwrap();
+
+    let turn = AgentTurnRef::new("session-fork", "turn-1");
+    assert_eq!(
+        s.read_delivery_input_ids(std::slice::from_ref(&turn))
+            .await
+            .unwrap(),
+        vec![(turn, "delivery-fork".into())]
+    );
+    // Imported fork projection must not settle pending product commands or leave unsettled settlements.
+    assert!(s
+        .pending_worker_settlements("session-fork")
+        .await
+        .unwrap()
+        .is_empty());
+    use crate::sqlite_helpers::StorageQueryExt;
+    let status = s
+        .storage
+        .query_opt(
+            "SELECT status FROM agent_command_idempotency WHERE session_id='session-fork' AND idempotency_key='key-should-not-complete'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .get_string("status");
+    assert_eq!(status.as_deref(), Some("reserved"));
+}
+
+#[tokio::test]
+async fn delivery_input_rejects_non_initial_sequence_in_projection_and_restore() {
+    let (s, _dir) = store().await;
+
+    // 1. Live projection: ordinary Turn (seq=1, seq=2) followed by seq=3 steer carrying delivery_input.
+    let started = fact(5, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    let initial_msg = fact(
+        10,
+        2,
+        AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: "ordinary-msg-1".into(),
+            turn_id: "turn-1".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 10,
+            completed_at: Some(10),
+        }),
+    );
+    let mut steer_delivery = fact(
+        15,
+        3,
+        AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: "delivery-steer".into(),
+            turn_id: "turn-1".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 11,
+            completed_at: Some(11),
+        }),
+    );
+    steer_delivery.delivery_input = Some("delivery-steer".into());
+
+    let err = s
+        .project_worker_events(params(vec![
+            started.clone(),
+            initial_msg.clone(),
+            steer_delivery.clone(),
+        ]))
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::Conflict));
+
+    // Projecting only the ordinary events leaves delivery_input absent; later steer delivery_input still fails.
+    let commit = s
+        .project_worker_events(params(vec![started.clone(), initial_msg.clone()]))
+        .await
+        .unwrap();
+    let mut bad_steer_page = params(vec![steer_delivery.clone()]);
+    bad_steer_page.after_cursor = Some(commit.cursor);
+    let err = s.project_worker_events(bad_steer_page).await.unwrap_err();
+    assert!(err.is_code(ErrorCode::Conflict));
+    assert!(s
+        .read_delivery_input_ids(&[AgentTurnRef::new("session-1", "turn-1")])
+        .await
+        .unwrap()
+        .is_empty());
+
+    // 2. Imported fork restore path: seq=3 carrying delivery_input is also rejected.
+    let mut child = test_session_record("session-fork-seq");
+    s.insert_session_with_fork_boundary(&child, &child.user_id, 20)
+        .await
+        .unwrap();
+    child.id = "session-fork-seq".into();
+
+    let mut fork_events = vec![started, initial_msg, steer_delivery];
+    for ev in &mut fork_events {
+        ev.cursor.session_id = "session-fork-seq".into();
+        ev.event.identity.session_id = "session-fork-seq".into();
+    }
+    let mut fork_page = params(fork_events);
+    fork_page.session_id = "session-fork-seq".into();
+    let err = s.project_worker_events(fork_page).await.unwrap_err();
+    assert!(err.is_code(ErrorCode::Conflict));
+}
+
+#[tokio::test]
+async fn fork_projection_omits_imported_prefix_from_queue_ack_message_ids() {
+    let (s, _dir) = store().await;
+    let mut child = test_session_record("session-fork-ack");
+    s.insert_session_with_fork_boundary(&child, &child.user_id, 25)
+        .await
+        .unwrap();
+    child.id = "session-fork-ack".into();
+
+    // Imported Turn 1 (ordinary) and Turn 2 (delivery) at offsets <= 25.
+    let mut t1_s = fact(5, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    t1_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-imp-1");
+    t1_s.cursor.session_id = "session-fork-ack".into();
+    let mut t1_m = fact(
+        10,
+        2,
+        AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: "imported-ordinary".into(),
+            turn_id: "turn-imp-1".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 10,
+            completed_at: Some(10),
+        }),
+    );
+    t1_m.event.identity = t1_s.event.identity.clone();
+    t1_m.cursor.session_id = "session-fork-ack".into();
+    let mut t1_d = fact(
+        15,
+        3,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    );
+    t1_d.event.identity = t1_s.event.identity.clone();
+    t1_d.cursor.session_id = "session-fork-ack".into();
+
+    let mut t2_s = fact(18, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    t2_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-imp-2");
+    t2_s.cursor.session_id = "session-fork-ack".into();
+    let mut t2_m = fact(
+        20,
+        2,
+        AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: "imported-delivery".into(),
+            turn_id: "turn-imp-2".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 11,
+            completed_at: Some(11),
+        }),
+    );
+    t2_m.event.identity = t2_s.event.identity.clone();
+    t2_m.cursor.session_id = "session-fork-ack".into();
+    t2_m.delivery_input = Some("imported-delivery".into());
+    let mut t2_d = fact(
+        25,
+        3,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    );
+    t2_d.event.identity = t2_s.event.identity.clone();
+    t2_d.cursor.session_id = "session-fork-ack".into();
+
+    let mut imported_page = params(vec![t1_s, t1_m, t1_d, t2_s, t2_m, t2_d]);
+    imported_page.session_id = "session-fork-ack".into();
+    let imported_commit = s.project_worker_events(imported_page).await.unwrap();
+    assert!(
+        imported_commit.queue_ack_message_ids.is_empty(),
+        "imported fork prefix must never queue-ack any message: {:?}",
+        imported_commit.queue_ack_message_ids
+    );
+
+    // Live Turn 3 (ordinary) and Turn 4 (delivery) after fork_cutoff = 25.
+    let mut t3_s = fact(30, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    t3_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-live-3");
+    t3_s.cursor.session_id = "session-fork-ack".into();
+    let mut t3_m = fact(
+        35,
+        2,
+        AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: "live-ordinary".into(),
+            turn_id: "turn-live-3".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 12,
+            completed_at: Some(12),
+        }),
+    );
+    t3_m.event.identity = t3_s.event.identity.clone();
+    t3_m.cursor.session_id = "session-fork-ack".into();
+    let mut t3_d = fact(
+        40,
+        3,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    );
+    t3_d.event.identity = t3_s.event.identity.clone();
+    t3_d.cursor.session_id = "session-fork-ack".into();
+
+    let mut t4_s = fact(45, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    t4_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-live-4");
+    t4_s.cursor.session_id = "session-fork-ack".into();
+    let mut t4_m = fact(
+        50,
+        2,
+        AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: "live-delivery".into(),
+            turn_id: "turn-live-4".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 13,
+            completed_at: Some(13),
+        }),
+    );
+    t4_m.event.identity = t4_s.event.identity.clone();
+    t4_m.cursor.session_id = "session-fork-ack".into();
+    t4_m.delivery_input = Some("live-delivery".into());
+
+    let mut live_page = params(vec![t3_s, t3_m, t3_d, t4_s, t4_m]);
+    live_page.session_id = "session-fork-ack".into();
+    live_page.after_cursor = Some(imported_commit.cursor);
+    let live_commit = s.project_worker_events(live_page).await.unwrap();
+    assert_eq!(live_commit.queue_ack_message_ids, vec!["live-ordinary"]);
+}

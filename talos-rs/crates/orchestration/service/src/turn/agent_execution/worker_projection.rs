@@ -66,13 +66,8 @@ impl AgentExecutionDriver {
                 .last()
                 .map(|record| record.event.identity.clone());
             if let Some(queue) = &self.message_queue {
-                for record in &commit.events {
-                    if let AgentEventPayload::MessageCompleted(message) = &record.event.payload {
-                        if message.role == talos_agent_api::AgentMessageRole::User {
-                            queue
-                                .acknowledge_admission(&session.session_id, &message.message_id)?;
-                        }
-                    }
+                for message_id in &commit.queue_ack_message_ids {
+                    queue.acknowledge_admission(&session.session_id, message_id)?;
                 }
             }
             self.event_service.publish_committed(commit.events);

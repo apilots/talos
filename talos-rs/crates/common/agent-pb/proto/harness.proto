@@ -116,7 +116,7 @@ message AgentExecutionSettlement { oneof state { WaitingSettlement waiting = 1; 
 // Only sealed terminal metadata is included; payload bodies use bounded reads.
 enum AgentExecutionPurpose { AGENT_EXECUTION_PURPOSE_UNSPECIFIED = 0; AGENT_EXECUTION_PURPOSE_TURN = 1; AGENT_EXECUTION_PURPOSE_COMPACTION = 2; }
 message AgentCommittedEvent {
-  AgentExecutionPurpose execution_purpose = 8; AgentSessionEventCursor cursor = 1; AgentEvent event = 2; AgentExecutionSettlement settlement = 3; AutomationInputOrigin automation_input = 4; AgentCommandIdentity command = 5; ModelSelection execution_model = 6; bytes history_supplement = 7; }
+  AgentExecutionPurpose execution_purpose = 8; AgentSessionEventCursor cursor = 1; AgentEvent event = 2; AgentExecutionSettlement settlement = 3; AutomationInputOrigin automation_input = 4; AgentCommandIdentity command = 5; ModelSelection execution_model = 6; bytes history_supplement = 7; optional string delivery_input = 9; }
 message AgentSessionEventsPage { repeated AgentCommittedEvent events = 1; AgentSessionEventCursor next_cursor = 2; bool has_more = 3; optional TurnRef active_turn = 4; }
 message ReadSessionEventsRequest { NodeAuth auth = 1; SessionContext params = 2; CoordinatorCallContext caller = 3; AgentSessionEventCursor after_cursor = 4; uint32 limit = 5; }
 message ReadSessionEventsResponse { oneof result { AgentSessionEventsPage page = 1; Failure failure = 2; } }

@@ -1,7 +1,6 @@
 //! Goal natural duration and indefinite Loop lifecycle use the original state owner.
 use super::*;
 use crate::automation::goal_loop::AutomationCaller;
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 
 async fn model_request(
     service: &TalosService,
@@ -81,7 +80,7 @@ async fn goal_pause_resume_and_edit_keep_natural_start_without_completing() {
 
 #[tokio::test]
 async fn goal_completion_end_is_stable_across_turns_usage_duplicates_and_clear() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     let original = goal("g", "alice", GoalStatus::Active);
     db.create_goal(&original, None).await.unwrap();
@@ -94,16 +93,18 @@ async fn goal_completion_end_is_stable_across_turns_usage_duplicates_and_clear()
     let (first, commit) = admitted(
         &service,
         &store,
+        &journal,
         origin.clone(),
         crate::test_support::test_user_input("First work"),
     )
     .await;
-    let first_end = normal_end(&store, first, commit).await;
+    let first_end = normal_end(&service, &store, &journal, first, commit).await;
     automation.settle(&session, &first_end, None).await.unwrap();
     assert_eq!(db.goal("g").await.unwrap().status, GoalStatus::Active);
     let (second, commit) = admitted(
         &service,
         &store,
+        &journal,
         origin,
         crate::test_support::test_user_input("Finish work"),
     )
@@ -124,7 +125,7 @@ async fn goal_completion_end_is_stable_across_turns_usage_duplicates_and_clear()
     .unwrap();
     // A declaration is not a completed Goal and must not freeze its duration.
     assert_eq!(db.goal("g").await.unwrap().status, GoalStatus::Active);
-    let second_end = normal_end(&store, second.clone(), commit).await;
+    let second_end = normal_end(&service, &store, &journal, second.clone(), commit).await;
     let before = chrono::Utc::now().timestamp();
     automation
         .settle(&session, &second_end, None)
@@ -169,7 +170,7 @@ async fn goal_completion_end_is_stable_across_turns_usage_duplicates_and_clear()
 
 #[tokio::test]
 async fn fixed_loop_keeps_scheduling_after_old_age_and_rejects_automatic_stop() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     let mut old = task("fixed", LoopSchedule::FixedInterval { minutes: 2 });
     old.created_at = 1;
@@ -178,6 +179,7 @@ async fn fixed_loop_keeps_scheduling_after_old_age_and_rejects_automatic_stop() 
     let (turn, commit) = admitted(
         &service,
         &store,
+        &journal,
         Some(AutomationTurnOrigin::Loop {
             loop_id: old.id.clone(),
             occurrence_id: "occ".into(),
@@ -199,7 +201,7 @@ async fn fixed_loop_keeps_scheduling_after_old_age_and_rejects_automatic_stop() 
     .await
     .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::PermissionDenied));
-    let event = normal_end(&store, turn, commit).await;
+    let event = normal_end(&service, &store, &journal, turn, commit).await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     service
         .turns
@@ -234,7 +236,7 @@ async fn fixed_loop_keeps_scheduling_after_old_age_and_rejects_automatic_stop() 
 
 #[tokio::test]
 async fn model_decided_stop_is_applied_only_after_normal_completion() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     db.create_loop(&task("dynamic", LoopSchedule::ModelDecided {}))
         .await
@@ -242,6 +244,7 @@ async fn model_decided_stop_is_applied_only_after_normal_completion() {
     let (turn, commit) = admitted(
         &service,
         &store,
+        &journal,
         Some(AutomationTurnOrigin::Loop {
             loop_id: "dynamic".into(),
             occurrence_id: "occ".into(),
@@ -270,7 +273,7 @@ async fn model_decided_stop_is_applied_only_after_normal_completion() {
         db.loop_task("dynamic").await.unwrap().status,
         LoopStatus::Active
     );
-    let event = normal_end(&store, turn, commit).await;
+    let event = normal_end(&service, &store, &journal, turn, commit).await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     service
         .turns
@@ -287,7 +290,7 @@ async fn model_decided_stop_is_applied_only_after_normal_completion() {
 
 #[tokio::test]
 async fn goal_runtime_budget_pauses_continuation_without_resetting_its_start() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     let mut original = goal("bounded", "alice", GoalStatus::Active);
     original.token_budget = None;
@@ -296,6 +299,7 @@ async fn goal_runtime_budget_pauses_continuation_without_resetting_its_start() {
     let (turn, commit) = admitted(
         &service,
         &store,
+        &journal,
         Some(AutomationTurnOrigin::Goal {
             goal_id: original.id.clone(),
             objective_revision: original.objective_revision,
@@ -303,7 +307,7 @@ async fn goal_runtime_budget_pauses_continuation_without_resetting_its_start() {
         crate::test_support::test_user_input("Continue the bounded work"),
     )
     .await;
-    let event = normal_end(&store, turn, commit).await;
+    let event = normal_end(&service, &store, &journal, turn, commit).await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let automation = service.turns.automation_service().unwrap();
     automation.settle(&session, &event, None).await.unwrap();
@@ -336,7 +340,7 @@ async fn goal_runtime_budget_pauses_continuation_without_resetting_its_start() {
 
 #[tokio::test]
 async fn unrelated_user_failure_preserves_the_active_goal() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let db = store.automation_store();
     let mut original = goal("active", "alice", GoalStatus::Active);
     original.created_at = chrono::Utc::now().timestamp();
@@ -344,6 +348,7 @@ async fn unrelated_user_failure_preserves_the_active_goal() {
     let (identity, commit) = admitted(
         &service,
         &store,
+        &journal,
         None,
         crate::test_support::test_user_input("Answer an unrelated question"),
     )
@@ -361,11 +366,14 @@ async fn unrelated_user_failure_preserves_the_active_goal() {
             retryable: false,
         }),
     );
-    store
-        .project_test_events(TestWorkerEvents::new(vec![event.clone()]))
-        .await
-        .map(last_projected_event)
-        .unwrap();
+    crate::test_worker::seed_worker_events(
+        service.sessions.as_ref(),
+        &store,
+        &journal,
+        vec![event.clone()],
+        None,
+    )
+    .await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     service
         .turns
@@ -388,7 +396,7 @@ async fn restarted_scanner_reconciles_durable_loop_decisions_without_replaying_a
             reason: "Check again".into(),
         },
     ] {
-        let (service, store) = fixture().await;
+        let (service, store, journal) = fixture_with_worker().await;
         let db = store.automation_store();
         db.create_loop(&task("dynamic", LoopSchedule::ModelDecided {}))
             .await
@@ -396,6 +404,7 @@ async fn restarted_scanner_reconciles_durable_loop_decisions_without_replaying_a
         let (turn, commit) = admitted(
             &service,
             &store,
+            &journal,
             Some(AutomationTurnOrigin::Loop {
                 loop_id: "dynamic".into(),
                 occurrence_id: "occ".into(),
@@ -418,7 +427,7 @@ async fn restarted_scanner_reconciles_durable_loop_decisions_without_replaying_a
         )
         .await
         .unwrap();
-        let terminal = normal_end(&store, turn, commit).await;
+        let terminal = normal_end(&service, &store, &journal, turn, commit).await;
         assert!(db.pending_loop_terminal("dynamic").await.unwrap().is_some());
 
         let session = store.get_session_record("alice").await.unwrap().unwrap();

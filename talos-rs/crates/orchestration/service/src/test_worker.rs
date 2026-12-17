@@ -255,6 +255,19 @@ pub(crate) async fn seed_worker_events(
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) -> Vec<talos_store::session::AgentEventRecord> {
+    seed_worker_events_with_origin(sessions, product, journal, events, continuation, None)
+        .await
+        .events
+}
+
+pub(crate) async fn seed_worker_events_with_origin(
+    sessions: &crate::session::SessionService,
+    product: &talos_store::session::DatabaseSessionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
+    events: Vec<talos_agent_api::AgentEvent>,
+    continuation: Option<talos_agent_api::AgentContinuationRef>,
+    automation_origin: Option<talos_types::AutomationTurnOrigin>,
+) -> talos_store::session::WorkerProjectionCommit {
     let identity = events
         .first()
         .expect("Worker fixture events")
@@ -304,7 +317,8 @@ pub(crate) async fn seed_worker_events(
                         context: context.clone(),
                         input,
                         command: None,
-                        automation_origin: None,
+                        automation_origin,
+                        delivery_input: None,
                         intent: agent_protocol::AgentRunIntent::Start,
                     }),
                 },
@@ -363,6 +377,7 @@ pub(crate) async fn seed_worker_events(
         .worker_event_cursor(&identity.session_id)
         .await
         .unwrap();
+    let mut last_commit;
     loop {
         let page = journal
             .read_events(AgentSessionEventsParams {
@@ -382,13 +397,15 @@ pub(crate) async fn seed_worker_events(
             })
             .await
             .unwrap();
-        projected.extend(commit.events);
-        after = Some(commit.cursor);
+        projected.extend(commit.events.iter().cloned());
+        after = Some(commit.cursor.clone());
+        last_commit = commit;
         if !more {
             break;
         }
     }
-    projected
+    last_commit.events = projected;
+    last_commit
 }
 
 pub(crate) async fn seed_running_worker(

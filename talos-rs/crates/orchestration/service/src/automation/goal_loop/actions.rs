@@ -211,9 +211,8 @@ impl SessionAutomationService {
                     }
                     if let Some(active) = self.execution.get_agent_active_turn(&session.id).await? {
                         if active.state != ActiveTurnState::Running
-                            || explicit_automation_mode(
-                                &self.initial_input(&active.identity).await?,
-                            )? == Some(AutomationMode::Loop)
+                            || self.active_explicit_mode(&active.identity).await?
+                                == Some(AutomationMode::Loop)
                         {
                             return Err(conflict());
                         }

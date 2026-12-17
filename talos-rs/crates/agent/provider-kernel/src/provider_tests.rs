@@ -278,6 +278,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
             subagent_limit: None,
             command: None,
             automation_origin: None,
+            delivery_input: None,
             context,
             input: user_message(),
             intent: talos_agent::AgentRunIntent::Start,
@@ -606,4 +607,148 @@ fn user_message() -> AgentMessage {
         created_at: 1,
         completed_at: Some(1),
     }
+}
+
+#[tokio::test]
+async fn real_harness_and_kernel_delivery_turn_cannot_activate_goal_from_text() {
+    struct RecordingAutomationControl(Arc<AtomicU64>);
+    impl talos_tools::AutomationControl for RecordingAutomationControl {
+        fn execute(
+            &self,
+            _request: talos_types::AutomationModelRequest,
+        ) -> talos_tools::AutomationControlFuture<'_> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::PermissionDenied,
+                    "should never be called for delivery turns",
+                ))
+            })
+        }
+    }
+
+    let temp_dir = tempfile::tempdir().unwrap();
+    let llm = Arc::new(TextProvider {
+        stream_calls: AtomicU64::new(1),
+        requests: Some(Mutex::new(Vec::new())),
+    });
+    let automation_calls = Arc::new(AtomicU64::new(0));
+    let tool_registry = Arc::new(ToolRegistry::new());
+    tool_registry.set_automation_control(Arc::new(RecordingAutomationControl(
+        automation_calls.clone(),
+    )));
+    let provider = KernelAgentProvider::new(KernelAgentProviderParams {
+        agent_id: "agent-1".into(),
+        name: "Agent".into(),
+        description: "Test".into(),
+        llm_provider_router: Arc::new(StaticRouter(llm.clone())),
+        tool_registry,
+        kernel_config: AgentKernelConfig {
+            workspace_dir: temp_dir.path().display().to_string(),
+            ..AgentKernelConfig::default()
+        },
+        skill_roots_resolver: Arc::new(TestSkillRootsResolver),
+        session_artifact_store: Arc::new(FileKernelSessionArtifactStore),
+        session_history_reader: Arc::new(EmptyHistory),
+        memory_progress_store: Arc::new(MemoryProgress::default()),
+        dream_memory_store: Arc::new(NoopDreamMemoryStore),
+        user_workspace_memory_reader: Arc::new(MissingUserWorkspaceMemory),
+        attachment_reader: Arc::new(EmptyAttachmentReader),
+        rich_input: rich_input(),
+    })
+    .unwrap();
+    let journal = Arc::new(
+        talos_agent_store::WorkerExecutionStore::open(&temp_dir.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let harness = create_agent_harness(
+        "agent-1".into(),
+        provider,
+        journal.clone(),
+        Default::default(),
+    );
+    let seed_identity = AgentTurnRef::new("session-1", "turn-seed");
+    let seed_exec = harness
+        .start(AgentRunParams {
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            delivery_input: None,
+            context: context(seed_identity.clone(), temp_dir.path()),
+            input: AgentMessage {
+                turn_id: seed_identity.turn_id.clone(),
+                ..user_message()
+            },
+            intent: talos_agent::AgentRunIntent::Start,
+        })
+        .await
+        .unwrap();
+    seed_exec.admission.permit.consume().await.unwrap();
+    assert!(matches!(
+        seed_exec.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+    llm.requests.as_ref().unwrap().lock().unwrap().clear();
+
+    let receipt = journal
+        .reserve_delivery(
+            &talos_agent_store::WorkerDeliveryReservationRequest {
+                requester: talos_agent_store::WorkerDeliveryRequester::Client {
+                    user_id: "user-1".into(),
+                    client_request_id: "provider-kernel-goal-req".into(),
+                },
+                target_session_id: "session-1".into(),
+                input: talos_agent_store::WorkerDeliveryInput::Text {
+                    text: "/goal Keep running until done".into(),
+                },
+                authorization_boundary: None,
+            },
+            talos_agent_store::WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+
+    let identity = AgentTurnRef::new("session-1", "turn-delivery-goal");
+    let mut input = user_message();
+    input.message_id = receipt.delivery_id.clone();
+    input.turn_id = identity.turn_id.clone();
+    input.blocks[0].content = AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+        text: "/goal Keep running until done".into(),
+    });
+    let execution = harness
+        .start(AgentRunParams {
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            delivery_input: Some(receipt.delivery_id.clone()),
+            context: context(identity.clone(), temp_dir.path()),
+            input,
+            intent: talos_agent::AgentRunIntent::Start,
+        })
+        .await
+        .unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    let settlement = execution.settlement.recv().await.unwrap();
+    assert!(matches!(
+        settlement,
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+    assert_eq!(automation_calls.load(Ordering::SeqCst), 0);
+    {
+        let recorded = llm.requests.as_ref().unwrap().lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(!recorded[0]
+            .messages
+            .iter()
+            .any(|msg| msg.content.contains("[AutomationInvocation]")));
+    }
+    assert_eq!(
+        journal
+            .turn_delivery_input(&identity)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(receipt.delivery_id.as_str())
+    );
 }

@@ -18,6 +18,7 @@ const SESSION_TURN_INPUT_CAPACITY: usize = 32;
 pub struct SessionTurnParams {
     pub context: AgentContext,
     pub initial_input: AgentMessage,
+    pub delivery_input: Option<String>,
     pub continuation: Option<AgentContinuationRef>,
     pub input: SessionTurnInputReceiver,
     pub events: AgentEventSink,
@@ -44,6 +45,7 @@ impl std::fmt::Debug for SessionTurnParams {
             .debug_struct("SessionTurnParams")
             .field("context", &self.context)
             .field("initial_input", &self.initial_input)
+            .field("delivery_input", &self.delivery_input)
             .field("continuation", &self.continuation)
             .field("input", &self.input)
             .field("events", &"AgentEventSink")

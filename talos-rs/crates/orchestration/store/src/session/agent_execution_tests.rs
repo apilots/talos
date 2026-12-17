@@ -713,6 +713,7 @@ async fn missing_session_rolls_back_the_terminal_fact_and_nonterminal_deletion()
                     execution_purpose: agent_protocol::AgentExecutionPurpose::Turn,
                     history_supplement: None,
                     automation_input: None,
+                    delivery_input: None,
                     command: None,
                     execution_model: None,
                 }],

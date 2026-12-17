@@ -52,14 +52,56 @@ impl SessionHistoryReader for WorkerExecutionHistory {
             let mut result = Vec::new();
             let mut bytes = 0;
             for (offset, event) in terminals {
+                let delivery_input = self.0.turn_delivery_input(&event.identity).await?;
+                if params.exclude_delivery_inputs && delivery_input.is_some() {
+                    let turn_result = match event.payload {
+                        AgentEventPayload::TurnCompleted(completion) => {
+                            AgentRunResult::Completed(AgentRunOutput {
+                                messages: Vec::new(),
+                                metrics: Default::default(),
+                                completion,
+                            })
+                        }
+                        AgentEventPayload::TurnFailed(failure) => {
+                            AgentRunResult::Failed(AgentRunFailure {
+                                messages: Vec::new(),
+                                metrics: Default::default(),
+                                failure,
+                            })
+                        }
+                        _ => {
+                            return Err(TalosError::internal("Worker terminal history is invalid."))
+                        }
+                    };
+                    result.push(SessionHistoryReadTurn {
+                        turn: SessionHistoryTurn {
+                            automation_input: None,
+                            identity: event.identity,
+                            result: turn_result,
+                            preceding_notices: Vec::new(),
+                            notices: Vec::new(),
+                            completed_event_seq: offset,
+                            completed_at: event.occurred_at,
+                        },
+                        covered_until_event_seq: offset,
+                        read_after_event_seq: after.unwrap_or_default(),
+                        message_event_sequences: Vec::new(),
+                        delivery_input,
+                    });
+                    continue;
+                }
                 let metrics = self.0.history_metrics(&event.identity).await?;
                 let automation_input = self.0.turn_automation_origin(&event.identity).await?;
-                let metadata_budget = serde_json::to_vec(&(&event, &metrics, &automation_input))
-                    .map_err(|error| {
-                        TalosError::internal_with_source("Measure Worker history metadata.", error)
-                    })?
-                    .len()
-                    + 1024;
+                let metadata_budget =
+                    serde_json::to_vec(&(&event, &metrics, &automation_input, &delivery_input))
+                        .map_err(|error| {
+                            TalosError::internal_with_source(
+                                "Measure Worker history metadata.",
+                                error,
+                            )
+                        })?
+                        .len()
+                        + 1024;
                 if bytes + metadata_budget + 2 * agent_protocol::MAX_EXECUTION_EVENT_BYTES
                     >= MAX_LOCAL_HISTORY_BYTES
                 {
@@ -112,6 +154,7 @@ impl SessionHistoryReader for WorkerExecutionHistory {
                     covered_until_event_seq,
                     read_after_event_seq: after.unwrap_or_default(),
                     message_event_sequences: page.message_event_sequences,
+                    delivery_input,
                 });
                 // An oldest read must finish this Turn before visiting a later one.
                 if !latest && has_more_messages {

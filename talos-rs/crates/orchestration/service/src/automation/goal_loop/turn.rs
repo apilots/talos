@@ -137,6 +137,7 @@ impl TurnService {
                         goal_id: goal.id,
                         objective_revision: goal.objective_revision,
                     }),
+                    delivery_input: None,
                 },
                 None,
                 None,

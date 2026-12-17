@@ -382,10 +382,12 @@ async fn restore_start(
 ) -> TalosResult<()> {
     tx.execute(
         "UPDATE agent_events SET execution_capture_json=NULLIF(?,''),automation_origin_json=NULLIF(?,''),
-         automation_input_message_id=NULLIF(?,''),automation_accounted_tokens=?,automation_loop_decision_json=NULLIF(?,'') WHERE event_seq=?",
+         automation_input_message_id=NULLIF(?,''),automation_accounted_tokens=?,automation_loop_decision_json=NULLIF(?,''),
+         delivery_input=NULLIF(?,'') WHERE event_seq=?",
         &[&saved.get_string("execution_capture_json").unwrap_or_default(), &saved.get_string("automation_origin_json").unwrap_or_default(),
           &saved.get_string("automation_input_message_id").unwrap_or_default(), &saved.get_i64("automation_accounted_tokens").ok_or_else(corrupt)?.to_string(),
-          &saved.get_string("automation_loop_decision_json").unwrap_or_default(), &event.event_seq.to_string()],
+          &saved.get_string("automation_loop_decision_json").unwrap_or_default(), &saved.get_string("delivery_input").unwrap_or_default(),
+          &event.event_seq.to_string()],
     ).await?;
     Ok(())
 }

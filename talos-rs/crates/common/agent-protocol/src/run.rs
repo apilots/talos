@@ -29,6 +29,8 @@ pub struct AgentRunParams {
     pub subagent_limit: Option<std::num::NonZeroU32>,
     pub command: Option<AgentCommandIdentity>,
     pub automation_origin: Option<talos_types::AutomationTurnOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_input: Option<String>,
     pub context: AgentContext,
     pub input: AgentMessage,
     pub intent: AgentRunIntent,
@@ -92,6 +94,52 @@ impl AgentRunParams {
                         "Responding to a UserAction requires one identified response",
                     ));
                 }
+            }
+        }
+        if let Some(delivery_id) = &self.delivery_input {
+            if delivery_id.trim().is_empty() {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Session delivery_input cannot be empty",
+                ));
+            }
+            if self.automation_origin.is_some() {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Agent run cannot carry both automation_origin and delivery_input",
+                ));
+            }
+            if self.intent != AgentRunIntent::Start {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Session delivery cannot respond to a pending UserAction",
+                ));
+            }
+            if self.input.message_id != *delivery_id {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Session delivery input message_id must match delivery_input",
+                ));
+            }
+            let [block] = self.input.blocks.as_slice() else {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Session delivery input must contain one authorized text block",
+                ));
+            };
+            let AgentMessageBlockContent::UserContent(AgentUserContent::Text { text }) =
+                &block.content
+            else {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Session delivery input must contain only authorized text",
+                ));
+            };
+            if text.trim().is_empty() {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Session delivery input text cannot be empty",
+                ));
             }
         }
         Ok(())

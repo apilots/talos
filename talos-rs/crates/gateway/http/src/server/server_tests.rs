@@ -625,6 +625,7 @@ async fn seed_worker_fixture(
             subagent_limit: None,
             command: None,
             automation_origin: None,
+            delivery_input: None,
             context,
             input,
             intent: agent_protocol::AgentRunIntent::Start,

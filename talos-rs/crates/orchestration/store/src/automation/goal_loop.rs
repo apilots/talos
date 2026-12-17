@@ -398,6 +398,16 @@ impl DatabaseAutomationStore {
             .map(|raw| decode_json(&raw, "automation data"))
             .transpose()
     }
+    pub async fn delivery_input(&self, turn: &AgentTurnRef) -> TalosResult<Option<String>> {
+        Ok(self
+            .storage
+            .query_opt(
+                "SELECT delivery_input FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1",
+                &[&turn.session_id, &turn.turn_id],
+            )
+            .await?
+            .and_then(|r| r.get_string("delivery_input")))
+    }
     /// A Loop registration is recorded by its creating Tool call, not an
     /// automatic-work origin. Clear preserves this receipt on the original row.
     pub async fn has_loop_activation(&self, turn: &AgentTurnRef) -> TalosResult<bool> {

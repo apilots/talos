@@ -385,3 +385,255 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     assert_eq!(usage.len(), 1);
     assert_eq!(usage[0].usage.total_tokens, 3);
 }
+
+#[tokio::test]
+async fn reflection_skips_delivery_attributed_turns() {
+    let directory = tempfile::tempdir().unwrap();
+    let history = Arc::new(
+        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let scope = agent_protocol::AgentSessionContext {
+        definition: None,
+        agent_id: "agent-1".into(),
+        session_id: "delivery-session".into(),
+        workspace: talos_config::EffectiveWorkspace {
+            workspace_id: "default".into(),
+            user_id: "alice".into(),
+            root: directory.path().join("workspace"),
+        },
+    };
+    let model = talos_types::ModelInfo::from_provider_model(
+        "test",
+        talos_config::ProviderModelConfig {
+            name: "Model".into(),
+            context_window: 32_768,
+            ..talos_config::ProviderModelConfig::new("model")
+        },
+    );
+
+    // Seed Primary session first so reserve_delivery can target it.
+    let seed_id = AgentTurnRef::new(&scope.session_id, "turn-seed");
+    let mut seed_input = message(AgentMessageBlockContent::UserContent(
+        AgentUserContent::Text {
+            text: "seed".into(),
+        },
+    ));
+    seed_input.role = AgentMessageRole::User;
+    seed_input.message_id = "seed-msg".into();
+    seed_input.turn_id = seed_id.turn_id.clone();
+    let seed_context = agent_protocol::AgentContext {
+        tree_identity: SessionTreeIdentity::Primary,
+        history_cursor: None,
+        session: scope.clone(),
+        turn_id: seed_id.turn_id.clone(),
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: Some(model.clone()),
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "test".into(),
+            id: "model".into(),
+        }),
+        permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
+    };
+    let seed_cmd = agent_protocol::AgentExecutionCommand::Run {
+        params: Box::new(agent_protocol::AgentRunParams {
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            delivery_input: None,
+            context: seed_context,
+            input: seed_input.clone(),
+            intent: agent_protocol::AgentRunIntent::Start,
+        }),
+    };
+    history
+        .admit(
+            &scope,
+            &seed_cmd,
+            vec![
+                AgentEvent {
+                    identity: seed_id.clone(),
+                    sequence: 1,
+                    occurred_at: 1,
+                    payload: AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+                },
+                AgentEvent {
+                    identity: seed_id.clone(),
+                    sequence: 2,
+                    occurred_at: 1,
+                    payload: AgentEventPayload::MessageCompleted(seed_input.clone()),
+                },
+            ],
+            &agent_protocol::AgentRunCheckpoint {
+                last_sequence: 2,
+                messages: vec![seed_input],
+                metrics: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+    history
+        .append(
+            &scope,
+            vec![AgentEvent {
+                identity: seed_id,
+                sequence: 3,
+                occurred_at: 1,
+                payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                    stop_reason: AgentStopReason::EndTurn,
+                }),
+            }],
+            &agent_protocol::AgentRunCheckpoint {
+                last_sequence: 3,
+                messages: vec![],
+                metrics: Default::default(),
+            },
+            Some(agent_protocol::AgentExecutionSettlement::Finished {
+                memory_usage: vec![],
+                metrics: Default::default(),
+            }),
+        )
+        .await
+        .unwrap();
+
+    let receipt = history
+        .reserve_delivery(
+            &talos_agent_store::WorkerDeliveryReservationRequest {
+                requester: talos_agent_store::WorkerDeliveryRequester::Client {
+                    user_id: scope.workspace.user_id.clone(),
+                    client_request_id: "reflect-delivery-req".into(),
+                },
+                target_session_id: scope.session_id.clone(),
+                input: talos_agent_store::WorkerDeliveryInput::Text {
+                    text: "DELIVERED_TEXT_NEVER_REFLECT".into(),
+                },
+                authorization_boundary: None,
+            },
+            talos_agent_store::WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+
+    let identity = AgentTurnRef::new(&scope.session_id, "turn-delivery");
+    let mut input = message(AgentMessageBlockContent::UserContent(
+        AgentUserContent::Text {
+            text: "DELIVERED_TEXT_NEVER_REFLECT".into(),
+        },
+    ));
+    input.role = AgentMessageRole::User;
+    input.message_id = receipt.delivery_id.clone();
+    input.turn_id = identity.turn_id.clone();
+
+    let mut answer = message(AgentMessageBlockContent::AssistantText(
+        talos_agent_api::AgentAssistantText {
+            phase: AgentAssistantTextPhase::FinalAnswer,
+            text: "DELIVERED_REPLY_NEVER_REFLECT".into(),
+        },
+    ));
+    answer.role = AgentMessageRole::Agent;
+    answer.message_id = "answer-1".into();
+    answer.turn_id = identity.turn_id.clone();
+
+    let initial_checkpoint = agent_protocol::AgentRunCheckpoint {
+        last_sequence: 2,
+        messages: vec![input.clone()],
+        metrics: Default::default(),
+    };
+    let context = agent_protocol::AgentContext {
+        tree_identity: SessionTreeIdentity::Primary,
+        history_cursor: None,
+        session: scope.clone(),
+        turn_id: identity.turn_id.clone(),
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: Some(model),
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "test".into(),
+            id: "model".into(),
+        }),
+        permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
+    };
+    let command = agent_protocol::AgentExecutionCommand::Run {
+        params: Box::new(agent_protocol::AgentRunParams {
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            delivery_input: Some(receipt.delivery_id),
+            context: context.clone(),
+            input: input.clone(),
+            intent: agent_protocol::AgentRunIntent::Start,
+        }),
+    };
+    let events = vec![
+        AgentEvent {
+            identity: identity.clone(),
+            sequence: 1,
+            occurred_at: 1,
+            payload: AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+        },
+        AgentEvent {
+            identity: identity.clone(),
+            sequence: 2,
+            occurred_at: 1,
+            payload: AgentEventPayload::MessageCompleted(input.clone()),
+        },
+    ];
+    history
+        .admit(&scope, &command, events, &initial_checkpoint)
+        .await
+        .unwrap();
+    let answer_checkpoint = agent_protocol::AgentRunCheckpoint {
+        last_sequence: 3,
+        messages: vec![input, answer.clone()],
+        metrics: Default::default(),
+    };
+    history
+        .append(
+            &scope,
+            vec![AgentEvent {
+                identity: identity.clone(),
+                sequence: 3,
+                occurred_at: 1,
+                payload: AgentEventPayload::MessageCompleted(answer),
+            }],
+            &answer_checkpoint,
+            None,
+        )
+        .await
+        .unwrap();
+
+    let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
+    let mut config = talos_config::Config::default();
+    config.agent.inner_model = Some(talos_types::ModelRef {
+        provider: "test".into(),
+        id: "worker-inner-model".into(),
+    });
+    config.llm = serde_json::from_value(serde_json::json!({
+        "provider":"test", "model":"worker-inner-model", "custom_providers":{
+            "test":{"name":"Test", "protocol":"chat", "base_url":"http://127.0.0.1:9",
+            "models":[{"id":"worker-inner-model"}]}
+        }
+    }))
+    .unwrap();
+    let reflection = UserWorkspaceMemoryReflection {
+        config: Arc::new(std::sync::RwLock::new(config)),
+        provider: Arc::new(ReflectionRouter(provider.clone())),
+        history,
+        memory: Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
+    };
+    let event = AgentEvent {
+        identity,
+        sequence: 4,
+        occurred_at: 2,
+        payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    };
+    let usage = reflection.reflect(&context, &event).await;
+    assert!(usage.is_empty());
+    assert!(provider.0.lock().unwrap().is_empty());
+}

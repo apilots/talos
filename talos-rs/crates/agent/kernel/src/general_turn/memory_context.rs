@@ -1,6 +1,6 @@
 use super::memory_summary::{
     compact_summary_coverage, estimate_transcript_tokens, render_transcript,
-    trim_transcript_units_to_budget, CompactSummaryCoverage,
+    skipped_omitted_until_seq, trim_transcript_units_to_budget, CompactSummaryCoverage,
 };
 use crate::{SessionPromptContextConfig, SessionPromptContextSource};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -17,6 +17,8 @@ pub(super) struct MemoryContextBudget {
 pub(super) struct MemoryTranscript {
     pub transcript: String,
     pub coverage: Option<CompactSummaryCoverage>,
+    pub skipped_until_seq: Option<u64>,
+    pub source_turns: Vec<crate::SessionPromptSourceTurn>,
     pub unit_count: usize,
     pub trimmed_count: usize,
     pub trimmed_kind: Option<CompactionTrimUnitKind>,
@@ -52,22 +54,28 @@ pub(super) async fn load_memory_context(
                 .iter()
                 .all(|message| message.text.trim().is_empty())
         {
+            let unit_count = units.len();
             let transcript = render_transcript(&units);
+            let previous_seq = config
+                .compact_cursor
+                .map_or(0, |cursor| cursor.covers_until_seq);
             let coverage = if transcript.is_empty() {
                 None
             } else {
-                compact_summary_coverage(
-                    config
-                        .compact_cursor
-                        .map_or(0, |cursor| cursor.covers_until_seq),
-                    &units,
-                    &context.source_turns,
-                )?
+                compact_summary_coverage(previous_seq, &units, &context.source_turns)?
             };
+            let skipped_until_seq = if coverage.is_none() {
+                skipped_omitted_until_seq(previous_seq, &context.source_turns)?
+            } else {
+                None
+            };
+            drop(units);
             return Ok(MemoryTranscript {
                 transcript,
                 coverage,
-                unit_count: units.len(),
+                skipped_until_seq,
+                source_turns: context.source_turns,
+                unit_count,
                 trimmed_count,
                 trimmed_kind,
             });

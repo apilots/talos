@@ -209,6 +209,7 @@ pub struct AgentKernelRequest {
     pub continuation: Option<AgentKernelContinuation>,
     pub skill_options: GeneralTurnSkillOptions,
     pub user_workspace_memory: UserWorkspaceMemoryPromptContext,
+    pub allow_automation_registration: bool,
 }
 
 impl AgentKernelRequest {
@@ -239,6 +240,7 @@ impl AgentKernelRequest {
             continuation,
             skill_options,
             user_workspace_memory,
+            allow_automation_registration,
         } = self;
         let session = dependencies
             .transcript
@@ -265,6 +267,7 @@ impl AgentKernelRequest {
             session_prompt_context_source: dependencies.prompt_context.clone(),
             memory_progress_store: dependencies.memory_progress.clone(),
             stream_tx: Some(stream_tx),
+            allow_automation_registration,
         };
         Ok((
             context,

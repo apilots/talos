@@ -12,6 +12,7 @@ use agent_protocol::{
     AgentSessionEventsResult,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use talos_agent_api::{AgentEventPayload, AgentMessageRole};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::StorageTransaction;
@@ -36,6 +37,8 @@ pub struct WorkerProjectionParams {
 #[derive(Debug, PartialEq)]
 pub struct WorkerProjectionCommit {
     pub events: Vec<AgentEventRecord>,
+    pub delivery_message_ids: BTreeSet<String>,
+    pub queue_ack_message_ids: Vec<String>,
     pub active_turn: Option<AgentActiveTurnRecord>,
     pub cursor: AgentSessionEventCursor,
 }
@@ -85,6 +88,8 @@ pub(super) async fn project(
         snapshot.commit().await?;
         return Ok(WorkerProjectionCommit {
             events: Vec::new(),
+            delivery_message_ids: BTreeSet::new(),
+            queue_ack_message_ids: Vec::new(),
             active_turn,
             cursor: AgentSessionEventCursor {
                 session_id: params.session_id,
@@ -96,6 +101,8 @@ pub(super) async fn project(
     let mut tx = store.storage.begin_transaction().await?;
     let (generation, current, fork_cutoff) = projection_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
+    let mut delivery_message_ids = BTreeSet::new();
+    let mut queue_ack_message_ids = Vec::new();
     for fact in &params.page.events {
         let previous = tx.query("SELECT product_event_seq,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose FROM worker_event_projection WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&params.session_id, &generation.to_string(), &fact.cursor.offset.to_string()]).await?;
         if let Some(row) = previous.first() {
@@ -120,6 +127,15 @@ pub(super) async fn project(
         } else {
             metadata::project(tx.as_mut(), fact, &event).await?;
         }
+        if let Some(delivery_id) = &fact.delivery_input {
+            delivery_message_ids.insert(delivery_id.clone());
+        } else if !imported {
+            if let AgentEventPayload::MessageCompleted(message) = &event.event.payload {
+                if message.role == AgentMessageRole::User {
+                    queue_ack_message_ids.push(message.message_id.clone());
+                }
+            }
+        }
         map_event(tx.as_mut(), fact, &event, imported).await?;
         output.push(event);
     }
@@ -129,6 +145,8 @@ pub(super) async fn project(
     tx.commit().await?;
     Ok(WorkerProjectionCommit {
         events: output,
+        delivery_message_ids,
+        queue_ack_message_ids,
         active_turn,
         cursor: AgentSessionEventCursor {
             session_id: params.session_id,
@@ -180,6 +198,7 @@ async fn validate_replayed_fact(
     }
     if fact.command.is_some()
         || fact.automation_input.is_some()
+        || fact.delivery_input.is_some()
         || fact.history_supplement.is_some()
     {
         return Err(conflict(
@@ -215,6 +234,7 @@ async fn validate_replayed_fact(
         execution_purpose: mapping.json_col("execution_purpose", PROJECTION_LABEL)?,
         history_supplement: None,
         automation_input: None,
+        delivery_input: None,
     };
     if saved != *fact {
         return Err(conflict("An already committed Worker event changed"));
@@ -416,6 +436,7 @@ fn validate(params: &WorkerProjectionParams) -> TalosResult<()> {
         0
     };
     let mut bytes = 0usize;
+    let mut turns_past_initial_message = std::collections::HashSet::new();
     for fact in &params.page.events {
         let size = encode_json(fact, PROJECTION_LABEL)?.len();
         bytes = bytes.saturating_add(size);
@@ -430,6 +451,33 @@ fn validate(params: &WorkerProjectionParams) -> TalosResult<()> {
             return Err(conflict(
                 "Worker event page is oversized or not in source order",
             ));
+        }
+        if fact.automation_input.is_some() && fact.delivery_input.is_some() {
+            return Err(conflict(
+                "Worker event cannot carry both automation and delivery origins",
+            ));
+        }
+        if let Some(delivery_id) = &fact.delivery_input {
+            if fact.event.sequence < 2
+                || turns_past_initial_message.contains(&fact.event.identity.turn_id)
+                || delivery_id.trim().is_empty()
+                || !matches!(
+                    &fact.event.payload,
+                    AgentEventPayload::MessageCompleted(message)
+                        if message.role == AgentMessageRole::User
+                            && message.message_id == *delivery_id
+                )
+            {
+                return Err(conflict(
+                    "Delivery provenance does not match the committed initial Input",
+                ));
+            }
+        }
+        if matches!(
+            &fact.event.payload,
+            AgentEventPayload::MessageCompleted(_) | AgentEventPayload::WaitingForInput(_)
+        ) {
+            turns_past_initial_message.insert(fact.event.identity.turn_id.clone());
         }
         match (&fact.event.payload, &fact.settlement) {
             (

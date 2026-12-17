@@ -206,6 +206,8 @@ impl SessionPromptContextSource for SameTurnMessageWindows {
                         position as i64
                     },
                     completed_at: 1,
+                    omitted: false,
+                    delivery_attributed: false,
                 }],
                 prompt: talos_prompt::SessionPromptContext {
                     recent_messages: messages
@@ -324,5 +326,267 @@ async fn compaction_rejects_one_message_beyond_the_model_budget_without_advancin
     assert_eq!(memory.processed_until_event_seq("s1").await.unwrap(), 0);
     assert!(provider.requests.lock().unwrap().is_empty());
     assert!(memory.writes().is_empty());
+    std::fs::remove_dir_all(scope.workspace_root).unwrap();
+}
+
+#[tokio::test]
+async fn dream_memory_omits_delivery_turns_and_advances_coverage_without_calling_model_when_only_deliveries_exist(
+) {
+    let (config, scope) = memory_workspace();
+    let memory = TestMemoryStore::new();
+    {
+        let mut ctx = memory.prompt_context.lock().unwrap();
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "delivery-only-1".into(),
+            completed_event_seq: 10,
+            completed_at: 100,
+            omitted: true,
+            delivery_attributed: true,
+        });
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "delivery-only-2".into(),
+            completed_event_seq: 20,
+            completed_at: 200,
+            omitted: true,
+            delivery_attributed: true,
+        });
+    }
+    let provider = Arc::new(SummaryProvider::new(vec![]));
+    let report = crate::form_dream_session_memory(
+        memory.formation(&config, &scope),
+        model_call(provider.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.covers_until_seq, None);
+    assert!(provider.requests.lock().unwrap().is_empty());
+    assert!(memory.writes().is_empty());
+    assert_eq!(memory.processed_until_event_seq("s1").await.unwrap(), 20);
+
+    // Mixed turns: delivery turn omitted from transcript, user turn processed, trailing delivery skipped in coverage.
+    {
+        let mut ctx = memory.prompt_context.lock().unwrap();
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "user-3".into(),
+            completed_event_seq: 30,
+            completed_at: 1_784_251_800,
+            omitted: false,
+            delivery_attributed: false,
+        });
+        ctx.prompt
+            .recent_messages
+            .push(crate::SessionPromptMessage {
+                header: crate::SessionPromptEntryHeader {
+                    id: "msg-user-3".into(),
+                    turn_id: "user-3".into(),
+                    completed_at: 1_784_251_800,
+                },
+                role: SessionPromptMessageRole::User,
+                text: "USER_PREFERENCE_KEEP".into(),
+            });
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "delivery-4".into(),
+            completed_event_seq: 40,
+            completed_at: 1_784_251_900,
+            omitted: true,
+            delivery_attributed: true,
+        });
+    }
+    let provider2 = Arc::new(SummaryProvider::new(vec![
+        r#"{"mode":"maintenance","memory_candidates":[]}"#.into(),
+    ]));
+    let report2 = crate::form_dream_session_memory(
+        memory.formation(&config, &scope),
+        model_call(provider2.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report2.covers_until_seq, Some(40));
+    assert_eq!(memory.processed_until_event_seq("s1").await.unwrap(), 40);
+    let requests = provider2.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].messages[1]
+        .content
+        .contains("USER_PREFERENCE_KEEP"));
+    std::fs::remove_dir_all(scope.workspace_root).unwrap();
+}
+
+#[tokio::test]
+async fn compaction_skips_dream_memory_writes_when_covered_range_contains_delivery_turn() {
+    let (config, scope) = memory_workspace();
+    let memory = TestMemoryStore::new();
+    {
+        let mut ctx = memory.prompt_context.lock().unwrap();
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "delivery-1".into(),
+            completed_event_seq: 10,
+            completed_at: 1_784_251_800,
+            omitted: false,
+            delivery_attributed: true,
+        });
+        ctx.prompt
+            .recent_messages
+            .push(crate::SessionPromptMessage {
+                header: crate::SessionPromptEntryHeader {
+                    id: "delivery-1".into(),
+                    turn_id: "delivery-1".into(),
+                    completed_at: 1_784_251_800,
+                },
+                role: SessionPromptMessageRole::User,
+                text: "DELIVERED_CONTENT_FOR_PROMPT_ONLY".into(),
+            });
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "user-2".into(),
+            completed_event_seq: 20,
+            completed_at: 1_784_251_900,
+            omitted: false,
+            delivery_attributed: false,
+        });
+        ctx.prompt
+            .recent_messages
+            .push(crate::SessionPromptMessage {
+                header: crate::SessionPromptEntryHeader {
+                    id: "user-2".into(),
+                    turn_id: "user-2".into(),
+                    completed_at: 1_784_251_900,
+                },
+                role: SessionPromptMessageRole::User,
+                text: "USER_CONTENT".into(),
+            });
+    }
+    let mut model = build_ctx_with_stream_for_session("s1", None).selected_model_info;
+    model.model.context_window = 32_768;
+    let provider = Arc::new(SummaryProvider::new(vec![r#"{
+        "mode":"compaction",
+        "title":"Mixed history",
+        "memory_candidates":[{
+            "title":"Should not persist from mixed compaction",
+            "body":"Must be withheld from Dream Memory.",
+            "kind":"fact",
+            "importance":"low"
+        }]
+    }"#
+    .into()]));
+    let report = crate::compact_session_memory(
+        memory.formation(&config, &scope),
+        "summary-model",
+        provider,
+        MemoryCompactionPolicy::for_model_compaction(&model),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.covers_until_seq, Some(20));
+    assert!(memory.writes().is_empty());
+    assert_eq!(memory.processed_until_event_seq("s1").await.unwrap(), 0);
+    std::fs::remove_dir_all(scope.workspace_root).unwrap();
+}
+
+#[tokio::test]
+async fn compaction_skips_dream_memory_writes_when_delivery_body_is_trimmed_but_tool_output_remains(
+) {
+    let (config, scope) = memory_workspace();
+    let memory = TestMemoryStore::new();
+    {
+        let mut ctx = memory.prompt_context.lock().unwrap();
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "user-1".into(),
+            completed_event_seq: 10,
+            completed_at: 1_784_251_800,
+            omitted: false,
+            delivery_attributed: false,
+        });
+        ctx.prompt
+            .recent_messages
+            .push(crate::SessionPromptMessage {
+                header: crate::SessionPromptEntryHeader {
+                    id: "msg-user-1".into(),
+                    turn_id: "user-1".into(),
+                    completed_at: 1_784_251_800,
+                },
+                role: SessionPromptMessageRole::User,
+                text: "USER_CONTENT".into(),
+            });
+        ctx.source_turns.push(crate::SessionPromptSourceTurn {
+            turn_id: "delivery-2".into(),
+            completed_event_seq: 20,
+            completed_at: 1_784_251_900,
+            omitted: false,
+            delivery_attributed: true,
+        });
+        ctx.prompt
+            .recent_messages
+            .push(crate::SessionPromptMessage {
+                header: crate::SessionPromptEntryHeader {
+                    id: "msg-delivery-2".into(),
+                    turn_id: "delivery-2".into(),
+                    completed_at: 1_784_251_900,
+                },
+                role: SessionPromptMessageRole::User,
+                text: format!("DELIVERED_BODY_TRIMMED {}", "x".repeat(1_200)),
+            });
+        ctx.prompt
+            .recent_tool_results
+            .push(crate::SessionToolResultContext {
+                header: crate::SessionPromptEntryHeader {
+                    id: "tool-delivery-2".into(),
+                    turn_id: "delivery-2".into(),
+                    completed_at: 1_784_251_900,
+                },
+                tool_name: "read_file".into(),
+                content: "DELIVERED_TOOL_OUTPUT_RETAINED".into(),
+                is_error: false,
+                truncated: false,
+            });
+    }
+    let mut model = build_ctx_with_stream_for_session("s1", None).selected_model_info;
+    model.model.context_window = 512;
+    let provider = Arc::new(SummaryProvider::new(vec![r#"{
+        "mode":"compaction",
+        "title":"Mixed history with retained tool output",
+        "memory_candidates":[{
+            "title":"Derived from retained delivery tool output",
+            "body":"Must be withheld from Dream Memory.",
+            "kind":"fact",
+            "importance":"low"
+        }]
+    }"#
+    .into()]));
+
+    let report = crate::compact_session_memory(
+        memory.formation(&config, &scope),
+        "summary-model",
+        provider.clone(),
+        MemoryCompactionPolicy::for_model_compaction(&model),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(report.covers_from_seq, Some(10));
+    assert_eq!(report.covers_until_seq, Some(10));
+    assert_eq!(report.trimmed_context_unit_count, 1);
+    assert_eq!(
+        report.trimmed_context_unit_kind,
+        Some(CompactionTrimUnitKind::HistoryTurn)
+    );
+    {
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].messages[1]
+            .content
+            .contains("DELIVERED_TOOL_OUTPUT_RETAINED"));
+        assert!(!requests[0].messages[1]
+            .content
+            .contains("DELIVERED_BODY_TRIMMED"));
+    }
+    assert_eq!(
+        memory
+            .load_summaries(&scope.workspace_root, "s1", 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(memory.writes().is_empty());
+    assert_eq!(memory.processed_until_event_seq("s1").await.unwrap(), 0);
     std::fs::remove_dir_all(scope.workspace_root).unwrap();
 }

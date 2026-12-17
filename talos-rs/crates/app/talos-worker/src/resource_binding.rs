@@ -325,6 +325,7 @@ mod tests {
             window: SessionHistoryWindow::Latest,
             limit: 10,
             message_limit: 64,
+            exclude_delivery_inputs: false,
         };
         let embedded_guard = bindings
             .bind(

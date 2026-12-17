@@ -121,6 +121,12 @@ impl<P: AgentProvider> Harness<P> {
             .await;
         let Some((cursor, mut formation)) = observation.lock().await.take() else {
             result?;
+            let mut replay = replay;
+            replay.processed_until_seq = self
+                .inner
+                .execution_store
+                .memory_progress(&context.session_id)
+                .await?;
             return Ok(replay);
         };
         match result {

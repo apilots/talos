@@ -13,6 +13,7 @@ pub fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
         subagent_limit: None,
         command: None,
         automation_origin: None,
+        delivery_input: None,
         context: context(identity.clone()),
         input: user_message(&identity, message_id),
         intent: agent_protocol::AgentRunIntent::Start,
