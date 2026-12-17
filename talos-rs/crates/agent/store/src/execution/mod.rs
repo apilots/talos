@@ -23,7 +23,7 @@ mod write;
 pub use history::ExecutionHistoryMessages;
 pub use session_list::{
     WorkerCallerSessionInfo, WorkerPrimarySessionEntry, WorkerPrimarySessionPage,
-    WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
+    WorkerSessionHistoryState, WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
 };
 pub use session_title::ExecutionTitleText;
 pub use turn::{RecordRange, TurnLog};

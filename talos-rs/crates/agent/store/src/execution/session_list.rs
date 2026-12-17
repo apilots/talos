@@ -56,6 +56,12 @@ pub struct WorkerCallerSessionInfo {
     pub active_turn_id: Option<String>,
 }
 
+pub struct WorkerSessionHistoryState {
+    pub generation: u64,
+    pub active_turn_id: Option<String>,
+    pub completed_until: i64,
+}
+
 pub(crate) fn extract_stored_session_scope(
     binding_json: &str,
 ) -> TalosResult<Option<StoredSessionScope>> {
@@ -120,6 +126,73 @@ impl WorkerExecutionStore {
             retired: retired != 0,
             active_turn_id,
         }))
+    }
+
+    /// Resolve direct lookups independently of any previously returned list page.
+    /// The completed offset freezes history while active status remains live.
+    pub async fn primary_session_history_state(
+        &self,
+        session_id: &str,
+        user_id: &str,
+    ) -> TalosResult<WorkerSessionHistoryState> {
+        if session_id.trim().is_empty() || user_id.trim().is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
+        let _reader = self.session_gate(session_id)?.read_owned().await;
+        let row: Option<(String, i64, Option<String>, i64)> = sqlx::query_as(
+            "SELECT binding_json, generation, active_turn_id, COALESCE((
+                SELECT MAX(event_offset) FROM agent_events e
+                WHERE e.session_id = s.session_id AND e.generation = s.generation
+                  AND json_extract(e.settlement_json, '$.type') = 'finished'
+             ), 0) FROM sessions s WHERE session_id = ? AND retired = 0
+             AND json_extract(binding_json, '$.session_id') = s.session_id
+             AND json_extract(binding_json, '$.workspace.user_id') = ?",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let (binding, generation, active_turn_id, completed_until) =
+            row.ok_or_else(TalosError::authorization_denied)?;
+        let scope =
+            resolve_session_scope(&self.pool, session_id, &binding, generation, None).await?;
+        if !matches!(
+            scope.map(|s| s.tree_identity),
+            Some(SessionTreeIdentity::Primary)
+        ) {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(WorkerSessionHistoryState {
+            generation: generation as u64,
+            active_turn_id,
+            completed_until,
+        })
+    }
+
+    /// Validate both offsets against this generation. A checksum alone does
+    /// not establish that a cursor refers to real history boundaries.
+    pub async fn is_history_cursor(
+        &self,
+        session_id: &str,
+        generation: u64,
+        after: i64,
+        until: i64,
+    ) -> TalosResult<bool> {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) = 2 FROM agent_events
+             WHERE session_id = ? AND generation = ? AND event_offset IN (?, ?)
+               AND (json_extract(settlement_json, '$.type') = 'finished'
+                    OR (event_offset = ? AND event_kind IN ('messageStarted','messageCompleted')))",
+        )
+        .bind(session_id)
+        .bind(generation as i64)
+        .bind(after)
+        .bind(until)
+        .bind(after)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)
     }
 
     pub async fn list_primary_sessions(
