@@ -716,3 +716,6 @@ mod runtime_lease;
 
 #[path = "fork_tests.rs"]
 mod fork;
+
+#[path = "delivery_input_tests.rs"]
+mod delivery_input;

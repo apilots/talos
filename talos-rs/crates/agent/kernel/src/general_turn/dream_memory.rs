@@ -26,30 +26,47 @@ where
         kernel_config,
         ..
     } = params;
-    let memory_processed_until_event_seq = memory_progress_store
+    let mut memory_processed_until_event_seq = memory_progress_store
         .processed_until_event_seq(session_id)
         .await?;
-    let cursor =
-        (memory_processed_until_event_seq > 0).then_some(talos_prompt::CompactPromptCursor {
-            covers_until_seq: memory_processed_until_event_seq,
-        });
     let transcript_max_chars = kernel_config
         .compaction
         .recent_messages_max_chars
         .clamp(1, DREAM_MEMORY_TRANSCRIPT_MAX_CHARS);
     let message_max_chars = transcript_max_chars.saturating_sub(64).div_ceil(2).max(1);
-    let history = super::memory_context::load_memory_context(
-        session_prompt_context_source,
-        params.history_window(cursor, 0),
-        super::memory_context::MemoryContextBudget {
-            tokens: transcript_max_chars.div_ceil(4),
-            message_max_chars: Some(message_max_chars),
-            tool_results_keep: 0,
-            tool_exchanges_keep: 0,
-        },
-    )
-    .await?;
-    let Some(coverage) = history.coverage else {
+    let (history, coverage) = loop {
+        let cursor =
+            (memory_processed_until_event_seq > 0).then_some(talos_prompt::CompactPromptCursor {
+                covers_until_seq: memory_processed_until_event_seq,
+            });
+        let history = super::memory_context::load_memory_context(
+            session_prompt_context_source,
+            params.history_window(cursor, 0, true),
+            super::memory_context::MemoryContextBudget {
+                tokens: transcript_max_chars.div_ceil(4),
+                message_max_chars: Some(message_max_chars),
+                tool_results_keep: 0,
+                tool_exchanges_keep: 0,
+            },
+        )
+        .await?;
+        if let Some(coverage) = history.coverage {
+            break (history, coverage);
+        }
+        if let Some(skipped_until) = history
+            .skipped_until_seq
+            .filter(|sequence| *sequence > memory_processed_until_event_seq)
+        {
+            memory_progress_store
+                .advance_processed_until_event_seq(
+                    session_id,
+                    memory_processed_until_event_seq,
+                    skipped_until,
+                )
+                .await?;
+            memory_processed_until_event_seq = skipped_until;
+            continue;
+        }
         return Ok(MemoryFormationReport::default());
     };
     let occurred_at = coverage.occurred_at;

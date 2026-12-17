@@ -35,6 +35,7 @@ fn run_command(
             subagent_limit: None,
             command: None,
             automation_origin: None,
+            delivery_input: None,
             context: AgentContext {
                 tree_identity,
                 history_cursor: None,

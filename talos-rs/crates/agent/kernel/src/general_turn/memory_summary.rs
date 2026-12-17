@@ -106,6 +106,7 @@ impl MemoryFormationParams<'_> {
         &self,
         compact_cursor: Option<talos_prompt::CompactPromptCursor>,
         recent_tool_results_limit: usize,
+        exclude_delivery_inputs: bool,
     ) -> SessionPromptContextConfig {
         let policy = &self.kernel_config.compaction;
         SessionPromptContextConfig {
@@ -120,6 +121,7 @@ impl MemoryFormationParams<'_> {
             include_summary: false,
             summary_recent_count: 0,
             summary_max_chars: 0,
+            exclude_delivery_inputs,
         }
     }
 
@@ -436,24 +438,49 @@ pub(super) fn compact_summary_coverage(
         }
     }
     // A missing Turn ends the contiguous prefix, even if later entries fit.
-    let mut covered = turns
+    // Omitted delivery Turns advance coverage without entering the transcript.
+    let covered = turns
         .into_iter()
-        .take_while(|(_, turn)| retained.contains(&turn.turn_id));
-    let Some((first, turn)) = covered.next() else {
+        .take_while(|(_, turn)| turn.omitted || retained.contains(&turn.turn_id))
+        .collect::<Vec<_>>();
+    let non_omitted = covered.iter().filter(|(_, turn)| !turn.omitted).count();
+    if non_omitted == 0 {
         return Ok(None);
-    };
-    let mut coverage = CompactSummaryCoverage {
-        covers_from_seq: first,
-        covers_until_seq: first,
-        source_turn_count: 1,
-        occurred_at: turn.completed_at,
-    };
-    for (sequence, turn) in covered {
-        coverage.covers_until_seq = sequence;
-        coverage.occurred_at = turn.completed_at;
-        coverage.source_turn_count += 1;
     }
-    Ok(Some(coverage))
+    let first = covered[0].0;
+    let last_non_omitted_occurred_at = covered
+        .iter()
+        .rev()
+        .find(|(_, turn)| !turn.omitted)
+        .expect("at least one non-omitted turn")
+        .1
+        .completed_at;
+    let last_seq = covered.last().expect("non-empty covered").0;
+    Ok(Some(CompactSummaryCoverage {
+        covers_from_seq: first,
+        covers_until_seq: last_seq,
+        source_turn_count: non_omitted,
+        occurred_at: last_non_omitted_occurred_at,
+    }))
+}
+
+pub(super) fn skipped_omitted_until_seq(
+    previous_covers_until_seq: u64,
+    source_turns: &[crate::SessionPromptSourceTurn],
+) -> TalosResult<Option<u64>> {
+    let mut turns = BTreeMap::new();
+    for turn in source_turns {
+        let sequence = u64::try_from(turn.completed_event_seq)
+            .map_err(|_| TalosError::internal("canonical history event sequence is negative"))?;
+        if sequence > previous_covers_until_seq {
+            turns.insert(sequence, turn);
+        }
+    }
+    Ok(turns
+        .into_iter()
+        .take_while(|(_, turn)| turn.omitted)
+        .map(|(sequence, _)| sequence)
+        .last())
 }
 
 async fn request_compaction_output(
@@ -574,6 +601,7 @@ pub async fn compact_session_memory(
         params.history_window(
             compact_cursor,
             kernel_config.compaction.source_recent_tool_results_limit,
+            false,
         ),
         super::memory_context::MemoryContextBudget {
             tokens: policy.compact_input_budget_tokens.unwrap_or_default(),
@@ -620,15 +648,44 @@ pub async fn compact_session_memory(
     .await?;
     usage_report.record_usage(&summary_usage);
     let session_summary_content = render_session_summary_content(&summary);
+    // Check delivery attribution across the full loaded window before
+    // transcript/coverage trimming; later delivery turns trimmed from
+    // HistoryTurn or truncated in projection can still retain tool content.
+    let contains_delivery = history
+        .source_turns
+        .iter()
+        .any(|turn| turn.delivery_attributed);
+    let covered_turns: Vec<_> = history
+        .source_turns
+        .iter()
+        .filter(|turn| {
+            u64::try_from(turn.completed_event_seq).is_ok_and(|seq| {
+                seq >= coverage.covers_from_seq && seq <= coverage.covers_until_seq
+            })
+        })
+        .collect();
     if memory_processed_until_event_seq == previous_covers_until_seq {
-        params
-            .commit_memory(
-                &snapshot,
-                memory_processed_until_event_seq,
-                coverage,
-                summary.memory_candidates,
-            )
-            .await?;
+        if !contains_delivery {
+            params
+                .commit_memory(
+                    &snapshot,
+                    memory_processed_until_event_seq,
+                    coverage,
+                    summary.memory_candidates,
+                )
+                .await?;
+        } else if !covered_turns.is_empty()
+            && covered_turns.iter().all(|turn| turn.delivery_attributed)
+        {
+            params
+                .memory_progress_store
+                .advance_processed_until_event_seq(
+                    session_id,
+                    memory_processed_until_event_seq,
+                    coverage.covers_until_seq,
+                )
+                .await?;
+        }
     }
 
     tracing::debug!(

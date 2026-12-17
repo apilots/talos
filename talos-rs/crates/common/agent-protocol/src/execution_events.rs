@@ -46,6 +46,8 @@ pub struct AgentCommittedEvent {
     pub event: AgentEvent,
     pub settlement: Option<AgentExecutionSettlement>,
     pub automation_input: Option<talos_types::AutomationInputOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_input: Option<String>,
     pub command: Option<crate::AgentCommandIdentity>,
 }
 

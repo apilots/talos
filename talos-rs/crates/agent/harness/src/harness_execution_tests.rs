@@ -230,3 +230,485 @@ async fn waiting_result_requires_an_advertised_user_action() {
         }
     ));
 }
+
+#[tokio::test]
+async fn harness_delivery_roundtrip_replay_and_negative_validation() {
+    use crate::harness::test_support::{deliver_input, response_params, start_live};
+    use agent_protocol::{AgentSessionEventsParams, MAX_EXECUTION_PAGE_EVENTS};
+    use talos_agent_api::{
+        AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus, AgentUserContent,
+    };
+    use talos_agent_store::{
+        WorkerDeliveryInput, WorkerDeliveryLimits, WorkerDeliveryRequester,
+        WorkerDeliveryReservationRequest,
+    };
+
+    let provider = FakeProvider::new(FakeMode::Release).with_capabilities(AgentCapabilities {
+        rich_input: vec![
+            crate::AgentUserContentKind::SkillSelection,
+            crate::AgentUserContentKind::File,
+        ],
+        dynamic_input: true,
+        user_actions: vec![
+            crate::AgentUserActionKind::Question,
+            crate::AgentUserActionKind::SandboxApproval,
+        ],
+        durable_continuation: true,
+        context_compaction: true,
+        native_sessions: false,
+    });
+    let (_dir, harness) = harness_fixture(provider.clone()).await;
+    let store = harness.inner.execution_store.clone();
+
+    fn text_block(block_id: &str, text: &str) -> AgentMessageBlock {
+        AgentMessageBlock {
+            block_id: block_id.into(),
+            status: AgentMessageBlockStatus::Completed,
+            content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+                text: text.into(),
+            }),
+            started_at: 1,
+            completed_at: Some(1),
+        }
+    }
+
+    // 1. Old/no-origin Turn roundtrips with delivery_input = None (and seeds Primary session-1).
+    let ordinary_id = AgentTurnRef::new("session-1", "turn-ordinary");
+    let (_progress, ordinary_settlement) = start_live(
+        &harness,
+        &provider,
+        run_params(ordinary_id.clone(), "ordinary-msg"),
+    )
+    .await;
+    provider.release.notify_one();
+    assert!(matches!(
+        ordinary_settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+
+    // Seed session-2 and user-2 sessions for cross-session / cross-account checks.
+    let mut session2_params = run_params(AgentTurnRef::new("session-2", "seed-s2"), "seed-s2-msg");
+    session2_params.context.session.session_id = "session-2".into();
+    provider.started.store(false, Ordering::Release);
+    let (_p2, s2_settle) = start_live(&harness, &provider, session2_params).await;
+    provider.release.notify_one();
+    assert!(matches!(
+        s2_settle.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+
+    let mut user2_params = run_params(AgentTurnRef::new("session-user2", "seed-u2"), "seed-u2-msg");
+    user2_params.context.session.session_id = "session-user2".into();
+    user2_params.context.session.workspace.user_id = "user-2".into();
+    provider.started.store(false, Ordering::Release);
+    let (_pu2, u2_settle) = start_live(&harness, &provider, user2_params).await;
+    provider.release.notify_one();
+    assert!(matches!(
+        u2_settle.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+
+    // Reserve real deliveries against execution_store.
+    let receipt = store
+        .reserve_delivery(
+            &WorkerDeliveryReservationRequest {
+                requester: WorkerDeliveryRequester::Client {
+                    user_id: "user-1".into(),
+                    client_request_id: "harness-req-1".into(),
+                },
+                target_session_id: "session-1".into(),
+                input: WorkerDeliveryInput::Text {
+                    text: "delivered hello".into(),
+                },
+                authorization_boundary: None,
+            },
+            WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+    let other_receipt = store
+        .reserve_delivery(
+            &WorkerDeliveryReservationRequest {
+                requester: WorkerDeliveryRequester::Client {
+                    user_id: "user-1".into(),
+                    client_request_id: "harness-req-2".into(),
+                },
+                target_session_id: "session-1".into(),
+                input: WorkerDeliveryInput::Text {
+                    text: "second delivery".into(),
+                },
+                authorization_boundary: None,
+            },
+            WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+    let session2_receipt = store
+        .reserve_delivery(
+            &WorkerDeliveryReservationRequest {
+                requester: WorkerDeliveryRequester::Client {
+                    user_id: "user-1".into(),
+                    client_request_id: "harness-req-s2".into(),
+                },
+                target_session_id: "session-2".into(),
+                input: WorkerDeliveryInput::Text {
+                    text: "for session 2".into(),
+                },
+                authorization_boundary: None,
+            },
+            WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+    let user2_receipt = store
+        .reserve_delivery(
+            &WorkerDeliveryReservationRequest {
+                requester: WorkerDeliveryRequester::Client {
+                    user_id: "user-2".into(),
+                    client_request_id: "harness-req-u2".into(),
+                },
+                target_session_id: "session-user2".into(),
+                input: WorkerDeliveryInput::Text {
+                    text: "for user 2".into(),
+                },
+                authorization_boundary: None,
+            },
+            WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+
+    // 2. Delivery Turn roundtrips with real reserved delivery_id and authorized text.
+    provider.started.store(false, Ordering::Release);
+    let delivery_id = AgentTurnRef::new("session-1", "turn-delivery");
+    let mut delivery_params = run_params(delivery_id.clone(), &receipt.delivery_id);
+    delivery_params.delivery_input = Some(receipt.delivery_id.clone());
+    delivery_params.input.blocks = vec![text_block("b-deliv", "delivered hello")];
+    delivery_params.command = Some(agent_protocol::AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnSubmission,
+        idempotency_key: format!("delivery:{}", receipt.delivery_id),
+        request_id: "req-delivery-1".into(),
+    });
+    let (_progress, delivery_settlement) =
+        start_live(&harness, &provider, delivery_params.clone()).await;
+    provider.release.notify_one();
+    assert!(matches!(
+        delivery_settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+
+    assert_eq!(
+        *provider.delivery_inputs.lock().unwrap(),
+        vec![None, None, None, Some(receipt.delivery_id.clone())]
+    );
+
+    // Committed replay emits delivery_input only on the User MessageCompleted fact (seq = 5)
+    // and roundtrips protobuf page encoding/validation.
+    let page = store
+        .read_events(AgentSessionEventsParams {
+            session: delivery_params.context.session.clone(),
+            after_cursor: None,
+            limit: MAX_EXECUTION_PAGE_EVENTS,
+        })
+        .await
+        .unwrap();
+    let pb_page = agent_protocol::execution_events_pb::encode_page(page.clone()).unwrap();
+    assert_eq!(
+        agent_protocol::execution_events_pb::decode_page(pb_page).unwrap(),
+        page
+    );
+    let delivery_facts: Vec<_> = page
+        .events
+        .iter()
+        .filter(|fact| fact.event.identity == delivery_id)
+        .collect();
+    assert_eq!(delivery_facts.len(), 6);
+    assert_eq!(delivery_facts[0].delivery_input, None);
+    assert_eq!(delivery_facts[1].delivery_input, None);
+    assert_eq!(delivery_facts[2].delivery_input, None);
+    assert_eq!(delivery_facts[3].delivery_input, None);
+    assert_eq!(delivery_facts[4].event.sequence, 5);
+    assert_eq!(
+        delivery_facts[4].delivery_input.as_deref(),
+        Some(receipt.delivery_id.as_str())
+    );
+    assert_eq!(delivery_facts[5].delivery_input, None);
+
+    let ordinary_facts: Vec<_> = page
+        .events
+        .iter()
+        .filter(|fact| fact.event.identity == ordinary_id)
+        .collect();
+    assert!(ordinary_facts
+        .iter()
+        .all(|fact| fact.delivery_input.is_none()));
+
+    // Idempotent replay with same delivery_input succeeds; changed delivery_input conflicts.
+    let replay_exec = harness.start(delivery_params.clone()).await.unwrap();
+    assert_eq!(replay_exec.admission.events.len(), 5);
+    let mut changed = delivery_params.clone();
+    changed.delivery_input = Some(other_receipt.delivery_id.clone());
+    changed.input.message_id = other_receipt.delivery_id.clone();
+    changed.input.blocks = vec![text_block("b-deliv", "second delivery")];
+    assert!(harness
+        .start(changed)
+        .await
+        .err()
+        .expect("changed delivery_input under same command key must fail")
+        .is_code(talos_error::ErrorCode::IdempotencyConflict));
+
+    // 3. Negative cases before admission (never reach Provider).
+    // Forged delivery_id (not reserved) rejected.
+    let mut forged = run_params(AgentTurnRef::new("session-1", "turn-forged"), "forged-id");
+    forged.delivery_input = Some("forged-id".into());
+    forged.input.blocks = vec![text_block("b-forged", "forged text")];
+    assert_eq!(
+        harness.start(forged).await.err().unwrap().error_code(),
+        talos_error::ErrorCode::InvalidRequest
+    );
+
+    // Mismatched text rejected.
+    let mut bad_text = run_params(
+        AgentTurnRef::new("session-1", "turn-bad-text"),
+        &other_receipt.delivery_id,
+    );
+    bad_text.delivery_input = Some(other_receipt.delivery_id.clone());
+    bad_text.input.blocks = vec![text_block("b-tamper", "tampered text")];
+    assert_eq!(
+        harness.start(bad_text).await.err().unwrap().error_code(),
+        talos_error::ErrorCode::InvalidRequest
+    );
+
+    // Wrong target session rejected.
+    let mut wrong_target = run_params(
+        AgentTurnRef::new("session-1", "turn-wrong-tgt"),
+        &session2_receipt.delivery_id,
+    );
+    wrong_target.delivery_input = Some(session2_receipt.delivery_id.clone());
+    wrong_target.input.blocks = vec![text_block("b-s2", "for session 2")];
+    assert_eq!(
+        harness
+            .start(wrong_target)
+            .await
+            .err()
+            .unwrap()
+            .error_code(),
+        talos_error::ErrorCode::PermissionDenied
+    );
+
+    // Wrong account rejected.
+    let mut wrong_account = run_params(
+        AgentTurnRef::new("session-1", "turn-wrong-acct"),
+        &user2_receipt.delivery_id,
+    );
+    wrong_account.delivery_input = Some(user2_receipt.delivery_id.clone());
+    wrong_account.input.blocks = vec![text_block("b-u2", "for user 2")];
+    assert_eq!(
+        harness
+            .start(wrong_account)
+            .await
+            .err()
+            .unwrap()
+            .error_code(),
+        talos_error::ErrorCode::PermissionDenied
+    );
+
+    // Reuse of already-admitted delivery_id by a second Turn (different command key) rejected.
+    let mut duplicate = run_params(
+        AgentTurnRef::new("session-1", "turn-duplicate"),
+        &receipt.delivery_id,
+    );
+    duplicate.delivery_input = Some(receipt.delivery_id.clone());
+    duplicate.input.blocks = vec![text_block("b-dup", "delivered hello")];
+    duplicate.command = Some(agent_protocol::AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnSubmission,
+        idempotency_key: "different-key".into(),
+        request_id: "req-dup".into(),
+    });
+    assert_eq!(
+        harness.start(duplicate).await.err().unwrap().error_code(),
+        talos_error::ErrorCode::Conflict
+    );
+
+    // RPC-decoded RunParams (simulating Coordinator -> Worker RPC ingress) validates against Worker reservation!
+    let rpc_config = talos_config::Config::default().with_workspace_definition(
+        talos_config::WorkspaceDefinition::new("workspace-1", "/tmp/workspace-1"),
+    );
+    let rpc_workspace = rpc_config
+        .resolve_workspace("workspace-1", "user-1")
+        .unwrap();
+    let mut rpc_seed = run_params(AgentTurnRef::new("session-rpc", "seed-rpc"), "seed-rpc-msg");
+    rpc_seed.context.session.session_id = "session-rpc".into();
+    rpc_seed.context.session.workspace = rpc_workspace.clone();
+    provider.started.store(false, Ordering::Release);
+    let (_prpc, rpc_seed_settle) = start_live(&harness, &provider, rpc_seed).await;
+    provider.release.notify_one();
+    assert!(matches!(
+        rpc_seed_settle.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+    let calls_before_rpc = provider.delivery_inputs.lock().unwrap().len();
+
+    let mut rpc_forged = run_params(
+        AgentTurnRef::new("session-rpc", "turn-rpc-forged"),
+        "rpc-forged",
+    );
+    rpc_forged.context.session.session_id = "session-rpc".into();
+    rpc_forged.context.session.workspace = rpc_workspace.clone();
+    rpc_forged.delivery_input = Some("rpc-forged".into());
+    rpc_forged.input.blocks = vec![text_block("b-rpc", "rpc forged")];
+    let rpc_wire = agent_protocol::harness_pb::encode_run_params(rpc_forged).unwrap();
+    let decoded_rpc_forged =
+        agent_protocol::harness_pb::decode_run_params(rpc_wire, &rpc_config).unwrap();
+    assert_eq!(
+        harness
+            .start(decoded_rpc_forged)
+            .await
+            .err()
+            .unwrap()
+            .error_code(),
+        talos_error::ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        provider.delivery_inputs.lock().unwrap().len(),
+        calls_before_rpc
+    );
+
+    // Dual origin rejected.
+    let mut dual = run_params(
+        AgentTurnRef::new("session-1", "turn-bad-1"),
+        "delivery-bad-1",
+    );
+    dual.delivery_input = Some("delivery-bad-1".into());
+    dual.input.blocks = vec![text_block("b-dual", "dual")];
+    dual.automation_origin = Some(talos_types::AutomationTurnOrigin::Goal {
+        goal_id: "g".into(),
+        objective_revision: 1,
+    });
+    assert!(harness.start(dual).await.is_err());
+
+    // Wrong message_id rejected.
+    let mut wrong_id = run_params(AgentTurnRef::new("session-1", "turn-bad-2"), "wrong-msg-id");
+    wrong_id.delivery_input = Some("delivery-bad-2".into());
+    wrong_id.input.blocks = vec![text_block("b-wrong", "wrong")];
+    assert!(harness.start(wrong_id).await.is_err());
+
+    // Pending action intent rejected.
+    let mut bad_action = response_params(
+        AgentTurnRef::new("session-1", "turn-bad-3"),
+        "delivery-bad-3",
+        "action-1",
+    );
+    bad_action.delivery_input = Some("delivery-bad-3".into());
+    assert!(harness.start(bad_action).await.is_err());
+
+    // Goal/Loop SkillSelection rejected.
+    let mut bad_skill = run_params(
+        AgentTurnRef::new("session-1", "turn-bad-4"),
+        "delivery-bad-4",
+    );
+    bad_skill.delivery_input = Some("delivery-bad-4".into());
+    bad_skill.input.blocks = vec![AgentMessageBlock {
+        block_id: "b-skill".into(),
+        status: AgentMessageBlockStatus::Completed,
+        content: AgentMessageBlockContent::UserContent(AgentUserContent::SkillSelection {
+            name: "goal".into(),
+            path: "/system/goal/SKILL.md".into(),
+        }),
+        started_at: 1,
+        completed_at: Some(1),
+    }];
+    assert!(harness.start(bad_skill).await.is_err());
+
+    assert_eq!(
+        provider.delivery_inputs.lock().unwrap().len(),
+        calls_before_rpc
+    );
+
+    // 4. Late steer on an ordinary Turn cannot claim a delivery_id or attribute itself as a delivery.
+    let input_provider = FakeProvider::new(FakeMode::Input).with_capabilities(AgentCapabilities {
+        rich_input: Vec::new(),
+        dynamic_input: true,
+        user_actions: vec![],
+        durable_continuation: true,
+        context_compaction: true,
+        native_sessions: false,
+    });
+    let (_dir2, input_harness) = harness_fixture(input_provider.clone()).await;
+    let input_store = input_harness.inner.execution_store.clone();
+    let steer_turn = AgentTurnRef::new("session-1", "turn-steer-check");
+    let (_p_steer, steer_settle) = start_live(
+        &input_harness,
+        &input_provider,
+        run_params(steer_turn.clone(), "initial-msg"),
+    )
+    .await;
+    let reserved_for_steer = input_store
+        .reserve_delivery(
+            &WorkerDeliveryReservationRequest {
+                requester: WorkerDeliveryRequester::Client {
+                    user_id: "user-1".into(),
+                    client_request_id: "steer-claim-1".into(),
+                },
+                target_session_id: "session-1".into(),
+                input: WorkerDeliveryInput::Text {
+                    text: "late steer".into(),
+                },
+                authorization_boundary: None,
+            },
+            WorkerDeliveryLimits::default(),
+        )
+        .await
+        .unwrap();
+    let claim_attempt = input_harness
+        .submit_input(input_params(&steer_turn, &reserved_for_steer.delivery_id))
+        .await
+        .unwrap();
+    assert_eq!(
+        claim_attempt
+            .permit
+            .consume()
+            .await
+            .err()
+            .unwrap()
+            .error_code(),
+        talos_error::ErrorCode::InvalidRequest
+    );
+    assert!(!input_provider.input_received.load(Ordering::Acquire));
+    assert!(matches!(
+        steer_settle.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Err(_), .. }
+    ));
+
+    // Normal steer on a fresh Turn succeeds and never carries delivery_input.
+    input_provider.started.store(false, Ordering::Release);
+    let steer_turn_2 = AgentTurnRef::new("session-1", "turn-steer-check-2");
+    let (_p_steer2, steer_settle_2) = start_live(
+        &input_harness,
+        &input_provider,
+        run_params(steer_turn_2.clone(), "initial-msg-2"),
+    )
+    .await;
+    deliver_input(
+        &input_harness,
+        &input_provider,
+        input_params(&steer_turn_2, "ordinary-steer-msg"),
+    )
+    .await;
+    assert!(matches!(
+        steer_settle_2.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+    let steer_page = input_store
+        .read_events(AgentSessionEventsParams {
+            session: run_params(steer_turn_2, "initial-msg-2").context.session,
+            after_cursor: None,
+            limit: MAX_EXECUTION_PAGE_EVENTS,
+        })
+        .await
+        .unwrap();
+    assert!(steer_page
+        .events
+        .iter()
+        .all(|fact| fact.delivery_input.is_none()));
+}

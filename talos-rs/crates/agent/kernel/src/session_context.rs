@@ -18,6 +18,10 @@ pub struct SessionPromptSourceTurn {
     /// a message creation fact before the unchanged canonical terminal fact.
     pub completed_event_seq: i64,
     pub completed_at: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub omitted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delivery_attributed: bool,
 }
 
 /// The renderer consumes only the prompt. Coverage stays with the Kernel
@@ -52,6 +56,7 @@ pub struct SessionPromptContextConfig {
     pub include_summary: bool,
     pub summary_recent_count: usize,
     pub summary_max_chars: usize,
+    pub exclude_delivery_inputs: bool,
 }
 
 pub type SessionPromptContextFuture<'a> =

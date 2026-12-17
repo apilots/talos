@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
     for admitted_work in [false, true] {
-        let (service, store) = fixture().await;
+        let (service, store, journal) = fixture_with_worker().await;
         let db = store.automation_store();
         let definition = goal("bound-goal", "alice", GoalStatus::Active);
         let origin = AutomationTurnOrigin::Goal {
@@ -27,6 +27,7 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
         let (identity, commit) = admitted(
             &service,
             &store,
+            &journal,
             admitted_work.then_some(origin.clone()),
             input,
         )
@@ -78,7 +79,7 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
             admitted_work.then_some(identity.turn_id.clone())
         );
         // A real registration remains a receipt after the user clears it.
-        let event = normal_end(&store, identity, commit).await;
+        let event = normal_end(&service, &store, &journal, identity, commit).await;
         service
             .turns
             .automation_service()
@@ -95,7 +96,7 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
 
 #[tokio::test]
 async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registration() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let input = AgentUserInput {
         content: vec![
             AgentUserContent::Text {
@@ -107,7 +108,7 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
             },
         ],
     };
-    let (identity, commit) = admitted(&service, &store, None, input).await;
+    let (identity, commit) = admitted(&service, &store, &journal, None, input).await;
     let waiting = crate::test_support::canonical_event(
         identity,
         commit.events.last().unwrap().event.sequence + 1,
@@ -133,14 +134,14 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
 #[tokio::test]
 async fn successful_loop_registration_is_not_missing_after_completion_or_clear() {
     for clear_before_completion in [false, true] {
-        let (service, store) = fixture().await;
+        let (service, store, journal) = fixture_with_worker().await;
         let session = store.get_session_record("alice").await.unwrap().unwrap();
         let automation = service.turns.automation_service().unwrap();
         let input = automation
             .skill_input(&session, AutomationMode::Loop, "Check CI".into())
             .await
             .unwrap();
-        let (identity, commit) = admitted(&service, &store, None, input).await;
+        let (identity, commit) = admitted(&service, &store, &journal, None, input).await;
         let created = service
             .execute_automation_model(AutomationModelRequest {
                 caller: AgentCaller {
@@ -188,7 +189,7 @@ async fn successful_loop_registration_is_not_missing_after_completion_or_clear()
                 .loops
                 .is_empty());
         }
-        let event = normal_end(&store, identity, commit).await;
+        let event = normal_end(&service, &store, &journal, identity, commit).await;
         automation.settle(&session, &event, None).await.unwrap();
     }
 }

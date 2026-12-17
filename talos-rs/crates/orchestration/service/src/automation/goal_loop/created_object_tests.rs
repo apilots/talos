@@ -2,11 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn concurrent_same_prompt_model_creations_return_exact_loop_references() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let input =
         crate::test_support::test_user_input("Set up repeated follow-ups for both deployments");
-    let (identity, _) = admitted(&service, &store, None, input).await;
+    let (identity, _) = admitted(&service, &store, &journal, None, input).await;
     let request = AutomationModelRequest {
         caller: AgentCaller {
             session_id: session.id,
@@ -87,7 +87,7 @@ async fn user_goal_creation_returns_exact_reference_even_when_progress_refreshes
 
 #[tokio::test]
 async fn retried_model_creation_returns_original_object_not_a_new_same_prompt_loop() {
-    let (service, store) = fixture().await;
+    let (service, store, journal) = fixture_with_worker().await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let input = service
         .turns
@@ -100,7 +100,7 @@ async fn retried_model_creation_returns_original_object_not_a_new_same_prompt_lo
         )
         .await
         .unwrap();
-    let (identity, _) = admitted(&service, &store, None, input).await;
+    let (identity, _) = admitted(&service, &store, &journal, None, input).await;
     let request = AutomationModelRequest {
         caller: AgentCaller {
             session_id: session.id,

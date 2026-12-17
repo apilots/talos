@@ -21,6 +21,7 @@ pub struct SessionHistoryReadParams {
     pub limit: usize,
     /// Maximum new message facts per Turn; bounded companion context is additional.
     pub message_limit: usize,
+    pub exclude_delivery_inputs: bool,
 }
 
 /// One canonical Turn and the contiguous message coverage consumed by this read.
@@ -32,6 +33,7 @@ pub struct SessionHistoryReadTurn {
     /// Coverage before this window and each included canonical message creation fact.
     pub read_after_event_seq: i64,
     pub message_event_sequences: Vec<(String, i64)>,
+    pub delivery_input: Option<String>,
 }
 
 /// Existing canonical history capability injected into Agent implementations.

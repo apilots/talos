@@ -259,8 +259,15 @@ impl AgentExecutionDriver {
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
         command: Option<CommandLease>,
         automation_origin: Option<talos_types::AutomationTurnOrigin>,
+        delivery_input: Option<String>,
         subagent_limit: Option<std::num::NonZeroU32>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        if automation_origin.is_some() && delivery_input.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Agent execution cannot carry both automation_origin and delivery_input.",
+            ));
+        }
         self.begin_admission(identity.clone()).await?;
         let mut params = match prepare.await {
             Ok(params) => params,
@@ -272,11 +279,16 @@ impl AgentExecutionDriver {
         params.subagent_limit = subagent_limit;
         params.command = command.as_ref().map(command_identity);
         params.automation_origin = automation_origin.clone();
+        params.delivery_input = delivery_input;
         if params.intent != agent_protocol::AgentRunIntent::Start {
             self.remove_live_execution(&identity);
             return Err(TalosError::internal(
                 "fresh Agent execution requires a start intent",
             ));
+        }
+        if let Err(error) = params.validate() {
+            self.remove_live_execution(&identity);
+            return Err(error);
         }
         let scope = params.context.session.clone();
         let execution = match self.coordinator.start(params).await {
@@ -481,6 +493,7 @@ impl AgentExecutionDriver {
                 subagent_limit: None,
                 command: command.as_ref().map(command_identity),
                 automation_origin: None,
+                delivery_input: None,
                 context: context.clone(),
                 input,
                 intent: agent_protocol::AgentRunIntent::RespondUserAction,

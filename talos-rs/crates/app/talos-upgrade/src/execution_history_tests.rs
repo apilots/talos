@@ -63,6 +63,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             request_id: "start-request".into(),
         }),
         automation_origin: None,
+        delivery_input: None,
         context: AgentContext {
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,

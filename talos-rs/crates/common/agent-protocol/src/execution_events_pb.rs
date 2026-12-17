@@ -33,6 +33,17 @@ pub(crate) fn validate_record(record: &AgentCommittedEvent) -> TalosResult<()> {
         || record.history_supplement.as_ref().is_some_and(|capture| {
             capture.identity != record.event.identity || !record.event.payload.is_terminal()
         })
+        || (record.automation_input.is_some() && record.delivery_input.is_some())
+        || record.delivery_input.as_ref().is_some_and(|delivery_id| {
+            delivery_id.trim().is_empty()
+                || record.event.sequence < 2
+                || !matches!(
+                    &record.event.payload,
+                    talos_agent_api::AgentEventPayload::MessageCompleted(message)
+                        if message.role == talos_agent_api::AgentMessageRole::User
+                            && message.message_id == *delivery_id
+                )
+        })
     {
         return Err(invalid());
     }
@@ -51,6 +62,29 @@ pub(crate) fn validate_page(page: &AgentSessionEventsResult) -> TalosResult<()> 
         .any(|pair| pair[0].cursor.offset >= pair[1].cursor.offset)
     {
         return Err(invalid());
+    }
+    let mut turn_has_completed_message = std::collections::HashSet::new();
+    let mut turn_has_delivery = std::collections::HashSet::new();
+    for record in &page.events {
+        let turn_id = &record.event.identity.turn_id;
+        if matches!(
+            record.event.payload,
+            talos_agent_api::AgentEventPayload::TurnStarted(_)
+        ) && (record.event.sequence != 1 || turn_has_delivery.contains(turn_id))
+        {
+            return Err(invalid());
+        }
+        if record.delivery_input.is_some()
+            && (turn_has_completed_message.contains(turn_id) || !turn_has_delivery.insert(turn_id))
+        {
+            return Err(invalid());
+        }
+        if matches!(
+            record.event.payload,
+            talos_agent_api::AgentEventPayload::MessageCompleted(_)
+        ) {
+            turn_has_completed_message.insert(turn_id);
+        }
     }
     Ok(())
 }
@@ -174,6 +208,7 @@ mod tests {
                 request_id: "request-id".into(),
             }),
             automation_input: None,
+            delivery_input: None,
             settlement: None,
         };
         let final_fact = AgentCommittedEvent {
@@ -197,6 +232,7 @@ mod tests {
             },
             command: None,
             automation_input: None,
+            delivery_input: None,
             settlement: Some(AgentExecutionSettlement::Finished {
                 metrics: Default::default(),
                 memory_usage: vec![crate::AgentMemoryModelUsage {
@@ -258,5 +294,178 @@ mod tests {
             active_turn: None,
         };
         assert!(decode_page(page).is_err());
+    }
+
+    #[test]
+    fn delivery_input_roundtrips_protobuf_and_defaults_absent_when_omitted() {
+        let identity = talos_agent_api::AgentTurnRef::new("session", "turn");
+        let message_event = AgentCommittedEvent {
+            execution_purpose: crate::AgentExecutionPurpose::Turn,
+            history_supplement: None,
+            execution_model: None,
+            cursor: AgentSessionEventCursor {
+                session_id: "session".into(),
+                generation: 1,
+                offset: 10,
+            },
+            event: talos_agent_api::AgentEvent {
+                identity: identity.clone(),
+                sequence: 2,
+                occurred_at: 1,
+                payload: talos_agent_api::AgentEventPayload::MessageCompleted(
+                    talos_agent_api::AgentMessage {
+                        message_id: "delivery-1".into(),
+                        turn_id: "turn".into(),
+                        role: talos_agent_api::AgentMessageRole::User,
+                        status: talos_agent_api::AgentMessageStatus::Completed,
+                        blocks: Vec::new(),
+                        created_at: 1,
+                        completed_at: Some(1),
+                    },
+                ),
+            },
+            command: None,
+            automation_input: None,
+            delivery_input: Some("delivery-1".into()),
+            settlement: None,
+        };
+        let encoded_json = serde_json::to_value(&message_event).unwrap();
+        assert_eq!(encoded_json["deliveryInput"], "delivery-1");
+
+        let mut absent = message_event.clone();
+        absent.delivery_input = None;
+        let absent_json = serde_json::to_value(&absent).unwrap();
+        assert!(absent_json.get("deliveryInput").is_none());
+        let decoded_absent: AgentCommittedEvent = serde_json::from_value(absent_json).unwrap();
+        assert_eq!(decoded_absent.delivery_input, None);
+
+        let page = AgentSessionEventsResult {
+            next_cursor: message_event.cursor.clone(),
+            events: vec![message_event.clone()],
+            active_turn: None,
+            has_more: false,
+        };
+        assert_eq!(
+            decode_page(encode_page(page.clone()).unwrap()).unwrap(),
+            page
+        );
+
+        let mut dual = message_event.clone();
+        dual.automation_input = Some(talos_types::AutomationInputOrigin {
+            message_id: "delivery-1".into(),
+            origin: talos_types::AutomationTurnOrigin::Goal {
+                goal_id: "goal-1".into(),
+                objective_revision: 1,
+            },
+        });
+        assert!(decode_page(
+            encode_page(AgentSessionEventsResult {
+                next_cursor: dual.cursor.clone(),
+                events: vec![dual],
+                active_turn: None,
+                has_more: false,
+            })
+            .unwrap()
+        )
+        .is_err());
+
+        let mut wrong_id = message_event.clone();
+        wrong_id.delivery_input = Some("other-delivery".into());
+        assert!(decode_page(
+            encode_page(AgentSessionEventsResult {
+                next_cursor: wrong_id.cursor.clone(),
+                events: vec![wrong_id],
+                active_turn: None,
+                has_more: false,
+            })
+            .unwrap()
+        )
+        .is_err());
+
+        let mut empty = message_event.clone();
+        empty.delivery_input = Some("   ".into());
+        assert!(decode_page(
+            encode_page(AgentSessionEventsResult {
+                next_cursor: empty.cursor.clone(),
+                events: vec![empty],
+                active_turn: None,
+                has_more: false,
+            })
+            .unwrap()
+        )
+        .is_err());
+
+        // Real Harness delivery MessageCompleted at sequence = 5 is valid.
+        let mut harness_seq = message_event.clone();
+        harness_seq.event.sequence = 5;
+        assert!(decode_page(
+            encode_page(AgentSessionEventsResult {
+                next_cursor: harness_seq.cursor.clone(),
+                events: vec![harness_seq],
+                active_turn: None,
+                has_more: false,
+            })
+            .unwrap()
+        )
+        .is_ok());
+
+        // Sequence < 2 cannot carry delivery_input.
+        let mut seq1 = message_event.clone();
+        seq1.event.sequence = 1;
+        assert!(decode_page(
+            encode_page(AgentSessionEventsResult {
+                next_cursor: seq1.cursor.clone(),
+                events: vec![seq1],
+                active_turn: None,
+                has_more: false,
+            })
+            .unwrap()
+        )
+        .is_err());
+
+        // Late steer MessageCompleted carrying delivery_input after an initial MessageCompleted is rejected.
+        let ordinary_msg = AgentCommittedEvent {
+            execution_purpose: crate::AgentExecutionPurpose::Turn,
+            history_supplement: None,
+            execution_model: None,
+            cursor: AgentSessionEventCursor {
+                session_id: "session".into(),
+                generation: 1,
+                offset: 9,
+            },
+            event: talos_agent_api::AgentEvent {
+                identity,
+                sequence: 2,
+                occurred_at: 1,
+                payload: talos_agent_api::AgentEventPayload::MessageCompleted(
+                    talos_agent_api::AgentMessage {
+                        message_id: "ordinary-msg".into(),
+                        turn_id: "turn".into(),
+                        role: talos_agent_api::AgentMessageRole::User,
+                        status: talos_agent_api::AgentMessageStatus::Completed,
+                        blocks: Vec::new(),
+                        created_at: 1,
+                        completed_at: Some(1),
+                    },
+                ),
+            },
+            command: None,
+            automation_input: None,
+            delivery_input: None,
+            settlement: None,
+        };
+        let mut late_steer = message_event;
+        late_steer.event.sequence = 3;
+        late_steer.cursor.offset = 11;
+        assert!(decode_page(
+            encode_page(AgentSessionEventsResult {
+                next_cursor: late_steer.cursor.clone(),
+                events: vec![ordinary_msg, late_steer],
+                active_turn: None,
+                has_more: false,
+            })
+            .unwrap()
+        )
+        .is_err());
     }
 }

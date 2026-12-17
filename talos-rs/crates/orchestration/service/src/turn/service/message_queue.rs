@@ -72,14 +72,14 @@ impl TurnService {
         }
     }
 
-    pub(super) async fn can_auto_dispatch(&self, session_id: &str) -> TalosResult<bool> {
+    pub(in crate::turn) async fn can_auto_dispatch(&self, session_id: &str) -> TalosResult<bool> {
         if self.canonical_active_turn(session_id).await?.is_some() {
             return Ok(false);
         }
         let latest_terminal = self
             .execution
             .execution_store
-            .get_latest_agent_terminal_event(session_id)
+            .get_latest_agent_dispatch_boundary_event(session_id)
             .await?;
         Ok(!latest_terminal.is_some_and(|event| {
             matches!(
@@ -206,6 +206,7 @@ impl TurnService {
                 session,
                 TurnSubmission {
                     origin,
+                    delivery_input: None,
                     queue_message_id: Some(reservation.message_id().to_owned()),
                     input,
                     retry_of_message_id: None,

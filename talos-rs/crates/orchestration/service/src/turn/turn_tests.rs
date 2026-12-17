@@ -58,6 +58,9 @@ mod user_action_recovery_tests;
 #[path = "user_action_turn_tests.rs"]
 mod user_action_turn_tests;
 
+#[path = "delivery_input_tests.rs"]
+mod delivery_input_tests;
+
 #[test]
 fn turn_input_rejects_duplicate_file_references() {
     assert!(validate_user_input(&AgentUserInput {

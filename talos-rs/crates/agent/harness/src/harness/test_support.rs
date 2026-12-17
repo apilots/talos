@@ -46,6 +46,7 @@ pub struct FakeProvider {
     capabilities: AgentCapabilities,
     pub started: Arc<AtomicBool>,
     pub(super) continuations: Arc<std::sync::Mutex<Vec<Option<AgentContinuationRef>>>>,
+    pub(super) delivery_inputs: Arc<std::sync::Mutex<Vec<Option<String>>>>,
     started_notify: Arc<Notify>,
     pub release: Arc<Notify>,
     pub input_received: Arc<AtomicBool>,
@@ -91,6 +92,7 @@ impl FakeProvider {
             },
             started: Arc::new(AtomicBool::new(false)),
             continuations: Default::default(),
+            delivery_inputs: Default::default(),
             started_notify: Arc::new(Notify::new()),
             release: Arc::new(Notify::new()),
             input_received: Arc::new(AtomicBool::new(false)),
@@ -204,6 +206,11 @@ impl AgentSession for FakeSession {
             .lock()
             .unwrap()
             .push(turn.continuation.clone());
+        self.provider
+            .delivery_inputs
+            .lock()
+            .unwrap()
+            .push(turn.delivery_input.clone());
         self.provider.started.store(true, Ordering::Release);
         self.provider.started_notify.notify_waiters();
         match self.provider.mode {

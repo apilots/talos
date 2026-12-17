@@ -82,6 +82,7 @@ impl SessionPromptContextSource for KernelSessionPromptContextSource {
                                 )
                                 .max(1),
                         ),
+                        exclude_delivery_inputs: config.exclude_delivery_inputs,
                     })
                     .await?
             };
@@ -128,30 +129,30 @@ fn build_context(
     windows: &[talos_agent::SessionHistoryReadTurn],
     config: &SessionPromptContextConfig,
 ) -> SessionPromptContext {
-    let turns = windows
-        .iter()
-        .map(|window| &window.turn)
-        .collect::<Vec<_>>();
-    let uncovered = |turn: &&&SessionHistoryTurn| {
-        config.compact_cursor.is_none_or(|cursor| {
-            u64::try_from(turn.completed_event_seq)
-                .is_ok_and(|sequence| sequence > cursor.covers_until_seq)
-        })
+    let included = |window: &&talos_agent::SessionHistoryReadTurn| {
+        !(config.exclude_delivery_inputs && window.delivery_input.is_some())
     };
-    let mut recent_messages = turns
+    let uncovered = |window: &&talos_agent::SessionHistoryReadTurn| {
+        included(window)
+            && config.compact_cursor.is_none_or(|cursor| {
+                u64::try_from(window.turn.completed_event_seq)
+                    .is_ok_and(|sequence| sequence > cursor.covers_until_seq)
+            })
+    };
+    let mut recent_messages = windows
         .iter()
         .filter(uncovered)
-        .flat_map(|turn| messages_from_turn(turn))
+        .flat_map(|window| messages_from_turn(&window.turn))
         .collect::<Vec<_>>();
     if config.compact_cursor.is_some()
         && config.recent_window == SessionPromptRecentWindow::Latest
         && recent_messages.len() < config.recent_messages_limit
     {
         let missing = config.recent_messages_limit - recent_messages.len();
-        let mut backfill = turns
+        let mut backfill = windows
             .iter()
-            .filter(|turn| !uncovered(turn))
-            .flat_map(|turn| messages_from_turn(turn))
+            .filter(|window| included(window) && !uncovered(window))
+            .flat_map(|window| messages_from_turn(&window.turn))
             .collect::<Vec<_>>();
         if backfill.len() > missing {
             backfill = backfill.split_off(backfill.len() - missing);
@@ -166,19 +167,21 @@ fn build_context(
     );
 
     let recent_tool_results = select_window(
-        turns
+        windows
             .iter()
             .filter(uncovered)
-            .flat_map(|turn| tool_results_from_turn(turn, config.tool_output_max_chars))
+            .flat_map(|window| tool_results_from_turn(&window.turn, config.tool_output_max_chars))
             .collect(),
         config.recent_tool_results_limit,
         config.recent_window,
     );
     let recent_tool_exchanges = select_window(
-        turns
+        windows
             .iter()
             .filter(uncovered)
-            .flat_map(|turn| tool_exchanges_from_turn(turn, config.tool_exchange_max_chars))
+            .flat_map(|window| {
+                tool_exchanges_from_turn(&window.turn, config.tool_exchange_max_chars)
+            })
             .collect(),
         config.recent_tool_exchanges_limit,
         config.recent_window,
@@ -200,6 +203,19 @@ fn build_context(
     }
 }
 
+fn turn_retained_in_projection(
+    turn_id: &str,
+    messages: &[SessionPromptMessage],
+    results: &[SessionToolResultContext],
+    exchanges: &[SessionToolExchangeContext],
+) -> bool {
+    messages.iter().any(|entry| entry.header.turn_id == turn_id)
+        || results.iter().any(|entry| entry.header.turn_id == turn_id)
+        || exchanges
+            .iter()
+            .any(|entry| entry.header.turn_id == turn_id)
+}
+
 fn projection_coverage(
     windows: &[talos_agent::SessionHistoryReadTurn],
     config: &SessionPromptContextConfig,
@@ -208,7 +224,18 @@ fn projection_coverage(
     exchanges: &[SessionToolExchangeContext],
 ) -> Vec<SessionPromptSourceTurn> {
     let mut coverage = Vec::new();
-    for window in windows {
+    for (index, window) in windows.iter().enumerate() {
+        let delivery_attributed = window.delivery_input.is_some();
+        if config.exclude_delivery_inputs && delivery_attributed {
+            coverage.push(SessionPromptSourceTurn {
+                turn_id: window.turn.identity.turn_id.clone(),
+                completed_event_seq: window.turn.completed_event_seq,
+                completed_at: window.turn.completed_at,
+                omitted: true,
+                delivery_attributed: true,
+            });
+            continue;
+        }
         let mut until = window.read_after_event_seq;
         let mut complete = true;
         let all_exchanges = tool_exchanges_from_turn(&window.turn, config.tool_exchange_max_chars);
@@ -281,8 +308,33 @@ fn projection_coverage(
             turn_id: window.turn.identity.turn_id.clone(),
             completed_event_seq: until,
             completed_at: window.turn.completed_at,
+            omitted: false,
+            delivery_attributed,
         });
         if !complete && config.recent_window == SessionPromptRecentWindow::OldestUncovered {
+            if !config.exclude_delivery_inputs {
+                let cursor_seq = config.compact_cursor.map_or(0, |cursor| {
+                    i64::try_from(cursor.covers_until_seq).unwrap_or(i64::MAX)
+                });
+                for remaining in &windows[index + 1..] {
+                    if remaining.delivery_input.is_some()
+                        && turn_retained_in_projection(
+                            &remaining.turn.identity.turn_id,
+                            messages,
+                            results,
+                            exchanges,
+                        )
+                    {
+                        coverage.push(SessionPromptSourceTurn {
+                            turn_id: remaining.turn.identity.turn_id.clone(),
+                            completed_event_seq: remaining.read_after_event_seq.min(cursor_seq),
+                            completed_at: remaining.turn.completed_at,
+                            omitted: false,
+                            delivery_attributed: true,
+                        });
+                    }
+                }
+            }
             break;
         }
     }

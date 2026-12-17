@@ -135,11 +135,30 @@ mod tests;
 pub(crate) fn turn_submission_hash(
     session_id: &str,
     input: &AgentUserInput,
+    origin: Option<&talos_types::AutomationTurnOrigin>,
+    delivery_input: Option<&str>,
 ) -> TalosResult<String> {
-    let canonical = serde_json::json!({
+    let mut canonical = serde_json::json!({
         "session_id": session_id,
         "input": input,
     });
+    if let Some(map) = canonical.as_object_mut() {
+        if let Some(origin) = origin {
+            let value = serde_json::to_value(origin).map_err(|err| {
+                TalosError::internal_with_source(
+                    "Failed to serialize the turn request; technical details were withheld.",
+                    err,
+                )
+            })?;
+            map.insert("origin".to_string(), value);
+        }
+        if let Some(delivery_input) = delivery_input {
+            map.insert(
+                "delivery_input".to_string(),
+                serde_json::Value::String(delivery_input.to_owned()),
+            );
+        }
+    }
     let bytes = serde_json::to_vec(&canonical).map_err(|err| {
         TalosError::internal_with_source(
             "Failed to serialize the turn request; technical details were withheld.",

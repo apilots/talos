@@ -822,3 +822,59 @@ async fn migration_preserves_existing_management_host_identity() {
             .unwrap();
     assert_eq!(host_id, "existing-host");
 }
+
+#[tokio::test]
+async fn migration_adds_nullable_delivery_input_with_exclusivity_constraints() {
+    let storage = sqlite_before_migration(202612170001).await;
+    let pool = storage.pool();
+    sqlx::query(
+        "INSERT INTO sessions (session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity)
+         VALUES ('old-s','u1','default','default','http','http','{}','{}','{}',10,20)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO agent_events (session_id,turn_id,sequence,occurred_at,persisted_at,payload_json)
+         VALUES ('old-s','old-t',1,10,11,'{\"type\":\"turnStarted\",\"data\":{}}')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    run_migrations(pool, &test_migrations_dir()).await.unwrap();
+
+    let old_delivery: Option<String> = sqlx::query_scalar(
+        "SELECT delivery_input FROM visible_agent_events WHERE session_id='old-s' AND turn_id='old-t' AND sequence=1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(old_delivery, None);
+
+    // Reject dual automation + delivery on the same row.
+    let dual = sqlx::query(
+        "INSERT INTO agent_events (session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,automation_origin_json,delivery_input)
+         VALUES ('old-s','bad-t',1,10,11,'{\"type\":\"turnStarted\",\"data\":{}}','{\"type\":\"goal\",\"goalId\":\"g\",\"objectiveRevision\":1}','delivery-1')",
+    )
+    .execute(pool)
+    .await;
+    assert!(dual.is_err());
+
+    // Reject empty or non-sequence-1 delivery_input.
+    let non_seq1 = sqlx::query(
+        "INSERT INTO agent_events (session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,delivery_input)
+         VALUES ('old-s','bad-t2',2,10,11,'{}','delivery-1')",
+    )
+    .execute(pool)
+    .await;
+    assert!(non_seq1.is_err());
+
+    let empty = sqlx::query(
+        "INSERT INTO agent_events (session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,delivery_input)
+         VALUES ('old-s','bad-t3',1,10,11,'{}','   ')",
+    )
+    .execute(pool)
+    .await;
+    assert!(empty.is_err());
+}

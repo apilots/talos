@@ -80,6 +80,14 @@ impl UserWorkspaceMemoryReflection {
         }
         if self
             .history
+            .turn_delivery_input(&event.identity)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+        if self
+            .history
             .has_successful_tool_result(
                 &event.identity,
                 &[MEMORY_TOOL_PUBLIC_NAME, MEMORY_TOOL_INTERNAL_NAME],

@@ -452,3 +452,54 @@ async fn rebuild_rejects_missing_start_business_watermark_after_waiting_settleme
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn rebuild_preserves_delivery_input_identity_and_rejects_tampering() {
+    let (s, _dir) = store().await;
+    let mut events = completed();
+    if let AgentEventPayload::MessageCompleted(msg) = &mut events[1].event.payload {
+        msg.message_id = "delivery-rebuild-1".into();
+    }
+    events[1].delivery_input = Some("delivery-rebuild-1".into());
+    let original = s
+        .project_worker_events(params(events.clone()))
+        .await
+        .unwrap();
+    s.complete_worker_settlement(&original.cursor)
+        .await
+        .unwrap();
+
+    // Tampering with delivery_input during rebuild must fail before deleting rows.
+    let mut tampered = events.clone();
+    tampered[1].delivery_input = None;
+    let err = rebuild_from(&s, tampered).await.unwrap_err();
+    assert!(err.is_code(ErrorCode::Conflict));
+
+    // Delete derived body row and rebuild from authoritative Worker facts.
+    s.storage
+        .execute(
+            "DELETE FROM agent_events WHERE session_id='session-1' AND sequence=2",
+            &[],
+        )
+        .await
+        .unwrap();
+    let repaired = rebuild_from(&s, events).await.unwrap();
+    assert_eq!(repaired.event_count, 3);
+    let turn = AgentTurnRef::new("session-1", "turn-1");
+    assert_eq!(
+        s.read_delivery_input_ids(std::slice::from_ref(&turn))
+            .await
+            .unwrap(),
+        vec![(turn, "delivery-rebuild-1".into())]
+    );
+    assert!(s
+        .read_automation_input_origins(&[AgentTurnRef::new("session-1", "turn-1")])
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(s
+        .pending_worker_settlements("session-1")
+        .await
+        .unwrap()
+        .is_empty());
+}

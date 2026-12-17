@@ -38,6 +38,7 @@ async fn caller_authorization_observes_worker_admission_before_live_projection()
                     subagent_limit: None,
                     command: None,
                     automation_origin: None,
+                    delivery_input: None,
                     intent: agent_protocol::AgentRunIntent::Start,
                 }),
             },

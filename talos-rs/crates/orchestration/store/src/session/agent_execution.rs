@@ -243,6 +243,15 @@ pub trait AgentExecutionStore: Send + Sync {
         identities: &[AgentTurnRef],
     ) -> TalosResult<Vec<(AgentTurnRef, talos_types::AutomationInputOrigin)>>;
 
+    /// Read internal delivery input IDs for at most 1,000 Turn identities.
+    /// Absent rows mean those Turns have no delivery origin.
+    async fn read_delivery_input_ids(
+        &self,
+        _identities: &[AgentTurnRef],
+    ) -> TalosResult<Vec<(AgentTurnRef, String)>> {
+        Ok(Vec::new())
+    }
+
     /// Whether this existing execution-history owner supports private supplements.
     fn supports_history_supplements(&self) -> bool {
         false
@@ -375,6 +384,15 @@ pub trait AgentExecutionStore: Send + Sync {
             .list_latest_agent_terminal_events(session_id, None, 1)
             .await?
             .pop())
+    }
+
+    /// Read the newest terminal fact governing automatic dispatch boundaries.
+    /// Non-cancelled Session deliveries cannot erase a prior cancellation boundary.
+    async fn get_latest_agent_dispatch_boundary_event(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<AgentEventRecord>> {
+        self.get_latest_agent_terminal_event(session_id).await
     }
 
     /// Read the newest terminal facts before one optional Store-global sequence.

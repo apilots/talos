@@ -131,6 +131,56 @@ impl AgentExecutionStore for DatabaseSessionStore {
         self.automation_store().input_origins(identities).await
     }
 
+    async fn read_delivery_input_ids(
+        &self,
+        identities: &[AgentTurnRef],
+    ) -> TalosResult<Vec<(AgentTurnRef, String)>> {
+        if identities.len() > 1000 {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Delivery origin queries cannot exceed 1,000 Turns.",
+            ));
+        }
+        if identities.is_empty() {
+            return Ok(Vec::new());
+        }
+        let requested = crate::sqlite_helpers::encode_json(&identities, "delivery data")?;
+        let rows = self
+            .storage
+            .query(
+                "SELECT session_id, turn_id, delivery_input, automation_origin_json
+                 FROM visible_agent_events
+                 WHERE sequence = 1
+                   AND (delivery_input IS NOT NULL OR automation_origin_json IS NOT NULL)
+                   AND (session_id, turn_id) IN (
+                       SELECT json_extract(value, '$.sessionId'), json_extract(value, '$.turnId')
+                       FROM json_each(?)
+                   )",
+                &[&requested],
+            )
+            .await?;
+        let mut results = Vec::new();
+        for row in rows {
+            let session_id = row.get_string("session_id").ok_or_else(|| {
+                talos_error::TalosError::internal("Delivery Turn session_id is missing.")
+            })?;
+            let turn_id = row.get_string("turn_id").ok_or_else(|| {
+                talos_error::TalosError::internal("Delivery Turn turn_id is missing.")
+            })?;
+            let delivery_input = row.get_string("delivery_input");
+            let has_automation = row.get_string("automation_origin_json").is_some();
+            if delivery_input.is_some() && has_automation {
+                return Err(talos_error::TalosError::internal(
+                    "Turn carries conflicting automation and delivery origins.",
+                ));
+            }
+            if let Some(delivery_id) = delivery_input {
+                results.push((AgentTurnRef::new(session_id, turn_id), delivery_id));
+            }
+        }
+        Ok(results)
+    }
+
     fn supports_history_supplements(&self) -> bool {
         true
     }
@@ -365,6 +415,41 @@ impl AgentExecutionStore for DatabaseSessionStore {
             )
             .await?;
         rows.iter().map(parse_event_record).collect()
+    }
+
+    async fn get_latest_agent_dispatch_boundary_event(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<AgentEventRecord>> {
+        let sql = format!(
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM committed_agent_events AS e
+             WHERE e.session_id = ?1
+               AND e.history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
+               AND json_extract(e.payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
+               AND (
+                   (
+                       json_extract(e.payload_json, '$.type') = 'turnFailed'
+                       AND json_extract(e.payload_json, '$.data.error.code') = 'cancelled'
+                   )
+                   OR NOT EXISTS (
+                       SELECT 1
+                       FROM committed_agent_events AS s
+                       WHERE s.session_id = e.session_id
+                         AND s.history_generation = e.history_generation
+                         AND s.turn_id = e.turn_id
+                         AND s.sequence = 1
+                         AND s.delivery_input IS NOT NULL
+                   )
+               )
+             ORDER BY e.event_seq DESC
+             LIMIT 1"
+        );
+        self.storage
+            .query_opt(&sql, &[session_id])
+            .await?
+            .as_ref()
+            .map(parse_event_record)
+            .transpose()
     }
 
     async fn list_agent_terminal_events_after(

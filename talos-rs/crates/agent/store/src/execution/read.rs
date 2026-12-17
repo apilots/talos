@@ -15,6 +15,7 @@ type StoredExecutionEvent = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 impl WorkerExecutionStore {
@@ -112,7 +113,7 @@ impl WorkerExecutionStore {
             None => 0,
         };
         let limit = params.limit.clamp(1, MAX_EXECUTION_PAGE_EVENTS);
-        let rows: Vec<StoredExecutionEvent> = sqlx::query_as("SELECT e.event_offset, e.body_offset, e.body_bytes, e.settlement_json, COALESCE(a.request_json,(SELECT first_admission.request_json FROM turn_admissions first_admission WHERE first_admission.session_id=e.session_id AND first_admission.generation=e.generation AND first_admission.turn_id=e.turn_id ORDER BY first_admission.first_offset LIMIT 1)),e.capture_json FROM agent_events e LEFT JOIN turn_admissions a ON a.session_id=e.session_id AND a.generation=e.generation AND e.event_offset BETWEEN a.first_offset AND a.last_offset WHERE e.session_id = ? AND e.generation = ? AND e.event_offset > ? ORDER BY e.event_offset LIMIT ?")
+        let rows: Vec<StoredExecutionEvent> = sqlx::query_as("SELECT e.event_offset, e.body_offset, e.body_bytes, e.settlement_json, a.request_json, (SELECT first_admission.request_json FROM turn_admissions first_admission WHERE first_admission.session_id=e.session_id AND first_admission.generation=e.generation AND first_admission.turn_id=e.turn_id ORDER BY first_admission.first_offset LIMIT 1), e.capture_json FROM agent_events e LEFT JOIN turn_admissions a ON a.session_id=e.session_id AND a.generation=e.generation AND e.event_offset BETWEEN a.first_offset AND a.last_offset WHERE e.session_id = ? AND e.generation = ? AND e.event_offset > ? ORDER BY e.event_offset LIMIT ?")
             .bind(&params.session.session_id).bind(generation as i64).bind(after).bind((limit + 1) as i64)
             .fetch_all(&mut *tx).await.map_err(database_error)?;
         let mut events = Vec::new();
@@ -136,17 +137,27 @@ impl WorkerExecutionStore {
         let bodies = self
             .read_turn_events(&params.session.session_id, generation, ranges)
             .await?;
-        for ((offset, _, _, settlement, admission, capture), event) in rows.into_iter().zip(bodies)
+        for ((offset, _, _, settlement, admission, first_admission, capture), event) in
+            rows.into_iter().zip(bodies)
         {
             let admitted_command = admission
                 .as_deref()
                 .map(decode::<agent_protocol::AgentExecutionCommand>)
                 .transpose()?;
+            let first_command = if admitted_command.is_none() {
+                first_admission
+                    .as_deref()
+                    .map(decode::<agent_protocol::AgentExecutionCommand>)
+                    .transpose()?
+            } else {
+                None
+            };
             let execution_purpose = admitted_command
                 .as_ref()
+                .or(first_command.as_ref())
                 .map(super::command_purpose)
                 .ok_or_else(|| TalosError::internal("Worker event admission is missing."))?;
-            let (command, automation_input, execution_model) = admitted_command
+            let (command, automation_input, delivery_input, execution_model) = admitted_command
                 .as_ref()
                 .map(|command| super::command_metadata(command, &event))
                 .unwrap_or_default();
@@ -159,6 +170,7 @@ impl WorkerExecutionStore {
                 settlement: settlement.as_deref().map(decode).transpose()?,
                 command,
                 automation_input,
+                delivery_input,
             };
             let size = encode(&record)?.len();
             if bytes + size > MAX_EXECUTION_PAGE_BYTES {
@@ -240,23 +252,89 @@ impl WorkerExecutionStore {
         &self,
         identity: &AgentTurnRef,
     ) -> TalosResult<Option<talos_types::AutomationInputOrigin>> {
-        let row: Option<(Option<String>, Option<String>, i64)> = sqlx::query_as("SELECT CASE WHEN length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB))<=? THEN json_extract(request_json,'$.params.automation_origin') END, CASE WHEN length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB))<=? THEN json_extract(request_json,'$.params.input.messageId') END, COALESCE(length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB)),0) FROM turn_admissions WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?) ORDER BY first_offset LIMIT 1")
-            .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
+        type AutomationOriginRow = (Option<String>, Option<String>, Option<String>, i64);
+        let row: Option<AutomationOriginRow> = sqlx::query_as("SELECT CASE WHEN length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB))<=? THEN json_extract(request_json,'$.params.automation_origin') END, CASE WHEN length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB))<=? THEN json_extract(request_json,'$.params.input.messageId') END, CASE WHEN length(CAST(json_extract(request_json,'$.params.delivery_input') AS BLOB))<=? THEN json_extract(request_json,'$.params.delivery_input') END, COALESCE(length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.delivery_input') AS BLOB)),0) FROM turn_admissions WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?) ORDER BY first_offset LIMIT 1")
+            .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         match row {
-            Some((_, _, bytes)) if bytes as usize > agent_protocol::MAX_EXECUTION_EVENT_BYTES => {
+            Some((_, _, _, bytes))
+                if bytes as usize > agent_protocol::MAX_EXECUTION_EVENT_BYTES =>
+            {
                 Err(TalosError::new(
                     ErrorCode::ContextWindowExceeded,
                     "Worker history automation metadata exceeds its bounded read limit.",
                 ))
             }
-            Some((Some(origin), Some(message_id), _)) => {
+            Some((Some(_), _, Some(_), _)) => Err(TalosError::internal(
+                "Worker Turn carries conflicting automation and delivery origins.",
+            )),
+            Some((Some(origin), Some(message_id), None, _)) => {
                 Ok(Some(talos_types::AutomationInputOrigin {
                     message_id,
                     origin: decode(&origin)?,
                 }))
             }
-            Some((Some(_), None, _)) => Err(TalosError::internal(
+            Some((Some(_), None, None, _)) => Err(TalosError::internal(
                 "Worker history automation message identity is missing.",
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    pub async fn turn_delivery_input(
+        &self,
+        identity: &AgentTurnRef,
+    ) -> TalosResult<Option<String>> {
+        type DeliveryInputRow = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            i64,
+        );
+        let row: Option<DeliveryInputRow> = sqlx::query_as(
+            "SELECT CASE WHEN json_type(request_json,'$.params.delivery_input')='text' AND length(CAST(json_extract(request_json,'$.params.delivery_input') AS BLOB))<=? THEN json_extract(request_json,'$.params.delivery_input') END,
+                    CASE WHEN length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB))<=? THEN json_extract(request_json,'$.params.automation_origin') END,
+                    CASE WHEN length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB))<=? THEN json_extract(request_json,'$.params.input.messageId') END,
+                    json_type(request_json,'$.params.delivery_input'),
+                    COALESCE(length(CAST(json_extract(request_json,'$.params.delivery_input') AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB)),0)
+             FROM turn_admissions
+             WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?)
+             ORDER BY first_offset LIMIT 1",
+        )
+        .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64)
+        .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64)
+        .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64)
+        .bind(&identity.session_id)
+        .bind(&identity.turn_id)
+        .bind(&identity.session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        match row {
+            Some((_, _, _, _, bytes))
+                if bytes as usize > agent_protocol::MAX_EXECUTION_EVENT_BYTES =>
+            {
+                Err(TalosError::new(
+                    ErrorCode::ContextWindowExceeded,
+                    "Worker history delivery metadata exceeds its bounded read limit.",
+                ))
+            }
+            Some((_, _, _, Some(kind), _)) if kind != "null" && kind != "text" => Err(
+                TalosError::internal("Worker history delivery metadata has an invalid type."),
+            ),
+            Some((Some(_), Some(_), _, _, _)) => Err(TalosError::internal(
+                "Worker Turn carries conflicting automation and delivery origins.",
+            )),
+            Some((Some(delivery_id), None, Some(message_id), _, _)) => {
+                if delivery_id.trim().is_empty() || delivery_id != message_id {
+                    return Err(TalosError::internal(
+                        "Worker history delivery identity does not match its admitted input.",
+                    ));
+                }
+                Ok(Some(delivery_id))
+            }
+            Some((Some(_), None, None, _, _)) => Err(TalosError::internal(
+                "Worker history delivery message identity is missing.",
             )),
             _ => Ok(None),
         }

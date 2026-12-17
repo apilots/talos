@@ -30,6 +30,7 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
         event: event(2, AgentEventPayload::MessageCompleted(message.clone())),
         settlement: None,
         automation_input: None,
+        delivery_input: None,
         command: None,
     };
     let overhead = serde_json::to_vec(&fact).unwrap().len();

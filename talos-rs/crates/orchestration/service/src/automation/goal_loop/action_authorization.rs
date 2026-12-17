@@ -6,9 +6,6 @@ impl SessionAutomationService {
         caller: &AgentCaller,
         action: &AutomationAction,
     ) -> TalosResult<()> {
-        let Some(origin) = self.store.origin(&caller.turn_ref()).await? else {
-            return Ok(());
-        };
         if matches!(
             action,
             AutomationAction::Goal {
@@ -19,6 +16,23 @@ impl SessionAutomationService {
         ) {
             return Ok(());
         }
+        // Fail closed until the Turn's initial input (sequence = 2) is projected so
+        // split-page or lagged projection cannot mask delivery or automation origins.
+        self.initial_input(&caller.turn_ref()).await?;
+        if self
+            .store
+            .delivery_input(&caller.turn_ref())
+            .await?
+            .is_some()
+        {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Session delivery Turns cannot activate or modify automation.",
+            ));
+        }
+        let Some(origin) = self.store.origin(&caller.turn_ref()).await? else {
+            return Ok(());
+        };
         let user_steered = self.store.has_user_steer(&caller.turn_ref()).await?;
         let allowed = match (origin, action) {
             (
@@ -96,10 +110,16 @@ impl SessionAutomationService {
         caller: Option<&AgentCaller>,
     ) -> TalosResult<()> {
         if let Some(caller) = caller {
-            if self.store.origin(&caller.turn_ref()).await?.is_some() {
+            if self.store.origin(&caller.turn_ref()).await?.is_some()
+                || self
+                    .store
+                    .delivery_input(&caller.turn_ref())
+                    .await?
+                    .is_some()
+            {
                 return Err(TalosError::new(
                     ErrorCode::PermissionDenied,
-                    "Automatic Turns cannot create further automation.",
+                    "Automatic or delivery Turns cannot create further automation.",
                 ));
             }
             // Plain User requests are judged by the model using the shipped Skills.

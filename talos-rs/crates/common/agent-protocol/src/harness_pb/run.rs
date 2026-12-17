@@ -25,6 +25,7 @@ pub fn encode_run_params(value: AgentRunParams) -> TalosResult<pb::RunParams> {
         automation_origin: value
             .automation_origin
             .map(crate::automation_pb::encode_origin),
+        delivery_input: value.delivery_input,
         context: Some(encode_context(value.context)?),
         input: Some(encode_message(value.input)?),
         intent: crate::generated_pb_codecs::encode_agent_run_intent(value.intent),
@@ -42,6 +43,7 @@ pub fn decode_run_params(value: pb::RunParams, config: &Config) -> TalosResult<A
             .automation_origin
             .map(crate::automation_pb::decode_origin)
             .transpose()?,
+        delivery_input: value.delivery_input,
         context: decode_context(value.context, config)?,
         input: decode_message(value.input.ok_or_else(invalid)?)?,
         intent: crate::generated_pb_codecs::decode_agent_run_intent(value.intent, invalid)?,

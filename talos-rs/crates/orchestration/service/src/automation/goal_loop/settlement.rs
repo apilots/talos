@@ -58,7 +58,8 @@ impl SessionAutomationService {
         if !waiting && !normal && failed.is_none() {
             return Ok(super::AutomationSettlement::Applied);
         }
-        if normal && origin.is_none() {
+        if normal && origin.is_none() && self.store.delivery_input(&event.identity).await?.is_none()
+        {
             if let Some(input) = self.store.initial_user_input(&event.identity).await? {
                 if let Some(mode) = explicit_automation_mode(&input)? {
                     if mode == AutomationMode::Loop

@@ -14,6 +14,7 @@ pub struct TestWorkerEvents {
     pub metrics: Option<AgentRunMetrics>,
     pub command: Option<CommandLease>,
     pub automation_origin: Option<talos_types::AutomationTurnOrigin>,
+    pub delivery_input: Option<String>,
     pub purpose: AgentExecutionPurpose,
     pub after_cursor: Option<Option<AgentSessionEventCursor>>,
     pub history_supplement: Option<talos_agent_api::trajectory::SessionHistorySupplement>,
@@ -25,6 +26,7 @@ impl TestWorkerEvents {
             metrics: None,
             command: None,
             automation_origin: None,
+            delivery_input: None,
             purpose: AgentExecutionPurpose::Turn,
             after_cursor: None,
             history_supplement: None,
@@ -92,6 +94,12 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                         }
                     })
                 });
+                let delivery_input = user_message.and_then(|message| {
+                    batch
+                        .delivery_input
+                        .clone()
+                        .filter(|delivery_id| delivery_id == &message.message_id)
+                });
                 let command = user_message.and(batch.command.as_ref()).map(|lease| {
                     agent_protocol::AgentCommandIdentity {
                         command: lease.command,
@@ -125,6 +133,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                     settlement,
                     execution_purpose: batch.purpose,
                     automation_input,
+                    delivery_input,
                     command,
                     execution_model: session
                         .conf

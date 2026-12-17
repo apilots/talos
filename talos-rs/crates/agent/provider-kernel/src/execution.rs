@@ -49,6 +49,25 @@ pub(crate) async fn execute(
         provider.session_history_reader.source_node_id(),
     );
     let projection = project_input(&turn.initial_input)?;
+    if turn.delivery_input.is_some() {
+        if turn.continuation.is_some() || projection.user_action.is_some() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Session delivery cannot resolve a pending action.",
+            ));
+        }
+        if projection.skills.iter().any(|skill| {
+            skill
+                .name
+                .as_deref()
+                .is_some_and(|name| matches!(name.trim(), "goal" | "loop"))
+        }) {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Session delivery cannot activate Goal or Loop.",
+            ));
+        }
+    }
     let continuation_reference = turn
         .continuation
         .as_ref()
@@ -217,6 +236,7 @@ async fn build_request(
             roots: Some(skill_roots),
         },
         user_workspace_memory,
+        allow_automation_registration: invocation.delivery_input.is_none(),
     })
 }
 

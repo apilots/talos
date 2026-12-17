@@ -68,6 +68,12 @@ where
         if let Some(events) = self.admitted_run(&params).await? {
             return self.replay(params.context.session, events).await;
         }
+        if params.delivery_input.is_some() {
+            self.inner
+                .execution_store
+                .validate_delivery_admission(&params.context.session, &params)
+                .await?;
+        }
         let command = AgentExecutionCommand::Run {
             params: Box::new(params.clone()),
         };
@@ -331,6 +337,7 @@ where
             let turn = SessionTurnParams {
                 context: params.context,
                 initial_input: params.input,
+                delivery_input: params.delivery_input,
                 continuation: continuation.clone(),
                 input: input_receiver,
                 events: provider_sink,

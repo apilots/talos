@@ -187,6 +187,7 @@ impl AgentSession for RecordingProvider {
             subagent_limit: None,
             command: None,
             automation_origin: None,
+            delivery_input: turn.delivery_input,
             context: turn.context.clone(),
             input: turn.initial_input,
             intent: if turn.continuation.is_some() {

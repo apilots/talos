@@ -136,6 +136,7 @@ pub(super) async fn read_session(
             },
             limit: 16,
             message_limit: limit.max(16),
+            exclude_delivery_inputs: false,
         })
         .await;
     // The history reader releases its locks between windows. Discard a page

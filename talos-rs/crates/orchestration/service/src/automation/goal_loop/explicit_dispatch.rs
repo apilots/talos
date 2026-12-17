@@ -32,7 +32,7 @@ impl SessionAutomationService {
     ) -> TalosResult<Option<CancelledDispatchBoundary>> {
         Ok(self
             .execution
-            .get_latest_agent_terminal_event(session_id)
+            .get_latest_agent_dispatch_boundary_event(session_id)
             .await?
             .filter(|event| {
                 matches!(&event.event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled)

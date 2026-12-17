@@ -27,6 +27,7 @@ pub(crate) fn run_params(
         subagent_limit: None,
         command: None,
         automation_origin: None,
+        delivery_input: None,
         context: AgentContext {
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,
