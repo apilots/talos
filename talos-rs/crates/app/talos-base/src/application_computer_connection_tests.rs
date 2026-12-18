@@ -26,6 +26,13 @@ struct Gateway {
 
 #[tonic::async_trait]
 impl pb::agent_node_management_server::AgentNodeManagement for Gateway {
+    async fn redeem_worker_enrollment(
+        &self,
+        _: Request<pb::RedeemWorkerEnrollmentRequest>,
+    ) -> Result<Response<pb::CreateNodeResponse>, Status> {
+        Err(Status::unimplemented("not used"))
+    }
+
     async fn get_deployments(
         &self,
         _: Request<pb::GetNodeRequest>,
@@ -340,6 +347,10 @@ impl Fixture {
     }
 
     async fn start() -> Self {
+        Self::with_policy(Default::default()).await
+    }
+
+    async fn with_policy(policy: crate::ComputerRegistration) -> Self {
         use axum::{routing::post, Json, Router};
         use serde_json::json;
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -407,9 +418,12 @@ impl Fixture {
                 .await
                 .unwrap();
         });
-        let runtime = crate::build_application_runtime_with_migration_dir(
+        let runtime = crate::application_runtime::build_application_runtime_with_policy(
             config,
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
+            Some(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")),
+            Default::default(),
+            crate::LocalProduct::AppServer,
+            policy,
         )
         .await
         .unwrap();
@@ -651,3 +665,30 @@ fn directory_node(id: &str) -> talos_types::NodeInfo {
 
 #[path = "application_computer_confirmation_tests.rs"]
 mod confirmation;
+
+#[tokio::test]
+async fn local_terminal_uses_embedded_worker_without_gateway_or_host_privileges() {
+    let fixture = Fixture::with_policy(crate::ComputerRegistration::LocalOnly).await;
+    let host = &fixture.runtime.host;
+    *host.local_owner.write().unwrap() = Some("desktop-owner".into());
+    let user = actor();
+    fixture.runtime.service.resume_account_host(&user);
+    assert_eq!(
+        host.resolve_computer(&user, "embedded").await.unwrap(),
+        "embedded"
+    );
+    assert!(!host.owns_local_computer(&user).await.unwrap());
+    assert!(host
+        .resolve_computer(&user, "fast")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    assert!(host.local_node(&user, "fast").await.is_err());
+    assert!(host.background.lock().unwrap().tasks.is_empty());
+    let mismatched = Actor::regular("desktop-owner").with_access_token("credential");
+    assert!(host
+        .resolve_computer(&mismatched, "embedded")
+        .await
+        .is_err());
+    fixture.finish().await;
+}

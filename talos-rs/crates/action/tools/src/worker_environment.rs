@@ -125,6 +125,11 @@ impl WorkerToolEnvironment {
         talos_error::TalosError::new(talos_error::ErrorCode::ResourceNotFound, message)
     }
 
+    /// Reuse the filtered executable path without forwarding shell exports to providers.
+    pub fn executable_path(&self, workspace_roots: &[&Path]) -> String {
+        self.search_path(workspace_roots).path
+    }
+
     pub(crate) fn search_path(&self, workspace_roots: &[&Path]) -> ToolSearchPath {
         let workspace_roots: Vec<_> = workspace_roots
             .iter()

@@ -6,6 +6,7 @@ import { useLogout } from "@/features/auth";
 import { SidebarAccountMenu } from "@/widgets/sidebar/SidebarAccountMenu";
 import { useAppStore } from "@/shared/store/app-store";
 import { AgentAvatar } from "@/features/agents";
+import { DesktopUpdateButton } from "./DesktopUpdateButton";
 import { ComputerItem } from "./ComputerItem";
 import { ComputerDirectoryError } from "./ComputerDirectoryError";
 import { ComputerOverflowMenu } from "./ComputerOverflowMenu";
@@ -34,6 +35,9 @@ export function ComputerRail() {
       {open ? <ComputerOverflowMenu selectedId={computers.selectedId} localId={computers.localNode?.nodeId} localRuntime={computers.runtime} onSelect={select} onClose={close} /> : null}
     </div>
     <Link to="/computers" aria-label={t("manage")} title={t("manage")} className="flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover"><Monitor size={20} /></Link>
-    <div className="mt-auto"><SidebarAccountMenu compact accountType={connection.accountType} authStatus={connection.authStatus} authUsername={connection.authUsername} onLogout={logout} /></div>
+    <div className="mt-auto shrink-0">
+      {import.meta.env.VITE_TALOS_DESKTOP === "1" && <DesktopUpdateButton />}
+      <SidebarAccountMenu compact accountType={connection.accountType} authStatus={connection.authStatus} authUsername={connection.authUsername} onLogout={logout} />
+    </div>
   </aside>;
 }

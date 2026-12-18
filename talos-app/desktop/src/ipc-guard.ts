@@ -39,13 +39,17 @@ const fileListParams = (params: unknown) => isRecord(params) &&
   (params.scope == null || (isRecord(params.scope) && (params.scope.type === "personal" || (params.scope.type === "project" && hasString(params.scope, "projectId"))))) &&
   (params.tags == null || stringArray(params.tags));
 const configGetParams = (params: unknown) =>
-  isRecord(params) && (params.path === "llm" || params.path === "webSearch" || params.path === "sessionMessageSendPolicy");
-const configWriteParams = (params: unknown) =>
-  isRecord(params) &&
-  isRecord(params.value) &&
-  (params.value.type === "sessionMessageSendPolicy"
-    ? params.value.value === "queue" || params.value.value === "steer"
-    : (params.value.type === "llm" || params.value.type === "webSearch") && isRecord(params.value.value));
+  isRecord(params) && (params.path === "llm" || params.path === "agentProviders" || params.path === "webSearch" || params.path === "sessionMessageSendPolicy");
+const configWriteParams = (params: unknown) => {
+  if (!isRecord(params) || !isRecord(params.value)) return false;
+  const { type, value } = params.value;
+  if (type === "agentProviders") {
+    return isRecord(value) && isAgentProviderKind(value.providerKind) &&
+      (value.defaults === null || isRecord(value.defaults));
+  }
+  if (type === "sessionMessageSendPolicy") return value === "queue" || value === "steer";
+  return (type === "llm" || type === "webSearch") && isRecord(value);
+};
 const authLoginStartParams = (params: unknown) =>
   isRecord(params) &&
   hasString(params, "client_name") &&
@@ -131,8 +135,9 @@ const agentDefinitionParams = (params: unknown) => agentReadParams(params) && is
 const agentProviderKinds = {
   kernel: true, codex: true, antigravity: true, pi: true, claude: true,
 } satisfies Record<AppProtocol.AgentProviderKind, true>;
+const isAgentProviderKind = (kind: unknown) => typeof kind === "string" && Object.hasOwn(agentProviderKinds, kind);
 const agentCreateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&
-  typeof params.providerKind === "string" && Object.hasOwn(agentProviderKinds, params.providerKind);
+  isAgentProviderKind(params.providerKind);
 const agentUpdateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&
   Number.isSafeInteger(params.expectedDefinitionRevision) && Number(params.expectedDefinitionRevision) >= 0 &&
   (params.expectedMetadataRevision === undefined || params.expectedMetadataRevision === null || (Number.isSafeInteger(params.expectedMetadataRevision) && Number(params.expectedMetadataRevision) >= 0));
@@ -166,6 +171,10 @@ const turnInput = (value: unknown) => {
   if (type === "externalPermission") {
     return isRecord(response) && (response.type === "cancelled" ||
       (response.type === "selectedOption" && hasString(response, "optionId")));
+  }
+  if (type === "form") {
+    return isRecord(response) && (response.type === "cancelled" ||
+      (response.type === "submitted" && isRecord(response.values)));
   }
   return type === "question" || type === "sandboxApproval" || type === "dynamicToolResult";
 };

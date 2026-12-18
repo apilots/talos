@@ -71,3 +71,26 @@ fn unknown_provider_is_rejected_at_the_transport_boundary() {
             .is_code(talos_error::ErrorCode::InvalidRequest)
     );
 }
+
+#[test]
+fn provider_reason_is_optional_across_worker_and_json_boundaries() {
+    use talos_types::{AgentProviderAvailability, AgentProviderUnavailableReason};
+    for unavailable_reason in [None, Some(AgentProviderUnavailableReason::MissingCli)] {
+        let item = AgentProviderAvailability {
+            provider_kind: AgentProviderKind::Codex,
+            available: false,
+            unavailable_reason,
+        };
+        let wire = gen::encode_agent_provider_availability_infallible(item.clone());
+        assert_eq!(gen::decode_agent_provider_availability(wire).unwrap(), item);
+        let json = serde_json::to_value(&item).unwrap();
+        assert_eq!(
+            json.get("unavailableReason").is_some(),
+            unavailable_reason.is_some()
+        );
+        assert_eq!(
+            serde_json::from_value::<AgentProviderAvailability>(json).unwrap(),
+            item
+        );
+    }
+}

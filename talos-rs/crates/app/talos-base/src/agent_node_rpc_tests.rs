@@ -374,6 +374,19 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     })
     .await
     .unwrap();
+    let ticket = nodes
+        .issue_worker_enrollment(&Actor::regular("owner"))
+        .await
+        .unwrap();
+    let personal = client
+        .redeem_worker_enrollment(&ticket.code, "Personal computer")
+        .await
+        .unwrap();
+    assert_eq!(personal.node.owner_user_id.as_deref(), Some("owner"));
+    assert!(client
+        .redeem_worker_enrollment(&ticket.code, "Replay")
+        .await
+        .is_err());
     let resources = AgentSessionDataClient::connect(
         &format!("https://{address}"),
         agent_client::AgentTlsTrust::Certificate(certificate_pem.as_bytes().to_vec()),

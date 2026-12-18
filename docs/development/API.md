@@ -89,6 +89,20 @@ Computer reachability. Installing or removing a CLI on the Worker's existing
 publishes a definition change or reconnects. Use `agent/read` for the current
 definition or `agentProvider/list` for default launch commands.
 
+An unavailable entry in `agentProvider/list` may carry `unavailableReason`.
+Older Workers omit it. Ready entries omit it as well. Settings can inspect any
+entry, while creation requires an available provider. The default route checks
+the original CLI on the Worker PATH, even when a cached adapter exists.
+Discovery, adapter installation and launch share the filtered executable path
+captured at Worker startup from configured entries, account shell discovery
+and the inherited PATH. Restart after adding a new directory to the shell PATH
+or creating a previously missing directory. A saved Agent's explicit launch
+PATH takes precedence for its availability check and launch.
+Personal Desktop, TUI and standalone Workers check missing npm adapters at
+startup and every 15 minutes in the background. The Worker prefers PATH and
+publishes pinned adapters under `$TALOS_HOME/tool-bin/acp`. Explicit launch
+commands bypass managed discovery. Antigravity uses the built-in `agy acp`.
+
 ### Personal Agent writes and recovery
 
 Agent management is coordinated by the Server for every Computer. AgentRef keeps the public Computer identity across management calls.
@@ -116,3 +130,25 @@ complete its write. When both writes committed, an identical retry returns the e
 identity to confirm the current definition and metadata before submitting
 any new changes. An identical delete can finish retiring the catalog entry
 after the Worker definition has already been removed.
+
+## Standalone Worker enrollment
+
+An authenticated `POST /v1/computers/enrollment` on the management Server takes
+no parameters. Its non-cacheable data contains a secret `code` and Unix-second
+`expiresAt`. Issuing a new code invalidates that account's previous code.
+The authoritative control plane holds only a digest and the issuing account ID
+for ten minutes. A Server restart invalidates pending codes. Issuance and
+redemption must reach the same Server instance.
+
+The standalone Worker calls `AgentNodeManagement.RedeemWorkerEnrollment` over
+trusted TLS with the code and its display name. The control plane consumes
+the code before creating a fresh outbound Computer owned by the issuer.
+The Worker saves its credential and registers as `Managed`. The Server owns
+the product session and sends Worker RPCs over the outbound Agent Connect
+stream. The account owns the Computer. Enrollment does not provision a Talo
+or give the Server control of the local systemd or launchd service.
+
+Desktop and TUI host their own product services and register as `Personal`.
+Only those hosts use Product Relay for cross-machine product requests.
+A failed or interrupted exchange may require a fresh code. Never log the
+code or pass it in a URL.

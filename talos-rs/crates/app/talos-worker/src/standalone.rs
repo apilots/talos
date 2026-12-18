@@ -3,6 +3,17 @@ use std::path::Path;
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+#[path = "standalone_enrollment.rs"]
+mod enrollment;
+
+/// Return false only when a fresh installation needs a one-time code.
+pub async fn setup_standalone(code: &str) -> TalosResult<bool> {
+    talos_upgrade::prepare_before_config_load()?;
+    let mut config = Config::load()?;
+    validate_standalone(&config)?;
+    enrollment::setup(&mut config, code).await
+}
+
 pub async fn run() -> TalosResult<()> {
     talos_upgrade::prepare_before_config_load().inspect_err(talos_logging::report_error)?;
     let config = Config::load().inspect_err(talos_logging::report_error)?;
@@ -12,14 +23,18 @@ pub async fn run() -> TalosResult<()> {
         .inspect_err(talos_logging::report_error)
 }
 
-async fn run_with_config(config: Config) -> TalosResult<()> {
+fn validate_standalone(config: &Config) -> TalosResult<()> {
     if config.agent_node.control_plane.is_some() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
             "Standalone Workers do not serve a control-plane listener",
         ));
     }
-    config.agent_node.validate(&config.gateway)?;
+    config.agent_node.validate(&config.gateway)
+}
+
+async fn run_with_config(config: Config) -> TalosResult<()> {
+    validate_standalone(&config)?;
     config.agent_node.runner.as_ref().ok_or_else(|| {
         TalosError::new(
             ErrorCode::InvalidRequest,

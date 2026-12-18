@@ -328,6 +328,9 @@ impl TurnService {
                 "Compaction cannot wait for user input.",
             ));
         };
+        let Some(model_ref) = &fact.execution_model else {
+            return Ok(());
+        };
         let completed_at = chrono::DateTime::from_timestamp(fact.record.event.occurred_at, 0)
             .ok_or_else(|| TalosError::internal("Worker compaction timestamp is invalid."))?;
         let timezone_name = self.execution.sessions.kernel_timezone();
@@ -341,9 +344,7 @@ impl TurnService {
                     fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
                 ),
                 kind: ModelUsageKind::Compact,
-                model_ref: fact.execution_model.clone().ok_or_else(|| {
-                    TalosError::internal("Worker compaction model selection is missing.")
-                })?,
+                model_ref: model_ref.clone(),
                 usage: metrics.usage.clone(),
                 usage_available: metrics.usage.is_available(),
                 timezone: timezone_name,
@@ -558,3 +559,7 @@ fn profile_stop_reason(stop_reason: AgentStopReason) -> talos_types::talos::Stop
         AgentStopReason::TransferUnresolved => talos_types::talos::StopReason::TransferUnresolved,
     }
 }
+
+#[cfg(test)]
+#[path = "completion_tests.rs"]
+mod tests;

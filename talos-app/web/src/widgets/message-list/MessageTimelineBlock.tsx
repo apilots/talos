@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { PendingUserAction } from "@talos/sdk-browser";
 import { LoaderCircle, MessageCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,8 +25,6 @@ interface MessageTimelineBlockProps {
   helpfulLabel: string;
   renderResponseActions?: (standalone: boolean) => ReactNode;
   notHelpfulLabel: string;
-  pendingUserAction?: PendingUserAction;
-  renderUserAction?: (action: PendingUserAction) => ReactNode;
   showWaitingIndicator?: boolean;
   liveUpdatesPaused?: boolean;
 }
@@ -42,8 +39,6 @@ export function MessageTimelineBlock({
   helpfulLabel,
   renderResponseActions,
   notHelpfulLabel,
-  pendingUserAction,
-  renderUserAction,
   showWaitingIndicator = true,
   liveUpdatesPaused = false,
 }: MessageTimelineBlockProps) {
@@ -124,21 +119,17 @@ export function MessageTimelineBlock({
                     </TimelineRailRow>
                   ) : null;
                 }
-                const action = pendingUserAction?.itemId === row.itemId ? pendingUserAction : undefined;
-                const panel = action && renderUserAction?.(action);
-                const permission = action?.params.type === "externalPermission" && action.params.params;
-                const repeatedPrompt = panel && permission && row.kind === "tool_call" &&
-                  (row.prompt === permission.title || row.prompt === permission.description);
                 return (
                   <TimelineStep
-                    item={repeatedPrompt ? { ...row, prompt: undefined } : row} itemKey={itemKey} key={itemKey} live={live}
+                    item={row}
+                    itemKey={itemKey}
+                    key={itemKey}
+                    live={live}
                     onToolOpen={row.kind === "tool_call" && activeTools.has(row) ? () => {
                       // Keep the inspected row mounted on settlement without opening a collapsed rail.
                       setInspectedTools((current) => current.has(row.itemId) ? current : new Set([...current, row.itemId]));
                     } : undefined}
-                  >
-                    {panel}
-                  </TimelineStep>
+                  />
                 );
               })}
               {showWorkingIndicator ? (

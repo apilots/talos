@@ -153,7 +153,9 @@ impl RegistrationGuard {
         tool_name: &str,
     ) -> TalosResult<()> {
         let registration_only = self.resolve(context, call_id).await?;
-        if registration_only && !matches!(tool_name, "automation" | "AskUserQuestion") {
+        if registration_only
+            && !matches!(tool_name, "automation" | "AskUserQuestion" | "AskUserForm")
+        {
             return Err(TalosError::new(ErrorCode::PermissionDenied, "This Turn only registers automation or asks for missing instructions. Task execution starts after the cancellation window."));
         }
         Ok(())

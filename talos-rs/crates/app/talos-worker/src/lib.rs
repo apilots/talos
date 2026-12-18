@@ -15,6 +15,8 @@ mod memory_reflection;
 pub mod metrics;
 mod output_logs;
 mod provider;
+#[cfg(feature = "acp-provisioning")]
+mod provisioning;
 mod registration;
 mod resource_binding;
 mod resource_tools;
@@ -38,7 +40,7 @@ pub(crate) use provider::create_llm_provider;
 pub use registration::RegisteredWorker;
 pub use rpc_host::WorkerRpcHost;
 pub use runtime::{TalosWorker, TalosWorkerResources};
-pub use standalone::run as run_standalone;
+pub use standalone::{run as run_standalone, setup_standalone};
 
 pub use talos_browser::run_stdio as run_browser_mcp;
 

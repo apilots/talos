@@ -12,7 +12,7 @@ from unittest.mock import patch
 from harbor.models.model_api_format import ModelApiFormat
 from harbor.utils.trajectory_validator import TrajectoryValidator
 
-from arena_agent import VERSION, CustomAgent, download, talos_environment
+from arena_agent import VERSION, CustomAgent, download, installation_command, talos_environment
 import payload
 
 CATALOG = Path(__file__).resolve().parents[2] / "conf/talos.yaml"
@@ -30,6 +30,15 @@ class BenchmarkConfigTests(unittest.TestCase):
         model = next(item for item in config["llm"]["deepseek"]["models"]
                      if item["id"] == "deepseek-flash")
         self.assertEqual(model["reasoning_effort"], "max")
+
+
+class InstallationTests(unittest.TestCase):
+    def test_unattended_tui_installation(self):
+        with patch("arena_agent.VERSION", "0.1.20"):
+            self.assertIn("sh /tmp/talos/install.sh --version 0.1.20", installation_command("/tmp/talos"))
+        for version in ("0.1.21-SNAPSHOT", "0.1.21"):
+            with self.subTest(version=version), patch("arena_agent.VERSION", version):
+                self.assertIn(f"sh /tmp/talos/install.sh --tui --version {version}", installation_command("/tmp/talos"))
 
 
 class ConnectionTests(unittest.TestCase):

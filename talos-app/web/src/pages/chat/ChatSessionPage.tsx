@@ -10,6 +10,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ChatComposer,
   SessionClearConfirmationDialog,
+  UserActionDock,
   useChatSession,
   useConversationBlocks,
   useModelsQuery,
@@ -223,16 +224,6 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           onOpenFiles={isTaloSession && instance ? () => triggerTaloAction("files") : undefined}
           onOpenSettings={isTaloSession && instance ? () => triggerTaloAction("models") : undefined}
           taloMode={isTaloSession}
-          onUserActionSubmit={(response) => {
-            if (!pendingUserAction || !activeTurnId) {
-              return;
-            }
-            submitUserAction.mutate({
-              turnId: activeTurnId,
-              actionId: pendingUserAction.actionId,
-              response,
-            });
-          }}
           onRetryResponse={() => {
             autoScroll.followLatest();
             return retryResponse();
@@ -246,18 +237,6 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           showReconnectControls={showReconnectControls}
           streamError={streamError}
           topClearance={workerPhase != null && Boolean(instance)}
-          pendingUserAction={pendingUserAction}
-          userActionDisabled={
-            submitUserAction.isPending || pendingUserAction?.state !== "pending"
-          }
-          userActionError={
-            submitUserAction.error
-              ? userVisibleErrorMessage(
-                  submitUserAction.error,
-                  "Failed to submit the response.",
-                )
-              : undefined
-          }
           viewportRef={autoScroll.viewportRef}
         />
         <ChatTurnNavigation blocks={blocks} viewportRef={autoScroll.viewportRef} />
@@ -287,6 +266,28 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
               onOpenSwarm={(swarmId) => openWorkspaceWindow({ kind: "swarm", sessionId, swarmId })}
             />
           ) : null}
+          <UserActionDock
+            action={pendingUserAction}
+            disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}
+            error={
+              submitUserAction.error
+                ? userVisibleErrorMessage(
+                    submitUserAction.error,
+                    "Failed to submit the response.",
+                  )
+                : undefined
+            }
+            onSubmit={(response) => {
+              if (!pendingUserAction || !activeTurnId) {
+                return;
+              }
+              submitUserAction.mutate({
+                turnId: activeTurnId,
+                actionId: pendingUserAction.actionId,
+                response,
+              });
+            }}
+          />
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { AppProtocol, PendingUserAction } from "@talos/sdk-browser";
+import type { AppProtocol } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
 
 import type { ChatRenderBlock } from "@/shared/types/ui";
@@ -16,10 +16,8 @@ interface MessageListProps {
   emptyTitle: string;
   emptyDetail: string;
   actions?: ReactNode;
-  pendingUserAction?: PendingUserAction;
   renderTurnActions?: (turnId: string, standalone: boolean) => ReactNode;
   renderNotice?: (notice: AppProtocol.AgentSystemNotice) => ReactNode;
-  renderUserAction?: (action: PendingUserAction) => ReactNode;
   liveUpdatesPaused?: boolean;
 }
 
@@ -28,10 +26,8 @@ export function MessageList({
   emptyTitle,
   emptyDetail,
   actions,
-  pendingUserAction,
   renderNotice,
   renderTurnActions,
-  renderUserAction,
   liveUpdatesPaused,
 }: MessageListProps) {
   const { t } = useTranslation("chat");
@@ -77,8 +73,6 @@ export function MessageList({
               liveUpdatesPaused={liveUpdatesPaused}
               notHelpfulLabel={notHelpfulLabel}
               renderResponseActions={turnId && renderTurnActions ? (standalone) => renderTurnActions(turnId, standalone) : undefined}
-              pendingUserAction={pendingUserAction}
-              renderUserAction={renderUserAction}
               showWaitingIndicator={index >= lastUserIndex && !showingWaitStatus}
             />
           );
@@ -147,7 +141,6 @@ export function MessageList({
           </CopyableBlock>
         );
       })}
-      {pendingUserAction && !pendingUserAction.itemId ? renderUserAction?.(pendingUserAction) : null}
     </div>
   );
 }

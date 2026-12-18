@@ -56,19 +56,20 @@ verify_server_config_template() {
   fi
 }
 
-verify_tui_checksums() {
+verify_native() {
+  local package_dir="${PRODUCT_DIR}/$1"
+  local product="$2" binary="$3"
+  require_file "${package_dir}/Talos-${product}-*.tar.gz"
+  require_file "${package_dir}/SHA256SUMS"
   (
-    cd "${PRODUCT_DIR}/tui"
+    cd "${package_dir}"
     shasum -a 256 -c SHA256SUMS
   )
-}
-
-verify_tui() {
   local archive_path
-  archive_path="$(find "${PRODUCT_DIR}/tui" -maxdepth 1 -name "Talos-TUI-*.tar.gz" | head -n 1)"
+  archive_path="$(find "${package_dir}" -maxdepth 1 -name "Talos-${product}-*.tar.gz" | head -n 1)"
   verify_archive_licenses "${archive_path}"
-  if ! tar -tzf "${archive_path}" | grep -E '^bin/talos$' >/dev/null; then
-    echo "Missing TUI binary in ${archive_path}" >&2
+  if ! tar -tzf "${archive_path}" | grep -Fx "bin/${binary}" >/dev/null; then
+    echo "Missing ${product} binary in ${archive_path}" >&2
     exit 1
   fi
   if [[ "$(basename "${archive_path}")" == *linux* ]] \
@@ -77,15 +78,15 @@ verify_tui() {
     exit 1
   fi
   if ! tar -tzf "${archive_path}" | grep -E '^conf/talos.yaml$' >/dev/null; then
-    echo "Missing TUI config template in ${archive_path}" >&2
+    echo "Missing ${product} config template in ${archive_path}" >&2
     exit 1
   fi
   if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/sqlite/.+\.sql$' >/dev/null; then
-    echo "Missing TUI SQLite migrations in ${archive_path}" >&2
+    echo "Missing ${product} SQLite migrations in ${archive_path}" >&2
     exit 1
   fi
   if ! tar -tzf "${archive_path}" | grep -E '^conf/migrations/postgres/README.md$' >/dev/null; then
-    echo "Missing TUI PostgreSQL migration placeholder in ${archive_path}" >&2
+    echo "Missing ${product} PostgreSQL migration placeholder in ${archive_path}" >&2
     exit 1
   fi
 }
@@ -178,10 +179,10 @@ case "${VERIFY_TARGET}" in
     verify_server_config_template
     ;;
   tui)
-    require_file "${PRODUCT_DIR}/tui/Talos-TUI-*.tar.gz"
-    require_file "${PRODUCT_DIR}/tui/SHA256SUMS"
-    verify_tui
-    verify_tui_checksums
+    verify_native tui TUI talos
+    ;;
+  worker)
+    verify_native worker Worker talos-worker
     ;;
   desktop-mac)
     require_file "${PRODUCT_DIR}/desktop-mac/Talos-*.dmg"
@@ -198,8 +199,6 @@ case "${VERIFY_TARGET}" in
     ;;
   all)
     require_file "${PRODUCT_DIR}/server/Talos-Server-*.tar.gz"
-    require_file "${PRODUCT_DIR}/tui/Talos-TUI-*.tar.gz"
-    require_file "${PRODUCT_DIR}/tui/SHA256SUMS"
     require_file "${PRODUCT_DIR}/desktop-mac/Talos-*.dmg"
     require_file "${PRODUCT_DIR}/desktop-linux/Talos-*.AppImage"
     require_file "${PRODUCT_DIR}/desktop-linux/SHA256SUMS"
@@ -208,8 +207,8 @@ case "${VERIFY_TARGET}" in
       shasum -a 256 -c SHA256SUMS
     )
     verify_server_config_template
-    verify_tui
-    verify_tui_checksums
+    verify_native tui TUI talos
+    verify_native worker Worker talos-worker
     verify_macos_app_server
     verify_linux_app_server
 

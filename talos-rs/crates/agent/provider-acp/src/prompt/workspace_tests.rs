@@ -59,3 +59,153 @@ fn binding_omits_empty_revisions_and_reads_legacy_nulls() {
         Some("v1")
     );
 }
+
+#[test]
+fn native_title_preserves_literal_workspace_tags_and_strips_injected_framing() {
+    for literal in [
+        "Fix <talos-workspace> tag",
+        "Keep <talos-workspace>x</talos-workspace>",
+    ] {
+        assert_eq!(native_title(literal).as_deref(), Some(literal));
+
+        let with_plain_fallback =
+            format!("{literal}\n\n<talos-workspace>\n# Bootstrap:\n</talos-workspace>");
+        assert_eq!(native_title(&with_plain_fallback).as_deref(), Some(literal));
+
+        let with_flattened_resource = format!(
+            "{WORKSPACE_URI}{literal}\n<context ref=\"{WORKSPACE_URI}\">{WORKSPACE_MARKER}memory</talos-workspace></context>"
+        );
+        assert_eq!(
+            native_title(&with_flattened_resource).as_deref(),
+            Some(literal)
+        );
+    }
+
+    assert_eq!(
+        native_title(&format!(
+            "{WORKSPACE_MARKER}\n# Bootstrap: workspace\n</talos-workspace>"
+        )),
+        None
+    );
+    assert_eq!(native_title(&format!("{WORKSPACE_URI} only link")), None);
+    assert_eq!(native_title("# Bootstrap: workspace instructions"), None);
+}
+
+struct EmptyMemoryReader;
+
+impl talos_memory::UserWorkspaceMemoryReader for EmptyMemoryReader {
+    fn read<'a>(
+        &'a self,
+        _scope: &'a talos_memory::MemoryScope,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = talos_error::TalosResult<talos_memory::UserWorkspaceMemorySnapshot>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async {
+            let template = talos_memory::UserWorkspaceMemoryDocument::template(
+                talos_memory::UserWorkspaceMemoryProducer::new(
+                    talos_memory::MemoryAgentId::parse("agent-1").unwrap(),
+                    0,
+                ),
+            )
+            .unwrap();
+            Ok(talos_memory::UserWorkspaceMemorySnapshot::Missing { template })
+        })
+    }
+
+    fn get_entry<'a>(
+        &'a self,
+        _scope: &'a talos_memory::MemoryScope,
+        _key: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = talos_error::TalosResult<
+                        Option<talos_memory::UserWorkspaceMemoryEntry>,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn list_entries<'a>(
+        &'a self,
+        _scope: &'a talos_memory::MemoryScope,
+        _query: talos_memory::UserWorkspaceMemoryEntryQuery,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = talos_error::TalosResult<Vec<talos_memory::UserWorkspaceMemoryEntry>>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+#[tokio::test]
+async fn system_prompt_preserves_delivered_instructions_revision_across_unapplied_identity_edits() {
+    let dir = std::env::temp_dir().join(format!(
+        "talos-acp-workspace-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let identity = dir.join("IDENTITY.md");
+    std::fs::write(&identity, "Act as v1.").unwrap();
+
+    let session = AgentSessionContext {
+        workspace: talos_config::EffectiveWorkspace {
+            workspace_id: "ws-1".into(),
+            user_id: "user-1".into(),
+            root: dir.clone(),
+        },
+        agent_id: "agent-1".into(),
+        session_id: "session-1".into(),
+        definition: None,
+    };
+
+    let delivered_v1 = session_instructions(&session, true)
+        .await
+        .unwrap()
+        .as_deref()
+        .map(instructions_fingerprint);
+    assert!(delivered_v1.is_some());
+
+    // Edit IDENTITY.md without refreshing the live native session first (e.g. deferred
+    // while background work is active): append_updates must preserve the delivered v1
+    // fingerprint rather than marking v2 as already delivered.
+    std::fs::write(&identity, "Act as v2.").unwrap();
+    let mut prompt = Vec::new();
+    let revision = append_updates(
+        &mut prompt,
+        &session,
+        &EmptyMemoryReader,
+        &ContextRevision::default(),
+        delivered_v1.as_deref(),
+        &schema::PromptCapabilities::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(revision.instructions, delivered_v1);
+    assert!(prompt.is_empty());
+
+    let latest_v2 = session_instructions(&session, true)
+        .await
+        .unwrap()
+        .as_deref()
+        .map(instructions_fingerprint);
+    assert_ne!(latest_v2, delivered_v1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

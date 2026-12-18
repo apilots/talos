@@ -270,14 +270,14 @@ jobs:
           - name: Server WebUI linux-amd64
             artifact_name: talos-server-webui-linux-amd64
             runner: ubuntu-24.04
-            build_target: server-webui
+            build_target: server
             product_subdir: server
           - name: Server WebUI linux-arm64
             artifact_name: talos-server-webui-linux-arm64
             runner: ubuntu-24.04-arm
-            build_target: server-webui
+            build_target: server
             product_subdir: server
-          - name: TUI linux-amd64
+          - name: TUI and Worker linux-amd64
             install_platform: linux
             install_arch: amd64
             artifact_name: talos-tui-linux-amd64
@@ -285,7 +285,7 @@ jobs:
             container_image: rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
             build_target: tui
             product_subdir: tui
-          - name: TUI linux-arm64
+          - name: TUI and Worker linux-arm64
             install_platform: linux
             install_arch: arm64
             artifact_name: talos-tui-linux-arm64
@@ -293,7 +293,7 @@ jobs:
             container_image: rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
             build_target: tui
             product_subdir: tui
-          - name: TUI macOS ARM64
+          - name: TUI and Worker macOS ARM64
             install_platform: macos
             install_arch: arm64
             artifact_name: talos-tui-macos-arm64
@@ -374,6 +374,14 @@ jobs:
           CARGO_NET_OFFLINE: "true"
         run: ./build.sh "${{ matrix.build_target }}"
 
+      - name: Build standalone Worker for the same architecture
+        if: ${{ matrix.build_target == 'tui' }}
+        env:
+          PROFILE: release
+          WORKER_PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          CARGO_NET_OFFLINE: "true"
+        run: ./build.sh worker
+
       - name: Verify the build preserved the validated dependency graph
         run: |
           test "$(shasum -a 256 talos-rs/Cargo.lock | cut -d ' ' -f 1)" = "$VALIDATED_LOCK_SHA256"
@@ -390,7 +398,7 @@ jobs:
         with:
           tool: just
 
-      - name: Verify native TUI installation
+      - name: Verify native TUI and Worker installation
         if: ${{ matrix.build_target == 'tui' }}
         env:
           TUI_INSTALL_PRODUCT_DIR: ${{ github.workspace }}/dist/products/release
@@ -408,6 +416,17 @@ jobs:
             talos-e2e/reports/15_tui_install/01_native_install/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Upload standalone Worker package
+        if: ${{ matrix.build_target == 'tui' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: talos-worker-${{ matrix.install_platform }}-${{ matrix.install_arch }}
+          path: |
+            dist/products/release/worker/*.tar.gz
+            dist/products/release/worker/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload product artifact
         uses: actions/upload-artifact@v4
@@ -849,11 +868,11 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .release-tools
-          sparse-checkout: deploy/install/tests/release_assets_test.sh
+          sparse-checkout: deploy/install/tests
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Test final TUI release assets
+      - name: Test final TUI and Worker release assets
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: .release-tools/deploy/install/tests/release_assets_test.sh release-assets "${RELEASE_VERSION}"

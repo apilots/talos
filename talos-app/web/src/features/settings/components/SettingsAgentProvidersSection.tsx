@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Monitor } from "lucide-react";
+import { Monitor, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentProviderDefaults, ModelListResponse } from "@talos/sdk-browser";
@@ -19,7 +19,9 @@ export function SettingsAgentProvidersSection() {
   const { selected, selectedId, scope } = useComputers();
   const [kind, setKind] = useState<AgentProviderBrand>("kernel");
   const providers = useAgentProviders(selectedId, Boolean(selected?.available));
-  const available = selected?.available && providers.data?.data.some(p => p.providerKind === kind && p.available);
+  const provider = providers.data?.data.find(p => p.providerKind === kind);
+  const available = selected?.available && provider?.available;
+  const cli = { kernel: "Talos", codex: "codex", claude: "claude", antigravity: "agy", pi: "pi" }[kind];
   const catalog = useModelsQuery(available ? selectedId : "", undefined, kind === "kernel" ? undefined : kind);
   const queryKey = ["talos", scope, "agent-providers-config", selectedId];
   const config = useQuery({
@@ -27,7 +29,8 @@ export function SettingsAgentProvidersSection() {
     queryFn: () => getAgentProvidersConfig(selectedId),
     enabled: Boolean(selectedId && selected?.available),
   });
-  const error = config.error ?? providers.error ?? catalog.error;
+  const error = config.error ?? providers.error ?? (available ? catalog.error : null);
+  const reason = provider?.unavailableReason ?? "unknown";
   return <section className="max-w-2xl space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <span className="flex min-w-0 items-center gap-2 text-sm text-muted">
@@ -35,12 +38,19 @@ export function SettingsAgentProvidersSection() {
         <span className="truncate" title={selected?.displayName}>{t("settings:providerDefaultsScope", { computer: selected?.displayName })}</span>
       </span>
       <div className="w-48 max-w-full">
-        <AgentProviderSelect providers={providers.data?.data} value={kind} onChange={setKind} disabled={!selected?.available} />
+        <AgentProviderSelect allowUnavailable value={kind} onChange={setKind} disabled={!selected?.available} />
       </div>
     </div>
+    {selected?.available && error && <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(error, t("providersFailed"))}</p>}
     {!selected?.available ? <p className="text-sm text-muted">{t("offline")}</p>
-      : error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(error, t("providersFailed"))}</p>
-      : !available || !catalog.data || !config.data ? <p className="text-sm text-muted">{t(catalog.isFetching || providers.isLoading || config.isLoading ? "loading" : "unavailable")}</p>
+      : providers.error ? null
+      : !providers.data ? <p className="text-sm text-muted">{t(providers.isFetching ? "loading" : "unavailable")}</p>
+      : !available && reason === "missingCli" ? <p role="status" className="flex items-start gap-2 text-sm text-warning">
+        <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+        {t("providerWarning.missingCli", { cli })}
+      </p>
+      : !available ? <p role="status" className="text-sm text-muted">{t(`providerWarning.${reason}`, { cli })}</p>
+      : !error && (!catalog.data || !config.data) ? <p className="text-sm text-muted">{t(catalog.isFetching || config.isLoading ? "loading" : "unavailable")}</p>
       : null}
     {selectedId && selected?.available && config.data && !config.error && (available || config.data.config[kind]) &&
       <Defaults key={JSON.stringify([queryKey, kind, config.data.config])} scope={scope} queryKey={queryKey}

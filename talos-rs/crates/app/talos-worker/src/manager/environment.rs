@@ -83,9 +83,18 @@ impl WorkerEnvironment for Manager {
                     AgentProviderKind::Claude,
                 ]
                 .into_iter()
-                .map(|provider_kind| AgentProviderAvailability {
-                    provider_kind,
-                    available: crate::definitions::default_provider_installed(provider_kind),
+                .map(|provider_kind| {
+                    // Server-only environments expose the kernel catalog without Agent management.
+                    let unavailable_reason = match &self.definitions {
+                        Some(agents) => agents.unavailable_reason(provider_kind),
+                        None if provider_kind == AgentProviderKind::Kernel => None,
+                        None => Some(AgentProviderUnavailableReason::NotBundled),
+                    };
+                    AgentProviderAvailability {
+                        provider_kind,
+                        available: unavailable_reason.is_none(),
+                        unavailable_reason,
+                    }
                 })
                 .collect(),
             })

@@ -7,9 +7,10 @@ Append evidence to an existing rule, correct errors in place, and add a rule onl
 
 ## Releases
 
-**When cutting a release branch, move `main` to the next snapshot.**
+**Prepare the formal version on `main` before branching and advance to the next snapshot only after publication succeeds.**
 
 - After v0.1.20 shipped, [main](https://github.com/apilots/talos/blob/2dd17d138b7436df6836f76f005922156e646ece/talos-rs/Cargo.toml) still declared `0.1.20-SNAPSHOT`. It should have declared `0.1.21-SNAPSHOT`. Seen 1× (2026-12-07).
+- The v0.1.20 preparation commit landed only on the release branch. The next Notes generator rejected the missing ancestry. Seen 1× (2026-12-15).
 
 ## Local development
 

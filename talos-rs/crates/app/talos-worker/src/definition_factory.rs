@@ -3,6 +3,7 @@ use super::runtime::WorkerSkillRootsResolver;
 use crate::manager::plugins::PluginManagerService;
 use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
 use agent_protocol::AttachmentReader;
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 use talos_agent::{create_agent_harness, AgentDefinition, AgentProvider, AgentUserContentKind};
 use talos_agent_provider_kernel::{
@@ -14,8 +15,27 @@ use talos_llm_provider::LlmProviderRouter;
 use talos_tools::ToolRegistry;
 use talos_types::AgentProviderKind;
 
+/// Default providers run before a specific Agent workspace is selected.
+/// Exclude implicit entries from every workspace and forward only PATH.
+pub(crate) fn provider_environment(
+    config: &Config,
+    tool_environment: &talos_tools::WorkerToolEnvironment,
+) -> BTreeMap<String, String> {
+    let paths = config.talos_paths();
+    let roots: Vec<_> = config
+        .workspaces
+        .definitions
+        .iter()
+        .map(|workspace| workspace.resolved_root_prefix(&paths))
+        .collect();
+    let mut roots: Vec<_> = roots.iter().map(|root| root.as_path()).collect();
+    roots.push(std::path::Path::new(&config.agent.kernel.workspace_dir));
+    BTreeMap::from([("PATH".into(), tool_environment.executable_path(&roots))])
+}
+
 #[derive(Clone)]
 pub(crate) struct DefinitionFactory {
+    pub provider_env: BTreeMap<String, String>,
     pub config: Arc<RwLock<Config>>,
     pub llm_provider_router: Arc<dyn LlmProviderRouter>,
     pub tool_registry: Arc<ToolRegistry>,
@@ -29,6 +49,23 @@ pub(crate) struct DefinitionFactory {
     pub browser: Arc<talos_browser::BrowserRuntime>,
 }
 impl DefinitionFactory {
+    pub(crate) fn launch_environment(
+        &self,
+        launch: &ExternalAgentLaunchConfig,
+    ) -> BTreeMap<String, String> {
+        let mut env = self.provider_env.clone();
+        for (key, value) in &launch.env {
+            // Windows applies environment overrides case-insensitively.
+            let key = if cfg!(windows) && key.eq_ignore_ascii_case("PATH") {
+                "PATH"
+            } else {
+                key
+            };
+            env.insert(key.to_owned(), value.clone());
+        }
+        env
+    }
+
     pub fn prepare(
         &self,
         definition: talos_agent::AgentDefinition,
@@ -46,7 +83,13 @@ impl DefinitionFactory {
             feature = "acp-claude"
         ))]
         if let Some(provider) = self.prepare_acp(config, kind, launch)? {
-            let generate_title = provider.title_generator();
+            let generate_title = match kind {
+                #[cfg(feature = "acp-pi")]
+                AgentProviderKind::Pi => {
+                    crate::session_title::from_user_input(self.execution_store.clone())
+                }
+                _ => provider.title_generator(),
+            };
             return Ok(self.assemble(definition, provider, prepare_config, generate_title));
         }
 
@@ -98,11 +141,22 @@ impl DefinitionFactory {
                 "External Agent command must not be empty when configured.",
             ));
         }
-        create(AcpProviderParams {
+        let env = self.launch_environment(launch);
+        #[cfg(feature = "acp-provisioning")]
+        let env = if let Some(adapter) =
+            crate::provisioning::adapter(kind).filter(|_| launch.command.is_none())
+        {
+            let mut env = env;
+            adapter.extend_path(&config.talos_paths().talos_home, &mut env);
+            env
+        } else {
+            env
+        };
+        let params = AcpProviderParams {
             provider_id: provider_id.into(),
             command: launch.command.clone().unwrap_or_default(),
             args: launch.args.clone(),
-            env: launch.env.clone(),
+            env,
             state_root: config.talos_paths().data_dir.join("acp"),
             file_limits: config.storage.files.limits.clone(),
             save_file: Arc::new({
@@ -118,8 +172,8 @@ impl DefinitionFactory {
                 move |context| Ok(bindings.file_resources(context)?.attachment_reader)
             }),
             memory_reader: self.user_workspace_memory.clone(),
-        })
-        .map(Some)
+        };
+        create(params).map(Some)
     }
 
     fn prepare_kernel(

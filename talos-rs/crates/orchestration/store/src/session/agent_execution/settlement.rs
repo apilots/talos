@@ -45,7 +45,7 @@ async fn update_execution_usage(
         .saturating_add(u64::from(normal_turn));
     let mut usage: talos_types::SessionUsage = row.json_col("usage_json", "Session usage")?;
     usage.tokens.accumulate(&metrics.usage);
-    if let Some(context) = metrics.context.filter(|_| normal_turn) {
+    if let Some(context) = metrics.context {
         usage.context = Some(context);
     }
     let usage_json = encode_json(&usage, "Session usage")?;
@@ -82,4 +82,73 @@ async fn update_execution_usage(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::SessionStore;
+    use crate::sqlite_helpers::file_backed_session_store;
+    use crate::test_support::test_session_record;
+    use talos_storage::Storage;
+    use talos_types::{ContextUsage, TokenUsage};
+
+    #[tokio::test]
+    async fn update_compacted_session_updates_context_when_present_and_preserves_when_absent() {
+        let mut record = test_session_record("session-compact");
+        let initial_context = ContextUsage::new(40, 100, 80, 1);
+        record.usage.context = initial_context;
+        let (store, storage, _dir) = file_backed_session_store("settlement.db", &record).await;
+
+        let updated_context = ContextUsage::new(12, 100, 80, 20);
+        let mut tx = storage.begin_transaction().await.unwrap();
+        update_compacted_session(
+            tx.as_mut(),
+            "session-compact",
+            talos_agent_api::AgentRunMetrics {
+                usage: TokenUsage {
+                    input_tokens: 3,
+                    output_tokens: 2,
+                    total_tokens: 5,
+                    ..Default::default()
+                },
+                context: updated_context.clone(),
+                ..Default::default()
+            },
+            20,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let reloaded = store
+            .get_session_record("session-compact")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(reloaded.usage.context, updated_context);
+        assert_eq!(reloaded.message_count, 0);
+        assert_eq!(reloaded.latest_turn_seq, 0);
+
+        let mut tx = storage.begin_transaction().await.unwrap();
+        update_compacted_session(
+            tx.as_mut(),
+            "session-compact",
+            talos_agent_api::AgentRunMetrics {
+                context: None,
+                ..Default::default()
+            },
+            30,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let preserved = store
+            .get_session_record("session-compact")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(preserved.usage.context, updated_context);
+    }
 }

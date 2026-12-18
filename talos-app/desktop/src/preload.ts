@@ -6,7 +6,22 @@ import type { TalosDesktopBridge, TalosRuntimeState } from "./ipc";
 import { TALOS_IPC } from "./ipc";
 import type { AppProtocol } from "@talos/sdk-core";
 
+import type { DesktopUpdate } from "../../shared/desktop-updates";
+
 const bridge: TalosDesktopBridge = {
+  updates: {
+    check: async () => {
+      unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateCheck));
+    },
+    install: async locale => {
+      unwrapTalosApiResponse<null>(await ipcRenderer.invoke(TALOS_IPC.updateInstall, locale));
+    },
+    onChange: handler => {
+      const listener = (_event: IpcRendererEvent, state: DesktopUpdate) => handler(state);
+      ipcRenderer.on(TALOS_IPC.updateChanged, listener);
+      return () => { ipcRenderer.off(TALOS_IPC.updateChanged, listener); };
+    },
+  },
   preview: {
     prepareCloud: (request, actorCredentials, computerId) => ipcRenderer.invoke(TALOS_IPC.previewPrepareCloud, request, actorCredentials, computerId)
       .then(response => unwrapTalosApiResponse<AppProtocol.FilePreviewDescriptor>(response)),

@@ -18,6 +18,18 @@ pub struct AgentRef {
     pub agent_id: String,
 }
 
+/// Default launch prerequisites on the selected Worker. Never expose host paths.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub enum AgentProviderUnavailableReason {
+    NotBundled,
+    MissingCli,
+    MissingNode,
+    MissingNpm,
+    MissingAdapter,
+}
+
 /// Provider execution support on the selected Worker, independent of account state.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -25,6 +37,9 @@ pub struct AgentRef {
 pub struct AgentProviderAvailability {
     pub provider_kind: AgentProviderKind,
     pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unavailable_reason: Option<AgentProviderUnavailableReason>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

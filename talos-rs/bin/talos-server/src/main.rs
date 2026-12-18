@@ -22,6 +22,21 @@ async fn main() {
         std::process::exit(2);
     }
 
+    let _home = match talos_base::LocalProduct::Server.enter() {
+        Ok(talos_base::ClientAccess::Granted(lease)) => lease,
+        Ok(
+            talos_base::ClientAccess::RequiresVersion(version)
+            | talos_base::ClientAccess::RequiresHostUpgrade(version),
+        ) => {
+            eprintln!("This data directory requires Talos Server {version} or later.");
+            std::process::exit(78);
+        }
+        Ok(talos_base::ClientAccess::Busy(version)) => {
+            eprintln!("Stop Talos {version} before upgrading this data directory.");
+            std::process::exit(78);
+        }
+        Err(error) => talos_base::exit_with_error("Server startup failed", error),
+    };
     if let Err(error) = talos_base::run_server().await {
         talos_base::exit_with_error("talos-server error", error);
     }

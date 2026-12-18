@@ -12,6 +12,8 @@ use talos_types::{
     AgentUserContent, ExternalPermissionResponse, UserActionResponse, UserPermissionMode,
 };
 
+#[path = "acp_capability_tests.rs"]
+mod capability;
 #[path = "acp_file_tests.rs"]
 mod files;
 #[path = "acp_replay_tests.rs"]
@@ -32,6 +34,10 @@ impl Fixture {
     }
 
     async fn with_fixture(script: &str) -> Self {
+        Self::with_provider(|home, log| make_provider(home, log, script)).await
+    }
+
+    async fn with_provider(setup: impl FnOnce(&Path, &Path) -> AcpProvider) -> Self {
         let home = tempfile::tempdir().unwrap();
         let workspace_base = home.path().join("workspaces");
         let config = Config::default()
@@ -49,7 +55,7 @@ impl Fixture {
         .await
         .unwrap();
         let log = home.path().join("native.jsonl");
-        let provider = make_provider(home.path(), &log, script);
+        let provider = setup(home.path(), &log);
         let journal = Arc::new(
             talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
                 .await
@@ -94,11 +100,14 @@ impl Fixture {
     }
 
     fn requests(&self) -> Vec<serde_json::Value> {
-        std::fs::read_to_string(&self.log)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+        match std::fs::read_to_string(&self.log) {
+            Ok(content) => content
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => panic!("failed reading {}: {error}", self.log.display()),
+        }
     }
 
     fn methods(&self) -> Vec<String> {
@@ -205,6 +214,16 @@ fn fork_params(
 }
 
 fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
+    make_provider_with(home, log, script, &[], false)
+}
+
+fn make_provider_with(
+    home: &Path,
+    log: &Path,
+    script: &str,
+    extra_args: &[&str],
+    strict_files: bool,
+) -> AcpProvider {
     let create = if script == "agy.py" {
         AcpProvider::with_v1_fallback
     } else {
@@ -213,39 +232,45 @@ fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agent/provider-acp/tests/fixtures")
         .join(script);
+    let mut args = vec![
+        script.to_string_lossy().into_owned(),
+        log.to_string_lossy().into_owned(),
+    ];
+    args.extend(extra_args.iter().map(|s| (*s).to_owned()));
     let params = AcpProviderParams {
         provider_id: "fixture".into(),
         command: "python3".into(),
-        args: vec![
-            script.to_string_lossy().into_owned(),
-            log.to_string_lossy().into_owned(),
-        ],
+        args,
         env: BTreeMap::new(),
         state_root: home.join("native-bindings"),
         file_limits: Default::default(),
-        save_file: Arc::new({
-            let saved = home.join("saved");
-            move |context, file, mime| {
-                assert_eq!(context.session_id, "session-1");
-                let path = saved.join(&file.filename);
-                Box::pin(async move {
-                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                    std::fs::File::create_new(&path).expect("save each artifact once");
-                    std::fs::write(path, &file.bytes).unwrap();
-                    Ok(talos_types::FileInfo {
-                        file_id: format!("saved-{}", file.filename),
-                        original_filename: file.filename,
-                        scope: talos_types::FileScope::Personal,
-                        mime_type: mime,
-                        size_bytes: file.bytes.len() as u64,
-                        tags: vec![],
-                        metadata: Default::default(),
-                        created_at: 1,
-                        updated_at: 1,
+        save_file: if strict_files {
+            Arc::new(|_, _, _| panic!("unexpected file save"))
+        } else {
+            Arc::new({
+                let saved = home.join("saved");
+                move |context, file, mime| {
+                    assert_eq!(context.session_id, "session-1");
+                    let path = saved.join(&file.filename);
+                    Box::pin(async move {
+                        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                        std::fs::File::create_new(&path).expect("save each artifact once");
+                        std::fs::write(path, &file.bytes).unwrap();
+                        Ok(talos_types::FileInfo {
+                            file_id: format!("saved-{}", file.filename),
+                            original_filename: file.filename,
+                            scope: talos_types::FileScope::Personal,
+                            mime_type: mime,
+                            size_bytes: file.bytes.len() as u64,
+                            tags: vec![],
+                            metadata: Default::default(),
+                            created_at: 1,
+                            updated_at: 1,
+                        })
                     })
-                })
-            }
-        }),
+                }
+            })
+        },
         attachment_reader: Arc::new(|_| panic!("unexpected file access")),
         memory_reader: Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
     };
@@ -468,8 +493,11 @@ async fn check_permission(fixture: Fixture, v2: bool) {
         ),
         (
             "form",
-            UserActionResponse::Question(talos_types::QuestionAnswer::SelectedOption {
-                option_id: "r".into(),
+            UserActionResponse::Form(talos_types::UserFormResponse::Submitted {
+                values: BTreeMap::from([(
+                    "color".into(),
+                    talos_types::UserFormValue::Single("r".into()),
+                )]),
             }),
             "color:r",
         ),

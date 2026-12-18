@@ -201,7 +201,7 @@ impl TurnService {
                     response,
                     UserActionResponse::SandboxApproval(
                         talos_types::SandboxApprovalDecision::Cancel
-                    )
+                    ) | UserActionResponse::Form(talos_types::UserFormResponse::Cancelled)
                 ) {
                     UserActionState::Cancelled
                 } else {

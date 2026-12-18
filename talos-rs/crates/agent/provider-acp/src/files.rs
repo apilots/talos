@@ -227,3 +227,7 @@ fn too_large() -> TalosError {
         "ACP Tool output exceeds the Turn file limits",
     )
 }
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;

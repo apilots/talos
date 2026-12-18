@@ -157,7 +157,7 @@ agent/provider-acp/src/
   session/turn.rs         # prompt delivery, acknowledgements and native events
   configuration.rs        # native models/options/capabilities
   permissions.rs          # apply launcher mappings to advertised Session modes
-  input.rs                # trusted context and rich input mapping
+  prompt/                 # authorized input, Session instructions and Workspace updates
   output.rs               # standard events, outcomes and updates
   interaction.rs          # permissions and user input mapping
   binding.rs              # private native binding and precise fork anchors
@@ -329,8 +329,11 @@ must not fabricate canonical Talos provenance.
   or certify installation, negotiation, account status or model availability.
 - `model/list` accepts an Agent ID for the bound conversation or a Provider kind
   for authorized discovery before creation. The selectors are mutually exclusive.
-  Live options take precedence over discovery. An empty catalog retains the
-  native default. Both Kernel and ACP expose `ModelInfo` and `ModelSelection`.
+  Live options take precedence over discovery. Agy and Pi can probe an
+  unprompted V1 Session when options are unavailable and close is supported.
+  Only successful probes are cached by launch, user and Workspace.
+  An empty catalog retains the native default. Both Kernel and ACP expose
+  `ModelInfo` and `ModelSelection`.
   The ACP Provider maps the opaque model ID and reasoning effort to native
   selectors. The model picker offers source selection only for multiple sources.
   `agentInput` declares supported attachments
@@ -411,7 +414,8 @@ Map every existing upper-level operation through its owning API. Extend a shared
 contract only for a concrete missing business operation with a real caller. Reuse
 domain types; no independent native RPC suite or JSON-encoded model selectors.
 
-These are adapter mappings, not guarantees about an installed binary.
+See the [ACP capability matrix](../docs-001-acp-capability-matrix/design.md)
+for per-adapter limits, verified versions and outstanding work.
 
 | Talos operation | ACP V2 | Negotiated V1 |
 | --- | --- | --- |
@@ -423,14 +427,20 @@ These are adapter mappings, not guarantees about an installed binary.
 | Tools and work | Tool updates, terminal output, child Sessions and targeted cancellation where advertised | Foreground tool updates and whole-prompt cancellation only |
 | Account and usage | Advertised authentication and quota, reported idle usage | Reported prompt usage and advertised auth status. No quota mapping |
 | Common inputs and output | Negotiated file, image and audio input. Inline Tool images and PDF resources | Same file checks. No video input or standalone binary assistant blocks |
-| Session title | Use the live Session's `session_info_update.title` | Same when reported |
+| Session title | Pi uses committed user text. Other Providers use `session_info_update.title` when reported. | Same policy |
 | Kernel-specific operations | No explicit compaction, Kernel skill selection, reflection or Dream | Same boundary |
 
-The Provider sends Workspace and Memory as an embedded resource when supported.
-Text-only Agents receive a marked context block after the user input. The Provider
-strips injected context from history previews and proposed titles. If no valid
-native title arrives, the first visible input captured before context injection
-supplies a fallback. The first lookup allows 500 ms for updates after idle. Later
+When supported, the Provider appends stable Workspace instructions to the
+native system prompt on create or resume. A forked child receives them on
+resume. Otherwise, new or changed instructions follow the user input.
+Memory changes use the same trailing resource or marked text fallback on
+both paths. The binding records revisions only after successful completion.
+The Provider strips injected context from history previews and proposed titles.
+Pi can truncate a flattened prompt inside the Workspace block. For Pi, the
+Worker derives the Talos title directly from committed user text using
+`deterministic_session_title`. Other Providers use native titles when available
+and fall back to the first visible input captured before context injection.
+The first lookup allows 500 ms for updates after idle. Later
 updates can be picked up at the next successful settlement on that attachment.
 The Worker retains the proposal without making a model call. Server applies it
 only to the default title of a Session with the matching visible completed Turn.

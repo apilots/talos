@@ -164,6 +164,17 @@ impl ProductNodeAccess {
         }
         self.read_computer(actor, request).await
     }
+    pub async fn issue_worker_enrollment(
+        &self,
+        actor: &Actor,
+    ) -> TalosResult<WorkerEnrollmentResponse> {
+        let _ = actor;
+        match &self.kind {
+            #[cfg(feature = "control-plane")]
+            ProductNodes::Server(server) => server.issue_worker_enrollment(actor).await,
+            ProductNodes::Computer { .. } => Err(unavailable()),
+        }
+    }
     pub async fn create_node(
         &self,
         actor: &Actor,

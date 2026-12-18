@@ -172,6 +172,60 @@ async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
 }
 
 #[tokio::test]
+async fn form_cancel_marks_user_action_state_cancelled_on_failed_turn() {
+    let agent_execution = Arc::new(RecordingAgentExecution::default());
+    *agent_execution.turn_errors_remaining.lock().unwrap() = 1;
+    let coordinator = Arc::new(RecordingAgentCoordinator);
+    let (service, _event_service, store, _message_queue) =
+        test_service_with_coordinator(agent_execution.clone(), coordinator).await;
+    create_test_session_record(store.clone()).await;
+    let pending_action = PendingUserAction {
+        action_id: "action-1".to_string(),
+        call_id: "call-1".to_string(),
+        item_id: Some("tool-original".to_string()),
+        state: UserActionState::Pending,
+        params: UserActionParams::Form(talos_types::UserFormParams {
+            title: "Deploy Config".into(),
+            description: None,
+            fields: vec![talos_types::UserFormField {
+                name: "confirm".into(),
+                label: "Confirm".into(),
+                description: None,
+                required: true,
+                kind: talos_types::UserFormFieldKind::Boolean { default: None },
+            }],
+        }),
+    };
+    seed_worker_fixture(
+        &service,
+        store.as_ref(),
+        agent_execution.as_ref(),
+        canonical_pending_action_events(pending_action, "tool-original", "AskUserForm"),
+    )
+    .await;
+    let response = UserActionResponse::Form(talos_types::UserFormResponse::Cancelled);
+
+    let accepted = service
+        .submit_user_action(
+            test_session(),
+            "turn-original",
+            "action-1",
+            response.clone(),
+            None,
+        )
+        .await
+        .expect("form cancel response should be accepted");
+    assert_eq!(accepted, UserActionState::Resuming);
+    wait_for_canonical_terminal(store.as_ref()).await;
+
+    let replay = service
+        .submit_user_action(test_session(), "turn-original", "action-1", response, None)
+        .await
+        .expect("replaying cancelled form response should return Cancelled");
+    assert_eq!(replay, UserActionState::Cancelled);
+}
+
+#[tokio::test]
 async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =

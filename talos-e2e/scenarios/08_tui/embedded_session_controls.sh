@@ -247,7 +247,7 @@ fi
 echo "CASE embedded_tui_session_controls_initial_turn PASS session_id=${session_id} message_count=${initial_message_count} model_selection=${initial_model_selection}"
 
 tui_send_command "${TUI_SESSION_NAME}" "/compact"
-if ! tui_wait_for_text "${TUI_SESSION_NAME}" "Session compaction completed" 480 0.25 "${PANE_SNAPSHOT}"; then
+if ! tui_wait_for_text "${TUI_SESSION_NAME}" "compaction completed" 480 0.25 "${PANE_SNAPSHOT}"; then
   dump_failure_context
   echo "CASE embedded_tui_session_controls_compact FAIL missing_tui_result session_id=${session_id}"
   exit 1

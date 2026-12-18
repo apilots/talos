@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 
@@ -31,6 +32,14 @@ def run(cluster):
 
     home = cluster.root / 'cached-host'
     env = cluster.config(home, {})
+    env['HOME'] = str(home)
+
+    def command(name, argv):
+        with (REPORT / f'{name}.log').open('wb') as diagnostic, (REPORT / f'{name}.stdout').open('wb') as output:
+            return subprocess.run(argv, executable=argv[0], env=env, stdout=output, stderr=diagnostic,
+                                  close_fds=False, timeout=45)
+
+    cli_binary = os.environ.get('TALOS_E2E_CLI_BIN', str(ROOT / 'talos-rs/target/debug/talos'))
     host = Desktop(cluster, home, 'auth-cache-host')
     try:
         host.login('alice')
@@ -43,6 +52,26 @@ def run(cluster):
             return node_id if node.get('available') else None
 
         node_id = wait_for(registered_host, 'Owned host registration')
+
+        def desktop_lease():
+            with sqlite3.connect(f'file:{cluster.server_home}/data/talos.db?mode=ro', uri=True) as db:
+                return db.execute('SELECT lease_token_hash FROM agent_nodes WHERE node_id = ?', (node_id,)).fetchone()[0]
+
+        # Plugin commands use the TUI execution runtime. A models query alone
+        # only opens the lightweight product runtime and cannot catch a takeover.
+        lease = desktop_lease()
+        result = command('cli-with-desktop', [cli_binary, 'plugin', 'skill', 'list'])
+        require(result.returncode == 0, 'Local CLI execution failed alongside Desktop')
+        require(lease and desktop_lease() == lease and registered_host() == node_id,
+                'CLI replaced or disconnected the Desktop registration')
+        proof('terminal_preserves_live_desktop_lease')
+        server = json.loads((cluster.server_home / 'upgrades/state.json').read_text())
+        local = json.loads((home / 'upgrades/state.json').read_text())
+        require(server['products'] == ['server'], 'Server home recorded the wrong product')
+        require(set(local['products']) == {'desktop', 'tui'}, 'Shared home lost a client')
+        require(server['product_version'] == local['product_version'], 'Unexpected product version mismatch')
+        require('pending_version' not in server and 'pending_version' not in local, 'Upgrade did not finish')
+        proof('shared_home_records_participating_products')
     finally:
         host.close()
     config_file = home / 'conf/talos.yaml'
@@ -54,16 +83,11 @@ def run(cluster):
     require((home / 'auth/cloud-session.json').stat().st_mode & 0o777 == 0o600, 'Session cache permissions')
     proof('device_login_saved_owned_computer')
 
-    def command(name, argv):
-        with (REPORT / f'{name}.log').open('wb') as diagnostic, (REPORT / f'{name}.stdout').open('wb') as output:
-            return subprocess.run(argv, executable=argv[0], env=env, stdout=output, stderr=diagnostic,
-                                  close_fds=False, timeout=45)
-
     env['TALOS_APP_SERVER_BIN'] = os.environ.get('TALOS_E2E_APP_SERVER_BIN', str(ROOT / 'talos-rs/target/debug/app-server'))
     app = command('app-server-cache', [os.environ.get('TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN', str(ROOT / 'talos-rs/target/debug/talos-app-server-test-client')), 'cloud-session-cache'])
     require(app.returncode == 0, 'Cached app-server authorization failed; inspect app-server-cache.log')
     proof('app_server_existing_owned_session')
-    cli = [os.environ.get('TALOS_E2E_CLI_BIN', str(ROOT / 'talos-rs/target/debug/talos')), 'models', '--format', 'json']
+    cli = [cli_binary, 'models', '--format', 'json']
     result = command('cli-cache', cli)
     require(result.returncode == 0, 'Cached CLI authorization failed; inspect cli-cache.log')
     models = json.loads((REPORT / 'cli-cache.stdout').read_text())

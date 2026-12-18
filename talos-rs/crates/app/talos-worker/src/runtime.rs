@@ -73,7 +73,14 @@ impl TalosWorker {
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
         let startup = crate::WorkerStartup::personal(&config).await?;
-        Self::build_with_startup(config, resources, host, startup).await
+        let worker = Self::build_with_startup(config, resources, host, startup).await?;
+        worker.start_acp_provisioning();
+        Ok(worker)
+    }
+
+    pub(crate) fn start_acp_provisioning(&self) {
+        #[cfg(feature = "acp-provisioning")]
+        self.agents.start_provisioning(&self.background_tasks);
     }
 
     async fn build_with_startup(
@@ -114,6 +121,9 @@ impl TalosWorker {
             Path::new(&config.agent.kernel.workspace_dir),
         )
         .await;
+        // Capture the account PATH before adding tool-only ripgrep recovery directories.
+        let provider_env =
+            crate::definition_factory::provider_environment(&config, &tool_environment);
         let tool_environment = if std::env::var_os("TALOS_WORKER_PACKAGING")
             .is_some_and(|packaging| packaging == "official-container")
         {
@@ -239,6 +249,7 @@ impl TalosWorker {
         let resource_bindings =
             crate::resource_binding::ResourceBindings::new(local_history.clone());
         let definition_factory = crate::definition_factory::DefinitionFactory {
+            provider_env,
             config: active_config.clone(),
             llm_provider_router: llm_provider_router.clone(),
             tool_registry: tool_registry.clone(),

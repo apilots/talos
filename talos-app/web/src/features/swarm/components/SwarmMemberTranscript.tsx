@@ -2,7 +2,7 @@ import type { AppProtocol } from "@talos/sdk-browser";
 import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
-  UserActionPanel,
+  UserActionDock,
   useChildTranscript,
   useSubmitUserActionMutation,
 } from "@/features/chat";
@@ -91,34 +91,31 @@ export function SwarmMemberTranscript({
             {t("members.approvalSubmitted")}
           </p>
         ) : null}
-        {blocks.length > 0 || pendingUserAction ? (
+        {blocks.length > 0 ? (
           <MessageList
             blocks={blocks}
             emptyDetail=""
             emptyTitle=""
-            pendingUserAction={pendingUserAction}
-            renderUserAction={(action) => (
-              <UserActionPanel
-                action={action}
-                disabled={submitAction.isPending || action.state !== "pending"}
-                error={
-                  submitAction.error
-                    ? userVisibleErrorMessage(submitAction.error, t("errors.actionFailed"))
-                    : undefined
-                }
-                onSubmit={(response) => {
-                  if (!turnId) return;
-                  submitAction.mutate(
-                    { turnId, actionId: action.actionId, response },
-                    { onSuccess: () => onApprovalResolved?.() },
-                  );
-                }}
-              />
-            )}
           />
-        ) : !history.error && !active.error ? (
+        ) : !pendingUserAction && !history.error && !active.error ? (
           <p className="text-xs text-muted">{t("members.transcriptLoading")}</p>
         ) : null}
+        <UserActionDock
+          action={pendingUserAction}
+          disabled={submitAction.isPending || pendingUserAction?.state !== "pending"}
+          error={
+            submitAction.error
+              ? userVisibleErrorMessage(submitAction.error, t("errors.actionFailed"))
+              : undefined
+          }
+          onSubmit={(response) => {
+            if (!pendingUserAction || !turnId) return;
+            submitAction.mutate(
+              { turnId, actionId: pendingUserAction.actionId, response },
+              { onSuccess: () => onApprovalResolved?.() },
+            );
+          }}
+        />
       </div>
     </div>
   );

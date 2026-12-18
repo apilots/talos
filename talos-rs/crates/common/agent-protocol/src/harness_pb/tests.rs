@@ -325,3 +325,125 @@ fn external_permission_preserves_native_options_subject_and_response_over_rpc() 
         );
     }
 }
+
+#[test]
+fn form_user_action_params_and_responses_survive_protobuf_and_reject_non_finite_numbers() {
+    use std::collections::BTreeMap;
+    use talos_types::{
+        UserActionResponse, UserFormField, UserFormFieldKind, UserFormNumber, UserFormOption,
+        UserFormParams, UserFormResponse, UserFormTextFormat, UserFormValue,
+    };
+
+    let form = UserFormParams {
+        title: "Deploy Config".into(),
+        description: Some("Set rollout targets".into()),
+        fields: vec![
+            UserFormField {
+                name: "email".into(),
+                label: "Email".into(),
+                description: Some("Notify address".into()),
+                required: true,
+                kind: UserFormFieldKind::Text {
+                    min_length: Some(3),
+                    max_length: Some(64),
+                    format: Some(UserFormTextFormat::Email),
+                    default: Some("ops@example.com".into()),
+                },
+            },
+            UserFormField {
+                name: "env".into(),
+                label: "Env".into(),
+                description: None,
+                required: true,
+                kind: UserFormFieldKind::SingleSelect {
+                    options: vec![UserFormOption {
+                        id: "prod".into(),
+                        label: "Production".into(),
+                        description: None,
+                    }],
+                    default: Some("prod".into()),
+                },
+            },
+            UserFormField {
+                name: "regions".into(),
+                label: "Regions".into(),
+                description: None,
+                required: false,
+                kind: UserFormFieldKind::MultiSelect {
+                    options: vec![UserFormOption {
+                        id: "us".into(),
+                        label: "US".into(),
+                        description: Some("North America".into()),
+                    }],
+                    min_items: Some(0),
+                    max_items: Some(1),
+                    default: Some(vec![]),
+                },
+            },
+            UserFormField {
+                name: "dryRun".into(),
+                label: "Dry Run".into(),
+                description: None,
+                required: false,
+                kind: UserFormFieldKind::Boolean {
+                    default: Some(false),
+                },
+            },
+            UserFormField {
+                name: "replicas".into(),
+                label: "Replicas".into(),
+                description: None,
+                required: true,
+                kind: UserFormFieldKind::Number {
+                    integer: true,
+                    minimum: Some(UserFormNumber::new(1.0).unwrap()),
+                    maximum: Some(UserFormNumber::new(10.0).unwrap()),
+                    default: Some(UserFormNumber::new(2.0).unwrap()),
+                },
+            },
+        ],
+    };
+    let pending = AgentPendingInput::UserAction {
+        action: PendingUserAction {
+            action_id: "form-1".into(),
+            call_id: "call-form-1".into(),
+            item_id: Some("item-1".into()),
+            state: UserActionState::Pending,
+            params: UserActionParams::Form(form),
+        },
+    };
+    assert_eq!(
+        decode_pending_input(encode_pending_input(pending.clone())).unwrap(),
+        pending
+    );
+
+    for response in [
+        UserFormResponse::Submitted {
+            values: BTreeMap::from([
+                ("email".into(), UserFormValue::Text("a@b.co".into())),
+                ("env".into(), UserFormValue::Single("prod".into())),
+                ("regions".into(), UserFormValue::Multi(vec!["us".into()])),
+                ("dryRun".into(), UserFormValue::Boolean(true)),
+                (
+                    "replicas".into(),
+                    UserFormValue::Number(UserFormNumber::new(3.0).unwrap()),
+                ),
+            ]),
+        },
+        UserFormResponse::Cancelled,
+    ] {
+        let input = AgentUserContent::UserActionResponse {
+            action_id: "form-1".into(),
+            response: UserActionResponse::Form(response),
+        };
+        assert_eq!(
+            decode_user_content(encode_user_content(input.clone())).unwrap(),
+            input
+        );
+    }
+
+    let invalid_value = agent_pb::UserFormValue {
+        value: Some(agent_pb::user_form_value::Value::Number(f64::NAN)),
+    };
+    assert!(decode_user_form_value(invalid_value).is_err());
+}

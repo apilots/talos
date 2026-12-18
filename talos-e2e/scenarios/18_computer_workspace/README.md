@@ -93,3 +93,10 @@ TALOS_E2E_WORKER_IMAGE=talos-worker:output-logs-local just e2e-case 18_computer_
 ```
 
 The output-log case also seeds more than 4096 owned logs across active and offline user Workspaces while the Worker is stopped. A 3600-second interval requires one startup round to reclaim every expired fixture, preserve unexpired/unknown data, isolate malformed ownership, and recover quota after a later container replacement. Existing references are read again through the real Server/Worker route. Generic guard-task start/run/stop logs are required. The ordinary native output-log case covers retention, TTL removal and the missing-reference result in the gated Bash/Grep/Read flow.
+
+`14_worker_enrollment` issues a code over authenticated HTTP, redeems it with
+a signed-out standalone Worker over loopback TLS and verifies owner visibility,
+cross-account denial, replay rejection, credential permissions and identity reuse.
+It selects the Computer through the HTTP header to read its directory, workspace
+and model catalog, writes a directory by node ID and checks it after restart.
+It needs the Cloud fixture and no model keys.

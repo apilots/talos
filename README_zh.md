@@ -37,16 +37,15 @@ Computer 的所有权决定执行和环境配置的权限。详见[系统架构]
 
 ## 安装
 
-安装最新的 Talos 终端版：
+运行脚本，选择 TUI 或独立 Worker。
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-安装脚本支持 Linux（x86_64 或 arm64）和搭载 Apple 芯片的 macOS。
-它会用 `checksums.txt` 校验发布包，并将 `talos` 启动命令安装到
-`~/.local/bin`，无需 sudo。如果找不到命令，请按脚本输出的提示设置
-`PATH`。系统要求和指定版本的安装方法见 [TUI 安装指南](deploy/install/README_zh.md)。
+也可在管道末尾使用 `sh -s -- --tui` 或 `sh -s -- --worker` 直接选择。
+首次安装 Worker 时，输入 **连接 Computer** 页面生成的一次性安装码，或直接运行页面生成的完整命令。
+支持 Linux AMD64/ARM64 和 Apple 芯片 Mac。详见[安装指南](deploy/install/README_zh.md)。
 
 ## 快速开始
 

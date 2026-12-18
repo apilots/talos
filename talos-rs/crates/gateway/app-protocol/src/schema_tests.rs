@@ -59,6 +59,7 @@ fn typescript_fixture_is_current() {
         ("message-queue.ts", generate_message_queue_typescript()),
         ("subagents.ts", generate_subagents_typescript()),
         ("swarm.ts", generate_swarm_typescript()),
+        ("user-action.ts", generate_user_action_typescript()),
         ("worker-runtime.ts", generate_worker_runtime_typescript()),
     ] {
         let actual = std::fs::read_to_string(typescript_fixture_path().with_file_name(name))

@@ -12,6 +12,7 @@ mod gateway_client;
 mod message_queue;
 mod subagents;
 mod swarm;
+mod user_action;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
@@ -22,6 +23,7 @@ pub use gateway_client::{
 pub use message_queue::generate_typescript as generate_message_queue_typescript;
 pub use subagents::generate_typescript as generate_subagents_typescript;
 pub use swarm::generate_typescript as generate_swarm_typescript;
+pub use user_action::generate_typescript as generate_user_action_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
 mod typescript;
@@ -229,6 +231,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&message_queue::imports());
     output.push_str(&subagents::imports());
     output.push_str(&swarm::imports());
+    output.push_str(&user_action::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
         .expect("serialize protocol version");
@@ -279,18 +282,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::PendingUserAction>());
     output.push_str(&export::<talos_types::UserActionParams>());
     output.push_str(&export::<talos_types::UserActionResponse>());
-    output.push_str(&export::<talos_types::UserActionState>());
     output.push_str(&export::<talos_types::TimelineUserActionEvent>());
-    output.push_str(&export::<talos_types::DynamicToolResultParams>());
-    output.push_str(&export::<talos_types::DynamicToolResult>());
-    output.push_str(&export::<talos_types::QuestionParams>());
-    output.push_str(&export::<talos_types::QuestionOption>());
-    output.push_str(&export::<talos_types::QuestionAnswer>());
-    output.push_str(&export::<talos_types::SandboxApprovalParams>());
-    output.push_str(&export::<talos_types::SandboxApprovalReason>());
-    output.push_str(&export::<talos_types::SandboxApprovalPresentation>());
-    output.push_str(&export::<talos_types::SandboxFileOperation>());
-    output.push_str(&export::<talos_types::SandboxApprovalDecision>());
     output.push_str(&export::<talos_types::SessionActiveTurnRequest>());
     output.push_str(&export::<talos_agent_api::SessionActiveTurnResponse>());
     output.push_str(&export::<talos_agent_api::SessionActiveTurnStatus>());

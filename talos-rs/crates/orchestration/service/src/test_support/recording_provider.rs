@@ -148,6 +148,7 @@ impl RecordingProvider {
                 durable_continuation: true,
                 user_actions: vec![
                     agent_protocol::AgentUserActionKind::Question,
+                    agent_protocol::AgentUserActionKind::Form,
                     agent_protocol::AgentUserActionKind::DynamicToolResult,
                     agent_protocol::AgentUserActionKind::SandboxApproval,
                 ],

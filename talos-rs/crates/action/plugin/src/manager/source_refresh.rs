@@ -34,7 +34,7 @@ impl PluginManager {
     ) -> TalosResult<PluginSourceRefreshResponse> {
         let directory = StagingDirectory::new(&self.state)?;
         let staging = self.state.staging_store(directory.path().join("source"));
-        let scan = crate::scanner::scan_source(&staging, &source)?;
+        let scan = crate::scanner::scan_source(&staging, &source, &directory.lease)?;
         if expected_kind
             .is_some_and(|kind| scan.plugins.first().map(|plugin| plugin.kind) != Some(kind))
         {

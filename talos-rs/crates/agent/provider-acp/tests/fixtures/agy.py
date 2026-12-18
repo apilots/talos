@@ -13,6 +13,7 @@ edits = [
 ]
 failed = {}
 held_load = None
+steer_pending = {}
 
 
 def send(**fields):
@@ -46,6 +47,8 @@ for line in sys.stdin:
     if method == "initialize":
         if params["protocolVersion"] == 1:
             assert params["clientCapabilities"]["session"]["cursors"] == {}
+            assert params["clientCapabilities"]["session"]["compaction"] == {}
+            assert params["clientCapabilities"]["elicitation"]["form"] == {}
         capabilities = {"fork": {}}
         if "--close" in sys.argv:
             capabilities["close"] = {}
@@ -57,6 +60,11 @@ for line in sys.stdin:
         sid = str(len(sessions) + 1)
         sessions[sid] = {"model": "default", "mode": "default"}
         send(id=rid, result={"sessionId": sid, "configOptions": options(sessions[sid])})
+        if "--no-compact" not in sys.argv:
+            update(sid, "available_commands_update", availableCommands=[
+                {"name": "compact", "description": "Compact context"}
+            ])
+            update(sid, "usage_update", used=0, size=10000)
     elif method == "session/close":
         del sessions[sid]
         send(id=rid, result={})
@@ -145,6 +153,66 @@ for line in sys.stdin:
         elif value in ("before-echo-cancel", "hold-input"):
             pending[sid] = rid
             text(sid, "started")
+        elif value == "multi-form":
+            pending[sid] = rid
+            send(id="v1-form-" + sid, method="elicitation/create", params={
+                "mode": "form",
+                "sessionId": sid,
+                "message": "V1 form",
+                "requestedSchema": {
+                    "type": "object",
+                    "title": "V1 Setup",
+                    "properties": {
+                        "email": {"type": "string", "title": "Email", "format": "email"},
+                        "count": {"type": "integer", "title": "Count", "minimum": 1, "maximum": 10},
+                        "agree": {"type": "boolean", "title": "Agree"},
+                        "tags": {"type": "array", "title": "Tags", "minItems": 1, "items": {"type": "string", "enum": ["a", "b"]}},
+                    },
+                    "required": ["email", "count", "agree", "tags"],
+                }})
+        elif value == "ask-custom":
+            pending[sid] = rid
+            send(id="v1-ask-" + sid, method="elicitation/create", params={
+                "mode": "form",
+                "sessionId": sid,
+                "message": "Select region",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "answer": {"type": "string", "title": "Region", "oneOf": [
+                            {"const": "us", "title": "US"}, {"const": "eu", "title": "EU"}]},
+                        "custom_answer": {"type": "string", "title": "Other"},
+                    },
+                }})
+        elif value == "/compact":
+            update(sid, "compaction_update", compactionId="c-v1", status="in_progress")
+            update(sid, "compaction_summary_chunk", compactionId="c-v1", content={"type": "text", "text": "V1 summary"})
+            update(sid, "compaction_update", compactionId="c-v1", status="completed")
+            update(sid, "usage_update", used=400, size=8000)
+            send(id=rid, result={"stopReason": "end_turn", "usage": {"inputTokens": 4, "outputTokens": 2, "totalTokens": 6}})
+        elif value == "usage-turn":
+            update(sid, "usage_update", used=1500, size=8000)
+            text(sid, "v1-usage-ok")
+            send(id=rid, result={"stopReason": "end_turn"})
+        elif value in ("steer-v1", "steer-race-v1"):
+            steer_pending.setdefault(sid, []).append(rid)
+            text(sid, value)
+        elif value == "steer-ok":
+            first_rid = steer_pending[sid].pop(0)
+            text(sid, "|v1-steered")
+            send(id=first_rid, result={"stopReason": "end_turn", "usage": {"inputTokens": 2, "outputTokens": 1, "totalTokens": 3}})
+            send(id=rid, result={"stopReason": "end_turn", "usage": {"inputTokens": 3, "outputTokens": 2, "totalTokens": 5}})
+        elif value == "steer-error":
+            first_rid = steer_pending[sid].pop(0)
+            send(id=first_rid, result={"stopReason": "end_turn"})
+            send(id=rid, error={"code": -32603, "message": "V1 steering failed"})
+        elif value == "release-v1":
+            old, rids = steer_pending.popitem()
+            text(old, "|v1-released")
+            for old_rid in rids:
+                send(id=old_rid, result={"stopReason": "end_turn"})
+            text(sid, "released")
+            send(id=rid, result={"stopReason": "end_turn"})
         else:
             text(sid, "answer:")
             text(sid, value)
@@ -152,11 +220,26 @@ for line in sys.stdin:
     elif method == "session/cancel":
         if sid in pending:
             send(id=pending.pop(sid), result={"stopReason": "cancelled"})
+        for pending_rid in steer_pending.pop(sid, []):
+            send(id=pending_rid, result={"stopReason": "cancelled"})
     elif method is None:
-        outcome = request["result"]["outcome"]
-        if outcome["outcome"] == "selected":
-            update(rid, "tool_call_update", toolCallId="run", status="completed", content=edits)
-            text(rid, "permission:" + outcome["optionId"])
-            send(id=pending.pop(rid), result={"stopReason": "end_turn"})
+        rid_str = str(rid)
+        if rid_str.startswith("v1-form-"):
+            target_sid = rid_str.removeprefix("v1-form-")
+            action = request["result"]["action"]
+            payload = json.dumps(request["result"].get("content", {}), sort_keys=True, separators=(",", ":")) if action == "accept" else action
+            text(target_sid, "v1-form:" + payload)
+            send(id=pending.pop(target_sid), result={"stopReason": "end_turn"})
+        elif rid_str.startswith("v1-ask-"):
+            target_sid = rid_str.removeprefix("v1-ask-")
+            payload = json.dumps(request["result"].get("content", {}), sort_keys=True, separators=(",", ":"))
+            text(target_sid, "v1-ask:" + payload)
+            send(id=pending.pop(target_sid), result={"stopReason": "end_turn"})
+        else:
+            outcome = request["result"]["outcome"]
+            if outcome["outcome"] == "selected":
+                update(rid, "tool_call_update", toolCallId="run", status="completed", content=edits)
+                text(rid, "permission:" + outcome["optionId"])
+                send(id=pending.pop(rid), result={"stopReason": "end_turn"})
     else:
         raise AssertionError(request)

@@ -99,7 +99,10 @@ impl ApplicationHost {
     }
 
     fn start_refresh(&self, actor: &Actor, background: &mut RefreshTasks) {
-        if actor.auth_disabled
+        // Embedded clients already verify their own sessions. Only registered
+        // hosts need a supervisor, retained management token and directory.
+        if self.registration_policy == crate::ComputerRegistration::LocalOnly
+            || actor.auth_disabled
             || actor.access_token.is_none()
             || background.closed
             || background.paused.contains_key(&actor.user_id)

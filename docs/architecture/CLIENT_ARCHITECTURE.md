@@ -67,8 +67,11 @@ login enrolls or restores this same Worker's personal UUID through the central
 Server. Registration does not replace the management runtime or its data.
 After persisting the Worker credential, Desktop publishes the Server-confirmed
 registration through the existing Computer directory before exposing its UUID.
-Rust stdio and embedded clients initialize the existing host registration lifecycle
-after verified login or cached-session restoration.
+Desktop restores registration after verified login or cached-session restoration.
+TUI and CLI use the in-process Gateway in local-only mode. They authenticate
+the account and execute on the embedded Worker without publishing a Computer,
+claiming a saved Desktop lease, or starting Product Relay. A shared Talos home
+does not transfer registration ownership to the terminal.
 Remote dispatch stays inside `agent-client`; credentials never reach the renderer.
 The production UI requires sign-in. Anonymous development keeps local execution
 without registering a cloud node.
@@ -306,6 +309,35 @@ Sign-out retires subscriptions immediately and waits only for the backend
 handshake, never pending replay. Recovery completion and auth callbacks affect
 only their current bridge/account generation; a retired recovery cannot clear
 its replacement or rebind the previous account.
+
+## Shared data and Desktop updates
+
+Each `TALOS_HOME` has one upgrade ledger in `upgrades/state.json`.
+`product_version` identifies the last completed data upgrade. The `products`
+set records which clients have used this home (`server`, `desktop`, `tui`,
+or a standalone SDK `app-server`). An older ledger starts with no inferred
+participants. A standalone Worker does not participate.
+
+- Clients at the same version can run together. A shared lock on
+  `upgrades/clients.lock` tracks live processes, independently of product history.
+- Desktop and Server can advance the data version after older clients exit.
+  TUI can advance a TUI-only home. Once Desktop or Server has used a home,
+  TUI and standalone SDK clients must match its version. This also covers
+  the TUI shipped in the Server image.
+- A newer client records `pending_version` before upgrading an existing ledger.
+  After an interruption, older clients remain blocked until the upgrade is
+  completed. On a Desktop or Server home, only a host can finish a pending
+  upgrade. Never edit the ledger to force a downgrade.
+
+Packaged Desktop checks the GitHub latest release manifest when the computer
+rail mounts and every six hours thereafter. A newer supported build adds an
+update button above the account menu. Download requires confirmation and
+checks the asset size and SHA-256 against the same release manifest. On macOS,
+Desktop opens the quarantined DMG for manual installation. On Linux, Desktop
+can replace a writable user-owned AppImage after confirmation and restart.
+The file and parent directory must be owned by the user and must not allow
+group or world writes.
+Other Linux installations require manual replacement.
 
 ## Parity requirements
 

@@ -26,16 +26,17 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
     config: Config,
     migration_dir: &Path,
 ) -> TalosResult<TalosApplicationRuntime> {
-    let node_type = if config.agent_node.control_plane.is_some() {
-        talos_types::NodeType::Managed
+    let product = if config.agent_node.control_plane.is_some() {
+        crate::LocalProduct::Server
     } else {
-        talos_types::NodeType::Personal
+        crate::LocalProduct::AppServer
     };
     build_application_runtime_with_policy(
         config,
         Some(migration_dir),
         crate::SessionOwnershipPolicy::default(),
-        node_type,
+        product,
+        Default::default(),
     )
     .await
 }
@@ -44,8 +45,14 @@ pub(crate) async fn build_application_runtime_with_policy(
     config: Config,
     migration_dir: Option<&Path>,
     session_ownership: crate::SessionOwnershipPolicy,
-    node_type: talos_types::NodeType,
+    product: crate::LocalProduct,
+    registration_policy: crate::ComputerRegistration,
 ) -> TalosResult<TalosApplicationRuntime> {
+    let node_type = if product == crate::LocalProduct::Server {
+        talos_types::NodeType::Managed
+    } else {
+        talos_types::NodeType::Personal
+    };
     #[cfg(not(feature = "server"))]
     if node_type == talos_types::NodeType::Managed {
         return Err(talos_error::TalosError::new(
@@ -63,7 +70,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         project_store_impl,
         file_service,
         event_service,
-    } = build_product_stores(&config, migration_dir).await?;
+    } = build_product_stores(&config, migration_dir, product).await?;
     file_service.reconcile_incomplete().await?;
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
@@ -361,9 +368,18 @@ pub(crate) async fn build_application_runtime_with_policy(
         worker.activate_mcp()?;
     }
     let worker_failures = tokio::sync::watch::channel(None).0;
-    let registration = if let (Some(worker), Some(worker_rpc), Some(runner)) =
-        (&worker, &worker_rpc, &config.agent_node.runner)
-    {
+    // A shared home can contain another host's runner. Leave it untouched.
+    let registration = if let (
+        crate::ComputerRegistration::Enabled,
+        Some(worker),
+        Some(worker_rpc),
+        Some(runner),
+    ) = (
+        registration_policy,
+        &worker,
+        &worker_rpc,
+        &config.agent_node.runner,
+    ) {
         let failures = worker_failures.clone();
         match talos_worker::RegisteredWorker::attach(
             worker,
@@ -392,6 +408,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     let worker_registration = Arc::new(tokio::sync::Mutex::new(registration));
     let host = Arc::new_cyclic(|host| super::application_host::ApplicationHost {
         self_weak: host.clone(),
+        registration_policy,
         computer_directory: Default::default(),
         registration_retirement: Default::default(),
         #[cfg(feature = "relay-client")]
@@ -441,9 +458,11 @@ pub(crate) async fn build_application_runtime_with_policy(
             }
         }));
     }
-    host.install_peer_access();
-    #[cfg(feature = "relay-client")]
-    host.refresh_product_relay().await?;
+    if registration_policy == crate::ComputerRegistration::Enabled {
+        host.install_peer_access();
+        #[cfg(feature = "relay-client")]
+        host.refresh_product_relay().await?;
+    }
     let native_job_host: Arc<dyn talos_service::NativeJobHost> =
         Arc::new(super::application_native_jobs::ApplicationNativeJobHost {
             host: Arc::downgrade(&host),
@@ -535,6 +554,7 @@ struct ProductStores {
 async fn build_product_stores(
     config: &Config,
     migration_dir: Option<&Path>,
+    product: crate::LocalProduct,
 ) -> TalosResult<ProductStores> {
     let storage_connection = application_storage::connect_application_storage(config).await?;
     talos_fs::with_file_lock(
@@ -549,6 +569,7 @@ async fn build_product_stores(
                 }
             };
             talos_upgrade::run_startup_upgrades(talos_upgrade::StartupUpgradeParams {
+                product,
                 config,
                 storage: &storage_connection,
                 database_migration_dir: migration_dir,
@@ -591,7 +612,7 @@ pub(crate) async fn build_product_runtime(
     config: Config,
     migration_dir: Option<&Path>,
 ) -> TalosResult<super::TalosProductRuntime> {
-    let stores = build_product_stores(&config, migration_dir).await?;
+    let stores = build_product_stores(&config, migration_dir, crate::LocalProduct::Tui).await?;
     use talos_store::node::AgentNodeStore;
     let embedded = stores
         .node_store

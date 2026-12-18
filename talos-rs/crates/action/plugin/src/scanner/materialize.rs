@@ -17,6 +17,7 @@ pub(crate) struct MaterializedSource {
 pub(crate) fn materialize_source(
     state: &PluginStateStore,
     source: &MarketplaceSource,
+    lease: &talos_fs::FileLock,
 ) -> TalosResult<MaterializedSource> {
     match &source.location {
         MarketplaceSourceLocation::LocalFolder { path } => Ok(MaterializedSource {
@@ -57,28 +58,26 @@ pub(crate) fn materialize_source(
                 .context(diagnostic)
             })?;
 
-            run_git(["init"], &repo_dir)?;
-            run_git(["remote", "add", "origin", url.as_str()], &repo_dir)?;
+            let git = |args: &[&str]| git_output(args, &repo_dir, lease);
+            git(&["init"])?;
+            git(&["remote", "add", "origin", url.as_str()])?;
             if !source.sparse_paths.is_empty() {
-                run_git(["sparse-checkout", "init", "--cone"], &repo_dir)?;
+                git(&["sparse-checkout", "init", "--cone"])?;
                 let mut args = vec!["sparse-checkout", "set"];
                 args.extend(source.sparse_paths.iter().map(String::as_str));
-                run_git(args, &repo_dir)?;
+                git(&args)?;
             }
-            run_git(
-                [
-                    "fetch",
-                    "--depth=1",
-                    "--filter=blob:none",
-                    "--recurse-submodules=no",
-                    "--no-tags",
-                    "origin",
-                    reference.as_str(),
-                ],
-                &repo_dir,
-            )?;
-            run_git(["checkout", "--detach", "FETCH_HEAD"], &repo_dir)?;
-            let commit = git_output(["rev-parse", "HEAD"], &repo_dir)?;
+            git(&[
+                "fetch",
+                "--depth=1",
+                "--filter=blob:none",
+                "--recurse-submodules=no",
+                "--no-tags",
+                "origin",
+                reference.as_str(),
+            ])?;
+            git(&["checkout", "--detach", "FETCH_HEAD"])?;
+            let commit = git(&["rev-parse", "HEAD"])?;
             Ok(MaterializedSource {
                 root: repo_dir,
                 commit: Some(commit.trim().to_string()),
@@ -87,40 +86,8 @@ pub(crate) fn materialize_source(
     }
 }
 
-fn run_git<I, S>(args: I, cwd: &Path) -> TalosResult<()>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let args: Vec<String> = args
-        .into_iter()
-        .map(|arg| arg.as_ref().to_string())
-        .collect();
-    let output = run_git_command(&args, cwd)?;
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(TalosError::new(
-        talos_error::ErrorCode::ToolExecutionFailed,
-        format!(
-            "git {} failed in `{}`: {}",
-            args.join(" "),
-            cwd.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-    ))
-}
-
-fn git_output<I, S>(args: I, cwd: &Path) -> TalosResult<String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let args: Vec<String> = args
-        .into_iter()
-        .map(|arg| arg.as_ref().to_string())
-        .collect();
-    let output = run_git_command(&args, cwd)?;
+fn git_output(args: &[&str], cwd: &Path, lease: &talos_fs::FileLock) -> TalosResult<String> {
+    let output = run_git_command(args, cwd, lease)?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).to_string());
     }
@@ -135,8 +102,15 @@ where
     ))
 }
 
-fn run_git_command(args: &[String], cwd: &Path) -> TalosResult<Output> {
-    let mut child = git_command(args, cwd)
+fn run_git_command(args: &[&str], cwd: &Path, lease: &talos_fs::FileLock) -> TalosResult<Output> {
+    let mut command = git_command(args, cwd);
+    // Git and its pack helpers may outlive a killed Worker. Keep the
+    // preparation leased until those writers exit, even if they redirect stdin.
+    #[cfg(unix)]
+    lease.inherit_on_spawn(&mut command)?;
+    #[cfg(not(unix))]
+    let _ = lease;
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -174,7 +148,7 @@ fn run_git_command(args: &[String], cwd: &Path) -> TalosResult<Output> {
     }
 }
 
-fn git_command(args: &[String], cwd: &Path) -> Command {
+fn git_command(args: &[&str], cwd: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .args(args)

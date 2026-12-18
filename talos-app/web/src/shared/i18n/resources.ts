@@ -12,6 +12,7 @@ import { mcpResources } from "./mcpResources";
 import { modelSettingsResources } from "./modelSettings";
 import { settingsResources } from "./settingsResources";
 import { swarmResources } from "./swarmResources";
+import { userActionDockResources, userFormResources } from "./userActionResources";
 import { webPreviewResources } from "./webPreviewResources";
 
 export const resources = {
@@ -161,6 +162,8 @@ export const resources = {
       projectDirectoryUnavailable: "Project directory is unavailable.",
       userActionOther: "Other",
       userActionSubmit: "Submit response",
+      userActionDock: userActionDockResources.en,
+      userForm: userFormResources.en,
       userActionState: {
         responseAccepted: "Response accepted.",
         resuming: "Continuing the turn…",
@@ -653,6 +656,8 @@ export const resources = {
       projectDirectoryUnavailable: "项目目录不可用。",
       userActionOther: "其他",
       userActionSubmit: "提交回答",
+      userActionDock: userActionDockResources.zh,
+      userForm: userFormResources.zh,
       userActionState: {
         responseAccepted: "已接受响应。",
         resuming: "正在继续执行…",

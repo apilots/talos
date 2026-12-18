@@ -287,6 +287,41 @@ describe("ChatSessionPage", () => {
     expect(screen.getByText("This chat is ready.")).toBeTruthy();
     expect(screen.queryByText("Session history failed to load.")).toBeNull();
   });
+
+  it("renders pending user actions in UserActionDock above ChatComposer outside the timeline", () => {
+    mocks.activeTurnId = "turn-1";
+    mocks.pendingUserAction = {
+      actionId: "action-dock-1",
+      callId: "call-1",
+      itemId: "item-1",
+      state: "pending",
+      params: {
+        type: "question",
+        params: {
+          header: "Strategy",
+          question: "Which deploy path should we use?",
+          options: [{ id: "canary", label: "Canary rollout", description: "10% first" }],
+        },
+      },
+    };
+
+    const { container } = renderSessionPage();
+    const dock = container.querySelector('[data-user-action-dock="question"]');
+    const timeline = container.querySelector("[data-history-viewport]");
+    const composer = screen.getByTestId("chat-composer");
+
+    expect(dock).toBeTruthy();
+    if (!dock) throw new Error("expected question dock");
+    expect(timeline?.contains(dock)).toBe(false);
+    expect(dock.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Canary rollout/ }));
+    expect(mocks.submitUserAction).toHaveBeenCalledWith({
+      turnId: "turn-1",
+      actionId: "action-dock-1",
+      response: { type: "question", response: { type: "selectedOption", optionId: "canary" } },
+    });
+  });
 });
 
 vi.mock("@/features/computers", () => ({ useLocalComputer: () => ({}), TaloConsole: () => null, useManagedWorkerStatus: () => ({ status: { data: { instance: apiMocks.reserved ? { nodeId: "embedded", conversationSessionId: "sess-1", phase: "ready" } : undefined } } }), useComputers: () => ({ selectedId: apiMocks.node, select: vi.fn() }), useProductScope: () => "test-scope", useComputer: () => ({ data: { available: true } }) }));

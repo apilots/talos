@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Activity, Brain, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -16,14 +15,12 @@ export function TimelineStep({
   live = false,
   placement = "rail",
   onToolOpen,
-  children,
 }: {
   item: ChatTimelineItem;
   itemKey: string;
   live?: boolean;
   placement?: "rail" | "tool-group" | "thinking-group";
   onToolOpen?: () => void;
-  children?: ReactNode;
 }) {
   const { t } = useTranslation("chat");
   if (item.kind === "tool_call") {
@@ -49,7 +46,6 @@ export function TimelineStep({
             toolName={item.toolName}
             variant={placement === "tool-group" ? "activity" : "timeline"}
           />
-          {children}
         </div>
       </TimelineRailRow>
     );

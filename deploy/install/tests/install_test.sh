@@ -2,6 +2,8 @@
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${TEST_DIR}/service_fixture.sh"
+unset TALOS_WORKER_CODE XDG_CONFIG_HOME TALOS_HOME TALOS_RESOURCE_DIR
 INSTALLER="${TEST_DIR}/../install.sh"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/talos-install-tests.XXXXXX")"
 REAL_CURL="$(command -v curl)"
@@ -46,6 +48,7 @@ sha256_file() {
 write_mock_uname() {
   local bin_dir="$1"
   mkdir -p "${bin_dir}"
+  mock_worker_manager "${bin_dir}"
   cat >"${bin_dir}/uname" <<'EOF'
 #!/bin/sh
 case "${1:-}" in
@@ -66,11 +69,10 @@ set -euo pipefail
 latest_url="https://fixtures.invalid/releases/latest"
 for argument in "$@"; do
   case "${argument}" in
-    "${latest_url}"|https://github.com/apilots/talos-releases/releases/latest)
+    "${latest_url}")
       printf '%s' "https://fixtures.invalid/releases/tag/v4.0.0"
       exit 0
       ;;
-    https://github.com/apilots/talos/releases/latest) exit 22 ;;
   esac
 done
 
@@ -78,10 +80,6 @@ mapped_args=()
 for argument in "$@"; do
   case "${argument}" in
     =https) argument="=https,file" ;;
-    https://github.com/apilots/talos/releases/download/*) exit 22 ;;
-    https://github.com/apilots/talos-releases/releases/download/*)
-      argument="file://${MOCK_RELEASE_ROOT}/${argument#https://github.com/apilots/talos-releases/releases/}"
-      ;;
     https://fixtures.invalid/releases/download/*)
       argument="file://${MOCK_RELEASE_ROOT}/${argument#https://fixtures.invalid/releases/}"
       ;;
@@ -135,12 +133,14 @@ create_release_bundle() {
   local arch="$4"
   local checksum_mode="${5:-valid}"
   local release_dir="${release_root}/download/v${version}"
-  local staging_dir="${TEST_ROOT}/bundle-${version}-${platform}-${arch}"
-  local asset="Talos-TUI-${version}-${platform}-${arch}.tar.gz"
+  local product="${6:-TUI}" binary=talos
+  if [[ "${product}" == Worker ]]; then binary=talos-worker; fi
+  local staging_dir="${TEST_ROOT}/bundle-${product}-${version}-${platform}-${arch}"
+  local asset="Talos-${product}-${version}-${platform}-${arch}.tar.gz"
 
   mkdir -p "${release_dir}" "${staging_dir}/bin" "${staging_dir}/conf/migrations/sqlite" \
     "${staging_dir}/conf/migrations/postgres"
-  cat >"${staging_dir}/bin/talos" <<EOF
+  cat >"${staging_dir}/bin/${binary}" <<EOF
 #!/bin/sh
 set -eu
 test -f "\${TALOS_RESOURCE_DIR:?}/conf/talos.yaml"
@@ -148,12 +148,27 @@ test -f "\${TALOS_RESOURCE_DIR}/conf/migrations/sqlite/001_init.sql"
 case "\${TALOS_RESOURCE_DIR}" in
   */current) exit 9 ;;
 esac
-printf 'talos ${version} ${platform}-${arch}\n'
+if [ "\${1:-}" = --setup ]; then
+  [ "\$#" = 1 ]
+  [ -z "\${TALOS_WORKER_CODE:-}" ]
+  IFS= read -r code
+  [ -n "\${code}" ] || exit "\${MOCK_SETUP_STATUS:-0}"
+  [ "\${code}" = "one_time_code_only_in_stdin_0123456789abcde" ]
+  printf 'enrolled %s\\n' "\${TALOS_HOME}"
+  exit 0
+fi
+if [ "${binary}" = talos-worker ]; then
+  [ "\$#" = 0 ]
+fi
+printf '${binary} ${version} ${platform}-${arch}\n'
 EOF
-  chmod 755 "${staging_dir}/bin/talos"
+  chmod 755 "${staging_dir}/bin/${binary}"
   printf 'gateway:\n  auth: false\n' >"${staging_dir}/conf/talos.yaml"
   printf 'SELECT 1;\n' >"${staging_dir}/conf/migrations/sqlite/001_init.sql"
   printf 'Reserved\n' >"${staging_dir}/conf/migrations/postgres/README.md"
+  if [[ "${product}" == Worker && "${platform}" == linux && "${checksum_mode}" != no-sandbox ]]; then
+    cp "${staging_dir}/bin/${binary}" "${staging_dir}/bin/talos-linux-sandbox-launcher"
+  fi
   tar -czf "${release_dir}/${asset}" -C "${staging_dir}" bin conf
 
   local checksum
@@ -161,7 +176,7 @@ EOF
   if [[ "${checksum_mode}" == "invalid" ]]; then
     checksum="$(printf '0%.0s' {1..64})"
   fi
-  printf '%s  ./%s\n' "${checksum}" "${asset}" >"${release_dir}/checksums.txt"
+  printf '%s  ./%s\n' "${checksum}" "${asset}" >>"${release_dir}/checksums.txt"
 }
 
 run_installer() {
@@ -171,6 +186,7 @@ run_installer() {
   local arch="$4"
   local version="$5"
   shift 5
+  if [[ "${1:-}" != --worker ]]; then set -- --tui "$@"; fi
 
   local mock_bin="${case_root}/mock-bin"
   write_mock_uname "${mock_bin}"
@@ -290,43 +306,24 @@ test_installs_latest_release_by_default() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases" \
-    "${INSTALLER}"
+    "${INSTALLER}" --tui
 
+  create_release_bundle "${release_root}" 4.0.0 linux amd64 valid Worker
+  HOME="${case_root}/home" \
+    PATH="${mock_bin}:${PATH}" \
+    MOCK_UNAME_S="Linux" \
+    MOCK_UNAME_M="x86_64" \
+    MOCK_RELEASE_ROOT="${release_root}" \
+    REAL_CURL="${REAL_CURL}" \
+    TALOS_INSTALL_ROOT="${case_root}/install" \
+    TALOS_BIN_DIR="${case_root}/bin" \
+    TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases" \
+    sh -s -- --worker <"${INSTALLER}"
+
+  assert_eq "$("${case_root}/bin/talos-worker")" \
+    "talos-worker 4.0.0 linux-amd64" "latest Worker via stdin"
   assert_eq "$("${case_root}/bin/talos")" \
     "talos 4.0.0 linux-amd64" "latest release launcher"
-}
-
-test_falls_back_to_archived_releases_before_and_after_migration() {
-  local case_root="${TEST_ROOT}/legacy-fallback"
-  local release_root="${case_root}/releases"
-  local mock_bin="${case_root}/mock-bin"
-  create_release_bundle "${release_root}" "4.0.0" "linux" "amd64"
-  write_mock_uname "${mock_bin}"
-  write_mock_release_curl "${mock_bin}"
-
-  HOME="${case_root}/home-latest" \
-    PATH="${mock_bin}:${PATH}" \
-    MOCK_UNAME_S="Linux" \
-    MOCK_UNAME_M="x86_64" \
-    MOCK_RELEASE_ROOT="${release_root}" \
-    REAL_CURL="${REAL_CURL}" \
-    TALOS_INSTALL_ROOT="${case_root}/install-latest" \
-    TALOS_BIN_DIR="${case_root}/bin-latest" \
-    "${INSTALLER}"
-  assert_eq "$("${case_root}/bin-latest/talos")" \
-    "talos 4.0.0 linux-amd64" "archived latest release fallback"
-
-  HOME="${case_root}/home-version" \
-    PATH="${mock_bin}:${PATH}" \
-    MOCK_UNAME_S="Linux" \
-    MOCK_UNAME_M="x86_64" \
-    MOCK_RELEASE_ROOT="${release_root}" \
-    REAL_CURL="${REAL_CURL}" \
-    TALOS_INSTALL_ROOT="${case_root}/install-version" \
-    TALOS_BIN_DIR="${case_root}/bin-version" \
-    "${INSTALLER}" --version "4.0.0"
-  assert_eq "$("${case_root}/bin-version/talos")" \
-    "talos 4.0.0 linux-amd64" "archived explicit version fallback"
 }
 
 test_rejects_unsupported_platform() {
@@ -367,7 +364,7 @@ test_rejects_relative_install_paths() {
       TALOS_INSTALL_ROOT="install" \
       TALOS_BIN_DIR="bin" \
       TALOS_RELEASE_BASE_URL="file://${case_root}/releases" \
-      "${INSTALLER}" --version "5.0.0"
+      "${INSTALLER}" --tui --version "5.0.0"
   ); then
     fail "relative installation paths should fail"
   fi
@@ -389,7 +386,7 @@ test_cleanup_failure_still_releases_lock() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="file://${case_root}/releases" \
-    "${INSTALLER}" --version "5.0.0" >/dev/null 2>&1; then
+    "${INSTALLER}" --tui --version "5.0.0" >/dev/null 2>&1; then
     fail "missing release fixture should fail"
   fi
   [[ ! -e "${case_root}/install/.install-lock" ]] \
@@ -411,7 +408,7 @@ test_signal_exits_without_installing() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="file://${case_root}/releases" \
-    "${INSTALLER}" --version "5.0.0" >/dev/null 2>&1
+    "${INSTALLER}" --tui --version "5.0.0" >/dev/null 2>&1
   local status=$?
   set -e
 
@@ -436,7 +433,7 @@ test_activation_failure_does_not_expose_command() {
     TALOS_INSTALL_ROOT="${case_root}/install" \
     TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_RELEASE_BASE_URL="file://${release_root}" \
-    "${INSTALLER}" --version "6.0.0"; then
+    "${INSTALLER}" --tui --version "6.0.0"; then
     fail "current activation failure should fail installation"
   fi
   [[ ! -e "${case_root}/bin/talos" ]] || fail "failed activation exposed a command"
@@ -463,7 +460,7 @@ run_local_installer() {
     MOCK_UNAME_S=Linux MOCK_UNAME_M=aarch64 \
     TALOS_INSTALL_ROOT="${case_root}/install" TALOS_BIN_DIR="${case_root}/bin" \
     TALOS_VERSION='' TALOS_RELEASE_BASE_URL=https://must-not-be-contacted.invalid/releases \
-    "${INSTALLER}" --package "${package_path}" "$@"
+    "${INSTALLER}" --tui --package "${package_path}" "$@"
 }
 
 test_local_install_without_curl_and_repeat_integrity() {
@@ -522,12 +519,150 @@ test_local_package_input_validation() {
   assert_eq "$("${case_root}/bin/talos")" "talos 2.0.0 linux-arm64" "relative local package path"
 }
 
+test_independent_worker_install() {
+  local root="${TEST_ROOT}/worker" version
+  local releases="${root}/releases"
+  for version in 1.0.0 1.0.1; do
+    create_release_bundle "${releases}" "${version}" linux amd64 valid Worker
+    create_release_bundle "${releases}" "${version}" linux amd64
+  done
+  run_installer "${root}" "${releases}" Linux amd64 1.0.0 --worker
+  [[ ! -e "${root}/bin/talos" && ! -e "${root}/install/current" ]] || fail "Worker installed TUI"
+  run_installer "${root}" "${releases}" Linux amd64 1.0.0
+  local package="${releases}/download/v1.0.1/Talos-Worker-1.0.1-linux-amd64.tar.gz"
+  if run_installer "${root}" "${releases}" Linux amd64 1.0.1 --package "${package}"; then
+    fail "TUI accepted a Worker archive"
+  fi
+  run_installer "${root}" "${releases}" Linux amd64 1.0.1 --worker --package "${package}"
+  assert_eq "$("${root}/bin/talos")" "talos 1.0.0 linux-amd64" "TUI after Worker upgrade"
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 linux-amd64" "Worker local upgrade"
+  run_installer "${root}" "${releases}" Linux amd64 1.0.1
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 linux-amd64" "Worker after TUI upgrade"
+  create_release_bundle "${releases}" 1.0.2 linux amd64 invalid Worker
+  create_release_bundle "${releases}" 1.0.3 linux amd64 no-sandbox Worker
+  for version in 1.0.2 1.0.3; do
+    if run_installer "${root}" "${releases}" Linux amd64 "${version}" --worker; then
+      fail "invalid Worker archive accepted"
+    fi
+  done
+  if run_installer "${root}" "${releases}" Linux amd64 1.0.0 --worker --tui; then
+    fail "conflicting component flags accepted"
+  fi
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 linux-amd64" "Worker after failed upgrade"
+  assert_eq "$("${root}/bin/talos")" "talos 1.0.1 linux-amd64" "TUI after failed upgrade"
+}
+
+test_worker_enrollment() {
+  local root="${TEST_ROOT}/enrollment"
+  local code=one_time_code_only_in_stdin_0123456789abcde
+  local mock_bin="${root}/mock-bin"
+  local releases="${root}/releases"
+  create_release_bundle "${releases}" 4.0.0 linux amd64
+  create_release_bundle "${releases}" 4.0.0 linux amd64 valid Worker
+  write_mock_uname "${mock_bin}"
+  write_mock_release_curl "${mock_bin}"
+  (
+    unset TALOS_HOME
+    export HOME="${root}/home" PATH="${mock_bin}:${PATH}" MOCK_UNAME_S=Linux MOCK_UNAME_M=x86_64
+    export MOCK_RELEASE_ROOT="${releases}" REAL_CURL TALOS_RELEASE_BASE_URL="https://fixtures.invalid/releases"
+    export TALOS_INSTALL_ROOT="${root}/install" TALOS_BIN_DIR="${root}/bin"
+    if TALOS_WORKER_CODE=invalid sh -s -- --worker <"${INSTALLER}"; then
+      fail "bad one-time code accepted"
+    fi
+    if TALOS_WORKER_CODE="${code}" sh -s -- --tui <"${INSTALLER}"; then
+      fail "TUI accepted enrollment"
+    fi
+    if TALOS_BIN_DIR="${root}/bin:." TALOS_WORKER_CODE="${code}" sh -s -- --worker <"${INSTALLER}"; then
+      fail "accepted a PATH separator in the Worker bin directory"
+    fi
+    [[ ! -e "${root}/bin" ]] || fail "invalid arguments installed commands"
+    cat "${INSTALLER}" | TALOS_WORKER_CODE="${code}" sh -s -- --worker >"${root}/output" 2>&1
+    grep -Fq "enrolled ${HOME}/.talos-worker" "${root}/output"
+    local unit="${HOME}/.config/systemd/user/talos-worker.service"
+    grep -Fxq 'Restart=always' "${unit}"
+    grep -Fq "Environment=\"PATH=${TALOS_BIN_DIR}:${HOME}/.local/bin:${HOME}/bin:${HOME}/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "${unit}"
+    grep -Fxq "ExecStart=:/bin/sh \"${TALOS_INSTALL_ROOT}/worker/launcher/talos-worker\"" "${unit}"
+    grep -Fxq 'systemctl --user enable talos-worker.service' "${mock_bin}/calls"
+    if grep -Fq "${code}" "${root}/output" "${unit}"; then fail "installer leaked code"; fi
+    if MOCK_SETUP_STATUS=1 MOCK_LINGER=no sh -s -- --worker <"${INSTALLER}"; then
+      fail "service installed after setup failure"
+    fi
+    if grep -Fq 'enable-linger' "${mock_bin}/calls"; then fail "failed setup enabled linger"; fi
+    MOCK_SETUP_STATUS=3 python3 "${TEST_DIR}/interactive_install.py" "${INSTALLER}" "${code}"
+    if TALOS_HOME="${root}/explicit" TALOS_WORKER_CODE="${code}" sh -s -- --worker <"${INSTALLER}" >"${root}/output" 2>&1; then
+      fail "existing Worker allowed a different identity"
+    fi
+    grep -Fq 'different TALOS_HOME' "${root}/output"
+    if grep -Fq 'enrolled ' "${root}/output"; then fail "changed identity consumed a code"; fi
+  )
+}
+
+test_worker_service_upgrade() (
+  local platform="$1" os="$2" service="$3"
+  local root="${TEST_ROOT}/upgrade-${platform}"
+  local releases="${root}/releases" mock="${root}/mock-bin" file="${root}/home/${service}"
+  local version
+  export TALOS_HOME="${root}/custom & 100% <worker>"
+  for version in 1.0.0 1.0.1; do
+    create_release_bundle "${releases}" "${version}" "${platform}" amd64 valid Worker
+  done
+  install_version() {
+    run_installer "${root}" "${releases}" "${os}" amd64 "$1" --worker
+  }
+  install_version 1.0.0
+  cp "${file}" "${root}/original"
+  if (unset TALOS_HOME; install_version 1.0.1) >"${root}/output" 2>&1; then
+    fail "missing custom TALOS_HOME allowed a different identity"
+  fi
+  grep -Fq 'different TALOS_HOME' "${root}/output"
+  cmp "${file}" "${root}/original"
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 ${platform}-amd64" "Worker after home mismatch"
+  if [[ "${platform}" == macos ]]; then
+    python3 - "${file}" "${root}" <<'PYTHON'
+import plistlib
+import sys
+
+_, plist, root = sys.argv
+with open(plist, "rb") as service:
+    config = plistlib.load(service)
+assert config["ProgramArguments"] == [f"{root}/install/worker/launcher/talos-worker"]
+path = config["EnvironmentVariables"]["PATH"]
+assert path == (
+    f"{root}/bin:{root}/home/.local/bin:{root}/home/bin:{root}/home/.cargo/bin:"
+    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+), path
+PYTHON
+    if MOCK_BOOTOUT_STATUS=1 install_version 1.0.1; then fail "hard bootout error ignored"; fi
+    assert_file "${mock}/loaded"
+    echo 1 >"${mock}/bootstrap-error"
+    if install_version 1.0.1; then fail "hard bootstrap error ignored"; fi
+    assert_file "${mock}/loaded"
+    cmp "${file}" "${root}/original"
+    assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 macos-amd64" "Worker after failed service upgrade"
+    echo 5 >"${mock}/bootstrap-error"
+    MOCK_BOOTOUT_STATUS=36 install_version 1.0.1
+    echo 37 >"${mock}/bootstrap-error"
+    install_version 1.0.1
+    assert_file "${mock}/loaded"
+  else
+    touch "${mock}/restart-error"
+    if install_version 1.0.1; then fail "systemd restart error ignored"; fi
+    cmp "${file}" "${root}/original"
+    assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.0 linux-amd64" "Worker after failed service upgrade"
+    install_version 1.0.1
+  fi
+  assert_eq "$("${root}/bin/talos-worker")" "talos-worker 1.0.1 ${platform}-amd64" "Worker after successful upgrade"
+)
+
+test_worker_service_upgrade linux Linux .config/systemd/user/talos-worker.service
+test_worker_service_upgrade macos Darwin Library/LaunchAgents/love.talos.worker.plist
+test_worker_enrollment
+test_independent_worker_install
 test_installs_linux_amd64_bundle
 test_installs_macos_arm64_bundle
 test_maps_remaining_target_aliases
 test_checksum_failure_preserves_current_version
 test_installs_latest_release_by_default
-test_falls_back_to_archived_releases_before_and_after_migration
 test_rejects_unsupported_platform
 test_rejects_active_install_lock
 test_rejects_relative_install_paths

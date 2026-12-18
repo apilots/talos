@@ -330,6 +330,17 @@ export class TalosClient {
 
   computers = {
     ...this.computerRpc,
+    issueWorkerEnrollment: async (signal?: AbortSignal) => {
+      const grant = await (this.routeRoot ?? this).jsonRequest<{ code: string; expiresAt: number }>(
+        "POST", "/v1/computers/enrollment", undefined, signal,
+      );
+      // Only the fixed-length URL-safe alphabet can appear in a shell command.
+      if (typeof grant?.code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(grant.code)
+        || !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= Date.now() / 1000) {
+        throw new Error("Invalid or expired Worker enrollment response.");
+      }
+      return grant;
+    },
     list: (request: AppProtocol.ComputerListRequest = {}, signal?: AbortSignal) =>
       this.httpCall("computer/list", request, signal),
     read: (request: GatewayRpcMethodMap["computer/read"]["params"], signal?: AbortSignal) =>

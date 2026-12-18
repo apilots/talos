@@ -46,6 +46,7 @@ impl Default for ToolPolicy {
                 "ToolSearch".to_string(),
                 "TodoWrite".to_string(),
                 "AskUserQuestion".to_string(),
+                "AskUserForm".to_string(),
                 "automation".to_string(),
                 "worktree".to_string(),
                 "spawn_agent".to_string(),

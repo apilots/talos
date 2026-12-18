@@ -59,7 +59,9 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
     #[cfg(feature = "acp-codex")]
     assert_eq!(
         available,
-        talos_fs::find_executable_on_path("codex-acp".as_ref()).is_some()
+        talos_agent_provider_acp::provisioning::CODEX
+            .discover(home.path(), &worker.agents.factory.provider_env)
+            .is_none()
     );
     assert_eq!(definition.provider_available, available);
     assert_eq!(observed.provider_available, available);
@@ -362,6 +364,28 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 panic!("expected completed Turn");
             };
             result.unwrap();
+            if index == 1 {
+                let title = harness
+                    .generate_session_title(AgentSessionTitleParams {
+                        session: params.context.session.clone(),
+                        identity: params.context.identity(),
+                        mode: AgentSessionTitleMode::Generate,
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let expected = if kind == AgentProviderKind::Pi {
+                    "snapshot"
+                } else {
+                    "Native snapshot"
+                };
+                assert_eq!(
+                    title.outcome,
+                    AgentSessionTitleOutcome::Generated {
+                        title: expected.into()
+                    }
+                );
+            }
         }
         // Another process can own an otherwise idle Session during handoff.
         let peer = talos_run_control::SessionOwner::new(
@@ -554,4 +578,78 @@ fn ordinary_session_provider_route_does_not_create_a_personal_conversation() {
     assert_eq!(info.provider_kind, AgentProviderKind::Codex);
     assert_eq!(info.conversation_session_id, None);
     assert_eq!(definition.workspace_scope, AgentWorkspaceScope::User);
+}
+
+#[cfg(all(unix, feature = "acp"))]
+#[tokio::test]
+async fn worker_path_drives_provider_listing_creation_and_launch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    for name in [
+        "codex",
+        "codex-acp",
+        "claude",
+        "claude-agent-acp",
+        "pi",
+        "pi-acp",
+        "agy",
+    ] {
+        let file = bin.path().join(name);
+        std::fs::write(
+            &file,
+            "#!/bin/sh\nprintf '%s' \"$PATH\" > \"$0.path\"\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let worker = build_worker_with_path(home.path(), vec![bin.path().to_owned()]).await;
+    let environment = worker.environment();
+    let providers = environment.list_agent_providers(context()).await.unwrap();
+    assert_eq!(providers.data.len(), 5);
+    for provider in providers.data {
+        assert!(provider.available, "{provider:?}");
+    }
+    let mut params = create();
+    params.provider_kind = AgentProviderKind::Codex;
+    assert!(
+        environment
+            .create_agent_definition(context(), params)
+            .await
+            .unwrap()
+            .provider_available
+    );
+    // The fake adapter records its child PATH and exits before the ACP handshake.
+    assert!(worker
+        .agents
+        .provider_models(&context(), AgentProviderKind::Codex)
+        .await
+        .is_err());
+    let path = std::fs::read_to_string(bin.path().join("codex-acp.path")).unwrap();
+    assert_eq!(
+        std::env::split_paths(&path).next().as_deref(),
+        Some(bin.path())
+    );
+    worker.shutdown().await.unwrap();
+}
+
+#[cfg(feature = "acp-codex")]
+#[tokio::test]
+async fn explicit_launch_path_overrides_worker_discovery() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let key = if cfg!(windows) { "Path" } else { "PATH" };
+    let launch = talos_config::ExternalAgentLaunchConfig {
+        env: std::collections::BTreeMap::from([(key.into(), home.path().display().to_string())]),
+        ..Default::default()
+    };
+    let env = worker.agents.factory.launch_environment(&launch);
+    assert_eq!(env.len(), 1);
+    assert_eq!(env["PATH"], home.path().display().to_string());
+    assert_eq!(
+        worker.agents.check_provider(AgentProviderKind::Codex, &env),
+        Some(Reason::MissingCli)
+    );
+    worker.shutdown().await.unwrap();
 }

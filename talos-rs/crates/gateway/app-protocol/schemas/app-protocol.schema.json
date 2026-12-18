@@ -1516,6 +1516,16 @@
         },
         "providerKind": {
           "$ref": "#/definitions/AgentProviderKind"
+        },
+        "unavailableReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentProviderUnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1584,6 +1594,17 @@
         "data"
       ],
       "type": "object"
+    },
+    "AgentProviderUnavailableReason": {
+      "description": "Default launch prerequisites on the selected Worker. Never expose host paths.",
+      "enum": [
+        "notBundled",
+        "missingCli",
+        "missingNode",
+        "missingNpm",
+        "missingAdapter"
+      ],
+      "type": "string"
     },
     "AgentQuotaMeter": {
       "properties": {
@@ -22178,6 +22199,24 @@
         {
           "properties": {
             "params": {
+              "$ref": "#/definitions/UserFormParams"
+            },
+            "type": {
+              "enum": [
+                "form"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "params",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "params": {
               "$ref": "#/definitions/SandboxApprovalParams"
             },
             "type": {
@@ -22242,6 +22281,24 @@
             "type": {
               "enum": [
                 "question"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "response",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/definitions/UserFormResponse"
+            },
+            "type": {
+              "enum": [
+                "form"
               ],
               "type": "string"
             }
@@ -22359,6 +22416,441 @@
         "username"
       ],
       "type": "object"
+    },
+    "UserFormField": {
+      "additionalProperties": false,
+      "description": "Single ordered field inside a `UserFormParams` request.",
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/UserFormFieldKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "name",
+        "required"
+      ],
+      "type": "object"
+    },
+    "UserFormFieldKind": {
+      "description": "Typed field schema and defaults supported by universal Talos forms.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/UserFormTextFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "maxLength": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minLength": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "options": {
+              "items": {
+                "$ref": "#/definitions/UserFormOption"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "singleSelect"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "maxItems": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minItems": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "options": {
+              "items": {
+                "$ref": "#/definitions/UserFormOption"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "multiSelect"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "boolean"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "integer": {
+              "type": "boolean"
+            },
+            "maximum": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "minimum": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "number"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "integer",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "UserFormOption": {
+      "additionalProperties": false,
+      "description": "Selectable option for `SingleSelect` and `MultiSelect` form fields.",
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "UserFormParams": {
+      "additionalProperties": false,
+      "description": "Ordered multi-field user input form requested by an Agent or Tool.",
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/definitions/UserFormField"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fields",
+        "title"
+      ],
+      "type": "object"
+    },
+    "UserFormResponse": {
+      "description": "Two-state Talos response for a `UserActionParams::Form` action.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "submitted"
+              ],
+              "type": "string"
+            },
+            "values": {
+              "additionalProperties": {
+                "$ref": "#/definitions/UserFormValue"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "type",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "UserFormTextFormat": {
+      "description": "Text format constraints supported on a `UserFormFieldKind::Text` field.",
+      "enum": [
+        "plain",
+        "email",
+        "uri",
+        "date",
+        "dateTime"
+      ],
+      "type": "string"
+    },
+    "UserFormValue": {
+      "description": "Typed field value submitted inside `UserFormResponse::Submitted`.",
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "single"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "multi"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "boolean"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "number"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "UserPermissionMode": {
       "description": "Product permission mode selected for a Session.",

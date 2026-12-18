@@ -36,6 +36,7 @@ impl RegisteredWorker {
         let (worker, adapter, node, lease_updates) =
             prepare_registered_worker(config, &runner).await?;
         worker.activate_mcp()?;
+        worker.start_acp_provisioning();
         Ok(Self::spawn(
             Some(worker),
             adapter,
@@ -229,7 +230,7 @@ impl Drop for RegisteredWorker {
     }
 }
 
-pub(crate) async fn prepare_registered_worker(
+async fn prepare_registered_worker(
     config: Config,
     runner: &AgentNodeRunnerConfig,
 ) -> TalosResult<(
@@ -322,6 +323,7 @@ pub(crate) async fn prepare_registered_worker(
         credential,
         worker.deployments(),
     )
+    // Standalone Workers have no local product host. The Server owns their sessions.
     .with_node_type(talos_types::NodeType::Managed)
     .with_system_info(worker.system_info().clone())
     .with_lease_observer(observer)

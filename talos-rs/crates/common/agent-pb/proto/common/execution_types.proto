@@ -219,7 +219,13 @@ message ActionResponse { string action_id = 1; UserActionResponse response = 2; 
 message DynamicToolResult { string output = 1; bool success = 2; }
 message QuestionAnswer { oneof answer { string option_id = 1; string text = 2; } }
 message UserActionResponse {
-  oneof response { DynamicToolResult dynamic_tool_result = 1; QuestionAnswer question = 2; ApprovalDecision sandbox_approval = 3; ExternalPermissionResponse external_permission = 4; }
+  oneof response {
+    DynamicToolResult dynamic_tool_result = 1;
+    QuestionAnswer question = 2;
+    ApprovalDecision sandbox_approval = 3;
+    ExternalPermissionResponse external_permission = 4;
+    UserFormResponse form = 5;
+  }
 }
 // One mutually exclusive answer offered by a semantic question.
 message QuestionOption { string id = 1; string label = 2; string description = 3; }
@@ -252,9 +258,80 @@ message ExternalPermission {
   repeated ExternalPermissionOption options = 4;
 }
 message ExternalPermissionResponse { oneof response { string option_id = 1; Empty cancelled = 2; } }
+enum UserFormTextFormat {
+  USER_FORM_TEXT_FORMAT_UNSPECIFIED = 0;
+  USER_FORM_TEXT_FORMAT_PLAIN = 1;
+  USER_FORM_TEXT_FORMAT_EMAIL = 2;
+  USER_FORM_TEXT_FORMAT_URI = 3;
+  USER_FORM_TEXT_FORMAT_DATE = 4;
+  USER_FORM_TEXT_FORMAT_DATE_TIME = 5;
+}
+message UserFormOption { string id = 1; string label = 2; optional string description = 3; }
+message UserFormTextField {
+  optional uint32 min_length = 1;
+  optional uint32 max_length = 2;
+  optional UserFormTextFormat format = 3;
+  optional string default = 4;
+}
+message UserFormSingleSelectField { repeated UserFormOption options = 1; optional string default = 2; }
+message UserFormMultiSelectDefault { repeated string values = 1; }
+message UserFormMultiSelectField {
+  repeated UserFormOption options = 1;
+  optional uint32 min_items = 2;
+  optional uint32 max_items = 3;
+  UserFormMultiSelectDefault default = 4;
+}
+message UserFormBooleanField { optional bool default = 1; }
+message UserFormNumberField {
+  bool integer = 1;
+  optional double minimum = 2;
+  optional double maximum = 3;
+  optional double default = 4;
+}
+message UserFormField {
+  string name = 1;
+  string label = 2;
+  optional string description = 3;
+  bool required = 4;
+  oneof kind {
+    UserFormTextField text = 5;
+    UserFormSingleSelectField single_select = 6;
+    UserFormMultiSelectField multi_select = 7;
+    UserFormBooleanField boolean = 8;
+    UserFormNumberField number = 9;
+  }
+}
+message UserForm {
+  string title = 1;
+  optional string description = 2;
+  repeated UserFormField fields = 3;
+}
+message UserFormMultiValue { repeated string values = 1; }
+message UserFormValue {
+  oneof value {
+    string text = 1;
+    string single = 2;
+    UserFormMultiValue multi = 3;
+    bool boolean = 4;
+    double number = 5;
+  }
+}
+message UserFormSubmitted { map<string, UserFormValue> values = 1; }
+message UserFormResponse {
+  oneof response {
+    UserFormSubmitted submitted = 1;
+    Empty cancelled = 2;
+  }
+}
 message PendingUserAction {
   string action_id = 1; string call_id = 2; optional string item_id = 3; UserActionState state = 4;
-  oneof params { string dynamic_tool_name = 5; Question question = 6; SandboxApproval sandbox_approval = 7; ExternalPermission external_permission = 8; }
+  oneof params {
+    string dynamic_tool_name = 5;
+    Question question = 6;
+    SandboxApproval sandbox_approval = 7;
+    ExternalPermission external_permission = 8;
+    UserForm form = 9;
+  }
 }
 message PendingMessage { string action_id = 1; string prompt = 2; }
 message PendingInput { oneof input { PendingMessage message = 1; PendingUserAction user_action = 2; } }

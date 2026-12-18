@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/shared/lib/cn";
 import { useAppStore } from "@/shared/store/app-store";
 import { MessageList } from "@/widgets/message-list/MessageList";
-import { UserActionPanel } from "@/features/chat";
 import { SwarmCard } from "@/features/swarm";
 import { ChatSessionReconnectPanel } from "./ChatSessionReconnectPanel";
 import { ChatSessionErrorPanel, ChatSessionMessageActions } from "./ChatSessionStatusPanels";
@@ -22,12 +21,8 @@ interface ChatSessionTimelineProps {
   isCancelling: boolean;
   isReconnecting: boolean;
   renderTurnActions?: ComponentProps<typeof MessageList>["renderTurnActions"];
-  pendingUserAction?: ComponentProps<typeof MessageList>["pendingUserAction"];
-  userActionDisabled?: boolean;
-  userActionError?: string;
   onOpenFiles?: () => void;
   onOpenSettings?: () => void;
-  onUserActionSubmit?: ComponentProps<typeof UserActionPanel>["onSubmit"];
   onRetryResponse: () => Promise<void> | void;
   onRetryStream: () => Promise<void> | void;
   onScroll: (element: HTMLDivElement) => void;
@@ -54,12 +49,8 @@ export function ChatSessionTimeline({
   isCancelling,
   isReconnecting,
   renderTurnActions,
-  pendingUserAction,
-  userActionDisabled,
-  userActionError,
   onOpenFiles,
   onOpenSettings,
-  onUserActionSubmit,
   onRetryResponse,
   onRetryStream,
   onScroll,
@@ -104,7 +95,6 @@ export function ChatSessionTimeline({
             emptyDetail={t("emptyReadyDetail")}
             emptyTitle={t("emptyReadyTitle")}
             liveUpdatesPaused={isCancelling || isReconnecting || showReconnectControls}
-            pendingUserAction={pendingUserAction}
             renderNotice={(notice) =>
               notice.content.type === "swarmCard" ? (
                 <SwarmCard
@@ -118,16 +108,6 @@ export function ChatSessionTimeline({
               ) : null
             }
             renderTurnActions={renderTurnActions}
-            renderUserAction={onUserActionSubmit
-              ? (action) => (
-                  <UserActionPanel
-                    action={action}
-                    disabled={userActionDisabled}
-                    error={userActionError}
-                    onSubmit={onUserActionSubmit}
-                  />
-                )
-              : undefined}
           />
         ) : null}
         {streamError ? <ChatSessionErrorPanel title={streamError} /> : null}

@@ -122,6 +122,29 @@ impl AgentNodeClient {
         }
     }
 
+    /// Exchange a one-time installation code over the trusted control channel.
+    pub async fn redeem_worker_enrollment(
+        &self,
+        code: &str,
+        display_name: &str,
+    ) -> TalosResult<CreatedNode> {
+        let response =
+            pb::agent_node_management_client::AgentNodeManagementClient::new(self.channel.clone())
+                .redeem_worker_enrollment(pb::RedeemWorkerEnrollmentRequest {
+                    code: code.to_owned(),
+                    display_name: display_name.to_owned(),
+                })
+                .await
+                .map_err(crate::decode_rpc_status)?
+                .into_inner();
+        match response.result.ok_or_else(malformed)? {
+            pb::create_node_response::Result::Created(value) => node_pb::decode_created(*value),
+            pb::create_node_response::Result::Failure(value) => {
+                Err(error_pb::decode_failure(*value)?)
+            }
+        }
+    }
+
     pub async fn get_node(&self, access_token: &str, node_id: &str) -> TalosResult<NodeInfo> {
         let response =
             pb::agent_node_management_client::AgentNodeManagementClient::new(self.channel.clone())

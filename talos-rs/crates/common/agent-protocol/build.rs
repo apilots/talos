@@ -221,6 +221,14 @@ fn register_builtin_codecs(codec_meta: &mut BTreeMap<String, CodecMeta>) {
             true,
             true,
         ),
+        (
+            "UserFormValue",
+            "crate::harness_pb::encode_user_form_value",
+            "crate::harness_pb::decode_user_form_value",
+            false,
+            true,
+            false,
+        ),
     ];
     for (pb_msg, enc, dec, ef, df, opt) in builtins {
         codec_meta.insert(

@@ -23,6 +23,65 @@ grep -Fq "does not match Talos binary version" "${TEST_ROOT}/build.log" || {
   exit 1
 }
 
+if PRODUCT_DIR="${TEST_ROOT}/products" WORKER_PACKAGE_VERSION=invalid \
+  "${REPO_ROOT}/build.sh" worker >"${TEST_ROOT}/build.log" 2>&1; then
+  echo "Mismatched Worker package and binary versions should fail" >&2
+  exit 1
+fi
+grep -Fq "does not match Talos binary version" "${TEST_ROOT}/build.log"
+
+# Ensure a repeated native build takes only the selected binary and fresh resources.
+mkdir -p "${TEST_ROOT}/bin" "${TEST_ROOT}/target/release"
+for product in tui worker; do
+  mkdir -p "${TEST_ROOT}/products/${product}/bin"
+  touch "${TEST_ROOT}/products/${product}/bin/stale" "${TEST_ROOT}/products/${product}/stale.tar.gz"
+done
+cat >"${TEST_ROOT}/bin/cargo" <<'EOF'
+#!/bin/sh
+set -eu
+case "$*" in
+  *" -p talos-worker-bin --bin talos-worker --features acp --release") binary=talos-worker ;;
+  *" -p talos-tui --bin talos --features acp --release") binary=talos ;;
+  *" --bin talos-linux-sandbox-launcher --release") binary=talos-linux-sandbox-launcher ;;
+  *) echo "Unexpected native build: $*" >&2; exit 1 ;;
+esac
+printf '%s\n' "${binary}" >"${CARGO_TARGET_DIR}/release/${binary}"
+EOF
+chmod 755 "${TEST_ROOT}/bin/cargo"
+for product in tui worker; do
+  PROFILE=release PRODUCT_DIR="${TEST_ROOT}/products" CARGO_TARGET_DIR="${TEST_ROOT}/target" \
+    PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
+done
+for product in tui worker; do
+  PRODUCT_DIR="${TEST_ROOT}/products" "${REPO_ROOT}/build/scripts/verify-release-artifacts.sh" "${product}"
+  [[ ! -e "${TEST_ROOT}/products/${product}/bin/stale" ]]
+  [[ ! -e "${TEST_ROOT}/products/${product}/stale.tar.gz" ]]
+done
+[[ ! -e "${TEST_ROOT}/products/worker/bin/talos" ]]
+[[ ! -e "${TEST_ROOT}/products/tui/bin/talos-worker" ]]
+
+# Both Desktop packages must enable ACP for the embedded app-server.
+cat >"${TEST_ROOT}/bin/pnpm" <<'EOF'
+#!/bin/sh
+set -eu
+case "$*" in
+  --version) exit 0 ;;
+  *" --filter talos-desktop package:mac"|*" --filter talos-desktop package:linux")
+    test "${TALOS_DESKTOP_APP_SERVER_FEATURES:-}" = acp || {
+      echo "Missing Desktop ACP features: $*" >&2
+      exit 1
+    }
+    mkdir -p "${TALOS_DESKTOP_PACKAGE_DIR}"
+    ;;
+  *) echo "Unexpected Desktop build: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod 755 "${TEST_ROOT}/bin/pnpm"
+for product in desktop-mac desktop-linux; do
+  PROFILE=release PRODUCT_DIR="${TEST_ROOT}/desktop-products" TALOS_DESKTOP_APP_SERVER_FEATURES="" \
+    PATH="${TEST_ROOT}/bin:${PATH}" "${REPO_ROOT}/build.sh" "${product}"
+done
+
 assets_dir="${TEST_ROOT}/release-assets"
 bundle_dir="${TEST_ROOT}/bundle"
 mkdir -p "${assets_dir}" "${bundle_dir}/bin" \
@@ -39,6 +98,20 @@ printf 'Reserved\n' >"${bundle_dir}/conf/migrations/postgres/README.md"
 for target in linux-amd64 linux-arm64 macos-arm64; do
   tar -czf "${assets_dir}/Talos-TUI-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf
 done
+mv "${bundle_dir}/bin/talos" "${bundle_dir}/bin/talos-worker"
+cat >"${bundle_dir}/bin/talos-worker" <<'EOF'
+#!/bin/sh
+test -f "${TALOS_RESOURCE_DIR:?}/conf/talos.yaml" || exit 1
+printf 'talos-worker 1.2.3\n'
+EOF
+for target in linux-amd64 linux-arm64 macos-arm64; do
+  if [[ "${target}" == linux-* ]]; then
+    cp "${bundle_dir}/bin/talos-worker" "${bundle_dir}/bin/talos-linux-sandbox-launcher"
+  else
+    rm -f "${bundle_dir}/bin/talos-linux-sandbox-launcher"
+  fi
+  tar -czf "${assets_dir}/Talos-Worker-1.2.3-${target}.tar.gz" -C "${bundle_dir}" bin conf
+done
 (
   cd "${assets_dir}"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -50,13 +123,7 @@ done
 cat >"${assets_dir}/install.sh" <<'EOF'
 #!/bin/sh
 set -eu
-case "${1:-}" in
-  --help)
-    if [ "${RELEASE_TEST_MODE}" = legacy ]; then
-      printf 'Usage: install.sh [--version <version>]\n'
-      exit 0
-    fi
-    ;;
+case "${2:-}" in
   --package)
     printf 'local attempt\n' >>"${RELEASE_TEST_LOCAL_CALLS}"
     if [ "${RELEASE_TEST_MODE}" != current ]; then
@@ -69,7 +136,7 @@ exec "${RELEASE_TEST_INSTALLER}" "$@"
 EOF
 chmod 755 "${assets_dir}/install.sh"
 
-for mode in legacy current broken; do
+for mode in current broken; do
   output="${TEST_ROOT}/${mode}.log"
   local_calls="${TEST_ROOT}/${mode}-local-calls"
   if RELEASE_TEST_MODE="${mode}" \
@@ -84,12 +151,7 @@ for mode in legacy current broken; do
     [[ "${mode}" == broken ]] || { cat "${output}" >&2; exit 1; }
     grep -Fq 'simulated unsupported or broken local installation' "${output}"
   fi
-  if [[ "${mode}" == legacy ]]; then
-    [[ ! -e "${local_calls}" ]] || {
-      echo "Current validation must not require --package from older tagged installers" >&2
-      exit 1
-    }
-  elif [[ "${mode}" == current ]]; then
+  if [[ "${mode}" == current ]]; then
     [[ "$(wc -l <"${local_calls}" | tr -d ' ')" == 2 ]] || {
       echo "Current installers must complete both local installation attempts" >&2
       exit 1
@@ -97,4 +159,11 @@ for mode in legacy current broken; do
   fi
 done
 
+rm "${assets_dir}/Talos-Worker-1.2.3-linux-arm64.tar.gz"
+if RELEASE_TEST_MODE=current RELEASE_TEST_INSTALLER="${REPO_ROOT}/deploy/install/install.sh" \
+   "${TEST_DIR}/release_assets_test.sh" "${assets_dir}" 1.2.3 >"${TEST_ROOT}/missing.log" 2>&1; then
+  echo "A missing Worker target should block release" >&2
+  exit 1
+fi
+grep -Fq "missing Talos-Worker-1.2.3-linux-arm64.tar.gz" "${TEST_ROOT}/missing.log"
 echo "Talos release contract tests passed."

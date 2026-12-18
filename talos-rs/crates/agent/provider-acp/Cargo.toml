@@ -13,7 +13,7 @@ talos-memory.workspace = true
 base64.workspace = true
 sha2.workspace = true
 infer.workspace = true
-moka = { version = "0.12", features = ["future"] }
+moka = { version = "0.12", features = ["future", "sync"] }
 agent-client-protocol = { workspace = true, features = ["unstable_quota"] }
 agent-protocol.workspace = true
 talos-agent.workspace = true
@@ -25,7 +25,9 @@ talos-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar = "2.7"
-tokio.workspace = true
+tokio = { workspace = true, features = ["process", "io-util"] }
+tempfile = "3"
+tracing.workspace = true
 
 [lints]
 workspace = true

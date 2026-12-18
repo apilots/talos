@@ -108,6 +108,24 @@ impl YamlConfigStore {
         runner: &AgentNodeRunnerConfig,
         token: &str,
     ) -> TalosResult<()> {
+        self.write_node_identity(runner, token, false)
+    }
+
+    /// One-time setup cannot rotate an existing credential or recover a Desktop enrollment.
+    pub fn save_new_personal_identity(
+        &self,
+        runner: &AgentNodeRunnerConfig,
+        token: &str,
+    ) -> TalosResult<()> {
+        self.write_node_identity(runner, token, true)
+    }
+
+    fn write_node_identity(
+        &self,
+        runner: &AgentNodeRunnerConfig,
+        token: &str,
+        fresh_only: bool,
+    ) -> TalosResult<()> {
         let conf_dir = self
             .config_path
             .parent()
@@ -149,10 +167,28 @@ impl YamlConfigStore {
                 "Saved worker identity belongs to another computer or control plane",
             ));
         }
+        let has_runner = nodes.runner.is_some();
         nodes.runner = Some(runner.clone());
+        set_section(&mut root, "agent_node", &nodes)?;
+        if fresh_only {
+            let state = self.load_worker_state()?;
+            if state.enrollment_pending || state.removed_owner.is_some() || has_runner {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Worker identity changed during setup.",
+                ));
+            }
+            // Publish the runner only after its credential is durable. Interrupted
+            // setup can leave an unreferenced UUID file but never a broken runner.
+            talos_fs::std_fs().write_file_with(
+                &runner.credential_file,
+                token,
+                WriteOptions::default().with_permissions(FilePermissions::unix(0o600)),
+            )?;
+            return self.write_host_root(&root);
+        }
         let _worker_lock = talos_fs::std_fs().with_file_lock(&self.worker_lock_path())?;
         self.save_worker_pending()?;
-        set_section(&mut root, "agent_node", &nodes)?;
         self.write_host_root(&root)?;
         talos_fs::std_fs().write_file_with(
             &runner.credential_file,

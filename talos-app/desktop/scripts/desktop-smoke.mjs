@@ -447,12 +447,12 @@ async function runInteractionSmoke(cdp, outputDir) {
     60_000,
   );
   await clickButtonInUserAction(cdp, "Other");
-  await setElementValue(cdp, "section[data-user-action=\"question\"] textarea", "Use a staged rollout");
+  await setElementValue(cdp, "section[data-user-action=\"question\"] input[aria-label=Other]", "Use a staged rollout");
   const submitted = await evaluate(
     cdp,
     `(() => {
       const section = document.querySelector('section[data-user-action="question"]');
-      const button = section?.querySelector('button[aria-label]');
+      const button = section?.querySelector('button[aria-label="Submit response"]');
       if (!button || button.disabled) return false;
       button.click();
       return true;
@@ -578,7 +578,8 @@ async function setElementValue(cdp, selector, value) {
     `(() => {
       const element = document.querySelector(${JSON.stringify(selector)});
       if (!element) return false;
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      const prototype = element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
       setter.call(element, ${JSON.stringify(value)});
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
@@ -611,7 +612,10 @@ async function clickButtonInUserAction(cdp, text, actionType = "question") {
       const section = document.querySelector('section[data-user-action=${JSON.stringify(actionType)}]');
       const text = ${JSON.stringify(text)};
       const button = Array.from(section?.querySelectorAll('button') || []).find(
-        (candidate) => (candidate.textContent || '').trim().startsWith(text) && !candidate.disabled
+        (candidate) => !candidate.disabled && (
+          candidate.textContent.trim() === text ||
+          Array.from(candidate.querySelectorAll('span')).some((label) => label.textContent.trim() === text)
+        )
       );
       if (!button) return false;
       button.click();
