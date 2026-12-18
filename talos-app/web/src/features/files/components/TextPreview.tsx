@@ -3,15 +3,14 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers, keymap } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
-import type { FilePreviewDescriptor } from "@talos/sdk-core";
+import type { PreviewGrant } from "../hooks/useFilePreview";
 import { useTranslation } from "react-i18next";
-import { getTalosClient } from "@/shared/api/client";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import type { FilePreviewPosition } from "@/shared/store/workspace-window";
 
 /** CodeMirror owns text layout and line navigation. The SDK owns bounded byte
  * reads; TextDecoder owns encoding and split multibyte characters. */
-export function TextPreview({ descriptor, resourcePath, position, onPositionChange }: { descriptor: FilePreviewDescriptor; resourcePath: string; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition) => void }) {
+export function TextPreview({ grant, resourcePath, position, onPositionChange }: { grant: PreviewGrant; resourcePath: string; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition) => void }) {
   const { t } = useTranslation("files");
   const saved = position?.kind === "text" && (position.resourcePath === null || position.resourcePath === resourcePath) ? position : undefined;
   const [encoding, setEncoding] = useState(saved?.encoding ?? "utf-8");
@@ -28,8 +27,8 @@ export function TextPreview({ descriptor, resourcePath, position, onPositionChan
     }
   }, [position, resourcePath]);
   const content = useInfiniteQuery({
-    queryKey: ["talos", "preview-text", descriptor.previewId, resourcePath], initialPageParam: 0,
-    queryFn: ({ pageParam }) => getTalosClient().files.preview.readBytes({ previewId: descriptor.previewId, resourcePath, offset: pageParam, limit: 1024 * 1024 }),
+    queryKey: ["talos", "preview-text", grant.key, grant.descriptor.previewId, resourcePath], initialPageParam: 0,
+    queryFn: ({ pageParam }) => grant.api.readBytes({ previewId: grant.descriptor.previewId, resourcePath, offset: pageParam, limit: 1024 * 1024 }),
     getNextPageParam: last => last.offset + last.data.byteLength < last.metadata.sizeBytes && last.data.byteLength ? last.offset + last.data.byteLength : undefined,
     retry: false, refetchOnWindowFocus: false,
   });

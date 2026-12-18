@@ -3,7 +3,6 @@ import { isLocalFileReference, parseFilePreviewReference, type FilePreviewSource
 import type { FilePreviewPosition } from "@/shared/store/workspace-window";
 import { Download, FileText, RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { getTalosClient } from "@/shared/api/client";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { useBrowserSurface } from "@/features/web-preview/useBrowserSurface";
 import { BrowserFrame, BrowserToolbar } from "@/features/web-preview/BrowserToolbar";
@@ -20,7 +19,7 @@ function DocumentImage({ fileId, label, scope, instanceKey, sessionId, nodeId }:
   const { t } = useTranslation("files");
   const preview = useFilePreview({ kind: "file", fileId }, scope, `${instanceKey}:image:${fileId}`, { sessionId, nodeId });
   return preview.error ? <span role="alert">{userVisibleErrorMessage(preview.error, t("preview.loadFailed"))}</span>
-    : preview.descriptor ? <img src={getTalosClient().files.preview.resourceUrl(preview.descriptor)} alt={label} /> : <span role="status">{t("preview.loading")}</span>;
+    : preview.grant ? <img src={preview.grant.api.resourceUrl(preview.grant.descriptor)} alt={label} /> : <span role="status">{t("preview.loading")}</span>;
 }
 function DocumentScroll({ resourcePath, position, onPositionChange, children }: { resourcePath: string; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition) => void; children: ReactNode }) {
   const element = useRef<HTMLDivElement>(null);
@@ -34,14 +33,15 @@ function DocumentScroll({ resourcePath, position, onPositionChange, children }: 
 export function FilePreview({ source, owner = {}, connectionKey, instanceKey, checkoutKey, resolvingCheckout, position, onPositionChange }: { source: FilePreviewSource; owner?: { sessionId?: string; nodeId?: string }; connectionKey: string; instanceKey: string; checkoutKey?: string; resolvingCheckout?: boolean; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition | undefined) => void }) {
   const { t } = useTranslation("files");
   const preview = useFilePreview(source, connectionKey, instanceKey, owner, checkoutKey, resolvingCheckout);
-  const descriptor = preview.descriptor;
+  const { grant } = preview;
+  const descriptor = grant?.descriptor;
   const document = descriptor?.document;
   const resourcePath = document?.kind === "pdf" ? document.resourcePath : descriptor?.entryPath;
   const metadata = document?.kind === "pdf" && descriptor ? { ...descriptor.metadata, mimeType: "application/pdf" } : descriptor?.metadata;
   const file = metadata ? { originalFilename: metadata.name, mimeType: metadata.mimeType, sizeBytes: metadata.sizeBytes } : undefined;
   const display = file ? position?.kind === "text" && (position.resourcePath === null || position.resourcePath === resourcePath) ? { kind: "text" as const } : fileDisplay(file) : null;
   const markdown = display?.kind === "markdown";
-  const content = usePreviewContent(descriptor, markdown, resourcePath);
+  const content = usePreviewContent(grant, markdown, resourcePath);
   const [downloadError, setDownloadError] = useState<unknown>();
   const [downloading, setDownloading] = useState(false);
   const error = preview.error ?? (markdown ? content.error : null);
@@ -50,22 +50,22 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, ch
   const location = source.kind === "sessionPath" ? source.path : descriptor?.metadata.name ?? source.fileId;
   const resource = source.kind === "file" ? source : { kind: "sessionFile" as const, sessionId: source.sessionId, path: source.path };
   const download = async () => {
-    if (!descriptor) return;
+    if (!grant || !descriptor) return;
     setDownloadError(undefined); setDownloading(true);
     const path = descriptor.entryPath;
     const downloadMetadata = descriptor.metadata;
-    try { downloadFile(await getTalosClient().files.preview.content(descriptor, path), downloadMetadata.name, downloadMetadata.mimeType); }
+    try { downloadFile(await grant.api.content(descriptor, path), downloadMetadata.name, downloadMetadata.mimeType); }
     catch (failure) { setDownloadError(failure); }
     finally { setDownloading(false); }
   };
-  const url = descriptor && resourcePath ? getTalosClient().files.preview.resourceUrl(descriptor, resourcePath) : undefined;
+  const url = grant && descriptor && resourcePath ? grant.api.resourceUrl(descriptor, resourcePath) : undefined;
   const browserUrl = display?.kind === "browser" && display.mimeType !== "application/pdf" ? url : undefined;
   const surface = useBrowserSurface(browserUrl);
   const resolveImageUrl = useCallback((reference: string) => {
-    if (!descriptor || !resourcePath) return reference;
-    const path = getTalosClient().files.preview.resolvePath(resourcePath, reference);
-    return path === undefined ? reference : getTalosClient().files.preview.resourceUrl(descriptor, path);
-  }, [descriptor, resourcePath]);
+    if (!grant || !descriptor || !resourcePath) return reference;
+    const path = grant.api.resolvePath(resourcePath, reference);
+    return path === undefined ? reference : grant.api.resourceUrl(descriptor, path);
+  }, [descriptor, grant, resourcePath]);
   const sessionId = source.kind === "sessionPath" ? source.sessionId : null;
   const sourcePath = source.kind === "sessionPath" ? source.path : undefined;
   const openLink = useCallback(async (reference: string) => {
@@ -94,10 +94,10 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, ch
       <button type="button" onClick={preview.refresh} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs focus-visible:ring-2 focus-visible:ring-brand/40"><RotateCw aria-hidden="true" size={13} />{t("preview.retry")}</button>
     </div> : preview.pending || (markdown && content.isPending) ? loading
       : document?.kind === "unavailable" || display?.kind === "unsupported" ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"><FileText aria-hidden="true" size={32} className="text-muted" /><h1 className="max-w-full break-all text-base font-medium">{file?.originalFilename}</h1><p className="text-xs text-muted">{file?.mimeType} · {file ? formatFileSize(file.sizeBytes) : ""}</p><p role="status" className="max-w-xs text-sm text-muted">{t(document?.kind === "unavailable" ? `preview.document.${document.reason}` : "preview.unsupported")}</p><button type="button" disabled={downloading} onClick={() => void download()} className="mt-2 inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-35"><Download aria-hidden="true" size={15} />{t("preview.downloadOriginal")}</button></div>
-      : display?.kind === "text" && descriptor && resourcePath ? <TextPreview key={`${descriptor.previewId}:${resourcePath}`} descriptor={descriptor} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} />
+      : display?.kind === "text" && grant && descriptor && resourcePath ? <TextPreview key={`${descriptor.previewId}:${resourcePath}`} grant={grant} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} />
       : display?.kind === "browser" && display.mimeType === "application/pdf" && url && resourcePath ? <Suspense fallback={loading}><PdfPreview key={`${descriptor?.previewId}:${resourcePath}`} url={url} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} onOpenLink={openLink} /></Suspense>
       : display?.kind === "browser" ? <><p className="shrink-0 border-b border-divider px-4 py-1.5 text-[11px] text-muted">{t(display.mimeType === "text/html" ? "preview.htmlHint" : "preview.nativeHint")}</p>{url ? <BrowserFrame key={surface.native ? "native" : url} surface={surface} url={url} title={file?.originalFilename ?? t("preview.title")} /> : loading}</>
-      : text === null && descriptor && resourcePath ? <TextPreview key={`${descriptor.previewId}:${resourcePath}`} descriptor={descriptor} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} />
+      : text === null && grant && descriptor && resourcePath ? <TextPreview key={`${descriptor.previewId}:${resourcePath}`} grant={grant} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} />
       : <DocumentScroll key={`${descriptor?.previewId}:${resourcePath}`} resourcePath={resourcePath ?? ""} position={position} onPositionChange={onPositionChange}>{!text?.trim() ? <p className="text-sm text-muted">{t("preview.empty")}</p> : <MarkdownRenderer className="markdown-body prose prose-sm max-w-none break-words" text={text ?? ""} onOpenLink={openLink} resolveImageUrl={resolveImageUrl} renderFileImage={renderFileImage} interactiveCodeReferences={sessionId !== null} />}</DocumentScroll>}
   </section>;
 }

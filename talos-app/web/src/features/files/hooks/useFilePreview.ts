@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import type { FilePreviewDescriptor, FilePreviewSource } from "@talos/sdk-core";
-import { getTalosClient } from "@/shared/api/client";
+import { getTalosClient, type TalosWebClient } from "@/shared/api/client";
+
+export type PreviewGrant = { descriptor: FilePreviewDescriptor; api: TalosWebClient["files"]["preview"]; key: string };
 
 export function isRelativePreviewPath(path: string) {
   return !/^(?:[\\/]|[a-z]:[\\/]|file:)/i.test(path);
@@ -17,7 +19,7 @@ export function useFilePreview(source: FilePreviewSource, scope: string, instanc
   const path = source.kind === "sessionPath" ? source.path : null;
   const checkout = path !== null && isRelativePreviewPath(path) ? checkoutKey : undefined;
   const key = JSON.stringify([scope, instanceKey, fileId, sessionId, path, nodeId, revision, checkout]);
-  const [state, setState] = useState<{ key: string; descriptor?: FilePreviewDescriptor; error?: unknown }>();
+  const [state, setState] = useState<{ key: string; grant?: PreviewGrant; error?: unknown }>();
   useEffect(() => {
     if (resolvingCheckout) return;
     let disposed = false;
@@ -29,21 +31,21 @@ export function useFilePreview(source: FilePreviewSource, scope: string, instanc
       const descriptor = await files.preview.prepare({ source });
       release = () => void files.preview.close({ previewId: descriptor.previewId }).catch(error => console.warn("Preview release failed", error));
       if (disposed) release();
-      else setState({ key, descriptor });
+      else setState({ key, grant: { key, descriptor, api: files.preview } });
     };
     void prepare().catch(error => { if (!disposed) setState({ key, error }); });
     return () => { disposed = true; release?.(); };
   }, [key, fileId, sessionId, path, nodeId, resolvingCheckout]);
   const current = state?.key === key ? state : undefined;
-  return { descriptor: current?.descriptor, error: current?.error, pending: !current, refresh: () => setRevision(value => value + 1) };
+  return { grant: current?.grant, error: current?.error, pending: !current, refresh: () => setRevision(value => value + 1) };
 }
 
-export function usePreviewContent(descriptor: FilePreviewDescriptor | undefined, enabled: boolean, resourcePath = descriptor?.entryPath) {
-  const previewId = descriptor?.previewId;
+export function usePreviewContent(grant: PreviewGrant | undefined, enabled: boolean, resourcePath = grant?.descriptor.entryPath) {
+  const previewId = grant?.descriptor.previewId;
   return useQuery({
-    queryKey: ["talos", "preview-content", previewId, resourcePath],
-    queryFn: previewId !== undefined && resourcePath !== undefined
-      ? () => getTalosClient().files.preview.content({ previewId, entryPath: resourcePath }) : skipToken,
-    enabled: !!descriptor && enabled, retry: false, refetchOnWindowFocus: false,
+    queryKey: ["talos", "preview-content", grant?.key, previewId, resourcePath],
+    queryFn: grant && previewId !== undefined && resourcePath !== undefined
+      ? () => grant.api.content({ previewId, entryPath: resourcePath }) : skipToken,
+    enabled: !!grant && enabled, retry: false, refetchOnWindowFocus: false,
   });
 }

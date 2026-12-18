@@ -10,7 +10,7 @@ import { resolvePreviewResourcePath, TalosApiError, type FilePreviewDescriptor, 
 import { FilePreview } from "./FilePreview";
 
 const api = vi.hoisted(() => ({ prepare: vi.fn(), content: vi.fn(), readBytes: vi.fn(), close: vi.fn(), resourceUrl: vi.fn(), openResource: vi.fn(), download: vi.fn() }));
-vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({ files: { preview: { ...api, resolvePath: resolvePreviewResourcePath } } }) }));
+vi.mock("@/shared/api/client", () => ({ getTalosClient: (target?: unknown) => ({ files: { preview: { ...api, content: target ? api.content : vi.fn(), readBytes: target ? api.readBytes : vi.fn(), resolvePath: resolvePreviewResourcePath } } }) }));
 vi.mock("@/shared/lib/open-resource", async importOriginal => ({ ...await importOriginal<typeof import("@/shared/lib/open-resource")>(), openResource: api.openResource }));
 vi.mock("../hooks/useFileContent", () => ({ downloadFile: api.download }));
 vi.mock("./PdfPreview", () => ({ default: () => <p>Converted document</p> }));
