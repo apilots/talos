@@ -303,6 +303,23 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
     typeof params.text === "string" &&
     Array.isArray(params.selected) &&
     params.selected.every(skillSelector),
+  "swarm/start": (params) =>
+    hasString(params, "coordinatorSessionId") &&
+    hasString(params, "clientRequestId") &&
+    hasString(params, "objective"),
+  "swarm/confirm": (params) => hasString(params, "swarmId"),
+  "swarm/resume": (params) => hasString(params, "swarmId") && hasString(params, "objective"),
+  "swarm/list": (params) => hasString(params, "coordinatorSessionId"),
+  "swarm/get": (params) => hasString(params, "swarmId"),
+  "swarm/board/list": (params) => hasString(params, "swarmId"),
+  "swarm/messageMember": (params) =>
+    hasString(params, "swarmId") && hasString(params, "memberName") && hasString(params, "message"),
+  "swarm/member/model": (params) =>
+    hasString(params, "swarmId") &&
+    hasString(params, "memberName") &&
+    isRecord(params) &&
+    isRecord(params.modelSelection),
+  "swarm/cancel": (params) => hasString(params, "swarmId"),
   "turn/input": turnInputParams,
   "turn/interrupt": (params) => isRecord(params) && turnIdentity(params.identity),
   "turn/retry": (params) =>
