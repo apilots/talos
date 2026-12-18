@@ -180,9 +180,9 @@ impl SwarmService {
                         .get_latest_terminal_event(&child_session.id)
                         .await?;
                     if let Some(expected) = &current.pending_turn_id {
-                        if !terminal
+                        if terminal
                             .as_ref()
-                            .is_some_and(|event| &event.identity.turn_id == expected)
+                            .is_none_or(|event| &event.identity.turn_id != expected)
                         {
                             // Admission/observation may briefly lag. An older failed
                             // Turn is not evidence that this Turn has settled.
