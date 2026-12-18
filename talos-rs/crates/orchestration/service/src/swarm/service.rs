@@ -37,7 +37,6 @@ pub struct SwarmService {
     pub(super) turns: TurnService,
     pub(super) timeline: Arc<TimelineEventService>,
     pub(super) max_active_subagent_turns: std::num::NonZeroU32,
-    pub(super) executes: bool,
     guard_tasks: GuardTasks,
     reconciler_handle: OnceLock<GuardTaskHandle>,
     pub(super) reconcile_lock: Mutex<()>,
@@ -64,7 +63,6 @@ impl SwarmService {
             turns,
             timeline,
             max_active_subagent_turns,
-            true,
         );
         let handle = service.guard_tasks.register(
             GuardTaskSpec {
@@ -78,27 +76,6 @@ impl SwarmService {
         Ok(service)
     }
 
-    pub(crate) fn new_definitions_only(
-        store: Arc<SwarmStore>,
-        coordinator: Arc<dyn AgentCoordinator>,
-        access: ResourceAccessService,
-        sessions: Arc<SessionService>,
-        turns: TurnService,
-        timeline: Arc<TimelineEventService>,
-        max_active_subagent_turns: std::num::NonZeroU32,
-    ) -> Arc<Self> {
-        Self::build(
-            store,
-            coordinator,
-            access,
-            sessions,
-            turns,
-            timeline,
-            max_active_subagent_turns,
-            false,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn build(
         store: Arc<SwarmStore>,
@@ -108,7 +85,6 @@ impl SwarmService {
         turns: TurnService,
         timeline: Arc<TimelineEventService>,
         max_active_subagent_turns: std::num::NonZeroU32,
-        executes: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -118,7 +94,6 @@ impl SwarmService {
             turns,
             timeline,
             max_active_subagent_turns,
-            executes,
             guard_tasks: GuardTasks::default(),
             reconciler_handle: OnceLock::new(),
             reconcile_lock: Mutex::new(()),
@@ -164,17 +139,6 @@ impl SwarmService {
             ErrorCode::InvalidRequest,
             "Swarm execution requires the local Worker that owns this session.",
         ))
-    }
-
-    pub(super) fn ensure_executes(&self) -> TalosResult<()> {
-        if self.executes {
-            Ok(())
-        } else {
-            Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "This management entry does not own Swarm execution.",
-            ))
-        }
     }
 
     pub(crate) async fn tool_role(&self, session_id: &str) -> TalosResult<SwarmToolRole> {
@@ -223,7 +187,6 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmStartRequest,
     ) -> TalosResult<SwarmStartResponse> {
-        self.ensure_executes()?;
         if request.client_request_id.trim().is_empty() || request.objective.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -289,7 +252,6 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmConfirmRequest,
     ) -> TalosResult<SwarmConfirmResponse> {
-        self.ensure_executes()?;
         let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
         if swarm.status == SwarmStatus::Active {
             return Ok(SwarmConfirmResponse {
@@ -309,7 +271,6 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmResumeRequest,
     ) -> TalosResult<SwarmResumeResponse> {
-        self.ensure_executes()?;
         if request.objective.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,

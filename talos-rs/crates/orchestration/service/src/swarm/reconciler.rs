@@ -47,9 +47,6 @@ impl SwarmService {
         context: Option<&GuardTaskContext>,
         now: i64,
     ) -> TalosResult<()> {
-        if !self.executes {
-            return Ok(());
-        }
         let _guard = self.reconcile_lock.lock().await;
         for swarm in self.store.list_pending_cancellations().await? {
             if context.is_some_and(GuardTaskContext::is_cancelled) {

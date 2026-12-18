@@ -42,7 +42,6 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmMessageMemberRequest,
     ) -> TalosResult<SwarmMessageMemberResponse> {
-        self.ensure_executes()?;
         if request.message.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -146,7 +145,6 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmMemberModelRequest,
     ) -> TalosResult<SwarmMemberModelResponse> {
-        self.ensure_executes()?;
         let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
         Self::ensure_local_worker(&coordinator)?;
         let member_name = lookup_member_name(&request.member_name);
@@ -233,13 +231,11 @@ impl SwarmService {
                     removed_at: None,
                 })
                 .await?;
-            if self.executes {
-                self.resume_pending
-                    .lock()
-                    .expect("swarm resume lock")
-                    .insert((swarm.swarm_id.clone(), member.member_name.clone()));
-                self.wake();
-            }
+            self.resume_pending
+                .lock()
+                .expect("swarm resume lock")
+                .insert((swarm.swarm_id.clone(), member.member_name.clone()));
+            self.wake();
             updated
         } else {
             member
@@ -252,7 +248,6 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmCancelRequest,
     ) -> TalosResult<SwarmCancelResponse> {
-        self.ensure_executes()?;
         let _admission = self.reconcile_lock.lock().await;
         let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
         Self::ensure_local_worker(&coordinator)?;

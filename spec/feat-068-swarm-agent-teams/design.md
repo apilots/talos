@@ -46,11 +46,18 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 | 执行 Worker | 同一个 Swarm 模块、Worker 本地持久状态、成员 Turn、看板、事件驱动恢复、取消确认 | 改变 Session 绑定、跨机拉起成员、依赖完整主会话历史 |
 | Harness | 现有 Turn 执行与 Tools 入口；Tools 调用本 Worker 模块 | Provider 自己实现 Swarm 协议、向 Server 发 Swarm 工具调用 |
 
-1. **入口走两种传输，执行只走一份代码。** 内嵌走进程内直调；独立 Worker 走既有经过授权的 Worker 控制通道。没连上或不支持即显式失败，不降级到 Server 或另一 Worker。按 `swarm_id` 的已有 API 仍须确定唯一归属：若需要 Server 索引，只保存可授权查找的 Swarm → Coordinator Session 路由引用，不放状态或消息正文；重试必须能找到同一个归属。
+1. **入口走两种传输，执行只走一份代码。** 内嵌走进程内直调；独立 Worker 走既有经过授权的 Worker 控制通道。没连上或不支持即显式失败，不降级到 Server 或另一 Worker。Swarm 尚未发布，按 ID 操作也应携带 `coordinator_session_id`，无需新建 Server 索引：Server 对该 Session 鉴权，再按其持久绑定选 Worker；Worker 必须对照本地记录验证 `swarm_id` 与该 Session、用户一致。不要通过 ID 猜节点、枚举 Workers 或回落到内嵌 Worker。
 2. **复用普通 Session / Turn 能力。** 把建成员 Session、Turn 提交与停止、原有用户审批、工作区隔离和 Timeline 写入收为窄接口。临时由现有 Session / Turn 组件提供基础操作，不能把拆任务、消息唤醒或结算再回调给 Server；独立 Worker 的普通元数据访问必须绑定该 Session 的所有权。
 3. **验收部署形态，不只验收调用成功。** 内嵌退出云端依赖后仍能执行；独立 Worker 测试应启动无内嵌 Worker 的 Server 并走真实的注册/转发链路。两种形态均校验开始与确认、成员事件唤醒、看板、审批或取消、重连后不重复启动，且状态落在拥有该 Swarm 的 Worker。拿另一个 Worker 或其他用户请求同一 Swarm 时拒绝，不隐式切换。
 
 ![架构拓扑：内嵌与独立 Worker 的 Swarm 执行边界](assets/swarm-worker-topology.svg)
+
+### 接口与失败边界
+
+- **Server → Worker：** 请求先解析成已鉴权的协调 Session 绑定，再通过进程内入口或现有注册连接发送同一条管理指令。客户端不传可覆盖路由的 Worker ID。独立部署下，连接失效就返回显式的不可用；读操作也不从旧的产品数据库读出过时的看板。
+- **Worker 内：** Harness 的 Swarm 工具直接调用 Worker 模块。模块持有写事务、成员名册、对账游标及停止状态；读取本机执行日志处理完成、失败和等待审批。用户提交审批仍走现有 Turn 授权，Swarm 只消费结果或状态事件，不批准动作。
+- **已有产品接口：** 若创建成员时还要登记产品侧 Session，则只复用父子会话登记与普通 Turn 入口，不引入通用的 Worker 到 Server 写接口。绑定从授权的父 Session 派生，拒绝跨用户、跨 Workspace、跨 Worker。不得在持有产品 Session/Turn 锁的情况下等待 Worker 再回调同一把锁。
+- **重试验收：** 命令投递成功不等于 Turn 已被接收。对账时以稳定的成员标识和消息游标确认是否已准入，不能把断连或响应丢失视为未执行；同一启动请求、同一成员唤醒只产生一次执行。看板与执行保存在 Worker，Server 的投影丢失只重试投影，不重跑成员。
 
 ### 迁移前布局（供核对现有调用点）
 
@@ -79,7 +86,7 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
   5. `talos-worker/src/runtime.rs` / `resource_binding.rs` / `resource_tools.rs` & `talos-base/src/application_runtime.rs`：在 `TalosWorkerResources` 与本地资源装配注入 `SwarmControl`；由 `ResourceBindings` / `ResourceTools`（实现 `ToolPromptProvider` 与 `ToolDefinitionProvider`）按当前会话在 Swarm 中的角色过滤工具（非 Swarm 全隐藏；Member 仅见 `board_post` / `board_read`；Coordinator 全可见）。
   6. `talos-app-protocol` / `talos-gateway` / `talos-app-server` / `talos-sdk` / `talos-tui`：透传窄 RPC（改后 `just gen-app-protocol`），源对话复用 `SystemNoticeContent::SwarmCard`（仿 `GitPlacement`）。
 
-说明：依据 [refactor-046](../refactor-046-worker-session-execution/design.md)，本机 TUI / Desktop 进程内已运行完整本地 `talos-service` 与内嵌 `TalosWorker`，**本机协作 100% 离线、零云端往返**；远程独立 Worker 的 `SwarmControl` 走 `resources.proto` 与 `ingress/resources.rs`（二期补齐）。
+迁移前本机 TUI / Desktop 进程内的 `talos-service` 与 `TalosWorker` 共享进程，但这不等于 Worker 持有 Swarm。此次修复必须把 `SwarmControl` 接到 Worker 本地模块；独立部署的管理请求走现有已注册 Worker 通道。Server 不回调 Swarm 结算逻辑，Worker 按本地执行事件对账；通知投影可失败重试，不把已执行的成员 Turn 重跑。
 
 ## 4. 事件驱动机制（不造轮子、无复杂逻辑）
 

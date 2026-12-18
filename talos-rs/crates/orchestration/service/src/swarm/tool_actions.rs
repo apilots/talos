@@ -32,7 +32,6 @@ impl SwarmService {
         &self,
         request: SwarmToolRequest,
     ) -> TalosResult<SwarmControlResult> {
-        self.ensure_executes()?;
         let caller_ctx = self.authorize_tool_caller(&request).await?;
         match request.action {
             SwarmAction::Management(action) => {

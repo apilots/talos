@@ -69,20 +69,6 @@ impl TalosService {
         self.attach_swarm(service)
     }
 
-    /// Installs Swarm definition/query support without starting background execution tasks.
-    pub fn install_session_swarm_definitions(&self, store: Arc<SwarmStore>) -> ServiceResult<()> {
-        let service = SwarmService::new_definitions_only(
-            store,
-            self.access.coordinator_arc(),
-            self.access.clone(),
-            self.sessions.clone(),
-            self.turns.clone(),
-            self.events.event_service_arc(),
-            self.turns.max_active_subagent_turns(),
-        );
-        self.attach_swarm(service)
-    }
-
     fn attach_swarm(&self, service: Arc<SwarmService>) -> ServiceResult<()> {
         self.swarm.set(service.clone()).map_err(|_| {
             TalosError::new(ErrorCode::Conflict, "Session swarm is already installed.")
@@ -134,7 +120,17 @@ impl TalosService {
         actor: &Actor,
         request: SwarmListRequest,
     ) -> ServiceResult<SwarmListResponse> {
-        self.swarm_service()?.list_for_session(actor, request).await
+        let Some(swarm) = self.installed_swarm() else {
+            // Preserve the access check even when this host cannot serve the board.
+            self.access
+                .load_session(actor, &request.coordinator_session_id)
+                .await?;
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "No Swarm execution owner is connected to this entry.",
+            ));
+        };
+        swarm.list_for_session(actor, request).await
     }
 
     pub async fn get_swarm(

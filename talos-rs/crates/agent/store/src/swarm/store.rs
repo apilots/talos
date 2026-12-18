@@ -1,8 +1,8 @@
 //! Pure SQLite persistence for Swarms and Swarm members.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use sqlx::migrate::{Migration, MigrationType, Migrator};
+use sqlx::migrate::Migrator;
 
 use talos_error::{TalosError, TalosResult};
 use talos_storage::{SqliteStorage, Storage, StorageTransaction};
@@ -19,37 +19,10 @@ use talos_storage::{encode_json, opt_encode_json, StorageQueryExt, StorageTxQuer
 #[derive(Clone)]
 pub struct SwarmStore {
     pub(super) storage: Arc<SqliteStorage>,
+    _runtime_lease: Option<Arc<dyn Send + Sync>>,
 }
 
-// Until the runtime cutover the product composition still uses these migrations.
-// Embed only the Swarm schema here, not the product migration set.
-static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| Migrator {
-    migrations: vec![
-        swarm_migration(
-            202612150001,
-            "swarm",
-            include_str!("../../../../../../conf/migrations/sqlite/202612150001_swarm.sql"),
-        ),
-        swarm_migration(
-            202612180001,
-            "swarm lifecycle",
-            include_str!(
-                "../../../../../../conf/migrations/sqlite/202612180001_swarm_lifecycle.sql"
-            ),
-        ),
-    ]
-    .into(),
-    ..Migrator::DEFAULT
-});
-
-fn swarm_migration(version: i64, description: &'static str, sql: &'static str) -> Migration {
-    Migration::new(
-        version,
-        description.into(),
-        MigrationType::Simple,
-        sql.into(),
-    )
-}
+static MIGRATOR: Migrator = sqlx::migrate!("./src/swarm/migrations/sqlite");
 
 impl SwarmStore {
     /// Opens a database in the owning Worker's local namespace, never the Server's database.
@@ -76,8 +49,16 @@ impl SwarmStore {
         (storage.clone(), Self::new(storage))
     }
 
-    pub fn new(storage: Arc<SqliteStorage>) -> Self {
-        Self { storage }
+    fn new(storage: Arc<SqliteStorage>) -> Self {
+        Self {
+            storage,
+            _runtime_lease: None,
+        }
+    }
+
+    pub fn with_runtime_lease(mut self, lease: Arc<dyn Send + Sync>) -> Self {
+        self._runtime_lease = Some(lease);
+        self
     }
 
     pub async fn create_swarm(&self, params: CreateSwarmParams) -> TalosResult<CreateSwarmResult> {

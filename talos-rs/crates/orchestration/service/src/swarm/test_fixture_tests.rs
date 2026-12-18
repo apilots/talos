@@ -433,6 +433,7 @@ pub(super) struct SwarmTestFixture {
     pub session_store: Arc<DatabaseSessionStore>,
     pub swarm_store: Arc<SwarmStore>,
     pub storage: Arc<SqliteStorage>,
+    pub swarm_storage: Arc<SqliteStorage>,
     pub timeline: Arc<TimelineEventService>,
     pub journal: Arc<talos_agent_store::WorkerExecutionStore>,
     pub driver: Arc<SwarmExecutionDriver>,
@@ -464,7 +465,13 @@ impl SwarmTestFixture {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         run_test_migrations(storage.pool()).await;
         let session_store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-        let swarm_store = Arc::new(SwarmStore::new(storage.clone()));
+        let swarm_path = base.join("swarm.sqlite");
+        let swarm_store = Arc::new(SwarmStore::open_worker_store(&swarm_path).await.unwrap());
+        let swarm_storage = Arc::new(
+            SqliteStorage::new(swarm_path.to_str().unwrap())
+                .await
+                .unwrap(),
+        );
         let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
         let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
         let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
@@ -526,6 +533,7 @@ impl SwarmTestFixture {
             service,
             session_store,
             swarm_store,
+            swarm_storage,
             storage,
             timeline,
             journal,

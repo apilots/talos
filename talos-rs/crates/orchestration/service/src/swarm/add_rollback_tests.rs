@@ -97,7 +97,7 @@ async fn add_count_two_rolls_back_first_member_when_second_fails() {
 
     // Inject a deterministic failure on the second member row only: by then member 1 already
     // owns a subagent session, a real Git worktree, and a `waiting` member row.
-    f.storage
+    f.swarm_storage
         .execute(
             "CREATE TRIGGER fail_second_shard BEFORE INSERT ON swarm_members \
              WHEN NEW.member_name = 'shard-2' \
@@ -145,7 +145,7 @@ async fn add_count_two_rolls_back_first_member_when_second_fails() {
     assert_eq!(board.latest_seq, board_before, "no brief post on failure");
 
     // The same batch succeeds once the fault is gone: names, paths, and tree slots were freed.
-    f.storage
+    f.swarm_storage
         .execute("DROP TRIGGER fail_second_shard", &[])
         .await
         .unwrap();

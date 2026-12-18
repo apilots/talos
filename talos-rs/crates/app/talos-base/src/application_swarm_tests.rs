@@ -42,6 +42,7 @@ async fn embedded_host_wires_swarm_service_control_and_shutdown() {
     let workspace = isolate_runtime_workspace(&mut config, "swarm-host-wiring");
     config.gateway.auth = false;
     config.storage.connection_string = ":memory:".to_string();
+    let worker_store = config.talos_paths().data_dir.join("worker/swarm.sqlite");
 
     let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
         .await
@@ -77,6 +78,7 @@ async fn embedded_host_wires_swarm_service_control_and_shutdown() {
         .await
         .unwrap();
     assert_eq!(started.swarm.status, SwarmStatus::PendingConfirmation);
+    assert!(worker_store.is_file());
     assert_eq!(
         control.session_role("coord-session").await.unwrap(),
         SwarmToolRole::Coordinator
@@ -102,11 +104,12 @@ async fn embedded_host_wires_swarm_service_control_and_shutdown() {
 }
 
 #[tokio::test]
-async fn product_runtime_installs_swarm_definitions_without_executing() {
+async fn management_runtime_checks_session_access_without_opening_swarm_state() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "swarm-product-runtime");
     config.gateway.auth = false;
     config.storage.connection_string = workspace.join("product.sqlite").to_string_lossy().into();
+    let worker_store = config.talos_paths().data_dir.join("worker/swarm.sqlite");
 
     let runtime = super::super::application_runtime::build_product_runtime(
         config,
@@ -125,18 +128,20 @@ async fn product_runtime_installs_swarm_definitions_without_executing() {
         .await
         .unwrap_err();
     assert!(err.is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(!worker_store.exists());
     drop(runtime);
     let _ = fs::remove_dir_all(workspace);
 }
 
 #[cfg(feature = "server")]
 #[tokio::test]
-async fn server_without_embedded_worker_cannot_start_swarm() {
+async fn server_without_any_worker_does_not_open_swarm_state() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "swarm-without-worker");
     config.gateway.auth = false;
     config.agent_node.embedded_worker = false;
     config.storage.connection_string = workspace.join("server.sqlite").to_string_lossy().into();
+    let worker_store = config.talos_paths().data_dir.join("worker/swarm.sqlite");
     let runtime = super::super::application_runtime::build_application_runtime_with_policy(
         config,
         Some(&test_migrations_dir()),
@@ -163,6 +168,7 @@ async fn server_without_embedded_worker_cannot_start_swarm() {
         .await
         .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(!worker_store.exists());
 
     runtime.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(workspace);

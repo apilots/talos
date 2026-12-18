@@ -9,13 +9,11 @@ use talos_types::{
 #[tokio::test]
 async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
     let state = test_state(false).await;
-    let storage = talos_store::in_memory_storage_with_max_connections(5)
+    let temp = tempfile::tempdir().unwrap();
+    let storage = SwarmStore::open_worker_store(&temp.path().join("swarm.sqlite"))
         .await
         .unwrap();
-    state
-        .app
-        .install_session_swarm(Arc::new(SwarmStore::new(storage)))
-        .unwrap();
+    state.app.install_session_swarm(Arc::new(storage)).unwrap();
 
     let start_resp = post_json(
         test_router(state.clone()),

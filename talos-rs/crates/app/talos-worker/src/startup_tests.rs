@@ -79,3 +79,27 @@ async fn exclusive_worker_excludes_personal_startup() {
         .unwrap()
         .is_code(ErrorCode::SessionHeld));
 }
+
+#[tokio::test]
+async fn swarm_store_cannot_outlive_its_namespace_lease() {
+    let home = tempfile::tempdir().unwrap();
+    let config = config(&home);
+    let (lease, journal) = WorkerStartup::exclusive(&config)
+        .unwrap()
+        .initialize()
+        .await
+        .unwrap();
+    let swarm = lease.open_swarm_store().await.unwrap();
+
+    drop(lease);
+    drop(journal);
+    assert!(WorkerStartup::exclusive(&config).is_err());
+    assert!(config
+        .talos_paths()
+        .data_dir
+        .join("worker/swarm.sqlite")
+        .is_file());
+
+    drop(swarm);
+    assert!(WorkerStartup::exclusive(&config).is_ok());
+}
