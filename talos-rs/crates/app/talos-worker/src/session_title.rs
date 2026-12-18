@@ -33,6 +33,29 @@ pub(crate) fn retained(
     })
 }
 
+/// Pi derives its title from a truncated, flattened prompt that can include
+/// workspace instructions. Use the committed user text before ACP framing.
+#[cfg(feature = "acp-pi")]
+pub(crate) fn from_user_input(
+    history: Arc<talos_agent_store::WorkerExecutionStore>,
+) -> Arc<talos_agent::AgentTitleGenerator> {
+    Arc::new(move |params| {
+        let history = history.clone();
+        Box::pin(async move {
+            let input = history.session_title_text(&params).await?;
+            if input.user_message.trim().is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(AgentSessionTitleResult {
+                outcome: AgentSessionTitleOutcome::Generated {
+                    title: talos_types::deterministic_session_title(&input.user_message),
+                },
+                model_usage: None,
+            }))
+        })
+    })
+}
+
 pub(crate) async fn generate_title(
     config: &Arc<RwLock<talos_config::Config>>,
     model_router: &Arc<dyn talos_llm_provider::LlmProviderRouter>,

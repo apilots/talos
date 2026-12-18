@@ -331,3 +331,25 @@ fn oversized_replaceable_exports_do_not_block_tool_environment() {
         ])
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn provider_path_keeps_shell_bins_and_excludes_workspace_aliases() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let bin = root.path().join("bin");
+    let alias = root.path().join("alias");
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink(&workspace, &alias).unwrap();
+    let discovered = env::join_paths([&workspace, &alias, &bin]).unwrap();
+    let account = WorkerToolEnvironment::from_discovery(
+        &[],
+        BTreeMap::from([("PATH".into(), discovered.into_string().unwrap())]),
+        Some(OsStr::new("/usr/bin:/bin")),
+    );
+    assert_eq!(
+        account.executable_path(&[&workspace]),
+        format!("{}:/usr/bin:/bin", bin.display())
+    );
+}

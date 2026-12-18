@@ -93,6 +93,11 @@ An unavailable entry in `agentProvider/list` may carry `unavailableReason`.
 Older Workers omit it. Ready entries omit it as well. Settings can inspect any
 entry, while creation requires an available provider. The default route checks
 the original CLI on the Worker PATH, even when a cached adapter exists.
+Discovery, adapter installation and launch share the filtered executable path
+captured at Worker startup from configured entries, account shell discovery
+and the inherited PATH. Restart after adding a new directory to the shell PATH
+or creating a previously missing directory. A saved Agent's explicit launch
+PATH takes precedence for its availability check and launch.
 Personal Desktop, TUI and standalone Workers check missing npm adapters at
 startup and every 15 minutes in the background. The Worker prefers PATH and
 publishes pinned adapters under `$TALOS_HOME/tool-bin/acp`. Explicit launch

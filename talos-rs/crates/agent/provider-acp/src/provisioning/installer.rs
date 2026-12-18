@@ -11,11 +11,8 @@ use super::{Adapter, Reason};
 
 impl Adapter {
     /// Best effort. The Worker owns scheduling, retries and cancellation.
-    pub async fn ensure(&self, home: &Path) {
-        self.install(home, &BTreeMap::new()).await;
-    }
-
-    pub(super) async fn install(&self, home: &Path, env: &BTreeMap<String, String>) {
+    pub async fn install(&self, home: &Path, path: &str) {
+        let env = &BTreeMap::from([("PATH".into(), path.to_owned())]);
         let package = self.package;
         let version = self.version;
         match self.discover(home, env) {
@@ -67,7 +64,6 @@ impl Adapter {
             .env_clear()
             .envs(
                 [
-                    "PATH",
                     "HOME",
                     "USERPROFILE",
                     "SYSTEMROOT",
@@ -95,7 +91,7 @@ impl Adapter {
                 .into_iter()
                 .filter_map(|k| std::env::var_os(k).map(|v| (k, v))),
             )
-            .envs(env)
+            .env("PATH", &env["PATH"])
             .args([
                 "install",
                 "--prefix",

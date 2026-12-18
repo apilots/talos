@@ -4,11 +4,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// Resolve a bare command name without invoking a shell or starting the process.
-pub fn find_executable_on_path(command: &Path) -> Option<PathBuf> {
-    find_executable_in_env(command, &BTreeMap::new())
-}
-
 /// Resolve a bare command using the child's environment overrides before inherited values.
 pub fn find_executable_in_env(command: &Path, env: &BTreeMap<String, String>) -> Option<PathBuf> {
     if command.file_name() != Some(command.as_os_str()) {

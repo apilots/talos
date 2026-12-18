@@ -16,7 +16,15 @@ fn context() -> WorkerEnvironmentContext {
     }
 }
 async fn build_worker(home: &std::path::Path) -> crate::TalosWorker {
+    build_worker_with_path(home, Vec::new()).await
+}
+
+async fn build_worker_with_path(
+    home: &std::path::Path,
+    path: Vec<std::path::PathBuf>,
+) -> crate::TalosWorker {
     let mut config = Config::default().with_runtime_paths(TalosPaths::from_home(home.to_owned()));
+    config.agent.kernel.tools.environment.path_prepend = path;
     config.apply_derived_paths();
     // An unconfigured model produces a local setup error, never a supplier request.
     config.llm.anthropic.api_key = None;

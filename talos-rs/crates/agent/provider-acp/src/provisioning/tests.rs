@@ -23,10 +23,10 @@ async fn requires_original_cli_even_with_existing_adapter() {
         executable(&home.join("node"), ":");
         executable(&home.join(adapter.command), ":");
         assert_eq!(adapter.discover(home, &env), Some(Reason::MissingCli));
-        adapter.install(home, &env).await;
+        adapter.install(home, &env["PATH"]).await;
         executable(&home.join(adapter.cli), ":");
         assert_eq!(adapter.discover(home, &env), None);
-        adapter.install(home, &env).await;
+        adapter.install(home, &env["PATH"]).await;
         assert!(!home.join("tool-bin").exists());
     }
 }
@@ -57,12 +57,15 @@ echo called >> "$PATH/calls"
     assert_eq!(CODEX.discover(home, &env), Some(Reason::MissingAdapter));
     let command = Path::new(CODEX.command);
     assert!(find_executable_in_env(command, &launch).is_none());
-    tokio::join!(CODEX.install(home, &env), CODEX.install(home, &env));
+    tokio::join!(
+        CODEX.install(home, &env["PATH"]),
+        CODEX.install(home, &env["PATH"])
+    );
     assert_eq!(CODEX.discover(home, &env), None);
     assert!(find_executable_in_env(command, &launch)
         .unwrap()
         .starts_with(CODEX.directory(home)));
-    CODEX.install(home, &env).await;
+    CODEX.install(home, &env["PATH"]).await;
     assert_eq!(
         std::fs::read_to_string(home.join("calls")).unwrap(),
         "called\n"
@@ -85,7 +88,7 @@ async fn never_publishes_failed_or_incomplete_installs() {
     executable(&home.join("node"), ":");
     for body in ["exit 1", "exit 0"] {
         executable(&home.join("npm"), body);
-        PI.install(home, &env).await;
+        PI.install(home, &env["PATH"]).await;
         assert!(!PI.directory(home).exists());
         assert_eq!(PI.discover(home, &env), Some(Reason::MissingAdapter));
     }
@@ -104,4 +107,19 @@ fn logs_only_npm_error_codes() {
         "unknown"
     );
     assert_eq!(npm_error_code(b"npm error https://private"), "unknown");
+}
+
+#[test]
+fn missing_or_empty_worker_path_never_searches_the_current_directory() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let mut env = BTreeMap::new();
+    assert_eq!(CODEX.discover(home, &env), Some(Reason::MissingCli));
+    env.insert("PATH".into(), String::new());
+    assert_eq!(CODEX.discover(home, &env), Some(Reason::MissingCli));
+    CODEX.extend_path(home, &mut env);
+    assert_eq!(
+        std::env::split_paths(&env["PATH"]).collect::<Vec<_>>(),
+        [CODEX.directory(home).join("node_modules/.bin")]
+    );
 }
