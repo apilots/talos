@@ -30,8 +30,8 @@ The product clients complete the normal login flow and Server authorization.
 This case exercises the Desktop Controller and App Server media bridge.
 
 Run case 03 with `TALOS_E2E_TALO_RECOVERY=1` to exercise a disposable TLS
-relay fault. The recovery path covers command replay without Wake, a queued
-Turn that survives delayed registration, both real Wake deadlines, and offline
+relay fault. The recovery path covers command replay without Wake, queue admission
+after Worker registration, both Wake deadlines without late dispatch, and offline
 Reset retention. For local native Electron
 acceptance, pass `TALOS_WEBUI_DIR` and an executable
 `TALOS_E2E_TALO_DESKTOP_PROBE`. The case invokes the probe with the Server URL,

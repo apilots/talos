@@ -8,7 +8,7 @@ and fault matrix runs here.
 | Case | Coverage |
 | --- | --- |
 | `01_docker_lifecycle` | Docker Talo ownership, initialization, ordinary Home, lifecycle, desktop control and real Worker-local Turn. Personal Worker desktop and Turn, registration-only removal and retained Home. |
-| `02_docker_recovery_desktop` | Native Desktop over the Server relay, Worker loss and reconnect, delayed queue dispatch, both Wake deadlines, offline Reset and data retention. |
+| `02_docker_recovery_desktop` | Native Desktop over the Server relay, Worker loss and reconnect, Worker-confirmed queue admission after delayed registration, rejection of invalid retries without Wake, both Wake deadlines without late dispatch, offline Reset and data retention. |
 | `03_kubernetes_preflight` | Checked-in deployment, namespace permissions, admin Runtime configuration and storage quota enforcement. |
 | `04_kubernetes_lifecycle` | Kubernetes Talo lifecycle, same PVC across compute changes, real desktop and Turn, and the same personal Worker capability and registration checks. |
 | `05_kubernetes_recovery_desktop` | The same native Desktop and fault matrix against a Kubernetes Server and Talo. |

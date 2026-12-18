@@ -530,6 +530,36 @@ impl TurnService {
         })
     }
 
+    // Only a sleeping Talo needs a projected wake candidate. The Worker
+    // still verifies the authoritative journal under its admission reservation.
+    pub(super) async fn check_retry_wake_source(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> TalosResult<()> {
+        let terminal = self
+            .execution
+            .execution_store
+            .get_agent_terminal_event_by_initial_message(session_id, message_id)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::RetrySourceMismatch,
+                    "retry_of_message_id does not identify the initial message of a terminal turn.",
+                )
+            })?;
+        if matches!(
+            terminal.event.payload,
+            talos_agent_api::AgentEventPayload::TurnCompleted(_)
+        ) {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::RetrySourceCompleted,
+                "The original turn has already completed; refresh session history instead.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn submit_retry(
         &self,
         actor: &crate::Actor,
@@ -555,6 +585,18 @@ impl TurnService {
                 };
                 let readiness = async {
                     let _ownership = self.pin_session(&session.id)?;
+                    if nodes
+                        .read_managed_worker(actor)
+                        .await?
+                        .instance
+                        .is_some_and(|worker| {
+                            worker.node_id == session.execution_node_id
+                                && worker.phase == talos_types::ManagedWorkerPhase::Sleeping
+                        })
+                    {
+                        self.check_retry_wake_source(&session.id, &request.retry_of_message_id)
+                            .await?;
+                    }
                     nodes
                         .acquire_managed_worker(actor, &session.execution_node_id)
                         .await?;

@@ -391,6 +391,54 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .collect()
     }
 
+    async fn get_agent_terminal_event_by_initial_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> TalosResult<Option<AgentEventRecord>> {
+        let rows = self
+            .storage
+            .query(
+                r#"
+                WITH initial_turn AS (
+                    SELECT message.turn_id
+                    FROM visible_agent_events AS message
+                    WHERE message.session_id = ?
+                      AND json_extract(message.payload_json, '$.type') = 'messageCompleted'
+                      AND json_extract(message.payload_json, '$.data.messageId') = ?
+                      AND json_extract(message.payload_json, '$.data.role') = 'user'
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM visible_agent_events AS earlier
+                          WHERE earlier.session_id = message.session_id
+                            AND earlier.turn_id = message.turn_id
+                            AND earlier.sequence < message.sequence
+                            AND json_extract(earlier.payload_json, '$.type') = 'messageCompleted'
+                            AND json_extract(earlier.payload_json, '$.data.role') = 'user'
+                      )
+                )
+                SELECT terminal.event_seq, terminal.session_id, terminal.turn_id,
+                       terminal.sequence, terminal.occurred_at, terminal.persisted_at,
+                       terminal.payload_json
+                FROM visible_agent_events AS terminal
+                JOIN initial_turn ON initial_turn.turn_id = terminal.turn_id
+                WHERE terminal.session_id = ?
+                  AND json_extract(terminal.payload_json, '$.type')
+                      IN ('turnCompleted', 'turnFailed')
+                ORDER BY terminal.event_seq DESC
+                LIMIT 2
+                "#,
+                &[session_id, message_id, session_id],
+            )
+            .await?;
+        if rows.len() > 1 {
+            return Err(talos_error::TalosError::internal(
+                "initial Agent message resolves to multiple terminal Turns",
+            ));
+        }
+        rows.first().map(parse_event_record).transpose()
+    }
+
     async fn get_agent_active_turn(
         &self,
         session_id: &str,

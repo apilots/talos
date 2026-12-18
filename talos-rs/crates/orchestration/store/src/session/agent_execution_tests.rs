@@ -466,10 +466,18 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
                 .await
                 .unwrap()
                 .map(|record| record.event.payload),
+            store
+                .get_agent_terminal_event_by_initial_message("session-1", "message-1")
+                .await
+                .unwrap()
+                .map(|record| record.event.payload),
             store.get_agent_active_turn("session-1").await.unwrap(),
         ),
         (
             4,
+            Some(AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                stop_reason: AgentStopReason::EndTurn,
+            })),
             Some(AgentEventPayload::TurnCompleted(AgentTurnCompleted {
                 stop_reason: AgentStopReason::EndTurn,
             })),
