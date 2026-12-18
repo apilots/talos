@@ -1,4 +1,4 @@
-import type { AppProtocol, ModelInfo } from "@talos/sdk-browser";
+import type { AppProtocol } from "@talos/sdk-browser";
 import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -15,30 +15,18 @@ import { memberActivityTone } from "../swarmPresentation";
 import { SwarmMemberDetailMeta } from "./SwarmMemberDetailMeta";
 
 interface SwarmMemberTranscriptProps {
+  sessionId: string;
   member: AppProtocol.SwarmMemberInfo;
   computerId: string;
-  models?: ReadonlyArray<ModelInfo>;
-  switchingModel?: boolean;
-  sendingMessage?: boolean;
-  sentConfirmation?: boolean;
-  actionError?: unknown;
-  onSwitchModel?: (selection: AppProtocol.ModelSelection) => void;
-  onSendMessage?: (message: string, onDone: () => void) => void;
   onJumpToBoardSeq?: (seq: number) => void;
   onBack: () => void;
   onApprovalResolved?: () => void;
 }
 
 export function SwarmMemberTranscript({
+  sessionId,
   member,
   computerId,
-  models,
-  switchingModel,
-  sendingMessage,
-  sentConfirmation,
-  actionError,
-  onSwitchModel,
-  onSendMessage,
   onJumpToBoardSeq,
   onBack,
   onApprovalResolved,
@@ -78,15 +66,10 @@ export function SwarmMemberTranscript({
         </Badge>
       </header>
       <SwarmMemberDetailMeta
-        actionError={actionError}
+        computerId={computerId}
         member={member}
-        models={models}
         onJumpToBoardSeq={onJumpToBoardSeq}
-        onSendMessage={onSendMessage}
-        onSwitchModel={onSwitchModel}
-        sendingMessage={sendingMessage}
-        sentConfirmation={sentConfirmation}
-        switchingModel={switchingModel}
+        sessionId={sessionId}
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {history.error || active.error || disconnected ? (

@@ -7,6 +7,7 @@ import {
   filterPostsUpToSeq,
   layoutHiveGraph,
   layoutMentionsGraph,
+  listActiveMentionParticipants,
   type GraphViewMode,
 } from "../swarmGraphLayout";
 import {
@@ -59,21 +60,10 @@ export function SwarmGraphTab({ members, posts }: SwarmGraphTabProps) {
   );
   const directEdges = useMemo(() => buildSwarmMentionEdges(visiblePosts), [visiblePosts]);
   const allMentionCount = useMemo(() => countAllMentions(visiblePosts), [visiblePosts]);
-  const expandTargets = useMemo(() => {
-    const connected = new Set<string>();
-    for (const edge of directEdges) {
-      connected.add(edge.from);
-      connected.add(edge.to);
-    }
-    const memberTargets = members
-      .filter(
-        (member) =>
-          member.activityState !== "removed" &&
-          (!hideInactive || member.activityState !== "waiting" || connected.has(member.memberName)),
-      )
-      .map((member) => member.memberName);
-    return ["coordinator", ...memberTargets];
-  }, [members, directEdges, hideInactive]);
+  const expandTargets = useMemo(
+    () => listActiveMentionParticipants(members, directEdges, { hideInactive }),
+    [members, directEdges, hideInactive],
+  );
   const edges = useMemo(
     () =>
       viewMode === "mentions" && expandAll

@@ -3,18 +3,18 @@
 use std::sync::Arc;
 
 use talos_error::{ErrorCode, TalosError};
-use talos_store::swarm::DatabaseSwarmStore;
+use talos_store::swarm::SwarmStore;
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardListResponse, SwarmCancelRequest, SwarmCancelResponse,
     SwarmConfirmRequest, SwarmConfirmResponse, SwarmControlResult, SwarmGetRequest,
     SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmMemberModelRequest,
     SwarmMemberModelResponse, SwarmMessageMemberRequest, SwarmMessageMemberResponse,
     SwarmResumeRequest, SwarmResumeResponse, SwarmStartRequest, SwarmStartResponse,
-    SwarmToolRequest,
+    SwarmToolRequest, SwarmToolRole,
 };
 
 use crate::service::{ServiceResult, TalosService};
-use crate::swarm::{SwarmService, SwarmToolVisibility};
+use crate::swarm::SwarmService;
 use crate::Actor;
 use talos_agent_api::{SubmitTurnInput, SubmitTurnInputRequest};
 use talos_store::session::SessionRecord;
@@ -56,7 +56,7 @@ impl TalosService {
     }
 
     /// Installs durable Swarm storage and starts the event-driven `SwarmReconciler`.
-    pub fn install_session_swarm(&self, store: Arc<DatabaseSwarmStore>) -> ServiceResult<()> {
+    pub fn install_session_swarm(&self, store: Arc<SwarmStore>) -> ServiceResult<()> {
         let service = SwarmService::new_executing(
             store,
             self.access.coordinator_arc(),
@@ -72,10 +72,7 @@ impl TalosService {
     }
 
     /// Installs Swarm definition/query support without starting background execution tasks.
-    pub fn install_session_swarm_definitions(
-        &self,
-        store: Arc<DatabaseSwarmStore>,
-    ) -> ServiceResult<()> {
+    pub fn install_session_swarm_definitions(&self, store: Arc<SwarmStore>) -> ServiceResult<()> {
         let service = SwarmService::new_definitions_only(
             store,
             self.access.coordinator_arc(),
@@ -97,14 +94,11 @@ impl TalosService {
         }
     }
 
-    pub async fn swarm_tool_visibility(
-        &self,
-        session_id: &str,
-    ) -> ServiceResult<SwarmToolVisibility> {
+    pub async fn swarm_tool_role(&self, session_id: &str) -> ServiceResult<SwarmToolRole> {
         let Some(swarm) = self.installed_swarm() else {
-            return Ok(SwarmToolVisibility::Hidden);
+            return Ok(SwarmToolRole::Hidden);
         };
-        swarm.tool_visibility(session_id).await
+        swarm.tool_role(session_id).await
     }
 
     pub async fn execute_swarm_tool(

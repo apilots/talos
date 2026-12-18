@@ -77,6 +77,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             tool_image_store: tool_image_store.clone(),
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
         };
         let host = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
             talos_types::BrowserHostKind::Desktop
@@ -236,7 +237,9 @@ pub(crate) async fn build_application_runtime_with_policy(
             ),
         ),
     )?;
-    let swarm_store = Arc::new(talos_store::swarm::DatabaseSwarmStore::new(storage.clone()));
+    let swarm_store = Arc::new(talos_store::swarm::SwarmStore::new(
+        storage_connection.clone(),
+    ));
     service.install_session_swarm(swarm_store)?;
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
@@ -278,33 +281,20 @@ pub(crate) async fn build_application_runtime_with_policy(
                         )
                     })?;
                     Ok(TalosWorkerResources {
-                    attachment_reader: files.clone(),
-                    tool_image_store: files,
-                    agent_control: Some(Arc::new(ApplicationAgentControl::new(service.clone()))),
-                    automation_control: Some(Arc::new(
-                        super::application_automation_control::ApplicationAutomationControl::new(
-                            service,
-                        ),
-                    )),
-                })
-                })
-            }
-        });
-        worker.use_local_swarm_control({
-            let service = Arc::downgrade(&service);
-            move |_session| {
-                let service = service.clone();
-                Box::pin(async move {
-                    let service = service.upgrade().ok_or_else(|| {
-                        talos_error::TalosError::new(
-                            talos_error::ErrorCode::ServiceUnavailable,
-                            "Local application is shutting down",
-                        )
-                    })?;
-                    Ok(Some(Arc::new(
-                        super::application_swarm_control::ApplicationSwarmControl::new(service),
-                    )
-                        as Arc<dyn talos_tools::SwarmControl>))
+                        attachment_reader: files.clone(),
+                        tool_image_store: files,
+                        agent_control: Some(Arc::new(ApplicationAgentControl::new(
+                            service.clone(),
+                        ))),
+                        automation_control: Some(Arc::new(
+                            super::application_automation_control::ApplicationAutomationControl::new(
+                                service.clone(),
+                            ),
+                        )),
+                        swarm_control: Some(Arc::new(
+                            super::application_swarm_control::ApplicationSwarmControl::new(service),
+                        )),
+                    })
                 })
             }
         });
@@ -670,9 +660,9 @@ pub(crate) async fn build_product_runtime(
             ),
         ),
     )?;
-    service.install_session_swarm_definitions(Arc::new(
-        talos_store::swarm::DatabaseSwarmStore::new(stores.storage),
-    ))?;
+    service.install_session_swarm_definitions(Arc::new(talos_store::swarm::SwarmStore::new(
+        stores.storage_connection,
+    )))?;
     let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(service.clone()));
     Ok(super::TalosProductRuntime {
         config,

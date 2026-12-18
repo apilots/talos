@@ -52,23 +52,11 @@ impl SwarmService {
             ));
         }
         let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
-        if swarm.status != SwarmStatus::Active || !swarm.plan_confirmed {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Swarm must be active before messaging a member.",
-            ));
-        }
+        Self::require_active_swarm(&swarm)?;
         let member_name = lookup_member_name(&request.member_name);
         let member = self
-            .store
-            .get_member(&swarm.swarm_id, &member_name)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    format!("Swarm member '{member_name}' was not found."),
-                )
-            })?;
+            .load_required_member(&swarm.swarm_id, &member_name)
+            .await?;
         if member.activity_state == SwarmMemberActivityState::Removed {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
@@ -161,15 +149,8 @@ impl SwarmService {
         let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
         let member_name = lookup_member_name(&request.member_name);
         let member = self
-            .store
-            .get_member(&swarm.swarm_id, &member_name)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    format!("Swarm member '{member_name}' was not found."),
-                )
-            })?;
+            .load_required_member(&swarm.swarm_id, &member_name)
+            .await?;
         let child_session = self
             .access
             .load_swarm_member_session(actor, &member.session_id, &self.store)

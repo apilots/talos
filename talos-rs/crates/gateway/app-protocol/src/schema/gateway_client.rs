@@ -1,9 +1,19 @@
 use std::any::TypeId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use ts_rs::TS;
 
-fn ts_type_name<T: TS + 'static>(imports: &mut BTreeSet<String>) -> String {
+/// Generated HTTP REST binding metadata derived from `gateway_api_manifest!`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayHttpRouteSpec {
+    pub wire: &'static str,
+    pub verb: &'static str,
+    pub path: String,
+    pub mode: &'static str,
+    pub scope: &'static str,
+}
+
+fn ts_type_name<T: TS + 'static>() -> String {
     if TypeId::of::<T>() == TypeId::of::<()>() {
         return "null".to_string();
     }
@@ -14,8 +24,7 @@ fn ts_type_name<T: TS + 'static>(imports: &mut BTreeSet<String>) -> String {
     ) {
         return name;
     }
-    imports.insert(name.clone());
-    name
+    format!("AppProtocol.{name}")
 }
 
 // Groups whose SDK methods have the same names and arguments as the wire methods.
@@ -45,15 +54,168 @@ fn upper_initial(word: &str) -> String {
         .unwrap_or_default()
 }
 
+fn kebab_path(wire: &str) -> String {
+    let mut out = String::from("/v1/");
+    for ch in wire.chars() {
+        if ch.is_ascii_uppercase() {
+            out.push('-');
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn default_param_expr(wire: &str) -> Option<&'static str> {
+    match wire {
+        "agent/list"
+        | "auth/logout"
+        | "auth/session/read"
+        | "auth/session/clear"
+        | "computer/list"
+        | "computer/readManagedWorker"
+        | "computer/createManagedWorker"
+        | "config/reload"
+        | "file/list"
+        | "mcp/server/list"
+        | "memory/file/list"
+        | "model/list"
+        | "plugin/source/list"
+        | "profile/read"
+        | "project/list"
+        | "skills/refresh"
+        | "user/current"
+        | "workspace/doc/list"
+        | "workspace/info" => Some("{}"),
+        "skills/list" => Some("{ include_disabled: false }"),
+        "fs/directory/read" => Some("{ path: null }"),
+        _ => None,
+    }
+}
+
+fn http_route_spec(
+    wire: &str,
+    target: &str,
+) -> Option<(&'static str, String, &'static str, &'static str)> {
+    let scope = if wire.starts_with("agent") {
+        "root"
+    } else if matches!(target, "opt_node_id" | "req_node_id") {
+        "computer"
+    } else {
+        "none"
+    };
+    if wire.starts_with("automation/")
+        || wire.starts_with("builtinJob/")
+        || wire.starts_with("messageQueue/")
+        || wire.starts_with("swarm/")
+        || (wire.starts_with("plugin/") && !wire.starts_with("plugin/source/"))
+        || matches!(
+            wire,
+            "git/checkout/read" | "skills/read" | "skills/resolve" | "desktop/open"
+        )
+    {
+        return Some(("POST", kebab_path(wire), "json", scope));
+    }
+    if let Some(op) = wire
+        .strip_prefix("computer/")
+        .and_then(|s| s.strip_suffix("ManagedWorker"))
+        .filter(|op| matches!(*op, "start" | "stop" | "reset" | "delete"))
+    {
+        return Some((
+            "POST",
+            format!("/v1/computers/managed-worker/{{instanceId}}/{op}"),
+            "jsonRest",
+            scope,
+        ));
+    }
+    let (verb, path, mode) = match wire {
+        "agentProvider/list" => ("GET", "/v1/computers/{nodeId}/agent-providers", "none"),
+        "agent/list" => ("GET", "/v1/agents", "query"),
+        "agent/create" => ("POST", "/v1/agents", "json"),
+        "agent/update" => ("PUT", "/v1/agents/{agentRef.agentId}", "json"),
+        "agent/delete" => ("DELETE", "/v1/agents/{agentRef.agentId}", "json"),
+        "computer/local" => ("GET", "/v1/computers/local", "none"),
+        "computer/list" => ("GET", "/v1/computers", "query"),
+        "computer/read" => ("GET", "/v1/computers/{nodeId}", "none"),
+        "computer/create" => ("POST", "/v1/computers", "json"),
+        "computer/rename" => ("PATCH", "/v1/computers/{nodeId}/name", "json"),
+        "computer/delete" => ("DELETE", "/v1/computers/{nodeId}", "none"),
+        "computer/setStatus" => ("PUT", "/v1/computers/{nodeId}/status", "json"),
+        "computer/rotateCredential" => ("POST", "/v1/computers/{nodeId}/credential", "json"),
+        "computer/readManagedWorker" => ("GET", "/v1/computers/managed-worker", "none"),
+        "computer/createManagedWorker" => ("POST", "/v1/computers/managed-worker", "emptyObj"),
+        "profile/read" => ("GET", "/v1/profile", "none"),
+        "trajectory/capabilities" => ("GET", "/v1/trajectory/capabilities", "none"),
+        "trajectory/readTurn" => ("POST", "/v1/trajectory/turn/read", "json"),
+        "trajectory/readRequest" => ("POST", "/v1/trajectory/request/read", "json"),
+        "trajectory/readTool" => ("POST", "/v1/trajectory/tool/read", "json"),
+        "trajectory/readPayload" => ("POST", "/v1/trajectory/payload/read", "json"),
+        "session/list" => ("GET", "/v1/sessions", "query"),
+        "session/get" => ("GET", "/v1/sessions/{sessionId}", "queryRest"),
+        "session/patch" => ("PATCH", "/v1/sessions/{sessionId}", "json"),
+        "session/delete" => ("DELETE", "/v1/sessions/{sessionId}", "none"),
+        "session/close" => ("POST", "/v1/sessions/{sessionId}/close", "none"),
+        "session/compact" => ("POST", "/v1/sessions/{sessionId}/compact", "none"),
+        "session/clear" => ("POST", "/v1/sessions/{sessionId}/clear", "none"),
+        "session/fork" => ("POST", "/v1/sessions/{sessionId}/fork", "json"),
+        "session/rebuildView" => ("POST", "/v1/sessions/{sessionId}/rebuild-view", "none"),
+        "session/active_turn" => ("GET", "/v1/sessions/{sessionId}/active-turn", "none"),
+        "session/subagents" => ("GET", "/v1/sessions/{sessionId}/subagents", "queryRest"),
+        "session/history" => ("GET", "/v1/sessions/{sessionId}/history", "queryRest"),
+        "project/create" => ("POST", "/v1/projects", "json"),
+        "project/list" => ("GET", "/v1/projects", "query"),
+        "project/read" => ("GET", "/v1/projects/{project_id}", "none"),
+        "project/patch" => ("PATCH", "/v1/projects/{project_id}", "json"),
+        "project/delete" => ("DELETE", "/v1/projects/{project_id}", "none"),
+        "fs/directory/read" => ("GET", "/v1/fs/directory", "query"),
+        "fs/directory/create" => ("POST", "/v1/fs/directory", "json"),
+        "turn/interrupt" => ("POST", "/v1/turns/interrupt", "json"),
+        "turn/input" => ("POST", "/v1/turns/input", "json"),
+        "model/list" => ("GET", "/v1/models", "query"),
+        "config/reload" => ("POST", "/v1/config/reload", "query"),
+        "file/read" => ("GET", "/v1/files/{fileId}", "none"),
+        "file/update" => ("PATCH", "/v1/files/{fileId}", "jsonRest"),
+        "file/delete" => ("DELETE", "/v1/files/{fileId}", "none"),
+        "memory/file/list" => ("GET", "/v1/memory/files", "query"),
+        "memory/file/read" => ("GET", "/v1/memory/files/{date}", "queryRest"),
+        "memory/file/write" => ("PUT", "/v1/memory/files/{date}", "json"),
+        "workspace/info" => ("GET", "/v1/workspace/info", "query"),
+        "workspace/doc/list" => ("GET", "/v1/workspace/docs", "query"),
+        "skills/list" => ("GET", "/v1/skills", "query"),
+        "skills/refresh" => ("POST", "/v1/skills/refresh", "query"),
+        "skills/suggest" => ("GET", "/v1/skills/suggest", "query"),
+        "plugin/source/list" => ("GET", "/v1/plugin/sources", "query"),
+        "plugin/source/add" => ("POST", "/v1/plugin/sources", "json"),
+        "plugin/source/refresh" => ("POST", "/v1/plugin/sources/refresh", "json"),
+        "plugin/source/remove" => ("POST", "/v1/plugin/sources/remove", "json"),
+        "browser/operate" => ("POST", "/v1/browser", "json"),
+        "mcp/server/list" => ("GET", "/v1/mcp/servers", "query"),
+        "mcp/server/import" => ("POST", "/v1/mcp/servers/import", "json"),
+        "mcp/server/auth/start" => ("POST", "/v1/mcp/servers/auth/start", "json"),
+        "mcp/server/auth/read" => ("POST", "/v1/mcp/servers/auth/read", "json"),
+        "mcp/server/credentials/update" => ("PUT", "/v1/mcp/servers/credentials", "json"),
+        "auth/logout" => ("POST", "/v1/auth/logout", "none"),
+        "user/current" => ("GET", "/v1/user", "none"),
+        "memory/search" => ("GET", "/v1/memory/search", "query"),
+        "memory/get" => ("GET", "/v1/memory/entries/{memoryId}", "queryRest"),
+        _ => return None,
+    };
+    Some((verb, path.to_string(), mode, scope))
+}
+
 fn write_group_method(group: &mut String, wire: &str, method: &str, null_params: bool) {
     if null_params {
         let _ = writeln!(group, "    {method}: () => call({wire:?}, null),");
-    } else {
-        let _ = writeln!(
-            group,
-            "    {method}: (request: GatewayRpcMethodMap[{wire:?}][\"params\"]) =>\n      call({wire:?}, request),"
-        );
+        return;
     }
+    let default = default_param_expr(wire)
+        .map(|e| format!(" = {e}"))
+        .unwrap_or_default();
+    let _ = writeln!(
+        group,
+        "    {method}: (request: GatewayRpcMethodMap[{wire:?}][\"params\"]{default}) => call({wire:?}, request),"
+    );
 }
 
 fn write_client_method(
@@ -77,6 +239,11 @@ fn write_client_method(
         let _ = writeln!(
             methods,
             "  {visibility}{name}() {{\n    return this.call({wire:?}, null);\n  }}\n"
+        );
+    } else if let Some(default) = default_param_expr(wire) {
+        let _ = writeln!(
+            methods,
+            "  {visibility}{name}(request: GatewayRpcMethodMap[{wire:?}][\"params\"] = {default}) {{\n    return this.call({wire:?}, request);\n  }}\n"
         );
     } else {
         let _ = writeln!(
@@ -109,17 +276,38 @@ macro_rules! collect_gateway_client_entries {
             )*
         }
 
+        /// Return all HTTP route bindings exported to the generated TypeScript SDK.
+        pub fn http_route_specs() -> Vec<GatewayHttpRouteSpec> {
+            let mut specs = Vec::new();
+            $(
+                if let Some((verb, path, mode, scope)) = http_route_spec($wire, stringify!($target)) {
+                    specs.push(GatewayHttpRouteSpec {
+                        wire: $wire,
+                        verb,
+                        path,
+                        mode,
+                        scope,
+                    });
+                }
+            )*
+            specs
+        }
+
         pub fn generate_typescript() -> String {
-            let mut imports = BTreeSet::new();
             let mut entries = String::new();
             let mut methods = String::new();
+            let mut http_routes = String::new();
             let mut groups: BTreeMap<_, _> = RPC_GROUPS
+                .iter()
+                .map(|&prefix| (prefix, String::new()))
+                .collect();
+            let mut http_groups: BTreeMap<_, _> = RPC_GROUPS
                 .iter()
                 .map(|&prefix| (prefix, String::new()))
                 .collect();
             $(
                 {
-                    let result_ts = ts_type_name::<$resp>(&mut imports);
+                    let result_ts = ts_type_name::<$resp>();
                     let _ = writeln!(
                         entries,
                         "  {:?}: {result_ts};",
@@ -132,35 +320,51 @@ macro_rules! collect_gateway_client_entries {
                             | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll"
                     );
                     write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", transport_only);
-                    if let Some((prefix, method)) = $wire.rsplit_once('/') {
+                    let has_http = http_route_spec($wire, stringify!($target)).is_some();
+                    let group_binding = match $wire {
+                        "swarm/board/list" => Some(("swarm", "listBoard")),
+                        "swarm/member/model" => Some(("swarm", "switchMemberModel")),
+                        _ => $wire.rsplit_once('/'),
+                    };
+                    if let Some((prefix, method)) = group_binding {
                         if let Some(group) = groups.get_mut(prefix) {
                             write_group_method(group, $wire, method, stringify!($param_def) == "null");
+                        }
+                        if has_http {
+                            if let Some(http_group) = http_groups.get_mut(prefix) {
+                                write_group_method(http_group, $wire, method, stringify!($param_def) == "null");
+                            }
                         }
                     }
                 }
             )*
-
-            let mut import_list = Vec::with_capacity(imports.len() + 2);
-            import_list.push("ClientMethod".to_string());
-            import_list.push("ClientRequestParams".to_string());
-            import_list.extend(imports);
+            for spec in http_route_specs() {
+                if spec.scope == "none" {
+                    let _ = writeln!(
+                        http_routes,
+                        "  {:?}: [{:?}, {:?}, {:?}],",
+                        spec.wire, spec.verb, spec.path, spec.mode
+                    );
+                } else {
+                    let _ = writeln!(
+                        http_routes,
+                        "  {:?}: [{:?}, {:?}, {:?}, {:?}],",
+                        spec.wire, spec.verb, spec.path, spec.mode, spec.scope
+                    );
+                }
+            }
 
             let mut out = String::from(
-                "// This file is generated by talos-app-protocol. Do not edit.\n\n",
+                "// This file is generated by talos-app-protocol. Do not edit.\n\nimport type * as AppProtocol from \"./app-protocol\";\n\n",
             );
-            let _ = writeln!(out, "import type {{");
-            for name in &import_list {
-                let _ = writeln!(out, "  {name},");
-            }
-            let _ = writeln!(out, "}} from \"./app-protocol\";\n");
             out.push_str(
-                "export interface GatewayRpcTransport {\n  request<T>(method: ClientMethod, params: unknown): Promise<T>;\n}\n\n",
+                "export interface GatewayRpcTransport {\n  request<T>(method: AppProtocol.ClientMethod, params: unknown): Promise<T>;\n}\n\n",
             );
             out.push_str("interface GatewayRpcResults {\n");
             out.push_str(&entries);
             out.push_str("}\n\n");
             out.push_str(
-                "export type GatewayRpcMethodMap = {\n  [M in keyof GatewayRpcResults]: {\n    params: Extract<ClientRequestParams, { method: M }>[\"params\"];\n    result: GatewayRpcResults[M];\n  };\n};\n\n",
+                "export type GatewayRpcMethodMap = {\n  [M in keyof GatewayRpcResults]: {\n    params: Extract<AppProtocol.ClientRequestParams, { method: M }>[\"params\"];\n    result: GatewayRpcResults[M];\n  };\n};\n\n",
             );
             out.push_str("export type GatewayRpcMethod = keyof GatewayRpcMethodMap;\n\n");
             out.push_str(
@@ -170,6 +374,10 @@ macro_rules! collect_gateway_client_entries {
                 "\nexport type GatewayRpcCall = <M extends GatewayRpcMethod>(\n  method: M,\n  params: GatewayRpcParams<M>,\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n",
             );
             out.push_str("\ntype GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `${P}/${string}`>>(\n  method: M,\n  params: GatewayRpcMethodMap[M][\"params\"],\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n");
+            out.push_str("\ntype GatewayHttpGroupCall<P extends string> = <M extends Extract<GatewayHttpMethod, `${P}/${string}`>>(\n  method: M,\n  params: GatewayRpcMethodMap[M][\"params\"],\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n");
+            out.push_str("\ntype GatewayHttpRoute = readonly [\n  verb: \"GET\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\",\n  path: string,\n  mode: \"none\" | \"query\" | \"queryRest\" | \"json\" | \"jsonRest\" | \"emptyObj\",\n  scope?: \"none\" | \"computer\" | \"root\",\n];\n\nexport const GATEWAY_HTTP_ROUTES = {\n");
+            out.push_str(&http_routes);
+            out.push_str("} as const satisfies Partial<Record<GatewayRpcMethod, GatewayHttpRoute>>;\n\nexport type GatewayHttpMethod = keyof typeof GATEWAY_HTTP_ROUTES;\n");
             out.push_str("\nexport abstract class GeneratedGatewayClient {\n  protected abstract readonly call: GatewayRpcCall;\n\n");
             out.push_str(methods.trim_end());
             out.push_str("\n}\n");
@@ -180,6 +388,14 @@ macro_rules! collect_gateway_client_entries {
                     out,
                     "\nexport function create{name}Rpc(call: GatewayGroupCall<{prefix:?}>) {{\n  return {{\n{methods}  }};\n}}"
                 );
+                if let Some(http_methods) = http_groups.get(prefix) {
+                    if !http_methods.is_empty() && http_methods != &methods {
+                        let _ = writeln!(
+                            out,
+                            "\nexport function create{name}HttpRpc(call: GatewayHttpGroupCall<{prefix:?}>) {{\n  return {{\n{http_methods}  }};\n}}"
+                        );
+                    }
+                }
             }
             out
         }

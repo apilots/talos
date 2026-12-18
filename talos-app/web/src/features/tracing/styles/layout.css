@@ -8,7 +8,6 @@
   padding-inline: 12px;
   border-bottom: var(--trace-divider, 1px solid rgb(var(--color-divider)));
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 .tracing-tabs .tracing-tab {
   position: relative;
@@ -73,6 +72,53 @@
 }
 .tracing-root svg {
   flex-shrink: 0;
+}
+:where(.tracing-tabs, .tracing-overview-wrap, .tracing-timeline-scroll) {
+  scrollbar-width: thin;
+}
+:where(.tracing-ledger, .tracing-inspector) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+:where(.tracing-ledger-list, .tracing-detail-body) {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+:where(.tracing-workbench, .tracing-overview) {
+  border: 1px solid rgb(var(--color-border));
+  border-radius: 10px;
+  background: rgb(var(--color-card));
+}
+:where(.tracing-ledger-toolbar, .tracing-section-heading) h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+:where(.tracing-original-metrics, .tracing-turn > summary > .tracing-turn-duration, .tracing-row-time, .tracing-statistics, .tracing-usage, .tracing-timing-table, .tracing-timing, .tracing-axis > div > span) {
+  font-variant-numeric: tabular-nums;
+}
+:where(.tracing-turn-outcome, .tracing-inspector h2, .tracing-inspector > header p, .tracing-timing-table td, .tracing-timing-table th, .tracing-message-id, .tracing-detail-body details > summary, .tracing-timing) {
+  overflow-wrap: anywhere;
+}
+:where(.tracing-parameters, .tracing-identifiers, .tracing-turn, .tracing-feedback, .tracing-overview, .tracing-context-metrics, .tracing-detail-body details) > summary {
+  cursor: pointer;
+}
+:where(.tracing-parameters, .tracing-identifiers, .tracing-turn, .tracing-feedback) > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:where(.tracing-parameters, .tracing-turn, .tracing-feedback) > summary {
+  padding: 10px 16px;
+}
+:where(.tracing-parameters, .tracing-feedback) > summary {
+  min-height: 42px;
+  color: rgb(var(--color-muted));
+  font-size: var(--trace-meta);
 }
 .tracing-heading {
   display: flex;
@@ -155,7 +201,6 @@
   padding-block: 0 12px;
   color: rgb(var(--color-muted));
   font-size: var(--trace-meta);
-  font-variant-numeric: tabular-nums;
 }
 .tracing-original-metrics > strong {
   color: rgb(var(--color-ink));
@@ -183,7 +228,6 @@
 }
 .tracing-context-metrics > summary {
   width: max-content;
-  cursor: pointer;
 }
 .tracing-context-metrics > dl {
   padding-block: 8px;
@@ -196,17 +240,13 @@
   min-height: 0;
   max-height: 48vh;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .tracing-workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(380px, 40%);
-  border: 1px solid rgb(var(--color-border));
-  border-radius: 10px;
   flex: 1;
   min-height: 260px;
   overflow: hidden;
-  background: rgb(var(--color-card));
 }
 .tracing-workbench:not(.has-detail) {
   grid-template-columns: 1fr;
@@ -245,18 +285,12 @@
   flex-wrap: wrap;
   gap: 12px;
 }
-.tracing-root[data-narrow="true"] .tracing-heading h1 {
-  font-size: 20px;
-}
 .tracing-root[data-narrow="true"] .tracing-turn-control {
   grid-template-columns: minmax(150px, 1fr) auto;
   width: 100%;
 }
 .tracing-root[data-narrow="true"] .tracing-turn-control small {
   text-align: left;
-}
-.tracing-root[data-narrow="true"] .tracing-original-metrics {
-  gap: 6px 16px;
 }
 .tracing-root[data-narrow="true"] .tracing-original-metrics > strong {
   width: 100%;
@@ -273,23 +307,21 @@
 .tracing-root[data-narrow="true"] .tracing-inspector {
   display: none;
 }
-.tracing-root[data-narrow="true"]
-  .tracing-workbench.mobile-detail
-  .tracing-ledger {
+.tracing-root[data-narrow="true"] :is(.tracing-workbench.mobile-detail .tracing-ledger, .tracing-overview-wrap.mobile-detail) {
   display: none;
 }
-.tracing-root[data-narrow="true"]
-  .tracing-workbench.mobile-detail
-  .tracing-inspector {
+.tracing-root[data-narrow="true"] .tracing-workbench.mobile-detail .tracing-inspector {
   display: flex;
   flex: 1;
   border-left: 0;
 }
-.tracing-root[data-narrow="true"] .tracing-overview-wrap.mobile-detail {
-  display: none;
-}
 .tracing-root[data-narrow="true"] .tracing-workbench.mobile-detail {
   flex-basis: 380px;
+}
+.tracing-root[data-narrow="true"] .tracing-overview-wrap {
+  flex: none;
+  max-height: none;
+  overflow: visible;
 }
 @media (max-width: 760px) {
   .session-view-tabs {
@@ -343,10 +375,4 @@
   outline: 2px solid rgb(var(--color-accent) / 0.6);
   outline-offset: -4px;
   box-shadow: none;
-}
-
-.tracing-root[data-narrow="true"] .tracing-overview-wrap {
-  flex: none;
-  max-height: none;
-  overflow: visible;
 }

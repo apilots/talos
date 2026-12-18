@@ -4,6 +4,38 @@ use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 use std::sync::Arc;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnRef, AgentTurnStarted};
 
+async fn project_compaction_start(
+    effects: &DatabaseSessionStore,
+    identity: AgentTurnRef,
+    occurred_at: i64,
+) -> crate::session::WorkerProjectionCommit {
+    effects
+        .project_test_events(TestWorkerEvents {
+            purpose: agent_protocol::AgentExecutionPurpose::Compaction,
+            ..TestWorkerEvents::new(vec![AgentEvent {
+                identity,
+                sequence: 1,
+                occurred_at,
+                payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+            }])
+        })
+        .await
+        .unwrap()
+}
+
+async fn insert_raw_session(pool: &sqlx::SqlitePool, usage: &str, at: i64, gen_val: Option<i64>) {
+    let sql = if gen_val.is_some() {
+        "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,history_generation) VALUES ('s','u','agent','workspace','http','http','null','{}',?,?,?,?)"
+    } else {
+        "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity) VALUES ('s','u','agent','workspace','http','http','null','{}',?,?,?)"
+    };
+    let mut query = sqlx::query(sql).bind(usage).bind(at).bind(at);
+    if let Some(generation) = gen_val {
+        query = query.bind(generation);
+    }
+    query.execute(pool).await.unwrap();
+}
+
 #[tokio::test]
 async fn event_generation_keeps_existing_cursor_and_allows_reuse_of_a_retired_turn_key() {
     let storage = Arc::new(crate::sqlite_helpers::sqlite_before_migration(202611180001).await);
@@ -21,14 +53,7 @@ async fn event_generation_keeps_existing_cursor_and_allows_reuse_of_a_retired_tu
     .await
     .unwrap();
     let usage = serde_json::to_string(&talos_types::SessionUsage::default()).unwrap();
-    sqlx::query(
-        "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,history_generation)
-         VALUES ('s','u','agent','workspace','http','http','null','{}',?,1,1,7)",
-    )
-    .bind(&usage)
-    .execute(pool)
-    .await
-    .unwrap();
+    insert_raw_session(pool, &usage, 1, Some(7)).await;
     sqlx::query(r#"INSERT INTO agent_events(event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,execution_capture_json) VALUES (15,'s','t',1,1,1,'{"type":"turnStarted","data":{}}','{"private":true}')"#)
         .execute(pool)
         .await
@@ -70,18 +95,7 @@ async fn event_generation_keeps_existing_cursor_and_allows_reuse_of_a_retired_tu
         .await
         .unwrap();
     assert!(effects.get_agent_event(15).await.unwrap().is_none());
-    let reopened = effects
-        .project_test_events(TestWorkerEvents {
-            purpose: agent_protocol::AgentExecutionPurpose::Compaction,
-            ..TestWorkerEvents::new(vec![AgentEvent {
-                identity: id.clone(),
-                sequence: 1,
-                occurred_at: 2,
-                payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
-            }])
-        })
-        .await
-        .unwrap();
+    let reopened = project_compaction_start(&effects, id.clone(), 2).await;
     let mut events = effects.list_agent_turn_events(&id, 10).await.unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events.pop().unwrap().event_seq, 31);
@@ -102,31 +116,13 @@ async fn event_generation_keeps_existing_cursor_and_allows_reuse_of_a_retired_tu
     .unwrap();
     assert_eq!(retained, [(15, 7), (31, 8)]);
 
-    sqlx::query(
-        "INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity)
-         VALUES ('s','u','agent','workspace','http','http','null','{}',?,3,3)",
-    )
-    .bind(&usage)
-    .execute(pool)
-    .await
-    .unwrap();
+    insert_raw_session(pool, &usage, 3, None).await;
     assert!(effects
         .list_agent_turn_events(&id, 10)
         .await
         .unwrap()
         .is_empty());
-    let fresh = effects
-        .project_test_events(TestWorkerEvents {
-            purpose: agent_protocol::AgentExecutionPurpose::Compaction,
-            ..TestWorkerEvents::new(vec![AgentEvent {
-                identity: id,
-                sequence: 1,
-                occurred_at: 3,
-                payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
-            }])
-        })
-        .await
-        .unwrap();
+    let fresh = project_compaction_start(&effects, id, 3).await;
     let event_seq = fresh.active_turn.as_ref().unwrap().last_event_seq;
     let generation: i64 =
         sqlx::query_scalar("SELECT history_generation FROM agent_events WHERE event_seq=?")

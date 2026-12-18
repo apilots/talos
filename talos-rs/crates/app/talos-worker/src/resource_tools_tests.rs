@@ -2,20 +2,17 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use agent_protocol::NodeAuth;
-use serde_json::json;
+use serde_json::{json, Value};
 use talos_error::ErrorCode;
 use talos_tools::{
     register_core_local_tools, register_subagent_tools, register_swarm_tools, SwarmControl,
-    SwarmControlFuture, SwarmToolRole, ToolDefinitionProvider, ToolDispatchOutcome,
-    ToolExecutorPort, ToolInvocation, ToolRegistry, ToolSelectionRequest,
+    SwarmControlFuture, SwarmToolRole, ToolDispatchOutcome, ToolInvocation, ToolRegistry,
+    ToolSelectionRequest, BOARD_POST_TOOL_NAME, BOARD_READ_TOOL_NAME, SWARM_TOOL_NAME,
 };
-use talos_types::tool_prompt::ToolPromptProvider;
 use talos_types::{SwarmBoardListResponse, SwarmControlResult, SwarmToolRequest};
 
-use super::ResourceTools;
 use crate::execution_history::tests::scope;
 use crate::resource_binding::ResourceBindings;
-use crate::rpc_host::tests::UnusedFiles;
 
 struct RoleScopedSwarmControl {
     roles: HashMap<String, SwarmToolRole>,
@@ -74,148 +71,15 @@ fn swarm_names_in(names: impl IntoIterator<Item = String>) -> BTreeSet<String> {
         .collect()
 }
 
-fn resource_tools(role: SwarmToolRole, swarm: Option<Arc<dyn SwarmControl>>) -> ResourceTools {
-    ResourceTools {
-        registry: populated_registry(),
-        images: Arc::new(UnusedFiles),
-        control: None,
-        automation: None,
-        swarm,
-        swarm_role: role,
-    }
+struct RoleCase {
+    session_id: &'static str,
+    expected_tools: &'static [&'static str],
+    allowed_calls: Vec<(&'static str, Value)>,
+    rejected_tools: &'static [&'static str],
 }
 
 #[tokio::test]
-async fn resource_tools_hides_all_swarm_tools_in_ordinary_sessions() {
-    let control = RoleScopedSwarmControl::new([]);
-    let tools = resource_tools(SwarmToolRole::Hidden, Some(control.clone()));
-    let request = ToolSelectionRequest::default().with_user_input("implement feature");
-
-    let prompt_catalog = tools.prompt_tools(&request);
-    assert_eq!(
-        swarm_names_in(
-            prompt_catalog
-                .active
-                .into_iter()
-                .chain(prompt_catalog.deferred)
-                .map(|entry| entry.name)
-        ),
-        BTreeSet::new()
-    );
-    assert_eq!(
-        swarm_names_in(
-            tools
-                .get_tool_selection(&request)
-                .model_definitions()
-                .into_iter()
-                .map(|definition| definition.name)
-        ),
-        BTreeSet::new()
-    );
-    assert_eq!(
-        swarm_names_in(
-            tools
-                .get_tool_definitions()
-                .into_iter()
-                .map(|definition| definition.name)
-        ),
-        BTreeSet::new()
-    );
-
-    let context = tools
-        .build_context("normal-session".into(), "user-1".into(), None)
-        .with_turn_id("turn-1")
-        .with_agent_id("default");
-    assert_eq!(
-        swarm_names_in(
-            context
-                .tool_catalog_state()
-                .list()
-                .into_iter()
-                .map(|entry| entry.public_name)
-        ),
-        BTreeSet::new()
-    );
-
-    for hidden_tool in ["swarm", "board_post", "board_read"] {
-        assert!(tools
-            .build_function_invocation("call-1".into(), hidden_tool.into(), json!({}))
-            .is_err());
-        let err = tools
-            .execute_invocation_with_context(
-                ToolInvocation::function("call-1", hidden_tool, json!({})),
-                context.clone(),
-            )
-            .await
-            .unwrap_err();
-        assert!(err.error().is_code(ErrorCode::PermissionDenied));
-    }
-    assert!(control.requests.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn resource_tools_exposes_only_board_tools_to_swarm_member() {
-    let control = RoleScopedSwarmControl::new([("member-session", SwarmToolRole::Member)]);
-    let tools = resource_tools(SwarmToolRole::Member, Some(control.clone()));
-    let request = ToolSelectionRequest::default().with_session_id("member-session");
-    let expected = BTreeSet::from(["board_post".to_string(), "board_read".to_string()]);
-
-    assert_eq!(
-        swarm_names_in(
-            tools
-                .prompt_tools(&request)
-                .active
-                .into_iter()
-                .map(|entry| entry.name)
-        ),
-        expected
-    );
-    assert_eq!(
-        swarm_names_in(
-            tools
-                .get_tool_selection(&request)
-                .model_definitions()
-                .into_iter()
-                .map(|definition| definition.name)
-        ),
-        expected
-    );
-
-    let context = tools
-        .build_context("member-session".into(), "user-1".into(), None)
-        .with_turn_id("member-turn")
-        .with_agent_id("default");
-    assert!(tools
-        .build_function_invocation(
-            "call-swarm".into(),
-            "swarm".into(),
-            json!({"type": "status"})
-        )
-        .is_err());
-
-    let read_call = tools
-        .build_function_invocation(
-            "call-read".into(),
-            "board_read".into(),
-            json!({"afterSeq": 0, "limit": 10}),
-        )
-        .unwrap();
-    let ToolDispatchOutcome::Executed { payload } = tools
-        .execute_invocation_with_context(read_call, context)
-        .await
-        .unwrap()
-    else {
-        panic!("expected board_read execution");
-    };
-    assert_eq!(
-        payload.structured_content().unwrap()["operation"],
-        "boardRead"
-    );
-    assert_eq!(control.requests.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn resource_tools_and_bindings_expose_all_three_tools_to_coordinator() {
+async fn resource_tools_and_bindings_enforce_swarm_roles_across_definitions_and_execution() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
         talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
@@ -226,103 +90,126 @@ async fn resource_tools_and_bindings_expose_all_three_tools_to_coordinator() {
         crate::execution_history::WorkerExecutionHistory(store),
     ));
     let control = RoleScopedSwarmControl::new([
-        ("coord-session", SwarmToolRole::Coordinator),
         ("member-session", SwarmToolRole::Member),
+        ("coord-session", SwarmToolRole::Coordinator),
     ]);
-    let registry = populated_registry();
-
-    // Verify ResourceTools directly for Coordinator
-    let coord_tools = resource_tools(SwarmToolRole::Coordinator, Some(control.clone()));
-    let all_three = BTreeSet::from([
-        "board_post".to_string(),
-        "board_read".to_string(),
-        "swarm".to_string(),
-    ]);
-    assert_eq!(
-        swarm_names_in(
-            coord_tools
-                .prompt_tools(&ToolSelectionRequest::default())
-                .active
-                .into_iter()
-                .map(|entry| entry.name)
-        ),
-        all_three
-    );
-    assert_eq!(
-        swarm_names_in(
-            coord_tools
-                .get_tool_selection(&ToolSelectionRequest::default())
-                .model_definitions()
-                .into_iter()
-                .map(|definition| definition.name)
-        ),
-        all_three
-    );
-
-    let coord_ctx = coord_tools
-        .build_context("coord-session".into(), "user-1".into(), None)
-        .with_turn_id("coord-turn")
-        .with_agent_id("default");
-    let status_call = coord_tools
-        .build_function_invocation(
-            "call-status".into(),
-            "swarm".into(),
-            json!({"type": "status"}),
-        )
-        .unwrap();
-    coord_tools
-        .execute_invocation_with_context(status_call, coord_ctx)
-        .await
-        .unwrap();
-    assert_eq!(control.requests.lock().unwrap().len(), 1);
-
-    // Verify ResourceBindings resolves per-session role and cleans up SessionToolState on drop
-    let worker_control: Arc<dyn SwarmControl> = control;
-    let resolve = bindings.resolver(registry.clone());
+    bindings.set_test_local(Some(control.clone()));
+    let resolve = bindings.resolver(populated_registry());
     let auth = NodeAuth {
         node_id: "embedded".into(),
         token: "local".into(),
     };
-    bindings.set_test_local(worker_control);
 
-    for (session_id, expected_swarm_tools) in [
-        ("normal-session", BTreeSet::new()),
-        (
-            "member-session",
-            BTreeSet::from(["board_post".to_string(), "board_read".to_string()]),
-        ),
-        ("coord-session", all_three),
-    ] {
+    let cases = [
+        RoleCase {
+            session_id: "normal-session",
+            expected_tools: &[],
+            allowed_calls: vec![],
+            rejected_tools: &[SWARM_TOOL_NAME, BOARD_POST_TOOL_NAME, BOARD_READ_TOOL_NAME],
+        },
+        RoleCase {
+            session_id: "member-session",
+            expected_tools: &[BOARD_POST_TOOL_NAME, BOARD_READ_TOOL_NAME],
+            allowed_calls: vec![(BOARD_READ_TOOL_NAME, json!({"afterSeq": 0, "limit": 10}))],
+            rejected_tools: &[SWARM_TOOL_NAME],
+        },
+        RoleCase {
+            session_id: "coord-session",
+            expected_tools: &[BOARD_POST_TOOL_NAME, BOARD_READ_TOOL_NAME, SWARM_TOOL_NAME],
+            allowed_calls: vec![
+                (BOARD_READ_TOOL_NAME, json!({"limit": 5})),
+                (SWARM_TOOL_NAME, json!({"type": "status"})),
+            ],
+            rejected_tools: &[],
+        },
+    ];
+
+    for case in cases {
         let mut session = scope();
-        session.session_id = session_id.into();
+        session.session_id = case.session_id.into();
         let guard = bindings.bind_for_test(&auth, &session).await.unwrap();
-        let resolved = resolve(&session).unwrap().unwrap();
-        let req = ToolSelectionRequest::default().with_session_id(session_id);
+        let tools = resolve(&session).unwrap().unwrap().tool_executor;
+        let expected: BTreeSet<String> = case
+            .expected_tools
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        let req = ToolSelectionRequest::default().with_session_id(case.session_id);
+
+        let prompt_catalog = tools.prompt_tools(&req);
         assert_eq!(
             swarm_names_in(
-                resolved
-                    .tool_executor
+                prompt_catalog
+                    .active
+                    .into_iter()
+                    .chain(prompt_catalog.deferred)
+                    .map(|entry| entry.name)
+            ),
+            expected
+        );
+        assert_eq!(
+            swarm_names_in(
+                tools
                     .get_tool_selection(&req)
                     .model_definitions()
                     .into_iter()
-                    .map(|definition| definition.name)
+                    .map(|def| def.name)
             ),
-            expected_swarm_tools
+            expected
         );
+        assert_eq!(
+            swarm_names_in(tools.get_tool_definitions().into_iter().map(|def| def.name)),
+            expected
+        );
+
+        let context = tools
+            .build_context(case.session_id.into(), "user-1".into(), None)
+            .with_turn_id("turn-1")
+            .with_agent_id("default");
         assert_eq!(
             swarm_names_in(
-                registry
-                    .prompt_tools(&req)
-                    .active
+                context
+                    .tool_catalog_state()
+                    .list()
                     .into_iter()
-                    .map(|entry| entry.name)
+                    .map(|entry| entry.public_name)
             ),
-            expected_swarm_tools
+            expected
+        );
+
+        let before = control.requests.lock().unwrap().len();
+        for (tool_name, args) in &case.allowed_calls {
+            let call = tools
+                .build_function_invocation("call-ok".into(), (*tool_name).into(), args.clone())
+                .unwrap();
+            let outcome = tools
+                .execute_invocation_with_context(call, context.clone())
+                .await
+                .unwrap();
+            assert!(matches!(outcome, ToolDispatchOutcome::Executed { .. }));
+        }
+        assert_eq!(
+            control.requests.lock().unwrap().len(),
+            before + case.allowed_calls.len()
+        );
+
+        for rejected in case.rejected_tools {
+            assert!(tools
+                .build_function_invocation("call-rej".into(), (*rejected).into(), json!({}))
+                .is_err());
+            let err = tools
+                .execute_invocation_with_context(
+                    ToolInvocation::function("call-rej", *rejected, json!({})),
+                    context.clone(),
+                )
+                .await
+                .unwrap_err();
+            assert!(err.error().is_code(ErrorCode::PermissionDenied));
+        }
+        assert_eq!(
+            control.requests.lock().unwrap().len(),
+            before + case.allowed_calls.len()
         );
         drop(guard);
-        assert_eq!(
-            talos_tools::get_session_tool_state(session_id).swarm_role(),
-            None
-        );
     }
 }

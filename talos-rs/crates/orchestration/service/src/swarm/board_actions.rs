@@ -3,8 +3,8 @@
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::swarm::{AppendBoardPostParams, BoardListQuery, SwarmRecord};
 use talos_types::{
-    SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmCheckEvidence, SwarmControlResult,
-    SwarmEvidence, SwarmMemberActivityState, SwarmStatus,
+    SwarmBoardPostArgs, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmBoardReadArgs,
+    SwarmCheckEvidence, SwarmControlResult, SwarmEvidence, SwarmMemberActivityState, SwarmStatus,
 };
 
 use super::member_ops::now_ts;
@@ -97,37 +97,23 @@ impl SwarmService {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn handle_board_post(
         &self,
         caller: SwarmCaller,
-        recipients: Vec<String>,
-        kind: SwarmBoardPostKind,
-        outcome: Option<SwarmBoardPostOutcome>,
-        reply_to_seq: Option<u64>,
-        body: String,
-        evidence: Option<SwarmEvidence>,
+        args: SwarmBoardPostArgs,
     ) -> TalosResult<SwarmControlResult> {
-        let (swarm, sender, member_read) = match &caller {
-            SwarmCaller::Coordinator { swarm, .. } => (
-                swarm,
-                "coordinator",
-                Some((true, swarm.coordinator_last_read_seq)),
-            ),
-            SwarmCaller::Member { swarm, member, .. } => (
-                swarm,
-                member.member_name.as_str(),
-                Some((false, member.last_read_seq)),
-            ),
+        let (swarm, sender) = match &caller {
+            SwarmCaller::Coordinator { swarm, .. } => (swarm, "coordinator"),
+            SwarmCaller::Member { swarm, member, .. } => (swarm, member.member_name.as_str()),
         };
         Self::require_active_swarm(swarm)?;
-        if body.trim().is_empty() {
+        if args.body.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Board post body must not be empty.",
             ));
         }
-        if let Some(reply) = reply_to_seq {
+        if let Some(reply) = args.reply_to_seq {
             if reply == 0 || reply > swarm.latest_seq {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
@@ -143,37 +129,37 @@ impl SwarmService {
             .filter(|m| m.activity_state != SwarmMemberActivityState::Removed)
             .map(|m| m.member_name)
             .collect();
-        let recips = canonical_recipients(&recipients, &body, kind, &known);
-        let wake_coord = should_wake_coordinator(sender, &recips, outcome);
+        let recips = canonical_recipients(&args.recipients, &args.body, args.kind, &known);
+        let wake_coord = should_wake_coordinator(sender, &recips, args.outcome);
         let post = self
             .store
             .append_board_post(AppendBoardPostParams {
                 swarm_id: swarm.swarm_id.clone(),
                 sender: sender.to_owned(),
                 recipients: recips,
-                kind,
-                outcome,
-                reply_to_seq,
-                body,
-                evidence,
+                kind: args.kind,
+                outcome: args.outcome,
+                reply_to_seq: args.reply_to_seq,
+                body: args.body,
+                evidence: args.evidence,
                 created_at: now_ts(),
                 wake_coordinator: wake_coord,
             })
             .await?;
-        if let Some((is_coord, prev_read)) = member_read {
-            if prev_read + 1 == post.seq {
-                if is_coord {
-                    let _ = self
-                        .store
-                        .mark_coordinator_read(&swarm.swarm_id, post.seq, false)
-                        .await;
-                } else {
-                    let _ = self
-                        .store
-                        .mark_member_read(&swarm.swarm_id, sender, post.seq)
-                        .await;
-                }
+        match &caller {
+            SwarmCaller::Coordinator { swarm, .. }
+                if swarm.coordinator_last_read_seq + 1 == post.seq =>
+            {
+                self.store
+                    .mark_coordinator_read(&swarm.swarm_id, post.seq, false)
+                    .await?;
             }
+            SwarmCaller::Member { swarm, member, .. } if member.last_read_seq + 1 == post.seq => {
+                self.store
+                    .mark_member_read(&swarm.swarm_id, &member.member_name, post.seq)
+                    .await?;
+            }
+            _ => {}
         }
         self.wake();
         Ok(SwarmControlResult::BoardPost { post })
@@ -182,29 +168,26 @@ impl SwarmService {
     pub(super) async fn handle_board_read(
         &self,
         caller: SwarmCaller,
-        after_seq: Option<u64>,
-        before_seq: Option<u64>,
-        limit: Option<u32>,
-        sender: Option<String>,
-        recipient: Option<String>,
+        args: SwarmBoardReadArgs,
     ) -> TalosResult<SwarmControlResult> {
         let swarm = Self::caller_swarm(&caller);
-        let unfiltered_forward = before_seq.is_none() && sender.is_none() && recipient.is_none();
+        let unfiltered_forward =
+            args.before_seq.is_none() && args.sender.is_none() && args.recipient.is_none();
         let page = self
             .store
             .list_board_posts(BoardListQuery {
                 swarm_id: swarm.swarm_id.clone(),
-                after_seq,
-                before_seq,
-                limit: limit.unwrap_or(50),
-                sender,
-                recipient: recipient.map(|r| normalize_recipient_filter(&r)),
+                after_seq: args.after_seq,
+                before_seq: args.before_seq,
+                limit: args.limit.unwrap_or(50),
+                sender: args.sender,
+                recipient: args.recipient.map(|r| normalize_recipient_filter(&r)),
             })
             .await?;
         if unfiltered_forward {
             match &caller {
                 SwarmCaller::Coordinator { swarm, .. }
-                    if after_seq.unwrap_or(0) <= swarm.coordinator_last_read_seq =>
+                    if args.after_seq.unwrap_or(0) <= swarm.coordinator_last_read_seq =>
                 {
                     let new_seq = page.posts.last().map_or(page.latest_seq, |p| p.seq);
                     if new_seq > swarm.coordinator_last_read_seq {
@@ -214,7 +197,7 @@ impl SwarmService {
                     }
                 }
                 SwarmCaller::Member { swarm, member, .. }
-                    if after_seq.unwrap_or(0) <= member.last_read_seq =>
+                    if args.after_seq.unwrap_or(0) <= member.last_read_seq =>
                 {
                     let new_seq = page.posts.last().map_or(page.latest_seq, |p| p.seq);
                     if new_seq > member.last_read_seq {

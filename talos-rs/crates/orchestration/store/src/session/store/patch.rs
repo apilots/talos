@@ -5,6 +5,7 @@ use talos_types::{SessionUsage, DEFAULT_SESSION_TITLE};
 
 use super::DatabaseSessionStore;
 use crate::session::{PatchSessionParams, SessionRecord, SessionRecordPatch};
+use crate::sqlite_helpers::encode_json;
 
 impl DatabaseSessionStore {
     pub(super) async fn clear_session_history_record(
@@ -47,7 +48,7 @@ impl DatabaseSessionStore {
                 &[session_id],
             )
             .await?;
-        let usage_json = Self::build_usage_json(&SessionUsage::default())?;
+        let usage_json = encode_json(&SessionUsage::default(), "session state")?;
         let cleared_at = cleared_at.to_string();
         let affected = transaction
             .execute(
@@ -103,7 +104,7 @@ impl DatabaseSessionStore {
                 current_directory,
                 pinned,
             } => {
-                let conf_json = Self::build_conf_json(&conf)?;
+                let conf_json = encode_json(&conf, "session state")?;
                 let directory = current_directory.map(|path| path.display().to_string());
                 if let Some(pinned) = pinned {
                     let pinned_flag = if pinned { "1" } else { "0" };

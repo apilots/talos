@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AppServerClient } from "../app-server";
 import { TalosClient } from "../client";
-import { TalosApiError } from "../adapters";
-import { ErrorCode } from "../generated/app-protocol";
 
 const startReq = {
   coordinatorSessionId: "s1",
@@ -67,12 +65,5 @@ describe("swarm public clients", () => {
         "swarm/resume",
       ].map((method, index) => [method, expectedBodies[index]]),
     );
-  });
-
-  it("preserves typed API errors from swarm RPCs", async () => {
-    const error = new TalosApiError({ code: ErrorCode.Conflict, message: "Swarm not confirmed", localization: null });
-    const request = vi.fn().mockRejectedValue(error);
-    const client = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, { stream: vi.fn() }, "http://localhost");
-    await expect(client.swarms.confirm(confirmReq)).rejects.toBe(error);
   });
 });

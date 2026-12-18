@@ -62,7 +62,7 @@ pub use profile::{ProfileService, ProfileUsageRetention};
 #[cfg(feature = "product")]
 pub use service::{McpPersonalCallback, ServiceResult, TalosService};
 #[cfg(feature = "product")]
-pub use swarm::{RoleCardinality, SwarmRoleTemplate, SwarmService, SwarmToolVisibility};
+pub use swarm::{RoleCardinality, SwarmRoleTemplate, SwarmService};
 #[cfg(feature = "product")]
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,

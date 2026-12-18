@@ -42,7 +42,15 @@ impl TuiApp {
                 self.execute_swarm_new_command(client, objective).await
             }
             SwarmSubcommand::Resume { raw_args } => {
-                let (swarm_id, objective) = self.resolve_resume_args(&client, &raw_args).await?;
+                let (swarm_id, objective) = self
+                    .resolve_optional_swarm_id_and_rest(&client, &raw_args)
+                    .await?;
+                let objective = objective.ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Usage: /swarm resume [swarm_id] <objective>",
+                    )
+                })?;
                 self.execute_swarm_resume(client, swarm_id, objective).await
             }
             SwarmSubcommand::Confirm { swarm_id } => {
@@ -50,29 +58,26 @@ impl TuiApp {
                 let res = client
                     .confirm_swarm(SwarmConfirmRequest { swarm_id })
                     .await?;
-                self.swarm_panel.observe_summary(&res.swarm);
+                self.swarm_panel
+                    .observe_swarm(&res.swarm.swarm_id, res.swarm.status);
                 self.push_system_notice(render::format_confirm_result(&res.swarm));
                 self.push_right_event(format!("swarm confirmed: {}", res.swarm.swarm_id));
-                if !self.in_flight && !self.close_in_progress {
-                    let prompt = format!(
-                        "Swarm `{}` is confirmed and active.\n\
-                         Act as Coordinator: spawn the planned specialists with `swarm` (`add`), \
-                         coordinate their work via board posts, post a brief 1–2 line progress update in the main session \
-                         at each milestone (workers spawned, handoff/landing, verification, completion), \
-                         leave standing roles (`verifier`, `integrator`) in `waiting` (0 tokens) when completing a turn \
-                         rather than `kill`ing them, and call `swarm` (`complete`) when all objectives and checks pass.",
-                        res.swarm.swarm_id
-                    );
-                    let _ = self
-                        .send_user_message_with_skills(prompt, Vec::new(), Vec::new())
-                        .await?;
-                }
-                Ok(())
+                let prompt = format!(
+                    "Swarm `{}` is confirmed and active.\n\
+                     Act as Coordinator: spawn the planned specialists with `swarm` (`add`), \
+                     coordinate their work via board posts, post a brief 1–2 line progress update in the main session \
+                     at each milestone (workers spawned, handoff/landing, verification, completion), \
+                     leave standing roles (`verifier`, `integrator`) in `waiting` (0 tokens) when completing a turn \
+                     rather than `kill`ing them, and call `swarm` (`complete`) when all objectives and checks pass.",
+                    res.swarm.swarm_id
+                );
+                self.kick_coordinator_if_idle(prompt).await
             }
             SwarmSubcommand::Status { swarm_id } => {
                 let swarm_id = self.resolve_target_swarm_id(&client, swarm_id).await?;
                 let res = client.get_swarm(SwarmGetRequest { swarm_id }).await?;
-                self.swarm_panel.observe_snapshot(&res);
+                self.swarm_panel
+                    .observe_swarm(&res.swarm.swarm_id, res.swarm.status);
                 self.push_system_notice(render::format_swarm_status(&res));
                 self.push_right_event(format!("swarm status loaded: {}", res.swarm.swarm_id));
                 Ok(())
@@ -89,8 +94,6 @@ impl TuiApp {
                         recipient: filter.recipient.clone(),
                     })
                     .await?;
-                self.swarm_panel.last_board_filter = filter.clone();
-                self.swarm_panel.last_board_seq = Some(res.latest_seq);
                 self.push_system_notice(render::format_swarm_board(&res, &filter));
                 self.push_right_event(format!(
                     "swarm board loaded: {} ({} posts)",
@@ -134,14 +137,17 @@ impl TuiApp {
                 Ok(())
             }
             SwarmSubcommand::Cancel { raw_args } => {
-                let (swarm_id, reason) = self.resolve_cancel_args(&client, &raw_args).await?;
+                let (swarm_id, reason) = self
+                    .resolve_optional_swarm_id_and_rest(&client, &raw_args)
+                    .await?;
                 let res = client
                     .cancel_swarm(SwarmCancelRequest {
                         swarm_id,
                         reason: reason.clone(),
                     })
                     .await?;
-                self.swarm_panel.observe_summary(&res.swarm);
+                self.swarm_panel
+                    .observe_swarm(&res.swarm.swarm_id, res.swarm.status);
                 self.push_system_notice(render::format_cancel_result(
                     &res.swarm,
                     reason.as_deref(),
@@ -213,23 +219,12 @@ impl TuiApp {
                 budget: None,
             })
             .await?;
-        self.swarm_panel.observe_summary(&res.swarm);
+        self.swarm_panel
+            .observe_swarm(&res.swarm.swarm_id, res.swarm.status);
         self.push_system_notice(render::format_start_guidance(&res.swarm));
         self.push_right_event(format!("swarm started: {}", res.swarm.swarm_id));
-
-        if !self.in_flight && !self.close_in_progress {
-            let prompt = format!(
-                "Swarm `{}` is pending confirmation for objective: {}\n\
-                 Act as Coordinator: call `swarm` with `planPreview` to propose success criteria, \
-                 member split (owned_paths, exclusions, workspace_mode), max_concurrency, and cost warning \
-                 (or explain if tightly coupled), then wait for `/swarm confirm {}` before adding members.",
-                res.swarm.swarm_id, objective, res.swarm.swarm_id
-            );
-            let _ = self
-                .send_user_message_with_skills(prompt, Vec::new(), Vec::new())
-                .await?;
-        }
-        Ok(())
+        let prompt = pending_confirmation_prompt(&res.swarm.swarm_id, &objective);
+        self.kick_coordinator_if_idle(prompt).await
     }
 
     async fn execute_swarm_resume(
@@ -247,42 +242,41 @@ impl TuiApp {
                 budget: None,
             })
             .await?;
-        self.swarm_panel.observe_summary(&res.swarm);
+        self.swarm_panel
+            .observe_swarm(&res.swarm.swarm_id, res.swarm.status);
         self.push_system_notice(render::format_resume_result(&res));
         self.push_right_event(format!(
             "swarm resumed: {} (#{})",
             res.swarm.swarm_id, res.resumed_seq
         ));
 
-        if !self.in_flight && !self.close_in_progress {
-            let prompt = if res.swarm.status == SwarmStatus::PendingConfirmation {
-                format!(
-                    "Swarm `{}` is pending confirmation for objective: {}\n\
-                     Act as Coordinator: call `swarm` with `planPreview` to propose success criteria, \
-                     member split (owned_paths, exclusions, workspace_mode), max_concurrency, and cost warning \
-                     (or explain if tightly coupled), then wait for `/swarm confirm {}` before adding members.",
-                    res.swarm.swarm_id, objective, res.swarm.swarm_id
-                )
+        let prompt = if res.swarm.status == SwarmStatus::PendingConfirmation {
+            pending_confirmation_prompt(&res.swarm.swarm_id, &objective)
+        } else {
+            let team = if res.standing_members.is_empty() {
+                "no standing members yet".to_string()
             } else {
-                let team = if res.standing_members.is_empty() {
-                    "no standing members yet".to_string()
-                } else {
-                    res.standing_members
-                        .iter()
-                        .map(|m| format!("@{m}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                format!(
-                    "Swarm `{}` resumed on existing board (#{}) for new turn objective: {}\n\
-                     Standing team (asleep until you @mention them): {}.\n\
-                     Act as Coordinator: read the board if needed, reuse standing members via `boardPost` (@member) \
-                     or `add` new specialists as needed, post a brief 1–2 line progress update in the main session \
-                     at each milestone (workers spawned, handoff/landing, verification, completion), leave standing roles \
-                     (`verifier`, `integrator`) in `waiting` (0 tokens) rather than `kill`ing them, and call `complete` when this turn's objective is done.",
-                    res.swarm.swarm_id, res.resumed_seq, objective, team
-                )
+                res.standing_members
+                    .iter()
+                    .map(|m| format!("@{m}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             };
+            format!(
+                "Swarm `{}` resumed on existing board (#{}) for new turn objective: {}\n\
+                 Standing team (asleep until you @mention them): {}.\n\
+                 Act as Coordinator: read the board if needed, reuse standing members via `boardPost` (@member) \
+                 or `add` new specialists as needed, post a brief 1–2 line progress update in the main session \
+                 at each milestone (workers spawned, handoff/landing, verification, completion), leave standing roles \
+                 (`verifier`, `integrator`) in `waiting` (0 tokens) rather than `kill`ing them, and call `complete` when this turn's objective is done.",
+                res.swarm.swarm_id, res.resumed_seq, objective, team
+            )
+        };
+        self.kick_coordinator_if_idle(prompt).await
+    }
+
+    async fn kick_coordinator_if_idle(&mut self, prompt: String) -> TalosResult<()> {
+        if !self.in_flight && !self.close_in_progress {
             let _ = self
                 .send_user_message_with_skills(prompt, Vec::new(), Vec::new())
                 .await?;
@@ -305,87 +299,33 @@ impl TuiApp {
                 })
                 .await?;
             if let Some(selected) = pick_preferred_swarm(&listed.swarms) {
-                self.swarm_panel.observe_summary(selected);
+                self.swarm_panel
+                    .observe_swarm(&selected.swarm_id, selected.status);
                 return Ok(selected.swarm_id.clone());
             }
         }
-        self.swarm_panel.active_swarm_id.clone().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ResourceNotFound,
-                "No swarm found for this session. Start one with /swarm <objective>.",
-            )
-        })
-    }
-
-    async fn resolve_resume_args(
-        &mut self,
-        client: &Arc<dyn GatewayClient>,
-        raw_args: &str,
-    ) -> TalosResult<(String, String)> {
-        let (first, rest) = split_first_token(raw_args);
-        let is_known_id = self
-            .swarm_panel
+        self.swarm_panel
             .active_swarm_id
-            .as_deref()
-            .is_some_and(|id| id == first)
-            || first.starts_with("swarm_")
-            || first.starts_with("swarm-");
-        if is_known_id {
-            if rest.trim().is_empty() {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Usage: /swarm resume [swarm_id] <objective>",
-                ));
-            }
-            return Ok((first.to_string(), rest.trim().to_string()));
-        }
-        if let Some(session_id) = self.session_id.clone() {
-            let listed = client
-                .list_session_swarms(SwarmListRequest {
-                    coordinator_session_id: session_id,
-                })
-                .await?;
-            if listed.swarms.iter().any(|s| s.swarm_id == first) {
-                if rest.trim().is_empty() {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Usage: /swarm resume [swarm_id] <objective>",
-                    ));
-                }
-                return Ok((first.to_string(), rest.trim().to_string()));
-            }
-            if let Some(selected) = pick_preferred_swarm(&listed.swarms) {
-                self.swarm_panel.observe_summary(selected);
-                return Ok((selected.swarm_id.clone(), raw_args.trim().to_string()));
-            }
-        }
-        Ok((
-            self.resolve_target_swarm_id(client, None).await?,
-            raw_args.trim().to_string(),
-        ))
+            .clone()
+            .ok_or_else(no_session_swarm_error)
     }
 
-    async fn resolve_cancel_args(
+    async fn resolve_optional_swarm_id_and_rest(
         &mut self,
         client: &Arc<dyn GatewayClient>,
         raw_args: &str,
     ) -> TalosResult<(String, Option<String>)> {
-        if raw_args.is_empty() {
+        let trimmed = raw_args.trim();
+        if trimmed.is_empty() {
             return Ok((self.resolve_target_swarm_id(client, None).await?, None));
         }
-        let (first, rest) = split_first_token(raw_args);
-        let is_known_id = self
-            .swarm_panel
-            .active_swarm_id
-            .as_deref()
-            .is_some_and(|id| id == first)
+        let (first, rest) = split_first_token(trimmed);
+        let rest_opt = (!rest.trim().is_empty()).then(|| rest.trim().to_string());
+        let is_known_id = self.swarm_panel.active_swarm_id.as_deref() == Some(first)
             || first.starts_with("swarm_")
             || first.starts_with("swarm-");
         if is_known_id {
-            return Ok((
-                first.to_string(),
-                (!rest.is_empty()).then(|| rest.to_string()),
-            ));
+            return Ok((first.to_string(), rest_opt));
         }
         if let Some(session_id) = self.session_id.clone() {
             let listed = client
@@ -394,20 +334,20 @@ impl TuiApp {
                 })
                 .await?;
             if listed.swarms.iter().any(|s| s.swarm_id == first) {
-                return Ok((
-                    first.to_string(),
-                    (!rest.is_empty()).then(|| rest.to_string()),
-                ));
+                return Ok((first.to_string(), rest_opt));
             }
             if let Some(selected) = pick_preferred_swarm(&listed.swarms) {
-                self.swarm_panel.observe_summary(selected);
-                return Ok((selected.swarm_id.clone(), Some(raw_args.to_string())));
+                self.swarm_panel
+                    .observe_swarm(&selected.swarm_id, selected.status);
+                return Ok((selected.swarm_id.clone(), Some(trimmed.to_string())));
             }
         }
-        Ok((
-            self.resolve_target_swarm_id(client, None).await?,
-            Some(raw_args.to_string()),
-        ))
+        let fallback_id = self
+            .swarm_panel
+            .active_swarm_id
+            .clone()
+            .ok_or_else(no_session_swarm_error)?;
+        Ok((fallback_id, Some(trimmed.to_string())))
     }
 
     fn resolve_swarm_model_selection(&self, provider: &str, model_id: &str) -> ModelSelection {
@@ -420,6 +360,22 @@ impl TuiApp {
                 })
             })
     }
+}
+
+fn pending_confirmation_prompt(swarm_id: &str, objective: &str) -> String {
+    format!(
+        "Swarm `{swarm_id}` is pending confirmation for objective: {objective}\n\
+         Act as Coordinator: call `swarm` with `planPreview` to propose success criteria, \
+         member split (owned_paths, exclusions, workspace_mode), max_concurrency, and cost warning \
+         (or explain if tightly coupled), then wait for `/swarm confirm {swarm_id}` before adding members."
+    )
+}
+
+fn no_session_swarm_error() -> TalosError {
+    TalosError::new(
+        ErrorCode::ResourceNotFound,
+        "No swarm found for this session. Start one with /swarm <objective>.",
+    )
 }
 
 fn pick_preferred_swarm(swarms: &[SwarmSummary]) -> Option<&SwarmSummary> {

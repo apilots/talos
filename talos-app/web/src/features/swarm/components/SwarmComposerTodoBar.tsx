@@ -1,5 +1,6 @@
+import type { AppProtocol } from "@talos/sdk-browser";
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, Circle, Loader2, Network, XCircle } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { cn } from "@/shared/lib/cn";
@@ -7,6 +8,7 @@ import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import {
   isLiveSwarmStatus,
+  pickPreferredSwarm,
   useConfirmSwarmMutation,
   useSwarmBoardQuery,
   useSwarmDetailQuery,
@@ -14,6 +16,9 @@ import {
 } from "../hooks/useSwarmQueries";
 import { deriveCompletionSummary, type CompletionItem } from "../swarmOverviewHelpers";
 import { shortRev, swarmStatusTone } from "../swarmPresentation";
+
+const EMPTY_MEMBERS: AppProtocol.SwarmMemberInfo[] = [];
+const EMPTY_POSTS: AppProtocol.SwarmBoardPost[] = [];
 
 interface SwarmComposerTodoBarProps {
   sessionId: string;
@@ -40,8 +45,7 @@ export function SwarmComposerTodoBar({ sessionId, onOpenSwarm }: SwarmComposerTo
   const { t } = useTranslation("swarm");
   const listQuery = useSwarmListQuery(sessionId, Boolean(sessionId));
   const swarms = listQuery.data?.swarms ?? [];
-  const activeSummary =
-    swarms.find((entry) => isLiveSwarmStatus(entry.status)) ?? swarms[0];
+  const activeSummary = pickPreferredSwarm(swarms);
 
   const detailQuery = useSwarmDetailQuery(
     sessionId,
@@ -49,7 +53,7 @@ export function SwarmComposerTodoBar({ sessionId, onOpenSwarm }: SwarmComposerTo
     Boolean(sessionId && activeSummary?.swarmId),
   );
   const swarm = detailQuery.data?.swarm ?? activeSummary;
-  const members = useMemo(() => detailQuery.data?.members ?? [], [detailQuery.data?.members]);
+  const members = detailQuery.data?.members ?? EMPTY_MEMBERS;
   const live = isLiveSwarmStatus(swarm?.status);
   const latestSeq = swarm?.latestSeq ?? 0;
 
@@ -59,16 +63,13 @@ export function SwarmComposerTodoBar({ sessionId, onOpenSwarm }: SwarmComposerTo
     { afterSeq: null, beforeSeq: latestSeq > 0 ? latestSeq + 1 : null, limit: 20 },
     { enabled: Boolean(sessionId && swarm?.swarmId && detailQuery.data), live },
   );
-  const boardPosts = useMemo(() => boardQuery.data?.posts ?? [], [boardQuery.data?.posts]);
+  const boardPosts = boardQuery.data?.posts ?? EMPTY_POSTS;
   const confirmMutation = useConfirmSwarmMutation(sessionId);
   const [toggleState, setToggleState] = useState<{ swarmId: string; open: boolean } | null>(null);
 
-  const summary = useMemo(
-    () => (swarm ? deriveCompletionSummary(swarm, members, boardPosts) : null),
-    [swarm, members, boardPosts],
-  );
+  if (!swarm) return null;
 
-  if (!swarm || !summary) return null;
+  const summary = deriveCompletionSummary(swarm, members, boardPosts);
 
   const expanded = toggleState?.swarmId === swarm.swarmId ? toggleState.open : live;
   const runningCount = members.filter((member) => member.activityState === "working").length;

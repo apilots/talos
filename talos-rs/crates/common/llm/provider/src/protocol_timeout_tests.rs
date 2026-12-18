@@ -1,5 +1,7 @@
 use super::*;
-use crate::test_support::read_http_request as read_request;
+use crate::test_support::{
+    capture_logs, read_http_request as read_request, MockHttpServer, MockResponse,
+};
 use crate::{http::ProviderHttpClients, ModelBlockStreamEvent, ProviderHttpTimeouts};
 use serde_json::json;
 use std::time::Duration;
@@ -8,33 +10,79 @@ use tokio::{
     net::TcpListener,
 };
 
-async fn server(
-    status: &str,
-    chunks: Vec<(Duration, String)>,
-) -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let status = status.to_owned();
-    let task = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        read_request(&mut socket).await;
-        socket.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\nx-request-id: test-123\r\nconnection: close\r\n\r\n").as_bytes()).await.unwrap();
-        for (delay, body) in chunks {
-            tokio::time::sleep(delay).await;
-            if socket.write_all(body.as_bytes()).await.is_err() {
-                return;
-            }
-        }
-    });
-    (url, task)
+async fn server(status: &'static str, chunks: Vec<(Duration, String)>) -> (String, MockHttpServer) {
+    let reply = MockResponse::status(status, "text/event-stream", "")
+        .with_header("x-request-id", "test-123")
+        .with_chunks(chunks);
+    let mock = MockHttpServer::start(vec![reply]).await;
+    (mock.url_with_path("v1"), mock)
+}
+
+fn connection_with(
+    name: &str,
+    protocol: LlmProtocol,
+    url: &str,
+    timeouts: ProviderHttpTimeouts,
+) -> ProtocolProvider {
+    let config = serde_json::from_value(
+        json!({"base_url":url,"api_key":"fixture-key","http_timeouts":timeouts,"models":[{"id":"opaque"}]}),
+    )
+    .unwrap();
+    ProtocolProvider::new(name, protocol, &config, "opaque").unwrap()
 }
 
 fn connection(url: &str, timeouts: ProviderHttpTimeouts) -> ProtocolProvider {
-    let config = serde_json::from_value(
-        json!({"base_url":url,"http_timeouts":timeouts,"models":[{"id":"opaque"}]}),
-    )
-    .unwrap();
-    ProtocolProvider::new("test-connection", LlmProtocol::Chat, &config, "opaque").unwrap()
+    connection_with("test-connection", LlmProtocol::Chat, url, timeouts)
+}
+
+#[track_caller]
+fn assert_stream_failure_log(
+    raw: &str,
+    url: &str,
+    provider: &str,
+    wire_protocol: &str,
+    request_id: &str,
+    received_bytes: usize,
+) {
+    let failures = raw
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap()["fields"].clone())
+        .filter(|v| v["event"] == "stream_failure")
+        .collect::<Vec<_>>();
+    assert_eq!(failures.len(), 1, "{wire_protocol}: {raw}");
+    let fields = &failures[0];
+    for (key, expected) in [
+        ("provider", json!(provider)),
+        ("model", json!("opaque")),
+        ("protocol", json!(wire_protocol)),
+        ("upstream_request_id", json!(request_id)),
+        ("http_status", json!(200)),
+        ("received_bytes", json!(received_bytes)),
+        ("stream_idle_secs", json!(1)),
+        ("stream_total_secs", json!(3)),
+        ("failure", json!("timeout")),
+        ("will_retry", json!(false)),
+    ] {
+        assert_eq!(fields[key], expected, "{key}");
+    }
+    let elapsed = fields["elapsed_ms"].as_u64().unwrap();
+    let headers = fields["response_headers_ms"].as_u64().unwrap();
+    let idle = fields["idle_ms"].as_u64().unwrap();
+    assert!(idle >= 1000);
+    let last_progress = if received_bytes == 0 {
+        assert!(fields["first_byte_ms"].is_null());
+        assert!(fields["last_byte_ms"].is_null());
+        headers
+    } else {
+        let first = fields["first_byte_ms"].as_u64().unwrap();
+        let last = fields["last_byte_ms"].as_u64().unwrap();
+        assert!(headers <= first && first <= last);
+        last
+    };
+    assert!(last_progress <= elapsed);
+    assert!(idle.abs_diff(elapsed - last_progress) <= 1);
+    assert!(!raw.contains(url));
+    assert!(!raw.contains("fixture-key") && !raw.contains("fixture-prompt"));
 }
 
 fn short_timeouts() -> ProviderHttpTimeouts {
@@ -46,36 +94,12 @@ fn short_timeouts() -> ProviderHttpTimeouts {
     }
 }
 
-#[derive(Clone, Default)]
-struct LogBytes(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogBytes {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn capture_logs() -> (LogBytes, tracing::subscriber::DefaultGuard) {
-    let log = LogBytes::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .with_writer(move || writer.clone())
-        .finish();
-    (log, tracing::subscriber::set_default(subscriber))
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
     let (log, _guard) = capture_logs();
     for heartbeat in [": received heartbeat\n\n", ""] {
-        log.0.lock().unwrap().clear();
-        let (url, server) = server(
+        log.clear();
+        let (url, _server) = server(
             "200 OK",
             vec![
                 (Duration::ZERO, heartbeat.into()),
@@ -92,40 +116,15 @@ async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
             stream.next().await.unwrap().unwrap_err().error_code(),
             ErrorCode::Timeout
         );
-        server.abort();
-        let raw = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        let records = raw
-            .lines()
-            .map(|s| serde_json::from_str::<Value>(s).unwrap())
-            .filter(|v| v["fields"]["event"] == "stream_failure")
-            .collect::<Vec<_>>();
-        assert_eq!(records.len(), 1, "{raw}");
-        let fields = &records[0]["fields"];
-        for (key, expected) in [
-            ("provider", json!("test-connection")),
-            ("model", json!("opaque")),
-            ("protocol", json!("chat")),
-            ("upstream_request_id", json!("test-123")),
-            ("http_status", json!(200)),
-            ("received_bytes", json!(heartbeat.len())),
-            ("stream_idle_secs", json!(1)),
-            ("stream_total_secs", json!(3)),
-            ("failure", json!("timeout")),
-            ("will_retry", json!(false)),
-        ] {
-            assert_eq!(fields[key], expected, "{key}");
-        }
-        assert!(fields["idle_ms"].as_u64().unwrap() >= 1000);
-        if heartbeat.is_empty() {
-            assert!(fields["first_byte_ms"].is_null());
-            assert!(fields["last_byte_ms"].is_null());
-        } else {
-            assert!(
-                fields["first_byte_ms"].as_u64().unwrap()
-                    <= fields["last_byte_ms"].as_u64().unwrap()
-            );
-        }
-        assert!(!raw.contains(&url));
+        let raw = log.take_string();
+        assert_stream_failure_log(
+            &raw,
+            &url,
+            "test-connection",
+            "chat",
+            "test-123",
+            heartbeat.len(),
+        );
     }
 }
 
@@ -149,7 +148,7 @@ async fn bounded_consumer_backpressure_does_not_spend_the_read_idle_budget() {
         done |= matches!(event.unwrap(), ModelBlockStreamEvent::Done { .. });
     }
     assert!(done);
-    server.await.unwrap();
+    server.finish().await;
 }
 
 #[tokio::test]
@@ -186,7 +185,7 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
             .await
             .unwrap();
         assert_eq!(body, "OK");
-        task.await.unwrap();
+        task.finish().await;
     }
 }
 
@@ -216,7 +215,7 @@ async fn progressing_stream_outlives_nonstream_total_and_preserves_tool_identity
         }
     }
     assert!(tool && done);
-    server.await.unwrap();
+    server.finish().await;
 }
 
 #[tokio::test]
@@ -229,7 +228,7 @@ async fn idle_stream_timeout_is_typed_in_both_stream_apis() {
         (LlmProtocol::Responses, false),
         (LlmProtocol::Responses, true),
     ] {
-        let (url, server) = server(
+        let (url, _server) = server(
             "200 OK",
             vec![(Duration::from_secs(2), ": late\n\n".into())],
         )
@@ -257,13 +256,12 @@ async fn idle_stream_timeout_is_typed_in_both_stream_apis() {
         };
         assert_eq!(error.error_code(), ErrorCode::Timeout);
         assert!(error.to_api_error().message.contains("timed out"));
-        server.abort();
     }
 }
 
 #[tokio::test]
 async fn heartbeat_activity_does_not_extend_stream_total() {
-    let (url, server) = server(
+    let (url, _server) = server(
         "200 OK",
         vec![(Duration::from_millis(200), ": heartbeat\n\n".into()); 20],
     )
@@ -279,12 +277,11 @@ async fn heartbeat_activity_does_not_extend_stream_total() {
         stream.next().await.unwrap().unwrap_err().error_code(),
         ErrorCode::Timeout
     );
-    server.abort();
 }
 
 #[tokio::test]
 async fn response_body_timeout_remains_typed_and_malformed_sse_is_distinct() {
-    let (url, server) = server("200 OK", vec![(Duration::from_secs(2), "{}".into())]).await;
+    let (url, _server) = server("200 OK", vec![(Duration::from_secs(2), "{}".into())]).await;
     assert_eq!(
         connection(&url, short_timeouts())
             .chat(ChatRequest::new_user("hello", "opaque"))
@@ -293,7 +290,6 @@ async fn response_body_timeout_remains_typed_and_malformed_sse_is_distinct() {
             .error_code(),
         ErrorCode::Timeout
     );
-    server.abort();
     let (url, task) = self::server(
         "200 OK",
         vec![(Duration::ZERO, "data: not-json\n\n".into())],
@@ -307,7 +303,7 @@ async fn response_body_timeout_remains_typed_and_malformed_sse_is_distinct() {
         stream.next().await.unwrap().unwrap_err().error_code(),
         ErrorCode::InternalError
     );
-    task.await.unwrap();
+    task.finish().await;
 }
 
 #[tokio::test]
@@ -328,7 +324,7 @@ async fn http_rejections_classify_codes_and_show_bounded_remote_messages() {
         assert!(error.diagnostic_message().matches("upstream_type=").count() <= 1);
         assert!(error.to_api_error().message.chars().count() < 2200);
         assert!(!diagnostic.contains(&url));
-        task.await.unwrap();
+        task.finish().await;
     }
 }
 
@@ -362,27 +358,21 @@ async fn dropping_the_consumer_closes_an_idle_upstream_without_waiting_for_timeo
 
 #[tokio::test]
 async fn configured_chat_recovers_after_gateway_rejection() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let gateway = tokio::spawn(async move {
-        let (mut first, _) = listener.accept().await.unwrap();
-        let rejected = read_request(&mut first).await;
-        first
-            .write_all(
-                b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            )
-            .await
-            .unwrap();
-        let (mut second, _) = listener.accept().await.unwrap();
-        assert_eq!(read_request(&mut second).await, rejected);
-        second.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"model\":\"opaque\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"recovered\"}}]}").await.unwrap();
-    });
-    let reply = connection(&url, short_timeouts())
+    let ok =
+        r#"{"model":"opaque","choices":[{"message":{"role":"assistant","content":"recovered"}}]}"#;
+    let server = MockHttpServer::start(vec![
+        MockResponse::status("503 Unavailable", "application/json", ""),
+        MockResponse::json(ok),
+    ])
+    .await;
+    let reply = connection(&server.url(), short_timeouts())
         .chat(ChatRequest::new_user("hello", "opaque"))
         .await
         .unwrap();
     assert_eq!(reply.content, "recovered");
-    gateway.await.unwrap();
+    let raw = server.raw_requests();
+    assert_eq!(raw.len(), 2);
+    assert_eq!(raw[0], raw[1]);
 }
 
 #[tokio::test]
@@ -442,10 +432,10 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
             assert!(!context.contains("fixture-private-body"));
             assert!(std::error::Error::source(&error).is_none());
         }
-        task.await.unwrap();
+        task.finish().await;
     }
 
-    let raw = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let raw = log.take_string();
     let fields = raw
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
@@ -475,7 +465,7 @@ fn disabling_tls_verification_emits_provider_warning() {
         crate::http::TlsVerification::Verify,
     )
     .unwrap();
-    assert!(log.0.lock().unwrap().is_empty());
+    assert!(log.is_empty());
     ProviderHttpClients::new(
         reqwest::Client::builder,
         None,
@@ -484,7 +474,7 @@ fn disabling_tls_verification_emits_provider_warning() {
         },
     )
     .unwrap();
-    let output = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let output = log.take_string();
     assert!(
         output.contains("TLS certificate and hostname verification disabled"),
         "{output}"
@@ -515,7 +505,7 @@ async fn exhausted_quota_is_not_retried_and_keeps_safe_error_details() {
         .contains("upstream_type=insufficient_quota"));
     assert!(error.to_api_error().message.contains("quota or credits"));
     assert!(!error.diagnostic_message().contains("secret response"));
-    task.await.unwrap();
+    task.finish().await;
 }
 
 #[tokio::test]
@@ -527,12 +517,7 @@ async fn accepted_json_error_reaches_the_client() {
         LlmProtocol::Responses,
     ] {
         let (url, task) = server("200 OK", vec![(Duration::ZERO, body.into())]).await;
-        let config = serde_json::from_value(
-            json!({"base_url": url, "http_timeouts": short_timeouts(), "models": [{"id":"opaque"}]}),
-        )
-        .unwrap();
-        let provider =
-            ProtocolProvider::new("test-connection", protocol, &config, "opaque").unwrap();
+        let provider = connection_with("test-connection", protocol, &url, short_timeouts());
         let error = provider
             .chat(ChatRequest::new_user("hello", "opaque"))
             .await
@@ -546,6 +531,62 @@ async fn accepted_json_error_reaches_the_client() {
             .to_api_error()
             .message
             .contains("Add credits to continue."));
-        task.await.unwrap();
+        task.finish().await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn stream_telemetry_reports_stalls_for_trace_headers_and_leaves_success_unreported() {
+    let (log, _guard) = capture_logs();
+    for (protocol, wire_protocol, request_id_header, done) in [
+        (
+            LlmProtocol::Chat,
+            "chat",
+            "x-ds-trace-id",
+            "data: [DONE]\n\n",
+        ),
+        (
+            LlmProtocol::Messages,
+            "messages",
+            "request-id",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        ),
+    ] {
+        for (body, stalled) in [("", true), ("data: {\"incomplete\":", true), (done, false)] {
+            log.clear();
+            let mut reply = MockResponse::sse(body).with_header(request_id_header, "fixture-123");
+            if stalled {
+                reply = reply.wait_for_disconnect();
+            }
+            let server = MockHttpServer::start(vec![reply]).await;
+            let base_url = server.url();
+            let provider = connection_with("deepseek", protocol, &base_url, short_timeouts());
+            let mut stream = provider
+                .stream_model_blocks(ChatRequest::new_user("fixture-prompt", "opaque"))
+                .await
+                .unwrap();
+            let event = stream.next().await.unwrap();
+            if stalled {
+                assert_eq!(event.unwrap_err().error_code(), ErrorCode::Timeout);
+            } else {
+                assert!(matches!(event.unwrap(), ModelBlockStreamEvent::Done { .. }));
+            }
+            assert!(stream.next().await.is_none());
+            assert_eq!(server.requests()[0].1["model"], "opaque");
+
+            let raw = log.take_string();
+            if stalled {
+                assert_stream_failure_log(
+                    &raw,
+                    &base_url,
+                    "deepseek",
+                    wire_protocol,
+                    "fixture-123",
+                    body.len(),
+                );
+            } else {
+                assert!(!raw.contains("stream_failure"), "{wire_protocol}: {raw}");
+            }
+        }
     }
 }

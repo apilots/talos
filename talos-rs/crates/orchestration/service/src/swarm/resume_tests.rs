@@ -4,17 +4,17 @@ use talos_agent_api::{SystemNoticeContent, TimelineEventPayload};
 use talos_error::ErrorCode;
 use talos_store::swarm::AppendBoardPostParams;
 use talos_types::{
-    SwarmAction, SwarmBoardListRequest, SwarmBoardPostKind, SwarmBudget, SwarmCancelRequest,
-    SwarmConfirmRequest, SwarmControlResult, SwarmGetRequest, SwarmMemberActivityState,
-    SwarmMemberRole, SwarmResumeRequest, SwarmStartRequest, SwarmStatus, SwarmWorkspaceMode,
+    SwarmBoardListRequest, SwarmBoardPostArgs, SwarmBoardPostKind, SwarmBudget, SwarmCancelRequest,
+    SwarmConfirmRequest, SwarmControlResult, SwarmGetRequest, SwarmManagementAction,
+    SwarmMemberActivityState, SwarmMemberRole, SwarmResumeRequest, SwarmStartRequest, SwarmStatus,
+    SwarmToolRole, SwarmWorkspaceMode,
 };
 
 use super::test_fixture::{sample_plan_action, tool_req, SwarmTestFixture};
-use super::SwarmToolVisibility;
 use crate::Actor;
 
-fn add_verifier(name: &str, brief: &str) -> SwarmAction {
-    SwarmAction::Add {
+fn add_verifier(name: &str, brief: &str) -> SwarmManagementAction {
+    SwarmManagementAction::Add {
         name: name.into(),
         count: None,
         role: Some(SwarmMemberRole::Verifier),
@@ -48,7 +48,6 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
                 budget: Some(SwarmBudget {
                     max_total_tokens: Some(100_000),
                     max_duration_seconds: None,
-                    max_cost_micros: None,
                 }),
             },
         )
@@ -57,7 +56,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
     let swarm_id = started.swarm.swarm_id.clone();
 
     let mut plan = sample_plan_action();
-    if let SwarmAction::PlanPreview {
+    if let SwarmManagementAction::PlanPreview {
         max_concurrency,
         budget,
         ..
@@ -67,7 +66,6 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         *budget = Some(SwarmBudget {
             max_total_tokens: Some(100_000),
             max_duration_seconds: None,
-            max_cost_micros: None,
         });
     }
     let coord_t1 = f.begin_held_turn(&alice, "coord-1", "plan").await;
@@ -118,7 +116,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .execute_swarm_tool(tool_req(
             &coord_t2.caller(),
             "call-kill-retired",
-            SwarmAction::Kill {
+            SwarmManagementAction::Kill {
                 member_name: "retired-v".into(),
                 force_discard: true,
             },
@@ -166,7 +164,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .execute_swarm_tool(tool_req(
             &coord_t2.caller(),
             "call-complete-1",
-            SwarmAction::Complete {
+            SwarmManagementAction::Complete {
                 summary: "Round 1 shipped".into(),
                 failed: false,
                 failed_checks: vec![],
@@ -182,8 +180,8 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
     };
     coord_t2.release();
     assert_eq!(
-        f.service.swarm_tool_visibility("coord-1").await.unwrap(),
-        SwarmToolVisibility::Hidden
+        f.service.swarm_tool_role("coord-1").await.unwrap(),
+        SwarmToolRole::Hidden
     );
     assert_eq!(f.driver.runs_for(&verifier_session_id).len(), 1);
 
@@ -216,15 +214,15 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
     assert_eq!(resumed.swarm.latest_seq, resumed.resumed_seq);
     assert_eq!(resumed.standing_members, vec!["verifier".to_string()]);
     assert_eq!(
-        f.service.swarm_tool_visibility("coord-1").await.unwrap(),
-        SwarmToolVisibility::Coordinator
+        f.service.swarm_tool_role("coord-1").await.unwrap(),
+        SwarmToolRole::Coordinator
     );
     assert_eq!(
         f.service
-            .swarm_tool_visibility(&verifier_session_id)
+            .swarm_tool_role(&verifier_session_id)
             .await
             .unwrap(),
-        SwarmToolVisibility::Member(SwarmMemberRole::Verifier)
+        SwarmToolRole::Member
     );
 
     // Critical anti-spurious-wakeup assertion:
@@ -308,7 +306,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .execute_swarm_tool(tool_req(
             &coord_t3.caller(),
             "call-post-v2",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@verifier".into()],
                 kind: SwarmBoardPostKind::Handoff,
                 outcome: None,
@@ -389,7 +387,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
 
     // 2. Active -> resume preserves unread mentions for standing members.
     let mut plan = sample_plan_action();
-    if let SwarmAction::PlanPreview {
+    if let SwarmManagementAction::PlanPreview {
         max_concurrency,
         budget,
         ..
@@ -399,7 +397,6 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         *budget = Some(SwarmBudget {
             max_total_tokens: Some(100_000),
             max_duration_seconds: None,
-            max_cost_micros: None,
         });
     }
     let coord_t1 = f.begin_held_turn(&alice, "coord-1", "plan").await;

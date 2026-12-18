@@ -4,7 +4,8 @@ use talos_store::session::{SessionRecord, SessionStore, SessionTreeIdentity};
 use talos_tools::{SwarmControl, SwarmToolRole};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{
-    AgentCaller, SwarmAction, SwarmListRequest, SwarmStartRequest, SwarmStatus, SwarmToolRequest,
+    AgentCaller, SwarmListRequest, SwarmManagementAction, SwarmStartRequest, SwarmStatus,
+    SwarmToolRequest,
 };
 
 fn test_session_record(session_id: &str, user_id: &str) -> SessionRecord {
@@ -89,7 +90,7 @@ async fn embedded_host_wires_swarm_service_control_and_shutdown() {
                 agent_id: "default".into(),
             },
             call_id: "call-1".into(),
-            action: SwarmAction::Status {},
+            action: SwarmManagementAction::Status {}.into(),
         })
         .await
         .unwrap_err();

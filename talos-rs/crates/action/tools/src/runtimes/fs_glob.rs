@@ -1,4 +1,5 @@
 use globset::Glob;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -15,14 +16,18 @@ const MAX_LIMIT: usize = 2_000;
 const MAX_WALK_ENTRIES: usize = 100_000;
 const MAX_WALK_DIRECTORIES: usize = 10_000;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct GlobFilesRequest {
+    /// Glob pattern for file paths. Prefer a pattern relative to the search directory, such as **/*.conf for configuration files under that directory.
     pub pattern: String,
+    /// Start from the narrowest directory you know exists. If the target directory might be missing, use a known parent. Provide an absolute or relative path, or omit it to search the project root or configured workspace directory.
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub limit: Option<usize>,
     #[serde(default)]
+    #[schemars(range(min = 0))]
     pub offset: Option<usize>,
 }
 
@@ -35,6 +40,20 @@ pub struct GlobFilesResponse {
     pub total_matches: usize,
     pub more_available: bool,
     pub partial: bool,
+}
+
+impl From<&GlobFilesResponse> for talos_types::talos::TalosContentItem {
+    fn from(response: &GlobFilesResponse) -> Self {
+        crate::runtimes::search_results_item(
+            &response.query,
+            &response.matches,
+            response.offset,
+            response.limit,
+            response.total_matches,
+            response.more_available,
+            response.partial,
+        )
+    }
 }
 
 impl GlobFilesRequest {

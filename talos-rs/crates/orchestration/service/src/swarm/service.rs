@@ -8,14 +8,12 @@ use std::time::Duration;
 use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_guard_task::{GuardTaskHandle, GuardTaskSpec, GuardTasks};
-use talos_store::swarm::{
-    AppendBoardPostParams, BoardListQuery, CreateSwarmParams, DatabaseSwarmStore, ReopenSwarmParams,
-};
+use talos_store::swarm::{BoardListQuery, CreateSwarmParams, ReopenSwarmParams, SwarmStore};
 use talos_types::{
-    SwarmBoardListRequest, SwarmBoardListResponse, SwarmBoardPostKind, SwarmConfirmRequest,
-    SwarmConfirmResponse, SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse,
+    SwarmBoardListRequest, SwarmBoardListResponse, SwarmConfirmRequest, SwarmConfirmResponse,
+    SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse,
     SwarmMemberActivityState, SwarmResumeRequest, SwarmResumeResponse, SwarmStartRequest,
-    SwarmStartResponse, SwarmStatus, DEFAULT_SWARM_MAX_CONCURRENCY,
+    SwarmStartResponse, SwarmStatus, SwarmToolRole, DEFAULT_SWARM_MAX_CONCURRENCY,
 };
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -23,7 +21,6 @@ use uuid::Uuid;
 use super::member_ops::now_ts;
 use super::reconciler::SwarmReconciler;
 use super::templates::normalize_recipient_filter;
-use super::SwarmToolVisibility;
 use crate::access::ResourceAccessService;
 use crate::session::SessionService;
 use crate::turn::TurnService;
@@ -33,7 +30,7 @@ pub(super) const DEFAULT_STALL_TIMEOUT_SECS: i64 = 30;
 const RECONCILER_INTERVAL_SECS: u64 = 15;
 
 pub struct SwarmService {
-    pub(super) store: Arc<DatabaseSwarmStore>,
+    pub(super) store: Arc<SwarmStore>,
     pub(super) coordinator: Arc<dyn AgentCoordinator>,
     pub(super) access: ResourceAccessService,
     pub(super) sessions: Arc<SessionService>,
@@ -51,7 +48,7 @@ pub struct SwarmService {
 
 impl SwarmService {
     pub(crate) fn new_executing(
-        store: Arc<DatabaseSwarmStore>,
+        store: Arc<SwarmStore>,
         coordinator: Arc<dyn AgentCoordinator>,
         access: ResourceAccessService,
         sessions: Arc<SessionService>,
@@ -82,7 +79,7 @@ impl SwarmService {
     }
 
     pub(crate) fn new_definitions_only(
-        store: Arc<DatabaseSwarmStore>,
+        store: Arc<SwarmStore>,
         coordinator: Arc<dyn AgentCoordinator>,
         access: ResourceAccessService,
         sessions: Arc<SessionService>,
@@ -104,7 +101,7 @@ impl SwarmService {
 
     #[allow(clippy::too_many_arguments)]
     fn build(
-        store: Arc<DatabaseSwarmStore>,
+        store: Arc<SwarmStore>,
         coordinator: Arc<dyn AgentCoordinator>,
         access: ResourceAccessService,
         sessions: Arc<SessionService>,
@@ -131,7 +128,7 @@ impl SwarmService {
         })
     }
 
-    pub(crate) fn store(&self) -> &Arc<DatabaseSwarmStore> {
+    pub(crate) fn store(&self) -> &Arc<SwarmStore> {
         &self.store
     }
 
@@ -168,10 +165,7 @@ impl SwarmService {
         }
     }
 
-    pub(crate) async fn tool_visibility(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<SwarmToolVisibility> {
+    pub(crate) async fn tool_role(&self, session_id: &str) -> TalosResult<SwarmToolRole> {
         if let Some(member) = self.store.get_member_by_session(session_id).await? {
             if member.activity_state != SwarmMemberActivityState::Removed
                 && self
@@ -180,9 +174,9 @@ impl SwarmService {
                     .await?
                     .is_some_and(|s| s.status.is_active_or_pending())
             {
-                return Ok(SwarmToolVisibility::Member(member.role));
+                return Ok(SwarmToolRole::Member);
             }
-            return Ok(SwarmToolVisibility::Hidden);
+            return Ok(SwarmToolRole::Hidden);
         }
         if self
             .store
@@ -190,9 +184,9 @@ impl SwarmService {
             .await?
             .is_some()
         {
-            return Ok(SwarmToolVisibility::Coordinator);
+            return Ok(SwarmToolRole::Coordinator);
         }
-        Ok(SwarmToolVisibility::Hidden)
+        Ok(SwarmToolRole::Hidden)
     }
 
     pub(crate) async fn ensure_session_deletable(&self, session_id: &str) -> TalosResult<()> {
@@ -283,7 +277,7 @@ impl SwarmService {
     ) -> TalosResult<SwarmConfirmResponse> {
         self.ensure_executes()?;
         let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
-        if swarm.status == SwarmStatus::Active && swarm.plan_confirmed {
+        if swarm.status == SwarmStatus::Active {
             return Ok(SwarmConfirmResponse {
                 swarm: swarm.to_summary(),
             });
@@ -313,66 +307,43 @@ impl SwarmService {
             .ensure_execution_supported(&coord_session.id)
             .await?;
         self.ensure_kernel_provider(&coord_session, None).await?;
-        let was_terminal = swarm.status.is_terminal();
-        let divider = {
+        let objective = request.objective;
+        let divider_body = swarm
+            .plan_confirmed
+            .then(|| format!("New turn objective: {objective}"));
+        let (reopened, divider) = {
             // Serialize reopen + divider + cursor advancement against the background reconciler
             // so standing Waiting members can never wake spuriously on a previous turn's post.
             let _reconcile_guard = self.reconcile_lock.lock().await;
-            let reopened = self
-                .store
-                .reopen_swarm(ReopenSwarmParams {
-                    swarm_id: swarm.swarm_id.clone(),
-                    title: request.title,
-                    objective: request.objective,
-                    max_concurrency: request.max_concurrency,
-                    budget: request.budget,
-                })
-                .await?;
-            let divider = self
-                .store
-                .append_board_post(AppendBoardPostParams {
-                    swarm_id: reopened.swarm_id.clone(),
-                    sender: "coordinator".into(),
-                    recipients: vec![],
-                    kind: SwarmBoardPostKind::Update,
-                    outcome: None,
-                    reply_to_seq: None,
-                    body: format!("New turn objective: {}", reopened.objective),
-                    evidence: None,
-                    created_at: now_ts(),
-                    wake_coordinator: false,
-                })
-                .await?;
-            if was_terminal {
-                self.store
-                    .advance_standing_members_read_seq(&reopened.swarm_id, divider.seq)
-                    .await?;
-                self.store
-                    .mark_coordinator_read(&reopened.swarm_id, divider.seq, true)
-                    .await?;
-            }
-            divider
+            self.store
+                .reopen_swarm(
+                    ReopenSwarmParams {
+                        swarm_id: swarm.swarm_id,
+                        title: request.title,
+                        objective,
+                        max_concurrency: request.max_concurrency,
+                        budget: request.budget,
+                    },
+                    divider_body,
+                )
+                .await?
         };
-        let latest = self
-            .store
-            .get_swarm(&swarm.swarm_id)
-            .await?
-            .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound, "Swarm not found."))?;
+        let resumed_seq = divider.map_or(reopened.latest_seq, |post| post.seq);
         let standing_members = self
             .store
-            .list_members(&latest.swarm_id)
+            .list_members(&reopened.swarm_id)
             .await?
             .into_iter()
             .filter(|m| m.activity_state != SwarmMemberActivityState::Removed)
             .map(|m| m.member_name)
             .collect();
-        self.publish_swarm_card(&latest, None, None).await?;
-        if latest.status == SwarmStatus::Active {
+        self.publish_swarm_card(&reopened, None, None).await?;
+        if reopened.status == SwarmStatus::Active {
             self.wake();
         }
         Ok(SwarmResumeResponse {
-            swarm: latest.to_summary(),
-            resumed_seq: divider.seq,
+            swarm: reopened.to_summary(),
+            resumed_seq,
             standing_members,
         })
     }

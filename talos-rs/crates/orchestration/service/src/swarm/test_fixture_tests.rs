@@ -31,12 +31,13 @@ use talos_store::project::StorageProjectStore;
 use talos_store::session::{
     DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity,
 };
-use talos_store::swarm::DatabaseSwarmStore;
+use talos_store::swarm::SwarmStore;
 use talos_types::talos::SessionSource;
 use talos_types::{
     AgentCaller, ModelRef, ModelSelection, PendingUserAction, QuestionParams, SessionConf,
-    SessionKind, SwarmAction, SwarmMemberRole, SwarmPlanMemberSpec, SwarmToolRequest,
-    SwarmWorkspaceMode, TalosConfig, UserActionParams, UserActionState, DEFAULT_SESSION_TITLE,
+    SessionKind, SwarmAction, SwarmManagementAction, SwarmMemberRole, SwarmPlanMemberSpec,
+    SwarmToolRequest, SwarmWorkspaceMode, TalosConfig, UserActionParams, UserActionState,
+    DEFAULT_SESSION_TITLE,
 };
 use tokio::sync::Notify;
 
@@ -430,7 +431,7 @@ pub(super) fn model_sel(id: &str) -> ModelSelection {
 pub(super) struct SwarmTestFixture {
     pub service: TalosService,
     pub session_store: Arc<DatabaseSessionStore>,
-    pub swarm_store: Arc<DatabaseSwarmStore>,
+    pub swarm_store: Arc<SwarmStore>,
     pub storage: Arc<SqliteStorage>,
     pub timeline: Arc<TimelineEventService>,
     pub journal: Arc<talos_agent_store::WorkerExecutionStore>,
@@ -463,7 +464,7 @@ impl SwarmTestFixture {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         run_test_migrations(storage.pool()).await;
         let session_store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-        let swarm_store = Arc::new(DatabaseSwarmStore::new(storage.clone()));
+        let swarm_store = Arc::new(SwarmStore::new(storage.clone()));
         let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
         let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
         let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
@@ -645,17 +646,17 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> String {
 pub(super) fn tool_req(
     caller: &AgentCaller,
     call_id: &str,
-    action: SwarmAction,
+    action: impl Into<SwarmAction>,
 ) -> SwarmToolRequest {
     SwarmToolRequest {
         caller: caller.clone(),
         call_id: call_id.into(),
-        action,
+        action: action.into(),
     }
 }
 
-pub(super) fn sample_plan_action() -> SwarmAction {
-    SwarmAction::PlanPreview {
+pub(super) fn sample_plan_action() -> SwarmManagementAction {
+    SwarmManagementAction::PlanPreview {
         objective: "Build modular swarm slice".into(),
         success_criteria: vec!["All tests pass".into()],
         members: vec![

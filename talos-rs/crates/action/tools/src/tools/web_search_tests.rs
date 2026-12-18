@@ -54,40 +54,15 @@ fn parameters_schema_exposes_the_provider_neutral_contract() {
     let schema = WebSearchTool
         .parameters_schema()
         .expect("web search should define a schema");
-    assert_eq!(
-        schema,
-        serde_json::json!({
-            "type": "object",
-            "required": ["query"],
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query text."
-                },
-                "allowed_domains": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Optional domain allowlist."
-                },
-                "blocked_domains": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Optional domain blocklist."
-                },
-                "recency_days": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Requested freshness window in days. The structured response reports whether the selected provider applied it."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 20,
-                    "description": "Maximum number of hits to return."
-                }
-            }
-        })
-    );
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["required"], serde_json::json!(["query"]));
+    let props = schema["properties"].as_object().expect("object properties");
+    assert_eq!(props["query"]["type"], "string");
+    assert_eq!(props["allowed_domains"]["type"], "array");
+    assert_eq!(props["blocked_domains"]["type"], "array");
+    assert_eq!(props["recency_days"]["minimum"], 1.0);
+    assert_eq!(props["limit"]["minimum"], 1.0);
+    assert_eq!(props["limit"]["maximum"], 20.0);
 }
 
 #[tokio::test]

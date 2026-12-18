@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_tools_sandbox::RequestedFileSystemAccess;
 
 use crate::handlers::ToolHandler;
@@ -36,16 +36,7 @@ impl ToolHandler for LocalToolHandler {
         invocation: &ToolInvocation,
         context: &ToolDispatchContext,
     ) -> TalosResult<()> {
-        let ToolCallPayload::Function { arguments } = &invocation.payload else {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!(
-                    "Local tool '{}' requires function payload",
-                    invocation.tool_name
-                ),
-            ));
-        };
-
+        let arguments = invocation.function_arguments("Local tool")?;
         self.tool.validate_input(arguments)?;
         self.tool
             .check_permissions(arguments, context.tool_context())?;
@@ -61,15 +52,7 @@ impl ToolHandler for LocalToolHandler {
         invocation: &ToolInvocation,
         context: &ToolDispatchContext,
     ) -> TalosResult<Vec<RequestedFileSystemAccess>> {
-        let ToolCallPayload::Function { arguments } = &invocation.payload else {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!(
-                    "Local tool '{}' requires function payload",
-                    invocation.tool_name
-                ),
-            ));
-        };
+        let arguments = invocation.function_arguments("Local tool")?;
         self.tool
             .requested_file_system_access(arguments, context.tool_context())
     }
@@ -79,16 +62,7 @@ impl ToolHandler for LocalToolHandler {
         invocation: ToolInvocation,
         context: ToolDispatchContext,
     ) -> TalosResult<ToolDispatchOutcome> {
-        let ToolCallPayload::Function { arguments } = invocation.payload else {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!(
-                    "Local tool '{}' requires function payload",
-                    invocation.tool_name
-                ),
-            ));
-        };
-
+        let arguments = invocation.into_function_arguments("Local tool")?;
         self.tool
             .execute_outcome(arguments, context.into_tool_context())
             .await

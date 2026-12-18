@@ -41,6 +41,7 @@ async fn build_worker(home: &std::path::Path) -> crate::TalosWorker {
             tool_image_store: Arc::new(UnusedFiles),
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
         },
     )
     .await

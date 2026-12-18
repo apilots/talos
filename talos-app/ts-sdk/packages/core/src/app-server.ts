@@ -23,48 +23,7 @@ import {
   type GatewayRpcCall,
 } from "./generated/gateway-client";
 import { decodeManagedWorkerResponse, type FileUploadOptions } from "./adapters";
-import type {
-  AuthLogoutResponse,
-  AuthSessionClearResponse,
-  AuthSessionReadResponse,
-  ConfigDeleteResponse,
-  ConfigPath,
-  ConfigReloadResponse,
-  ConfigResponse,
-  ConfigValue,
-  FileDeleteRequest,
-  FileListRequest,
-  FileListResponse,
-  FileReadRequest,
-  FileUploadData,
-  FileUploadRequest,
-  FileUploadResponse,
-  FsDirectoryReadResponse,
-  LlmConfig,
-  MemoryFileListRequest,
-  MemoryFileListResponse,
-  ModelListResponse,
-  ProfileReadResponse,
-  ProjectCreateResponse,
-  ProjectDeleteResponse,
-  ProjectListResponse,
-  ProjectPatch,
-  ProjectPatchResponse,
-  ProjectReadResponse,
-  RecoverTimelineResponse,
-  SessionActiveTurnResponse,
-  SessionClearResponse,
-  SessionCloseResponse,
-  SessionCompactResponse,
-  SessionDeleteResponse,
-  SessionHistoryResponse,
-  UserCurrentResponse,
-  WorkspaceDocKind,
-  WorkspaceDocListResponse,
-  WorkspaceDocReadResponse,
-  WorkspaceDocWriteResponse,
-  WorkspaceInfoResponse,
-} from "./types";
+import type { FileDownloadResponse, FileUploadData } from "./types";
 
 export type AppServerEventHandler = (
   event: AppProtocol.TimelineEvent,
@@ -152,10 +111,10 @@ export class AppServerClient extends GeneratedGatewayClient {
     }),
 
     upload: async (
-      request: FileUploadRequest,
+      request: AppProtocol.FileUploadRequest,
       data: FileUploadData,
       options: FileUploadOptions = {},
-    ): Promise<FileUploadResponse> => {
+    ): Promise<AppProtocol.FileUploadResponse> => {
       throwIfUploadAborted(options.signal);
       const totalBytes = data instanceof Blob ? data.size : data.byteLength;
       options.onProgress?.({ loadedBytes: 0, totalBytes });
@@ -169,7 +128,7 @@ export class AppServerClient extends GeneratedGatewayClient {
         try {
           await super.deleteFile({
             fileId: response.file.fileId,
-          } satisfies FileDeleteRequest);
+          } satisfies AppProtocol.FileDeleteRequest);
         } catch (cleanupError) {
           throw new Error("Cancelled file upload cleanup failed.", { cause: cleanupError });
         }
@@ -178,37 +137,31 @@ export class AppServerClient extends GeneratedGatewayClient {
       options.onProgress?.({ loadedBytes: totalBytes, totalBytes });
       return response;
     },
-    list: (request: FileListRequest = {}): Promise<FileListResponse> =>
-      super.listFiles(request),
-    content: (request: FileReadRequest): Promise<import("./types").FileDownloadResponse> =>
+    content: (request: AppProtocol.FileReadRequest): Promise<FileDownloadResponse> =>
       super.readFileContent(request).then(decodeFileContent),
   };
 
-  override listModels(params: AppProtocol.ModelListRequest = {}): Promise<ModelListResponse> {
-    return super.listModels(params);
-  }
-
-  configGet(path: ConfigPath = "llm", target: { nodeId?: string | null } = {}): Promise<ConfigResponse> {
+  configGet(path: AppProtocol.ConfigPath = "llm", target: { nodeId?: string | null } = {}): Promise<AppProtocol.ConfigResponse> {
     return super.getConfig({ path, ...target });
   }
 
-  configUpdate(value: ConfigValue, target: { nodeId?: string | null } = {}): Promise<ConfigResponse> {
+  configUpdate(value: AppProtocol.ConfigValue, target: { nodeId?: string | null } = {}): Promise<AppProtocol.ConfigResponse> {
     return super.updateConfig({ value, ...target });
   }
 
-  configDelete(path: ConfigPath, target: { nodeId?: string | null } = {}): Promise<ConfigDeleteResponse> {
+  configDelete(path: AppProtocol.ConfigPath, target: { nodeId?: string | null } = {}): Promise<AppProtocol.ConfigDeleteResponse> {
     return super.deleteConfig({ path, ...target });
   }
 
-  getLlmConfig(): Promise<ConfigResponse> {
+  getLlmConfig(): Promise<AppProtocol.ConfigResponse> {
     return this.configGet("llm");
   }
 
-  updateLlmConfig(config: LlmConfig): Promise<ConfigResponse> {
+  updateLlmConfig(config: AppProtocol.LlmConfig): Promise<AppProtocol.ConfigResponse> {
     return this.configUpdate({ type: "llm", value: config });
   }
 
-  configReload(target: { nodeId?: string | null } = {}): Promise<ConfigReloadResponse> {
+  configReload(target: { nodeId?: string | null } = {}): Promise<AppProtocol.ConfigReloadResponse> {
     return super.reloadConfig(target);
   }
 
@@ -224,7 +177,7 @@ export class AppServerClient extends GeneratedGatewayClient {
       super.desktopWorkerEnroll(params),
   };
 
-  authLogout(): Promise<AuthLogoutResponse> {
+  authLogout(): Promise<AppProtocol.AuthLogoutResponse> {
     return super.logout({});
   }
 
@@ -234,71 +187,35 @@ export class AppServerClient extends GeneratedGatewayClient {
     return super.cloudLoginStatus(params);
   }
 
-  override readAuthSession(): Promise<AuthSessionReadResponse> {
-    return super.readAuthSession({});
-  }
-
-  override clearAuthSession(): Promise<AuthSessionClearResponse> {
-    return super.clearAuthSession({});
-  }
-
-  getCurrentUser(): Promise<UserCurrentResponse> {
+  getCurrentUser(): Promise<AppProtocol.UserCurrentResponse> {
     return super.currentUser({});
-  }
-
-  override readProfile(params: AppProtocol.ProfileReadRequest = {}): Promise<ProfileReadResponse> {
-    return super.readProfile(params);
-  }
-
-  override listPluginSources(
-    params: AppProtocol.PluginSourceListRequest = {},
-  ): Promise<AppProtocol.PluginSourceListResponse> {
-    return super.listPluginSources(params);
-  }
-
-  override listMcpServers(
-    params: AppProtocol.McpServerListRequest = {},
-  ): Promise<AppProtocol.McpServerListResponse> {
-    return super.listMcpServers(params);
-  }
-
-  override listSkills(
-    params: AppProtocol.SkillsListRequest = { include_disabled: false },
-  ): Promise<AppProtocol.SkillsListResponse> {
-    return super.listSkills(params);
-  }
-
-  override refreshSkills(
-    params: AppProtocol.SkillsRefreshRequest = {},
-  ): Promise<AppProtocol.SkillsListResponse> {
-    return super.refreshSkills(params);
   }
 
   getSessionById(sessionId: string): Promise<AppProtocol.SessionGetResponse> {
     return this.getSession({ sessionId });
   }
 
-  deleteSessionById(sessionId: string): Promise<SessionDeleteResponse> {
+  deleteSessionById(sessionId: string): Promise<AppProtocol.SessionDeleteResponse> {
     return this.deleteSession({ sessionId });
   }
 
-  closeSessionById(sessionId: string): Promise<SessionCloseResponse> {
+  closeSessionById(sessionId: string): Promise<AppProtocol.SessionCloseResponse> {
     return this.closeSession({ sessionId });
   }
 
-  compactSessionById(sessionId: string): Promise<SessionCompactResponse> {
+  compactSessionById(sessionId: string): Promise<AppProtocol.SessionCompactResponse> {
     return this.compactSession({ sessionId });
   }
 
-  clearSessionById(sessionId: string): Promise<SessionClearResponse> {
+  clearSessionById(sessionId: string): Promise<AppProtocol.SessionClearResponse> {
     return this.clearSession({ sessionId });
   }
 
-  getActiveTurnById(sessionId: string): Promise<SessionActiveTurnResponse> {
+  getActiveTurnById(sessionId: string): Promise<AppProtocol.SessionActiveTurnResponse> {
     return this.getActiveTurn({ sessionId });
   }
 
-  getSessionHistoryById(sessionId: string): Promise<SessionHistoryResponse> {
+  getSessionHistoryById(sessionId: string): Promise<AppProtocol.SessionHistoryResponse> {
     return this.getSessionHistory({ sessionId, cursor: null, limit: null });
   }
 
@@ -306,7 +223,7 @@ export class AppServerClient extends GeneratedGatewayClient {
     sessionId: string,
     afterEventId: string | null = null,
     replayLimit: number | null = null,
-  ): Promise<RecoverTimelineResponse> {
+  ): Promise<AppProtocol.RecoverTimelineResponse> {
     return this.recoverTimeline({
       sessionId,
       afterEventId,
@@ -316,10 +233,7 @@ export class AppServerClient extends GeneratedGatewayClient {
 
   trajectory = createTrajectoryClient(createTrajectoryRpc(this.call));
   agentProviders = createAgentProviderRpc(this.call);
-  agents = {
-    ...createAgentRpc(this.call),
-    list: (request: AppProtocol.AgentListRequest = {}) => super.listAgents(request),
-  };
+  agents = createAgentRpc(this.call);
 
   computers = {
     ...createComputerRpc(this.call),
@@ -335,33 +249,22 @@ export class AppServerClient extends GeneratedGatewayClient {
       super.resetManagedWorker(params).then(decodeManagedWorkerResponse),
     deleteManagedWorker: (params: AppProtocol.DeleteManagedWorkerRequest) =>
       super.deleteManagedWorker(params).then(decodeManagedWorkerResponse),
-    list: (params: AppProtocol.ComputerListRequest = {}) => super.listComputers(params),
   };
 
-  override listProjects(params: AppProtocol.ProjectListRequest = {}): Promise<ProjectListResponse> {
-    return super.listProjects(params);
-  }
-
-  getProjectById(projectId: string): Promise<ProjectReadResponse> {
+  getProjectById(projectId: string): Promise<AppProtocol.ProjectReadResponse> {
     return this.getProject({ project_id: projectId });
   }
 
-  createProjectFromFields(name: string, directory: string): Promise<ProjectCreateResponse> {
+  createProjectFromFields(name: string, directory: string): Promise<AppProtocol.ProjectCreateResponse> {
     return this.createProject({ name, directory });
   }
 
-  patchProjectById(projectId: string, patch: ProjectPatch): Promise<ProjectPatchResponse> {
+  patchProjectById(projectId: string, patch: AppProtocol.ProjectPatch): Promise<AppProtocol.ProjectPatchResponse> {
     return this.patchProject({ project_id: projectId, name: patch.name });
   }
 
-  deleteProjectById(projectId: string): Promise<ProjectDeleteResponse> {
+  deleteProjectById(projectId: string): Promise<AppProtocol.ProjectDeleteResponse> {
     return this.deleteProject({ project_id: projectId });
-  }
-
-  override readFsDirectory(
-    params: AppProtocol.FsDirectoryReadRequest = { path: null },
-  ): Promise<FsDirectoryReadResponse> {
-    return super.readFsDirectory(params);
   }
 
   interruptTurnById(sessionId: string, turnId: string): Promise<AppProtocol.InterruptTurnResponse> {
@@ -382,13 +285,7 @@ export class AppServerClient extends GeneratedGatewayClient {
 
   messageQueue = createMessageQueueRpc(this.call);
 
-  swarms = {
-    ...createSwarmRpc(this.call),
-    listBoard: (request: AppProtocol.SwarmBoardListRequest) =>
-      this.call("swarm/board/list", request),
-    switchMemberModel: (request: AppProtocol.SwarmMemberModelRequest) =>
-      this.call("swarm/member/model", request),
-  };
+  swarms = createSwarmRpc(this.call);
 
   subscribeEvents(
     params: AppProtocol.SubscribeTimelineRequest,
@@ -400,33 +297,19 @@ export class AppServerClient extends GeneratedGatewayClient {
     return super.unsubscribeTimeline({ subscriptionId });
   }
 
-  override listMemoryFiles(request: MemoryFileListRequest = {}): Promise<MemoryFileListResponse> {
-    return super.listMemoryFiles(request);
-  }
-
-  override workspaceInfo(params: AppProtocol.WorkspaceInfoRequest = {}): Promise<WorkspaceInfoResponse> {
-    return super.workspaceInfo(params);
-  }
-
-  override listWorkspaceDocs(
-    params: AppProtocol.WorkspaceDocListRequest = {},
-  ): Promise<WorkspaceDocListResponse> {
-    return super.listWorkspaceDocs(params);
-  }
-
   readWorkspaceDoc(
-    kind: WorkspaceDocKind,
+    kind: AppProtocol.WorkspaceDocKind,
     target: AppProtocol.WorkspaceDocListRequest = {},
-  ): Promise<WorkspaceDocReadResponse> {
+  ): Promise<AppProtocol.WorkspaceDocReadResponse> {
     return super.readWorkspaceDocRequest({ kind, ...target });
   }
 
   writeWorkspaceDoc(
-    kind: WorkspaceDocKind,
+    kind: AppProtocol.WorkspaceDocKind,
     content: string,
     expectedVersion: string | null,
     target: AppProtocol.WorkspaceDocListRequest = {},
-  ): Promise<WorkspaceDocWriteResponse> {
+  ): Promise<AppProtocol.WorkspaceDocWriteResponse> {
     return super.writeWorkspaceDocRequest({
       kind,
       content,

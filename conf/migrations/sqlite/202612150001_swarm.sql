@@ -21,6 +21,7 @@ CREATE TABLE swarms (
     stall_notified_seq INTEGER CHECK (stall_notified_seq IS NULL OR stall_notified_seq >= 0),
     created_at INTEGER NOT NULL,
     closed_at INTEGER,
+    CHECK (status != 'active' OR plan_confirmed = 1),
     UNIQUE (coordinator_session_id, client_request_id)
 );
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import socket
 import ssl
@@ -136,6 +137,73 @@ def start_http_server(
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, thread, server.server_address[1]
+
+
+def require(condition: Any, reason: str) -> None:
+    """Assert `condition` is truthy or raise AssertionError(reason)."""
+    if not condition:
+        raise AssertionError(reason)
+
+
+def api_data(response: dict[str, Any], prefix: str = "HTTP API failed", *, use_error_field: bool = False) -> Any:
+    """Unwrap an ApiResponse success envelope or raise AssertionError."""
+    detail = response.get("error") if use_error_field else response
+    require(response.get("status") == "success", f"{prefix}: {detail}")
+    return response["data"]
+
+
+def write_ingress_caddyfile(
+    directory: Path,
+    ingress: str,
+    web_upstream: str,
+    rpc_port: int,
+    cert: Path,
+    key: Path,
+    *,
+    bind_loopback: bool = False,
+) -> Path:
+    """Write a local TLS Caddyfile fronting HTTP, gRPC, and worker proxy routes."""
+    bind_line = "    bind 127.0.0.1\n" if bind_loopback else ""
+    caddyfile = directory / "Caddyfile"
+    caddyfile.write_text(f"""{{
+    admin off
+    auto_https off
+}}
+{ingress} {{
+{bind_line}    tls {cert} {key}
+    @grpc path /talos.agent.v1.*
+    handle @grpc {{
+        reverse_proxy https://127.0.0.1:{rpc_port} {{
+            transport http {{
+                tls_trusted_ca_certs {cert}
+            }}
+        }}
+    }}
+    @worker path /talos/worker/*
+    handle @worker {{
+        reverse_proxy https://127.0.0.1:{rpc_port} {{
+            flush_interval -1
+            transport http {{
+                versions 1.1
+                tls_trusted_ca_certs {cert}
+            }}
+        }}
+    }}
+    handle {{
+        reverse_proxy {web_upstream}
+    }}
+}}
+""")
+    return caddyfile
+
+
+def caddy_env(directory: Path) -> dict[str, str]:
+    """Return environment overrides isolating Caddy XDG state under `directory`."""
+    return dict(
+        os.environ,
+        XDG_CONFIG_HOME=str(directory / "caddy-config"),
+        XDG_DATA_HOME=str(directory / "caddy-data"),
+    )
 
 
 def wait_for_http_health(

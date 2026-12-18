@@ -8,10 +8,11 @@ export { SwarmOverviewTab } from "./components/SwarmOverviewTab";
 export { SwarmStartForm } from "./components/SwarmStartForm";
 export {
   isLiveSwarmStatus,
+  pickPreferredSwarm,
   useCancelSwarmMutation,
   useConfirmSwarmMutation,
-  useInvalidateSwarm,
   useResumeSwarmMutation,
+  useStartSwarmMutation,
   useSwarmBoardQuery,
   useSwarmDetailQuery,
   useSwarmListQuery,
@@ -20,4 +21,4 @@ export {
   buildSwarmResumePrompt,
   buildSwarmStartPrompt,
 } from "./swarmPrompts";
-export { swarmStatusTone } from "./swarmPresentation";
+export { countActiveRosterMembers, swarmStatusTone } from "./swarmPresentation";

@@ -10,7 +10,7 @@ import { setTalosClientFactory, resetTalosClientFactory, type TalosWebClient } f
 export { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
 
 let testProjects = createDefaultProjects();
-const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | undefined>() }));
+const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | null | undefined>() }));
 const startTurn = vi.hoisted(() => vi.fn());
 const computer = vi.hoisted(() => ({ phase: undefined as "ready" | "sleeping" | undefined }));
 const createProjectMutateAsync = vi.fn();
@@ -44,8 +44,9 @@ vi.mock("@/features/chat", async (importOriginal) => {
     mutateAsync: createProjectMutateAsync,
   }),
   generateSessionId: () => `session-${++composer.nextSession}`,
-  useModelsQuery: (nodeId?: string, agentId?: string) => ({
-    data: composer.catalog(nodeId, agentId) ?? {
+  useModelsQuery: (nodeId?: string, agentId?: string) => {
+    const catalog = composer.catalog(nodeId, agentId);
+    return { data: catalog === null ? undefined : catalog ?? {
       defaultPermissionMode: "approveForMe",
       defaultModelSelection: {
         modelRef: { provider: "openrouter", id: "tencent/hy3:free" },
@@ -62,8 +63,8 @@ vi.mock("@/features/chat", async (importOriginal) => {
           selection_capabilities: { reasoning: "toggle", default_reasoning_effort: "high", default_fast: false },
         },
       ],
-    },
-  }),
+    } };
+  },
   useProjectsView: () => ({
     activeProjectId: useAppStore.getState().activeProjectId,
     projects: testProjects,
@@ -84,7 +85,7 @@ beforeEach(() => {
   computer.phase = undefined;
   composer.catalog.mockReset();
   composer.real = false; composer.nextSession = 0;
-  setTalosClientFactory(() => ({ turns: { start: startTurn }, fs: { gitCheckout: vi.fn().mockResolvedValue({ checkout: null }) }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
+  setTalosClientFactory(() => ({ agentProviders: { list: vi.fn().mockResolvedValue({ data: [{ providerKind: "kernel", available: true }] }) }, turns: { start: startTurn }, fs: { gitCheckout: vi.fn().mockResolvedValue({ checkout: null }) }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
 
   installMemoryPersistence();
 

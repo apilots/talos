@@ -69,7 +69,6 @@ impl SwarmService {
             return Ok(());
         };
         if swarm.status != SwarmStatus::Active
-            || !swarm.plan_confirmed
             || swarm.coordinator_wakeup_pending
             || swarm.stall_notified_seq == Some(swarm.latest_seq)
         {

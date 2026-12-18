@@ -7,6 +7,37 @@ use ts_rs::TS;
 use crate::{AgentPath, ModelSelection};
 
 pub const DEFAULT_SWARM_MAX_CONCURRENCY: u32 = 4;
+pub const SWARM_TOOL_NAME: &str = "swarm";
+pub const BOARD_POST_TOOL_NAME: &str = "board_post";
+pub const BOARD_READ_TOOL_NAME: &str = "board_read";
+
+/// Invocation-scoped Swarm tool visibility role resolved for a Session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SwarmToolRole {
+    #[default]
+    Hidden,
+    Member,
+    Coordinator,
+}
+
+impl SwarmToolRole {
+    pub fn allows_tool(self, tool_name: &str) -> bool {
+        match tool_name {
+            SWARM_TOOL_NAME => matches!(self, Self::Coordinator),
+            BOARD_POST_TOOL_NAME | BOARD_READ_TOOL_NAME => {
+                matches!(self, Self::Member | Self::Coordinator)
+            }
+            _ => true,
+        }
+    }
+
+    pub fn is_swarm_tool(tool_name: &str) -> bool {
+        matches!(
+            tool_name,
+            SWARM_TOOL_NAME | BOARD_POST_TOOL_NAME | BOARD_READ_TOOL_NAME
+        )
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -88,9 +119,6 @@ pub struct SwarmBudget {
     #[serde(default)]
     #[ts(type = "number | null", optional = nullable)]
     pub max_duration_seconds: Option<u64>,
-    #[serde(default)]
-    #[ts(type = "number | null", optional = nullable)]
-    pub max_cost_micros: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

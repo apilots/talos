@@ -2,19 +2,19 @@
 
 pub use crate::generated_pb_codecs::{
     decode_node_create_request_infallible as decode_create, decode_node_created as decode_created,
-    decode_node_credential as decode_credential, decode_node_get_request_infallible as decode_get,
-    decode_node_lease_validity as decode_validity,
+    decode_node_credential as decode_credential, decode_node_lease_validity as decode_validity,
     decode_node_list_request_infallible as decode_list,
-    decode_node_registration as decode_registration,
-    decode_node_rotate_request_infallible as decode_rotate,
-    decode_node_update_request as decode_update, encode_node_created_infallible as encode_created,
+    decode_node_registration as decode_registration, decode_node_update_request as decode_update,
+    encode_node_created_infallible as encode_created,
     encode_node_credential_infallible as encode_credential, encode_node_health as encode_health,
     encode_node_info_infallible as encode_info,
     encode_node_lease_validity_infallible as encode_validity,
+    encode_node_page_infallible as encode_page,
     encode_node_register_params_infallible as encode_register,
     encode_node_registration_infallible as encode_registration,
     encode_node_status as encode_status,
 };
+pub use std::convert::{identity as decode_get, identity as decode_rotate};
 
 use std::collections::HashSet;
 
@@ -24,7 +24,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use crate::generated_pb_codecs as gen;
 use crate::{
     CreatedNode, Deployment, HeartbeatParams, LeaseValidity, NodeAuth, NodeCredential, NodeHealth,
-    NodePage, NodeStatus, RegisterParams, Registration,
+    NodeStatus, RegisterParams, Registration,
 };
 
 pub fn decode_auth(auth: Option<pb::NodeAuth>) -> TalosResult<NodeAuth> {
@@ -96,13 +96,6 @@ pub fn decode_heartbeat_params(
     Ok(HeartbeatParams {
         health: decode_health(params.ok_or_else(invalid_request)?.health)?,
     })
-}
-
-pub fn encode_page(page: NodePage) -> pb::NodePage {
-    pb::NodePage {
-        data: page.data.into_iter().map(encode_info).collect(),
-        next_cursor: page.next_cursor,
-    }
 }
 
 pub fn require_empty(params: Option<pb::Empty>) -> TalosResult<()> {

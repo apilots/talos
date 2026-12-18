@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Check, Copy, ThumbsDown, ThumbsUp } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { useCopyText } from "@/shared/hooks/useCopyText";
 
 export function CopyableBlock({
@@ -10,6 +11,7 @@ export function CopyableBlock({
   helpfulLabel,
   notHelpfulLabel,
   responseActions,
+  responseCompletedAtMs,
   responseActionInset = false,
   variant = "hover",
 }: {
@@ -20,9 +22,12 @@ export function CopyableBlock({
   helpfulLabel?: string;
   notHelpfulLabel?: string;
   responseActions?: ReactNode;
+  responseCompletedAtMs?: number | null;
   responseActionInset?: boolean;
   variant?: "hover" | "response";
 }) {
+  const { i18n } = useTranslation();
+  const date = responseCompletedAtMs && Number.isFinite(responseCompletedAtMs) ? new Date(responseCompletedAtMs) : null;
   const { copied, copy: copyBlock } = useCopyText(copyText);
 
   return (
@@ -61,6 +66,11 @@ export function CopyableBlock({
             <ThumbsDown size={14} />
           </button>
           {responseActions}
+          {date && Number.isFinite(date.valueOf()) ? (
+            <time dateTime={date.toISOString()} title={date.toLocaleString(i18n.resolvedLanguage)} className="ml-1 whitespace-nowrap text-xs tabular-nums text-muted/75">
+              {date.toLocaleString(i18n.resolvedLanguage, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+            </time>
+          ) : null}
         </div>
       ) : (
         <button

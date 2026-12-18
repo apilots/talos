@@ -24,6 +24,7 @@ pub struct TalosWorkerResources {
     pub tool_image_store: Arc<dyn ToolImageStore>,
     pub agent_control: Option<Arc<dyn AgentControl>>,
     pub automation_control: Option<Arc<dyn talos_tools::AutomationControl>>,
+    pub swarm_control: Option<Arc<dyn talos_tools::SwarmControl>>,
 }
 
 /// One Agent execution runtime shared by embedded and standalone hosts.

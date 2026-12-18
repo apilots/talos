@@ -1,43 +1,33 @@
-import type { AppProtocol, ModelInfo } from "@talos/sdk-browser";
+import type { AppProtocol } from "@talos/sdk-browser";
 import { ChevronDown, FolderGit2, GitCommitHorizontal, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { useModelsQuery } from "@/features/chat";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import { compactWorktreePath, shortRev } from "../swarmPresentation";
 import { SwarmMemberDrawer } from "./SwarmMemberDrawer";
 
 interface SwarmMemberDetailMetaProps {
+  sessionId: string;
+  computerId: string;
   member: AppProtocol.SwarmMemberInfo;
-  models?: ReadonlyArray<ModelInfo>;
-  switchingModel?: boolean;
-  sendingMessage?: boolean;
-  sentConfirmation?: boolean;
-  actionError?: unknown;
-  onSwitchModel?: (selection: AppProtocol.ModelSelection) => void;
-  onSendMessage?: (message: string, onDone: () => void) => void;
   onJumpToBoardSeq?: (seq: number) => void;
 }
 
 export function SwarmMemberDetailMeta({
+  sessionId,
+  computerId,
   member,
-  models = [],
-  switchingModel = false,
-  sendingMessage = false,
-  sentConfirmation = false,
-  actionError,
-  onSwitchModel,
-  onSendMessage,
   onJumpToBoardSeq,
 }: SwarmMemberDetailMetaProps) {
   const { t } = useTranslation("swarm");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { data: modelCatalog } = useModelsQuery(computerId);
 
   const modelId = member.modelSelection?.modelRef.id;
   const worktreePill = compactWorktreePath(member.worktreeCheckoutRoot);
   const landedChip = shortRev(member.landedRev);
-  const hasDrawer = Boolean(onSwitchModel && onSendMessage);
 
   return (
     <div
@@ -78,23 +68,21 @@ export function SwarmMemberDetailMeta({
               {t("members.noPostYet")}
             </span>
           )}
-          {hasDrawer ? (
-            <Button
-              type="button"
-              variant="ghost"
-              aria-expanded={drawerOpen}
-              className="h-6 px-2 py-0.5 text-[11px] text-muted"
-              onClick={() => setDrawerOpen((prev) => !prev)}
-            >
-              <SlidersHorizontal aria-hidden="true" size={11} />
-              {drawerOpen ? t("members.hideActions") : t("members.actionsDrawer")}
-              <ChevronDown
-                aria-hidden="true"
-                size={11}
-                className={drawerOpen ? "rotate-180 transition" : "transition"}
-              />
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            aria-expanded={drawerOpen}
+            className="h-6 px-2 py-0.5 text-[11px] text-muted"
+            onClick={() => setDrawerOpen((prev) => !prev)}
+          >
+            <SlidersHorizontal aria-hidden="true" size={11} />
+            {drawerOpen ? t("members.hideActions") : t("members.actionsDrawer")}
+            <ChevronDown
+              aria-hidden="true"
+              size={11}
+              className={drawerOpen ? "rotate-180 transition" : "transition"}
+            />
+          </Button>
         </div>
       </div>
 
@@ -108,21 +96,12 @@ export function SwarmMemberDetailMeta({
         </p>
       ) : null}
 
-      {actionError ? (
-        <p role="alert" className="rounded-lg bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
-          {userVisibleErrorMessage(actionError, t("errors.actionFailed"))}
-        </p>
-      ) : null}
-
-      {drawerOpen && onSwitchModel && onSendMessage ? (
+      {drawerOpen ? (
         <SwarmMemberDrawer
           member={member}
-          models={models}
-          onSendMessage={onSendMessage}
-          onSwitchModel={onSwitchModel}
-          sendingMessage={sendingMessage}
-          sentConfirmation={sentConfirmation}
-          switchingModel={switchingModel}
+          models={modelCatalog?.models ?? []}
+          sessionId={sessionId}
+          swarmId={member.swarmId}
         />
       ) : null}
     </div>

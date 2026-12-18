@@ -7,24 +7,23 @@ import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import { Textarea } from "@/shared/ui/Input";
 import { useResumeSwarmMutation } from "../hooks/useSwarmQueries";
+import { countActiveRosterMembers } from "../swarmPresentation";
 
 interface SwarmResumeFormProps {
   sessionId: string;
   swarm: AppProtocol.SwarmSummary;
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>;
-  onResumed?: () => void;
 }
 
 export function SwarmResumeForm({
   sessionId,
   swarm,
   members,
-  onResumed,
 }: SwarmResumeFormProps) {
   const { t } = useTranslation("swarm");
   const resumeMutation = useResumeSwarmMutation(sessionId);
   const [objective, setObjective] = useState("");
-  const standingCount = members.filter((member) => member.activityState !== "removed").length;
+  const standingCount = countActiveRosterMembers(members);
 
   return (
     <section className="rounded-xl border border-border bg-card p-3.5" data-swarm-resume-form="true">
@@ -47,7 +46,6 @@ export function SwarmResumeForm({
             {
               onSuccess: () => {
                 setObjective("");
-                onResumed?.();
               },
             },
           );

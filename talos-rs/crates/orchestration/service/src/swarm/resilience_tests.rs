@@ -7,10 +7,11 @@ use talos_agent_api::{AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest};
 use talos_error::{ErrorCode, TalosError};
 use talos_store::session::SessionStore;
 use talos_types::{
-    QuestionAnswer, SwarmAction, SwarmBoardListRequest, SwarmBoardPostKind, SwarmBoardPostOutcome,
+    QuestionAnswer, SwarmBoardListRequest, SwarmBoardPostKind, SwarmBoardPostOutcome,
     SwarmCancelRequest, SwarmConfirmRequest, SwarmControlResult, SwarmGetRequest,
-    SwarmMemberActivityState, SwarmMemberModelRequest, SwarmMemberRole, SwarmMessageMemberRequest,
-    SwarmPlanMemberSpec, SwarmStartRequest, SwarmStatus, SwarmWorkspaceMode, UserActionResponse,
+    SwarmManagementAction, SwarmMemberActivityState, SwarmMemberModelRequest, SwarmMemberRole,
+    SwarmMessageMemberRequest, SwarmPlanMemberSpec, SwarmStartRequest, SwarmStatus,
+    SwarmWorkspaceMode, UserActionResponse,
 };
 
 use super::test_fixture::{
@@ -68,7 +69,7 @@ async fn worktree_land_can_land_authorization_and_land_before_remove_via_kill() 
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "add-worker",
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "author".into(),
                 count: None,
                 role: Some(SwarmMemberRole::Worker),
@@ -133,7 +134,7 @@ async fn worktree_land_can_land_authorization_and_land_before_remove_via_kill() 
         .execute_swarm_tool(tool_req(
             &author_held.caller(),
             "illegal-land",
-            SwarmAction::Land {
+            SwarmManagementAction::Land {
                 member_name: "author".into(),
                 commit_message: None,
             },
@@ -159,7 +160,7 @@ async fn worktree_land_can_land_authorization_and_land_before_remove_via_kill() 
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "kill-before-land",
-            SwarmAction::Kill {
+            SwarmManagementAction::Kill {
                 member_name: "author".into(),
                 force_discard: false,
             },
@@ -175,7 +176,7 @@ async fn worktree_land_can_land_authorization_and_land_before_remove_via_kill() 
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "land-author",
-            SwarmAction::Land {
+            SwarmManagementAction::Land {
                 member_name: "author".into(),
                 commit_message: Some("Landed author slice".into()),
             },
@@ -203,7 +204,7 @@ async fn worktree_land_can_land_authorization_and_land_before_remove_via_kill() 
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "kill-after-land",
-            SwarmAction::Kill {
+            SwarmManagementAction::Kill {
                 member_name: "author".into(),
                 force_discard: false,
             },
@@ -252,7 +253,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "add-helper",
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "helper".into(),
                 count: None,
                 role: Some(SwarmMemberRole::Verifier),
@@ -332,7 +333,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "add-q",
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "quota-worker".into(),
                 count: None,
                 role: Some(SwarmMemberRole::Worker),
@@ -587,7 +588,7 @@ async fn approval_waiting_for_input_direct_message_off_board_cancel_and_session_
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "add-app",
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "approver".into(),
                 count: None,
                 role: Some(SwarmMemberRole::Worker),
@@ -811,7 +812,7 @@ async fn subagent_admission_max_active_turns_1_max_depth_1_tree_node_limit_and_p
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "add-batch-2",
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "shard".into(),
                 count: Some(2),
                 role: Some(SwarmMemberRole::Verifier),
@@ -879,7 +880,7 @@ async fn subagent_admission_max_active_turns_1_max_depth_1_tree_node_limit_and_p
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "add-too-many",
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "overflow".into(),
                 count: Some(128), // 2 existing + 128 = 130 > 128!
                 role: Some(SwarmMemberRole::Verifier),
@@ -919,7 +920,7 @@ async fn subagent_admission_max_active_turns_1_max_depth_1_tree_node_limit_and_p
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "add-acp",
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "acp-worker".into(),
                 count: None,
                 role: Some(SwarmMemberRole::Verifier),
@@ -1014,7 +1015,7 @@ async fn subagent_admission_max_active_turns_1_max_depth_1_tree_node_limit_and_p
         .execute_swarm_tool(tool_req(
             &c_big.caller(),
             "plan-129",
-            SwarmAction::PlanPreview {
+            SwarmManagementAction::PlanPreview {
                 objective: "Huge".into(),
                 success_criteria: vec![],
                 members: huge_members,

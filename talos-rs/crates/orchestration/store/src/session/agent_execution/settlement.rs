@@ -1,5 +1,6 @@
 //! Session summaries derived from committed Worker terminal facts.
 use super::execution_conflict;
+use crate::sqlite_helpers::{encode_json, StorageRowExt};
 use talos_error::{TalosError, TalosResult};
 
 pub(crate) async fn update_completed_turn_session(
@@ -37,36 +38,17 @@ async fn update_execution_usage(
         .first()
         .ok_or_else(|| execution_conflict("terminal Agent Turn Session does not exist"))?;
     let message_count = row
-        .get_i64("message_count")
-        .and_then(|value| u64::try_from(value).ok())
-        .ok_or_else(|| TalosError::internal("Session message count is invalid"))?
+        .req_u64("message_count", "Session message count is invalid")?
         .saturating_add(if normal_turn { 2 } else { 0 });
     let latest_turn_seq = row
-        .get_i64("latest_turn_seq")
-        .and_then(|value| u64::try_from(value).ok())
-        .ok_or_else(|| TalosError::internal("Session latest Turn sequence is invalid"))?
+        .req_u64("latest_turn_seq", "Session latest Turn sequence is invalid")?
         .saturating_add(u64::from(normal_turn));
-    let mut usage = row
-        .get_string("usage_json")
-        .ok_or_else(|| TalosError::internal("Session usage is missing"))
-        .and_then(|value| {
-            serde_json::from_str::<talos_types::SessionUsage>(&value).map_err(|error| {
-                TalosError::internal_with_source(
-                    "parse Session usage; technical details were withheld.",
-                    error,
-                )
-            })
-        })?;
+    let mut usage: talos_types::SessionUsage = row.json_col("usage_json", "Session usage")?;
     usage.tokens.accumulate(&metrics.usage);
     if let Some(context) = metrics.context.filter(|_| normal_turn) {
         usage.context = Some(context);
     }
-    let usage_json = serde_json::to_string(&usage).map_err(|error| {
-        TalosError::internal_with_source(
-            "serialize Session usage; technical details were withheld.",
-            error,
-        )
-    })?;
+    let usage_json = encode_json(&usage, "Session usage")?;
     let message_count = message_count.to_string();
     let latest_turn_seq = latest_turn_seq.to_string();
     let last_activity = occurred_at

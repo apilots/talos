@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { automationRequestError, prepareAutomationMessage } from "@/features/automation";
 import { getTalosClient } from "@/shared/api/client";
+import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { sessionPath } from "@/shared/api/session-route";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -26,7 +27,6 @@ import {
   agentModelSelection,
   useCreateProjectMutation,
   useComposerGitPlacement,
-  useModelsQuery,
   useProjectsView,
 } from "@/features/chat";
 import { taloHasConversation, useComputers, useManagedWorkerStatus, useProductScope } from "@/features/computers";
@@ -40,6 +40,8 @@ import type {
   StartTurnRequest,
   UserPermissionMode,
 } from "@talos/sdk-browser";
+
+import { useSessionProviderDraft } from "./useSessionProviderDraft";
 
 interface HomeLocationState {
   initialDraft?: string;
@@ -152,7 +154,7 @@ export function ChatHomeForm({
     const pending = useAppStore.getState().composerRequests[draftKey];
     return local || pending?.sessionId === cloudSessionId ? pending : undefined;
   };
-  const { t } = useTranslation(["chat"]);
+  const { t } = useTranslation(["chat", "agents"]);
   const navigate = useNavigate();
   const location = useLocation();
   const locationState = location.state as HomeLocationState | null;
@@ -161,8 +163,6 @@ export function ChatHomeForm({
     const pending = readPending();
     return pending ? restoreComposerRequest(pending.body) : undefined;
   });
-  const { data: modelCatalog, isError: catalogError } = useModelsQuery(nodeId, agentRef?.agentId);
-  const models = modelCatalog?.models;
   const restoredFileIds = useMemo(() => restored?.input.content.flatMap(item => item.type === "file" ? [item.fileId] : []) ?? [], [restored]);
   const restoredMode = restored?.input.content.find(item => item.type === "skillSelection")?.name;
   const edits = useRef(0);
@@ -179,12 +179,18 @@ export function ChatHomeForm({
   const draft = locationState?.initialDraft ?? savedDraft;
   const setDraft = (text: string) => { edits.current += 1; saveDraft(draftKey, text); };
   const [draftSelection, setDraftSelection] = useState(restored?.modelSelection ?? undefined);
+  const [permissionMode, setPermissionMode] = useState<UserPermissionMode | null>(restored?.userPermissionMode ?? null);
+  const { providerAgentId, providerError, providerReady, providerPicker, catalog } = useSessionProviderDraft(
+    nodeId, agentRef?.agentId, restored?.agentId, Boolean(local && !agentRef && nodeId), canSend,
+    () => { editSubmission(); setDraftSelection(undefined); setPermissionMode(null); },
+  );
+  const { data: modelCatalog, isError: catalogError } = catalog;
+  const models = modelCatalog?.models;
   const savedSelection = draftSelection ?? initialModelSelection;
   const nativeSelection = agentModelSelection(modelCatalog, savedSelection);
   const selection = nativeSelection ?? savedSelection ?? modelCatalog?.defaultModelSelection;
   const selectedModel = selection?.modelRef;
   const selectedReasoningLevel = reasoningLevelForEffort(selection?.reasoningEffort ?? null);
-  const [permissionMode, setPermissionMode] = useState<UserPermissionMode | null>(restored?.userPermissionMode ?? null);
   const selectedModelInfo = modelInfoForRef(models, selectedModel);
 
   useEffect(() => {
@@ -200,7 +206,7 @@ export function ChatHomeForm({
     attachments: Pick<FileInfo, "fileId">[] = [],
     mode?: AutomationMode,
   ) {
-    if (!canSend) return;
+    if (!canSend || !providerReady) return;
     const revision = edits.current;
     const pending = readPending();
     const sessionId = cloudSessionId ?? pending?.sessionId ?? generateSessionId();
@@ -218,6 +224,7 @@ export function ChatHomeForm({
       });
     }
     if (agentRef) request.agentId = agentRef.agentId;
+    else if (!pending && providerAgentId) request.agentId = providerAgentId;
     const submission = pending ?? { sessionId, body: JSON.stringify(request), requestId: generateSessionId() };
     if (edits.current === revision) useAppStore.getState().saveComposerRequest(admission.draftKey, submission);
     request.clientRequestId = submission.requestId;
@@ -241,6 +248,7 @@ export function ChatHomeForm({
         {!agentRef && <h1 className="mb-8 text-center text-[26px] font-semibold tracking-tight text-ink">
           {t("chat:startPromptTitle")}
         </h1>}
+        {providerError ? <p role="alert" className="mb-2 text-xs text-danger">{userVisibleErrorMessage(providerError, t("agents:providersFailed"))}</p> : null}
         <ChatComposer placeholder={placeholder}
           key={draftKey}
           initialFileIds={restoredFileIds}
@@ -256,6 +264,8 @@ export function ChatHomeForm({
           automationCommands={commands.data?.data}
           activeProjectId={local?.projects.activeProjectId ?? UNBOUND_PROJECT_ID}
           disabled={!canSend}
+          submitDisabled={!providerReady}
+          agentProviderPicker={providerPicker}
           draft={draft}
           isStreaming={false}
           models={modelPickerOptions(models)}

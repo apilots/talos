@@ -90,6 +90,12 @@ fn definition_from_config(
             "agent definition id cannot be empty".to_string(),
         ));
     }
+    if talos_config::AgentProviderKind::is_session_agent_id(id) {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Agent definition id is reserved for ordinary Session routing.",
+        ));
+    }
     if definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent {
         talos_config::validate_agent_id(&definition.id)?;
     }
@@ -138,7 +144,8 @@ impl AgentDefinition {
 
     pub fn info(&self, provider_available: bool) -> AgentDefinitionInfo {
         AgentDefinitionInfo {
-            system: matches!(self.id.as_str(), "default" | "system"),
+            system: matches!(self.id.as_str(), "default" | "system")
+                || talos_config::AgentProviderKind::is_session_agent_id(&self.id),
             agent_id: self.id.clone(),
             conversation_session_id: self.conversation_session_id.clone(),
             name: self.name.clone(),

@@ -301,7 +301,7 @@ impl TuiApp {
         }
         let lines = match &notice.notice.content {
             talos_sdk::SystemNoticeContent::SwarmCard(card) => {
-                self.swarm_panel.observe_card(card);
+                self.swarm_panel.observe_swarm(&card.swarm_id, card.status);
                 crate::swarm::render::render_swarm_card_lines(card)
             }
             _ => {

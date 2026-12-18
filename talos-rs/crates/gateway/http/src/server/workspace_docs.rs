@@ -5,56 +5,47 @@ use axum::extract::{Path, State};
 use axum::response::Json;
 
 use talos_auth::RequestIdentity;
-use talos_types::WorkspaceDocKind;
 use talos_types::{
-    DocUpdateRequest, ExpectedFileVersion, WorkspaceDocListRequest, WorkspaceDocReadRequest,
-    WorkspaceDocReadResponse, WorkspaceDocWriteRequest, WorkspaceDocWriteResponse,
+    DocUpdateRequest, ExpectedFileVersion, WorkspaceDocKind, WorkspaceDocListRequest,
+    WorkspaceDocReadRequest, WorkspaceDocWriteRequest,
 };
 
 use super::errors::{ApiError, JsonResponse};
 use super::state::HttpApiState;
 
 gateway_http_handlers! {
-    product_query_first pub(super) workspace_info_handler => workspace_info;
-    product_query_first pub(super) list_workspace_docs_handler => list_workspace_docs;
+    product_query pub(super) workspace_info_handler => workspace_info;
+    product_query pub(super) list_workspace_docs_handler => list_workspace_docs;
 }
 
-pub(super) async fn get_workspace_doc_handler(
-    ProductQuery(target): ProductQuery<WorkspaceDocListRequest>,
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(kind): Path<String>,
-) -> Result<JsonResponse<WorkspaceDocReadResponse>, ApiError> {
-    let kind = WorkspaceDocKind::parse(&kind).map_err(ApiError::from_talos_error)?;
-    let request = WorkspaceDocReadRequest {
-        node_id: target.node_id,
-        agent_id: target.agent_id,
-        kind,
+macro_rules! workspace_doc_handler {
+    ($name:ident, $gw:ident, $target:ident, $kind:ident $(, $arg:ident : $ty:ty)? => $req:expr) => {
+        pub(super) async fn $name(
+            ProductQuery($target): ProductQuery<WorkspaceDocListRequest>,
+            State(state): State<Arc<HttpApiState>>,
+            auth: axum::extract::Extension<RequestIdentity>,
+            Path($kind): Path<String>,
+            $(Json($arg): Json<$ty>,)?
+        ) -> Result<JsonResponse<http_response_type!($gw)>, ApiError> {
+            let $kind = WorkspaceDocKind::parse(&$kind).map_err(ApiError::from_talos_error)?;
+            gateway_http_handler!(@respond state, auth, $gw, $req)
+        }
     };
-    gateway_http_handler!(@respond state, auth, read_workspace_doc, request)
 }
 
-pub(super) async fn put_workspace_doc_handler(
-    ProductQuery(target): ProductQuery<WorkspaceDocListRequest>,
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(kind): Path<String>,
-    Json(request): Json<DocUpdateRequest>,
-) -> Result<JsonResponse<WorkspaceDocWriteResponse>, ApiError> {
-    let kind = WorkspaceDocKind::parse(&kind).map_err(ApiError::from_talos_error)?;
-    let request = WorkspaceDocWriteRequest {
-        node_id: target.node_id,
-        agent_id: target.agent_id,
-        kind,
-        content: request.content,
-        expected_version: expected_file_version_token(request.base_version),
-    };
-    gateway_http_handler!(@respond state, auth, write_workspace_doc, request)
-}
+workspace_doc_handler!(get_workspace_doc_handler, read_workspace_doc, target, kind => WorkspaceDocReadRequest {
+    node_id: target.node_id,
+    agent_id: target.agent_id,
+    kind,
+});
 
-fn expected_file_version_token(value: ExpectedFileVersion) -> Option<String> {
-    match value {
+workspace_doc_handler!(put_workspace_doc_handler, write_workspace_doc, target, kind, request: DocUpdateRequest => WorkspaceDocWriteRequest {
+    node_id: target.node_id,
+    agent_id: target.agent_id,
+    kind,
+    content: request.content,
+    expected_version: match request.base_version {
         ExpectedFileVersion::MustNotExist => None,
         ExpectedFileVersion::Match { version_token } => Some(version_token),
-    }
-}
+    },
+});

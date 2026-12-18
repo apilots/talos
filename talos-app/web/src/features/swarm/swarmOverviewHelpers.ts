@@ -35,7 +35,6 @@ export interface ThreadMemberItem {
   lastPostSeq: number;
   ownedPaths: string[];
   snippet: string;
-  recentPosts: AppProtocol.SwarmBoardPost[];
 }
 
 export interface ThreadGroup {
@@ -127,55 +126,34 @@ export function deriveCompletionSummary(
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
   boardPosts: ReadonlyArray<AppProtocol.SwarmBoardPost>,
 ): CompletionSummary {
+  const planByName = new Map(
+    (swarm.planPreview?.members ?? []).map((spec) => [spec.name, spec]),
+  );
   const memberByName = new Map(members.map((member) => [member.memberName, member]));
-  const planMembers = swarm.planPreview?.members ?? [];
-  const seen = new Set<string>();
-  const items: CompletionItem[] = [];
+  const orderedNames = [...new Set([...planByName.keys(), ...memberByName.keys()])];
 
-  for (const spec of planMembers) {
-    seen.add(spec.name);
-    const member = memberByName.get(spec.name);
-    const done = isMemberDone(swarm, member, boardPosts, spec.name);
-    const latest = latestMemberPost(spec.name, boardPosts);
+  const items: CompletionItem[] = orderedNames.map((name) => {
+    const member = memberByName.get(name);
+    const spec = planByName.get(name);
+    const done = isMemberDone(swarm, member, boardPosts, name);
+    const latest = latestMemberPost(name, boardPosts);
     const failedOrBlocked =
       !done &&
       (member?.activityState === "pausedAuth" ||
         latest?.outcome === "failed" ||
         latest?.outcome === "blocked" ||
         swarm.status === "failed");
-    items.push({
-      name: spec.name,
-      role: member?.role ?? spec.role,
+    return {
+      name,
+      role: member?.role ?? spec?.role ?? "worker",
       done,
       failedOrBlocked,
       activityState: member?.activityState,
       landedRev: member?.landedRev ?? null,
       lastPostSeq: member?.lastPostSeq ?? latest?.seq ?? 0,
-      snippet: memberSnippet(spec.name, member, spec, boardPosts),
-    });
-  }
-
-  for (const member of members) {
-    if (seen.has(member.memberName)) continue;
-    const done = isMemberDone(swarm, member, boardPosts, member.memberName);
-    const latest = latestMemberPost(member.memberName, boardPosts);
-    const failedOrBlocked =
-      !done &&
-      (member.activityState === "pausedAuth" ||
-        latest?.outcome === "failed" ||
-        latest?.outcome === "blocked" ||
-        swarm.status === "failed");
-    items.push({
-      name: member.memberName,
-      role: member.role,
-      done,
-      failedOrBlocked,
-      activityState: member.activityState,
-      landedRev: member.landedRev ?? null,
-      lastPostSeq: member.lastPostSeq,
-      snippet: memberSnippet(member.memberName, member, undefined, boardPosts),
-    });
-  }
+      snippet: memberSnippet(name, member, spec, boardPosts),
+    };
+  });
 
   const doneCount = items.filter((item) => item.done).length;
   return { doneCount, totalCount: items.length, items };
@@ -191,19 +169,7 @@ export function deriveThreadGroups(
     (swarm.planPreview?.members ?? []).map((spec) => [spec.name, spec]),
   );
   const memberByName = new Map(members.map((member) => [member.memberName, member]));
-  const orderedNames: string[] = [];
-  const seen = new Set<string>();
-
-  for (const member of members) {
-    seen.add(member.memberName);
-    orderedNames.push(member.memberName);
-  }
-  for (const spec of swarm.planPreview?.members ?? []) {
-    if (!seen.has(spec.name)) {
-      seen.add(spec.name);
-      orderedNames.push(spec.name);
-    }
-  }
+  const orderedNames = [...new Set([...memberByName.keys(), ...planByName.keys()])];
 
   const buckets: Record<ThreadGroupKey, ThreadMemberItem[]> = {
     coordination: [],
@@ -211,8 +177,7 @@ export function deriveThreadGroups(
     review: [],
   };
 
-  const coordinatorPosts = boardPosts.filter((post) => post.sender === "coordinator");
-  const lastCoordinatorPost = coordinatorPosts.at(-1);
+  const lastCoordinatorPost = latestMemberPost("coordinator", boardPosts);
   buckets.coordination.push({
     name: "coordinator",
     isCoordinator: true,
@@ -223,14 +188,12 @@ export function deriveThreadGroups(
     lastPostSeq: lastCoordinatorPost?.seq ?? swarm.coordinatorLastReadSeq,
     ownedPaths: [],
     snippet: lastCoordinatorPost?.body.trim() || swarm.objective,
-    recentPosts: coordinatorPosts.slice(-3).reverse(),
   });
 
   for (const name of orderedNames) {
     const member = memberByName.get(name);
     const spec = planByName.get(name);
     const role = member?.role ?? spec?.role ?? "worker";
-    const recentPosts = boardPosts.filter((post) => post.sender === name).slice(-3).reverse();
     const item: ThreadMemberItem = {
       name,
       isCoordinator: false,
@@ -238,10 +201,9 @@ export function deriveThreadGroups(
       done: isMemberDone(swarm, member, boardPosts, name),
       activityState: member?.activityState,
       modelId: member?.modelSelection?.modelRef.id ?? null,
-      lastPostSeq: member?.lastPostSeq ?? recentPosts[0]?.seq ?? 0,
+      lastPostSeq: member?.lastPostSeq ?? latestMemberPost(name, boardPosts)?.seq ?? 0,
       ownedPaths: member?.ownedPaths ?? spec?.ownedPaths ?? [],
       snippet: memberSnippet(name, member, spec, boardPosts),
-      recentPosts,
     };
     if (role === "integrator") buckets.coordination.push(item);
     else if (role === "verifier") buckets.review.push(item);

@@ -106,7 +106,8 @@ impl SessionService {
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
         let model_selection = Self::persisted_model_selection(record)?.clone();
         Ok(SessionInfo {
-            agent_id: None,
+            agent_id: talos_types::AgentProviderKind::is_session_agent_id(&record.agent_id)
+                .then(|| record.agent_id.clone()),
             session_kind: record.session_kind,
             node_id: record.execution_node_id.clone(),
             id: record.id.clone(),
@@ -609,7 +610,7 @@ impl SessionService {
         SessionConfigOverridePolicy::validate_conf(&conf)?;
         Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
         let selection = conf.model_selection.get_or_insert(effective_selection);
-        let model = Self::resolve_catalog_selection(catalog, selection)?;
+        let model = Self::resolve_catalog_selection(&params.target_agent, catalog, selection)?;
         // An explicit child override inherits the selected Kernel model's default.
         // Native Agents own their reasoning options.
         if matches!(tree_identity, SessionTreeIdentity::Subagent { .. })
@@ -694,7 +695,7 @@ impl SessionService {
                     .await?;
                 Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
                 if let Some(selection) = &conf.model_selection {
-                    Self::resolve_catalog_selection(catalog, selection)?;
+                    Self::resolve_catalog_selection(&record.agent_id, catalog, selection)?;
                 }
             }
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);

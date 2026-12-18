@@ -277,7 +277,9 @@ impl DefinitionFactory {
     }
 }
 
-fn external_launch(provider: &AgentProviderConfig) -> Option<&ExternalAgentLaunchConfig> {
+pub(crate) fn external_launch(
+    provider: &AgentProviderConfig,
+) -> Option<&ExternalAgentLaunchConfig> {
     match provider {
         AgentProviderConfig::Kernel { .. } => None,
         AgentProviderConfig::Codex { launch }

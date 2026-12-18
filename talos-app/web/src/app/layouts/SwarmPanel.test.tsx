@@ -14,11 +14,9 @@ const swarmApi = vi.hoisted(() => ({
   get: vi.fn(),
   listBoard: vi.fn(),
   start: vi.fn(),
-  confirm: vi.fn(),
-  cancel: vi.fn(),
-  messageMember: vi.fn(),
-  switchMemberModel: vi.fn(),
 }));
+
+const turnsStart = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 
 vi.mock("@/shared/api/client", async (original) => ({
   ...(await original<typeof import("@/shared/api/client")>()),
@@ -38,13 +36,16 @@ vi.mock("@/shared/api/client", async (original) => ({
         history: () => Promise.resolve({ data: [], nextCursor: null, lastStableEventId: null }),
         activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: null, lastCompletedEventSeq: 0 }),
       },
-      turns: { events: () => new Promise(() => undefined), input: vi.fn() },
+      turns: { events: () => new Promise(() => undefined), input: vi.fn(), start: turnsStart },
     }),
 }));
 
 afterEach(async () => {
   cleanup();
   Object.values(swarmApi).forEach((fn) => fn.mockReset());
+  turnsStart.mockReset();
+  turnsStart.mockResolvedValue({});
+  useAppStore.setState({ workspaceWindows: [], workspaceActiveKey: null, workspaceOpen: false });
   await i18n.changeLanguage("en");
 });
 

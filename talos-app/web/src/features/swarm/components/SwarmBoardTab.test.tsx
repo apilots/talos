@@ -229,12 +229,23 @@ describe("SwarmBoardTab", () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <SwarmBoardTab latestSeq={3} live members={members} sessionId="sess-1" swarmId="sw-1" />
+        <SwarmBoardTab
+          jumpRequest={{ seq: 2, nonce: 1 }}
+          latestSeq={3}
+          live
+          members={members}
+          sessionId="sess-1"
+          swarmId="sw-1"
+        />
       </QueryClientProvider>,
     );
 
     const jumpChip = await screen.findByRole("button", { name: "Jump to #1" });
     expect(screen.getByRole("button", { name: "Jump to #2" })).toBeVisible();
+    await waitFor(() =>
+      expect(document.querySelector('[data-board-seq="2"]')).toHaveAttribute("data-highlighted", "true"),
+    );
+    expect(screen.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(jumpChip);
     expect(document.querySelector('[data-board-seq="1"]')).toHaveAttribute("data-highlighted", "true");
   });

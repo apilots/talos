@@ -5,6 +5,9 @@ use talos_agent_provider_acp::{
 };
 use talos_error::TalosResult;
 
+/// Adapter executable used when the launch command is not configured.
+pub const DEFAULT_COMMAND: &str = "agy";
+
 /// Prepare Antigravity without starting its process.
 ///
 /// An omitted command uses the official
@@ -12,7 +15,7 @@ use talos_error::TalosResult;
 /// arguments and Provider identity are preserved.
 pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     if params.command.as_os_str().is_empty() {
-        params.command = "agy".into();
+        params.command = DEFAULT_COMMAND.into();
         if params.args.is_empty() {
             params.args.push("acp".into());
         }

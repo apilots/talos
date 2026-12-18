@@ -1,4 +1,5 @@
-import type { AppProtocol } from "@talos/sdk-browser";
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
+import type { TalosWebClient } from "@/shared/api/client";
 
 export function buildSwarmStartPrompt(swarmId: string, objective: string): string {
   return (
@@ -43,21 +44,13 @@ export function buildSwarmResumePrompt(
   );
 }
 
-export interface CoordinatorTurnClient {
-  turns?: {
-    start?: (request: AppProtocol.StartTurnRequest) => Promise<unknown>;
-  };
-}
-
 export async function dispatchCoordinatorTurnBestEffort(
-  client: CoordinatorTurnClient,
+  client: Pick<TalosWebClient, "turns">,
   sessionId: string,
   text: string,
 ): Promise<void> {
-  const startTurn = client.turns?.start;
-  if (!startTurn) return;
   try {
-    await startTurn({
+    await client.turns.start({
       sessionId,
       input: { content: [{ type: "text", text }] },
       modelSelection: null,
@@ -65,10 +58,7 @@ export async function dispatchCoordinatorTurnBestEffort(
       clientRequestId: null,
     });
   } catch (error) {
-    const code = typeof error === "object" && error !== null && "code" in error
-      ? (error as { code?: unknown }).code
-      : undefined;
-    if (code !== "activeTurnRunning") {
+    if (!(error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.ActiveTurnRunning)) {
       throw error;
     }
   }

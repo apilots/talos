@@ -1,5 +1,5 @@
 //! Worker-owned Git operations. All entrypoints share this exact state and lock.
-use super::worktree::{git, git_identity, linked_checkout, placement};
+use super::worktree::{git, git_identity, git_output, linked_checkout, placement};
 use agent_protocol::WorktreeUpdateStream;
 use futures_util::stream::BoxStream;
 use std::{
@@ -443,12 +443,8 @@ impl WorkerWorktreeService {
                     .await?;
                 (binding, None)
             }
-            WorktreeCommand::Land {
-                checkout,
-                target_branch_or_rev,
-            } => {
-                let land_result =
-                    land::land(source, checkout, target_branch_or_rev.as_deref()).await?;
+            WorktreeCommand::Land { checkout } => {
+                let land_result = land::land(source, checkout).await?;
                 let binding = self
                     .store
                     .worktree_binding(user, &request.session_id)

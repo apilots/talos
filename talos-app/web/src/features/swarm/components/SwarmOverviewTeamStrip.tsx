@@ -3,7 +3,12 @@ import { Crown, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/shared/lib/cn";
 import { Badge } from "@/shared/ui/Badge";
-import { memberActivityTone, swarmStatusTone } from "../swarmPresentation";
+import {
+  countActiveRosterMembers,
+  memberActivityTone,
+  swarmStatusTone,
+  toneDotClass,
+} from "../swarmPresentation";
 
 interface SwarmOverviewTeamStripProps {
   swarm: AppProtocol.SwarmSummary;
@@ -11,19 +16,6 @@ interface SwarmOverviewTeamStripProps {
   rootSession?: AppProtocol.SessionInfo;
   onOpenAllMembers?: () => void;
   onOpenMemberDetail?: (memberName: string) => void;
-}
-
-function dotToneClass(state: AppProtocol.SwarmMemberActivityState): string {
-  switch (memberActivityTone(state)) {
-    case "success":
-      return "bg-success";
-    case "warning":
-      return "bg-warning";
-    case "danger":
-      return "bg-danger";
-    case "default":
-      return "bg-muted";
-  }
 }
 
 export function SwarmOverviewTeamStrip({
@@ -35,6 +27,7 @@ export function SwarmOverviewTeamStrip({
 }: SwarmOverviewTeamStripProps) {
   const { t } = useTranslation("swarm");
   const standingMembers = members.filter((member) => member.activityState !== "removed");
+  const activeCount = countActiveRosterMembers(members);
   const coordinatorModel = rootSession?.modelSelection?.modelRef.id;
 
   return (
@@ -45,7 +38,7 @@ export function SwarmOverviewTeamStrip({
           <span>{t("overview.teamHeading")}</span>
         </h3>
         <span className="font-mono text-[11px] text-muted tabular-nums">
-          {standingMembers.length}
+          {activeCount}
         </span>
       </div>
 
@@ -79,7 +72,10 @@ export function SwarmOverviewTeamStrip({
             onClick={() => onOpenMemberDetail?.(member.memberName)}
             className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/70 px-2.5 py-1 font-mono text-xs text-ink transition hover:border-brand/50 hover:bg-hover"
           >
-            <span aria-hidden="true" className={cn("size-1.5 rounded-full", dotToneClass(member.activityState))} />
+            <span
+              aria-hidden="true"
+              className={cn("size-1.5 rounded-full", toneDotClass(memberActivityTone(member.activityState)))}
+            />
             <span>@{member.memberName}</span>
           </button>
         ))}

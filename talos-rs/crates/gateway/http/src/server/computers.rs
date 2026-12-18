@@ -7,7 +7,6 @@ use axum::Json;
 use serde::Deserialize;
 use std::sync::Arc;
 use talos_auth::RequestIdentity;
-use talos_types::{DeleteManagedWorkerRequest, ManagedWorkerActionRequest, ManagedWorkerResponse};
 
 pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
     use axum::routing::{get, patch, post, put};
@@ -75,6 +74,10 @@ gateway_http_handlers! {
     path pub(super) delete_computer_handler => delete_computer [node_id];
     no_arg read_managed_worker_handler => read_managed_worker;
     no_arg create_managed_worker_handler => create_managed_worker;
+    path_json_fields start_managed_worker_handler => start_managed_worker [ManagedWorkerActionBody, instance_id, expected_generation];
+    path_json_fields stop_managed_worker_handler => stop_managed_worker [ManagedWorkerActionBody, instance_id, expected_generation];
+    path_json_fields reset_managed_worker_handler => reset_managed_worker [ManagedWorkerActionBody, instance_id, expected_generation];
+    path_json_fields delete_managed_worker_handler => delete_managed_worker [DeleteManagedWorkerBody, instance_id, expected_generation, confirm_data_loss];
 }
 
 pub(super) async fn create_computer_handler(
@@ -124,43 +127,4 @@ struct ManagedWorkerActionBody {
 struct DeleteManagedWorkerBody {
     expected_generation: u32,
     confirm_data_loss: bool,
-}
-
-macro_rules! managed_worker_action_handlers {
-    ($(($name:ident, $gw:ident)),+ $(,)?) => {
-        $(
-            async fn $name(
-                State(state): State<Arc<HttpApiState>>,
-                actor: axum::extract::Extension<RequestIdentity>,
-                Path(instance_id): Path<String>,
-                Json(body): Json<ManagedWorkerActionBody>,
-            ) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
-                let request = ManagedWorkerActionRequest {
-                    instance_id,
-                    expected_generation: body.expected_generation,
-                };
-                gateway_http_handler!(@respond state, actor, $gw, request)
-            }
-        )+
-    };
-}
-
-managed_worker_action_handlers!(
-    (start_managed_worker_handler, start_managed_worker),
-    (stop_managed_worker_handler, stop_managed_worker),
-    (reset_managed_worker_handler, reset_managed_worker),
-);
-
-async fn delete_managed_worker_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(instance_id): Path<String>,
-    Json(body): Json<DeleteManagedWorkerBody>,
-) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
-    let request = DeleteManagedWorkerRequest {
-        instance_id,
-        expected_generation: body.expected_generation,
-        confirm_data_loss: body.confirm_data_loss,
-    };
-    gateway_http_handler!(@respond state, actor, delete_managed_worker, request)
 }

@@ -18,16 +18,6 @@ pub use reconciler::SwarmReconciler;
 pub use service::SwarmService;
 pub use templates::{RoleCardinality, SwarmRoleTemplate};
 
-use talos_types::SwarmMemberRole;
-
-/// Role-scoped Swarm tool visibility for a given Session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SwarmToolVisibility {
-    Hidden,
-    Member(SwarmMemberRole),
-    Coordinator,
-}
-
 #[cfg(test)]
 #[path = "add_rollback_tests.rs"]
 mod add_rollback_tests;

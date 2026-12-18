@@ -68,9 +68,6 @@ impl SwarmService {
     }
 
     async fn reconcile_one_swarm(&self, swarm: SwarmRecord, now: i64) -> TalosResult<()> {
-        if !swarm.plan_confirmed || swarm.status != SwarmStatus::Active {
-            return Ok(());
-        }
         // Step 2: Reconcile member states against TurnService.
         self.reconcile_member_states(&swarm.swarm_id).await?;
 

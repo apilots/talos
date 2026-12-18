@@ -3,15 +3,14 @@
 use talos_agent_api::{SystemNoticeContent, TimelineEventPayload};
 use talos_error::ErrorCode;
 use talos_types::{
-    SwarmAction, SwarmBoardListRequest, SwarmBoardPostKind, SwarmBoardPostOutcome,
-    SwarmCheckEvidence, SwarmConfirmRequest, SwarmControlResult, SwarmEvidence, SwarmGetRequest,
-    SwarmListRequest, SwarmMemberActivityState, SwarmMemberRole, SwarmStartRequest, SwarmStatus,
-    SwarmWorkspaceMode,
+    SwarmBoardListRequest, SwarmBoardPostArgs, SwarmBoardPostKind, SwarmBoardPostOutcome,
+    SwarmBoardReadArgs, SwarmCheckEvidence, SwarmConfirmRequest, SwarmControlResult, SwarmEvidence,
+    SwarmGetRequest, SwarmListRequest, SwarmManagementAction, SwarmMemberActivityState,
+    SwarmMemberRole, SwarmStartRequest, SwarmStatus, SwarmToolRole, SwarmWorkspaceMode,
 };
 
 use super::prompt_builder::MAX_BOARD_INJECTION_BYTES;
 use super::test_fixture::{sample_plan_action, tool_req, SwarmTestFixture};
-use super::SwarmToolVisibility;
 use crate::Actor;
 
 fn add_action(
@@ -20,8 +19,8 @@ fn add_action(
     workspace_mode: Option<SwarmWorkspaceMode>,
     owned_paths: Vec<String>,
     brief: &str,
-) -> SwarmAction {
-    SwarmAction::Add {
+) -> SwarmManagementAction {
+    SwarmManagementAction::Add {
         name: name.into(),
         count: None,
         role,
@@ -43,8 +42,8 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
     f.create_primary_session(&alice, "coord-1").await;
 
     assert_eq!(
-        f.service.swarm_tool_visibility("coord-1").await.unwrap(),
-        SwarmToolVisibility::Hidden
+        f.service.swarm_tool_role("coord-1").await.unwrap(),
+        SwarmToolRole::Hidden
     );
 
     // Start swarm on a 0-turn primary session -> PendingConfirmation + SwarmCard notice.
@@ -66,8 +65,8 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
     assert_eq!(started.swarm.status, SwarmStatus::PendingConfirmation);
     assert!(!started.swarm.plan_confirmed);
     assert_eq!(
-        f.service.swarm_tool_visibility("coord-1").await.unwrap(),
-        SwarmToolVisibility::Coordinator
+        f.service.swarm_tool_role("coord-1").await.unwrap(),
+        SwarmToolRole::Coordinator
     );
 
     // Idempotent start replay returns same swarm; conflicting client_request_id returns Conflict.
@@ -296,20 +295,20 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
         .unwrap_err();
     assert_eq!(dup_int_err.error_code(), ErrorCode::Conflict);
 
-    // Verify tool visibility for active members.
+    // Verify tool role for active members.
     assert_eq!(
         f.service
-            .swarm_tool_visibility(&w1_list[0].session_id)
+            .swarm_tool_role(&w1_list[0].session_id)
             .await
             .unwrap(),
-        SwarmToolVisibility::Member(SwarmMemberRole::Worker)
+        SwarmToolRole::Member
     );
     assert_eq!(
         f.service
-            .swarm_tool_visibility(&v1_list[0].session_id)
+            .swarm_tool_role(&v1_list[0].session_id)
             .await
             .unwrap(),
-        SwarmToolVisibility::Member(SwarmMemberRole::Verifier)
+        SwarmToolRole::Member
     );
 
     // Wait for reconciler to dispatch parallel turns (bounded by max_concurrency = 3).
@@ -339,7 +338,7 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
         .execute_swarm_tool(tool_req(
             &coord_turn2.caller(),
             "call-complete",
-            SwarmAction::Complete {
+            SwarmManagementAction::Complete {
                 summary: "All slices verified and integrated".into(),
                 failed: false,
                 failed_checks: vec![],
@@ -367,8 +366,8 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
     coord_turn2.release();
 
     assert_eq!(
-        f.service.swarm_tool_visibility("coord-1").await.unwrap(),
-        SwarmToolVisibility::Hidden
+        f.service.swarm_tool_role("coord-1").await.unwrap(),
+        SwarmToolRole::Hidden
     );
 
     // Verify SwarmCard notices were published on start, preview, confirm, and complete!
@@ -554,7 +553,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "c-ping-worker-role",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@worker".into()],
                 kind: SwarmBoardPostKind::Brief,
                 outcome: None,
@@ -574,7 +573,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .execute_swarm_tool(tool_req(
             &parser_held.caller(),
             "p-pure-update",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec![],
                 kind: SwarmBoardPostKind::Update,
                 outcome: None,
@@ -606,7 +605,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .execute_swarm_tool(tool_req(
             &parser_held.caller(),
             "p-handoff-1",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@verifier".into()],
                 kind: SwarmBoardPostKind::Handoff,
                 outcome: Some(SwarmBoardPostOutcome::Done),
@@ -639,7 +638,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .execute_swarm_tool(tool_req(
             &verifier_held.caller(),
             "v-reject",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@parser".into()],
                 kind: SwarmBoardPostKind::Review,
                 outcome: Some(SwarmBoardPostOutcome::ChangesRequested),
@@ -668,7 +667,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .execute_swarm_tool(tool_req(
             &parser_fix_held.caller(),
             "p-fixed",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@verifier".into()],
                 kind: SwarmBoardPostKind::Handoff,
                 outcome: Some(SwarmBoardPostOutcome::Done),
@@ -687,7 +686,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .execute_swarm_tool(tool_req(
             &verifier_recheck.caller(),
             "v-note-coord",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@coordinator".into()],
                 kind: SwarmBoardPostKind::Update,
                 outcome: None,
@@ -702,7 +701,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .execute_swarm_tool(tool_req(
             &verifier_recheck.caller(),
             "v-approve",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@coordinator".into()],
                 kind: SwarmBoardPostKind::Review,
                 outcome: Some(SwarmBoardPostOutcome::Approved),
@@ -828,7 +827,7 @@ async fn board_injection_enforces_10k_token_ceiling_and_board_read_advances_curs
             .execute_swarm_tool(tool_req(
                 &c2.caller(),
                 &format!("big-{idx}"),
-                SwarmAction::BoardPost {
+                SwarmBoardPostArgs {
                     recipients: vec![],
                     kind: SwarmBoardPostKind::Update,
                     outcome: None,
@@ -848,7 +847,7 @@ async fn board_injection_enforces_10k_token_ceiling_and_board_read_advances_curs
         .execute_swarm_tool(tool_req(
             &c2.caller(),
             "wake-v",
-            SwarmAction::BoardPost {
+            SwarmBoardPostArgs {
                 recipients: vec!["@all".into()],
                 kind: SwarmBoardPostKind::Handoff,
                 outcome: None,
@@ -878,7 +877,7 @@ async fn board_injection_enforces_10k_token_ceiling_and_board_read_advances_curs
         .execute_swarm_tool(tool_req(
             &v_held.caller(),
             "v-read-rest",
-            SwarmAction::BoardRead {
+            SwarmBoardReadArgs {
                 after_seq: Some(member_mid.last_read_seq),
                 before_seq: None,
                 limit: Some(50),

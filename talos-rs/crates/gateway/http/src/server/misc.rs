@@ -10,7 +10,6 @@ use tokio::signal;
 use talos_auth::RequestIdentity;
 use talos_types::{
     ConfigGetRequest, ConfigPath, ConfigResponse, ConfigUpdateRequest, ConfigValue, LlmConfig,
-    ModelListRequest, ModelListResponse,
 };
 
 use super::errors::{ApiError, JsonResponse};
@@ -26,70 +25,41 @@ pub(super) async fn health_handler(State(state): State<Arc<HttpApiState>>) -> Js
     }))
 }
 
-pub(super) async fn list_models_handler(
-    ProductQuery(request): ProductQuery<ModelListRequest>,
-    State(state): State<Arc<HttpApiState>>,
-    actor: Option<Extension<RequestIdentity>>,
-) -> Result<JsonResponse<ModelListResponse>, ApiError> {
-    let actor = actor.unwrap_or_else(|| Extension(RequestIdentity::auth_disabled()));
-    gateway_http_handler!(@respond state, actor, list_models, request)
+gateway_http_handlers! {
+    optional_actor pub(super) list_models_handler => list_models;
+    optional_actor pub(super) reload_config_handler => reload_config;
 }
 
-pub(super) async fn get_llm_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: Option<Extension<RequestIdentity>>,
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
-) -> Result<JsonResponse<ConfigResponse>, ApiError> {
-    let actor = actor.unwrap_or_else(|| Extension(RequestIdentity::auth_disabled()));
-    let request = ConfigGetRequest {
-        node_id: target.node_id,
-        ..Default::default()
+macro_rules! config_handler {
+    ($name:ident, $gw:ident, $target:ident $(, $ext:ident($arg:ident) : $ty:ty)? => $req:expr) => {
+        pub(super) async fn $name(
+            State(state): State<Arc<HttpApiState>>,
+            actor: Option<Extension<RequestIdentity>>,
+            ProductQuery($target): ProductQuery<talos_types::WorkspaceInfoRequest>,
+            $($ext($arg): $ext<$ty>,)?
+        ) -> Result<JsonResponse<ConfigResponse>, ApiError> {
+            let request = $req;
+            gateway_http_handler!(@respond_opt state, actor, $gw, request)
+        }
     };
-    gateway_http_handler!(@respond state, actor, get_config, request)
 }
 
-pub(super) async fn get_config_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: Option<Extension<RequestIdentity>>,
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
-    Path(path): Path<String>,
-) -> Result<JsonResponse<ConfigResponse>, ApiError> {
-    let actor = actor.unwrap_or_else(|| Extension(RequestIdentity::auth_disabled()));
-    let request = ConfigGetRequest {
-        node_id: target.node_id,
-        path: parse_config_path(&path)?,
-    };
-    gateway_http_handler!(@respond state, actor, get_config, request)
-}
-
-pub(super) async fn put_config_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: Option<Extension<RequestIdentity>>,
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
-    BodyJson(value): BodyJson<ConfigValue>,
-) -> Result<JsonResponse<ConfigResponse>, ApiError> {
-    let actor = actor.unwrap_or_else(|| Extension(RequestIdentity::auth_disabled()));
-    let request = ConfigUpdateRequest {
-        node_id: target.node_id,
-        value,
-    };
-    gateway_http_handler!(@respond state, actor, update_config, request)
-}
-
-pub(super) async fn put_llm_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: Option<Extension<RequestIdentity>>,
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
-    BodyJson(llm): BodyJson<LlmConfig>,
-) -> Result<JsonResponse<ConfigResponse>, ApiError> {
-    put_config_handler(
-        State(state),
-        actor,
-        ProductQuery(target),
-        BodyJson(ConfigValue::Llm(Box::new(llm))),
-    )
-    .await
-}
+config_handler!(get_llm_handler, get_config, target => ConfigGetRequest {
+    node_id: target.node_id,
+    ..Default::default()
+});
+config_handler!(get_config_handler, get_config, target, Path(path): String => ConfigGetRequest {
+    node_id: target.node_id,
+    path: parse_config_path(&path)?,
+});
+config_handler!(put_config_handler, update_config, target, BodyJson(value): ConfigValue => ConfigUpdateRequest {
+    node_id: target.node_id,
+    value,
+});
+config_handler!(put_llm_handler, update_config, target, BodyJson(llm): LlmConfig => ConfigUpdateRequest {
+    node_id: target.node_id,
+    value: ConfigValue::Llm(Box::new(llm)),
+});
 
 fn parse_config_path(path: &str) -> Result<ConfigPath, ApiError> {
     match path {
@@ -102,15 +72,6 @@ fn parse_config_path(path: &str) -> Result<ConfigPath, ApiError> {
             format!("unsupported config path: {}", other),
         ))),
     }
-}
-
-pub(super) async fn reload_config_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: Option<Extension<RequestIdentity>>,
-    ProductQuery(request): ProductQuery<talos_types::ConfigReloadRequest>,
-) -> Result<JsonResponse<talos_types::ConfigReloadResponse>, ApiError> {
-    let actor = actor.unwrap_or_else(|| Extension(RequestIdentity::auth_disabled()));
-    gateway_http_handler!(@respond state, actor, reload_config, request)
 }
 
 /// Handle shutdown signals.

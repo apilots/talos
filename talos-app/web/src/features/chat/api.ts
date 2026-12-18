@@ -2,7 +2,6 @@ import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import type {
   ModelSelection,
   AgentUserContent,
-  AgentUserInput,
   ProjectInfo as ApiProjectInfo,
   RetryTurnRequest,
   StartTurnRequest,
@@ -48,24 +47,26 @@ interface CreateProjectInput {
   directory: string;
 }
 
+function clientFor(nodeId?: string) {
+  return nodeId ? getTalosClient({ nodeId }) : getTalosClient();
+}
+
+function readOnlyClient(sessionId: string, computerId?: string) {
+  return getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
+}
+
 export async function listModels(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
   const client = nodeId ? await getTalosClient({ nodeId, service: "models" }) : getTalosClient();
   return agentId || providerKind ? client.models.list({ agentId, providerKind }) : client.models.list();
 }
 
 export async function listProjects(nodeId: string) {
-  const client = await getTalosClient({ nodeId, readOnly: "retainedProjects" });
-  const response = await client.projects.list({ nodeId });
+  const response = await (await getTalosClient({ nodeId, readOnly: "retainedProjects" })).projects.list({ nodeId });
   return response.projects.map(mapProjectView);
 }
 
 export async function listSessions(nodeId?: string) {
-  const response = await getTalosClient(nodeId).sessions.list();
-  return response.sessions;
-}
-
-function readOnlyClient(sessionId: string, computerId?: string) {
-  return getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
+  return (await getTalosClient(nodeId).sessions.list()).sessions;
 }
 
 export async function getSession(
@@ -108,9 +109,10 @@ export function createTaloConversationTurnRequest(
     ...(text ? [{ type: "text" as const, text }] : []),
     ...(options.fileIds ?? []).map((fileId) => ({ type: "file" as const, fileId })),
   ];
-  const input: AgentUserInput = { content };
   return {
-    sessionId, nodeId: options.nodeId, input,
+    sessionId,
+    nodeId: options.nodeId,
+    input: { content },
     modelSelection: options.modelSelection ?? null,
     userPermissionMode: options.userPermissionMode ?? null,
     clientRequestId: null,
@@ -132,31 +134,34 @@ export function createInitialTurnRequest(
 }
 
 export async function suggestSkills(query: string, limit = 8, nodeId?: string) {
-  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
-  const response = await client.skills.suggest({ query, limit });
-  return response.data;
+  return (await (await clientFor(nodeId)).skills.suggest({ query, limit })).data;
 }
 
 export async function createProject(input: string | CreateProjectInput, nodeId?: string) {
   const directory = typeof input === "string" ? input : input.directory;
   const name = typeof input === "string" ? deriveProjectName(directory) : input.name?.trim() || deriveProjectName(directory);
-  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
-  const response = await client.projects.create({
-    name,
-    directory,
-  });
+  const response = await (await clientFor(nodeId)).projects.create({ name, directory });
   return mapProjectView(response.project);
 }
 
 export async function readFsDirectory(path?: string | null, nodeId?: string) {
-  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
-  const response = await client.fs.directory.read({ path: path ?? null, wakeIfSleeping: true });
-  return response.directory;
+  return (await (await clientFor(nodeId)).fs.directory.read({ path: path ?? null, wakeIfSleeping: true })).directory;
 }
 
 export async function createFsDirectory(parent: string, name: string, nodeId?: string) {
-  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
-  return client.fs.directory.create({ parent, name });
+  return (await clientFor(nodeId)).fs.directory.create({ parent, name });
+}
+
+export async function deleteSession(sessionId: string) {
+  await (await getTalosClient({ sessionId })).sessions.delete({ sessionId });
+}
+
+export async function compactSession(sessionId: string) {
+  return (await (await getTalosClient({ sessionId })).sessions.compact({ sessionId })).session;
+}
+
+export async function clearSession(sessionId: string) {
+  return (await (await getTalosClient({ sessionId })).sessions.clear({ sessionId })).session;
 }
 
 export async function deleteProject(projectId: string) {
@@ -171,71 +176,41 @@ export async function deleteProject(projectId: string) {
 }
 
 export async function updateProjectName(projectId: string, name: string) {
-  const response = await getTalosClient().projects.patch({
-    project_id: projectId,
-    name,
-  });
-  return mapProjectView(response.project);
+  return mapProjectView((await getTalosClient().projects.patch({ project_id: projectId, name })).project);
 }
 
 async function patchSession(
   sessionId: string,
   patch: Pick<SessionPatchRequest, "conf"> | { pinned: boolean } | { resetPermissionMode: true },
 ) {
-  const request: SessionPatchRequest = {
+  return (await getTalosClient({ sessionId })).sessions.patch({
     sessionId,
     conf: null,
     currentDirectory: null,
     ...patch,
-  };
-  return (await getTalosClient({ sessionId })).sessions.patch(request);
+  });
 }
 
 export async function updateSessionModel(sessionId: string, modelSelection: ModelSelection) {
-  await patchSession(sessionId, {
-    conf: { modelSelection, userPermissionMode: null },
-  });
+  await patchSession(sessionId, { conf: { modelSelection, userPermissionMode: null } });
 }
 
-export async function updateSessionPermissionMode(
-  sessionId: string,
-  userPermissionMode: UserPermissionMode | null,
-) {
-  const response = await patchSession(sessionId, userPermissionMode === null
+export async function updateSessionPermissionMode(sessionId: string, userPermissionMode: UserPermissionMode | null) {
+  return (await patchSession(sessionId, userPermissionMode === null
     ? { resetPermissionMode: true }
-    : { conf: { modelSelection: null, userPermissionMode } });
-  return response.session;
+    : { conf: { modelSelection: null, userPermissionMode } })).session;
 }
 
 export async function updateSessionPinned(sessionId: string, pinned: boolean) {
-  const response = await patchSession(sessionId, { pinned });
-  return response.session;
+  return (await patchSession(sessionId, { pinned })).session;
 }
 
-export async function submitTurnInput(
-  request: SubmitTurnInputRequest,
-): Promise<SubmitTurnInputResponse> {
+export async function submitTurnInput(request: SubmitTurnInputRequest): Promise<SubmitTurnInputResponse> {
   return (await getTalosClient({ sessionId: request.identity.sessionId })).turns.input(request);
 }
 
-export async function deleteSession(sessionId: string) {
-  await (await getTalosClient({ sessionId })).sessions.delete({ sessionId });
-}
-
 export async function cancelActiveTurn(sessionId: string, turnId: string) {
-  await (await getTalosClient({ sessionId })).sessions.cancel({
-    identity: { sessionId, turnId },
-  });
-}
-
-export async function compactSession(sessionId: string) {
-  const response = await (await getTalosClient({ sessionId })).sessions.compact({ sessionId });
-  return response.session;
-}
-
-export async function clearSession(sessionId: string) {
-  const response = await (await getTalosClient({ sessionId })).sessions.clear({ sessionId });
-  return response.session;
+  await (await getTalosClient({ sessionId })).sessions.cancel({ identity: { sessionId, turnId } });
 }
 
 export async function getActiveTurn(sessionId: string, computerId?: string) {
@@ -243,8 +218,7 @@ export async function getActiveTurn(sessionId: string, computerId?: string) {
 }
 
 export async function getSessionHistory(sessionId: string, computerId?: string, cursor: string | null = null) {
-  const client = await readOnlyClient(sessionId, computerId);
-  return client.sessions.history({ sessionId, cursor, limit: 20, sort: "desc" });
+  return (await readOnlyClient(sessionId, computerId)).sessions.history({ sessionId, cursor, limit: 20, sort: "desc" });
 }
 
 async function runTurnWithAck(

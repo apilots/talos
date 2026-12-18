@@ -27,6 +27,7 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
             tool_image_store: Arc::new(TestToolImages),
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
         },
     )
     .await

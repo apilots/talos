@@ -3,13 +3,8 @@ import { ChevronDown, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useModelsQuery } from "@/features/chat";
-import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Badge } from "@/shared/ui/Badge";
 import { Input } from "@/shared/ui/Input";
-import {
-  useMessageSwarmMemberMutation,
-  useSwitchSwarmMemberModelMutation,
-} from "../hooks/useSwarmQueries";
 import { groupSwarmRoster } from "../swarmPresentation";
 import { SwarmCoordinatorCard } from "./SwarmCoordinatorCard";
 import { SwarmMemberCard } from "./SwarmMemberCard";
@@ -44,9 +39,6 @@ export function SwarmMembersTab({
 }: SwarmMembersTabProps) {
   const { t } = useTranslation("swarm");
   const { data: modelCatalog } = useModelsQuery(computerId);
-  const messageMutation = useMessageSwarmMemberMutation(sessionId);
-  const switchModelMutation = useSwitchSwarmMemberModelMutation(sessionId);
-  const [lastSentTo, setLastSentTo] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [retiredOpen, setRetiredOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -78,17 +70,6 @@ export function SwarmMembersTab({
     );
   }, [members, query]);
 
-  const sendDirectMessage = (memberName: string, message: string, onDone: () => void) => {
-    messageMutation.mutate(
-      { swarmId, memberName, message },
-      {
-        onSuccess: () => {
-          onDone();
-          setLastSentTo(memberName);
-        },
-      },
-    );
-  };
   const models = modelCatalog?.models ?? [];
 
   const inspected = inspectedMemberName
@@ -97,20 +78,12 @@ export function SwarmMembersTab({
   if (inspected) {
     return (
       <SwarmMemberTranscript
-        actionError={messageMutation.error ?? switchModelMutation.error}
         computerId={computerId}
         member={inspected}
-        models={models}
         onApprovalResolved={onApprovalResolved}
         onBack={() => onInspectMember(null)}
         onJumpToBoardSeq={onJumpToBoardSeq}
-        onSendMessage={(message, onDone) => sendDirectMessage(inspected.memberName, message, onDone)}
-        onSwitchModel={(modelSelection) =>
-          switchModelMutation.mutate({ swarmId, memberName: inspected.memberName, modelSelection })
-        }
-        sendingMessage={messageMutation.isPending}
-        sentConfirmation={lastSentTo === inspected.memberName}
-        switchingModel={switchModelMutation.isPending}
+        sessionId={sessionId}
       />
     );
   }
@@ -141,13 +114,7 @@ export function SwarmMembersTab({
         />
       </div>
 
-      {messageMutation.error || switchModelMutation.error ? (
-        <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">
-          {userVisibleErrorMessage(messageMutation.error ?? switchModelMutation.error, t("errors.actionFailed"))}
-        </p>
-      ) : null}
-
-      {showCoordinator ? (
+      {showCoordinator && swarm ? (
         <SwarmCoordinatorCard onJumpToBoardSeq={onJumpToBoardSeq} rootSession={rootSession} swarm={swarm} />
       ) : null}
 
@@ -186,13 +153,8 @@ export function SwarmMembersTab({
                       models={models}
                       onInspect={() => onInspectMember(member.memberName)}
                       onJumpToBoardSeq={onJumpToBoardSeq}
-                      onSendMessage={(message, onDone) => sendDirectMessage(member.memberName, message, onDone)}
-                      onSwitchModel={(modelSelection) =>
-                        switchModelMutation.mutate({ swarmId, memberName: member.memberName, modelSelection })
-                      }
-                      sendingMessage={messageMutation.isPending}
-                      sentConfirmation={lastSentTo === member.memberName}
-                      switchingModel={switchModelMutation.isPending}
+                      sessionId={sessionId}
+                      swarmId={swarmId}
                     />
                   ))}
                 </div>

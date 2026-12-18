@@ -19,7 +19,7 @@ impl ToolRegistry {
 
     /// Attach the MCP capability owner; its current directory is read on demand.
     pub fn register_mcp_server(&self, manager: Arc<McpConnectionManager>) {
-        self.mcp_manager.insert("default", manager);
+        self.mcp_manager.set(manager);
     }
 
     pub fn tool_catalog(&self) -> ToolCatalog {
@@ -47,7 +47,7 @@ impl ToolRegistry {
                 }
             }
         }
-        if let Some(manager) = self.mcp_manager.get("default") {
+        if let Some(manager) = self.mcp_manager.get() {
             specs.extend(manager.all_tool_specs());
         }
         specs.sort_by(|left, right| {

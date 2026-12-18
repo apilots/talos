@@ -2,7 +2,6 @@
 
 use std::str::FromStr;
 
-use serde::de::DeserializeOwned;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::Row;
 use talos_types::{
@@ -11,10 +10,7 @@ use talos_types::{
     SwarmPlanPreview, SwarmStatus, SwarmSummary, SwarmWorkspaceMode,
 };
 
-use crate::sqlite_helpers::{
-    decode_json, encode_json, non_negative_i64_as, required_i64, required_non_empty_string,
-    required_string,
-};
+use crate::sqlite_helpers::{non_negative_i64_as, sqlite_str_enum, StorageRowExt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwarmRecord {
@@ -188,73 +184,50 @@ pub struct MemberStateUpdate {
     pub removed_at: Option<i64>,
 }
 
-macro_rules! sql_enum {
-    ($to_str:ident, $from_str:ident, $ty:ty, $label:expr, { $($lit:expr => $var:path),+ $(,)? }) => {
-        pub(super) fn $to_str(value: $ty) -> &'static str { match value { $($var => $lit),+ } }
-        fn $from_str(raw: &str) -> TalosResult<$ty> {
-            match raw {
-                $($lit => Ok($var),)+
-                other => Err(TalosError::internal(concat!("Stored ", $label, " is invalid.")).context(other)),
-            }
-        }
-    };
-}
-
-sql_enum!(swarm_status_str, parse_swarm_status, SwarmStatus, "swarm status", {
-    "pending_confirmation" => SwarmStatus::PendingConfirmation, "active" => SwarmStatus::Active,
-    "completed" => SwarmStatus::Completed, "cancelled" => SwarmStatus::Cancelled, "failed" => SwarmStatus::Failed,
+sqlite_str_enum!(pub(super) swarm_status_str, parse_swarm_status, SwarmStatus, "Stored swarm status is invalid.", {
+    "pending_confirmation" => SwarmStatus::PendingConfirmation,
+    "active" => SwarmStatus::Active,
+    "completed" => SwarmStatus::Completed,
+    "cancelled" => SwarmStatus::Cancelled,
+    "failed" => SwarmStatus::Failed,
 });
-sql_enum!(role_str, parse_role, SwarmMemberRole, "member role", {
-    "worker" => SwarmMemberRole::Worker, "verifier" => SwarmMemberRole::Verifier, "integrator" => SwarmMemberRole::Integrator,
+sqlite_str_enum!(pub(super) role_str, parse_role, SwarmMemberRole, "Stored member role is invalid.", {
+    "worker" => SwarmMemberRole::Worker,
+    "verifier" => SwarmMemberRole::Verifier,
+    "integrator" => SwarmMemberRole::Integrator,
 });
-sql_enum!(workspace_mode_str, parse_workspace_mode, SwarmWorkspaceMode, "workspace mode", {
-    "inherit" => SwarmWorkspaceMode::Inherit, "worktree" => SwarmWorkspaceMode::Worktree,
+sqlite_str_enum!(pub(super) workspace_mode_str, parse_workspace_mode, SwarmWorkspaceMode, "Stored workspace mode is invalid.", {
+    "inherit" => SwarmWorkspaceMode::Inherit,
+    "worktree" => SwarmWorkspaceMode::Worktree,
 });
-sql_enum!(activity_state_str, parse_activity_state, SwarmMemberActivityState, "activity state", {
-    "working" => SwarmMemberActivityState::Working, "waiting" => SwarmMemberActivityState::Waiting,
-    "paused_approval" => SwarmMemberActivityState::PausedApproval, "paused_quota" => SwarmMemberActivityState::PausedQuota,
-    "paused_auth" => SwarmMemberActivityState::PausedAuth, "removed" => SwarmMemberActivityState::Removed,
+sqlite_str_enum!(pub(super) activity_state_str, parse_activity_state, SwarmMemberActivityState, "Stored activity state is invalid.", {
+    "working" => SwarmMemberActivityState::Working,
+    "waiting" => SwarmMemberActivityState::Waiting,
+    "paused_approval" => SwarmMemberActivityState::PausedApproval,
+    "paused_quota" => SwarmMemberActivityState::PausedQuota,
+    "paused_auth" => SwarmMemberActivityState::PausedAuth,
+    "removed" => SwarmMemberActivityState::Removed,
 });
-sql_enum!(post_kind_str, parse_post_kind, SwarmBoardPostKind, "post kind", {
-    "brief" => SwarmBoardPostKind::Brief, "update" => SwarmBoardPostKind::Update,
-    "question" => SwarmBoardPostKind::Question, "handoff" => SwarmBoardPostKind::Handoff,
-    "review" => SwarmBoardPostKind::Review, "landing" => SwarmBoardPostKind::Landing,
-    "monitor" => SwarmBoardPostKind::Monitor, "summary" => SwarmBoardPostKind::Summary,
+sqlite_str_enum!(pub(super) post_kind_str, parse_post_kind, SwarmBoardPostKind, "Stored post kind is invalid.", {
+    "brief" => SwarmBoardPostKind::Brief,
+    "update" => SwarmBoardPostKind::Update,
+    "question" => SwarmBoardPostKind::Question,
+    "handoff" => SwarmBoardPostKind::Handoff,
+    "review" => SwarmBoardPostKind::Review,
+    "landing" => SwarmBoardPostKind::Landing,
+    "monitor" => SwarmBoardPostKind::Monitor,
+    "summary" => SwarmBoardPostKind::Summary,
     "cancel" => SwarmBoardPostKind::Cancel,
 });
-sql_enum!(post_outcome_str, parse_post_outcome, SwarmBoardPostOutcome, "post outcome", {
-    "done" => SwarmBoardPostOutcome::Done, "approved" => SwarmBoardPostOutcome::Approved,
-    "changes_requested" => SwarmBoardPostOutcome::ChangesRequested, "blocked" => SwarmBoardPostOutcome::Blocked,
-    "stalled" => SwarmBoardPostOutcome::Stalled, "failed" => SwarmBoardPostOutcome::Failed,
+sqlite_str_enum!(pub(super) post_outcome_str, parse_post_outcome, SwarmBoardPostOutcome, "Stored post outcome is invalid.", {
+    "done" => SwarmBoardPostOutcome::Done,
+    "approved" => SwarmBoardPostOutcome::Approved,
+    "changes_requested" => SwarmBoardPostOutcome::ChangesRequested,
+    "blocked" => SwarmBoardPostOutcome::Blocked,
+    "stalled" => SwarmBoardPostOutcome::Stalled,
+    "failed" => SwarmBoardPostOutcome::Failed,
 });
 
-fn req_str(row: &Row, col: &str, ctx: &str) -> TalosResult<String> {
-    required_string(row, col, "Required swarm column is missing.", ctx)
-}
-fn req_ne(row: &Row, col: &str, ctx: &str) -> TalosResult<String> {
-    required_non_empty_string(row, col, "Required swarm column is missing.", ctx)
-}
-fn req_i64(row: &Row, col: &str, ctx: &str) -> TalosResult<i64> {
-    required_i64(row, col, "Required swarm timestamp is missing.", ctx)
-}
-fn decode_opt_json<T: DeserializeOwned>(
-    row: &Row,
-    col: &str,
-    label: &str,
-) -> TalosResult<Option<T>> {
-    row.get_string(col)
-        .map(|r| decode_json(&r, label))
-        .transpose()
-}
-pub(super) fn encode_opt_json<T: serde::Serialize + ?Sized>(
-    value: Option<&T>,
-    label: &str,
-) -> TalosResult<String> {
-    Ok(value
-        .map(|v| encode_json(v, label))
-        .transpose()?
-        .unwrap_or_default())
-}
 pub(super) fn require_changed(changed: u64, message: &'static str) -> TalosResult<()> {
     if changed == 0 {
         Err(not_found(message))
@@ -262,83 +235,74 @@ pub(super) fn require_changed(changed: u64, message: &'static str) -> TalosResul
         Ok(())
     }
 }
+
 pub(super) fn not_found(message: &'static str) -> TalosError {
     TalosError::new(ErrorCode::ResourceNotFound, message)
 }
+
 pub(super) fn conflict(message: &'static str) -> TalosError {
     TalosError::new(ErrorCode::Conflict, message)
 }
 
+const MISSING_COL: &str = "Required swarm column is missing.";
+const MISSING_TS: &str = "Required swarm timestamp is missing.";
+
 pub(super) fn parse_swarm_row(row: &Row) -> TalosResult<SwarmRecord> {
     Ok(SwarmRecord {
-        swarm_id: req_ne(row, "swarm_id", "swarms")?,
-        user_id: req_ne(row, "user_id", "swarms")?,
-        coordinator_session_id: req_ne(row, "coordinator_session_id", "swarms")?,
-        client_request_id: req_ne(row, "client_request_id", "swarms")?,
-        title: req_str(row, "title", "swarms")?,
-        objective: req_str(row, "objective", "swarms")?,
-        plan_preview: decode_opt_json(row, "plan_preview_json", "swarm plan preview")?,
-        plan_confirmed: row.get_i64("plan_confirmed").unwrap_or_default() != 0,
-        status: parse_swarm_status(&req_str(row, "status", "swarms")?)?,
+        swarm_id: row.req_non_empty("swarm_id", MISSING_COL)?,
+        user_id: row.req_non_empty("user_id", MISSING_COL)?,
+        coordinator_session_id: row.req_non_empty("coordinator_session_id", MISSING_COL)?,
+        client_request_id: row.req_non_empty("client_request_id", MISSING_COL)?,
+        title: row.req_str("title", MISSING_COL)?,
+        objective: row.req_str("objective", MISSING_COL)?,
+        plan_preview: row.opt_json_col("plan_preview_json", "swarm plan preview")?,
+        plan_confirmed: row.bool_col("plan_confirmed"),
+        status: parse_swarm_status(&row.req_str("status", MISSING_COL)?)?,
         max_concurrency: non_negative_i64_as::<u32>(row, "max_concurrency").max(1),
-        budget: decode_opt_json(row, "budget_json", "swarm budget")?,
+        budget: row.opt_json_col("budget_json", "swarm budget")?,
         latest_seq: non_negative_i64_as(row, "latest_seq"),
         coordinator_last_read_seq: non_negative_i64_as(row, "coordinator_last_read_seq"),
-        coordinator_wakeup_pending: row
-            .get_i64("coordinator_wakeup_pending")
-            .unwrap_or_default()
-            != 0,
+        coordinator_wakeup_pending: row.bool_col("coordinator_wakeup_pending"),
         last_board_at: row.get_i64("last_board_at"),
         stall_notified_seq: row
             .get_i64("stall_notified_seq")
             .and_then(|v| u64::try_from(v).ok()),
-        created_at: req_i64(row, "created_at", "swarms")?,
+        created_at: row.req_i64("created_at", MISSING_TS)?,
         closed_at: row.get_i64("closed_at"),
     })
 }
 
 pub(super) fn parse_member_row(row: &Row) -> TalosResult<SwarmMemberRecord> {
     Ok(SwarmMemberRecord {
-        swarm_id: req_ne(row, "swarm_id", "swarm_members")?,
-        member_name: req_ne(row, "member_name", "swarm_members")?,
-        session_id: req_ne(row, "session_id", "swarm_members")?,
-        agent_path: AgentPath::from_str(&req_ne(row, "agent_path", "swarm_members")?)?,
-        role: parse_role(&req_str(row, "role", "swarm_members")?)?,
-        workspace_mode: parse_workspace_mode(&req_str(row, "workspace_mode", "swarm_members")?)?,
+        swarm_id: row.req_non_empty("swarm_id", MISSING_COL)?,
+        member_name: row.req_non_empty("member_name", MISSING_COL)?,
+        session_id: row.req_non_empty("session_id", MISSING_COL)?,
+        agent_path: AgentPath::from_str(&row.req_non_empty("agent_path", MISSING_COL)?)?,
+        role: parse_role(&row.req_str("role", MISSING_COL)?)?,
+        workspace_mode: parse_workspace_mode(&row.req_str("workspace_mode", MISSING_COL)?)?,
         worktree_checkout_root: row.get_string("worktree_checkout_root"),
         worktree_base_rev: row.get_string("worktree_base_rev"),
         landed_rev: row.get_string("landed_rev"),
-        owned_paths: decode_json(
-            &req_str(row, "owned_paths_json", "swarm_members")?,
-            "owned_paths",
-        )?,
-        exclusions: decode_json(
-            &req_str(row, "exclusions_json", "swarm_members")?,
-            "exclusions",
-        )?,
-        activity_state: parse_activity_state(&req_str(row, "activity_state", "swarm_members")?)?,
+        owned_paths: row.json_col("owned_paths_json", "owned_paths")?,
+        exclusions: row.json_col("exclusions_json", "exclusions")?,
+        activity_state: parse_activity_state(&row.req_str("activity_state", MISSING_COL)?)?,
         pause_reason: row.get_string("pause_reason"),
         pending_turn_id: row.get_string("pending_turn_id"),
         pending_action_id: row.get_string("pending_action_id"),
         last_read_seq: non_negative_i64_as(row, "last_read_seq"),
         last_post_seq: non_negative_i64_as(row, "last_post_seq"),
-        created_at: req_i64(row, "created_at", "swarm_members")?,
+        created_at: row.req_i64("created_at", MISSING_TS)?,
         removed_at: row.get_i64("removed_at"),
     })
 }
 
 pub(super) fn parse_board_post_row(row: &Row) -> TalosResult<SwarmBoardPost> {
-    let seq = u64::try_from(req_i64(row, "seq", "swarm_board_posts")?)
-        .map_err(|_| TalosError::internal("Stored board seq must be positive."))?;
     Ok(SwarmBoardPost {
-        swarm_id: req_ne(row, "swarm_id", "swarm_board_posts")?,
-        seq,
-        sender: req_ne(row, "sender", "swarm_board_posts")?,
-        recipients: decode_json(
-            &req_str(row, "recipients_json", "swarm_board_posts")?,
-            "recipients",
-        )?,
-        kind: parse_post_kind(&req_str(row, "kind", "swarm_board_posts")?)?,
+        swarm_id: row.req_non_empty("swarm_id", MISSING_COL)?,
+        seq: row.req_u64("seq", "Stored board seq must be non-negative.")?,
+        sender: row.req_non_empty("sender", MISSING_COL)?,
+        recipients: row.json_col("recipients_json", "recipients")?,
+        kind: parse_post_kind(&row.req_str("kind", MISSING_COL)?)?,
         outcome: row
             .get_string("outcome")
             .as_deref()
@@ -347,8 +311,8 @@ pub(super) fn parse_board_post_row(row: &Row) -> TalosResult<SwarmBoardPost> {
         reply_to_seq: row
             .get_i64("reply_to_seq")
             .and_then(|v| u64::try_from(v).ok()),
-        body: req_str(row, "body", "swarm_board_posts")?,
-        evidence: decode_opt_json(row, "evidence_json", "swarm board evidence")?,
-        created_at: req_i64(row, "created_at", "swarm_board_posts")?,
+        body: row.req_str("body", MISSING_COL)?,
+        evidence: row.opt_json_col("evidence_json", "swarm board evidence")?,
+        created_at: row.req_i64("created_at", MISSING_TS)?,
     })
 }

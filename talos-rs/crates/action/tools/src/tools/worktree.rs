@@ -1,11 +1,11 @@
 //! Explicit model operations over the trusted current Session's Worker.
 use crate::spec::ToolBehaviorFlags;
-use crate::{Tool, ToolContext, ToolOutputPayload, ToolParallelism};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload, ToolParallelism};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{AgentCaller, WorktreeAction, WorktreeRequest, WorktreeUpdate};
+use talos_types::{WorktreeAction, WorktreeRequest, WorktreeUpdate};
 
 pub struct WorktreeTool;
 
@@ -18,7 +18,7 @@ impl Tool for WorktreeTool {
         "List, create, bind or remove Git worktrees on this Worker. When the user asks to develop in a worktree, use this tool before editing. Create allocates a branch and checkout and binds this Session. List shows occupied checkouts. Bind refuses another Session's checkout even when idle. Remove refuses occupied or dirty checkouts and preserves the branch unless deleteBranch is explicit. Session identity comes from the current invocation."
     }
     fn parameters_schema(&self) -> Option<Value> {
-        serde_json::to_value(schemars::schema_for!(WorktreeAction)).ok()
+        Some(json_schema_for::<WorktreeAction>())
     }
     fn visibility(&self) -> crate::spec::ToolVisibility {
         crate::spec::ToolVisibility::Deferred
@@ -37,11 +37,10 @@ impl Tool for WorktreeTool {
         input: Value,
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
-        let caller = AgentCaller {
-            session_id: context.session_id().to_owned(),
-            turn_id: context.turn_id().ok_or_else(unavailable)?.to_owned(),
-            agent_id: context.agent_id().ok_or_else(unavailable)?.to_owned(),
-        };
+        let caller = context.trusted_caller(
+            ErrorCode::PermissionDenied,
+            "Worktree operations require a trusted Worker invocation.",
+        )?;
         let request = WorktreeRequest {
             session_id: caller.session_id.clone(),
             operation_id: context

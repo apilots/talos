@@ -7,6 +7,7 @@ use talos_sdk::{
 };
 
 use crate::render_runtime::common::style::{StyledLine, StyledSegment, TextColor, TextStyle};
+use crate::render_runtime::transcript::block::{FinalizedTranscriptBlock, TranscriptBlockKind};
 
 pub(crate) use super::board_render::format_swarm_board;
 use super::labels::{model_label, role_label, state_label, status_label, workspace_label};
@@ -76,10 +77,24 @@ pub(crate) fn render_swarm_card_lines(card: &SwarmCardNotice) -> Vec<StyledLine>
     lines
 }
 
-pub(crate) fn render_agent_system_notice_lines(notice: &AgentSystemNotice) -> Vec<StyledLine> {
+fn render_agent_system_notice_lines(notice: &AgentSystemNotice) -> Vec<StyledLine> {
     match &notice.content {
         SystemNoticeContent::SwarmCard(card) => render_swarm_card_lines(card),
         _ => StyledLine::plain_lines(notice.message()),
+    }
+}
+
+pub(crate) fn render_agent_system_notice_blocks(
+    notice: &AgentSystemNotice,
+) -> Vec<FinalizedTranscriptBlock> {
+    let lines = render_agent_system_notice_lines(notice);
+    if lines.is_empty() {
+        Vec::new()
+    } else {
+        vec![FinalizedTranscriptBlock::new(
+            TranscriptBlockKind::SystemNotice,
+            lines,
+        )]
     }
 }
 

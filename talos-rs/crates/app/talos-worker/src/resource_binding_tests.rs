@@ -4,18 +4,19 @@ use crate::rpc_host::tests::UnusedFiles;
 use talos_agent::{SessionHistoryReadParams, SessionHistoryWindow};
 
 impl ResourceBindings {
-    pub(crate) fn set_test_local(&self, swarm: Arc<dyn talos_tools::SwarmControl>) {
-        *self.local.write().unwrap() = Some(Arc::new(|_| {
-            Box::pin(async {
+    pub(crate) fn set_test_local(&self, swarm: Option<Arc<dyn talos_tools::SwarmControl>>) {
+        *self.local.write().unwrap() = Some(Arc::new(move |_| {
+            let swarm_control = swarm.clone();
+            Box::pin(async move {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
                     agent_control: None,
                     automation_control: None,
+                    swarm_control,
                 })
             })
         }));
-        *self.swarm_control.write().unwrap() = Some(swarm);
     }
 
     pub(crate) async fn bind_for_test(
@@ -40,16 +41,7 @@ async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history(
     let bindings = ResourceBindings::new(Arc::new(
         crate::execution_history::WorkerExecutionHistory(store.clone()),
     ));
-    *bindings.local.write().unwrap() = Some(Arc::new(|_| {
-        Box::pin(async {
-            Ok(TalosWorkerResources {
-                attachment_reader: Arc::new(UnusedFiles),
-                tool_image_store: Arc::new(UnusedFiles),
-                agent_control: None,
-                automation_control: None,
-            })
-        })
-    }));
+    bindings.set_test_local(None);
     let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
     let read = SessionHistoryReadParams {
         session_id: context.session_id.clone(),

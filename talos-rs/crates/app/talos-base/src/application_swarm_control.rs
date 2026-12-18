@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use talos_service::{SwarmToolVisibility, TalosService};
+use talos_service::TalosService;
 use talos_tools::{SwarmControl, SwarmControlFuture, SwarmToolRole};
 use talos_types::SwarmToolRequest;
 
@@ -22,13 +22,6 @@ impl SwarmControl for ApplicationSwarmControl {
     }
 
     fn session_role<'a>(&'a self, session_id: &'a str) -> SwarmControlFuture<'a, SwarmToolRole> {
-        Box::pin(async move {
-            let visibility = self.service.swarm_tool_visibility(session_id).await?;
-            Ok(match visibility {
-                SwarmToolVisibility::Hidden => SwarmToolRole::Hidden,
-                SwarmToolVisibility::Member(_) => SwarmToolRole::Member,
-                SwarmToolVisibility::Coordinator => SwarmToolRole::Coordinator,
-            })
-        })
+        Box::pin(self.service.swarm_tool_role(session_id))
     }
 }

@@ -3,6 +3,9 @@
 use talos_agent_provider_acp::{AcpProvider, AcpProviderParams, PermissionMapping};
 use talos_error::TalosResult;
 
+/// Adapter executable used when the launch command is not configured.
+pub const DEFAULT_COMMAND: &str = "pi-acp";
+
 /// Prepare Pi without starting its process.
 ///
 /// An omitted command uses the community
@@ -10,7 +13,7 @@ use talos_error::TalosResult;
 /// configuration and Provider identity are preserved.
 pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     if params.command.as_os_str().is_empty() {
-        params.command = "pi-acp".into();
+        params.command = DEFAULT_COMMAND.into();
     }
     let permissions = PermissionMapping::FixedFullAccess;
     AcpProvider::with_v1_fallback(params, permissions).map(AcpProvider::discover_on_new)

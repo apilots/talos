@@ -2,16 +2,18 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { AppProtocol, ModelInfo } from "@talos/sdk-browser";
+import type { AppProtocol } from "@talos/sdk-browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@/shared/i18n/setup";
-import { SwarmMembersTab } from "./SwarmMembersTab";
 import { SwarmMemberTranscript } from "./SwarmMemberTranscript";
 
 const swarmApi = vi.hoisted(() => ({
   messageMember: vi.fn(),
   switchMemberModel: vi.fn(),
 }));
+
+const activeTurnApi = vi.hoisted(() => vi.fn());
+const turnsInputApi = vi.hoisted(() => vi.fn());
 
 vi.mock("@/shared/api/client", async (original) => ({
   ...(await original<typeof import("@/shared/api/client")>()),
@@ -21,11 +23,11 @@ vi.mock("@/shared/api/client", async (original) => ({
       models: { list: () => Promise.resolve({ models: [] }) },
       sessions: {
         history: () => Promise.resolve({ data: [], nextCursor: null, lastStableEventId: null }),
-        activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: null, lastCompletedEventSeq: 0 }),
+        activeTurn: activeTurnApi,
       },
       turns: {
         events: () => new Promise(() => undefined),
-        input: vi.fn(),
+        input: turnsInputApi,
       },
     }),
 }));
@@ -34,6 +36,8 @@ afterEach(() => {
   cleanup();
   swarmApi.messageMember.mockReset();
   swarmApi.switchMemberModel.mockReset();
+  activeTurnApi.mockReset();
+  turnsInputApi.mockReset();
 });
 
 const member: AppProtocol.SwarmMemberInfo = {
@@ -59,39 +63,21 @@ const member: AppProtocol.SwarmMemberInfo = {
   removedAt: null,
 };
 
-const models: ModelInfo[] = [
-  {
-    provider: "openai",
-    id: "gpt-5",
-    name: "GPT-5",
-    selection_capabilities: { reasoning: "effort", default_reasoning_effort: "medium" },
-  } as ModelInfo,
-  {
-    provider: "anthropic",
-    id: "claude-4",
-    name: "Claude 4",
-    selection_capabilities: { reasoning: "none", default_reasoning_effort: null },
-  } as ModelInfo,
-];
-
-describe("SwarmMemberTranscript metadata and inline drawer", () => {
-  it("renders metadata pills, jumps to board seq, switches model, and sends direct message", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
+describe("SwarmMemberTranscript", () => {
+  it("renders metadata pills, jumps to board seq, and shows inline drawer mutation error alert", async () => {
+    activeTurnApi.mockResolvedValue({ activeTurn: null, latestEventId: null, lastCompletedEventSeq: 0 });
+    swarmApi.messageMember.mockRejectedValue(new Error("Member unavailable"));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const onJumpToBoardSeq = vi.fn();
-    const onSwitchModel = vi.fn();
-    const onSendMessage = vi.fn((_msg: string, onDone: () => void) => onDone());
 
     render(
       <QueryClientProvider client={queryClient}>
         <SwarmMemberTranscript
           computerId="embedded"
           member={member}
-          models={models}
           onBack={vi.fn()}
           onJumpToBoardSeq={onJumpToBoardSeq}
-          onSendMessage={onSendMessage}
-          onSwitchModel={onSwitchModel}
+          sessionId="sess-1"
         />
       </QueryClientProvider>,
     );
@@ -105,42 +91,122 @@ describe("SwarmMemberTranscript metadata and inline drawer", () => {
     expect(onJumpToBoardSeq).toHaveBeenCalledWith(4);
 
     fireEvent.click(screen.getByRole("button", { name: "Actions" }));
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Member model @web" }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("option", { name: "Claude 4" }));
-    expect(onSwitchModel).toHaveBeenCalledWith({
-      modelRef: { provider: "anthropic", id: "claude-4" },
-      reasoningEffort: null,
-    });
-
-    const input = screen.getByLabelText("Direct message @web");
-    fireEvent.change(input, { target: { value: "Verify edge cases" } });
-    fireEvent.submit(input.closest("form")!);
-    expect(onSendMessage).toHaveBeenCalledWith("Verify edge cases", expect.any(Function));
-  });
-
-  it("renders role=alert inside member detail view when inline drawer mutation fails", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    swarmApi.messageMember.mockRejectedValue(new Error("Member unavailable"));
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <SwarmMembersTab
-          computerId="embedded"
-          inspectedMemberName="web"
-          members={[member]}
-          onInspectMember={vi.fn()}
-          sessionId="sess-1"
-          swarmId="sw-1"
-        />
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Actions" }));
     const input = screen.getByLabelText("Direct message @web");
     fireEvent.change(input, { target: { value: "Ping" } });
     fireEvent.submit(input.closest("form")!);
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
     expect(screen.getByRole("alert")).toHaveTextContent("Member unavailable");
+  });
+
+  it("renders UserActionPanel from activeTurn pendingInput and submits approval via turns.input", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onApprovalResolved = vi.fn();
+    turnsInputApi.mockResolvedValue({});
+    activeTurnApi.mockResolvedValue({
+      activeTurn: {
+        automationInput: null,
+        identity: { sessionId: "sub-web", turnId: "turn-7" },
+        initialMessageId: "msg-1",
+        state: "waitingForInput",
+        cancellationRequested: false,
+        lastEventId: "ev_1",
+        lastEventSeq: 1,
+        lastSequence: 1,
+        messages: [
+          {
+            messageId: "msg-assistant-1",
+            turnId: "turn-7",
+            role: "assistant",
+            status: "inProgress",
+            createdAt: 1,
+            completedAt: null,
+            blocks: [
+              {
+                blockId: "tool-1",
+                status: "inProgress",
+                startedAt: 1,
+                completedAt: null,
+                content: {
+                  type: "toolCall",
+                  data: {
+                    callId: "call-1",
+                    name: "Bash",
+                    arguments: { state: "complete", value: {} },
+                    progress: [],
+                  },
+                },
+              },
+            ],
+          },
+        ],
+        metrics: {
+          modelRounds: 1,
+          toolCalls: 1,
+          toolSuccesses: 0,
+          toolErrors: 0,
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            total_tokens: 0,
+            cache_creation_input_tokens: null,
+            cache_read_input_tokens: null,
+          },
+          context: null,
+          durationMs: null,
+        },
+        notices: [],
+        updatedAt: 1,
+        pendingInput: {
+          type: "userAction",
+          action: {
+            actionId: "act-9",
+            itemId: "tool-1",
+            callId: "call-1",
+            state: "pending",
+            params: {
+              type: "sandboxApproval",
+              params: {
+                toolName: "Bash",
+                reason: "riskyCommand",
+                presentation: { type: "command", command: "pnpm test", cwd: "/tmp/worktrees/wt-web" },
+                availableDecisions: ["allowOnce", "deny"],
+              },
+            },
+          },
+        },
+      },
+      latestEventId: "ev_1",
+      lastCompletedEventSeq: 0,
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SwarmMemberTranscript
+          computerId="embedded"
+          member={{ ...member, activityState: "pausedApproval", pendingTurnId: "turn-7", pendingActionId: "act-9" }}
+          onApprovalResolved={onApprovalResolved}
+          onBack={vi.fn()}
+          sessionId="sess-1"
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("pnpm test")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+
+    await waitFor(() =>
+      expect(turnsInputApi).toHaveBeenCalledWith({
+        identity: { sessionId: "sub-web", turnId: "turn-7" },
+        input: {
+          type: "userActionResponse",
+          actionId: "act-9",
+          response: { type: "sandboxApproval", response: "allowOnce" },
+        },
+        clientRequestId: null,
+      }),
+    );
+    await waitFor(() => expect(onApprovalResolved).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Approval response submitted.")).toBeVisible();
   });
 });

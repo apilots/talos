@@ -371,27 +371,22 @@ async fn aggregate_usage_is_scoped_to_the_requesting_user() {
 #[tokio::test]
 async fn deletion_keeps_recent_and_unfinished_usage() {
     let store = store().await;
-    let mut oldest = update("request-1", StopReason::EndTurn, usage(10, 2));
-    oldest.completed_at_ms = 100;
-    store.record_turn_usage(oldest).await.unwrap();
-
-    let mut another_old = update("request-2", StopReason::EndTurn, usage(20, 3));
-    another_old.session_id = "session-2".to_string();
-    another_old.turn_id = "turn-2".to_string();
-    another_old.completed_at_ms = 150;
-    store.record_turn_usage(another_old).await.unwrap();
-
-    let mut recent = update("request-3", StopReason::EndTurn, usage(30, 4));
-    recent.session_id = "session-3".to_string();
-    recent.turn_id = "turn-3".to_string();
-    recent.completed_at_ms = 300;
-    store.record_turn_usage(recent).await.unwrap();
-
-    let mut unfinished = update("request-4", StopReason::WaitingUserAction, usage(40, 5));
-    unfinished.session_id = "session-4".to_string();
-    unfinished.turn_id = "turn-4".to_string();
-    unfinished.completed_at_ms = 50;
-    store.record_turn_usage(unfinished).await.unwrap();
+    for (index, stop_reason, completed_at, in_tok, out_tok) in [
+        (1, StopReason::EndTurn, 100, 10, 2),
+        (2, StopReason::EndTurn, 150, 20, 3),
+        (3, StopReason::EndTurn, 300, 30, 4),
+        (4, StopReason::WaitingUserAction, 50, 40, 5),
+    ] {
+        let mut row = update(
+            &format!("request-{index}"),
+            stop_reason,
+            usage(in_tok, out_tok),
+        );
+        row.session_id = format!("session-{index}");
+        row.turn_id = format!("turn-{index}");
+        row.completed_at_ms = completed_at;
+        store.record_turn_usage(row).await.unwrap();
+    }
 
     assert_eq!(store.delete_finalized_before(200, 1).await.unwrap(), 1);
     assert_eq!(store.delete_finalized_before(200, 10).await.unwrap(), 1);

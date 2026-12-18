@@ -18,7 +18,7 @@ import {
   GRAPH_NODE_WIDTH,
   type PositionedGraphNode,
 } from "../swarmGraphLayout";
-import type { SwarmMentionEdge } from "../swarmPresentation";
+import { toneDotClass, type SwarmMentionEdge } from "../swarmPresentation";
 
 interface SwarmGraphFlowProps {
   nodes: ReadonlyArray<PositionedGraphNode>;
@@ -47,17 +47,6 @@ function borderToneClass(tone: PositionedGraphNode["tone"]): string {
   return map[tone];
 }
 
-function dotToneClass(tone: PositionedGraphNode["tone"]): string {
-  const map: Record<PositionedGraphNode["tone"], string> = {
-    brand: "bg-brand",
-    success: "bg-success",
-    warning: "bg-warning",
-    danger: "bg-danger",
-    default: "bg-muted",
-  };
-  return map[tone];
-}
-
 function SwarmFlowNode({ id, data }: NodeProps<SwarmFlowNodeType>) {
   return (
     <>
@@ -73,7 +62,7 @@ function SwarmFlowNode({ id, data }: NodeProps<SwarmFlowNodeType>) {
         )}
       >
         <div className="flex items-center justify-center gap-1.5">
-          <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", dotToneClass(data.tone))} />
+          <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", toneDotClass(data.tone))} />
           <span className="truncate font-mono text-[11px] font-medium text-ink">{data.label}</span>
         </div>
         <div className="mt-0.5 flex items-center justify-center gap-1 text-[9px] text-muted">

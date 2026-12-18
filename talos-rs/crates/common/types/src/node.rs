@@ -139,13 +139,7 @@ pub struct CreateNodeRequest {
     #[ts(type = "number")]
     pub credential_expires_at: i64,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct GetNodeRequest {
-    pub node_id: String,
-}
+pub use agent_pb::GetNodeRequest;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -168,14 +162,7 @@ pub struct UpdateNodeRequest {
     pub status: NodeStatus,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub struct RotateCredentialRequest {
-    pub node_id: String,
-    #[ts(type = "number")]
-    pub expires_at: i64,
-}
+pub use agent_pb::RotateCredentialRequest;
 
 /// Selectable Computers for the caller, including the existing shared embedded node.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

@@ -12,6 +12,28 @@ export const BOARD_POST_KINDS: ReadonlyArray<AppProtocol.SwarmBoardPostKind> = [
   "cancel",
 ];
 
+export function deriveBoardFilterOptions(
+  members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
+  posts: ReadonlyArray<AppProtocol.SwarmBoardPost>,
+): { senderOptions: string[]; recipientOptions: string[] } {
+  const senders = new Set<string>(["coordinator", "monitor"]);
+  const recipients = new Set<string>(["all", "coordinator"]);
+  for (const member of members) {
+    senders.add(member.memberName);
+    recipients.add(member.memberName);
+  }
+  for (const post of posts) {
+    senders.add(post.sender);
+    for (const target of post.recipients) {
+      recipients.add(target.replace(/^@/, ""));
+    }
+  }
+  return {
+    senderOptions: [...senders].sort(),
+    recipientOptions: [...recipients].sort(),
+  };
+}
+
 export function filterBoardPosts(
   posts: ReadonlyArray<AppProtocol.SwarmBoardPost>,
   searchQuery: string,
@@ -47,12 +69,13 @@ function linkifyPlainSegment(segment: string): string {
     );
 }
 
+// Preserve fenced code blocks, inline code, and existing markdown links untouched.
+const MASKED_MARKDOWN_TOKENS = /(```[\s\S]*?```|`[^`]*`|\[[^\]]+\]\([^)]+\)|https?:\/\/\S+)/g;
+
 export function linkifyBoardMarkdown(body: string): string {
-  // Preserve fenced code blocks, inline code, and existing markdown links untouched.
-  const tokenPattern = /(```[\s\S]*?```|`[^`]*`|\[[^\]]+\]\([^)]+\)|https?:\/\/\S+)/g;
   let result = "";
   let lastIndex = 0;
-  for (const match of body.matchAll(tokenPattern)) {
+  for (const match of body.matchAll(MASKED_MARKDOWN_TOKENS)) {
     const index = match.index ?? 0;
     if (index > lastIndex) {
       result += linkifyPlainSegment(body.slice(lastIndex, index));
@@ -73,8 +96,7 @@ export function extractReferencedSeqs(
   const excluded = new Set(excludeSeqs);
   const seen = new Set<number>();
   const refs: number[] = [];
-  const tokenPattern = /(```[\s\S]*?```|`[^`]*`|\[[^\]]+\]\([^)]+\)|https?:\/\/\S+)/g;
-  const plain = body.replace(tokenPattern, " ");
+  const plain = body.replace(MASKED_MARKDOWN_TOKENS, " ");
   for (const match of plain.matchAll(/(?:^|[\s([{"'.,:;!?])#(\d+)\b/g)) {
     const seq = Number.parseInt(match[1] ?? "", 10);
     if (Number.isFinite(seq) && seq > 0 && !excluded.has(seq) && !seen.has(seq)) {

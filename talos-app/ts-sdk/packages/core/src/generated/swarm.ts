@@ -14,7 +14,7 @@ export type SwarmBoardPostKind = "brief" | "update" | "question" | "handoff" | "
 
 export type SwarmBoardPostOutcome = "done" | "approved" | "changesRequested" | "blocked" | "stalled" | "failed";
 
-export type SwarmBudget = { maxTotalTokens?: number | null, maxDurationSeconds?: number | null, maxCostMicros?: number | null, };
+export type SwarmBudget = { maxTotalTokens?: number | null, maxDurationSeconds?: number | null, };
 
 export type SwarmPlanMemberSpec = { name: string, role: SwarmMemberRole, workspaceMode: SwarmWorkspaceMode, modelSelection?: ModelSelection | null, ownedPaths: Array<string>, exclusions: Array<string>, responsibility: string, };
 

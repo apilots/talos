@@ -109,7 +109,6 @@ export function ChatSessionTimeline({
               notice.content.type === "swarmCard" ? (
                 <SwarmCard
                   notice={notice.content.data}
-                  sessionId={sessionId}
                   onOpenSwarm={
                     sessionId
                       ? (swarmId) => openWorkspaceWindow({ kind: "swarm", sessionId, swarmId })

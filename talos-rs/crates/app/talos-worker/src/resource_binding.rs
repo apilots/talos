@@ -15,7 +15,6 @@ struct BoundResources {
     invocation_id: String,
     node_id: String,
     product: TalosWorkerResources,
-    swarm_control: Option<Arc<dyn talos_tools::SwarmControl>>,
     swarm_role: talos_tools::SwarmToolRole,
 }
 
@@ -51,22 +50,11 @@ type LocalResolver = Arc<
         + Send
         + Sync,
 >;
-type LocalSwarmResolver = Arc<
-    dyn Fn(
-            AgentSessionContext,
-        ) -> talos_agent::AgentFuture<
-            'static,
-            TalosResult<Option<Arc<dyn talos_tools::SwarmControl>>>,
-        > + Send
-        + Sync,
->;
 #[derive(Clone)]
 pub(crate) struct ResourceBindings {
     history: Arc<crate::execution_history::WorkerExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
-    local_swarm: Arc<RwLock<Option<LocalSwarmResolver>>>,
-    swarm_control: Arc<RwLock<Option<Arc<dyn talos_tools::SwarmControl>>>>,
     remote: Arc<RwLock<Option<AgentSessionDataClient>>>,
 }
 impl ResourceBindings {
@@ -75,8 +63,6 @@ impl ResourceBindings {
             history,
             active: Arc::default(),
             local: Arc::default(),
-            local_swarm: Arc::default(),
-            swarm_control: Arc::default(),
             remote: Arc::default(),
         }
     }
@@ -105,7 +91,7 @@ impl ResourceBindings {
                     images: resources.product.tool_image_store,
                     control: resources.product.agent_control,
                     automation: resources.product.automation_control,
-                    swarm: resources.swarm_control,
+                    swarm: resources.product.swarm_control,
                     swarm_role: resources.swarm_role,
                 }),
             }))
@@ -140,20 +126,7 @@ impl ResourceBindings {
             let client = remote.for_invocation(auth.clone(), context, caller.cloned())?;
             client_resources(client)
         };
-        let local_swarm = self
-            .local_swarm
-            .read()
-            .expect("Worker resource lock poisoned")
-            .clone();
-        let swarm_control = if let Some(local_swarm) = local_swarm {
-            local_swarm(context.clone()).await?
-        } else {
-            self.swarm_control
-                .read()
-                .expect("Worker resource lock poisoned")
-                .clone()
-        };
-        let swarm_role = match &swarm_control {
+        let swarm_role = match &resources.swarm_control {
             Some(control) => control.session_role(&context.session_id).await?,
             None => talos_tools::SwarmToolRole::Hidden,
         };
@@ -166,14 +139,12 @@ impl ResourceBindings {
                 "Session resource invocation is already active",
             ));
         }
-        talos_tools::get_session_tool_state(&context.session_id).set_swarm_role(Some(swarm_role));
         active.insert(
             key.clone(),
             BoundResources {
                 invocation_id: id.clone(),
                 node_id: auth.node_id.clone(),
                 product: resources,
-                swarm_control,
                 swarm_role,
             },
         );
@@ -252,7 +223,6 @@ impl Drop for ResourceGuard {
             .is_some_and(|resources| resources.invocation_id == self.id)
         {
             active.remove(&self.key);
-            talos_tools::get_session_tool_state(&self.key.1).set_swarm_role(None);
         }
     }
 }
@@ -309,34 +279,6 @@ impl TalosWorker {
             .write()
             .expect("Worker resource lock poisoned") = Some(Arc::new(resolver));
     }
-
-    /// Install a shared Swarm collaboration port for local Worker invocations.
-    pub fn set_swarm_control(&self, control: Arc<dyn talos_tools::SwarmControl>) {
-        *self
-            .resource_bindings
-            .swarm_control
-            .write()
-            .expect("Worker resource lock poisoned") = Some(control);
-    }
-
-    /// Install an invocation-scoped Swarm collaboration port resolver.
-    pub fn use_local_swarm_control(
-        &self,
-        resolver: impl Fn(
-                AgentSessionContext,
-            ) -> talos_agent::AgentFuture<
-                'static,
-                TalosResult<Option<Arc<dyn talos_tools::SwarmControl>>>,
-            > + Send
-            + Sync
-            + 'static,
-    ) {
-        *self
-            .resource_bindings
-            .local_swarm
-            .write()
-            .expect("Worker resource lock poisoned") = Some(Arc::new(resolver));
-    }
     pub(crate) fn use_remote_resource_rpc(&self, client: AgentSessionDataClient) {
         *self
             .resource_bindings
@@ -352,6 +294,7 @@ fn client_resources(client: AgentSessionDataClient) -> TalosWorkerResources {
         tool_image_store: shared.clone(),
         agent_control: Some(shared.clone()),
         automation_control: Some(shared),
+        swarm_control: None,
     }
 }
 

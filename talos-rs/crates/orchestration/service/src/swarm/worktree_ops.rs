@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use futures_util::StreamExt;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
 use talos_store::swarm::{
@@ -11,43 +10,22 @@ use talos_store::swarm::{
 use talos_types::{
     GitPlacement, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmControlResult, SwarmEvidence,
     SwarmLandingEvidence, SwarmMemberActivityState, SwarmWorkspaceMode, WorktreeCommand,
-    WorktreeLandResult, WorktreeResult, WorktreeUpdate,
+    WorktreeLandResult, WorktreeResult,
 };
 
 use super::member_ops::now_ts;
-use super::templates::{lookup_member_name, SwarmRoleTemplate};
-use super::tool_actions::SwarmCaller;
+use super::templates::lookup_member_name;
 use super::SwarmService;
 
 impl SwarmService {
     pub(super) async fn handle_land_action(
         &self,
-        caller: SwarmCaller,
+        swarm: &SwarmRecord,
+        coord_session: &SessionRecord,
         raw_member_name: &str,
         commit_message: Option<String>,
     ) -> TalosResult<SwarmControlResult> {
-        let (swarm, caller_session, root_session, sender) = match caller {
-            SwarmCaller::Coordinator { swarm, session } => {
-                (swarm, session.clone(), session, "coordinator".to_owned())
-            }
-            SwarmCaller::Member {
-                swarm,
-                member,
-                session,
-            } => {
-                if !SwarmRoleTemplate::for_role(member.role).can_land {
-                    return Err(TalosError::new(
-                        ErrorCode::PermissionDenied,
-                        "Only the Coordinator or Integrator role can land member worktrees.",
-                    ));
-                }
-                let root = self
-                    .load_required_session(&swarm.coordinator_session_id)
-                    .await?;
-                (swarm, session, root, member.member_name)
-            }
-        };
-        Self::require_active_swarm(&swarm)?;
+        Self::require_active_swarm(swarm)?;
         let name = lookup_member_name(raw_member_name);
         let member = self.load_required_member(&swarm.swarm_id, &name).await?;
         if member.activity_state == SwarmMemberActivityState::Removed {
@@ -57,16 +35,10 @@ impl SwarmService {
             ));
         }
         let landed = self
-            .land_member_worktree(&caller_session, &root_session, &swarm.swarm_id, &member)
+            .land_member_worktree(coord_session, &swarm.swarm_id, &member)
             .await?;
         self.store
-            .update_member_worktree(
-                &swarm.swarm_id,
-                &member.member_name,
-                None,
-                None,
-                Some(&landed.target_rev),
-            )
+            .set_member_landed_rev(&swarm.swarm_id, &member.member_name, &landed.target_rev)
             .await?;
         let landing = SwarmLandingEvidence {
             author_member: member.member_name.clone(),
@@ -92,7 +64,7 @@ impl SwarmService {
             .store
             .append_board_post(AppendBoardPostParams {
                 swarm_id: swarm.swarm_id.clone(),
-                sender,
+                sender: "coordinator".into(),
                 recipients: vec!["@all".into()],
                 kind: SwarmBoardPostKind::Landing,
                 outcome: Some(SwarmBoardPostOutcome::Done),
@@ -109,7 +81,7 @@ impl SwarmService {
             .await?;
         self.wake();
         Ok(SwarmControlResult::Land {
-            swarm_id: swarm.swarm_id,
+            swarm_id: swarm.swarm_id.clone(),
             member_name: member.member_name,
             landing,
             post_seq: post.seq,
@@ -171,18 +143,11 @@ impl SwarmService {
         child_session: &SessionRecord,
         swarm_id: &str,
     ) -> TalosResult<Option<String>> {
-        let mut target_record = child_session.clone();
-        if let Some(root_dir) = self
-            .sessions
-            .resolve_working_directory(root_session)
-            .await?
-        {
-            target_record.current_directory = Some(root_dir);
-        }
         let op_id = format!("swarm_place_{swarm_id}_{}", child_session.id);
         let result = self
-            .run_worktree_command(
-                &target_record,
+            .run_worktree_with_root_dir(
+                root_session,
+                child_session,
                 WorktreeCommand::Place {
                     placement: GitPlacement::CreateWorktree { base_ref: None },
                 },
@@ -196,8 +161,7 @@ impl SwarmService {
 
     async fn land_member_worktree(
         &self,
-        caller_session: &SessionRecord,
-        root_session: &SessionRecord,
+        coord_session: &SessionRecord,
         swarm_id: &str,
         member: &SwarmMemberRecord,
     ) -> TalosResult<WorktreeLandResult> {
@@ -219,27 +183,17 @@ impl SwarmService {
                 ),
             )
         })?;
-        let mut target_record = caller_session.clone();
-        if caller_session.id != root_session.id {
-            if let Some(root_dir) = self
-                .sessions
-                .resolve_working_directory(root_session)
-                .await?
-            {
-                target_record.current_directory = Some(root_dir);
-            }
-        }
         let op_id = format!(
             "swarm_land_{swarm_id}_{}_{}",
             member.member_name,
             uuid::Uuid::now_v7().simple()
         );
         let result = self
-            .run_worktree_command(
-                &target_record,
+            .run_worktree_with_root_dir(
+                coord_session,
+                coord_session,
                 WorktreeCommand::Land {
                     checkout: PathBuf::from(checkout),
-                    target_branch_or_rev: None,
                 },
                 op_id,
             )
@@ -278,21 +232,14 @@ impl SwarmService {
                 "Member worktree has not been landed; land changes or pass force_discard to remove.",
             ));
         };
-        let mut target_record = child_session.clone();
-        if let Some(root_dir) = self
-            .sessions
-            .resolve_working_directory(root_session)
-            .await?
-        {
-            target_record.current_directory = Some(root_dir);
-        }
         let op_id = format!(
             "swarm_rm_{swarm_id}_{}_{}",
             member.member_name,
             uuid::Uuid::now_v7().simple()
         );
-        self.run_worktree_command(
-            &target_record,
+        self.run_worktree_with_root_dir(
+            root_session,
+            child_session,
             WorktreeCommand::Remove {
                 checkout: PathBuf::from(checkout),
                 delete_branch: false,
@@ -318,6 +265,7 @@ impl SwarmService {
         };
         let canonical_root = tokio::fs::canonicalize(&root_dir).await.unwrap_or(root_dir);
         let listed = self
+            .sessions
             .run_worktree_command(root_session, WorktreeCommand::List, String::new())
             .await?;
         Ok(listed
@@ -327,24 +275,25 @@ impl SwarmService {
             .and_then(|entry| entry.branch))
     }
 
-    pub(super) async fn run_worktree_command(
+    pub(super) async fn run_worktree_with_root_dir(
         &self,
-        record: &SessionRecord,
+        root_session: &SessionRecord,
+        target_session: &SessionRecord,
         command: WorktreeCommand,
         operation_id: String,
     ) -> TalosResult<WorktreeResult> {
-        let mut updates = self
-            .sessions
-            .worktree_updates(record, command, operation_id)
-            .await?;
-        while let Some(update) = updates.next().await {
-            if let WorktreeUpdate::Completed(result) = update? {
-                return Ok(result);
+        let mut target_record = target_session.clone();
+        if target_session.id != root_session.id {
+            if let Some(root_dir) = self
+                .sessions
+                .resolve_working_directory(root_session)
+                .await?
+            {
+                target_record.current_directory = Some(root_dir);
             }
         }
-        Err(TalosError::new(
-            ErrorCode::ServiceUnavailable,
-            "Worker worktree operation ended without a result.",
-        ))
+        self.sessions
+            .run_worktree_command(&target_record, command, operation_id)
+            .await
     }
 }

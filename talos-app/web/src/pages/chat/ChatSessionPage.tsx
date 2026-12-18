@@ -212,8 +212,8 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
             autoScroll.preserveHistoryPosition();
             void sessionHistoryQuery.fetchNextPage();
           }}
-          renderTurnActions={!agentRef && session?.sessionKind === "standard"
-            ? (turnId) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} />
+          renderTurnActions={!agentRef && session?.sessionKind === "standard" && session.modelSelection?.agentOptions == null
+            ? (turnId, standalone) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} standalone={standalone} />
             : undefined}
           canRetryResponse={canRetryResponse}
           contentRef={autoScroll.contentRef}
@@ -281,7 +281,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
       </div> : null}
       <div className={view === "conversation" ? "mt-4 shrink-0" : "hidden"}>
         <div className={agentRef ? "agent-composer-slot" : "mx-auto w-full max-w-[920px] px-7 pb-5"}>
-          {!talo && !agentRef && Boolean(sessionId) ? (
+          {!agentRef && session?.sessionKind === "standard" ? (
             <SwarmComposerTodoBar
               sessionId={sessionId}
               onOpenSwarm={(swarmId) => openWorkspaceWindow({ kind: "swarm", sessionId, swarmId })}

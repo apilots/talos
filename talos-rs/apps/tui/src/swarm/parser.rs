@@ -1,6 +1,14 @@
 //! Pure argument parsing for `/swarm` subcommands.
 
-use super::SwarmBoardFilter;
+/// Active filter and cursor parameters for `/swarm board`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SwarmBoardFilter {
+    pub(crate) after_seq: Option<u64>,
+    pub(crate) before_seq: Option<u64>,
+    pub(crate) limit: Option<u32>,
+    pub(crate) sender: Option<String>,
+    pub(crate) recipient: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SwarmSubcommand {

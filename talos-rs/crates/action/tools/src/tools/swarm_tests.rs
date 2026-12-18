@@ -2,8 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 use talos_types::{
-    ModelRef, ModelSelection, SwarmBoardListResponse, SwarmBoardPost, SwarmBoardPostKind,
-    SwarmBoardPostOutcome, SwarmMemberRole, SwarmWorkspaceMode,
+    AgentCaller, ModelRef, ModelSelection, SwarmBoardListResponse, SwarmBoardPost,
+    SwarmBoardPostArgs, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmBoardReadArgs,
+    SwarmManagementAction, SwarmMemberRole, SwarmWorkspaceMode,
 };
 
 use super::*;
@@ -59,7 +60,7 @@ async fn swarm_management_variants_forward_trusted_caller_and_actions() {
         provider: "anthropic".into(),
         id: "claude-sonnet".into(),
     });
-    let cases = [
+    let cases: [(Value, SwarmAction); 7] = [
         (
             json!({
                 "type": "planPreview",
@@ -67,7 +68,7 @@ async fn swarm_management_variants_forward_trusted_caller_and_actions() {
                 "successCriteria": ["green nextest"],
                 "maxConcurrency": 4
             }),
-            SwarmAction::PlanPreview {
+            SwarmManagementAction::PlanPreview {
                 objective: "Ship Wave 2".into(),
                 success_criteria: vec!["green nextest".into()],
                 members: Vec::new(),
@@ -75,7 +76,8 @@ async fn swarm_management_variants_forward_trusted_caller_and_actions() {
                 budget: None,
                 cost_warning: None,
                 rationale: None,
-            },
+            }
+            .into(),
         ),
         (
             json!({
@@ -86,7 +88,7 @@ async fn swarm_management_variants_forward_trusted_caller_and_actions() {
                 "ownedPaths": ["src/parser.rs"],
                 "brief": "Implement parser"
             }),
-            SwarmAction::Add {
+            SwarmManagementAction::Add {
                 name: "parser".into(),
                 count: None,
                 role: Some(SwarmMemberRole::Worker),
@@ -98,44 +100,52 @@ async fn swarm_management_variants_forward_trusted_caller_and_actions() {
                 dod: Vec::new(),
                 checks: Vec::new(),
                 brief: "Implement parser".into(),
-            },
+            }
+            .into(),
         ),
-        (json!({"type": "status"}), SwarmAction::Status {}),
+        (
+            json!({"type": "status"}),
+            SwarmManagementAction::Status {}.into(),
+        ),
         (
             json!({
                 "type": "model",
                 "memberName": "parser",
                 "modelSelection": serde_json::to_value(&model_selection).unwrap()
             }),
-            SwarmAction::Model {
+            SwarmManagementAction::Model {
                 member_name: "parser".into(),
                 model_selection,
-            },
+            }
+            .into(),
         ),
         (
             json!({"type": "land", "memberName": "parser", "commitMessage": "Merge parser"}),
-            SwarmAction::Land {
+            SwarmManagementAction::Land {
                 member_name: "parser".into(),
                 commit_message: Some("Merge parser".into()),
-            },
+            }
+            .into(),
         ),
         (
             json!({"type": "kill", "memberName": "parser", "forceDiscard": false}),
-            SwarmAction::Kill {
+            SwarmManagementAction::Kill {
                 member_name: "parser".into(),
                 force_discard: false,
-            },
+            }
+            .into(),
         ),
         (
             json!({"type": "complete", "summary": "All verified", "skippedChecks": ["e2e"]}),
-            SwarmAction::Complete {
+            SwarmManagementAction::Complete {
                 summary: "All verified".into(),
                 failed: false,
                 failed_checks: Vec::new(),
                 skipped_checks: vec!["e2e".into()],
                 open_blockers: Vec::new(),
                 evidence: None,
-            },
+            }
+            .into(),
         ),
     ];
 
@@ -174,7 +184,6 @@ async fn board_post_and_board_read_dispatch_through_registry_without_sandbox_pro
     let post_control = recording(SwarmControlResult::BoardPost {
         post: sample_post(4, "Ready for review".into()),
     });
-    registry.set_swarm_control(post_control.clone());
 
     let post_call = registry
         .build_function_invocation(
@@ -192,7 +201,8 @@ async fn board_post_and_board_read_dispatch_through_registry_without_sandbox_pro
     let context = registry
         .build_context("member-session-1", "user-1", None)
         .with_turn_id("member-turn-2")
-        .with_agent_id("default");
+        .with_agent_id("default")
+        .with_swarm_control(post_control.clone());
     let ToolDispatchOutcome::Executed { payload } = registry
         .execute_invocation_with_context(post_call, context)
         .await
@@ -213,14 +223,15 @@ async fn board_post_and_board_read_dispatch_through_registry_without_sandbox_pro
                 agent_id: "default".into(),
             },
             call_id: "call-post".into(),
-            action: SwarmAction::BoardPost {
+            action: SwarmBoardPostArgs {
                 recipients: vec!["@verifier".into()],
                 kind: SwarmBoardPostKind::Handoff,
                 outcome: Some(SwarmBoardPostOutcome::Done),
                 reply_to_seq: Some(1),
                 body: "Ready for review".into(),
                 evidence: None,
-            },
+            }
+            .into(),
         }]
     );
 
@@ -255,10 +266,24 @@ async fn board_post_and_board_read_dispatch_through_registry_without_sandbox_pro
         payload.structured_content().unwrap()["operation"],
         "boardRead"
     );
-    assert_eq!(post_control.requests.lock().unwrap().len(), 1);
     assert_eq!(
-        read_control.requests.lock().unwrap()[0].call_id,
-        "call-read"
+        *read_control.requests.lock().unwrap(),
+        vec![SwarmToolRequest {
+            caller: AgentCaller {
+                session_id: "member-session-1".into(),
+                turn_id: "member-turn-2".into(),
+                agent_id: "default".into(),
+            },
+            call_id: "call-read".into(),
+            action: SwarmBoardReadArgs {
+                after_seq: Some(1),
+                before_seq: None,
+                limit: Some(20),
+                sender: None,
+                recipient: Some("@verifier".into()),
+            }
+            .into(),
+        }]
     );
 }
 
@@ -293,7 +318,7 @@ async fn rejects_spoofed_caller_fields_board_variants_on_swarm_and_missing_runti
             .execute_invocation_with_context(call, runtime_context(control.clone()))
             .await
             .unwrap_err();
-        assert!(failure.error().is_code(ErrorCode::InvalidRequest));
+        assert!(failure.error().is_code(ErrorCode::ToolExecutionFailed));
     }
     assert!(control.requests.lock().unwrap().is_empty());
 

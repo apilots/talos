@@ -7,7 +7,6 @@ import { swarmStatusTone } from "../swarmPresentation";
 
 interface SwarmCardProps {
   notice: AppProtocol.SwarmCardNotice;
-  sessionId?: string;
   onOpenSwarm?: (swarmId: string) => void;
 }
 

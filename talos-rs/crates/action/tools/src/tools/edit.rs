@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 
+use crate::r#trait::json_schema_for;
 use crate::runtimes::fs_diff::{build_file_diff_item, FileDiffInput};
 use crate::runtimes::fs_edit::{run, EditFileRequest};
 use crate::spec::ToolBehaviorFlags;
@@ -20,47 +21,11 @@ impl Tool for EditTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["path", "old_string", "new_string"],
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Absolute path or workspace-relative path to the file to edit."
-                },
-                "file_path": {
-                    "type": "string",
-                    "description": "Legacy alias for path."
-                },
-                "old_string": {
-                    "type": "string",
-                    "description": "Exact text to replace."
-                },
-                "new_string": {
-                    "type": "string",
-                    "description": "Replacement text."
-                },
-                "find": {
-                    "type": "string",
-                    "description": "Legacy alias for old_string."
-                },
-                "replace": {
-                    "type": "string",
-                    "description": "Legacy alias for new_string."
-                },
-                "replace_all": {
-                    "type": "boolean",
-                    "description": "Replace all occurrences instead of requiring a single exact match."
-                }
-            }
-        }))
+        Some(json_schema_for::<EditFileRequest>())
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            destructive: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::destructive()
     }
 
     fn sandbox_operation(&self) -> Option<ToolSandboxOperationKind> {
@@ -105,34 +70,7 @@ impl Tool for EditTool {
 
 fn parse_edit_request(input: &Value) -> TalosResult<EditFileRequest> {
     let request: EditFileRequest = crate::decode_tool_request(input.clone(), "edit")?;
-
-    if request.path.is_none() && request.file_path.is_none() {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "path is required".to_string(),
-        ));
-    }
-    let old_string = request.find.as_deref().or(request.old_string.as_deref());
-    if old_string.is_none() {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "find/old_string is required".to_string(),
-        ));
-    }
-    let new_string = request.replace.as_deref().or(request.new_string.as_deref());
-    if new_string.is_none() {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "replace/new_string is required".to_string(),
-        ));
-    }
-    if old_string == new_string {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "old_string and new_string must differ".to_string(),
-        ));
-    }
-
+    request.validated(talos_error::ErrorCode::InvalidRequest)?;
     Ok(request)
 }
 

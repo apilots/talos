@@ -106,7 +106,6 @@ fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
         caller: None,
         command: WorktreeCommand::Land {
             checkout: "/linked".into(),
-            target_branch_or_rev: Some("main".into()),
         },
     };
     let encoded = encode_worktree_request(land_request.clone()).unwrap();

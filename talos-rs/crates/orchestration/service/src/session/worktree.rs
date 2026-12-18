@@ -11,19 +11,17 @@ impl SessionService {
         command: WorktreeCommand,
         operation_id: String,
     ) -> TalosResult<agent_protocol::WorktreeUpdateStream> {
-        let directory = self.resolve_unbound_directory(record).await?;
-        self.worker_environment(&record.execution_node_id, &record.user_id)
-            .await?
-            .worktree(
-                Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
-                WorktreeRequest {
-                    session_id: record.id.clone(),
-                    operation_id,
-                    directory,
-                    caller: None,
-                    command,
-                },
-            )
+        self.worktree_updates_for_session(record.id.clone(), record, command, operation_id)
+            .await
+    }
+
+    pub(crate) async fn run_worktree_command(
+        &self,
+        record: &SessionRecord,
+        command: WorktreeCommand,
+        operation_id: String,
+    ) -> TalosResult<talos_types::WorktreeResult> {
+        self.run_worktree_command_for_session(record.id.clone(), record, command, operation_id)
             .await
     }
 
@@ -49,7 +47,7 @@ impl SessionService {
         command: WorktreeCommand,
     ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
         if let Some(binding) = self
-            .read_session_worktree_binding(&record.id, record, command.clone())
+            .read_session_worktree_binding(record.id.clone(), record, command.clone())
             .await?
         {
             return Ok(Some(binding));
@@ -61,11 +59,11 @@ impl SessionService {
         {
             if let Some(root_record) = self.load_record(tree_root_session_id).await? {
                 return self
-                    .read_session_worktree_binding(&root_record.id, &root_record, command)
+                    .read_session_worktree_binding(root_record.id.clone(), &root_record, command)
                     .await;
             }
             return self
-                .read_session_worktree_binding(tree_root_session_id, record, command)
+                .read_session_worktree_binding(tree_root_session_id.clone(), record, command)
                 .await;
         }
         Ok(None)
@@ -73,34 +71,58 @@ impl SessionService {
 
     async fn read_session_worktree_binding(
         &self,
-        session_id: &str,
+        session_id: String,
         record: &SessionRecord,
         command: WorktreeCommand,
     ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
-        use futures_util::StreamExt;
+        Ok(self
+            .run_worktree_command_for_session(session_id, record, command, String::new())
+            .await?
+            .binding)
+    }
+
+    async fn worktree_updates_for_session(
+        &self,
+        session_id: String,
+        record: &SessionRecord,
+        command: WorktreeCommand,
+        operation_id: String,
+    ) -> TalosResult<agent_protocol::WorktreeUpdateStream> {
         let directory = self.resolve_unbound_directory(record).await?;
-        let mut updates = self
-            .worker_environment(&record.execution_node_id, &record.user_id)
+        self.worker_environment(&record.execution_node_id, &record.user_id)
             .await?
             .worktree(
                 Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
                 WorktreeRequest {
-                    session_id: session_id.to_owned(),
-                    operation_id: String::new(),
+                    session_id,
+                    operation_id,
                     directory,
                     caller: None,
                     command,
                 },
             )
+            .await
+    }
+
+    async fn run_worktree_command_for_session(
+        &self,
+        session_id: String,
+        record: &SessionRecord,
+        command: WorktreeCommand,
+        operation_id: String,
+    ) -> TalosResult<talos_types::WorktreeResult> {
+        use futures_util::StreamExt;
+        let mut updates = self
+            .worktree_updates_for_session(session_id, record, command, operation_id)
             .await?;
         while let Some(update) = updates.next().await {
             if let talos_types::WorktreeUpdate::Completed(result) = update? {
-                return Ok(result.binding);
+                return Ok(result);
             }
         }
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker checkout resolution ended without a result.",
+            "Worker worktree operation ended without a result.",
         ))
     }
 }

@@ -3,8 +3,8 @@
 use talos_error::ErrorCode;
 use talos_storage::Storage;
 use talos_types::{
-    SwarmAction, SwarmBoardListRequest, SwarmControlResult, SwarmGetRequest, SwarmStartRequest,
-    SwarmWorkspaceMode,
+    SwarmBoardListRequest, SwarmControlResult, SwarmGetRequest, SwarmManagementAction,
+    SwarmStartRequest, SwarmWorkspaceMode,
 };
 
 use super::test_fixture::{git, sample_plan_action, tool_req, SwarmTestFixture};
@@ -12,8 +12,8 @@ use crate::Actor;
 
 const COORD: &str = "coord-rollback";
 
-fn add_two_worktree_shards() -> SwarmAction {
-    SwarmAction::Add {
+fn add_two_worktree_shards() -> SwarmManagementAction {
+    SwarmManagementAction::Add {
         name: "shard".into(),
         count: Some(2),
         role: None,

@@ -1,5 +1,5 @@
 use super::*;
-use talos_store::swarm::DatabaseSwarmStore;
+use talos_store::swarm::SwarmStore;
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardListResponse, SwarmCancelRequest, SwarmCancelResponse,
     SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmResumeRequest,
@@ -14,7 +14,7 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
         .unwrap();
     state
         .app
-        .install_session_swarm(Arc::new(DatabaseSwarmStore::new(storage)))
+        .install_session_swarm(Arc::new(SwarmStore::new(storage)))
         .unwrap();
 
     let start_resp = post_json(

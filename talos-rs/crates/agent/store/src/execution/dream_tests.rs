@@ -24,40 +24,10 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
         .await
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
-    store
-        .append(
-            &session(),
-            vec![event(
-                2,
-                AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
-                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-                }),
-            )],
-            &checkpoint(2),
-            Some(AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
-        )
-        .await
-        .unwrap();
+    finish_turn(&store, &session(), "turn", 2).await;
     let formation = DreamMemoryFormation {
         covers_until_seq: None,
-        model_usage: agent_protocol::AgentMemoryModelUsage {
-            request_id: "stable-worker-call".into(),
-            model_ref: talos_types::ModelRef {
-                provider: "worker".into(),
-                id: "inner".into(),
-            },
-            usage: talos_types::TokenUsage {
-                input_tokens: 2,
-                output_tokens: 1,
-                total_tokens: 3,
-                ..Default::default()
-            },
-            completed_at: 100,
-            timezone: "Asia/Shanghai".into(),
-        },
+        model_usage: test_model_usage("stable-worker-call", "worker", "inner", 100),
         failure: Some(
             TalosError::new(
                 ErrorCode::ServiceUnavailable,

@@ -4,12 +4,13 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::TalosResult;
 use talos_llm_provider::http::{
-    insert_talos_headers, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
+    build_json_headers, endpoint_url, AuthHeaderMode, ClientHeaders, ModelHttpContext,
+    ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
-    protocols::responses as responses_protocol, validate_standard_inline_attachments, Attachment,
-    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
-    ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::{responses as responses_protocol, wire_effort},
+    validate_standard_inline_attachments, Attachment, AttachmentUsage, ChatRequest, ChatResponse,
+    ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, ProviderHttpTimeouts,
 };
 use tracing::info;
 
@@ -33,17 +34,9 @@ impl OpenAIConfig {
             default_model: "gpt-5.5".to_string(),
         }
     }
-
-    pub fn with_base_url(mut self, url: impl Into<String>) -> Self {
-        self.base_url = url.into();
-        self
-    }
-
-    pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
-        self.default_model = model.into();
-        self
-    }
 }
+
+talos_llm_provider::impl_http_config_builders!(OpenAIConfig, base_url, default_model);
 
 /// OpenAI LLM provider.
 pub struct OpenAIProvider {
@@ -54,21 +47,14 @@ pub struct OpenAIProvider {
 talos_llm_provider::impl_provider_http!(OpenAIProvider, OpenAIConfig, "openai", Client::builder);
 
 impl OpenAIProvider {
-    fn build_headers(&self) -> header::HeaderMap {
-        let mut headers = header::HeaderMap::new();
-        if !self.config.api_key.is_empty() {
-            headers.insert(
-                header::AUTHORIZATION,
-                header::HeaderValue::from_str(&format!("Bearer {}", self.config.api_key)).unwrap(),
-            );
-        }
-        headers.insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        insert_talos_headers(&mut headers, env!("CARGO_PKG_VERSION"));
-
-        headers
+    fn build_headers(&self) -> TalosResult<header::HeaderMap> {
+        build_json_headers(
+            AuthHeaderMode::Bearer,
+            Some(&self.config.api_key),
+            "OpenAI",
+            env!("CARGO_PKG_VERSION"),
+            ClientHeaders::Talos,
+        )
     }
 
     fn responses_request(
@@ -100,25 +86,13 @@ impl OpenAIProvider {
     }
 
     fn responses_url(&self) -> String {
-        let base_url = self.config.base_url.trim_end_matches('/');
-        format!("{base_url}/responses")
-    }
-
-    fn convert_reasoning_effort(effort: ReasoningEffort) -> String {
-        match effort {
-            ReasoningEffort::Light => "low",
-            ReasoningEffort::Medium => "medium",
-            ReasoningEffort::High => "high",
-            ReasoningEffort::XHigh => "xhigh",
-            ReasoningEffort::Max => "max",
-        }
-        .to_string()
+        endpoint_url(&self.config.base_url, "responses")
     }
 
     fn effective_reasoning_effort(request: &ChatRequest) -> Option<String> {
         request
             .reasoning_effort
-            .map(Self::convert_reasoning_effort)
+            .map(|effort| wire_effort(effort).to_owned())
             .or_else(|| {
                 // GPT-6 Sol supports "none"; GPT-6.1 Sol is a distinct model that requires reasoning.
                 matches!(
@@ -150,13 +124,16 @@ impl OpenAIProvider {
             protocol: LlmProtocol::Responses,
             stream,
         };
-        let request = self.clients.post_json(
-            self.responses_url(),
-            self.build_headers(),
-            &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
-            context,
-        );
-        request.send_accepted("OpenAI").await
+        self.clients
+            .send_json(
+                self.responses_url(),
+                self.build_headers()?,
+                &body,
+                &request_parameters,
+                context,
+                "OpenAI",
+            )
+            .await
     }
 }
 
@@ -181,11 +158,6 @@ impl LlmProvider for OpenAIProvider {
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         info!("Sending chat request to OpenAI API");
-        self.send_responses(request).await
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        info!("Sending tool-aware chat request to OpenAI API");
         self.send_responses(request).await
     }
 

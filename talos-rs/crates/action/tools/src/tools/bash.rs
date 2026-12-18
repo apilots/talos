@@ -1,25 +1,28 @@
 use async_trait::async_trait;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_tools_sandbox::{SandboxCapability, ToolSandboxOperationKind};
 use talos_types::talos::{TalosContentItem, TalosToolTaskStatus};
 
+use crate::output::serialize_tool_value;
 use crate::runtimes::bash::{
     run_bash_command_with_policy, BashCommandRequest, BashRunStatus, SandboxPermissions,
 };
 use crate::spec::{ToolBehaviorFlags, ToolVisibility};
-use crate::{Tool, ToolContext, ToolOutputPayload};
+use crate::{json_schema_for, Tool, ToolContext, ToolOutputPayload};
 
 pub struct BashTool;
 
 const DEFAULT_BASH_TIMEOUT_MS: u64 = 120_000;
 const BASH_TIMEOUT_RESULT_GRACE_MS: u64 = 250;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct BashInput {
     command: String,
     #[serde(default)]
+    #[schemars(range(min = 1))]
     timeout: Option<u64>,
     #[serde(default)]
     description: Option<String>,
@@ -46,24 +49,11 @@ impl Tool for BashTool {
     }
 
     fn parameters_schema(&self) -> Option<Value> {
-        Some(serde_json::json!({
-            "type": "object",
-            "required": ["command"],
-            "properties": {
-                "command": { "type": "string" },
-                "timeout": { "type": "integer", "minimum": 1 },
-                "description": { "type": "string" },
-                "dangerously_disable_sandbox": { "type": "boolean" },
-                "workdir": { "type": "string" }
-            }
-        }))
+        Some(json_schema_for::<BashInput>())
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            destructive: true,
-            ..Default::default()
-        }
+        ToolBehaviorFlags::destructive()
     }
 
     output_budget!(32 * 1024, preview_lines = 60, persist = true);
@@ -116,12 +106,7 @@ impl Tool for BashTool {
         }
         policy.max_inline_bytes -= 2048;
         let response = run_bash_command_with_policy(&request, &context, policy).await?;
-        let mut structured = serde_json::to_value(&response).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("serialize Bash response: {}", err),
-            )
-        })?;
+        let mut structured = serialize_tool_value(&response, "serialize Bash response")?;
         let status = match response.status {
             BashRunStatus::Running => TalosToolTaskStatus::Running,
             BashRunStatus::TimedOut => TalosToolTaskStatus::TimedOut,

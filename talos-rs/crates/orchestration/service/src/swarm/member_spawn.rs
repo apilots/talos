@@ -172,22 +172,15 @@ impl SwarmService {
         child: &SessionRecord,
         checkout: &str,
     ) -> TalosResult<()> {
-        let mut target_record = child.clone();
-        if let Some(root_dir) = self
-            .sessions
-            .resolve_working_directory(batch.coord_session)
-            .await?
-        {
-            target_record.current_directory = Some(root_dir);
-        }
         let op_id = format!(
             "swarm_rollback_{}_{}_{}",
             batch.swarm_id,
             child.id,
             uuid::Uuid::now_v7().simple()
         );
-        self.run_worktree_command(
-            &target_record,
+        self.run_worktree_with_root_dir(
+            batch.coord_session,
+            child,
             WorktreeCommand::Remove {
                 checkout: PathBuf::from(checkout),
                 delete_branch: false,

@@ -69,7 +69,7 @@ pub(in crate::session) async fn stage_rebuild(
         ));
     }
     for fact in &params.page.events {
-        tx.execute("INSERT INTO worker_projection_rebuild_events(request_id,worker_offset,fact_json) VALUES (?,?,?)", &[request_id,&fact.cursor.offset.to_string(),&encode(fact)?]).await?;
+        tx.execute("INSERT INTO worker_projection_rebuild_events(request_id,worker_offset,fact_json) VALUES (?,?,?)", &[request_id,&fact.cursor.offset.to_string(),&encode_json(fact, PROJECTION_LABEL)?]).await?;
     }
     tx.execute(
         "UPDATE worker_projection_rebuilds SET worker_offset=?,complete=? WHERE request_id=?",
@@ -263,7 +263,10 @@ pub(in crate::session) async fn finish_rebuild(
     .await?;
     tx.execute(
         "UPDATE sessions SET message_count=0,latest_turn_seq=0,usage_json=? WHERE session_key=?",
-        &[&encode(&talos_types::SessionUsage::default())?, &session_id],
+        &[
+            &encode_json(&talos_types::SessionUsage::default(), PROJECTION_LABEL)?,
+            &session_id,
+        ],
     )
     .await?;
     let mut count = 0;
@@ -367,7 +370,7 @@ async fn next_fact(
     let Some(row) = rows.into_iter().next() else {
         return Ok(None);
     };
-    let fact = decode(&row.get_string("fact_json").ok_or_else(corrupt)?)?;
+    let fact = row.json_col("fact_json", PROJECTION_LABEL)?;
     let mapping = row.get_i64("product_event_seq").is_some().then_some(row);
     Ok(Some((fact, mapping)))
 }

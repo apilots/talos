@@ -1,22 +1,19 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { AppProtocol } from "@talos/sdk-browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/shared/i18n/setup";
+import { useAppStore } from "@/shared/store/app-store";
 import { SwarmPanel } from "./SwarmPanel";
 
 const swarmApi = vi.hoisted(() => ({
   list: vi.fn(),
   get: vi.fn(),
   listBoard: vi.fn(),
-  start: vi.fn(),
   resume: vi.fn(),
   confirm: vi.fn(),
-  cancel: vi.fn(),
-  messageMember: vi.fn(),
-  switchMemberModel: vi.fn(),
 }));
 
 const turnsStart = vi.hoisted(() => vi.fn());
@@ -40,6 +37,7 @@ afterEach(async () => {
   cleanup();
   Object.values(swarmApi).forEach((fn) => fn.mockReset());
   turnsStart.mockReset();
+  useAppStore.setState({ workspaceWindows: [], workspaceActiveKey: null, workspaceOpen: false });
   await i18n.changeLanguage("en");
 });
 
@@ -134,25 +132,11 @@ describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () =>
     expect(await screen.findByText("STANDING BY")).toBeVisible();
   });
 
-  it("hides + New button while Swarm is live", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const activeSwarm = { ...completedSwarm, status: "active" as const };
-    swarmApi.list.mockResolvedValue({ swarms: [activeSwarm] });
-    swarmApi.get.mockResolvedValue({ swarm: activeSwarm, members: [makeMember("alpha", "working")], pendingApprovalCount: 0 });
-    swarmApi.listBoard.mockResolvedValue({ swarmId: "sw-10", latestSeq: 4, posts: [], hasMore: false });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <SwarmPanel sessionId="root" visible />
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("Live")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
-  });
-
-  it("prefers an older active swarm by default and hides + New when viewing a completed swarm alongside a live swarm", async () => {
+  it("prefers an older active swarm by default, hides + New alongside a live swarm, and syncs dropdown with workspace window re-open", async () => {
     Element.prototype.scrollIntoView = vi.fn();
+    const store = useAppStore.getState();
+    store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, false);
+    store.openWorkspaceWindow({ kind: "swarm", sessionId: "root" });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const olderActive: AppProtocol.SwarmSummary = {
       ...completedSwarm,
@@ -171,9 +155,16 @@ describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () =>
     );
     swarmApi.listBoard.mockResolvedValue({ swarmId: "sw-live-old", latestSeq: 4, posts: [], hasMore: false });
 
+    function Harness() {
+      const swarmWindow = useAppStore((state) =>
+        state.workspaceWindows.find((win) => win.kind === "swarm"),
+      );
+      return <SwarmPanel sessionId="root" initialSwarmId={swarmWindow?.kind === "swarm" ? swarmWindow.swarmId : undefined} visible />;
+    }
+
     render(
       <QueryClientProvider client={queryClient}>
-        <SwarmPanel sessionId="root" visible />
+        <Harness />
       </QueryClientProvider>,
     );
 
@@ -186,6 +177,12 @@ describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () =>
     fireEvent.click(await screen.findByRole("option", { name: "Wave 5" }));
     expect((await screen.findAllByText("Completed")).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "+ New" })).toBeNull();
+
+    act(() => {
+      useAppStore.getState().openWorkspaceWindow({ kind: "swarm", sessionId: "root", swarmId: "sw-live-old" });
+    });
+    expect(await screen.findByText("Live")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Select Swarm" })).toHaveTextContent("Older Live");
   });
 
   it("disables Confirm until planPreview arrives and dispatches coordinator turn on confirm & resume", async () => {

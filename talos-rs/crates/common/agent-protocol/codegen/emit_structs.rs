@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use crate::codegen::emit_fields::{gen_decode_field, gen_encode_field};
 use crate::codegen::specs::{enum_domain, FieldRule, ONEOF_FIELD_SPECS, STRUCT_SPECS};
 use crate::{
-    escape_rust_ident, short_type, to_pascal_ident, to_snake_name, to_upper_snake, CodegenCtx,
+    codec_fn_name, escape_rust_ident, short_type, to_pascal_ident, to_snake_name, to_upper_snake,
+    CodegenCtx,
 };
 
 pub fn emit_enum_codecs(
@@ -196,25 +197,13 @@ pub(super) fn message_fields<'a>(
                 .iter()
                 .find(|oneof| oneof.pb_msg == msg.name())
                 .ok_or_else(|| format!("missing oneof field codec for {}", msg.name()))?;
-            let (enc_suffix, enc_result) = if codec.enc_fallible {
-                ("", "?")
-            } else {
-                ("_infallible", "")
-            };
-            let (dec_suffix, dec_result) = if codec.dec_fallible {
-                ("", "?")
-            } else {
-                ("_infallible", "")
-            };
+            let enc = codec_fn_name("encode", codec.fn_stem, codec.enc_fallible);
+            let dec = codec_fn_name("decode", codec.fn_stem, codec.dec_fallible);
+            let enc_try = if codec.enc_fallible { "?" } else { "" };
+            let dec_try = if codec.dec_fallible { "?" } else { "" };
             (
-                format!(
-                    "Some(encode_{}{enc_suffix}({encode_prefix}{domain}){enc_result})",
-                    codec.fn_stem
-                ),
-                format!(
-                    "decode_{}{dec_suffix}(value.{wire}.ok_or_else({invalid})?){dec_result}",
-                    codec.fn_stem
-                ),
+                format!("Some({enc}({encode_prefix}{domain}){enc_try})"),
+                format!("{dec}(value.{wire}.ok_or_else({invalid})?){dec_try}"),
             )
         }
         _ => return Err(format!("unsupported oneof field rule on {}.{wire}", msg.name()).into()),
@@ -230,6 +219,45 @@ pub(super) fn message_fields<'a>(
     ))
 }
 
+pub(super) fn emit_codec_signature(
+    out: &mut String,
+    fn_name: &str,
+    param: &str,
+    input_ty: &str,
+    return_ty: &str,
+    fallible: bool,
+) -> std::fmt::Result {
+    writeln!(out, "#[allow(dead_code)]")?;
+    if fallible {
+        writeln!(
+            out,
+            "pub fn {fn_name}({param}: {input_ty}) -> TalosResult<{return_ty}> {{"
+        )
+    } else {
+        writeln!(
+            out,
+            "pub fn {fn_name}({param}: {input_ty}) -> {return_ty} {{"
+        )
+    }
+}
+
+pub(super) fn emit_post_decode_footer(
+    out: &mut String,
+    post_decode: Option<&str>,
+    dec_fallible: bool,
+) -> std::fmt::Result {
+    if let Some(check) = post_decode {
+        writeln!(out, "    }};")?;
+        writeln!(out, "    {check}(&decoded)?;")?;
+        writeln!(out, "    Ok(decoded)")?;
+    } else if dec_fallible {
+        writeln!(out, "    }})")?;
+    } else {
+        writeln!(out, "    }}")?;
+    }
+    writeln!(out, "}}")
+}
+
 pub fn emit_struct_codecs(
     out: &mut String,
     ctx: &CodegenCtx,
@@ -242,16 +270,8 @@ pub fn emit_struct_codecs(
         let rules: BTreeMap<&str, FieldRule> = spec.rules.iter().copied().collect();
         let pb_ty = format!("pb::{}", spec.pb_msg);
         let fn_stem = spec.fn_stem();
-        let enc_fn = if spec.enc_fallible {
-            format!("encode_{fn_stem}")
-        } else {
-            format!("encode_{fn_stem}_infallible")
-        };
-        let dec_fn = if spec.dec_fallible {
-            format!("decode_{fn_stem}")
-        } else {
-            format!("decode_{fn_stem}_infallible")
-        };
+        let enc_fn = codec_fn_name("encode", &fn_stem, spec.enc_fallible);
+        let dec_fn = codec_fn_name("decode", &fn_stem, spec.dec_fallible);
 
         let (fields, group) = message_fields(msg, &rules, "value.", spec.invalid_fn)?;
         let enc_used = msg
@@ -260,20 +280,14 @@ pub fn emit_struct_codecs(
             .any(|f| !matches!(rules.get(f.name()).copied(), Some(FieldRule::Skip)))
             || spec.pre_encode.is_some();
         let enc_param = if enc_used { "value" } else { "_value" };
-        writeln!(out, "#[allow(dead_code)]")?;
-        if spec.enc_fallible {
-            writeln!(
-                out,
-                "pub fn {enc_fn}({enc_param}: {}) -> TalosResult<{pb_ty}> {{",
-                spec.domain_ty
-            )?;
-        } else {
-            writeln!(
-                out,
-                "pub fn {enc_fn}({enc_param}: {}) -> {pb_ty} {{",
-                spec.domain_ty
-            )?;
-        }
+        emit_codec_signature(
+            out,
+            &enc_fn,
+            enc_param,
+            spec.domain_ty,
+            &pb_ty,
+            spec.enc_fallible,
+        )?;
         if let Some(check) = spec.pre_encode {
             writeln!(out, "    {check}(&value)?;")?;
         }
@@ -308,20 +322,14 @@ pub fn emit_struct_codecs(
             .any(|f| !matches!(rules.get(f.name()).copied(), Some(FieldRule::Skip)))
             || spec.post_decode.is_some();
         let dec_param = if dec_used { "value" } else { "_value" };
-        writeln!(out, "#[allow(dead_code)]")?;
-        if spec.dec_fallible {
-            writeln!(
-                out,
-                "pub fn {dec_fn}({dec_param}: {pb_ty}) -> TalosResult<{}> {{",
-                spec.domain_ty
-            )?;
-        } else {
-            writeln!(
-                out,
-                "pub fn {dec_fn}({dec_param}: {pb_ty}) -> {} {{",
-                spec.domain_ty
-            )?;
-        }
+        emit_codec_signature(
+            out,
+            &dec_fn,
+            dec_param,
+            &pb_ty,
+            spec.domain_ty,
+            spec.dec_fallible,
+        )?;
         if spec.post_decode.is_some() {
             writeln!(out, "    let decoded = {} {{", spec.domain_ty)?;
         } else if spec.dec_fallible {
@@ -356,16 +364,7 @@ pub fn emit_struct_codecs(
             )?;
             writeln!(out, "        {dom_field}: {expr},")?;
         }
-        if let Some(check) = spec.post_decode {
-            writeln!(out, "    }};")?;
-            writeln!(out, "    {check}(&decoded)?;")?;
-            writeln!(out, "    Ok(decoded)")?;
-        } else if spec.dec_fallible {
-            writeln!(out, "    }})")?;
-        } else {
-            writeln!(out, "    }}")?;
-        }
-        writeln!(out, "}}")?;
+        emit_post_decode_footer(out, spec.post_decode, spec.dec_fallible)?;
     }
     Ok(())
 }

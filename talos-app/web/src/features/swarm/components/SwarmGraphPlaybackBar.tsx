@@ -77,15 +77,12 @@ export function SwarmGraphPlaybackBar({
         min={minVal}
         step={1}
         value={[clampedVal]}
-        onValueChange={([next]) => {
-          if (!sliderDisabled && typeof next === "number") onScrub(next);
-        }}
+        onValueChange={([next]) => onScrub(next)}
       >
         <Slider.Track className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-surface">
           <Slider.Range className="absolute h-full rounded-full bg-brand" />
         </Slider.Track>
         <Slider.Thumb
-          aria-disabled={sliderDisabled}
           aria-label={t("graph.playbackScrubber")}
           className="block size-3.5 rounded-full border border-brand bg-card shadow-sm transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
         />

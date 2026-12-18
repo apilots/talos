@@ -16,7 +16,9 @@
 
 mod error;
 mod sqlite;
+mod sqlite_helpers;
 pub use error::database_error;
+pub use sqlite_helpers::{decode_json, encode_json, opt_encode_json, storage_error, SqliteRowExt};
 
 pub use sqlite::{SqliteStorage, SqliteWriteTransaction};
 

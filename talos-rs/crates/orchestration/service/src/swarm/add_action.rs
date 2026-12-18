@@ -49,7 +49,7 @@ impl SwarmService {
         caller: &AgentCaller,
         args: PlanPreviewArgs,
     ) -> TalosResult<SwarmControlResult> {
-        if swarm.status != SwarmStatus::PendingConfirmation || swarm.plan_confirmed {
+        if swarm.status != SwarmStatus::PendingConfirmation {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Swarm plan preview can only be updated while awaiting confirmation.",
@@ -96,12 +96,7 @@ impl SwarmService {
         caller: &AgentCaller,
         args: AddMemberArgs,
     ) -> TalosResult<SwarmControlResult> {
-        if !swarm.plan_confirmed || swarm.status != SwarmStatus::Active {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Swarm plan must be confirmed before adding members.",
-            ));
-        }
+        Self::require_active_swarm(swarm)?;
         let now = now_ts();
         if self.is_swarm_budget_exceeded(swarm, now).await? {
             return Err(TalosError::new(

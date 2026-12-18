@@ -33,6 +33,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             tool_image_store: resources,
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
         },
     )
     .await

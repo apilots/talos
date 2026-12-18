@@ -3,7 +3,9 @@ import { ChevronRight, Network, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  countActiveRosterMembers,
   isLiveSwarmStatus,
+  pickPreferredSwarm,
   swarmStatusTone,
   useSwarmDetailQuery,
   useSwarmListQuery,
@@ -19,8 +21,7 @@ export function SwarmMenu({ sessionId }: { sessionId: string }) {
   const openWindow = useAppStore((state) => state.openWorkspaceWindow);
   const listQuery = useSwarmListQuery(sessionId, true);
   const swarms = listQuery.data?.swarms ?? [];
-  const activeSwarm =
-    swarms.find((swarm) => isLiveSwarmStatus(swarm.status)) ?? swarms[0];
+  const activeSwarm = pickPreferredSwarm(swarms);
   const detailQuery = useSwarmDetailQuery(
     sessionId,
     activeSwarm?.swarmId,
@@ -28,6 +29,7 @@ export function SwarmMenu({ sessionId }: { sessionId: string }) {
   );
   const pendingApprovals = detailQuery.data?.pendingApprovalCount ?? 0;
   const members = detailQuery.data?.members ?? [];
+  const activeMemberCount = countActiveRosterMembers(members);
   const workingCount = members.filter((member) => member.activityState === "working").length;
   const waitingCount = members.filter((member) => member.activityState === "waiting").length;
   const hasLiveSwarm = Boolean(activeSwarm && isLiveSwarmStatus(activeSwarm.status));
@@ -86,7 +88,7 @@ export function SwarmMenu({ sessionId }: { sessionId: string }) {
               </p>
               <div className="flex flex-wrap gap-1.5 text-[11px] text-muted">
                 <span className="rounded bg-surface px-1.5 py-0.5 tabular-nums">
-                  {t("card.members", { count: members.length })}
+                  {t("card.members", { count: activeMemberCount })}
                 </span>
                 <span className="rounded bg-surface px-1.5 py-0.5 tabular-nums">
                   {t("card.working", { count: workingCount })}

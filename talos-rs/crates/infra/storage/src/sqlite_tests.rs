@@ -407,3 +407,64 @@ async fn cancelled_begin_does_not_return_an_open_transaction_or_retain_the_write
     );
     pool.close().await;
 }
+
+#[tokio::test]
+async fn with_write_tx_commits_rolls_back_and_preserves_original_error() {
+    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    storage
+        .execute("CREATE TABLE tx_test (id INTEGER PRIMARY KEY)", &[])
+        .await
+        .unwrap();
+
+    storage
+        .with_write_tx(async |tx| {
+            sqlx::query("INSERT INTO tx_test VALUES (1)")
+                .execute(&mut **tx)
+                .await
+                .map_err(crate::storage_error("insert"))?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let err = storage
+        .with_write_tx(async |tx| -> TalosResult<()> {
+            sqlx::query("INSERT INTO tx_test VALUES (2)")
+                .execute(&mut **tx)
+                .await
+                .map_err(crate::storage_error("insert"))?;
+            Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "business error",
+            ))
+        })
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::InvalidRequest));
+
+    // When rollback itself fails, the original operation error must still win.
+    let err = storage
+        .with_write_tx(async |tx| -> TalosResult<()> {
+            drop(tx.connection.take());
+            Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "original failure",
+            ))
+        })
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::Conflict));
+
+    let rows = storage
+        .query("SELECT id FROM tx_test ORDER BY id", &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter_map(|r| r.get_i64("id"))
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+}

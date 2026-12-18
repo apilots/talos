@@ -307,6 +307,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             tool_image_store: Arc::new(crate::tool_images::ToolImages(file_service.clone())),
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
         },
     )
     .await
@@ -327,6 +328,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
                     tool_image_store: Arc::new(crate::tool_images::ToolImages(files)),
                     agent_control: None,
                     automation_control: None,
+                    swarm_control: None,
                 })
             })
         }

@@ -147,7 +147,6 @@ message RemoveWorktree {
 }
 message LandWorktree {
   string checkout = 1;
-  optional string target_branch_or_rev = 2;
 }
 message WorktreeLandResult {
   string source_rev = 1;

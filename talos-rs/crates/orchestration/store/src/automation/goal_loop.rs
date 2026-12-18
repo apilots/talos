@@ -2,7 +2,6 @@
 //! No queue, occurrence ledger, retry engine or execution ownership lives here.
 //! SQL rows and normalization remain private in records; public operations reuse
 //! the canonical typed domain values, never exposing row/cursor/transaction data.
-use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessageBlockContent, AgentTurnRef, AgentUserInput,
@@ -12,6 +11,10 @@ use talos_storage::{Row, Storage, StorageTransaction};
 use talos_types::{
     AutomationTurnOrigin, GoalStatus, LoopStatus, LoopWakeDecision, SessionAutomationSnapshot,
     SessionGoal, SessionLoop,
+};
+
+use crate::sqlite_helpers::{
+    decode_json, encode_json, finalize_keyset_page, StorageQueryExt, StorageTxQueryExt,
 };
 
 mod admission;
@@ -112,32 +115,33 @@ impl DatabaseAutomationStore {
                 ],
             )
             .await?;
-        let mut data = Vec::with_capacity(rows.len().min(limit));
-        for row in rows.iter().take(limit) {
+        let (rows, next_cursor) = finalize_keyset_page(rows, limit, |row| row.get_string("id"));
+        let mut data = Vec::with_capacity(rows.len());
+        for row in &rows {
             let id = row.get_string("id").ok_or_else(missing)?;
             if row.get_string("kind").as_deref() == Some("goal") {
-                let values = tx
-                    .query("SELECT * FROM session_goals WHERE id=?", &[&id])
-                    .await?;
+                let value = tx
+                    .query_opt("SELECT * FROM session_goals WHERE id=?", &[&id])
+                    .await?
+                    .ok_or_else(missing)?;
                 data.push(talos_types::AutomationListEntry::Goal {
-                    goal: goal_from_row(values.first().ok_or_else(missing)?)?,
+                    goal: goal_from_row(&value)?,
                 });
             } else {
-                let values = tx
-                    .query("SELECT * FROM session_loops WHERE id=?", &[&id])
-                    .await?;
+                let value = tx
+                    .query_opt("SELECT * FROM session_loops WHERE id=?", &[&id])
+                    .await?
+                    .ok_or_else(missing)?;
                 data.push(talos_types::AutomationListEntry::Loop {
-                    loop_task: loop_from_row(values.first().ok_or_else(missing)?)?,
+                    loop_task: loop_from_row(&value)?,
                 });
             }
         }
-        let next_cursor = if rows.len() > limit {
-            rows[limit - 1].get_string("id")
-        } else {
-            None
-        };
         tx.rollback().await?;
-        Ok(talos_types::AutomationListResponse { data, next_cursor })
+        Ok(talos_types::AutomationListResponse {
+            data,
+            next_cursor: next_cursor.flatten(),
+        })
     }
     pub async fn active_loop_sessions(&self) -> TalosResult<Vec<String>> {
         Ok(self.storage.query("SELECT DISTINCT session_id FROM session_loops WHERE status='active' AND cleared_at IS NULL", &[]).await?.iter().filter_map(|r| r.get_string("session_id")).collect())
@@ -321,7 +325,7 @@ impl DatabaseAutomationStore {
              WHERE event_seq=(SELECT e.event_seq FROM visible_agent_events e
              JOIN agent_active_turns a ON a.session_id=e.session_id AND a.turn_id=e.turn_id AND a.state='running'
              WHERE e.session_id=? AND e.turn_id=? AND e.sequence=1)",
-            &[&encode(decision)?, &turn.session_id, &turn.turn_id],
+            &[&encode_json(decision, "automation data")?, &turn.session_id, &turn.turn_id],
         ).await?;
         if changed != 1 {
             return Err(conflict());
@@ -333,26 +337,24 @@ impl DatabaseAutomationStore {
         &self,
         turn: &AgentTurnRef,
     ) -> TalosResult<Option<LoopWakeDecision>> {
-        let rows = self.storage.query(
-            "SELECT automation_loop_decision_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1",
-            &[&turn.session_id, &turn.turn_id],
-        ).await?;
-        rows.first()
+        self.storage
+            .query_opt(
+                "SELECT automation_loop_decision_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1",
+                &[&turn.session_id, &turn.turn_id],
+            )
+            .await?
             .and_then(|row| row.get_string("automation_loop_decision_json"))
-            .map(|raw| decode(&raw))
+            .map(|raw| decode_json(&raw, "automation data"))
             .transpose()
     }
 
     /// Read the exact terminal fact whose Loop effects are still pending.
     pub async fn pending_loop_terminal(&self, loop_id: &str) -> TalosResult<Option<AgentEvent>> {
-        let rows = self.storage.query(
-            "SELECT e.event_seq,e.session_id,e.turn_id,e.sequence,e.occurred_at,e.persisted_at,e.payload_json
-             FROM session_loops l JOIN visible_agent_events e ON e.session_id=l.session_id AND e.turn_id=l.pending_turn_id
-             WHERE l.id=? AND json_extract(e.payload_json,'$.type') IN ('turnCompleted','turnFailed')
-             ORDER BY e.event_seq DESC LIMIT 1",
-            &[loop_id],
-        ).await?;
-        rows.first()
+        let sql = "SELECT e.event_seq,e.session_id,e.turn_id,e.sequence,e.occurred_at,e.persisted_at,e.payload_json FROM session_loops l JOIN visible_agent_events e ON e.session_id=l.session_id AND e.turn_id=l.pending_turn_id WHERE l.id=? AND json_extract(e.payload_json,'$.type') IN ('turnCompleted','turnFailed') ORDER BY e.event_seq DESC LIMIT 1";
+        self.storage
+            .query_opt(sql, &[loop_id])
+            .await?
+            .as_ref()
             .map(crate::session::agent_execution::record::parse_event_record)
             .transpose()
             .map(|record| record.map(|record| record.event))
@@ -361,12 +363,12 @@ impl DatabaseAutomationStore {
     pub async fn clear_loop(&self, previous: &SessionLoop) -> TalosResult<()> {
         let mut tx = self.storage.begin_transaction().await?;
         let current = tx
-            .query(
+            .query_opt(
                 "SELECT * FROM session_loops WHERE id=? AND cleared_at IS NULL",
                 &[&previous.id],
             )
             .await?
-            .first()
+            .as_ref()
             .map(loop_from_row)
             .transpose()?
             .ok_or_else(missing)?;
@@ -386,16 +388,25 @@ impl DatabaseAutomationStore {
         tx.commit().await
     }
     pub async fn origin(&self, turn: &AgentTurnRef) -> TalosResult<Option<AutomationTurnOrigin>> {
-        let rows = self.storage.query("SELECT automation_origin_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1", &[&turn.session_id, &turn.turn_id]).await?;
-        rows.first()
+        self.storage
+            .query_opt(
+                "SELECT automation_origin_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1",
+                &[&turn.session_id, &turn.turn_id],
+            )
+            .await?
             .and_then(|r| r.get_string("automation_origin_json"))
-            .map(|raw| decode(&raw))
+            .map(|raw| decode_json(&raw, "automation data"))
             .transpose()
     }
     /// A Loop registration is recorded by its creating Tool call, not an
     /// automatic-work origin. Clear preserves this receipt on the original row.
     pub async fn has_loop_activation(&self, turn: &AgentTurnRef) -> TalosResult<bool> {
-        Ok(!self.storage.query("SELECT 1 WHERE EXISTS(SELECT 1 FROM session_loops WHERE session_id=? AND activation_turn_id=?)", &[&turn.session_id, &turn.turn_id]).await?.is_empty())
+        self.storage
+            .exists(
+                "SELECT 1 FROM session_loops WHERE session_id=? AND activation_turn_id=? LIMIT 1",
+                &[&turn.session_id, &turn.turn_id],
+            )
+            .await
     }
     /// Read the original canonical User input after terminal settlement has
     /// released the active Turn. Later Steer messages must not replace it.
@@ -403,11 +414,15 @@ impl DatabaseAutomationStore {
         &self,
         turn: &AgentTurnRef,
     ) -> TalosResult<Option<AgentUserInput>> {
-        let rows = self.storage.query("SELECT payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence IS NOT NULL AND json_extract(payload_json,'$.type')='messageCompleted' AND json_extract(payload_json,'$.data.role')='user' ORDER BY sequence LIMIT 1", &[&turn.session_id, &turn.turn_id]).await?;
-        rows.first()
+        self.storage
+            .query_opt(
+                "SELECT payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence IS NOT NULL AND json_extract(payload_json,'$.type')='messageCompleted' AND json_extract(payload_json,'$.data.role')='user' ORDER BY sequence LIMIT 1",
+                &[&turn.session_id, &turn.turn_id],
+            )
+            .await?
             .map(|row| {
                 let payload = row.get_string("payload_json").ok_or_else(missing)?;
-                match decode::<AgentEventPayload>(&payload)? {
+                match decode_json::<AgentEventPayload>(&payload, "automation data")? {
                     AgentEventPayload::MessageCompleted(message) => Ok(AgentUserInput {
                         content: message
                             .blocks
@@ -446,7 +461,7 @@ impl DatabaseAutomationStore {
                 "Automation origin queries cannot exceed 1,000 Turns.",
             ));
         }
-        let requested = encode(&turns)?;
+        let requested = encode_json(&turns, "automation data")?;
         let rows=self.storage.query("SELECT session_id,turn_id,automation_input_message_id,automation_origin_json FROM visible_agent_events WHERE sequence=1 AND automation_origin_json IS NOT NULL AND (session_id,turn_id) IN (SELECT json_extract(value,'$.sessionId'),json_extract(value,'$.turnId') FROM json_each(?))", &[&requested]).await?;
         rows.iter()
             .map(|row| {
@@ -459,9 +474,10 @@ impl DatabaseAutomationStore {
                         message_id: row
                             .get_string("automation_input_message_id")
                             .ok_or_else(missing)?,
-                        origin: decode(
+                        origin: decode_json(
                             &row.get_string("automation_origin_json")
                                 .ok_or_else(missing)?,
+                            "automation data",
                         )?,
                     },
                 ))
@@ -471,7 +487,12 @@ impl DatabaseAutomationStore {
     /// A later canonical text/file User message is the existing committed Steer
     /// fact. An approval/question response by itself is not management input.
     pub async fn has_user_steer(&self, turn: &AgentTurnRef) -> TalosResult<bool> {
-        Ok(!self.storage.query("SELECT 1 FROM visible_agent_events e JOIN visible_agent_events b ON b.session_id=e.session_id AND b.turn_id=e.turn_id AND b.sequence=1 WHERE e.session_id=? AND e.turn_id=? AND json_extract(e.payload_json,'$.type')='messageCompleted' AND json_extract(e.payload_json,'$.data.role')='user' AND json_extract(e.payload_json,'$.data.messageId')<>b.automation_input_message_id AND EXISTS (SELECT 1 FROM json_each(e.payload_json,'$.data.blocks') block WHERE json_extract(block.value,'$.content.type')='userContent' AND json_extract(block.value,'$.content.data.type') IN ('text','file')) LIMIT 1", &[&turn.session_id,&turn.turn_id]).await?.is_empty())
+        self.storage
+            .exists(
+                "SELECT 1 FROM visible_agent_events e JOIN visible_agent_events b ON b.session_id=e.session_id AND b.turn_id=e.turn_id AND b.sequence=1 WHERE e.session_id=? AND e.turn_id=? AND json_extract(e.payload_json,'$.type')='messageCompleted' AND json_extract(e.payload_json,'$.data.role')='user' AND json_extract(e.payload_json,'$.data.messageId')<>b.automation_input_message_id AND EXISTS (SELECT 1 FROM json_each(e.payload_json,'$.data.blocks') block WHERE json_extract(block.value,'$.content.type')='userContent' AND json_extract(block.value,'$.content.data.type') IN ('text','file')) LIMIT 1",
+                &[&turn.session_id, &turn.turn_id],
+            )
+            .await
     }
     /// Only already persisted metrics may contribute after recovery. Absence is
     /// unknown, never proof of zero work or a missing model declaration.
@@ -479,12 +500,16 @@ impl DatabaseAutomationStore {
         &self,
         turn: &AgentTurnRef,
     ) -> TalosResult<Option<talos_agent_api::AgentRunMetrics>> {
-        let rows=self.storage.query("SELECT payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence IS NOT NULL AND json_extract(payload_json,'$.type')='metricsUpdated' ORDER BY event_seq DESC LIMIT 1", &[&turn.session_id,&turn.turn_id]).await?;
-        match rows.first().and_then(|r| r.get_string("payload_json")) {
-            Some(raw) => match decode::<talos_agent_api::AgentEventPayload>(&raw)? {
-                talos_agent_api::AgentEventPayload::MetricsUpdated(metrics) => Ok(Some(metrics)),
-                _ => Err(conflict()),
-            },
+        let row = self.storage.query_opt("SELECT payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence IS NOT NULL AND json_extract(payload_json,'$.type')='metricsUpdated' ORDER BY event_seq DESC LIMIT 1", &[&turn.session_id,&turn.turn_id]).await?;
+        match row.and_then(|r| r.get_string("payload_json")) {
+            Some(raw) => {
+                match decode_json::<talos_agent_api::AgentEventPayload>(&raw, "automation data")? {
+                    talos_agent_api::AgentEventPayload::MetricsUpdated(metrics) => {
+                        Ok(Some(metrics))
+                    }
+                    _ => Err(conflict()),
+                }
+            }
             None => Ok(None),
         }
     }
@@ -499,12 +524,11 @@ impl DatabaseAutomationStore {
     ) -> TalosResult<()> {
         let tokens = i64::try_from(tokens).map_err(|_| conflict())?;
         let mut tx = self.storage.begin_transaction().await?;
-        let rows = tx.query("SELECT automation_origin_json,automation_accounted_tokens FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1", &[&turn.session_id, &turn.turn_id]).await?;
-        if let Some(row) = rows.first() {
+        if let Some(row) = tx.query_opt("SELECT automation_origin_json,automation_accounted_tokens FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1", &[&turn.session_id, &turn.turn_id]).await? {
             let previous = row.get_i64("automation_accounted_tokens").unwrap_or(0);
             if tokens > previous {
                 if let Some(raw) = row.get_string("automation_origin_json") {
-                    if let AutomationTurnOrigin::Goal { goal_id, .. } = decode(&raw)? {
+                    if let AutomationTurnOrigin::Goal { goal_id, .. } = decode_json(&raw, "automation data")? {
                         tx.execute("UPDATE session_goals SET tokens_used=tokens_used+?,updated_at=CASE WHEN status='complete' THEN updated_at ELSE ? END WHERE id=? AND session_id=?", &[&(tokens-previous).to_string(), &now.to_string(), &goal_id, &turn.session_id]).await?;
                     }
                     tx.execute("UPDATE agent_events SET automation_accounted_tokens=? WHERE event_seq=(SELECT event_seq FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1 AND automation_accounted_tokens=?)", &[&tokens.to_string(), &turn.session_id, &turn.turn_id, &previous.to_string()]).await?;
@@ -515,13 +539,12 @@ impl DatabaseAutomationStore {
     }
 }
 async fn ensure_session(tx: &mut dyn StorageTransaction, id: &str) -> TalosResult<()> {
-    if tx
-        .query(
+    if !tx
+        .exists(
             "SELECT session_key FROM sessions WHERE session_key=?",
             &[id],
         )
         .await?
-        .is_empty()
     {
         return Err(missing());
     }
@@ -534,23 +557,16 @@ async fn ensure_no_mode(
     filter: &str,
 ) -> TalosResult<()> {
     // Table/filter are private compile-time call sites, never caller parameters.
-    if !tx
-        .query(
+    if tx
+        .exists(
             &format!("SELECT id FROM {table} WHERE session_id=? AND {filter} LIMIT 1"),
             &[session],
         )
         .await?
-        .is_empty()
     {
         return Err(conflict());
     }
     Ok(())
-}
-fn encode<T: Serialize>(value: &T) -> TalosResult<String> {
-    crate::sqlite_helpers::encode_json(value, "automation data")
-}
-fn decode<T: DeserializeOwned>(raw: &str) -> TalosResult<T> {
-    crate::sqlite_helpers::decode_json(raw, "automation data")
 }
 fn missing() -> TalosError {
     TalosError::new(

@@ -184,13 +184,13 @@ pub use talos_types::{
 };
 
 pub use talos_types::{
-    SwarmAction, SwarmBoardListRequest, SwarmBoardListResponse, SwarmBoardPost, SwarmBoardPostKind,
+    SwarmBoardListRequest, SwarmBoardListResponse, SwarmBoardPost, SwarmBoardPostKind,
     SwarmBoardPostOutcome, SwarmBudget, SwarmCancelRequest, SwarmCancelResponse, SwarmCardNotice,
-    SwarmCheckEvidence, SwarmConfirmRequest, SwarmConfirmResponse, SwarmControlResult,
-    SwarmEvidence, SwarmGetRequest, SwarmGetResponse, SwarmLandingEvidence, SwarmListRequest,
-    SwarmListResponse, SwarmMemberActivityState, SwarmMemberInfo, SwarmMemberModelRequest,
-    SwarmMemberModelResponse, SwarmMemberRole, SwarmMessageMemberRequest,
-    SwarmMessageMemberResponse, SwarmPlanMemberSpec, SwarmPlanPreview, SwarmResumeRequest,
-    SwarmResumeResponse, SwarmStartRequest, SwarmStartResponse, SwarmStatus, SwarmSummary,
-    SwarmWorkspaceMode, DEFAULT_SWARM_MAX_CONCURRENCY,
+    SwarmCheckEvidence, SwarmConfirmRequest, SwarmConfirmResponse, SwarmEvidence, SwarmGetRequest,
+    SwarmGetResponse, SwarmLandingEvidence, SwarmListRequest, SwarmListResponse,
+    SwarmMemberActivityState, SwarmMemberInfo, SwarmMemberModelRequest, SwarmMemberModelResponse,
+    SwarmMemberRole, SwarmMessageMemberRequest, SwarmMessageMemberResponse, SwarmPlanMemberSpec,
+    SwarmPlanPreview, SwarmResumeRequest, SwarmResumeResponse, SwarmStartRequest,
+    SwarmStartResponse, SwarmStatus, SwarmSummary, SwarmWorkspaceMode,
+    DEFAULT_SWARM_MAX_CONCURRENCY,
 };

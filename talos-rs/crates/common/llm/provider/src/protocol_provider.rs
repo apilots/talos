@@ -2,19 +2,21 @@
 use std::collections::BTreeMap;
 
 use crate::http::{
-    endpoint_url, ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+    build_json_headers, endpoint_url, AuthHeaderMode, ClientHeaders, ModelHttpContext,
+    ModelHttpResponse, ProviderHttpClients, TlsVerification,
 };
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{
-    LlmProtocol, ProviderConfig, ProviderModelConfig, ReasoningEffort, ReasoningReplay,
-};
+use talos_types::{LlmProtocol, ProviderConfig, ProviderModelConfig, ReasoningReplay};
 
 use crate::{
     has_boolean_thinking_control,
-    protocols::{chat, messages, responses},
+    protocols::{
+        chat, decode_response, messages, responses, stream_protocol, wire_effort,
+        wire_effort_or_none,
+    },
     serialize_with_parameters, validate_standard_inline_attachments, Attachment, AttachmentUsage,
     ChatRequest, ChatResponse, ChatStream, LlmProvider, ModelBlockStream,
 };
@@ -69,36 +71,20 @@ impl ProtocolProvider {
     }
 
     fn headers(&self) -> TalosResult<header::HeaderMap> {
-        let mut headers = header::HeaderMap::new();
-        headers.insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        headers.insert(
-            header::USER_AGENT,
-            header::HeaderValue::from_static(concat!("talos/", env!("CARGO_PKG_VERSION"))),
-        );
+        let auth_mode = if self.protocol == LlmProtocol::Messages {
+            AuthHeaderMode::XApiKey
+        } else {
+            AuthHeaderMode::Bearer
+        };
+        let mut headers = build_json_headers(
+            auth_mode,
+            self.api_key.as_deref(),
+            "Custom provider",
+            env!("CARGO_PKG_VERSION"),
+            ClientHeaders::Standard,
+        )?;
         if self.protocol == LlmProtocol::Messages {
-            headers.insert(
-                "anthropic-version",
-                header::HeaderValue::from_static("2023-06-01"),
-            );
-        }
-        if let Some(key) = self.api_key.as_deref().filter(|key| !key.is_empty()) {
-            let (name, value) = if self.protocol == LlmProtocol::Messages {
-                (header::HeaderName::from_static("x-api-key"), key.to_owned())
-            } else {
-                (header::AUTHORIZATION, format!("Bearer {key}"))
-            };
-            headers.insert(
-                name,
-                header::HeaderValue::from_str(&value).map_err(|_| {
-                    TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "API key contains invalid HTTP header characters",
-                    )
-                })?,
-            );
+            messages::insert_version_header(&mut headers);
         }
         Ok(headers)
     }
@@ -162,7 +148,7 @@ impl ProtocolProvider {
                     request,
                     stream,
                     chat::ChatCompletionRequestOptions {
-                        reasoning_effort: send_effort.then(|| wire_effort(effort)),
+                        reasoning_effort: send_effort.then(|| wire_effort_or_none(effort)),
                         reasoning_continuation: replay,
                         ..Default::default()
                     },
@@ -179,7 +165,7 @@ impl ProtocolProvider {
                     stream.then_some(true),
                     responses::ResponsesRequestOptions {
                         reasoning: send_effort.then(|| responses::ResponsesReasoning {
-                            effort: wire_effort(effort),
+                            effort: wire_effort_or_none(effort),
                             summary: None,
                         }),
                         include: (send_effort && effort.is_some())
@@ -211,7 +197,7 @@ impl ProtocolProvider {
                             None
                         } else {
                             effort.map(|effort| messages::MessagesOutputConfig {
-                                effort: wire_effort(Some(effort)),
+                                effort: wire_effort(effort).to_owned(),
                             })
                         },
                     },
@@ -242,18 +228,6 @@ impl ProtocolProvider {
             .await
             .map_err(|error| error.context(format!("provider={} model={model}", self.name)))
     }
-}
-
-fn wire_effort(effort: Option<ReasoningEffort>) -> String {
-    match effort {
-        None => "none",
-        Some(ReasoningEffort::Light) => "low",
-        Some(ReasoningEffort::Medium) => "medium",
-        Some(ReasoningEffort::High) => "high",
-        Some(ReasoningEffort::XHigh) => "xhigh",
-        Some(ReasoningEffort::Max) => "max",
-    }
-    .to_owned()
 }
 
 #[async_trait]
@@ -289,33 +263,17 @@ impl LlmProvider for ProtocolProvider {
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send(request, false).await?;
-        match self.protocol {
-            LlmProtocol::Chat => {
-                crate::protocols::decode_chat(
-                    response,
-                    "Chat protocol response decoding",
-                    &self.name,
-                )
-                .await
-            }
-            LlmProtocol::Messages => {
-                crate::protocols::decode_messages(response, "Messages protocol response decoding")
-                    .await
-            }
-            LlmProtocol::Responses => {
-                crate::protocols::decode_responses(response, "Responses protocol response decoding")
-                    .await
-            }
-        }
+        let operation = match self.protocol {
+            LlmProtocol::Chat => "Chat protocol response decoding",
+            LlmProtocol::Messages => "Messages protocol response decoding",
+            LlmProtocol::Responses => "Responses protocol response decoding",
+        };
+        decode_response(self.protocol, response, operation, &self.name).await
     }
 
     async fn stream(&self, request: ChatRequest) -> TalosResult<ChatStream> {
         let response = self.send(request, true).await?;
-        Ok(match self.protocol {
-            LlmProtocol::Chat => chat::stream(response, &self.name),
-            LlmProtocol::Messages => messages::stream(response, &self.name),
-            LlmProtocol::Responses => responses::stream(response, &self.name),
-        })
+        Ok(stream_protocol(self.protocol, response, &self.name))
     }
 
     async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {

@@ -137,14 +137,7 @@ pub(super) fn response_reasoning(message: &ChatCompletionResponseMessage) -> Rea
 }
 
 pub fn reasoning_effort(effort: ReasoningEffort) -> String {
-    match effort {
-        ReasoningEffort::Light => "low",
-        ReasoningEffort::Medium => "medium",
-        ReasoningEffort::High => "high",
-        ReasoningEffort::XHigh => "xhigh",
-        ReasoningEffort::Max => "max",
-    }
-    .to_string()
+    super::super::wire_effort(effort).to_string()
 }
 
 pub fn reasoning_delta(delta: &Value, keys: &[&str]) -> Option<String> {

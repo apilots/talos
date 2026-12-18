@@ -3,7 +3,7 @@
 use talos_sdk::{SwarmBoardListResponse, SwarmBoardPost};
 
 use super::labels::{kind_label, outcome_label};
-use super::SwarmBoardFilter;
+use super::parser::SwarmBoardFilter;
 
 pub(crate) fn format_swarm_board(
     res: &SwarmBoardListResponse,

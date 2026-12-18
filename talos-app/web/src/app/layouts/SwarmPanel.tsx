@@ -1,5 +1,5 @@
 import { Network } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSessionQuery } from "@/features/chat";
 import {
@@ -9,7 +9,9 @@ import {
   SwarmMembersTab,
   SwarmOverviewTab,
   SwarmStartForm,
+  countActiveRosterMembers,
   isLiveSwarmStatus,
+  pickPreferredSwarm,
   swarmStatusTone,
   useCancelSwarmMutation,
   useConfirmSwarmMutation,
@@ -19,6 +21,7 @@ import {
 } from "@/features/swarm";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { cn } from "@/shared/lib/cn";
+import { useAppStore } from "@/shared/store/app-store";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import { Select } from "@/shared/ui/Select";
@@ -39,25 +42,53 @@ export function SwarmPanel({
   const computerId = rootSession?.nodeId ?? "";
   const listQuery = useSwarmListQuery(sessionId, visible);
   const swarms = listQuery.data?.swarms ?? [];
-  const [selectedId, setSelectedId] = useState<string | undefined>(initialSwarmId);
+  const swarmWindow = useAppStore((state) =>
+    state.workspaceOwner?.context.kind === "session" &&
+    state.workspaceOwner.context.sessionId === sessionId
+      ? state.workspaceWindows.find(
+          (win): win is Extract<typeof win, { kind: "swarm" }> =>
+            win.kind === "swarm" && win.sessionId === sessionId,
+        )
+      : undefined,
+  );
+  const workspaceFocusRevision = useAppStore((state) => state.workspaceFocusRevision);
+  const openWorkspaceWindow = useAppStore((state) => state.openWorkspaceWindow);
+  const [fallbackSwarmId, setFallbackSwarmId] = useState<string | undefined>(undefined);
+  const [creatingFromRevision, setCreatingFromRevision] = useState<number | null>(null);
   const [tab, setTab] = useState<SwarmTab>("overview");
-  const [inspectedMember, setInspectedMember] = useState<string | null>(null);
-  const [focusedMember, setFocusedMember] = useState<string | null>(null);
-  const [jumpBoardSeq, setJumpBoardSeq] = useState<number | null>(null);
-  const [creatingNew, setCreatingNew] = useState(false);
+  const [memberView, setMemberView] = useState<{
+    swarmId: string | undefined;
+    inspected: string | null;
+    focused: string | null;
+  }>({ swarmId: undefined, inspected: null, focused: null });
+  const [jumpState, setJumpState] = useState<{
+    swarmId: string | undefined;
+    seq: number;
+    nonce: number;
+  } | null>(null);
 
-  useEffect(() => {
-    if (initialSwarmId) {
-      setSelectedId(initialSwarmId);
-      setCreatingNew(false);
+  const selectedId = swarmWindow ? swarmWindow.swarmId : (fallbackSwarmId ?? initialSwarmId);
+  const creatingNew = creatingFromRevision !== null && creatingFromRevision === workspaceFocusRevision;
+
+  const selectSwarm = (swarmId: string) => {
+    if (swarmWindow) {
+      openWorkspaceWindow({ kind: "swarm", sessionId, swarmId });
+    } else {
+      setFallbackSwarmId(swarmId);
     }
-  }, [initialSwarmId]);
+  };
 
   const activeSwarmId =
     (selectedId && swarms.some((entry) => entry.swarmId === selectedId) ? selectedId : undefined) ??
-    initialSwarmId ??
-    swarms.find((entry) => isLiveSwarmStatus(entry.status))?.swarmId ??
-    swarms[0]?.swarmId;
+    (listQuery.isPending ? selectedId : undefined) ??
+    pickPreferredSwarm(swarms)?.swarmId;
+
+  const inspectedMember = memberView.swarmId === activeSwarmId ? memberView.inspected : null;
+  const focusedMember = memberView.swarmId === activeSwarmId ? memberView.focused : null;
+  const jumpRequest =
+    jumpState && jumpState.swarmId === activeSwarmId
+      ? { seq: jumpState.seq, nonce: jumpState.nonce }
+      : null;
 
   const detailQuery = useSwarmDetailQuery(sessionId, activeSwarmId, visible && Boolean(activeSwarmId));
   const detail = detailQuery.data;
@@ -81,10 +112,10 @@ export function SwarmPanel({
     return (
       <SwarmStartForm
         loadError={listQuery.error}
-        onCancel={swarms.length > 0 ? () => setCreatingNew(false) : undefined}
+        onCancel={swarms.length > 0 ? () => setCreatingFromRevision(null) : undefined}
         onStarted={(swarm) => {
-          setCreatingNew(false);
-          setSelectedId(swarm.swarmId);
+          setCreatingFromRevision(null);
+          selectSwarm(swarm.swarmId);
           setTab("overview");
         }}
         sessionId={sessionId}
@@ -96,35 +127,33 @@ export function SwarmPanel({
   const tabCount = (item: SwarmTab): number | null => {
     if (!detail) return null;
     if (item === "board") return detail.swarm.latestSeq;
-    if (item === "members") {
-      return detail.members.filter((member) => member.activityState !== "removed").length;
-    }
+    if (item === "members") return countActiveRosterMembers(detail.members);
     return null;
   };
 
   const jumpToMember = (memberName: string) => {
     setTab("members");
-    setInspectedMember(null);
-    setFocusedMember(memberName);
+    setMemberView({ swarmId: activeSwarmId, inspected: null, focused: memberName });
   };
 
   const openAllMembers = () => {
     setTab("members");
-    setFocusedMember(null);
-    setInspectedMember(null);
+    setMemberView({ swarmId: activeSwarmId, inspected: null, focused: null });
   };
 
   const openMemberDetail = (memberName: string) => {
     setTab("members");
-    setFocusedMember(null);
-    setInspectedMember(memberName);
+    setMemberView({ swarmId: activeSwarmId, inspected: memberName, focused: null });
   };
 
   const jumpToBoard = (seq?: number) => {
     setTab("board");
-    setInspectedMember(null);
-    setFocusedMember(null);
-    setJumpBoardSeq(seq && seq > 0 ? seq : null);
+    setMemberView({ swarmId: activeSwarmId, inspected: null, focused: null });
+    setJumpState((prev) =>
+      seq && seq > 0
+        ? { swarmId: activeSwarmId, seq, nonce: (prev?.nonce ?? 0) + 1 }
+        : null,
+    );
   };
 
   return (
@@ -138,10 +167,9 @@ export function SwarmPanel({
             options={swarms.map((entry) => ({ value: entry.swarmId, label: entry.title }))}
             value={activeSwarmId ?? ""}
             onValueChange={(value) => {
-              setSelectedId(value);
-              setInspectedMember(null);
-              setFocusedMember(null);
-              setJumpBoardSeq(null);
+              selectSwarm(value);
+              setMemberView({ swarmId: value, inspected: null, focused: null });
+              setJumpState(null);
             }}
           />
         ) : (
@@ -168,7 +196,7 @@ export function SwarmPanel({
             type="button"
             variant="ghost"
             className="h-7 shrink-0 px-2 text-xs"
-            onClick={() => setCreatingNew(true)}
+            onClick={() => setCreatingFromRevision(workspaceFocusRevision)}
           >
             {t("header.newSwarm")}
           </Button>
@@ -179,11 +207,7 @@ export function SwarmPanel({
         <SwarmApprovalsBar
           members={detail.members}
           pendingApprovalCount={detail.pendingApprovalCount}
-          onResolveMember={(member) => {
-            setTab("members");
-            setFocusedMember(null);
-            setInspectedMember(member.memberName);
-          }}
+          onResolveMember={(member) => openMemberDetail(member.memberName)}
         />
       ) : null}
 
@@ -199,8 +223,7 @@ export function SwarmPanel({
               onClick={() => {
                 setTab(item);
                 if (item !== "members") {
-                  setInspectedMember(null);
-                  setFocusedMember(null);
+                  setMemberView({ swarmId: activeSwarmId, inspected: null, focused: null });
                 }
               }}
               className={cn(
@@ -245,12 +268,12 @@ export function SwarmPanel({
           />
         ) : tab === "board" ? (
           <SwarmBoardTab
-            jumpSeq={jumpBoardSeq}
+            key={detail.swarm.swarmId}
+            jumpRequest={jumpRequest}
             latestSeq={detail.swarm.latestSeq}
             live={live}
             members={detail.members}
             onFocusMember={jumpToMember}
-            onJumpHandled={() => setJumpBoardSeq(null)}
             sessionId={sessionId}
             swarmId={detail.swarm.swarmId}
           />
@@ -263,7 +286,9 @@ export function SwarmPanel({
             onApprovalResolved={() => {
               void detailQuery.refetch();
             }}
-            onInspectMember={setInspectedMember}
+            onInspectMember={(memberName) =>
+              setMemberView({ swarmId: activeSwarmId, inspected: memberName, focused: null })
+            }
             onJumpToBoardSeq={jumpToBoard}
             rootSession={rootSession}
             sessionId={sessionId}

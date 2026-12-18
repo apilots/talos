@@ -6,8 +6,8 @@ use sqlx::Row;
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
 use talos_types::{
-    AgentPath, SwarmBudget, SwarmMemberActivityState, SwarmMemberRole, SwarmPlanMemberSpec,
-    SwarmPlanPreview, SwarmStatus, SwarmWorkspaceMode,
+    AgentPath, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmBudget, SwarmMemberActivityState,
+    SwarmMemberRole, SwarmPlanMemberSpec, SwarmPlanPreview, SwarmStatus, SwarmWorkspaceMode,
 };
 
 use super::*;
@@ -31,7 +31,6 @@ pub(super) fn swarm_params(swarm_id: &str, session_id: &str, req_id: &str) -> Cr
         budget: Some(SwarmBudget {
             max_total_tokens: Some(50_000),
             max_duration_seconds: Some(600),
-            max_cost_micros: None,
         }),
         created_at: 1_700_000_000,
     }
@@ -135,6 +134,14 @@ async fn migration_creates_swarm_tables_without_modifying_sessions() {
             "swarm_board_posts".into(),
         ])
     );
+
+    // Verify SQL CHECK (status != 'active' OR plan_confirmed = 1).
+    let invalid_active = sqlx::query(
+        "INSERT INTO swarms (swarm_id, user_id, coordinator_session_id, client_request_id, title, objective, plan_confirmed, status, created_at) VALUES ('s1', 'u1', 'c1', 'r1', 't', 'o', 0, 'active', 1)",
+    )
+    .execute(empty.pool())
+    .await;
+    assert!(invalid_active.is_err());
 }
 
 #[tokio::test]
@@ -292,9 +299,14 @@ async fn member_state_transitions_and_conflicts_are_persisted() {
         .mark_member_read("swarm-1", "api-tests", 3)
         .await
         .unwrap();
-    let landed = store
-        .update_member_worktree("swarm-1", "api-tests", None, None, Some("def456"))
+    store
+        .set_member_landed_rev("swarm-1", "api-tests", "def456")
         .await
+        .unwrap();
+    let landed = store
+        .get_member("swarm-1", "api-tests")
+        .await
+        .unwrap()
         .unwrap();
     assert_eq!(landed.last_read_seq, 7);
     assert_eq!(landed.landed_rev.as_deref(), Some("def456"));
@@ -381,7 +393,7 @@ async fn delete_member_removes_only_the_named_row() {
 }
 
 #[tokio::test]
-async fn reopen_swarm_transitions_statuses_preserves_defaults_and_enforces_single_active() {
+async fn reopen_swarm_atomically_transitions_status_appends_divider_and_manages_cursors() {
     let (_, store) = setup_store().await;
     let initial = swarm_params("swarm-1", "coord-a", "req-1");
     let initial_budget = initial.budget.clone();
@@ -391,201 +403,16 @@ async fn reopen_swarm_transitions_statuses_preserves_defaults_and_enforces_singl
         .await
         .unwrap();
     store.confirm_plan("swarm-1").await.unwrap();
-    store.mark_stall_notified("swarm-1", 3).await.unwrap();
-    store.set_coordinator_wakeup("swarm-1", true).await.unwrap();
-    store
-        .update_swarm_status("swarm-1", SwarmStatus::Completed, Some(1_700_000_999))
-        .await
-        .unwrap();
-
-    // Completed + plan_confirmed -> Active, preserving existing title/max_concurrency/budget when None.
-    let reopened = store
-        .reopen_swarm(ReopenSwarmParams {
-            swarm_id: "swarm-1".into(),
-            title: Some("   ".into()),
-            objective: "Round 2 objective".into(),
-            max_concurrency: None,
-            budget: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(reopened.status, SwarmStatus::Active);
-    assert_eq!(reopened.title, "Build Swarm");
-    assert_eq!(reopened.objective, "Round 2 objective");
-    assert_eq!(reopened.max_concurrency, 4);
-    assert_eq!(
-        reopened.budget.as_ref().unwrap().max_total_tokens,
-        Some(50_000)
-    );
-    assert_eq!(reopened.closed_at, None);
-    assert_eq!(reopened.stall_notified_seq, None);
-    assert!(!reopened.coordinator_wakeup_pending);
-
-    // Cancelled while !plan_confirmed -> PendingConfirmation; explicit fields override existing.
-    store
-        .create_swarm(swarm_params("swarm-2", "coord-b", "req-2"))
-        .await
-        .unwrap();
-    store
-        .update_swarm_status("swarm-2", SwarmStatus::Cancelled, Some(1_700_001_000))
-        .await
-        .unwrap();
-    let reopened_unconfirmed = store
-        .reopen_swarm(ReopenSwarmParams {
-            swarm_id: "swarm-2".into(),
-            title: Some("Renamed Swarm".into()),
-            objective: "Try again".into(),
-            max_concurrency: Some(6),
-            budget: Some(SwarmBudget {
-                max_total_tokens: Some(12_000),
-                max_duration_seconds: None,
-                max_cost_micros: None,
-            }),
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        reopened_unconfirmed.status,
-        SwarmStatus::PendingConfirmation
-    );
-    assert_eq!(reopened_unconfirmed.title, "Renamed Swarm");
-    assert_eq!(reopened_unconfirmed.max_concurrency, 6);
-    assert_eq!(
-        reopened_unconfirmed
-            .budget
-            .as_ref()
-            .unwrap()
-            .max_total_tokens,
-        Some(12_000)
-    );
-
-    // Missing swarm -> ResourceNotFound.
-    let missing_err = store
-        .reopen_swarm(ReopenSwarmParams {
-            swarm_id: "missing-swarm".into(),
-            title: None,
-            objective: "Nope".into(),
-            max_concurrency: None,
-            budget: None,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(missing_err.error_code(), ErrorCode::ResourceNotFound);
-
-    // Conflict if another swarm on the same coordinator session is active or pending.
-    store
-        .update_swarm_status("swarm-2", SwarmStatus::Completed, Some(1_700_001_100))
-        .await
-        .unwrap();
-    store
-        .create_swarm(swarm_params("swarm-3", "coord-b", "req-3"))
-        .await
-        .unwrap();
-    let conflict_err = store
-        .reopen_swarm(ReopenSwarmParams {
-            swarm_id: "swarm-2".into(),
-            title: None,
-            objective: "Blocked by swarm-3".into(),
-            max_concurrency: None,
-            budget: None,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(conflict_err.error_code(), ErrorCode::Conflict);
-}
-
-#[tokio::test]
-async fn advance_standing_members_read_seq_updates_only_non_removed_monotonically() {
-    let (_, store) = setup_store().await;
-    store
-        .create_swarm(swarm_params("swarm-1", "coord-a", "req-1"))
-        .await
-        .unwrap();
-    store
-        .add_member(member_params("swarm-1", "worker-a", "sess-a"))
-        .await
-        .unwrap();
-    store
-        .add_member(member_params("swarm-1", "worker-b", "sess-b"))
-        .await
-        .unwrap();
-    store
-        .add_member(member_params("swarm-1", "retired", "sess-c"))
-        .await
-        .unwrap();
-    store
-        .mark_member_read("swarm-1", "worker-a", 3)
-        .await
-        .unwrap();
-    store
-        .mark_member_read("swarm-1", "worker-b", 10)
-        .await
-        .unwrap();
-    store
-        .mark_member_read("swarm-1", "retired", 2)
-        .await
-        .unwrap();
-    store
-        .update_member_state(MemberStateUpdate {
-            swarm_id: "swarm-1".into(),
-            member_name: "retired".into(),
-            activity_state: SwarmMemberActivityState::Removed,
-            pause_reason: None,
-            pending_turn_id: None,
-            pending_action_id: None,
-            removed_at: Some(1_700_000_500),
-        })
-        .await
-        .unwrap();
-
-    store
-        .advance_standing_members_read_seq("swarm-1", 6)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        store
-            .get_member("swarm-1", "worker-a")
-            .await
-            .unwrap()
-            .unwrap()
-            .last_read_seq,
-        6
-    );
-    assert_eq!(
-        store
-            .get_member("swarm-1", "worker-b")
-            .await
-            .unwrap()
-            .unwrap()
-            .last_read_seq,
-        10
-    );
-    assert_eq!(
-        store
-            .get_member("swarm-1", "retired")
-            .await
-            .unwrap()
-            .unwrap()
-            .last_read_seq,
-        2
-    );
-}
-
-#[tokio::test]
-async fn reopen_swarm_atomically_advances_cursors_when_terminal_and_preserves_when_active() {
-    let (_, store) = setup_store().await;
-    store
-        .create_swarm(swarm_params("swarm-1", "coord-a", "req-1"))
-        .await
-        .unwrap();
-    store
-        .set_plan_preview("swarm-1", &sample_preview(), 4, None)
-        .await
-        .unwrap();
-    store.confirm_plan("swarm-1").await.unwrap();
     store
         .add_member(member_params("swarm-1", "standing", "sess-s"))
+        .await
+        .unwrap();
+    store
+        .add_member(member_params("swarm-1", "ahead", "sess-ahead"))
+        .await
+        .unwrap();
+    store
+        .mark_member_read("swarm-1", "ahead", 10)
         .await
         .unwrap();
     store
@@ -605,14 +432,14 @@ async fn reopen_swarm_atomically_advances_cursors_when_terminal_and_preserves_wh
         .await
         .unwrap();
 
-    // Append a board post (seq=1) simulating the closing @all Summary post, with wakeup pending.
+    // Closing @all Summary post at seq=1, stall notified, coordinator wakeup pending.
     let closing = store
         .append_board_post(AppendBoardPostParams {
             swarm_id: "swarm-1".into(),
             sender: "coordinator".into(),
             recipients: vec!["@all".into()],
-            kind: talos_types::SwarmBoardPostKind::Summary,
-            outcome: Some(talos_types::SwarmBoardPostOutcome::Done),
+            kind: SwarmBoardPostKind::Summary,
+            outcome: Some(SwarmBoardPostOutcome::Done),
             reply_to_seq: None,
             body: "Round 1 complete".into(),
             evidence: None,
@@ -622,25 +449,42 @@ async fn reopen_swarm_atomically_advances_cursors_when_terminal_and_preserves_wh
         .await
         .unwrap();
     assert_eq!(closing.seq, 1);
+    store.mark_stall_notified("swarm-1", 1).await.unwrap();
     store
         .update_swarm_status("swarm-1", SwarmStatus::Completed, Some(1_700_000_301))
         .await
         .unwrap();
 
-    // Terminal reopen MUST atomically advance standing member and coordinator cursors to latest_seq
-    // and clear coordinator_wakeup_pending, while leaving Removed members untouched.
-    let reopened = store
-        .reopen_swarm(ReopenSwarmParams {
-            swarm_id: "swarm-1".into(),
-            title: None,
-            objective: "Round 2".into(),
-            max_concurrency: None,
-            budget: None,
-        })
+    // 1. Terminal + confirmed reopen inserts divider (seq=2), preserves defaults, and advances cursors in one tx.
+    let (reopened, divider) = store
+        .reopen_swarm(
+            ReopenSwarmParams {
+                swarm_id: "swarm-1".into(),
+                title: Some("   ".into()),
+                objective: "Round 2 objective".into(),
+                max_concurrency: None,
+                budget: None,
+            },
+            Some("New turn objective: Round 2 objective".into()),
+        )
         .await
         .unwrap();
+    let divider = divider.expect("active reopen should emit divider post");
+    assert_eq!(divider.seq, 2);
+    assert_eq!(divider.kind, SwarmBoardPostKind::Update);
+    assert!(divider.recipients.is_empty());
     assert_eq!(reopened.status, SwarmStatus::Active);
-    assert_eq!(reopened.coordinator_last_read_seq, closing.seq);
+    assert_eq!(reopened.title, "Build Swarm");
+    assert_eq!(reopened.objective, "Round 2 objective");
+    assert_eq!(reopened.max_concurrency, 4);
+    assert_eq!(
+        reopened.budget.as_ref().unwrap().max_total_tokens,
+        Some(50_000)
+    );
+    assert_eq!(reopened.closed_at, None);
+    assert_eq!(reopened.stall_notified_seq, None);
+    assert_eq!(reopened.latest_seq, 2);
+    assert_eq!(reopened.coordinator_last_read_seq, 2);
     assert!(!reopened.coordinator_wakeup_pending);
     assert_eq!(
         store
@@ -649,7 +493,16 @@ async fn reopen_swarm_atomically_advances_cursors_when_terminal_and_preserves_wh
             .unwrap()
             .unwrap()
             .last_read_seq,
-        closing.seq
+        2
+    );
+    assert_eq!(
+        store
+            .get_member("swarm-1", "ahead")
+            .await
+            .unwrap()
+            .unwrap()
+            .last_read_seq,
+        10
     );
     assert_eq!(
         store
@@ -661,13 +514,13 @@ async fn reopen_swarm_atomically_advances_cursors_when_terminal_and_preserves_wh
         0
     );
 
-    // While already Active, append an unread post (seq=2) with wake_coordinator=true.
+    // 2. Active -> reopen appends divider (seq=3) while preserving unread cursors and wakeup flag.
     let active_post = store
         .append_board_post(AppendBoardPostParams {
             swarm_id: "swarm-1".into(),
             sender: "standing".into(),
             recipients: vec!["@coordinator".into(), "@standing".into()],
-            kind: talos_types::SwarmBoardPostKind::Question,
+            kind: SwarmBoardPostKind::Question,
             outcome: None,
             reply_to_seq: None,
             body: "Need clarification".into(),
@@ -677,22 +530,24 @@ async fn reopen_swarm_atomically_advances_cursors_when_terminal_and_preserves_wh
         })
         .await
         .unwrap();
-    assert_eq!(active_post.seq, 2);
-
-    // Active -> reopen MUST preserve standing member last_read_seq, coordinator_last_read_seq,
-    // and coordinator_wakeup_pending.
-    let active_reopened = store
-        .reopen_swarm(ReopenSwarmParams {
-            swarm_id: "swarm-1".into(),
-            title: None,
-            objective: "Round 2 refined".into(),
-            max_concurrency: None,
-            budget: None,
-        })
+    assert_eq!(active_post.seq, 3);
+    let (active_reopened, active_divider) = store
+        .reopen_swarm(
+            ReopenSwarmParams {
+                swarm_id: "swarm-1".into(),
+                title: None,
+                objective: "Round 2 refined".into(),
+                max_concurrency: None,
+                budget: None,
+            },
+            Some("New turn objective: Round 2 refined".into()),
+        )
         .await
         .unwrap();
+    assert_eq!(active_divider.unwrap().seq, 4);
     assert_eq!(active_reopened.status, SwarmStatus::Active);
-    assert_eq!(active_reopened.coordinator_last_read_seq, closing.seq);
+    assert_eq!(active_reopened.latest_seq, 4);
+    assert_eq!(active_reopened.coordinator_last_read_seq, 2);
     assert!(active_reopened.coordinator_wakeup_pending);
     assert_eq!(
         store
@@ -701,6 +556,85 @@ async fn reopen_swarm_atomically_advances_cursors_when_terminal_and_preserves_wh
             .unwrap()
             .unwrap()
             .last_read_seq,
-        closing.seq
+        2
     );
+
+    // 3. Cancelled while !plan_confirmed -> PendingConfirmation (no divider), explicit overrides, and single-live conflict.
+    store
+        .create_swarm(swarm_params("swarm-2", "coord-b", "req-2"))
+        .await
+        .unwrap();
+    store
+        .update_swarm_status("swarm-2", SwarmStatus::Cancelled, Some(1_700_001_000))
+        .await
+        .unwrap();
+    let (reopened_unconfirmed, no_divider) = store
+        .reopen_swarm(
+            ReopenSwarmParams {
+                swarm_id: "swarm-2".into(),
+                title: Some("Renamed Swarm".into()),
+                objective: "Try again".into(),
+                max_concurrency: Some(6),
+                budget: Some(SwarmBudget {
+                    max_total_tokens: Some(12_000),
+                    max_duration_seconds: None,
+                }),
+            },
+            Some("ignored while unconfirmed".into()),
+        )
+        .await
+        .unwrap();
+    assert!(no_divider.is_none());
+    assert_eq!(
+        reopened_unconfirmed.status,
+        SwarmStatus::PendingConfirmation
+    );
+    assert_eq!(reopened_unconfirmed.title, "Renamed Swarm");
+    assert_eq!(reopened_unconfirmed.max_concurrency, 6);
+    assert_eq!(
+        reopened_unconfirmed
+            .budget
+            .as_ref()
+            .unwrap()
+            .max_total_tokens,
+        Some(12_000)
+    );
+
+    let missing_err = store
+        .reopen_swarm(
+            ReopenSwarmParams {
+                swarm_id: "missing-swarm".into(),
+                title: None,
+                objective: "Nope".into(),
+                max_concurrency: None,
+                budget: None,
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(missing_err.error_code(), ErrorCode::ResourceNotFound);
+
+    store
+        .update_swarm_status("swarm-2", SwarmStatus::Completed, Some(1_700_001_100))
+        .await
+        .unwrap();
+    store
+        .create_swarm(swarm_params("swarm-3", "coord-b", "req-3"))
+        .await
+        .unwrap();
+    let conflict_err = store
+        .reopen_swarm(
+            ReopenSwarmParams {
+                swarm_id: "swarm-2".into(),
+                title: None,
+                objective: "Blocked by swarm-3".into(),
+                max_concurrency: None,
+                budget: None,
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(conflict_err.error_code(), ErrorCode::Conflict);
 }

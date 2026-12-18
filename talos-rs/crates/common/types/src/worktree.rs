@@ -54,8 +54,6 @@ pub enum WorktreeCommand {
     },
     Land {
         checkout: PathBuf,
-        #[serde(default)]
-        target_branch_or_rev: Option<String>,
     },
 }
 

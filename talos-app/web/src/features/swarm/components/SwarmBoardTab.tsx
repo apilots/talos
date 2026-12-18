@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Button } from "@/shared/ui/Button";
 import { useSwarmBoardQuery, type SwarmBoardQueryParams } from "../hooks/useSwarmQueries";
-import { filterBoardPosts } from "../swarmBoardHelpers";
+import { deriveBoardFilterOptions, filterBoardPosts } from "../swarmBoardHelpers";
 import { SwarmBoardFilters } from "./SwarmBoardFilters";
 import { SwarmBoardPostRow } from "./SwarmBoardPostRow";
 
@@ -15,8 +15,7 @@ interface SwarmBoardTabProps {
   latestSeq: number;
   live: boolean;
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>;
-  jumpSeq?: number | null;
-  onJumpHandled?: () => void;
+  jumpRequest?: { seq: number; nonce: number } | null;
   onFocusMember?: (memberName: string) => void;
 }
 
@@ -29,8 +28,7 @@ export function SwarmBoardTab({
   latestSeq,
   live,
   members,
-  jumpSeq,
-  onJumpHandled,
+  jumpRequest,
   onFocusMember,
 }: SwarmBoardTabProps) {
   const { t } = useTranslation("swarm");
@@ -43,7 +41,8 @@ export function SwarmBoardTab({
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
-  const [pendingJumpSeq, setPendingJumpSeq] = useState<number | null>(null);
+  const pendingSeqRef = useRef<number | null>(null);
+  const lastExternalNonceRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const isAtLatest = cursor === null;
@@ -65,21 +64,10 @@ export function SwarmBoardTab({
   const firstSeq = posts[0]?.seq;
   const lastSeq = posts.at(-1)?.seq;
 
-  const senderOptions = useMemo(() => {
-    const names = new Set<string>(["coordinator", "monitor"]);
-    for (const member of members) names.add(member.memberName);
-    for (const post of posts) names.add(post.sender);
-    return [...names].sort();
-  }, [members, posts]);
-
-  const recipientOptions = useMemo(() => {
-    const names = new Set<string>(["all", "coordinator"]);
-    for (const member of members) names.add(member.memberName);
-    for (const post of posts) {
-      for (const target of post.recipients) names.add(target.replace(/^@/, ""));
-    }
-    return [...names].sort();
-  }, [members, posts]);
+  const { senderOptions, recipientOptions } = useMemo(
+    () => deriveBoardFilterOptions(members, posts),
+    [members, posts],
+  );
 
   const scrollToSeq = useCallback((seq: number) => {
     const element = listRef.current?.querySelector(`[data-board-seq="${seq}"]`);
@@ -92,29 +80,32 @@ export function SwarmBoardTab({
     (seq: number) => {
       setHighlightedSeq(seq);
       if (posts.some((post) => post.seq === seq)) {
+        pendingSeqRef.current = null;
         scrollToSeq(seq);
         return;
       }
+      pendingSeqRef.current = seq;
       setFollow(false);
-      setPendingJumpSeq(seq);
       setCursor({ afterSeq: Math.max(0, seq - 1), beforeSeq: null });
     },
     [posts, scrollToSeq],
   );
 
   useEffect(() => {
-    if (jumpSeq != null && jumpSeq > 0) {
-      handleJumpToSeq(jumpSeq);
-      onJumpHandled?.();
+    if (boardQuery.isPending) return;
+    if (jumpRequest && jumpRequest.nonce !== lastExternalNonceRef.current) {
+      lastExternalNonceRef.current = jumpRequest.nonce;
+      handleJumpToSeq(jumpRequest.seq);
+      return;
     }
-  }, [jumpSeq, handleJumpToSeq, onJumpHandled]);
-
-  useEffect(() => {
-    if (pendingJumpSeq != null && posts.some((post) => post.seq === pendingJumpSeq)) {
-      scrollToSeq(pendingJumpSeq);
-      setPendingJumpSeq(null);
+    if (pendingSeqRef.current != null) {
+      const targetSeq = pendingSeqRef.current;
+      pendingSeqRef.current = null;
+      if (posts.some((post) => post.seq === targetSeq)) {
+        scrollToSeq(targetSeq);
+      }
     }
-  }, [pendingJumpSeq, posts, scrollToSeq]);
+  }, [boardQuery.isPending, jumpRequest, handleJumpToSeq, posts, scrollToSeq]);
 
   const jumpToLatest = () => {
     setFollow(true);

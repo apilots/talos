@@ -45,6 +45,27 @@ export function postOutcomeTone(outcome: AppProtocol.SwarmBoardPostOutcome): Bad
   }
 }
 
+export function toneDotClass(tone: BadgeTone | "brand"): string {
+  switch (tone) {
+    case "brand":
+      return "bg-brand";
+    case "success":
+      return "bg-success";
+    case "warning":
+      return "bg-warning";
+    case "danger":
+      return "bg-danger";
+    case "default":
+      return "bg-muted";
+  }
+}
+
+export function countActiveRosterMembers(
+  members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
+): number {
+  return members.filter((member) => member.activityState !== "removed").length;
+}
+
 export function canSwitchMemberModel(state: AppProtocol.SwarmMemberActivityState): boolean {
   return state === "waiting" || state === "pausedQuota";
 }

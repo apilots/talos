@@ -270,21 +270,55 @@ impl ConnectTo<Agent> for V2Client {
                         Error::method_not_found().data("Agent does not advertise ACP V2 Sessions")
                     );
                 }
-                setup
-                    .ready
-                    .send(Peer::V2(connection.clone(), Arc::new(initialize)))
-                    .await
-                    .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
-                // Return from the client so the SDK can close stdin and drain the
-                // adapter. Dropping the connector kills its process group immediately.
-                tokio::select! {
-                    _ = connection.terminated() => {},
-                    _ = setup.ready.closed() => {},
-                }
-                Ok(())
+                serve_peer(
+                    setup.ready,
+                    Peer::V2(connection.clone(), Arc::new(initialize)),
+                    connection.terminated(),
+                )
+                .await
             })
             .await
     }
+}
+
+pub(crate) async fn serve_peer<T>(
+    ready: mpsc::Sender<Peer>,
+    peer: Peer,
+    terminated: impl std::future::Future<Output = T>,
+) -> Result<(), Error> {
+    ready
+        .send(peer)
+        .await
+        .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
+    // Return from the client so the SDK can close stdin and drain the
+    // adapter. Dropping the connector kills its process group immediately.
+    tokio::select! {
+        _ = terminated => {},
+        _ = ready.closed() => {},
+    }
+    Ok(())
+}
+
+pub(crate) async fn await_ready<T>(ready: oneshot::Receiver<Result<T, Error>>) -> AgentResult<T> {
+    ready
+        .await
+        .map_err(|_| disconnected())?
+        .map_err(crate::sdk_error)
+}
+
+// The SDK passes the command directly to std::process::Command. Resolve Windows
+// shims at launch time so adapters can be installed after Worker startup.
+fn resolve_launch(launch: AcpAgentConfig) -> AcpAgentConfig {
+    let env = launch.environment();
+    if !cfg!(windows) {
+        return launch;
+    }
+    let Some(command) = talos_fs::find_executable_in_env(launch.command(), env) else {
+        return launch;
+    };
+    AcpAgentConfig::new(command)
+        .args(launch.arguments())
+        .envs(env)
 }
 
 impl Connection {
@@ -293,6 +327,7 @@ impl Connection {
         allow_v1: bool,
         control: AgentOperationControl,
     ) -> AgentResult<Self> {
+        let launch = resolve_launch(launch);
         let (ready_tx, mut ready) = mpsc::channel(1);
         let (stop, stop_rx) = oneshot::channel();
         let routes = Routes::default();
@@ -585,10 +620,7 @@ impl Handle {
                 Ok(())
             })
             .map_err(crate::sdk_error)?;
-        ready
-            .await
-            .map_err(|_| disconnected())?
-            .map_err(crate::sdk_error)
+        await_ready(ready).await
     }
 
     // The SDK callback, not the caller, owns the reservation during setup.
@@ -654,11 +686,7 @@ impl Handle {
             }
         })
         .await?;
-        attachment
-            .close()
-            .await
-            .map_err(|_| disconnected())?
-            .map_err(crate::sdk_error)?;
+        await_ready(attachment.close()).await?;
         if !complete && matches!(self.peer, Peer::V2(..)) {
             return Err(TalosError::new(
                 ErrorCode::ProviderUnavailable,
@@ -678,10 +706,7 @@ impl Handle {
         let (mut incoming, ready) = self.attach(id, cwd, Some(work), instructions)?;
         let attachment = match self.peer {
             Peer::V1(_) => drain_replay(&mut incoming, ready, drop).await?,
-            Peer::V2(..) => ready
-                .await
-                .map_err(|_| disconnected())?
-                .map_err(crate::sdk_error)?,
+            Peer::V2(..) => await_ready(ready).await?,
         };
         Ok(attachment.into_live(incoming))
     }

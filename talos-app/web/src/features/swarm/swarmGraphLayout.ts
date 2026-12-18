@@ -16,8 +16,6 @@ export interface PositionedGraphNode {
 
 export interface GraphLayoutResult {
   nodes: PositionedGraphNode[];
-  width: number;
-  height: number;
 }
 
 export const GRAPH_NODE_WIDTH = 136;
@@ -38,6 +36,32 @@ export interface GraphLayoutOptions {
   hideInactive?: boolean;
 }
 
+export function listActiveMentionParticipants(
+  members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
+  edges: ReadonlyArray<SwarmMentionEdge>,
+  options?: GraphLayoutOptions,
+): string[] {
+  const hideInactive = Boolean(options?.hideInactive);
+  const connected = new Set<string>();
+  for (const edge of edges) {
+    connected.add(edge.from);
+    connected.add(edge.to);
+  }
+  const participants = ["coordinator"];
+  const seen = new Set(participants);
+  for (const member of members) {
+    if (member.activityState === "removed") continue;
+    if (hideInactive && member.activityState === "waiting" && !connected.has(member.memberName)) {
+      continue;
+    }
+    if (!seen.has(member.memberName)) {
+      seen.add(member.memberName);
+      participants.push(member.memberName);
+    }
+  }
+  return participants;
+}
+
 export function layoutHiveGraph(
   members: ReadonlyArray<AppProtocol.SwarmMemberInfo>,
   coordinatorLabel: string,
@@ -49,21 +73,13 @@ export function layoutHiveGraph(
     .filter((member) => !hideInactive || member.activityState !== "removed")
     .sort((a, b) => roleSortOrder(a.role) - roleSortOrder(b.role) || a.memberName.localeCompare(b.memberName));
 
-  const ringCount = visibleMembers.length <= 6 ? 1 : 1 + Math.ceil((visibleMembers.length - 6) / 12);
-  const maxRx = ringCount === 1 ? 195 : 195 + (ringCount - 1) * 145;
-  const maxRy = ringCount === 1 ? 135 : 135 + (ringCount - 1) * 105;
-  const width = Math.max(640, Math.ceil(maxRx * 2 + GRAPH_NODE_WIDTH + 80));
-  const height = Math.max(400, Math.ceil(maxRy * 2 + GRAPH_NODE_HEIGHT + 80));
-  const cx = Math.round(width / 2);
-  const cy = Math.round(height / 2);
-
   const nodes: PositionedGraphNode[] = [
     {
       id: "coordinator",
       label: "@coordinator",
       subtitle: coordinatorLabel,
-      x: cx,
-      y: cy,
+      x: 0,
+      y: 0,
       tone: "brand",
     },
   ];
@@ -84,8 +100,8 @@ export function layoutHiveGraph(
         id: member.memberName,
         label: `@${member.memberName}`,
         subtitle: roleLabel(member.role),
-        x: Math.round(cx + Math.cos(angle) * rx),
-        y: Math.round(cy + Math.sin(angle) * ry),
+        x: Math.round(Math.cos(angle) * rx),
+        y: Math.round(Math.sin(angle) * ry),
         tone: memberActivityTone(member.activityState),
         activityState: member.activityState,
         retired: member.activityState === "removed",
@@ -96,7 +112,7 @@ export function layoutHiveGraph(
     ringIndex += 1;
   }
 
-  return { nodes, width, height };
+  return { nodes };
 }
 
 export function layoutMentionsGraph(
@@ -108,24 +124,9 @@ export function layoutMentionsGraph(
 ): GraphLayoutResult {
   const memberMap = new Map(members.map((member) => [member.memberName, member]));
   const hideInactive = Boolean(options?.hideInactive);
-  const connectedIds = new Set<string>();
-  for (const edge of edges) {
-    connectedIds.add(edge.from);
-    connectedIds.add(edge.to);
-  }
-  const orderedIds: string[] = ["coordinator"];
-  const seen = new Set<string>(["coordinator"]);
+  const orderedIds = listActiveMentionParticipants(members, edges, options);
+  const seen = new Set(orderedIds);
 
-  for (const member of members) {
-    if (member.activityState === "removed") continue;
-    if (hideInactive && member.activityState === "waiting" && !connectedIds.has(member.memberName)) {
-      continue;
-    }
-    if (!seen.has(member.memberName)) {
-      seen.add(member.memberName);
-      orderedIds.push(member.memberName);
-    }
-  }
   for (const edge of edges) {
     for (const participant of [edge.from, edge.to]) {
       const member = memberMap.get(participant);
@@ -140,10 +141,6 @@ export function layoutMentionsGraph(
   const count = orderedIds.length;
   const rx = Math.max(215, count * 30);
   const ry = Math.max(145, count * 21);
-  const width = Math.max(640, Math.ceil(rx * 2 + GRAPH_NODE_WIDTH + 90));
-  const height = Math.max(400, Math.ceil(ry * 2 + GRAPH_NODE_HEIGHT + 90));
-  const cx = Math.round(width / 2);
-  const cy = Math.round(height / 2);
 
   const nodes: PositionedGraphNode[] = orderedIds.map((id, index) => {
     const angle = -Math.PI / 2 + ((2 * Math.PI) / Math.max(count, 1)) * index;
@@ -167,14 +164,14 @@ export function layoutMentionsGraph(
       id,
       label: `@${id}`,
       subtitle,
-      x: Math.round(cx + Math.cos(angle) * rx),
-      y: Math.round(cy + Math.sin(angle) * ry),
+      x: Math.round(Math.cos(angle) * rx),
+      y: Math.round(Math.sin(angle) * ry),
       tone,
       ...(member ? { activityState: member.activityState, retired: member.activityState === "removed" } : {}),
     };
   });
 
-  return { nodes, width, height };
+  return { nodes };
 }
 
 export function filterPostsUpToSeq(

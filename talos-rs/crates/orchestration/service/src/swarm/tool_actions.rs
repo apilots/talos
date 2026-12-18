@@ -1,11 +1,12 @@
-//! Trusted `SwarmToolRequest` authorization and `Status`/`Model`/`Land`/`Kill`/`Complete`/Board dispatch.
+//! Trusted `SwarmToolRequest` authorization and `SwarmAction` dispatch.
 
 use talos_agent_api::ActiveTurnState;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
 use talos_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_types::{
-    SwarmAction, SwarmControlResult, SwarmMemberActivityState, SwarmStatus, SwarmToolRequest,
+    SwarmAction, SwarmControlResult, SwarmManagementAction, SwarmMemberActivityState, SwarmStatus,
+    SwarmToolRequest,
 };
 
 use super::add_action::{AddMemberArgs, PlanPreviewArgs};
@@ -15,11 +16,13 @@ use super::SwarmService;
 pub(super) enum SwarmCaller {
     Coordinator {
         swarm: SwarmRecord,
+        #[allow(dead_code)]
         session: SessionRecord,
     },
     Member {
         swarm: SwarmRecord,
         member: Box<SwarmMemberRecord>,
+        #[allow(dead_code)]
         session: SessionRecord,
     },
 }
@@ -32,21 +35,10 @@ impl SwarmService {
         self.ensure_executes()?;
         let caller_ctx = self.authorize_tool_caller(&request).await?;
         match request.action {
-            SwarmAction::PlanPreview {
-                objective,
-                success_criteria,
-                members,
-                max_concurrency,
-                budget,
-                cost_warning,
-                rationale,
-            } => {
+            SwarmAction::Management(action) => {
                 let (swarm, session) = Self::require_coordinator(caller_ctx)?;
-                self.handle_plan_preview(
-                    &swarm,
-                    &session,
-                    &request.caller,
-                    PlanPreviewArgs {
+                match action {
+                    SwarmManagementAction::PlanPreview {
                         objective,
                         success_criteria,
                         members,
@@ -54,29 +46,24 @@ impl SwarmService {
                         budget,
                         cost_warning,
                         rationale,
-                    },
-                )
-                .await
-            }
-            SwarmAction::Add {
-                name,
-                count,
-                role,
-                model_selection,
-                workspace_mode,
-                owned_paths,
-                exclusions,
-                dependencies,
-                dod,
-                checks,
-                brief,
-            } => {
-                let (swarm, session) = Self::require_coordinator(caller_ctx)?;
-                self.handle_add_members(
-                    &swarm,
-                    &session,
-                    &request.caller,
-                    AddMemberArgs {
+                    } => {
+                        self.handle_plan_preview(
+                            &swarm,
+                            &session,
+                            &request.caller,
+                            PlanPreviewArgs {
+                                objective,
+                                success_criteria,
+                                members,
+                                max_concurrency,
+                                budget,
+                                cost_warning,
+                                rationale,
+                            },
+                        )
+                        .await
+                    }
+                    SwarmManagementAction::Add {
                         name,
                         count,
                         role,
@@ -88,100 +75,88 @@ impl SwarmService {
                         dod,
                         checks,
                         brief,
-                    },
-                )
-                .await
+                    } => {
+                        self.handle_add_members(
+                            &swarm,
+                            &session,
+                            &request.caller,
+                            AddMemberArgs {
+                                name,
+                                count,
+                                role,
+                                model_selection,
+                                workspace_mode,
+                                owned_paths,
+                                exclusions,
+                                dependencies,
+                                dod,
+                                checks,
+                                brief,
+                            },
+                        )
+                        .await
+                    }
+                    SwarmManagementAction::Status {} => {
+                        let (members, pending_approval_count) =
+                            self.load_member_infos(&swarm.swarm_id).await?;
+                        Ok(SwarmControlResult::Status {
+                            swarm: swarm.to_summary(),
+                            members,
+                            pending_approval_count,
+                        })
+                    }
+                    SwarmManagementAction::Model {
+                        member_name,
+                        model_selection,
+                    } => {
+                        Self::require_active_swarm(&swarm)?;
+                        let name = lookup_member_name(&member_name);
+                        let member = self.load_required_member(&swarm.swarm_id, &name).await?;
+                        let child = self.load_required_session(&member.session_id).await?;
+                        let updated = self
+                            .switch_member_model_inner(&swarm, member, child, model_selection)
+                            .await?;
+                        Ok(SwarmControlResult::Model { member: updated })
+                    }
+                    SwarmManagementAction::Land {
+                        member_name,
+                        commit_message,
+                    } => {
+                        self.handle_land_action(&swarm, &session, &member_name, commit_message)
+                            .await
+                    }
+                    SwarmManagementAction::Kill {
+                        member_name,
+                        force_discard,
+                    } => {
+                        Self::require_active_swarm(&swarm)?;
+                        self.handle_kill_action(&swarm, &session, &member_name, force_discard)
+                            .await
+                    }
+                    SwarmManagementAction::Complete {
+                        summary,
+                        failed,
+                        failed_checks,
+                        skipped_checks,
+                        open_blockers,
+                        evidence,
+                    } => {
+                        self.handle_complete_action(
+                            &swarm,
+                            &request.caller.turn_id,
+                            summary,
+                            failed,
+                            failed_checks,
+                            skipped_checks,
+                            open_blockers,
+                            evidence,
+                        )
+                        .await
+                    }
+                }
             }
-            SwarmAction::Status {} => {
-                let swarm = Self::caller_swarm(&caller_ctx);
-                let (members, pending_approval_count) =
-                    self.load_member_infos(&swarm.swarm_id).await?;
-                Ok(SwarmControlResult::Status {
-                    swarm: swarm.to_summary(),
-                    members,
-                    pending_approval_count,
-                })
-            }
-            SwarmAction::Model {
-                member_name,
-                model_selection,
-            } => {
-                let (swarm, _) = Self::require_coordinator(caller_ctx)?;
-                Self::require_active_swarm(&swarm)?;
-                let name = lookup_member_name(&member_name);
-                let member = self.load_required_member(&swarm.swarm_id, &name).await?;
-                let child = self.load_required_session(&member.session_id).await?;
-                let updated = self
-                    .switch_member_model_inner(&swarm, member, child, model_selection)
-                    .await?;
-                Ok(SwarmControlResult::Model { member: updated })
-            }
-            SwarmAction::Land {
-                member_name,
-                commit_message,
-            } => {
-                self.handle_land_action(caller_ctx, &member_name, commit_message)
-                    .await
-            }
-            SwarmAction::Kill {
-                member_name,
-                force_discard,
-            } => {
-                let (swarm, coord_session) = Self::require_coordinator(caller_ctx)?;
-                Self::require_active_swarm(&swarm)?;
-                self.handle_kill_action(&swarm, &coord_session, &member_name, force_discard)
-                    .await
-            }
-            SwarmAction::Complete {
-                summary,
-                failed,
-                failed_checks,
-                skipped_checks,
-                open_blockers,
-                evidence,
-            } => {
-                let (swarm, _) = Self::require_coordinator(caller_ctx)?;
-                self.handle_complete_action(
-                    &swarm,
-                    &request.caller.turn_id,
-                    summary,
-                    failed,
-                    failed_checks,
-                    skipped_checks,
-                    open_blockers,
-                    evidence,
-                )
-                .await
-            }
-            SwarmAction::BoardPost {
-                recipients,
-                kind,
-                outcome,
-                reply_to_seq,
-                body,
-                evidence,
-            } => {
-                self.handle_board_post(
-                    caller_ctx,
-                    recipients,
-                    kind,
-                    outcome,
-                    reply_to_seq,
-                    body,
-                    evidence,
-                )
-                .await
-            }
-            SwarmAction::BoardRead {
-                after_seq,
-                before_seq,
-                limit,
-                sender,
-                recipient,
-            } => {
-                self.handle_board_read(caller_ctx, after_seq, before_seq, limit, sender, recipient)
-                    .await
-            }
+            SwarmAction::BoardPost(args) => self.handle_board_post(caller_ctx, args).await,
+            SwarmAction::BoardRead(args) => self.handle_board_read(caller_ctx, args).await,
         }
     }
 
@@ -272,7 +247,7 @@ impl SwarmService {
     }
 
     pub(super) fn require_active_swarm(swarm: &SwarmRecord) -> TalosResult<()> {
-        if swarm.status == SwarmStatus::Active && swarm.plan_confirmed {
+        if swarm.status == SwarmStatus::Active {
             Ok(())
         } else {
             Err(TalosError::new(

@@ -61,3 +61,54 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
     expected.agent_id = Some(target.agent_id);
     assert_eq!(listed_with_identity, vec![expected]);
 }
+
+#[test]
+fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
+    use talos_config::ReasoningEffort;
+    use talos_types::{ModelInfo, ModelListResponse, ReasoningReset};
+
+    let model = |id: &str| {
+        let mut config = talos_config::ProviderModelConfig::new(id);
+        config.reasoning = true;
+        config.reasoning_effort = ReasoningEffort::High;
+        config.reasoning_efforts = Some(vec![ReasoningEffort::High]);
+        let mut info = ModelInfo::from_provider_model("codex", config);
+        info.reasoning_reset = Some(ReasoningReset::Required);
+        info
+    };
+    let mut catalog =
+        ModelListResponse::configured(&config_with_model("anthropic", "default-model"), None)
+            .unwrap();
+    catalog.models = vec![model("one"), model("two")];
+    let selection = |id: &str, reasoning_effort| ModelSelection {
+        model_ref: ModelRef {
+            provider: "codex".into(),
+            id: id.into(),
+        },
+        reasoning_effort,
+        agent_options: Some(Default::default()),
+    };
+    catalog.default_model_selection = selection("one", Some(ReasoningEffort::High));
+    let agent_id = AgentProviderKind::Codex.session_agent_id().unwrap();
+    let resolve = |catalog, selection: &ModelSelection| {
+        crate::session::SessionService::resolve_catalog_selection(agent_id, catalog, selection)
+    };
+    assert!(resolve(
+        catalog.clone(),
+        &selection("two", Some(ReasoningEffort::High))
+    )
+    .is_ok());
+    for bad in [
+        selection("missing", Some(ReasoningEffort::High)),
+        selection("two", Some(ReasoningEffort::Max)),
+        selection("two", None),
+    ] {
+        assert!(resolve(catalog.clone(), &bad)
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::InvalidRequest));
+    }
+
+    catalog.models.clear();
+    assert!(resolve(catalog.clone(), &catalog.default_model_selection).is_ok());
+    assert!(resolve(catalog, &selection("two", Some(ReasoningEffort::High))).is_err());
+}

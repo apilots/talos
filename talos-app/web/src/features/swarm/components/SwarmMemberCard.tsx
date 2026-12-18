@@ -9,27 +9,21 @@ import { compactWorktreePath, memberActivityTone, shortRev } from "../swarmPrese
 import { SwarmMemberDrawer } from "./SwarmMemberDrawer";
 
 interface SwarmMemberCardProps {
+  sessionId: string;
+  swarmId: string;
   member: AppProtocol.SwarmMemberInfo;
   models: ReadonlyArray<ModelInfo>;
   focused?: boolean;
-  switchingModel: boolean;
-  sendingMessage: boolean;
-  sentConfirmation: boolean;
-  onSwitchModel: (selection: AppProtocol.ModelSelection) => void;
-  onSendMessage: (message: string, onDone: () => void) => void;
   onInspect: () => void;
   onJumpToBoardSeq?: (seq: number) => void;
 }
 
 export function SwarmMemberCard({
+  sessionId,
+  swarmId,
   member,
   models,
   focused = false,
-  switchingModel,
-  sendingMessage,
-  sentConfirmation,
-  onSwitchModel,
-  onSendMessage,
   onInspect,
   onJumpToBoardSeq,
 }: SwarmMemberCardProps) {
@@ -155,11 +149,8 @@ export function SwarmMemberCard({
         <SwarmMemberDrawer
           member={member}
           models={models}
-          onSendMessage={onSendMessage}
-          onSwitchModel={onSwitchModel}
-          sendingMessage={sendingMessage}
-          sentConfirmation={sentConfirmation}
-          switchingModel={switchingModel}
+          sessionId={sessionId}
+          swarmId={swarmId}
         />
       ) : null}
     </article>

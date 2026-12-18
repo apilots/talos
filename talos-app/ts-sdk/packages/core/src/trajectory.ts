@@ -13,7 +13,7 @@ function invalidPayload(): TalosApiError {
 }
 function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
 /** Shared bounded assembly of immutable historical payloads. */
-export function createTrajectoryClient(transport: TrajectoryTransport) {
+export function createTrajectoryClient<T extends TrajectoryTransport>(transport: T) {
     return { ...transport,
         async capabilities(): Promise<API.TrajectoryCapabilitiesResponse> {
             try {

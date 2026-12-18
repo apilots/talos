@@ -258,6 +258,7 @@ pub(crate) async fn prepare_registered_worker(
             tool_image_store: shared_resources.clone(),
             agent_control: Some(shared_resources.clone()),
             automation_control: Some(shared_resources),
+            swarm_control: None,
         },
         talos_types::BrowserHostKind::Native,
     )

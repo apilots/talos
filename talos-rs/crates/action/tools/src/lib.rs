@@ -49,7 +49,7 @@ pub use output::{
     ToolDispatchResult, ToolOutputPayload, ToolPending, ToolResultEnvelope, ToolResultError,
     ToolResultPendingMeta, ToolResultPolicyMeta, ToolResultStatus,
 };
-pub use r#trait::{decode_tool_input, decode_tool_request, Tool};
+pub use r#trait::{decode_tool_input, decode_tool_request, json_schema_for, Tool};
 pub use registry::{ToolDefinitionProvider, ToolExecutorPort, ToolRegistry, ToolRuntime};
 pub use router::ToolRouter;
 pub use spec::{
@@ -86,11 +86,7 @@ pub mod tools {
     macro_rules! output_budget {
         ($bytes:expr, preview_lines = $lines:expr, persist = $persist:expr) => {
             fn result_policy(&self) -> $crate::spec::ToolResultPolicy {
-                $crate::spec::ToolResultPolicy {
-                    max_inline_bytes: $bytes,
-                    preview_lines: $lines,
-                    persist_large_output: $persist,
-                }
+                $crate::spec::ToolResultPolicy::new($bytes, $lines, $persist)
             }
         };
     }

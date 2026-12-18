@@ -1,16 +1,12 @@
 //! Safe Swarm worktree landing, diff statistics, and land-before-remove checks.
-use super::{git, linked_checkout};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use super::{git, git_output, linked_checkout};
+use std::path::{Path, PathBuf};
 use talos_agent_store::WorkerExecutionStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     SessionTreeIdentity, SessionWorktreeBinding, WorktreeCommand, WorktreeLandResult,
     WorktreeRequest,
 };
-use tokio::process::Command;
 
 /// Ensure Swarm `Land` or `Remove` does not conflict with active turns on target or member checkouts.
 pub(super) async fn authorize_land_or_remove(
@@ -19,7 +15,7 @@ pub(super) async fn authorize_land_or_remove(
     request: &WorktreeRequest,
 ) -> TalosResult<()> {
     let (member_checkout, target_checkout, exempt_target) = match &request.command {
-        WorktreeCommand::Land { checkout, .. } => {
+        WorktreeCommand::Land { checkout } => {
             let binding = store.worktree_binding(user, &request.session_id).await?;
             let dir = binding
                 .map(|b| b.checkout_root)
@@ -126,7 +122,6 @@ async fn canonical_or_self(path: &Path) -> PathBuf {
 pub(super) async fn land(
     target: &SessionWorktreeBinding,
     member_checkout: &Path,
-    target_branch_or_rev: Option<&str>,
 ) -> TalosResult<WorktreeLandResult> {
     let member = linked_checkout(member_checkout).await?;
     if member.git_common_directory != target.git_common_directory {
@@ -143,10 +138,6 @@ pub(super) async fn land(
     ensure_clean_checkout(&member.checkout_root, "Member worktree").await?;
 
     let before_target_rev = rev_parse_commit(&target.checkout_root, "HEAD").await?;
-    if let Some(target_spec) = target_branch_or_rev {
-        verify_target_checkout(&target.checkout_root, &before_target_rev, target_spec).await?;
-    }
-
     let source_rev = rev_parse_commit(&member.checkout_root, "HEAD").await?;
     if is_ancestor(&target.checkout_root, &source_rev, &before_target_rev).await? {
         return Ok(WorktreeLandResult {
@@ -204,42 +195,6 @@ async fn ensure_clean_checkout(checkout: &Path, label: &str) -> TalosResult<()> 
     Ok(())
 }
 
-async fn verify_target_checkout(
-    target_checkout: &Path,
-    target_head: &str,
-    target_spec: &str,
-) -> TalosResult<()> {
-    validate_rev_spec(target_spec)?;
-    let requested_rev = rev_parse_commit(target_checkout, target_spec).await?;
-    if requested_rev != target_head {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Target checkout HEAD does not match the requested target branch or revision.",
-        ));
-    }
-    let current_branch = git(target_checkout, &["branch", "--show-current"])
-        .await?
-        .trim()
-        .to_owned();
-    let requested_branch = target_spec
-        .strip_prefix("refs/heads/")
-        .unwrap_or(target_spec);
-    let full_branch_ref = format!("refs/heads/{requested_branch}");
-    if git_exit_ok(
-        target_checkout,
-        &["show-ref", "--verify", "--quiet", &full_branch_ref],
-    )
-    .await?
-        && current_branch != requested_branch
-    {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Target checkout is on a different branch than the requested target branch.",
-        ));
-    }
-    Ok(())
-}
-
 fn validate_rev_spec(spec: &str) -> TalosResult<()> {
     if spec.trim().is_empty() || spec.starts_with('-') {
         return Err(TalosError::new(
@@ -289,7 +244,7 @@ async fn merge_into_target(directory: &Path, source_rev: &str) -> TalosResult<()
         "--",
         source_rev,
     ]);
-    let output = run_git_output(directory, &args).await?;
+    let output = git_output(directory, &args).await?;
     if !output.status.success() {
         let _ = git(directory, &["merge", "--abort"]).await;
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -320,7 +275,7 @@ async fn diff_numstat(directory: &Path, before: &str, after: &str) -> TalosResul
 }
 
 async fn git_exit_ok(directory: &Path, arguments: &[&str]) -> TalosResult<bool> {
-    let output = run_git_output(directory, arguments).await?;
+    let output = git_output(directory, arguments).await?;
     match output.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
@@ -330,24 +285,4 @@ async fn git_exit_ok(directory: &Path, arguments: &[&str]) -> TalosResult<bool> 
         )
         .context(format!("git {:?} exited with {}", arguments, output.status))),
     }
-}
-
-async fn run_git_output(directory: &Path, arguments: &[&str]) -> TalosResult<std::process::Output> {
-    let mut command = Command::new("git");
-    command
-        .current_dir(directory)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .args(arguments);
-    tokio::time::timeout(Duration::from_secs(30), command.output())
-        .await
-        .map_err(|_| TalosError::new(ErrorCode::Timeout, "The Git worktree operation timed out."))?
-        .map_err(|error| {
-            TalosError::internal_with_source("Run Git on the execution Worker.", error)
-        })
 }

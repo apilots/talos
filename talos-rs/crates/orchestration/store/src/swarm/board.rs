@@ -1,14 +1,17 @@
 //! Append-only Board persistence and keyset pagination for Swarms.
 
 use talos_error::{TalosError, TalosResult};
+use talos_storage::{Storage, StorageTransaction};
 use talos_types::{SwarmBoardListResponse, SwarmBoardPost};
 
 use super::store::SwarmStore;
 use super::types::{
-    encode_opt_json, not_found, parse_board_post_row, post_kind_str, post_outcome_str,
-    AppendBoardPostParams, BoardListQuery,
+    not_found, parse_board_post_row, post_kind_str, post_outcome_str, AppendBoardPostParams,
+    BoardListQuery,
 };
-use crate::sqlite_helpers::{encode_json, non_negative_i64_as};
+use crate::sqlite_helpers::{
+    encode_json, non_negative_i64_as, opt_encode_json, with_write_tx, StorageTxQueryExt,
+};
 
 impl SwarmStore {
     /// Appends one immutable board post with an atomically allocated monotonic `seq`.
@@ -17,7 +20,8 @@ impl SwarmStore {
         params: AppendBoardPostParams,
     ) -> TalosResult<SwarmBoardPost> {
         let recipients = encode_json(&params.recipients, "swarm board recipients")?;
-        let evidence = encode_opt_json(params.evidence.as_ref(), "swarm board evidence")?;
+        let evidence =
+            opt_encode_json(params.evidence.as_ref(), "swarm board evidence")?.unwrap_or_default();
         let outcome = params.outcome.map(post_outcome_str).unwrap_or_default();
         let reply_to = params
             .reply_to_seq
@@ -25,44 +29,40 @@ impl SwarmStore {
             .unwrap_or_default();
         let created = params.created_at.to_string();
         let wake = if params.wake_coordinator { "1" } else { "0" };
-        let mut tx = self.storage.begin_transaction().await?;
-        let bump = "UPDATE swarms SET latest_seq = latest_seq + 1, last_board_at = CAST(? AS INTEGER), coordinator_wakeup_pending = CASE WHEN ? = '1' THEN 1 ELSE coordinator_wakeup_pending END WHERE swarm_id = ? RETURNING latest_seq";
-        let head_rows = tx.query(bump, &[&created, wake, &params.swarm_id]).await?;
-        let Some(head_row) = head_rows.first() else {
-            tx.rollback().await?;
-            return Err(not_found("Swarm not found."));
-        };
-        let seq_str = non_negative_i64_as::<u64>(head_row, "latest_seq").to_string();
-        let ins = "INSERT INTO swarm_board_posts (swarm_id, seq, sender, recipients_json, kind, outcome, reply_to_seq, body, evidence_json, created_at) VALUES (?, CAST(? AS INTEGER), ?, ?, ?, NULLIF(?, ''), CAST(NULLIF(?, '') AS INTEGER), ?, NULLIF(?, ''), CAST(? AS INTEGER)) RETURNING *";
-        let post_rows = tx
-            .query(
-                ins,
-                &[
-                    &params.swarm_id,
-                    &seq_str,
-                    &params.sender,
-                    &recipients,
-                    post_kind_str(params.kind),
-                    outcome,
-                    &reply_to,
-                    &params.body,
-                    &evidence,
-                    &created,
-                ],
+        with_write_tx(&self.storage, async |tx| {
+            let bump = "UPDATE swarms SET latest_seq = latest_seq + 1, last_board_at = CAST(? AS INTEGER), coordinator_wakeup_pending = CASE WHEN ? = '1' THEN 1 ELSE coordinator_wakeup_pending END WHERE swarm_id = ? RETURNING latest_seq";
+            let head_row = tx
+                .query_opt(bump, &[&created, wake, &params.swarm_id])
+                .await?
+                .ok_or_else(|| not_found("Swarm not found."))?;
+            let seq_str = non_negative_i64_as::<u64>(&head_row, "latest_seq").to_string();
+            let ins = "INSERT INTO swarm_board_posts (swarm_id, seq, sender, recipients_json, kind, outcome, reply_to_seq, body, evidence_json, created_at) VALUES (?, CAST(? AS INTEGER), ?, ?, ?, NULLIF(?, ''), CAST(NULLIF(?, '') AS INTEGER), ?, NULLIF(?, ''), CAST(? AS INTEGER)) RETURNING *";
+            let post_row = tx
+                .query_opt(
+                    ins,
+                    &[
+                        &params.swarm_id,
+                        &seq_str,
+                        &params.sender,
+                        &recipients,
+                        post_kind_str(params.kind),
+                        outcome,
+                        &reply_to,
+                        &params.body,
+                        &evidence,
+                        &created,
+                    ],
+                )
+                .await?
+                .ok_or_else(|| TalosError::internal("Inserted board post is missing."))?;
+            tx.execute(
+                "UPDATE swarm_members SET last_post_seq = MAX(last_post_seq, CAST(? AS INTEGER)) WHERE swarm_id = ? AND member_name = ?",
+                &[&seq_str, &params.swarm_id, &params.sender],
             )
             .await?;
-        let post = post_rows
-            .first()
-            .map(parse_board_post_row)
-            .transpose()?
-            .ok_or_else(|| TalosError::internal("Inserted board post is missing."))?;
-        tx.execute(
-            "UPDATE swarm_members SET last_post_seq = MAX(last_post_seq, CAST(? AS INTEGER)) WHERE swarm_id = ? AND member_name = ?",
-            &[&seq_str, &params.swarm_id, &params.sender],
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(post)
+            parse_board_post_row(&post_row)
+        })
+        .await
     }
 
     /// Reads board posts using forward (`after_seq`) or backward (`before_seq`) keyset cursors.
@@ -74,18 +74,6 @@ impl SwarmStore {
         let query_limit = (limit + 1).to_string();
         let sender = query.sender.as_deref().unwrap_or("");
         let recip = query.recipient.as_deref().unwrap_or("");
-        let mut tx = self.storage.begin_read_transaction().await?;
-        let head = tx
-            .query(
-                "SELECT latest_seq FROM swarms WHERE swarm_id = ?",
-                &[&query.swarm_id],
-            )
-            .await?;
-        let Some(head_row) = head.first() else {
-            tx.rollback().await?;
-            return Err(not_found("Swarm not found."));
-        };
-        let latest_seq: u64 = non_negative_i64_as(head_row, "latest_seq");
         let backward = query.before_seq.is_some() && query.after_seq.is_none();
         let after = query.after_seq.unwrap_or(0).to_string();
         let before = query.before_seq.map(|v| v.to_string()).unwrap_or_default();
@@ -99,6 +87,15 @@ impl SwarmStore {
                AND (? = '' OR EXISTS (SELECT 1 FROM json_each(recipients_json) WHERE value = ?))
              ORDER BY seq {order} LIMIT ?"
         );
+        let mut tx = self.storage.begin_read_transaction().await?;
+        let head_row = tx
+            .query_opt(
+                "SELECT latest_seq FROM swarms WHERE swarm_id = ?",
+                &[&query.swarm_id],
+            )
+            .await?
+            .ok_or_else(|| not_found("Swarm not found."))?;
+        let latest_seq: u64 = non_negative_i64_as(&head_row, "latest_seq");
         let rows = tx
             .query(
                 &sql,

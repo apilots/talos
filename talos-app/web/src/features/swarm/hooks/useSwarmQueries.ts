@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppProtocol } from "@talos/sdk-browser";
-import { getTalosClient } from "@/shared/api/client";
+import { getTalosClient, type TalosWebClient } from "@/shared/api/client";
+import { createUuid } from "@/shared/lib/uuid";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import {
@@ -30,6 +31,12 @@ const swarmKeys = {
 
 export function isLiveSwarmStatus(status: AppProtocol.SwarmStatus | undefined): boolean {
   return status === "active" || status === "pendingConfirmation";
+}
+
+export function pickPreferredSwarm(
+  swarms: ReadonlyArray<AppProtocol.SwarmSummary>,
+): AppProtocol.SwarmSummary | undefined {
+  return swarms.find((swarm) => isLiveSwarmStatus(swarm.status)) ?? swarms[0];
 }
 
 function useSwarmScope() {
@@ -102,36 +109,39 @@ export function useSwarmBoardQuery(
   });
 }
 
-export function useInvalidateSwarm(sessionId: string) {
+function useSwarmMutation<TVariables, TData>(
+  sessionId: string,
+  mutate: (client: TalosWebClient, variables: TVariables) => Promise<TData>,
+  getSwarmId: (data: TData) => string,
+) {
   const scope = useSwarmScope();
   const queryClient = useQueryClient();
-  return async (swarmId?: string) => {
-    await queryClient.invalidateQueries({ queryKey: swarmKeys.list(scope, sessionId) });
-    if (swarmId) {
+  return useMutation({
+    mutationFn: async (variables: TVariables) => {
+      const client = await getTalosClient({ sessionId });
+      return mutate(client, variables);
+    },
+    onSuccess: async (data) => {
+      const swarmId = getSwarmId(data);
+      await queryClient.invalidateQueries({ queryKey: swarmKeys.list(scope, sessionId) });
       await queryClient.invalidateQueries({ queryKey: swarmKeys.detail(scope, sessionId, swarmId) });
       await queryClient.invalidateQueries({ queryKey: swarmKeys.boardRoot(scope, sessionId, swarmId) });
-    }
-  };
+    },
+  });
 }
 
 export function useStartSwarmMutation(sessionId: string) {
-  const invalidate = useInvalidateSwarm(sessionId);
-  return useMutation({
-    mutationFn: async (
+  return useSwarmMutation(
+    sessionId,
+    async (
+      client,
       request: Omit<AppProtocol.SwarmStartRequest, "coordinatorSessionId" | "clientRequestId"> & {
-        clientRequestId?: string;
         dispatchCoordinatorTurn?: boolean;
       },
     ) => {
-      const client = await getTalosClient({ sessionId });
-      const clientRequestId =
-        request.clientRequestId ??
-        (typeof globalThis.crypto?.randomUUID === "function"
-          ? `swarm_${globalThis.crypto.randomUUID()}`
-          : `swarm_${Date.now()}_${Math.random().toString(36).slice(2)}`);
       const response = await client.swarms.start({
         coordinatorSessionId: sessionId,
-        clientRequestId,
+        clientRequestId: `swarm_${createUuid()}`,
         title: request.title ?? null,
         objective: request.objective,
         maxConcurrency: request.maxConcurrency ?? null,
@@ -146,17 +156,14 @@ export function useStartSwarmMutation(sessionId: string) {
       }
       return response;
     },
-    onSuccess: async (response) => {
-      await invalidate(response.swarm.swarmId);
-    },
-  });
+    (response) => response.swarm.swarmId,
+  );
 }
 
 export function useResumeSwarmMutation(sessionId: string) {
-  const invalidate = useInvalidateSwarm(sessionId);
-  return useMutation({
-    mutationFn: async (request: AppProtocol.SwarmResumeRequest & { dispatchCoordinatorTurn?: boolean }) => {
-      const client = await getTalosClient({ sessionId });
+  return useSwarmMutation(
+    sessionId,
+    async (client, request: AppProtocol.SwarmResumeRequest & { dispatchCoordinatorTurn?: boolean }) => {
       const response = await client.swarms.resume({
         swarmId: request.swarmId,
         title: request.title ?? null,
@@ -179,70 +186,47 @@ export function useResumeSwarmMutation(sessionId: string) {
       }
       return response;
     },
-    onSuccess: async (response) => {
-      await invalidate(response.swarm.swarmId);
-    },
-  });
+    (response) => response.swarm.swarmId,
+  );
 }
 
 export function useConfirmSwarmMutation(sessionId: string) {
-  const invalidate = useInvalidateSwarm(sessionId);
-  return useMutation({
-    mutationFn: async (input: string | { swarmId: string; dispatchCoordinatorTurn?: boolean }) => {
-      const swarmId = typeof input === "string" ? input : input.swarmId;
-      const dispatch = typeof input === "string" ? true : input.dispatchCoordinatorTurn !== false;
-      const client = await getTalosClient({ sessionId });
+  return useSwarmMutation(
+    sessionId,
+    async (client, swarmId: string) => {
       const response = await client.swarms.confirm({ swarmId });
-      if (dispatch) {
-        await dispatchCoordinatorTurnBestEffort(
-          client,
-          sessionId,
-          buildSwarmConfirmPrompt(response.swarm.swarmId),
-        );
-      }
+      await dispatchCoordinatorTurnBestEffort(
+        client,
+        sessionId,
+        buildSwarmConfirmPrompt(response.swarm.swarmId),
+      );
       return response;
     },
-    onSuccess: async (response) => {
-      await invalidate(response.swarm.swarmId);
-    },
-  });
+    (response) => response.swarm.swarmId,
+  );
 }
 
 export function useCancelSwarmMutation(sessionId: string) {
-  const invalidate = useInvalidateSwarm(sessionId);
-  return useMutation({
-    mutationFn: async ({ swarmId, reason }: { swarmId: string; reason?: string | null }) => {
-      const client = await getTalosClient({ sessionId });
-      return client.swarms.cancel({ swarmId, reason: reason ?? null });
-    },
-    onSuccess: async (response) => {
-      await invalidate(response.swarm.swarmId);
-    },
-  });
+  return useSwarmMutation(
+    sessionId,
+    (client, { swarmId, reason }: { swarmId: string; reason?: string | null }) =>
+      client.swarms.cancel({ swarmId, reason: reason ?? null }),
+    (response) => response.swarm.swarmId,
+  );
 }
 
 export function useMessageSwarmMemberMutation(sessionId: string) {
-  const invalidate = useInvalidateSwarm(sessionId);
-  return useMutation({
-    mutationFn: async (request: AppProtocol.SwarmMessageMemberRequest) => {
-      const client = await getTalosClient({ sessionId });
-      return client.swarms.messageMember(request);
-    },
-    onSuccess: async (response) => {
-      await invalidate(response.swarmId);
-    },
-  });
+  return useSwarmMutation(
+    sessionId,
+    (client, request: AppProtocol.SwarmMessageMemberRequest) => client.swarms.messageMember(request),
+    (response) => response.swarmId,
+  );
 }
 
 export function useSwitchSwarmMemberModelMutation(sessionId: string) {
-  const invalidate = useInvalidateSwarm(sessionId);
-  return useMutation({
-    mutationFn: async (request: AppProtocol.SwarmMemberModelRequest) => {
-      const client = await getTalosClient({ sessionId });
-      return client.swarms.switchMemberModel(request);
-    },
-    onSuccess: async (response) => {
-      await invalidate(response.member.swarmId);
-    },
-  });
+  return useSwarmMutation(
+    sessionId,
+    (client, request: AppProtocol.SwarmMemberModelRequest) => client.swarms.switchMemberModel(request),
+    (response) => response.member.swarmId,
+  );
 }

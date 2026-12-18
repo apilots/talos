@@ -11,7 +11,7 @@ mod board_tests;
 #[path = "store_tests.rs"]
 mod tests;
 
-pub use store::{DatabaseSwarmStore, SwarmStore};
+pub use store::SwarmStore;
 pub use types::{
     AddMemberParams, AppendBoardPostParams, BoardListQuery, CreateSwarmParams, CreateSwarmResult,
     MemberStateUpdate, ReopenSwarmParams, SwarmMemberRecord, SwarmRecord,

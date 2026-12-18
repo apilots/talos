@@ -2,26 +2,40 @@ use super::*;
 use talos_agent::{AgentEventPipeline, AgentEventReducer};
 use talos_agent_api::{AgentEventPayload, AgentTurnRef, AgentTurnStarted};
 
-#[tokio::test]
-async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonical_messages() {
+async fn started_output() -> (
+    AgentTurnRef,
+    AgentEventPipeline,
+    TurnOutput,
+    talos_agent_api::AgentEvent,
+    tokio::sync::mpsc::Receiver<talos_agent_api::AgentEvent>,
+) {
     let identity = AgentTurnRef::new("session", "turn");
-    let (pipeline, events, mut receiver) = AgentEventPipeline::fresh(identity.clone());
+    let (pipeline, events, receiver) = AgentEventPipeline::fresh(identity.clone());
     let admission = pipeline
         .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
         .await
         .unwrap();
-    let mut output = TurnOutput::new(events);
-    let anonymous = |text: &'static str| {
-        schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
-            schema::ContentBlock::from(text),
-            "",
-        ))
-    };
+    (
+        identity,
+        pipeline,
+        TurnOutput::new(events),
+        admission,
+        receiver,
+    )
+}
+
+fn msg_chunk(id: &str, text: &str) -> schema::SessionUpdate {
+    schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+        schema::ContentBlock::from(text),
+        id,
+    ))
+}
+
+#[tokio::test]
+async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonical_messages() {
+    let (identity, pipeline, mut output, admission, mut receiver) = started_output().await;
     for update in [
-        schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
-            schema::ContentBlock::from("stale"),
-            "message",
-        )),
+        msg_chunk("message", "stale"),
         schema::SessionUpdate::AgentThoughtChunk(schema::ContentChunk::new(
             schema::ContentBlock::from("thinking"),
             "message",
@@ -33,16 +47,13 @@ async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonic
                 ),
             )),
         ])),
-        schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
-            schema::ContentBlock::from("!"),
-            "message",
-        )),
-        anonymous("before"),
+        msg_chunk("message", "!"),
+        msg_chunk("", "before"),
         schema::SessionUpdate::ToolCallUpdate(
             schema::ToolCallUpdate::new("tool").status(schema::ToolCallStatus::Completed),
         ),
-        anonymous("after"),
-        anonymous("!"),
+        msg_chunk("", "after"),
+        msg_chunk("", "!"),
     ] {
         assert_eq!(output.update(None, update).await.unwrap(), None);
     }
@@ -103,66 +114,31 @@ async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonic
 
 #[tokio::test]
 async fn snapshot_clear_and_completed_tool_survive_later_turn_failure() {
-    let (pipeline, events, _receiver) =
-        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn"));
-    pipeline
-        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
-        .await
-        .unwrap();
-    let mut output = TurnOutput::new(events);
-    output
-        .update(
-            None,
-            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
-                schema::ContentBlock::from("clear me"),
-                "answer",
-            )),
-        )
-        .await
-        .unwrap();
-    output
-        .update(
-            None,
-            schema::SessionUpdate::AgentMessage(
-                schema::AgentMessage::new("answer").content(MaybeUndefined::Null),
-            ),
-        )
-        .await
-        .unwrap();
-    output
-        .update(
-            None,
-            schema::SessionUpdate::ToolCallUpdate(
-                schema::ToolCallUpdate::new("tool")
-                    .name("read")
-                    .raw_input(serde_json::json!({"path":"fixture"}))
-                    .status(schema::ToolCallStatus::InProgress),
-            ),
-        )
-        .await
-        .unwrap();
-    output
-        .update(
-            None,
-            schema::SessionUpdate::ToolCallUpdate(
-                schema::ToolCallUpdate::new("tool")
-                    .status(schema::ToolCallStatus::Completed)
-                    .content(vec![schema::ToolCallContent::Content(Box::new(
-                        schema::Content::new(schema::ContentBlock::from("result")),
-                    ))]),
-            ),
-        )
-        .await
-        .unwrap();
-    output
-        .update(
-            None,
-            schema::SessionUpdate::ToolCallUpdate(
-                schema::ToolCallUpdate::new("second").status(schema::ToolCallStatus::Failed),
-            ),
-        )
-        .await
-        .unwrap();
+    let (_identity, pipeline, mut output, _admission, _receiver) = started_output().await;
+    for update in [
+        msg_chunk("answer", "clear me"),
+        schema::SessionUpdate::AgentMessage(
+            schema::AgentMessage::new("answer").content(MaybeUndefined::Null),
+        ),
+        schema::SessionUpdate::ToolCallUpdate(
+            schema::ToolCallUpdate::new("tool")
+                .name("read")
+                .raw_input(serde_json::json!({"path":"fixture"}))
+                .status(schema::ToolCallStatus::InProgress),
+        ),
+        schema::SessionUpdate::ToolCallUpdate(
+            schema::ToolCallUpdate::new("tool")
+                .status(schema::ToolCallStatus::Completed)
+                .content(vec![schema::ToolCallContent::Content(Box::new(
+                    schema::Content::new(schema::ContentBlock::from("result")),
+                ))]),
+        ),
+        schema::SessionUpdate::ToolCallUpdate(
+            schema::ToolCallUpdate::new("second").status(schema::ToolCallStatus::Failed),
+        ),
+    ] {
+        output.update(None, update).await.unwrap();
+    }
     output
         .update(
             None,
@@ -215,21 +191,9 @@ async fn snapshot_clear_and_completed_tool_survive_later_turn_failure() {
 
 #[tokio::test]
 async fn waiting_checkpoint_rebinds_open_output_handles_before_continued_chunks() {
-    let identity = AgentTurnRef::new("session", "turn");
-    let (pipeline, events, mut receiver) = AgentEventPipeline::fresh(identity.clone());
-    pipeline
-        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
-        .await
-        .unwrap();
-    let mut output = TurnOutput::new(events);
+    let (identity, pipeline, mut output, _admission, mut receiver) = started_output().await;
     output
-        .update(
-            None,
-            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
-                schema::ContentBlock::from("before "),
-                "answer",
-            )),
-        )
+        .update(None, msg_chunk("answer", "before "))
         .await
         .unwrap();
     let checkpoint = pipeline.checkpoint().await;
@@ -245,13 +209,7 @@ async fn waiting_checkpoint_rebinds_open_output_handles_before_continued_chunks(
     let (resumed, events, _receiver) = AgentEventPipeline::resumed(identity, checkpoint).unwrap();
     output.rebind(events).unwrap();
     output
-        .update(
-            None,
-            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
-                schema::ContentBlock::from("reply"),
-                "answer",
-            )),
-        )
+        .update(None, msg_chunk("answer", "reply"))
         .await
         .unwrap();
     output.finish(AgentMessageStatus::Completed).await.unwrap();
@@ -267,13 +225,7 @@ async fn waiting_checkpoint_rebinds_open_output_handles_before_continued_chunks(
 #[tokio::test]
 async fn terminal_replacement_and_chunks_preserve_diff_and_report_only_end_turn_usage() {
     use schema::SessionUpdate::*;
-    let (pipeline, events, _receiver) =
-        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn"));
-    pipeline
-        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
-        .await
-        .unwrap();
-    let mut output = TurnOutput::new(events);
+    let (_identity, pipeline, mut output, _admission, _receiver) = started_output().await;
     for update in [
         UsageUpdate(schema::UsageUpdate::new().used(700_u64)),
         TerminalOutputChunk(schema::TerminalOutputChunk::new("term", "c3RhbGU=")),

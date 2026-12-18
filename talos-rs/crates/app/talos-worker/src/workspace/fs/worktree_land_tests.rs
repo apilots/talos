@@ -313,7 +313,6 @@ async fn land_merges_commits_produces_numstat_and_allows_unrelated_active_subage
             "coordinator",
             WorktreeCommand::Land {
                 checkout: w1_checkout.clone(),
-                target_branch_or_rev: Some("main".into()),
             },
         ),
     )
@@ -348,7 +347,6 @@ async fn land_merges_commits_produces_numstat_and_allows_unrelated_active_subage
             "coordinator",
             WorktreeCommand::Land {
                 checkout: w1_checkout.clone(),
-                target_branch_or_rev: None,
             },
         ),
     )
@@ -407,7 +405,6 @@ async fn land_rejects_dirty_target_and_dirty_member_preserving_edits() {
             "coordinator",
             WorktreeCommand::Land {
                 checkout: w_checkout.clone(),
-                target_branch_or_rev: None,
             },
         ),
     )
@@ -435,7 +432,6 @@ async fn land_rejects_dirty_target_and_dirty_member_preserving_edits() {
             "coordinator",
             WorktreeCommand::Land {
                 checkout: w_checkout.clone(),
-                target_branch_or_rev: None,
             },
         ),
     )
@@ -608,7 +604,6 @@ async fn land_aborts_merge_conflict_and_leaves_target_checkout_clean() {
             "coordinator",
             WorktreeCommand::Land {
                 checkout: w1_checkout,
-                target_branch_or_rev: None,
             },
         ),
     )
@@ -621,7 +616,6 @@ async fn land_aborts_merge_conflict_and_leaves_target_checkout_clean() {
             "coordinator",
             WorktreeCommand::Land {
                 checkout: w2_checkout,
-                target_branch_or_rev: None,
             },
         ),
     )
