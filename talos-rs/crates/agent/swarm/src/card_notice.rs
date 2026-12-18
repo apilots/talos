@@ -185,11 +185,11 @@ impl SwarmService {
         let turn_id = match turn_id_hint {
             Some(tid) => tid.to_owned(),
             None => match self
-                .timeline
-                .get_active_turn(&swarm.coordinator_session_id)
+                .turns
+                .read_active_turn(&swarm.coordinator_session_id)
                 .await?
             {
-                Some(active) => active,
+                Some(active) => active.turn_id,
                 None => format!("swarm_card_{}_{}", swarm.swarm_id, Uuid::now_v7().simple()),
             },
         };

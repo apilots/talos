@@ -233,12 +233,6 @@ impl SwarmSessionPort for EmbeddedSwarmSessions {
 
 #[async_trait]
 impl SwarmTimelinePort for TimelineEventService {
-    async fn get_active_turn(&self, id: &str) -> TalosResult<Option<String>> {
-        Self::get_active_turn(self, id)
-            .await
-            .map(|active| active.map(|item| item.identity.turn_id))
-    }
-
     async fn get_latest_terminal_event(&self, id: &str) -> TalosResult<Option<AgentEvent>> {
         Self::get_latest_terminal_event(self, id)
             .await

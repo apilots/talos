@@ -67,7 +67,6 @@ pub trait SwarmSessionPort: Send + Sync {
 
 #[async_trait]
 pub trait SwarmTimelinePort: Send + Sync {
-    async fn get_active_turn(&self, id: &str) -> TalosResult<Option<String>>;
     async fn get_latest_terminal_event(&self, id: &str) -> TalosResult<Option<AgentEvent>>;
     async fn publish_notice(&self, notice: TimelineSystemNotice) -> TalosResult<()>;
 }

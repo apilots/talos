@@ -2,7 +2,13 @@
 
 use std::sync::Arc;
 
-use talos_agent_swarm::{ports::SwarmRuntimePorts, SwarmService};
+use async_trait::async_trait;
+use talos_agent_api::{AgentEvent, TimelineSystemNotice};
+use talos_agent_store::WorkerExecutionStore;
+use talos_agent_swarm::{
+    ports::{SwarmRuntimePorts, SwarmTimelinePort},
+    SwarmService,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_tools::{SwarmControl, SwarmControlFuture, SwarmToolRole};
 use talos_types::SwarmToolRequest;
@@ -12,7 +18,7 @@ use crate::TalosWorker;
 impl TalosWorker {
     pub async fn initialize_swarm(
         &self,
-        ports: SwarmRuntimePorts,
+        mut ports: SwarmRuntimePorts,
     ) -> TalosResult<Arc<SwarmService>> {
         let node_id = self
             .execution_boundary
@@ -29,6 +35,10 @@ impl TalosWorker {
         self.swarm
             .get_or_try_init(|| async {
                 let store = self.open_swarm_store().await?;
+                ports.timeline = Arc::new(WorkerSwarmTimeline {
+                    execution: self.execution_store.clone(),
+                    projection: ports.timeline,
+                });
                 SwarmService::new_executing(store, node_id, ports)
             })
             .await
@@ -45,6 +55,29 @@ impl TalosWorker {
         self.swarm
             .get()
             .map(|swarm| Arc::new(WorkerSwarmControl(Arc::downgrade(swarm))) as _)
+    }
+}
+
+/// Read execution facts from the local journal. The product adapter is only
+/// needed to publish the public card, not to tell the Worker what ran.
+struct WorkerSwarmTimeline {
+    execution: Arc<WorkerExecutionStore>,
+    projection: Arc<dyn SwarmTimelinePort>,
+}
+
+#[async_trait]
+impl SwarmTimelinePort for WorkerSwarmTimeline {
+    async fn get_latest_terminal_event(&self, id: &str) -> TalosResult<Option<AgentEvent>> {
+        Ok(self
+            .execution
+            .terminal_events(id, None, 1)
+            .await?
+            .pop()
+            .map(|(_, event)| event))
+    }
+
+    async fn publish_notice(&self, notice: TimelineSystemNotice) -> TalosResult<()> {
+        self.projection.publish_notice(notice).await
     }
 }
 
