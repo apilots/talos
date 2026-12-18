@@ -55,6 +55,7 @@ export interface ChatComposerProps {
   disabled?: boolean;
   attachmentsDisabled?: boolean;
   submitDisabled?: boolean;
+  modelSetupRequired?: boolean;
   defaultPermissionMode?: UserPermissionMode;
   permissionMode?: UserPermissionMode | null;
   permissionModeDisabled?: boolean;

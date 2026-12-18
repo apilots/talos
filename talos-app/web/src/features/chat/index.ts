@@ -2,6 +2,7 @@ export {
   createInitialTurnRequest,
   createTaloConversationTurnRequest,
   generateSessionId,
+  isModelNotConfigured,
   isSessionNotFound,
   startTimelineTurn,
 } from "./api";

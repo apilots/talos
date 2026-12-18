@@ -24,6 +24,10 @@ export function isActiveTurnRunningError(error: unknown) {
   return error instanceof TalosApiError && error.code === ACTIVE_TURN_RUNNING_CODE;
 }
 
+export function isModelNotConfigured(error: unknown) {
+  return error instanceof TalosApiError && error.apiError.localization?.type === "modelNotConfigured";
+}
+
 export function isSessionNotFound(error: unknown) {
   return error instanceof TalosApiError && (error.code === "resourceNotFound" || error.code === "sessionNotFound");
 }

@@ -11,6 +11,7 @@ export { ComputerConnectHelp } from "./ComputerConnectHelp";
 
 export {  ComputerDesktop } from "./ComputerDesktop";
 export { SessionDesktopShortcut } from "./SessionDesktopShortcut";
+export { TaloModelConfigDialog } from "./TaloModelConfigDialog";
 export { TaloConsole, type TaloConsoleActionRequest } from "./TaloConsole";
 export { TaloLifecycleMenu } from "./talo-lifecycle";
 export { TaloPanel, taloHasConversation, useManagedWorkerStatus } from "./TaloPanel";
