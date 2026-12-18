@@ -219,10 +219,11 @@ pub async fn run_embedded_app_server(
 /// Open existing product definitions without starting Worker, Sync, registration or schedulers.
 pub async fn run_embedded_product_server(
     options: Option<&TalosServerOptions>,
+    manage_worker: bool,
 ) -> TalosResult<EmbeddedProductServer> {
     let log_guard = startup::prepare_startup(options)?;
     let config = load_runtime_config()?;
-    let runtime = application_runtime::build_product_runtime(config, None).await?;
+    let runtime = application_runtime::build_product_runtime(config, None, manage_worker).await?;
     Ok(EmbeddedProductServer { log_guard, runtime })
 }
 

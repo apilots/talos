@@ -211,3 +211,151 @@ async fn local_worker_advances_a_goal_without_management_requests() {
 async fn registered_worker_advances_a_goal_without_management_requests() {
     exercise(true).await;
 }
+
+#[tokio::test]
+async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
+    use agent_protocol::{QueueCommand, WorkerAutomationAction as Action};
+    use talos_types::{GoalStatus, LoopAction, LoopStatus};
+    let home = tempfile::tempdir().unwrap();
+    let settings = config(home.path()).read().unwrap().clone();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let (lease, journal) = crate::WorkerStartup::personal(&settings)
+        .await
+        .unwrap()
+        .initialize()
+        .await
+        .unwrap();
+    let store = talos_agent_store::WorkerAutomationStore::new(journal.clone());
+    let executor = crate::ingress::WorkerExecution::new(
+        "embedded".into(),
+        Arc::new(RwLock::new(settings.clone())),
+        vec![],
+    );
+    let entry = crate::WorkerManagement::open(&settings, peer.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let client = entry.harness("default").unwrap();
+    let command = |action| WorkerAutomationCommand {
+        owner: "user-1".into(),
+        action,
+    };
+    let mut goal = context(AgentTurnRef::new("goal", ""));
+    goal.session.agent_id = "default".into();
+    let mut task = context(AgentTurnRef::new("loop", ""));
+    task.session.agent_id = "default".into();
+    for c in [&goal, &task] {
+        store
+            .register_session("user-1", c, false, &peer)
+            .await
+            .unwrap();
+    }
+    store
+        .create_goal(
+            &talos_types::SessionGoal {
+                id: "g".into(),
+                session_id: "goal".into(),
+                objective: "review".into(),
+                objective_revision: 1,
+                status: GoalStatus::Active,
+                pause_reason: None,
+                reason: None,
+                token_budget: None,
+                tokens_used: 0,
+                latest_turn_id: None,
+                completion_evidence: None,
+                created_at: 1,
+                updated_at: 1,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    store
+        .create_loop(&talos_types::SessionLoop {
+            id: "l".into(),
+            session_id: "loop".into(),
+            prompt: "review".into(),
+            schedule: talos_types::LoopSchedule::ModelDecided {},
+            config_revision: 1,
+            status: LoopStatus::Active,
+            stop_reason: None,
+            reason: None,
+            next_due_at: Some(1),
+            latest_turn_id: None,
+            created_at: 1,
+            updated_at: 1,
+        })
+        .await
+        .unwrap();
+    let held = executor.session_owner().pin("goal").unwrap();
+    let paused = client
+        .automation(
+            goal.clone(),
+            command(Action::Execute(AutomationAction::Goal {
+                action: GoalAction::Pause {
+                    goal_id: "g".into(),
+                },
+            })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(paused.snapshot.goal.unwrap().status, GoalStatus::Paused);
+    assert!(client
+        .message_queue(goal.clone(), QueueCommand::RefreshBinding)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::SessionHeld));
+    task.model_selection.model_ref.id = "changed".into();
+    client
+        .message_queue(task.clone(), QueueCommand::RefreshBinding)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .binding("loop")
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+            .model_selection,
+        task.model_selection
+    );
+    drop(held);
+    let held = executor.session_owner().pin("loop").unwrap();
+    client
+        .automation(
+            task,
+            command(Action::Execute(AutomationAction::Loop {
+                action: LoopAction::Stop {
+                    loop_id: "l".into(),
+                },
+            })),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.loop_task("l").await.unwrap().status,
+        LoopStatus::Stopped
+    );
+    assert!(client
+        .start(run_params(
+            AgentTurnRef::new("goal", "forbidden"),
+            "message"
+        ))
+        .await
+        .is_err());
+    drop((held, client, entry, store, journal, lease, executor));
+    let reopened = crate::WorkerManagement::open(&settings, peer)
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot = reopened
+        .harness("default")
+        .unwrap()
+        .automation(goal, command(Action::Snapshot))
+        .await
+        .unwrap()
+        .snapshot;
+    assert_eq!(snapshot.goal.unwrap().status, GoalStatus::Paused);
+}

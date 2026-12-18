@@ -484,7 +484,9 @@ impl AgentDefinitions {
     }
 }
 
-fn runtime_definitions(config: &talos_config::Config) -> TalosResult<Vec<AgentDefinition>> {
+pub(crate) fn runtime_definitions(
+    config: &talos_config::Config,
+) -> TalosResult<Vec<AgentDefinition>> {
     let mut definitions = AgentDefinitionLoader::load(&config.agent)?;
     for kind in [
         AgentProviderKind::Codex,

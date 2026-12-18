@@ -361,6 +361,7 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     let runtime = super::application_runtime::build_product_runtime(
         config.clone(),
         Some(&test_migrations_dir()),
+        false,
     )
     .await
     .unwrap();
@@ -399,10 +400,13 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
         })
         .await
         .unwrap();
-    let second =
-        super::application_runtime::build_product_runtime(config, Some(&test_migrations_dir()))
-            .await
-            .unwrap();
+    let second = super::application_runtime::build_product_runtime(
+        config,
+        Some(&test_migrations_dir()),
+        false,
+    )
+    .await
+    .unwrap();
     let upload = files
         .get_file_for_owner(&talos_store::file::FileOwnerKey {
             file_id: "live-upload".into(),

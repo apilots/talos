@@ -5,6 +5,13 @@ impl WorkerExecution {
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
         let mut marker = self.session_gate.read(session)?;
+        if self.management_agents.is_some() {
+            if let Some(state) = self.history_state(session.clone()).await? {
+                marker.active_turn = state.active_turn.or(marker.active_turn);
+                marker.history_cursor = state.history_cursor;
+            }
+            return Ok(marker);
+        }
         let Some(mut state) = self.history_state(session.clone()).await? else {
             return Ok(marker);
         };
@@ -217,10 +224,17 @@ impl LocalAgentHarness {
 
     fn session(
         &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> TalosResult<agent_protocol::AgentSessionContext> {
+        self.host.harness(&self.agent_id)?;
+        self.management_session(session)
+    }
+
+    fn management_session(
+        &self,
         mut session: agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
         self.host.authorize(&self.auth)?;
-        self.host.harness(&self.agent_id)?;
         if session.agent_id != self.agent_id || session.session_id.is_empty() {
             return Err(invalid_request());
         }
@@ -268,7 +282,7 @@ impl AgentHarness for LocalAgentHarness {
         command: agent_protocol::WorkerAutomationCommand,
     ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::WorkerAutomationReply>> {
         Box::pin(async move {
-            context.session = self.session(context.session)?;
+            context.session = self.management_session(context.session)?;
             let bind = self.bind.clone();
             self.host
                 .automation(
@@ -288,7 +302,12 @@ impl AgentHarness for LocalAgentHarness {
         command: agent_protocol::QueueCommand,
     ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::QueueReply>> {
         Box::pin(async move {
-            context.session = self.session(context.session)?;
+            context.session = self.management_session(context.session)?;
+            if self.host.management_agents.is_some()
+                && !matches!(command, agent_protocol::QueueCommand::RefreshBinding)
+            {
+                return Err(TalosError::authorization_denied());
+            }
             let bind = self.bind.clone();
             #[cfg(feature = "test-support")]
             let delivery = self

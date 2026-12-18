@@ -108,6 +108,7 @@ impl Lease {
 /// Serves a node's existing Harness instances without owning product state.
 #[derive(Clone)]
 pub struct WorkerExecution {
+    pub(crate) management_agents: Option<Arc<std::collections::HashSet<String>>>,
     pub(crate) automation_mutations: Arc<tokio::sync::RwLock<()>>,
     pub(crate) automation:
         Arc<std::sync::OnceLock<crate::agent::automation::SessionAutomationService>>,
@@ -199,13 +200,24 @@ impl WorkerExecution {
         Ok((store, lease.account().map(str::to_owned)))
     }
 
+    fn check_management_agent(&self, id: &str) -> TalosResult<()> {
+        if self
+            .management_agents
+            .as_ref()
+            .is_some_and(|agents| agents.contains(id))
+        {
+            return Ok(());
+        }
+        self.harness(id).map(drop)
+    }
+
     pub(crate) fn authorize_queue(
         &self,
         auth: &NodeAuth,
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<()> {
         self.authorize(auth)?;
-        self.harness(&session.agent_id)?;
+        self.check_management_agent(&session.agent_id)?;
         self.session_gate.read(session)?;
         Ok(())
     }
@@ -259,7 +271,7 @@ impl WorkerExecution {
         if uuid::Uuid::parse_str(peer).is_err() || context.session.session_id.is_empty() {
             return Err(invalid_request());
         }
-        self.harness(&context.session.agent_id)?;
+        self.check_management_agent(&context.session.agent_id)?;
         let config = self.config.read().expect("Worker config lock");
         context.session.workspace = config.resolve_workspace(
             &context.session.workspace.workspace_id,
@@ -298,7 +310,7 @@ impl WorkerExecution {
         {
             return Err(unauthenticated());
         }
-        self.harness(&agent_id)?;
+        self.check_management_agent(&agent_id)?;
         Ok(Arc::new(execution_state::LocalAgentHarness {
             host: self.clone(),
             bind,
@@ -328,6 +340,7 @@ impl WorkerExecution {
         Self {
             #[cfg(feature = "test-support")]
             queue_delivery: None,
+            management_agents: None,
             message_queue: crate::agent::message_queue::SessionMessageQueueService::new(
                 queue_limit,
             )

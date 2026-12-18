@@ -90,6 +90,29 @@ impl WorkerExecution {
                     .import_session(&owner, &context, &data, remote, peer)
                     .await?;
             }
+            Action::Execute(action) if self.management_agents.is_some() => {
+                if !matches!(
+                    &action,
+                    AutomationAction::Goal {
+                        action: GoalAction::Read {}
+                            | GoalAction::Edit { .. }
+                            | GoalAction::Pause { .. }
+                            | GoalAction::Clear { .. }
+                    } | AutomationAction::Loop {
+                        action: LoopAction::List {}
+                            | LoopAction::Edit { .. }
+                            | LoopAction::Stop { .. }
+                            | LoopAction::Clear { .. }
+                    }
+                ) {
+                    return Err(TalosError::authorization_denied());
+                }
+                result = Some(
+                    policy
+                        .execute(self, auth, &context, action, AutomationCaller::User)
+                        .await?,
+                );
+            }
             Action::Execute(action) => {
                 // An in-flight Turn keeps its admitted authority. Once idle,
                 // prefer the authenticated settings over an older queue handle.

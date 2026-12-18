@@ -32,6 +32,7 @@ mod session_title;
 mod standalone;
 mod startup;
 pub mod workspace;
+pub use startup::WorkerManagement;
 use startup::WorkerStartup;
 
 #[cfg(feature = "test-support")]
