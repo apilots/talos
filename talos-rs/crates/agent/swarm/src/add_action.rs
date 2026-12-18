@@ -1,8 +1,8 @@
 //! `PlanPreview` and `Add` member spawning actions.
 
+use crate::ports::SwarmSession as SessionRecord;
 use talos_agent_store::swarm::{AppendBoardPostParams, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
 use talos_types::{
     AgentCaller, ModelSelection, SwarmBoardPostKind, SwarmBudget, SwarmControlResult,
     SwarmMemberActivityState, SwarmMemberRole, SwarmPlanMemberSpec, SwarmPlanPreview, SwarmStatus,
@@ -193,7 +193,7 @@ impl SwarmService {
         self.ensure_tree_node_capacity(&coord_session.id, targets.len())
             .await?;
         self.turns.ensure_agent_available(coord_session).await?;
-        let parent_info = self.sessions.session_info(coord_session).await?;
+        let parent_model = self.sessions.effective_model(coord_session).await?;
 
         let brief = AppendBoardPostParams {
             swarm_id: swarm.swarm_id.clone(),
@@ -221,7 +221,7 @@ impl SwarmService {
             swarm_id: &swarm.swarm_id,
             coord_session,
             turn_ref: caller.turn_ref(),
-            parent_model: parent_info.model_selection,
+            parent_model,
             model_selection: args.model_selection.clone(),
             role,
             workspace_mode,

@@ -1,7 +1,6 @@
 use super::*;
-use crate::application_swarm_control::ApplicationSwarmControl;
 use talos_store::session::{SessionRecord, SessionStore, SessionTreeIdentity};
-use talos_tools::{SwarmControl, SwarmToolRole};
+use talos_tools::SwarmToolRole;
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{
     AgentCaller, SwarmListRequest, SwarmManagementAction, SwarmStartRequest, SwarmStatus,
@@ -56,7 +55,7 @@ async fn embedded_host_wires_swarm_service_control_and_shutdown() {
         .await
         .unwrap();
 
-    let control = ApplicationSwarmControl::new(runtime.service.clone());
+    let control = runtime.worker.as_ref().unwrap().swarm_control().unwrap();
     assert_eq!(
         control.session_role("coord-session").await.unwrap(),
         SwarmToolRole::Hidden

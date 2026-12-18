@@ -1,9 +1,9 @@
 //! Trusted `SwarmToolRequest` authorization and `SwarmAction` dispatch.
 
+use crate::ports::SwarmSession as SessionRecord;
 use talos_agent_api::ActiveTurnState;
 use talos_agent_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
 use talos_types::{
     SwarmAction, SwarmControlResult, SwarmManagementAction, SwarmMemberActivityState, SwarmStatus,
     SwarmToolRequest,
@@ -28,10 +28,7 @@ pub(super) enum SwarmCaller {
 }
 
 impl SwarmService {
-    pub(crate) async fn execute_tool(
-        &self,
-        request: SwarmToolRequest,
-    ) -> TalosResult<SwarmControlResult> {
+    pub async fn execute_tool(&self, request: SwarmToolRequest) -> TalosResult<SwarmControlResult> {
         let caller_ctx = self.authorize_tool_caller(&request).await?;
         match request.action {
             SwarmAction::Management(action) => {
@@ -172,7 +169,6 @@ impl SwarmService {
             ));
         }
         let session = self.load_required_session(&caller.session_id).await?;
-        Self::ensure_local_worker(&session)?;
         if session.agent_id != caller.agent_id {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -277,11 +273,17 @@ impl SwarmService {
         &self,
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
-        self.sessions.load_record(session_id).await?.ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ResourceNotFound,
-                format!("Session '{session_id}' was not found."),
-            )
-        })
+        let session = self
+            .sessions
+            .load_record(session_id)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ResourceNotFound,
+                    format!("Session '{session_id}' was not found."),
+                )
+            })?;
+        self.ensure_local_worker(&session)?;
+        Ok(session)
     }
 }

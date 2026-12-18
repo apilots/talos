@@ -1,9 +1,9 @@
 //! Provider/admission guards, roster projection, and `SwarmCard` timeline notices.
 
+use crate::ports::SwarmSession as SessionRecord;
 use talos_agent_api::{AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineSystemNotice};
 use talos_agent_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
 use talos_types::{
     ModelSelection, SwarmCardNotice, SwarmMemberActivityState, SwarmMemberInfo, SwarmStatus,
     TalosTimelineNoticeLevel,
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::member_ops::now_ts;
 use super::SwarmService;
-use crate::Actor;
+use talos_auth::Actor;
 
 pub(super) const MAX_AGENT_TREE_NODES: usize = 128;
 
@@ -37,49 +37,8 @@ impl SwarmService {
         {
             return Err(non_kernel());
         }
-        let env = self
-            .coordinator
-            .worker_environment(&session.execution_node_id, &session.user_id)
-            .await?;
-        let ctx = agent_protocol::WorkerEnvironmentContext {
-            user_id: session.user_id.clone(),
-            username: None,
-            workspace_id: Some(session.workspace_id.clone()),
-        };
-        match env
-            .read_agent_definition(
-                ctx.clone(),
-                agent_protocol::AgentDefinitionReadParams {
-                    agent_id: session.agent_id.clone(),
-                },
-            )
-            .await
-        {
-            Ok(def)
-                if def.provider_kind != talos_types::AgentProviderKind::Kernel
-                    || !def.provider_available =>
-            {
-                return Err(non_kernel());
-            }
-            Ok(_) => {}
-            Err(err)
-                if err.is_code(ErrorCode::ServiceUnavailable)
-                    || err.is_code(ErrorCode::ResourceNotFound) =>
-            {
-                let catalog = env
-                    .list_models(
-                        ctx,
-                        agent_protocol::ModelListParams {
-                            agent_id: Some(session.agent_id.clone()),
-                            provider_kind: None,
-                        },
-                    )
-                    .await?;
-                if catalog.default_model_selection.agent_options.is_some() {
-                    return Err(non_kernel());
-                }
-            }
-            Err(err) => return Err(err),
+        if !self.sessions.kernel_provider_available(session).await? {
+            return Err(non_kernel());
         }
         Ok(())
     }
@@ -91,12 +50,8 @@ impl SwarmService {
     ) -> TalosResult<()> {
         let existing = self
             .sessions
-            .list_subagent_tree_records(
-                coordinator_session_id.to_owned(),
-                Some(MAX_AGENT_TREE_NODES + 1),
-            )
-            .await?
-            .len();
+            .count_child_sessions(coordinator_session_id, MAX_AGENT_TREE_NODES + 1)
+            .await?;
         if existing.saturating_add(adding) > MAX_AGENT_TREE_NODES {
             return Err(TalosError::new(
                 ErrorCode::SessionBudgetExceeded,
@@ -104,6 +59,15 @@ impl SwarmService {
             ));
         }
         Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn budget_exceeded_for_test(
+        &self,
+        swarm: &SwarmRecord,
+        now: i64,
+    ) -> TalosResult<bool> {
+        self.is_swarm_budget_exceeded(swarm, now).await
     }
 
     pub(super) async fn is_swarm_budget_exceeded(
@@ -151,9 +115,10 @@ impl SwarmService {
         swarm_id: &str,
     ) -> TalosResult<(SwarmRecord, SessionRecord)> {
         let session = self
-            .access
+            .sessions
             .load_session(actor, coordinator_session_id)
             .await?;
+        self.ensure_local_worker(&session)?;
         let swarm = self
             .store
             .get_swarm_for_coordinator(swarm_id, &session.id, &session.user_id)
@@ -224,7 +189,7 @@ impl SwarmService {
                 .get_active_turn(&swarm.coordinator_session_id)
                 .await?
             {
-                Some(active) => active.identity.turn_id,
+                Some(active) => active,
                 None => format!("swarm_card_{}_{}", swarm.swarm_id, Uuid::now_v7().simple()),
             },
         };

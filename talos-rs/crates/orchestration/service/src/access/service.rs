@@ -342,43 +342,6 @@ impl ResourceAccessService {
         Ok(record)
     }
 
-    /// Authorizes dedicated Swarm member interactions (`RespondUserAction`, direct messaging, model switching).
-    pub(crate) async fn load_swarm_member_session(
-        &self,
-        actor: &Actor,
-        session_id: &str,
-        swarm_store: &talos_agent_store::swarm::SwarmStore,
-    ) -> TalosResult<SessionRecord> {
-        let record = self.load_history_session(actor, session_id).await?;
-        let SessionTreeIdentity::Subagent {
-            tree_root_session_id,
-            ..
-        } = &record.tree_identity
-        else {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("session '{session_id}' is not a swarm member session"),
-            ));
-        };
-        let member = swarm_store
-            .get_member_by_session(session_id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    format!("session '{session_id}' is controlled by its parent agent"),
-                )
-            })?;
-        let swarm = swarm_store
-            .get_swarm(&member.swarm_id)
-            .await?
-            .ok_or_else(TalosError::authorization_denied)?;
-        if swarm.user_id != actor.user_id || &swarm.coordinator_session_id != tree_root_session_id {
-            return Err(TalosError::authorization_denied());
-        }
-        Ok(record)
-    }
-
     async fn visible_record(&self, actor: &Actor, session_id: &str) -> TalosResult<SessionRecord> {
         let record = self
             .sessions

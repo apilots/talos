@@ -9,9 +9,9 @@ use talos_types::{
     SwarmMemberRole, SwarmStartRequest, SwarmStatus, SwarmToolRole, SwarmWorkspaceMode,
 };
 
-use super::prompt_builder::MAX_BOARD_INJECTION_BYTES;
 use super::test_fixture::{sample_plan_action, tool_req, SwarmTestFixture};
 use crate::Actor;
+use talos_agent_swarm::MAX_BOARD_INJECTION_BYTES;
 
 fn add_action(
     name: &str,
@@ -985,7 +985,7 @@ async fn board_injection_enforces_10k_token_ceiling_and_board_read_advances_curs
 
 #[test]
 fn swarm_member_paths_distinguish_same_timestamp_bucket_and_normalized_names() {
-    use super::templates::build_swarm_agent_path;
+    use talos_agent_swarm::build_swarm_agent_path;
     let a = "swarm_019c0428111170008000000000000001";
     let b = "swarm_019c0428111170008000000000000002";
     let path = build_swarm_agent_path(a, "api-tests").unwrap();
@@ -1035,7 +1035,7 @@ async fn swarm_budget_counts_only_usage_after_start() {
     let record = f.swarm_store.get_swarm(&swarm_id).await.unwrap().unwrap();
     let swarm = f.service.installed_swarm().unwrap();
     assert!(!swarm
-        .is_swarm_budget_exceeded(&record, record.created_at)
+        .budget_exceeded_for_test(&record, record.created_at)
         .await
         .unwrap());
     usage.tokens.total_tokens += 11;
@@ -1047,8 +1047,45 @@ async fn swarm_budget_counts_only_usage_after_start() {
         .await
         .unwrap();
     assert!(swarm
-        .is_swarm_budget_exceeded(&record, record.created_at)
+        .budget_exceeded_for_test(&record, record.created_at)
         .await
         .unwrap());
     f.service.shutdown_session_swarm().await;
+}
+
+#[tokio::test]
+async fn swarm_runtime_rejects_sessions_owned_by_another_worker() {
+    let fixture = SwarmTestFixture::new().await;
+    let actor = Actor::regular("owner");
+    fixture
+        .create_primary_session(&actor, "bound-to-embedded")
+        .await;
+    let runtime = talos_agent_swarm::SwarmService::new_executing(
+        fixture.swarm_store.clone(),
+        "independent-worker".into(),
+        fixture.service.embedded_swarm_ports(),
+    )
+    .unwrap();
+    let error = runtime
+        .start(
+            &actor,
+            SwarmStartRequest {
+                coordinator_session_id: "bound-to-embedded".into(),
+                client_request_id: "same-key".into(),
+                title: None,
+                objective: "Must not write on the other node".into(),
+                max_concurrency: None,
+                budget: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::InvalidRequest));
+    assert!(fixture
+        .swarm_store
+        .list_swarms_for_session("bound-to-embedded")
+        .await
+        .unwrap()
+        .is_empty());
+    runtime.shutdown().await;
 }

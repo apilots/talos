@@ -1,8 +1,8 @@
 //! 0-token Stall Monitor and reconciler turn/board dispatch helpers.
 
+use crate::ports::SwarmSession as SessionRecord;
 use talos_agent_store::swarm::{AppendBoardPostParams, BoardListQuery};
 use talos_error::{ErrorCode, TalosResult};
-use talos_store::session::SessionRecord;
 use talos_types::{
     SwarmBoardPost, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmMemberActivityState,
     SwarmStatus,
@@ -168,7 +168,7 @@ impl SwarmService {
         session: &SessionRecord,
         prompt: String,
     ) -> TalosResult<String> {
-        Self::ensure_local_worker(session)?;
+        self.ensure_local_worker(session)?;
         self.turns.start_turn(session, prompt).await
     }
 }

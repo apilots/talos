@@ -24,6 +24,7 @@ tonic.workspace = true
 tokio-stream.workspace = true
 prost.workspace = true
 talos-agent-store.workspace = true
+talos-agent-swarm.workspace = true
 http = "1"
 talos-file-preview.workspace = true
 talos-auth.workspace = true

@@ -1,25 +1,25 @@
 //! Member direct messaging, model switching, and swarm cancellation.
 
+use crate::ports::SwarmSession as SessionRecord;
 use talos_agent_api::ActiveTurnState;
 use talos_agent_store::swarm::{MemberStateUpdate, SwarmMemberRecord, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
 use talos_types::{
-    ModelSelection, SessionConfigOverridePolicy, SessionPatch, SwarmCancelRequest,
-    SwarmCancelResponse, SwarmMemberActivityState, SwarmMemberInfo, SwarmMemberModelRequest,
-    SwarmMemberModelResponse, SwarmMessageMemberRequest, SwarmMessageMemberResponse, SwarmStatus,
+    ModelSelection, SwarmCancelRequest, SwarmCancelResponse, SwarmMemberActivityState,
+    SwarmMemberInfo, SwarmMemberModelRequest, SwarmMemberModelResponse, SwarmMessageMemberRequest,
+    SwarmMessageMemberResponse, SwarmStatus,
 };
 
 use super::templates::lookup_member_name;
 use super::SwarmService;
-use crate::Actor;
+use talos_auth::Actor;
 
 pub(super) fn now_ts() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
 impl SwarmService {
-    pub(crate) async fn message_member(
+    pub async fn message_member(
         &self,
         actor: &Actor,
         request: SwarmMessageMemberRequest,
@@ -31,10 +31,9 @@ impl SwarmService {
             ));
         }
         let _admission = self.reconcile_lock.lock().await;
-        let (swarm, coordinator) = self
+        let (swarm, _) = self
             .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
             .await?;
-        Self::ensure_local_worker(&coordinator)?;
         Self::require_active_swarm(&swarm)?;
         let member_name = lookup_member_name(&request.member_name);
         let member = self
@@ -47,9 +46,10 @@ impl SwarmService {
             ));
         }
         let child_session = self
-            .access
-            .load_swarm_member_session(actor, &member.session_id, &self.store)
+            .sessions
+            .load_subagent_history(actor, &member.session_id, &swarm.coordinator_session_id)
             .await?;
+        self.ensure_local_worker(&child_session)?;
         if let Some(active) = self.turns.refresh_active_turn(&child_session).await? {
             if active.state != ActiveTurnState::Running || active.cancellation_requested {
                 return Err(TalosError::new(
@@ -119,23 +119,23 @@ impl SwarmService {
         })
     }
 
-    pub(crate) async fn switch_member_model(
+    pub async fn switch_member_model(
         &self,
         actor: &Actor,
         request: SwarmMemberModelRequest,
     ) -> TalosResult<SwarmMemberModelResponse> {
-        let (swarm, coordinator) = self
+        let (swarm, _) = self
             .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
             .await?;
-        Self::ensure_local_worker(&coordinator)?;
         let member_name = lookup_member_name(&request.member_name);
         let member = self
             .load_required_member(&swarm.swarm_id, &member_name)
             .await?;
         let child_session = self
-            .access
-            .load_swarm_member_session(actor, &member.session_id, &self.store)
+            .sessions
+            .load_subagent_history(actor, &member.session_id, &swarm.coordinator_session_id)
             .await?;
+        self.ensure_local_worker(&child_session)?;
         let updated = self
             .switch_member_model_inner(&swarm, member, child_session, request.model_selection)
             .await?;
@@ -186,15 +186,7 @@ impl SwarmService {
         );
         let patched = self
             .sessions
-            .patch_session(
-                child_session,
-                SessionPatch {
-                    conf: Some(SessionConfigOverridePolicy::single_model_selection_conf(
-                        &model_selection,
-                    )),
-                    ..Default::default()
-                },
-            )
+            .set_member_model(&child_session, &model_selection)
             .await?
             .ok_or_else(|| {
                 TalosError::new(ErrorCode::ResourceNotFound, "Member Session was not found.")
@@ -224,16 +216,15 @@ impl SwarmService {
         Ok(record.to_info(patched.conf.model_selection))
     }
 
-    pub(crate) async fn cancel(
+    pub async fn cancel(
         &self,
         actor: &Actor,
         request: SwarmCancelRequest,
     ) -> TalosResult<SwarmCancelResponse> {
         let _admission = self.reconcile_lock.lock().await;
-        let (swarm, coordinator) = self
+        let (swarm, _) = self
             .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
             .await?;
-        Self::ensure_local_worker(&coordinator)?;
         if swarm.status == SwarmStatus::Cancelled {
             return Ok(SwarmCancelResponse {
                 swarm: swarm.to_summary(),
@@ -257,10 +248,8 @@ impl SwarmService {
         &self,
         swarm: &SwarmRecord,
     ) -> TalosResult<SwarmRecord> {
-        let coordinator = self
-            .load_required_session(&swarm.coordinator_session_id)
+        self.load_required_session(&swarm.coordinator_session_id)
             .await?;
-        Self::ensure_local_worker(&coordinator)?;
         // The root session can also have an unrelated user Turn. Only member sessions
         // are exclusively owned by the Swarm; do not interrupt the root indiscriminately.
         self.interrupt_all_active_members(&swarm.swarm_id).await?;

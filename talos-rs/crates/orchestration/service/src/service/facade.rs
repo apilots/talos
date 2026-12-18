@@ -102,7 +102,7 @@ pub struct TalosService {
     pub nodes: crate::ProductNodeAccess,
     pub profile: ProfileService,
     turns: TurnService,
-    swarm: Arc<std::sync::OnceLock<Arc<crate::swarm::SwarmService>>>,
+    swarm: Arc<std::sync::OnceLock<std::sync::Weak<crate::swarm::SwarmService>>>,
     pub events: TimelineSubscriptionService,
     history: SessionHistoryService,
     message_queue: SessionMessageQueueService,

@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
 use talos_agent_store::swarm::{BoardListQuery, CreateSwarmParams, ReopenSwarmParams, SwarmStore};
-use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_guard_task::{GuardTaskHandle, GuardTaskSpec, GuardTasks};
 use talos_types::{
@@ -22,20 +21,18 @@ use super::member_ops::now_ts;
 use super::reconciler::SwarmReconciler;
 use super::templates::normalize_recipient_filter;
 use super::turn_port::SwarmTurnPort;
-use crate::access::ResourceAccessService;
-use crate::session::SessionService;
-use crate::{Actor, TimelineEventService};
+use crate::ports::{SwarmRuntimePorts, SwarmSession, SwarmSessionPort, SwarmTimelinePort};
+use talos_auth::Actor;
 
 pub(super) const DEFAULT_STALL_TIMEOUT_SECS: i64 = 30;
 const RECONCILER_INTERVAL_SECS: u64 = 15;
 
 pub struct SwarmService {
     pub(super) store: Arc<SwarmStore>,
-    pub(super) coordinator: Arc<dyn AgentCoordinator>,
-    pub(super) access: ResourceAccessService,
-    pub(super) sessions: Arc<SessionService>,
+    execution_node_id: String,
+    pub(super) sessions: Arc<dyn SwarmSessionPort>,
     pub(super) turns: Arc<dyn SwarmTurnPort>,
-    pub(super) timeline: Arc<TimelineEventService>,
+    pub(super) timeline: Arc<dyn SwarmTimelinePort>,
     pub(super) max_active_subagent_turns: std::num::NonZeroU32,
     guard_tasks: GuardTasks,
     reconciler_handle: OnceLock<GuardTaskHandle>,
@@ -46,24 +43,12 @@ pub struct SwarmService {
 }
 
 impl SwarmService {
-    pub(crate) fn new_executing(
+    pub fn new_executing(
         store: Arc<SwarmStore>,
-        coordinator: Arc<dyn AgentCoordinator>,
-        access: ResourceAccessService,
-        sessions: Arc<SessionService>,
-        turns: Arc<dyn SwarmTurnPort>,
-        timeline: Arc<TimelineEventService>,
-        max_active_subagent_turns: std::num::NonZeroU32,
+        execution_node_id: String,
+        ports: SwarmRuntimePorts,
     ) -> TalosResult<Arc<Self>> {
-        let service = Self::build(
-            store,
-            coordinator,
-            access,
-            sessions,
-            turns,
-            timeline,
-            max_active_subagent_turns,
-        );
+        let service = Self::build(store, execution_node_id, ports);
         let handle = service.guard_tasks.register(
             GuardTaskSpec {
                 name: "swarm-reconciler",
@@ -76,24 +61,18 @@ impl SwarmService {
         Ok(service)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn build(
         store: Arc<SwarmStore>,
-        coordinator: Arc<dyn AgentCoordinator>,
-        access: ResourceAccessService,
-        sessions: Arc<SessionService>,
-        turns: Arc<dyn SwarmTurnPort>,
-        timeline: Arc<TimelineEventService>,
-        max_active_subagent_turns: std::num::NonZeroU32,
+        execution_node_id: String,
+        ports: SwarmRuntimePorts,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
-            coordinator,
-            access,
-            sessions,
-            turns,
-            timeline,
-            max_active_subagent_turns,
+            execution_node_id,
+            sessions: ports.sessions,
+            turns: ports.turns,
+            timeline: ports.timeline,
+            max_active_subagent_turns: ports.max_active_subagent_turns,
             guard_tasks: GuardTasks::default(),
             reconciler_handle: OnceLock::new(),
             reconcile_lock: Mutex::new(()),
@@ -103,24 +82,53 @@ impl SwarmService {
         })
     }
 
-    pub(crate) fn store(&self) -> &Arc<SwarmStore> {
-        &self.store
+    pub fn execution_node_id(&self) -> &str {
+        &self.execution_node_id
     }
 
-    pub(crate) async fn shutdown(&self) {
+    /// Validate the membership of a previously authorized Session before the
+    /// ordinary Turn owner accepts a user's approval reply. No board/state leak.
+    pub async fn ensure_member_binding(
+        &self,
+        session_id: &str,
+        node_id: &str,
+        root_session_id: &str,
+        user_id: &str,
+    ) -> TalosResult<()> {
+        if node_id != self.execution_node_id {
+            return Err(TalosError::authorization_denied());
+        }
+        let member = self
+            .store
+            .get_member_by_session(session_id)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    format!("session '{session_id}' is controlled by its parent agent"),
+                )
+            })?;
+        self.store
+            .get_swarm_for_coordinator(&member.swarm_id, root_session_id, user_id)
+            .await?
+            .map(|_| ())
+            .ok_or_else(TalosError::authorization_denied)
+    }
+
+    pub async fn shutdown(&self) {
         if let Err(err) = self.guard_tasks.shutdown().await {
             talos_logging::report_error(&err);
         }
     }
 
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         if let Some(handle) = self.reconciler_handle.get() {
             handle.wake();
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_stall_timeout_secs(&self, secs: i64) {
+    #[cfg(feature = "test-support")]
+    pub fn set_stall_timeout_secs(&self, secs: i64) {
         self.stall_timeout_secs
             .store(secs.max(0), Ordering::Relaxed);
     }
@@ -129,10 +137,8 @@ impl SwarmService {
         self.stall_timeout_secs.load(Ordering::Relaxed)
     }
 
-    pub(super) fn ensure_local_worker(
-        session: &talos_store::session::SessionRecord,
-    ) -> TalosResult<()> {
-        if session.execution_node_id == "embedded" {
+    pub(super) fn ensure_local_worker(&self, session: &SwarmSession) -> TalosResult<()> {
+        if session.execution_node_id == self.execution_node_id {
             return Ok(());
         }
         Err(TalosError::new(
@@ -141,7 +147,7 @@ impl SwarmService {
         ))
     }
 
-    pub(crate) async fn tool_role(&self, session_id: &str) -> TalosResult<SwarmToolRole> {
+    pub async fn tool_role(&self, session_id: &str) -> TalosResult<SwarmToolRole> {
         if let Some(member) = self.store.get_member_by_session(session_id).await? {
             if member.activity_state != SwarmMemberActivityState::Removed
                 && self
@@ -165,7 +171,7 @@ impl SwarmService {
         Ok(SwarmToolRole::Hidden)
     }
 
-    pub(crate) async fn ensure_session_deletable(&self, session_id: &str) -> TalosResult<()> {
+    pub async fn ensure_session_deletable(&self, session_id: &str) -> TalosResult<()> {
         if let Some(swarm) = self
             .store
             .get_active_or_pending_for_session(session_id)
@@ -182,7 +188,7 @@ impl SwarmService {
         Ok(())
     }
 
-    pub(crate) async fn start(
+    pub async fn start(
         &self,
         actor: &Actor,
         request: SwarmStartRequest,
@@ -194,13 +200,13 @@ impl SwarmService {
             ));
         }
         let session = self
-            .access
+            .sessions
             .load_session(actor, &request.coordinator_session_id)
             .await?;
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        Self::ensure_local_worker(&session)?;
+        self.ensure_local_worker(&session)?;
         self.ensure_kernel_provider(&session, None).await?;
         let title = request
             .title
@@ -232,7 +238,7 @@ impl SwarmService {
         })
     }
 
-    pub(crate) async fn confirm(
+    pub async fn confirm(
         &self,
         actor: &Actor,
         request: SwarmConfirmRequest,
@@ -253,7 +259,7 @@ impl SwarmService {
         })
     }
 
-    pub(crate) async fn resume(
+    pub async fn resume(
         &self,
         actor: &Actor,
         request: SwarmResumeRequest,
@@ -270,7 +276,7 @@ impl SwarmService {
         self.sessions
             .ensure_execution_supported(&coord_session.id)
             .await?;
-        Self::ensure_local_worker(&coord_session)?;
+        self.ensure_local_worker(&coord_session)?;
         self.ensure_kernel_provider(&coord_session, None).await?;
         let objective = request.objective;
         let divider_body = swarm
@@ -313,14 +319,16 @@ impl SwarmService {
         })
     }
 
-    pub(crate) async fn list_for_session(
+    pub async fn list_for_session(
         &self,
         actor: &Actor,
         request: SwarmListRequest,
     ) -> TalosResult<SwarmListResponse> {
-        self.access
+        let session = self
+            .sessions
             .load_session(actor, &request.coordinator_session_id)
             .await?;
+        self.ensure_local_worker(&session)?;
         let swarms = self
             .store
             .list_swarms_for_session(&request.coordinator_session_id)
@@ -331,7 +339,7 @@ impl SwarmService {
         Ok(SwarmListResponse { swarms })
     }
 
-    pub(crate) async fn get(
+    pub async fn get(
         &self,
         actor: &Actor,
         request: SwarmGetRequest,
@@ -347,7 +355,7 @@ impl SwarmService {
         })
     }
 
-    pub(crate) async fn list_board(
+    pub async fn list_board(
         &self,
         actor: &Actor,
         request: SwarmBoardListRequest,

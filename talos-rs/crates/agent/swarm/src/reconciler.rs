@@ -32,13 +32,13 @@ impl GuardTask for SwarmReconciler {
 }
 
 impl SwarmService {
-    #[cfg(test)]
-    pub(crate) async fn reconcile_now(&self) -> TalosResult<()> {
+    #[cfg(feature = "test-support")]
+    pub async fn reconcile_now(&self) -> TalosResult<()> {
         self.reconcile_all(None, now_ts()).await
     }
 
-    #[cfg(test)]
-    pub(crate) async fn reconcile_at(&self, now: i64) -> TalosResult<()> {
+    #[cfg(feature = "test-support")]
+    pub async fn reconcile_at(&self, now: i64) -> TalosResult<()> {
         self.reconcile_all(None, now).await
     }
 
@@ -86,7 +86,7 @@ impl SwarmService {
         else {
             return Ok(());
         };
-        if Self::ensure_local_worker(&coordinator).is_err() {
+        if self.ensure_local_worker(&coordinator).is_err() {
             return Ok(());
         }
 
@@ -115,6 +115,7 @@ impl SwarmService {
             let Some(child_session) = self.sessions.load_record(&member.session_id).await? else {
                 continue;
             };
+            self.ensure_local_worker(&child_session)?;
             if member.activity_state == SwarmMemberActivityState::Working
                 && self
                     .turns
@@ -177,12 +178,12 @@ impl SwarmService {
                         .get_latest_terminal_event(&child_session.id)
                         .await?
                     {
-                        if let AgentEventPayload::TurnFailed(failed) = &term.event.payload {
+                        if let AgentEventPayload::TurnFailed(failed) = &term.payload {
                             self.apply_member_turn_failure(
                                 &current,
-                                &term.event.identity.turn_id,
+                                &term.identity.turn_id,
                                 &failed.error,
-                                term.event.occurred_at,
+                                term.occurred_at,
                             )
                             .await?;
                             continue;
@@ -283,6 +284,7 @@ impl SwarmService {
                 .filter(|p| p.seq > member.last_read_seq)
                 .cloned()
                 .collect();
+            self.ensure_local_worker(&child_session)?;
             let first_turn = child_session.latest_turn_seq == 0 && member.last_read_seq == 0;
             let (prompt, consumed_seq) =
                 build_member_wakeup_prompt(swarm, &member, first_turn, explicit_resume, &unread);

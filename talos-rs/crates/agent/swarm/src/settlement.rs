@@ -1,9 +1,9 @@
 //! Turn settlement and user-action approval callbacks for Swarm sessions.
 
+use crate::ports::SwarmSession as SessionRecord;
 use talos_agent_api::{ActiveTurnState, AgentEvent, AgentEventPayload, AgentInterruptOutcome};
 use talos_agent_store::swarm::{AppendBoardPostParams, MemberStateUpdate, SwarmMemberRecord};
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
 use talos_types::{
     SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmMemberActivityState, SwarmStatus,
 };
@@ -12,7 +12,7 @@ use super::SwarmService;
 
 impl SwarmService {
     /// Persist member/coordinator state transitions on turn settlement and wake the reconciler.
-    pub(crate) async fn on_turn_settled(&self, event: &AgentEvent) -> TalosResult<()> {
+    pub async fn on_turn_settled(&self, event: &AgentEvent) -> TalosResult<()> {
         let session_id = &event.identity.session_id;
         let turn_id = &event.identity.turn_id;
 
@@ -90,11 +90,7 @@ impl SwarmService {
     }
 
     /// Transition a `paused_approval` member back to `working` once user action resumes.
-    pub(crate) async fn on_user_action_resumed(
-        &self,
-        session_id: &str,
-        turn_id: &str,
-    ) -> TalosResult<()> {
+    pub async fn on_user_action_resumed(&self, session_id: &str, turn_id: &str) -> TalosResult<()> {
         let _guard = self.settlement_lock.lock().await;
         let Some(member) = self.store.get_member_by_session(session_id).await? else {
             return Ok(());
@@ -202,6 +198,7 @@ impl SwarmService {
                 continue;
             }
             if let Some(child_session) = self.sessions.load_record(&member.session_id).await? {
+                self.ensure_local_worker(&child_session)?;
                 if let Some(active) = self.turns.refresh_active_turn(&child_session).await? {
                     self.interrupt_turn_checked(&child_session, &active.turn_id)
                         .await?;

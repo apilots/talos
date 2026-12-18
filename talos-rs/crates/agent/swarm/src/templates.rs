@@ -88,7 +88,8 @@ pub(super) fn normalize_member_name(raw: &str) -> TalosResult<String> {
     Ok(clean)
 }
 
-pub(super) fn build_swarm_agent_path(swarm_id: &str, member_name: &str) -> TalosResult<AgentPath> {
+#[doc(hidden)]
+pub fn build_swarm_agent_path(swarm_id: &str, member_name: &str) -> TalosResult<AgentPath> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(swarm_id.as_bytes());

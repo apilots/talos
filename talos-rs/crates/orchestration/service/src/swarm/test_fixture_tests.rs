@@ -438,6 +438,7 @@ pub(super) struct SwarmTestFixture {
     pub journal: Arc<talos_agent_store::WorkerExecutionStore>,
     pub driver: Arc<SwarmExecutionDriver>,
     pub repo_dir: PathBuf,
+    _swarm_runtime: Arc<talos_agent_swarm::SwarmService>,
     _temp: tempfile::TempDir,
 }
 
@@ -527,7 +528,13 @@ impl SwarmTestFixture {
             auth.clone(),
             auth,
         );
-        service.install_session_swarm(swarm_store.clone()).unwrap();
+        let swarm_runtime = talos_agent_swarm::SwarmService::new_executing(
+            swarm_store.clone(),
+            "embedded".into(),
+            service.embedded_swarm_ports(),
+        )
+        .unwrap();
+        service.bind_embedded_swarm(&swarm_runtime).unwrap();
 
         Self {
             service,
@@ -539,6 +546,7 @@ impl SwarmTestFixture {
             journal,
             driver,
             repo_dir,
+            _swarm_runtime: swarm_runtime,
             _temp: temp,
         }
     }

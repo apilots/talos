@@ -47,6 +47,7 @@ pub struct TalosWorker {
     background_tasks: Arc<talos_guard_task::GuardTasks>,
     pub(crate) execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
+    pub(crate) swarm: Arc<tokio::sync::OnceCell<Arc<talos_agent_swarm::SwarmService>>>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
 }
@@ -304,6 +305,7 @@ impl TalosWorker {
             execution_store,
             worktrees,
             execution_namespace,
+            swarm: Arc::new(tokio::sync::OnceCell::new()),
             execution_boundary,
             background_tasks,
             system_info,
@@ -404,6 +406,7 @@ impl TalosWorker {
     /// Stop only this physical Worker's executions, preserving resources and source reads.
     /// The owning coordinator performs final Harness teardown after product delivery drains.
     pub async fn stop_execution(&self, timeout: std::time::Duration) -> TalosResult<()> {
+        self.stop_swarm().await;
         let deadline = tokio::time::Instant::now() + timeout;
         for (_, harness) in self.harnesses() {
             harness
@@ -474,6 +477,7 @@ impl TalosWorker {
     /// Stop and join node-local maintenance without closing Harnesses owned by a coordinator.
     /// Embedded hosts must call this before releasing Plugin resources or the data directory.
     pub async fn shutdown_background_tasks(&self) -> TalosResult<()> {
+        self.stop_swarm().await;
         self.background_tasks.shutdown().await
     }
 }

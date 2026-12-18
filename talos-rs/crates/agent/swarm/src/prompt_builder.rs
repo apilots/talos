@@ -8,7 +8,7 @@ use talos_types::{
 use super::templates::SwarmRoleTemplate;
 
 /// Hard byte ceiling (~8K–9.5K tokens) strictly below the 10K-token runtime injection limit.
-pub(super) const MAX_BOARD_INJECTION_BYTES: usize = 28_000;
+pub const MAX_BOARD_INJECTION_BYTES: usize = 28_000;
 
 pub(super) fn post_mentions_member(post: &SwarmBoardPost, member: &SwarmMemberRecord) -> bool {
     let member_tag = format!("@{}", member.member_name);

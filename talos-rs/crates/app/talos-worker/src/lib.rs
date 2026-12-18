@@ -31,6 +31,7 @@ mod runtime;
 mod session_title;
 mod standalone;
 mod startup;
+mod swarm;
 pub mod workspace;
 use startup::WorkerStartup;
 

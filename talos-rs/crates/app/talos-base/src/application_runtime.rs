@@ -245,7 +245,10 @@ pub(crate) async fn build_application_runtime_with_policy(
         ),
     )?;
     if let Some(worker) = &worker {
-        service.install_session_swarm(worker.open_swarm_store().await?)?;
+        let runtime = worker
+            .initialize_swarm(service.embedded_swarm_ports())
+            .await?;
+        service.bind_embedded_swarm(&runtime)?;
     }
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
@@ -266,11 +269,13 @@ pub(crate) async fn build_application_runtime_with_policy(
     );
     if let Some(worker) = &worker {
         worker.use_local_resources({
+            let swarm_control = worker.swarm_control();
             let service = Arc::downgrade(&service);
             let attachments = attachment_reader.clone();
             let images = tool_image_store.clone();
             move |session| {
                 let data = local_data.clone();
+                let swarm_control = swarm_control.clone();
                 let service = service.clone();
                 let (attachments, images) = (attachments.clone(), images.clone());
                 Box::pin(async move {
@@ -297,9 +302,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                                 service.clone(),
                             ),
                         )),
-                        swarm_control: Some(Arc::new(
-                            super::application_swarm_control::ApplicationSwarmControl::new(service),
-                        )),
+                        swarm_control,
                     })
                 })
             }

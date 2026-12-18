@@ -13,7 +13,13 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
     let storage = SwarmStore::open_worker_store(&temp.path().join("swarm.sqlite"))
         .await
         .unwrap();
-    state.app.install_session_swarm(Arc::new(storage)).unwrap();
+    let swarm = talos_agent_swarm::SwarmService::new_executing(
+        Arc::new(storage),
+        "embedded".into(),
+        state.app.embedded_swarm_ports(),
+    )
+    .unwrap();
+    state.app.bind_embedded_swarm(&swarm).unwrap();
 
     let start_resp = post_json(
         test_router(state.clone()),
@@ -144,5 +150,5 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
     assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
     let err_json: Value = response_json(missing_resp).await;
     assert_eq!(err_json["error"]["code"], "resourceNotFound");
-    state.app.shutdown_session_swarm().await;
+    swarm.shutdown().await;
 }

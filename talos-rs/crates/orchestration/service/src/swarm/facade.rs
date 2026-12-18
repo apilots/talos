@@ -2,15 +2,14 @@
 
 use std::sync::Arc;
 
-use talos_agent_store::swarm::SwarmStore;
+use talos_agent_swarm::ports::SwarmRuntimePorts;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardListResponse, SwarmCancelRequest, SwarmCancelResponse,
-    SwarmConfirmRequest, SwarmConfirmResponse, SwarmControlResult, SwarmGetRequest,
-    SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmMemberModelRequest,
-    SwarmMemberModelResponse, SwarmMessageMemberRequest, SwarmMessageMemberResponse,
-    SwarmResumeRequest, SwarmResumeResponse, SwarmStartRequest, SwarmStartResponse,
-    SwarmToolRequest, SwarmToolRole,
+    SwarmConfirmRequest, SwarmConfirmResponse, SwarmGetRequest, SwarmGetResponse, SwarmListRequest,
+    SwarmListResponse, SwarmMemberModelRequest, SwarmMemberModelResponse,
+    SwarmMessageMemberRequest, SwarmMessageMemberResponse, SwarmResumeRequest, SwarmResumeResponse,
+    SwarmStartRequest, SwarmStartResponse,
 };
 
 use crate::service::{ServiceResult, TalosService};
@@ -18,10 +17,12 @@ use crate::swarm::SwarmService;
 use crate::Actor;
 use talos_agent_api::{SubmitTurnInput, SubmitTurnInputRequest};
 use talos_store::session::SessionRecord;
+#[cfg(test)]
+use talos_types::{SwarmControlResult, SwarmToolRequest, SwarmToolRole};
 
 impl TalosService {
     pub(crate) fn installed_swarm(&self) -> Option<Arc<SwarmService>> {
-        self.swarm.get().cloned()
+        self.swarm.get().and_then(std::sync::Weak::upgrade)
     }
 
     pub(crate) async fn load_turn_input_session(
@@ -35,9 +36,23 @@ impl TalosService {
                 match self.access.load_session(actor, session_id).await {
                     Ok(primary) => Ok(primary),
                     Err(err) if err.is_code(ErrorCode::InvalidRequest) => {
-                        self.access
-                            .load_swarm_member_session(actor, session_id, swarm.store())
-                            .await
+                        let record = self.access.load_history_session(actor, session_id).await?;
+                        let talos_types::SessionTreeIdentity::Subagent {
+                            tree_root_session_id,
+                            ..
+                        } = &record.tree_identity
+                        else {
+                            return Err(err);
+                        };
+                        swarm
+                            .ensure_member_binding(
+                                &record.id,
+                                &record.execution_node_id,
+                                tree_root_session_id,
+                                &actor.user_id,
+                            )
+                            .await?;
+                        Ok(record)
                     }
                     Err(err) => Err(err),
                 }
@@ -55,44 +70,49 @@ impl TalosService {
         })
     }
 
-    /// Installs durable Swarm storage and starts the event-driven `SwarmReconciler`.
-    pub fn install_session_swarm(&self, store: Arc<SwarmStore>) -> ServiceResult<()> {
-        let service = SwarmService::new_executing(
-            store,
-            self.access.coordinator_arc(),
-            self.access.clone(),
-            self.sessions.clone(),
-            Arc::new(self.turns.clone()),
-            self.events.event_service_arc(),
-            self.turns.max_active_subagent_turns(),
-        )?;
-        self.attach_swarm(service)
+    /// Temporary compatibility ports for the current embedded product Turn owner.
+    /// Building and running the Swarm engine is the Worker's responsibility.
+    pub fn embedded_swarm_ports(&self) -> SwarmRuntimePorts {
+        SwarmRuntimePorts {
+            sessions: Arc::new(crate::swarm::bridge::EmbeddedSwarmSessions {
+                access: self.access.clone(),
+                sessions: self.sessions.clone(),
+            }),
+            turns: Arc::new(crate::turn::swarm_bridge::EmbeddedSwarmTurns {
+                turns: self.turns.clone(),
+                sessions: self.sessions.clone(),
+            }),
+            timeline: self.events.event_service_arc(),
+            max_active_subagent_turns: self.turns.max_active_subagent_turns(),
+        }
     }
 
-    fn attach_swarm(&self, service: Arc<SwarmService>) -> ServiceResult<()> {
-        self.swarm.set(service.clone()).map_err(|_| {
-            TalosError::new(ErrorCode::Conflict, "Session swarm is already installed.")
+    pub fn bind_embedded_swarm(&self, runtime: &Arc<SwarmService>) -> ServiceResult<()> {
+        self.swarm.set(Arc::downgrade(runtime)).map_err(|_| {
+            TalosError::new(ErrorCode::Conflict, "Embedded Swarm is already bound.")
         })?;
-        // Turn settlement observes Swarm without retaining the runtime that owns it.
-        let _ = self.turns.swarm.set(Arc::downgrade(&service));
+        let _ = self.turns.swarm.set(Arc::downgrade(runtime));
         Ok(())
     }
 
     /// Gracefully stops and joins the `SwarmReconciler` background task.
-    pub async fn shutdown_session_swarm(&self) {
+    #[cfg(test)]
+    pub(crate) async fn shutdown_session_swarm(&self) {
         if let Some(swarm) = self.installed_swarm() {
             swarm.shutdown().await;
         }
     }
 
-    pub async fn swarm_tool_role(&self, session_id: &str) -> ServiceResult<SwarmToolRole> {
+    #[cfg(test)]
+    pub(crate) async fn swarm_tool_role(&self, session_id: &str) -> ServiceResult<SwarmToolRole> {
         let Some(swarm) = self.installed_swarm() else {
             return Ok(SwarmToolRole::Hidden);
         };
         swarm.tool_role(session_id).await
     }
 
-    pub async fn execute_swarm_tool(
+    #[cfg(test)]
+    pub(crate) async fn execute_swarm_tool(
         &self,
         request: SwarmToolRequest,
     ) -> ServiceResult<SwarmControlResult> {

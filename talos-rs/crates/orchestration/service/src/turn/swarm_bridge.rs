@@ -2,11 +2,14 @@
 //! contracts without exposing the product Turn service to Swarm policy.
 
 use super::{await_admission, TurnService};
-use crate::swarm::turn_port::{SwarmActiveTurn, SwarmTurnPort};
+use crate::session::SessionService;
+use crate::swarm::bridge::load_bound_record;
 use async_trait::async_trait;
+use std::sync::Arc;
 use talos_agent_api::AgentInterruptOutcome;
+use talos_agent_swarm::{ports::SwarmSession, SwarmActiveTurn, SwarmTurnPort};
 use talos_error::TalosResult;
-use talos_store::session::{AgentActiveTurnRecord, SessionRecord};
+use talos_store::session::AgentActiveTurnRecord;
 use talos_types::{AgentPath, AgentUserContent, AgentUserInput, StartTurnRequest};
 
 fn active_snapshot(active: AgentActiveTurnRecord) -> SwarmActiveTurn {
@@ -18,23 +21,30 @@ fn active_snapshot(active: AgentActiveTurnRecord) -> SwarmActiveTurn {
     }
 }
 
+pub(crate) struct EmbeddedSwarmTurns {
+    pub(crate) turns: TurnService,
+    pub(crate) sessions: Arc<SessionService>,
+}
+
 #[async_trait]
-impl SwarmTurnPort for TurnService {
+impl SwarmTurnPort for EmbeddedSwarmTurns {
     fn validate_depth(&self, path: &AgentPath) -> TalosResult<()> {
-        self.validate_subagent_depth(path)
+        self.turns.validate_subagent_depth(path)
     }
 
-    async fn ensure_agent_available(&self, session: &SessionRecord) -> TalosResult<()> {
-        self.validate_subagent_agent(
-            &session.agent_id,
-            &session.user_id,
-            &session.execution_node_id,
-        )
-        .await
+    async fn ensure_agent_available(&self, session: &SwarmSession) -> TalosResult<()> {
+        self.turns
+            .validate_subagent_agent(
+                &session.agent_id,
+                &session.user_id,
+                &session.execution_node_id,
+            )
+            .await
     }
 
     async fn read_active_turn(&self, session_id: &str) -> TalosResult<Option<SwarmActiveTurn>> {
         Ok(self
+            .turns
             .canonical_active_turn(session_id)
             .await?
             .map(active_snapshot))
@@ -42,20 +52,22 @@ impl SwarmTurnPort for TurnService {
 
     async fn refresh_active_turn(
         &self,
-        session: &SessionRecord,
+        session: &SwarmSession,
     ) -> TalosResult<Option<SwarmActiveTurn>> {
-        Ok(TurnService::refresh_active_turn(self, session)
+        Ok(self
+            .turns
+            .refresh_active_turn(&load_bound_record(&self.sessions, session).await?)
             .await?
             .map(active_snapshot))
     }
 
     async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
-        TurnService::settle_pending_if_idle(self, session_id).await
+        self.turns.settle_pending_if_idle(session_id).await
     }
 
-    async fn start_turn(&self, session: &SessionRecord, prompt: String) -> TalosResult<String> {
-        let owner = self.clone();
-        let record = session.clone();
+    async fn start_turn(&self, session: &SwarmSession, prompt: String) -> TalosResult<String> {
+        let owner = self.turns.clone();
+        let record = load_bound_record(&self.sessions, session).await?;
         let request = StartTurnRequest {
             agent_id: None,
             git_placement: None,
@@ -71,7 +83,7 @@ impl SwarmTurnPort for TurnService {
             client_request_id: None,
         };
         let agent_id = record.agent_id.clone();
-        await_admission(self.track_admission()?, async move {
+        await_admission(self.turns.track_admission()?, async move {
             owner
                 .submit_subagent_turn_owned(record, request, agent_id)
                 .await
@@ -82,24 +94,27 @@ impl SwarmTurnPort for TurnService {
 
     async fn message_turn(
         &self,
-        session: &SessionRecord,
+        session: &SwarmSession,
         turn_id: &str,
         message: String,
     ) -> TalosResult<()> {
-        self.submit_subagent_message(
-            session.clone(),
-            turn_id.to_owned(),
-            session.agent_id.clone(),
-            message,
-        )
-        .await
+        self.turns
+            .submit_subagent_message(
+                load_bound_record(&self.sessions, session).await?,
+                turn_id.to_owned(),
+                session.agent_id.clone(),
+                message,
+            )
+            .await
     }
 
     async fn interrupt_turn(
         &self,
-        session: &SessionRecord,
+        session: &SwarmSession,
         turn_id: &str,
     ) -> TalosResult<AgentInterruptOutcome> {
-        self.interrupt_canonical_turn(session, turn_id).await
+        self.turns
+            .interrupt_canonical_turn(&load_bound_record(&self.sessions, session).await?, turn_id)
+            .await
     }
 }

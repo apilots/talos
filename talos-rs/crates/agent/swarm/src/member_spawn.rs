@@ -7,17 +7,15 @@
 
 use std::path::PathBuf;
 
+use crate::ports::SwarmSession as SessionRecord;
 use talos_agent_store::swarm::{AddMemberParams, AppendBoardPostParams};
 use talos_error::TalosResult;
-use talos_store::session::SessionRecord;
-use talos_types::talos::SessionSource;
 use talos_types::{
-    AgentPath, AgentTurnRef, ModelSelection, SessionConf, SwarmBoardPost, SwarmMemberActivityState,
+    AgentPath, AgentTurnRef, ModelSelection, SwarmBoardPost, SwarmMemberActivityState,
     SwarmMemberInfo, SwarmMemberRole, SwarmWorkspaceMode, WorktreeCommand,
 };
 
 use super::SwarmService;
-use crate::session::CreateSessionParams;
 
 /// Batch-wide inputs shared by every member spawned by one `Add` call.
 pub(super) struct SpawnBatch<'a> {
@@ -79,29 +77,14 @@ impl SwarmService {
         spawned: &mut Vec<SpawnedMember>,
     ) -> TalosResult<SwarmMemberInfo> {
         let coord = batch.coord_session;
-        let mut child_source = SessionSource::system();
-        child_source.environment = coord.environment.clone();
         let child = self
             .sessions
-            .create_subagent_session(
-                CreateSessionParams {
-                    session_id: None,
-                    source: child_source,
-                    user_id: coord.user_id.clone(),
-                    target_agent: coord.agent_id.clone(),
-                    execution_node_id: coord.execution_node_id.clone(),
-                    model_selection: Some(batch.parent_model.clone()),
-                    conf: Some(SessionConf {
-                        model_selection: batch.model_selection.clone(),
-                        user_permission_mode: coord.conf.user_permission_mode,
-                    }),
-                    workspace_id: coord.workspace_id.clone(),
-                    project_id: coord.project_id.clone(),
-                    current_directory: coord.current_directory.clone(),
-                },
+            .stage_child(
+                coord,
                 batch.turn_ref.clone(),
-                coord.id.clone(),
                 agent_path.clone(),
+                batch.parent_model.clone(),
+                batch.model_selection.clone(),
             )
             .await?;
         spawned.push(SpawnedMember {
@@ -109,6 +92,7 @@ impl SwarmService {
             checkout_root: None,
             member_name: None,
         });
+        self.ensure_local_worker(&child)?;
         let checkout_root = if batch.workspace_mode == SwarmWorkspaceMode::Worktree {
             let root = self
                 .place_member_worktree(coord, &child, batch.swarm_id)

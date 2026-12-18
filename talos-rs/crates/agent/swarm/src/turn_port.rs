@@ -1,13 +1,13 @@
 //! Execution capabilities required by Swarm. The runtime consuming this interface
 //! makes Swarm decisions; the implementation admits, observes and interrupts Turns.
 
+use crate::ports::SwarmSession as SessionRecord;
 use async_trait::async_trait;
 use talos_agent_api::{ActiveTurnState, AgentInterruptOutcome};
 use talos_error::TalosResult;
-use talos_store::session::SessionRecord;
 use talos_types::AgentPath;
 
-pub(crate) struct SwarmActiveTurn {
+pub struct SwarmActiveTurn {
     pub turn_id: String,
     pub state: ActiveTurnState,
     pub cancellation_requested: bool,
@@ -15,7 +15,7 @@ pub(crate) struct SwarmActiveTurn {
 }
 
 #[async_trait]
-pub(crate) trait SwarmTurnPort: Send + Sync {
+pub trait SwarmTurnPort: Send + Sync {
     fn validate_depth(&self, path: &AgentPath) -> TalosResult<()>;
     async fn ensure_agent_available(&self, session: &SessionRecord) -> TalosResult<()>;
     async fn read_active_turn(&self, session_id: &str) -> TalosResult<Option<SwarmActiveTurn>>;
