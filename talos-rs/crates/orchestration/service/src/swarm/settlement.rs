@@ -149,7 +149,8 @@ impl SwarmService {
         );
         let already_in_same_pause = is_pause && member.activity_state == target_state;
 
-        self.store
+        let updated = self
+            .store
             .update_member_state(MemberStateUpdate {
                 swarm_id: member.swarm_id.clone(),
                 member_name: member.member_name.clone(),
@@ -161,7 +162,7 @@ impl SwarmService {
             })
             .await?;
 
-        if is_pause && !already_in_same_pause {
+        if updated.activity_state == target_state && is_pause && !already_in_same_pause {
             if let Some(swarm) = self.store.get_swarm(&member.swarm_id).await? {
                 if swarm.status == SwarmStatus::Active {
                     let label = if target_state == SwarmMemberActivityState::PausedQuota {

@@ -95,6 +95,8 @@ impl SwarmService {
         raw_member_name: &str,
         force_discard: bool,
     ) -> TalosResult<SwarmControlResult> {
+        // Do not admit a queued Turn between the active-Turn check and retirement.
+        let _dispatch = self.reconcile_lock.lock().await;
         let name = lookup_member_name(raw_member_name);
         let member = self.load_required_member(&swarm.swarm_id, &name).await?;
         if member.activity_state == SwarmMemberActivityState::Removed {
@@ -119,6 +121,8 @@ impl SwarmService {
             .lock()
             .expect("swarm resume lock")
             .remove(&(swarm.swarm_id.clone(), member.member_name.clone()));
+        // Interrupt may itself settle a Turn; only lock settlement after it returns.
+        let _settlement = self.settlement_lock.lock().await;
         let removed = self
             .store
             .update_member_state(MemberStateUpdate {

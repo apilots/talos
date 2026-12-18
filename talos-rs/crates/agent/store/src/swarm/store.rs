@@ -519,24 +519,32 @@ impl SwarmStore {
             .removed_at
             .map(|ts| ts.to_string())
             .unwrap_or_default();
-        let sql = "UPDATE swarm_members SET activity_state = ?, pause_reason = NULLIF(?, ''), pending_turn_id = NULLIF(?, ''), pending_action_id = NULLIF(?, ''), removed_at = CAST(NULLIF(?, '') AS INTEGER) WHERE swarm_id = ? AND member_name = ? RETURNING *";
-        let row = self
-            .storage
-            .query_opt(
-                sql,
-                &[
-                    activity_state_str(update.activity_state),
-                    &reason,
-                    &turn_id,
-                    &action_id,
-                    &removed,
-                    &update.swarm_id,
-                    &update.member_name,
-                ],
-            )
-            .await?
-            .ok_or_else(|| not_found("Swarm member not found."))?;
-        parse_member_row(&row)
+        // A late Turn settlement must not resurrect a retired member. Keep the write
+        // and the fallback read in the same writer transaction.
+        self.storage
+            .with_write_tx(async |tx| {
+                let row = tx.query_opt(
+                    "UPDATE swarm_members SET activity_state = ?, pause_reason = NULLIF(?, ''), pending_turn_id = NULLIF(?, ''), pending_action_id = NULLIF(?, ''), removed_at = CAST(NULLIF(?, '') AS INTEGER) WHERE swarm_id = ? AND member_name = ? AND activity_state != 'removed' RETURNING *",
+                    &[
+                        activity_state_str(update.activity_state),
+                        &reason,
+                        &turn_id,
+                        &action_id,
+                        &removed,
+                        &update.swarm_id,
+                        &update.member_name,
+                    ],
+                ).await?;
+                let row = match row {
+                    Some(row) => row,
+                    None => tx.query_opt(
+                        "SELECT * FROM swarm_members WHERE swarm_id = ? AND member_name = ?",
+                        &[&update.swarm_id, &update.member_name],
+                    ).await?.ok_or_else(|| not_found("Swarm member not found."))?,
+                };
+                parse_member_row(&row)
+            })
+            .await
     }
 
     pub async fn set_member_landed_rev(

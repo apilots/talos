@@ -224,6 +224,44 @@ async fn confirm_requires_plan_preview_and_active_lookup_tracks_lifecycle() {
 }
 
 #[tokio::test]
+async fn delayed_settlement_cannot_restore_retired_member() {
+    let (_, store) = setup_store().await;
+    store
+        .create_swarm(swarm_params("swarm-1", "coord-1", "req-1"))
+        .await
+        .unwrap();
+    store
+        .add_member(member_params("swarm-1", "api-tests", "session-2"))
+        .await
+        .unwrap();
+    let removed = store
+        .update_member_state(state_update(
+            SwarmMemberActivityState::Removed,
+            None,
+            None,
+            None,
+            Some(1_700_000_012),
+        ))
+        .await
+        .unwrap();
+    let stale = store
+        .update_member_state(state_update(
+            SwarmMemberActivityState::PausedQuota,
+            Some("late quota"),
+            Some("turn-1"),
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(stale, removed);
+    assert_eq!(
+        store.get_member("swarm-1", "api-tests").await.unwrap(),
+        Some(removed)
+    );
+}
+
+#[tokio::test]
 async fn member_state_transitions_and_conflicts_are_persisted() {
     let (_, store) = setup_store().await;
     store
