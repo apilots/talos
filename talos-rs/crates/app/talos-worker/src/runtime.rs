@@ -66,7 +66,14 @@ impl TalosWorker {
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
         let startup = crate::WorkerStartup::exclusive(&config)?;
-        Self::build_with_startup(config, resources, host, startup).await
+        Self::build_with_startup(
+            config,
+            resources,
+            host,
+            startup,
+            agent_protocol::SessionScanScope::All,
+        )
+        .await
     }
 
     pub async fn build_personal(
@@ -75,9 +82,33 @@ impl TalosWorker {
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
         let startup = crate::WorkerStartup::personal(&config).await?;
-        let worker = Self::build_with_startup(config, resources, host, startup).await?;
+        let worker = Self::build_with_startup(
+            config,
+            resources,
+            host,
+            startup,
+            agent_protocol::SessionScanScope::All,
+        )
+        .await?;
         worker.start_acp_provisioning();
         Ok(worker)
+    }
+
+    /// Construct manual admission fixtures without ever enabling the background drain.
+    #[cfg(test)]
+    pub(crate) async fn build_manual_delivery(
+        config: Config,
+        resources: TalosWorkerResources,
+        startup: crate::WorkerStartup,
+    ) -> TalosResult<Self> {
+        Self::build_with_startup(
+            config,
+            resources,
+            talos_types::BrowserHostKind::Native,
+            startup,
+            agent_protocol::SessionScanScope::Disabled,
+        )
+        .await
     }
 
     pub(crate) fn start_acp_provisioning(&self) {
@@ -97,6 +128,7 @@ impl TalosWorker {
         resources: TalosWorkerResources,
         host: talos_types::BrowserHostKind,
         startup: crate::WorkerStartup,
+        delivery_scan_scope: agent_protocol::SessionScanScope,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
         let queue_owner_leases = Arc::new(crate::session_delivery_drain::QueueOwnerLeases::new(
@@ -325,6 +357,8 @@ impl TalosWorker {
         });
         let delivery_drain =
             Arc::new(crate::session_delivery_drain::SessionDeliveryDrainState::default());
+        // Set the initial policy before registering the run-on-start drain task.
+        delivery_drain.set_scan_scope(delivery_scan_scope);
         let worker = Self {
             execution_store,
             worktrees,

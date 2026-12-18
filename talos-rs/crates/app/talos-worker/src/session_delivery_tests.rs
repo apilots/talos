@@ -194,6 +194,23 @@ fn worker_resources() -> TalosWorkerResources {
     }
 }
 
+// These fixtures exercise explicit admission phases. Automatic draining has its own tests.
+async fn build_manual_worker(config: Config) -> TalosWorker {
+    let startup = crate::WorkerStartup::exclusive(&config).unwrap();
+    TalosWorker::build_manual_delivery(config, worker_resources(), startup)
+        .await
+        .unwrap()
+}
+
+async fn build_manual_personal_worker(config: Config) -> TalosWorker {
+    let startup = crate::WorkerStartup::personal(&config).await.unwrap();
+    let worker = TalosWorker::build_manual_delivery(config, worker_resources(), startup)
+        .await
+        .unwrap();
+    worker.start_acp_provisioning();
+    worker
+}
+
 async fn seed_primary_session(
     worker: &TalosWorker,
     session_id: &str,
@@ -411,9 +428,7 @@ async fn real_harness_admits_reserved_delivery_retires_fifo_and_replays_without_
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config.clone(), worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config.clone()).await;
 
     let caller =
         seed_primary_session(&worker, "caller-1", "default", "alice", "seed-c", false).await;
@@ -513,9 +528,7 @@ async fn real_harness_admits_reserved_delivery_retires_fifo_and_replays_without_
     drop(store);
     worker.shutdown().await.unwrap();
     drop(worker);
-    let restarted = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
+    let restarted = build_manual_worker(config).await;
     let replayed = restarted
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
             delivery_id: d1.delivery_id.clone(),
@@ -541,11 +554,7 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config.clone(), worker_resources())
-        .await
-        .unwrap();
-    // Recovery phases are driven explicitly rather than by background delivery scans.
-    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
+    let worker = build_manual_worker(config.clone()).await;
     let target =
         seed_primary_session(&worker, "target-crash", "default", "alice", "seed", true).await;
     let store = worker.execution_store();
@@ -617,10 +626,7 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     drop(worker);
 
     // Restarted Worker reconciles proven absence, reuses exact same prepared IDs (past 24h TTL), and executes once.
-    let restarted = TalosWorker::build(config.clone(), worker_resources())
-        .await
-        .unwrap();
-    restarted.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
+    let restarted = build_manual_worker(config.clone()).await;
     let outcome = restarted
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
             delivery_id: d1.delivery_id.clone(),
@@ -665,10 +671,7 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     pool.close().await;
     restarted.shutdown().await.unwrap();
     drop(restarted);
-    let restarted = TalosWorker::build(config.clone(), worker_resources())
-        .await
-        .unwrap();
-    restarted.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
+    let restarted = build_manual_worker(config.clone()).await;
     let lost_ack_recovered = restarted
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
             delivery_id: d1.delivery_id.clone(),
@@ -804,10 +807,7 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     restarted.shutdown().await.unwrap();
     drop(restarted);
 
-    let restarted2 = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
-    restarted2.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
+    let restarted2 = build_manual_worker(config).await;
     let after_midturn_crash = restarted2
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
             delivery_id: d2.delivery_id,
@@ -831,9 +831,7 @@ async fn worker_auth_revocation_never_bypasses_auth_or_duplicates_provider_calls
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config).await;
     seed_primary_session(&worker, "target-lease", "default", "alice", "seed", true).await;
     let store = worker.execution_store();
 
