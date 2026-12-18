@@ -25,6 +25,7 @@ import {
   useManagedWorkerStatus,
   useProductScope,
 } from "@/features/computers";
+import { SessionSwarmTodoBar } from "@/features/swarm";
 import { useAppStore } from "@/shared/store/app-store";
 import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-send-policy";
 import { isDesktopRuntime } from "@/shared/api/desktop-client";
@@ -232,6 +233,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           onRetryStream={retryStream}
           onScroll={autoScroll.handleScroll}
           onStopResponse={stopResponse}
+          sessionId={sessionId}
           sessionHistoryError={session ? sessionHistoryError : undefined}
           showMessageList={shouldShowMessageList}
           showReconnectControls={showReconnectControls}
@@ -260,6 +262,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
       </div> : null}
       <div className={view === "conversation" ? "mt-4 shrink-0" : "hidden"}>
         <div className={agentRef ? "agent-composer-slot" : "mx-auto w-full max-w-[920px] px-7 pb-5"}>
+          {!agentRef && session?.sessionKind === "standard" ? <SessionSwarmTodoBar sessionId={sessionId} /> : null}
           <UserActionDock
             action={pendingUserAction}
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}

@@ -1,0 +1,28 @@
+[package]
+name = "talos-agent-swarm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Node-local Swarm runtime and Agent coordination"
+
+[features]
+test-support = []
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+sha2 = "0.10"
+talos-agent-api.workspace = true
+talos-agent-store.workspace = true
+talos-auth.workspace = true
+talos-error.workspace = true
+talos-guard-task.workspace = true
+talos-logging.workspace = true
+talos-types.workspace = true
+tokio = { workspace = true, features = ["fs", "sync"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -163,6 +163,10 @@ impl TimelineSubscriptionService {
     pub(super) fn event_service(&self) -> &TimelineEventService {
         &self.inner
     }
+
+    pub(crate) fn event_service_arc(&self) -> Arc<TimelineEventService> {
+        self.inner.clone()
+    }
 }
 
 struct SubscriptionStreamParams {

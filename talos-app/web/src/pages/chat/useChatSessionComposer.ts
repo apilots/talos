@@ -3,7 +3,15 @@ import { automationRequestError, prepareAutomationMessage } from "@/features/aut
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useProductScope } from "@/features/computers";
+import {
+  buildSwarmResumePrompt,
+  buildSwarmStartPrompt,
+  pickPreferredSwarm,
+  useResumeSwarmMutation,
+  useStartSwarmMutation,
+} from "@/features/swarm";
 import { getTalosClient } from "@/shared/api/client";
+import { useAppStore } from "@/shared/store/app-store";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
 
 import {
@@ -102,6 +110,9 @@ export function useChatSessionComposer({
 
   const automation = { ...useSessionAutomation(sessionId, Boolean(session)), activeTurn: chat.automationTurn };
   const scope = useProductScope();
+  const startSwarm = useStartSwarmMutation(sessionId);
+  const resumeSwarm = useResumeSwarmMutation(sessionId);
+  const openWorkspaceWindow = useAppStore((state) => state.openWorkspaceWindow);
   const owner = JSON.stringify([scope, sessionId, session?.nodeId ?? nodeId]);
   const ownerRef = useRef<string | undefined>(owner);
   ownerRef.current = canSend ? owner : undefined;
@@ -211,6 +222,61 @@ export function useChatSessionComposer({
     onSend: async (attachments, mode) => {
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       const text = chat.draft;
+      const swarmMatch = /^\/swarm(?:\s+([\s\S]+))?$/i.exec(text.trim());
+      if (swarmMatch && sessionId) {
+        const rawArg = swarmMatch[1]?.trim();
+        if (!rawArg) {
+          openWorkspaceWindow?.({ kind: "swarm", sessionId });
+          chat.setDraft("");
+          return;
+        }
+        const newMatch = /^new(?:\s+([\s\S]+))?$/i.exec(rawArg);
+        const newObjective = newMatch?.[1]?.trim();
+        if (newMatch && !newObjective) {
+          openWorkspaceWindow?.({ kind: "swarm", sessionId });
+          chat.setDraft("");
+          return;
+        }
+        const forceNew = Boolean(newMatch);
+        const objective = newObjective ?? rawArg;
+        if (!forceNew) {
+          const client = await getTalosClient({ sessionId });
+          if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+          const listResponse = await client.swarms.list({ coordinatorSessionId: sessionId });
+          if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+          const preferredSwarm = pickPreferredSwarm(listResponse.swarms);
+          if (preferredSwarm) {
+            const resumed = await resumeSwarm.mutateAsync({
+              swarmId: preferredSwarm.swarmId,
+              objective,
+              dispatchCoordinatorTurn: false,
+            });
+            if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+            openWorkspaceWindow?.({ kind: "swarm", sessionId, swarmId: resumed.swarm.swarmId });
+            chat.setDraft("");
+            await chat.sendTurn(
+              {},
+              buildSwarmResumePrompt(
+                resumed.swarm.swarmId,
+                objective,
+                resumed.standingMembers,
+                resumed.swarm.status,
+                resumed.resumedSeq,
+              ),
+            );
+            return;
+          }
+        }
+        const response = await startSwarm.mutateAsync({
+          objective,
+          dispatchCoordinatorTurn: false,
+        });
+        if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
+        openWorkspaceWindow?.({ kind: "swarm", sessionId, swarmId: response.swarm.swarmId });
+        chat.setDraft("");
+        await chat.sendTurn({}, buildSwarmStartPrompt(response.swarm.swarmId, objective));
+        return;
+      }
       const prepared = await prepareAutomationMessage(text, mode, nodeId, managedTalo);
       if (ownerRef.current !== owner) throw new DOMException("The message could not be sent.", "AbortError");
       if (prepared.kind === "management") {

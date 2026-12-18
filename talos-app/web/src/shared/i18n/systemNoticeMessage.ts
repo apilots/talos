@@ -17,6 +17,14 @@ export function systemNoticeMessage(notice: AppProtocol.AgentSystemNotice): stri
         defaultValue: message,
       });
     }
+    case "swarmCard": {
+      const card = content.data;
+      return i18n.t("swarm:card.noticeSummary", {
+        title: card.title,
+        status: i18n.t(`swarm:status.${card.status}`),
+        members: card.memberCount,
+      });
+    }
   }
 }
 

@@ -653,6 +653,58 @@ async fn model_selection_change_preserves_usage() {
 }
 
 #[tokio::test]
+async fn staged_child_inherits_the_authorized_parent_binding_without_starting_a_turn() {
+    let service = isolated_session_service(config_with_model("anthropic", "current-model")).await;
+    let parent = service
+        .create_session(create_session_params(source(), "default", None))
+        .await
+        .unwrap();
+    let model = ModelSelection::without_reasoning(ModelRef {
+        provider: "anthropic".into(),
+        id: "current-model".into(),
+    });
+    let path: talos_types::AgentPath = "/root/reviewer".parse().unwrap();
+    assert!(service
+        .stage_child_binding(
+            parent.clone(),
+            AgentTurnRef::new("other", "turn-1"),
+            path.clone(),
+            model.clone(),
+            None
+        )
+        .await
+        .is_err_and(|error| error.is_code(talos_error::ErrorCode::PermissionDenied)));
+    assert!(service
+        .stage_child_binding(
+            parent.clone(),
+            AgentTurnRef::new(&parent.id, "turn-1"),
+            "/root/other/reviewer".parse().unwrap(),
+            model.clone(),
+            None
+        )
+        .await
+        .is_err_and(|error| error.is_code(talos_error::ErrorCode::PermissionDenied)));
+    let turn = AgentTurnRef::new(&parent.id, "turn-1");
+    let child = service
+        .stage_child_binding(parent.clone(), turn.clone(), path.clone(), model, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        child.tree_identity,
+        talos_types::SessionTreeIdentity::Subagent {
+            parent: turn,
+            tree_root_session_id: parent.id,
+            path,
+        }
+    );
+    assert_eq!(child.user_id, parent.user_id);
+    assert_eq!(child.agent_id, parent.agent_id);
+    assert_eq!(child.execution_node_id, parent.execution_node_id);
+    assert_eq!(child.workspace_id, parent.workspace_id);
+    assert_eq!(child.latest_turn_seq, 0);
+}
+
+#[tokio::test]
 async fn ordinary_delete_rejects_a_subagent_session() {
     let service = isolated_session_service(config_with_model("anthropic", "current-model")).await;
     let child = service

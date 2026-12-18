@@ -9,7 +9,9 @@ mod browser;
 mod desktop;
 mod file_preview;
 mod gateway_client;
+mod message_queue;
 mod subagents;
+mod swarm;
 mod user_action;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
@@ -18,7 +20,9 @@ pub use gateway_client::{
     generate_typescript as generate_gateway_client_typescript,
     http_route_specs as gateway_http_route_specs, GatewayHttpRouteSpec,
 };
+pub use message_queue::generate_typescript as generate_message_queue_typescript;
 pub use subagents::generate_typescript as generate_subagents_typescript;
+pub use swarm::generate_typescript as generate_swarm_typescript;
 pub use user_action::generate_typescript as generate_user_action_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
@@ -133,6 +137,15 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
     pub session_activity_response: talos_types::SessionActivityResponse,
     pub session_subagents_response: talos_types::SessionSubagentsResponse,
+    pub swarm_start_response: talos_types::SwarmStartResponse,
+    pub swarm_confirm_response: talos_types::SwarmConfirmResponse,
+    pub swarm_list_response: talos_types::SwarmListResponse,
+    pub swarm_get_response: talos_types::SwarmGetResponse,
+    pub swarm_board_list_response: talos_types::SwarmBoardListResponse,
+    pub swarm_message_member_response: talos_types::SwarmMessageMemberResponse,
+    pub swarm_member_model_response: talos_types::SwarmMemberModelResponse,
+    pub swarm_cancel_response: talos_types::SwarmCancelResponse,
+    pub swarm_resume_response: talos_types::SwarmResumeResponse,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,
     pub pending_user_action: talos_types::PendingUserAction,
@@ -224,7 +237,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&browser::imports());
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
+    output.push_str(&message_queue::imports());
     output.push_str(&subagents::imports());
+    output.push_str(&swarm::imports());
     output.push_str(&user_action::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
@@ -433,16 +448,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_agent_api::SubmitTurnInput>());
     output.push_str(&export::<talos_agent_api::SubmitTurnInputRequest>());
     output.push_str(&export::<talos_agent_api::SubmitTurnInputResponse>());
-    output.push_str(&export::<talos_types::QueuedMessage>());
-    output.push_str(&export::<talos_types::QueuedMessageSource>());
-    output.push_str(&export::<talos_types::MessageQueue>());
-    output.push_str(&export::<talos_types::MessageQueueAddRequest>());
-    output.push_str(&export::<talos_types::MessageQueueListRequest>());
-    output.push_str(&export::<talos_types::MessageQueueUpdateRequest>());
-    output.push_str(&export::<talos_types::MessageQueueDeleteRequest>());
-    output.push_str(&export::<talos_types::MessageQueueReorderRequest>());
-    output.push_str(&export::<talos_types::MessageQueueStartRequest>());
-    output.push_str(&export::<talos_types::MessageQueueChangedNotification>());
     output.push_str(&export::<talos_types::SubscribeTimelineRequest>());
     output.push_str(&export::<talos_types::SubscribeTimelineResponse>());
     output.push_str(&export::<talos_types::RecoverTimelineRequest>());

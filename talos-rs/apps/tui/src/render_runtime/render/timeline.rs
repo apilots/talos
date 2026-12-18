@@ -48,7 +48,7 @@ pub(crate) fn apply_block_started(
             Vec::new()
         }
         AgentMessageBlockContent::SystemNotice(notice) => {
-            text_finalized_block(TranscriptBlockKind::SystemNotice, notice.message())
+            crate::swarm::render::render_agent_system_notice_blocks(notice)
         }
         AgentMessageBlockContent::ToolResult(_)
         | AgentMessageBlockContent::ExecutionSummary(_)
@@ -114,7 +114,7 @@ pub(crate) fn apply_block_completed(
             context_compaction_notice(compaction.message.as_deref()),
         ),
         AgentMessageBlockContent::SystemNotice(notice) => {
-            text_finalized_block(TranscriptBlockKind::SystemNotice, notice.message())
+            crate::swarm::render::render_agent_system_notice_blocks(notice)
         }
         AgentMessageBlockContent::UserContent(_) | AgentMessageBlockContent::ToolCall(_) => {
             Vec::new()

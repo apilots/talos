@@ -102,8 +102,14 @@ pub(super) async fn append(
         }
         talos_agent_api::SystemNoticeContent::Text(_)
         | talos_agent_api::SystemNoticeContent::Error(_)
-        | talos_agent_api::SystemNoticeContent::PromptWarning(_) => None,
+        | talos_agent_api::SystemNoticeContent::PromptWarning(_)
+        | talos_agent_api::SystemNoticeContent::SwarmCard(_) => None,
     };
+    let allow_unadmitted = stage.is_some()
+        || matches!(
+            notice.notice.content,
+            talos_agent_api::SystemNoticeContent::SwarmCard(_)
+        );
     if let Some(stage) = stage {
         let query = format!(
             "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3"
@@ -121,10 +127,11 @@ pub(super) async fn append(
         }
     }
     let raw = encode_json(&notice.notice, "session notice")?;
+    let unadmitted_flag = if allow_unadmitted { "1" } else { "" };
     let insert_sql = format!(
         "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation, placement_stage)
          SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation, NULLIF(?6, '') FROM sessions WHERE session_key = ?1
-         AND (?6 <> '' OR EXISTS (
+         AND (?7 <> '' OR EXISTS (
             SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
          ))
          RETURNING {VISIBLE_EVENT_COLUMNS}"
@@ -139,6 +146,7 @@ pub(super) async fn append(
                 &persisted_at,
                 &raw,
                 stage.unwrap_or_default(),
+                unadmitted_flag,
             ],
         )
         .await?;
@@ -149,6 +157,8 @@ pub(super) async fn append(
                 ErrorCode::ResourceNotFound,
                 if stage.is_some() {
                     "The placement Session no longer exists."
+                } else if allow_unadmitted {
+                    "The notice target Session no longer exists."
                 } else {
                     "The notice target Turn no longer exists."
                 },

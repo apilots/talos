@@ -12,6 +12,7 @@ import {
   createProjectRpc,
   createSessionHttpRpc,
   createSkillsRpc,
+  createSwarmRpc,
   createTrajectoryRpc,
   type GatewayHttpMethod,
   type GatewayRpcMethodMap,
@@ -475,6 +476,7 @@ export class TalosClient {
   automation = createAutomationRpc(this.httpCall);
   builtinJobs = createBuiltinJobRpc(this.httpCall);
   messageQueue = createMessageQueueRpc(this.httpCall);
+  swarms = createSwarmRpc(this.httpCall);
 
   turns = {
     input: (request: AppProtocol.SubmitTurnInputRequest): Promise<AppProtocol.SubmitTurnInputResponse> =>

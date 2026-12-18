@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { AppProtocol } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
 
 import type { ChatRenderBlock } from "@/shared/types/ui";
@@ -16,6 +17,7 @@ interface MessageListProps {
   emptyDetail: string;
   actions?: ReactNode;
   renderTurnActions?: (turnId: string, standalone: boolean) => ReactNode;
+  renderNotice?: (notice: AppProtocol.AgentSystemNotice) => ReactNode;
   liveUpdatesPaused?: boolean;
 }
 
@@ -24,6 +26,7 @@ export function MessageList({
   emptyTitle,
   emptyDetail,
   actions,
+  renderNotice,
   renderTurnActions,
   liveUpdatesPaused,
 }: MessageListProps) {
@@ -54,7 +57,10 @@ export function MessageList({
   return (
     <div className="space-y-5 md:space-y-6">
       {blocks.map((block, index) => {
-        if (block.kind === "notice") return <SystemNotice key={block.id} notice={block.notice} />;
+        if (block.kind === "notice") {
+          const customNotice = renderNotice?.(block.notice);
+          return customNotice ? <div key={block.id}>{customNotice}</div> : <SystemNotice key={block.id} notice={block.notice} />;
+        }
         if (block.kind === "timeline") {
           const turnId = block.completedTurnId;
           return (

@@ -88,6 +88,9 @@ fn test_default_policy_allows_builtin_tools() {
         "wait_agent",
         "interrupt_agent",
         "list_agents",
+        "swarm",
+        "board_post",
+        "board_read",
     ] {
         assert!(policy.is_allowed(tool));
     }

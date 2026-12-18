@@ -125,6 +125,10 @@ impl TurnService {
         }
     }
 
+    pub(crate) fn max_active_subagent_turns(&self) -> std::num::NonZeroU32 {
+        self.base_config.agent.subagent_admission.max_active_turns
+    }
+
     pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
         *self.session_owner.write().expect("session owner lock") = Some(owner);
     }

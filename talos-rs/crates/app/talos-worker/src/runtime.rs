@@ -11,8 +11,8 @@ use talos_config::{AgentKernelConfig, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{LlmProviderRouter, ModelRef, ReloadableLlmProviderRouter};
 use talos_tools::{
-    register_core_local_tools, register_network_tools, register_subagent_tools, AgentControl,
-    ToolImageStore, ToolRegistry, WorkerToolEnvironment,
+    register_core_local_tools, register_network_tools, register_subagent_tools,
+    register_swarm_tools, AgentControl, ToolImageStore, ToolRegistry, WorkerToolEnvironment,
 };
 use talos_tools_sandbox::{SandboxRuntimePaths, ToolSandbox};
 
@@ -24,6 +24,7 @@ pub struct TalosWorkerResources {
     pub tool_image_store: Arc<dyn ToolImageStore>,
     pub agent_control: Option<Arc<dyn AgentControl>>,
     pub automation_control: Option<Arc<dyn talos_tools::AutomationControl>>,
+    pub swarm_control: Option<Arc<dyn talos_tools::SwarmControl>>,
 }
 
 /// One Agent execution runtime shared by embedded and standalone hosts.
@@ -46,6 +47,7 @@ pub struct TalosWorker {
     background_tasks: Arc<talos_guard_task::GuardTasks>,
     pub(crate) execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
+    pub(crate) swarm: Arc<crate::swarm::SwarmRuntimeSlot>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
 }
@@ -156,6 +158,7 @@ impl TalosWorker {
         let collaboration_tools_enabled = config.agent.kernel.tools.enable_collaboration_tools;
         if collaboration_tools_enabled {
             register_subagent_tools(tool_registry.as_ref());
+            register_swarm_tools(tool_registry.as_ref());
             if let Some(agent_control) = resources.agent_control {
                 tool_registry.set_agent_control(agent_control);
             }
@@ -302,6 +305,7 @@ impl TalosWorker {
             execution_store,
             worktrees,
             execution_namespace,
+            swarm: Arc::new(tokio::sync::OnceCell::new()),
             execution_boundary,
             background_tasks,
             system_info,
@@ -351,6 +355,7 @@ impl TalosWorker {
             std::env::var_os("HOME").map(std::path::PathBuf::from),
         )
         .with_session_owner(owner)
+        .with_swarm_runtime(&self.swarm)
         .with_execution_history(self.execution_store.clone())
         .with_agent_definitions(self.agent_definitions())
         .with_worktrees(self.worktrees.clone())
@@ -402,6 +407,7 @@ impl TalosWorker {
     /// Stop only this physical Worker's executions, preserving resources and source reads.
     /// The owning coordinator performs final Harness teardown after product delivery drains.
     pub async fn stop_execution(&self, timeout: std::time::Duration) -> TalosResult<()> {
+        self.stop_swarm().await;
         let deadline = tokio::time::Instant::now() + timeout;
         for (_, harness) in self.harnesses() {
             harness
@@ -472,6 +478,7 @@ impl TalosWorker {
     /// Stop and join node-local maintenance without closing Harnesses owned by a coordinator.
     /// Embedded hosts must call this before releasing Plugin resources or the data directory.
     pub async fn shutdown_background_tasks(&self) -> TalosResult<()> {
+        self.stop_swarm().await;
         self.background_tasks.shutdown().await
     }
 }

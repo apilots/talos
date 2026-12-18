@@ -33,6 +33,58 @@ macro_rules! plugin_environment_method {
     };
 }
 impl WorkerEnvironment for Manager {
+    swarm_entrypoints!(
+        start_swarm: SwarmStartRequest => SwarmStartResponse = start,
+        confirm_swarm: SwarmConfirmRequest => SwarmConfirmResponse = confirm,
+        list_swarms: SwarmListRequest => SwarmListResponse = list_for_session,
+        get_swarm: SwarmGetRequest => SwarmGetResponse = get,
+        list_swarm_board: SwarmBoardListRequest => SwarmBoardListResponse = list_board,
+        message_swarm_member: SwarmMessageMemberRequest => SwarmMessageMemberResponse = message_member,
+        switch_swarm_member_model: SwarmMemberModelRequest => SwarmMemberModelResponse = switch_member_model,
+        cancel_swarm: SwarmCancelRequest => SwarmCancelResponse = cancel,
+        resume_swarm: SwarmResumeRequest => SwarmResumeResponse = resume,
+    );
+
+    fn check_swarm_session(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: SwarmSessionGuardRequest,
+    ) -> AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+            let workspace = context
+                .workspace_id
+                .as_deref()
+                .ok_or_else(TalosError::authorization_denied)?;
+            let Some(runtime) = self.swarm.upgrade().and_then(|slot| slot.get().cloned()) else {
+                return Err(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Swarm is unavailable on the selected Worker.",
+                ));
+            };
+            runtime
+                .ensure_routed_session(&actor, &request.coordinator_session_id, workspace)
+                .await?;
+            match request.member_session_id {
+                Some(member) => {
+                    runtime
+                        .ensure_member_binding(
+                            &member,
+                            runtime.execution_node_id(),
+                            &request.coordinator_session_id,
+                            &actor.user_id,
+                        )
+                        .await
+                }
+                None => {
+                    runtime
+                        .ensure_session_deletable(&request.coordinator_session_id)
+                        .await
+                }
+            }
+        })
+    }
+
     fn session_activity(
         &self,
         context: WorkerEnvironmentContext,

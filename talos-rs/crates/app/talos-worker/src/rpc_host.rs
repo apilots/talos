@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct WorkerBoundary {
     pub(crate) host: Arc<WorkerRpcHost>,
     auth: NodeAuth,
-    node_id: String,
+    pub(crate) node_id: String,
     kind: talos_error::SessionOwnerKind,
 }
 
@@ -218,6 +218,7 @@ pub(crate) mod tests {
                 tool_image_store: Arc::new(UnusedFiles),
                 agent_control: None,
                 automation_control: None,
+                swarm_control: None,
             },
         )
         .await
@@ -260,6 +261,7 @@ pub(crate) mod tests {
                     tool_image_store: Arc::new(UnusedFiles),
                     agent_control: None,
                     automation_control: None,
+                    swarm_control: None,
                 },
             )
         };

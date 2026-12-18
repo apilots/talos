@@ -299,18 +299,27 @@ impl TuiApp {
         {
             return;
         }
-        let level = match notice.notice.level {
-            talos_sdk::TalosTimelineNoticeLevel::Info => "Info",
-            talos_sdk::TalosTimelineNoticeLevel::Warning => "Warning",
-            talos_sdk::TalosTimelineNoticeLevel::Error => "Error",
+        let lines = match &notice.notice.content {
+            talos_sdk::SystemNoticeContent::SwarmCard(card) => {
+                self.swarm_panel.observe_swarm(&card.swarm_id, card.status);
+                crate::swarm::render::render_swarm_card_lines(card)
+            }
+            _ => {
+                let level = match notice.notice.level {
+                    talos_sdk::TalosTimelineNoticeLevel::Info => "Info",
+                    talos_sdk::TalosTimelineNoticeLevel::Warning => "Warning",
+                    talos_sdk::TalosTimelineNoticeLevel::Error => "Error",
+                };
+                // Replay identity belongs to the rendered block, not a separate eviction-prone cache.
+                let text = format!("{level}: {}", notice.notice.message());
+                text.lines()
+                    .map(crate::render_runtime::common::style::StyledLine::plain)
+                    .collect()
+            }
         };
-        // Replay identity belongs to the rendered block, not a separate eviction-prone cache.
-        let text = format!("{level}: {}", notice.notice.message());
         let mut block = crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
             TranscriptBlockKind::SystemNotice,
-            text.lines()
-                .map(crate::render_runtime::common::style::StyledLine::plain)
-                .collect(),
+            lines,
         );
         block.timeline_event_seq = Some(event_seq);
         self.render_runtime.append_history([block]);

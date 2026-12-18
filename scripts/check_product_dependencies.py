@@ -45,6 +45,9 @@ def main() -> None:
         ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
         ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
         ("talos-service", {"agent-client", "talos-tools"}),
+        ("talos-agent-swarm", {"talos-service", "talos-store", "talos-coordinator",
+                               "talos-worker-runtime", "agent-client", "talos-control-plane"}),
+        ("talos-worker", {"talos-service", "talos-coordinator"}),
     ):
         unexpected = dependencies(package) & forbidden
         if unexpected:

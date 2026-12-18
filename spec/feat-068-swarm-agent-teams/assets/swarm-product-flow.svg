@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 425" role="img" aria-labelledby="title desc" lang="zh-CN">
+<title id="title">Swarm · 启动确认、Subagent 派生、看板唤醒与集成收口</title>
+<desc id="desc">复用现有 Subagent 树与 talos-guard-task 事件唤醒，实现零轮询看板协作、独立验证与安全集成落地。</desc>
+<style>
+text{font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#eff4f9;font-size:20px}
+.title{font-size:34px;font-weight:650}.head{font-size:23px;font-weight:650}.small{font-size:17px;fill:#a9b9ca}
+.blue{fill:#93c6ff}.green{fill:#7be0bd}.orange{fill:#f1c17c}
+.panel{fill:#172430;stroke:#334555}.card{fill:#20354a;stroke:#40566a}.owner{fill:#19363a;stroke:#47746d}
+.wire,.fact{fill:none;stroke-width:2.5}.wire{stroke:#93c6ff;marker-end:url(#arrow-blue)}.fact{stroke:#7be0bd;marker-end:url(#arrow-green)}
+</style>
+<defs>
+<marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#93c6ff"/></marker>
+<marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#7be0bd"/></marker>
+</defs>
+<rect width="1320" height="425" fill="#10171f"/>
+<text x="32" y="52" class="title">Swarm · Subagent 派生、看板唤醒与集成收口</text>
+<text x="32" y="84" class="small">所有权复用 Subagent 树（零改 sessions 表）；写成员独立 worktree；唤醒由 GuardTask 幂等对账驱动。</text>
+<rect x="32" y="124" width="302" height="108" rx="15" class="card"/>
+<text x="50" y="156" class="head">01 · 启动前确认</text>
+<text x="50" y="185" class="small">/swarm 展示目标、分工、并发</text>
+<text x="50" y="211" class="small">与消耗警告；确认后才派单</text>
+<rect x="350" y="124" width="302" height="108" rx="15" class="card"/>
+<text x="368" y="156" class="head">02 · 派生 Subagent</text>
+<text x="368" y="185" class="small">复用 Subagent 独立 Session</text>
+<text x="368" y="211" class="small">按成员可选模型与隔离 worktree</text>
+<rect x="668" y="124" width="302" height="108" rx="15" class="owner"/>
+<text x="686" y="156" class="head">03 · 看板并行 + 验证</text>
+<text x="686" y="185" class="small">@mention 边缘唤醒，0 轮询</text>
+<text x="686" y="211" class="small">Verifier 发现缺陷直接退回修复</text>
+<rect x="986" y="124" width="302" height="108" rx="15" class="card"/>
+<text x="1004" y="156" class="head">04 · 集成 Land 与汇报</text>
+<text x="1004" y="185" class="small">前置脏检查并记录 diff 证据</text>
+<text x="1004" y="211" class="small">主对话收口为 Swarm 卡片</text>
+<path d="M334 178H349" class="wire"/>
+<path d="M652 178H667" class="wire"/>
+<path d="M970 178H985" class="wire"/>
+<rect x="32" y="268" width="1256" height="98" rx="15" class="panel"/>
+<text x="52" y="302" class="head green">可观测、可干预、零重复造轮子</text>
+<text x="52" y="337" class="small">主对话改范围 · 面板直发成员（不进看板）· 审批计数跳转 · 停止/超限保现场 · 跨会话读取走独立 API (#292)。</text>
+<text x="32" y="400" class="small">看板只追加且单调递增；Monitor 为对账循环内的 0-token 状态检测，绝不空转刷屏。</text>
+</svg>

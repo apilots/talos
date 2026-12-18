@@ -63,6 +63,30 @@ impl TalosService {
             }
             self.connect_selected_computer(actor, &session.execution_node_id)
                 .await?;
+            if self
+                .installed_swarm()
+                .is_none_or(|runtime| runtime.execution_node_id() != session.execution_node_id)
+                && session.execution_node_id != "embedded"
+            {
+                let route = self
+                    .worker_environment(actor, Some(&session.execution_node_id))
+                    .await?;
+                if route.supports_swarm() {
+                    route
+                        .check_swarm_session(
+                            agent_protocol::WorkerEnvironmentContext {
+                                user_id: session.user_id.clone(),
+                                username: actor.username.clone(),
+                                workspace_id: Some(session.workspace_id.clone()),
+                            },
+                            talos_types::SwarmSessionGuardRequest {
+                                coordinator_session_id: session_id.into(),
+                                member_session_id: None,
+                            },
+                        )
+                        .await?;
+                }
+            }
             self.subagents.ensure_tree_inactive(session_id).await?;
             // Complete every receipt before retiring any source. A later retirement
             // failure leaves the product identities available for an idempotent retry.
@@ -96,6 +120,9 @@ impl TalosService {
     }
 
     async fn ensure_deletion_idle(&self, session_id: &str) -> ServiceResult<()> {
+        if let Some(swarm) = self.installed_swarm() {
+            swarm.ensure_session_deletable(session_id).await?;
+        }
         if self.events.has_live_turn(session_id).await? {
             return Err(TalosError::new(
                 ErrorCode::ActiveTurnRunning,

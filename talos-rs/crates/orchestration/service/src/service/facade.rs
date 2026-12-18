@@ -8,13 +8,11 @@ use talos_store::profile::ProfileStore;
 use talos_store::project::ProjectStore;
 use talos_store::session::{AgentExecutionStore, SessionRecord, SessionStore};
 use talos_types::{
-    AgentTreeSnapshot, FollowUpSubagentRequest, InterruptSubagentRequest, ListSubagentsRequest,
     MessageQueue, MessageQueueAddRequest, MessageQueueDeleteRequest, MessageQueueListRequest,
     MessageQueueReorderRequest, MessageQueueStartRequest, MessageQueueUpdateRequest,
-    OptionalCurrentDirectoryPatch, RetryTurnRequest as SharedRetryTurnRequest, SendMessageResult,
-    SendSubagentMessageRequest, SessionConfigOverridePolicy, SessionInfo, SessionListRequest,
-    SessionPatch, SpawnSubagentRequest, StartTurnRequest, StartTurnResponse, SubagentSnapshot,
-    SubagentSpawnResult, TalosConfig, WaitSubagentRequest,
+    OptionalCurrentDirectoryPatch, RetryTurnRequest as SharedRetryTurnRequest,
+    SessionConfigOverridePolicy, SessionInfo, SessionListRequest, SessionPatch, StartTurnRequest,
+    StartTurnResponse, TalosConfig,
 };
 
 use super::types::ServiceResult;
@@ -33,6 +31,8 @@ use crate::{
 mod automation_api;
 #[path = "../automation/native_jobs_facade.rs"]
 mod native_jobs_api;
+#[path = "../swarm/facade.rs"]
+mod swarm_api;
 
 #[path = "management_host.rs"]
 mod management_host;
@@ -42,6 +42,10 @@ pub use management_host::ManagementHost;
 mod config;
 #[path = "desktop.rs"]
 mod desktop;
+#[path = "worker_session_effects.rs"]
+mod worker_session_effects;
+pub use worker_session_effects::{WorkerSessionEffect, WorkerSessionEffectResult};
+
 #[path = "environment.rs"]
 mod environment;
 #[path = "interrupt.rs"]
@@ -66,6 +70,8 @@ mod session_deletion;
 
 #[path = "file_preview.rs"]
 mod file_preview;
+#[path = "subagents.rs"]
+mod subagent_api;
 #[path = "timeline_access.rs"]
 mod timeline_access;
 #[path = "trajectory.rs"]
@@ -100,6 +106,7 @@ pub struct TalosService {
     pub nodes: crate::ProductNodeAccess,
     pub profile: ProfileService,
     turns: TurnService,
+    swarm: Arc<std::sync::OnceLock<std::sync::Weak<crate::swarm::SwarmService>>>,
     pub events: TimelineSubscriptionService,
     history: SessionHistoryService,
     message_queue: SessionMessageQueueService,
@@ -233,6 +240,7 @@ impl TalosService {
             file_previews: Default::default(),
             management_host: Default::default(),
             native_jobs: Default::default(),
+            swarm: Default::default(),
             oauth_relay_origin: base_config.cloud.agent_base_url.clone(),
             node_type: talos_types::NodeType::Managed,
             oauth_routes: Arc::default(),
@@ -392,15 +400,6 @@ impl TalosService {
                 },
             )
             .await
-    }
-
-    pub async fn get_session_subagents(
-        &self,
-        actor: &Actor,
-        request: talos_types::SessionSubagentsRequest,
-    ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
-        let root = self.access.load_session(actor, &request.session_id).await?;
-        self.subagents.session_page(&root, request).await
     }
 
     pub async fn get_session_history(
@@ -684,54 +683,6 @@ impl TalosService {
             .await
     }
 
-    /// Starts one child Session owned by the caller's active parent turn.
-    pub async fn spawn_subagent(
-        &self,
-        request: SpawnSubagentRequest,
-    ) -> ServiceResult<SubagentSpawnResult> {
-        self.subagents.spawn(request).await
-    }
-
-    /// Sends a message to one authorized running child Turn.
-    pub async fn send_subagent_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> ServiceResult<SendMessageResult> {
-        self.subagents.send_message(request).await
-    }
-
-    /// Waits until one selected child reaches a terminal state or the timeout expires.
-    pub async fn wait_subagent(
-        &self,
-        request: WaitSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.wait(request).await
-    }
-
-    /// Requests cancellation of one authorized descendant Session.
-    pub async fn interrupt_subagent(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.interrupt(request).await
-    }
-
-    /// Starts another turn in an idle authorized descendant Session.
-    pub async fn follow_up_subagent(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.follow_up(request).await
-    }
-
-    /// Lists the complete Agent tree rooted at the caller's collaboration root.
-    pub async fn list_subagents(
-        &self,
-        request: ListSubagentsRequest,
-    ) -> ServiceResult<AgentTreeSnapshot> {
-        self.subagents.list(request).await
-    }
-
     async fn submit_retry(
         &self,
         actor: &Actor,
@@ -829,12 +780,7 @@ impl TalosService {
         actor: &Actor,
         request: SubmitTurnInputRequest,
     ) -> ServiceResult<SubmitTurnInputResponse> {
-        let identity = request.identity.clone();
-        let session = self
-            .access
-            .load_session(actor, &identity.session_id)
-            .await?;
-
+        let session = self.load_turn_input_session(actor, &request).await?;
         self.turns.submit_turn_input(session, request).await
     }
 }

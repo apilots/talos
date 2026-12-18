@@ -5,9 +5,12 @@ import "common/error.proto";
 import "common/auth.proto";
 import "common/execution_types.proto";
 
-// Node-to-product calls for attachments owned by the product layer.
+// Node-to-product calls for saved Session bindings and attachments.
 // Execution history and Memory progress remain exclusively inside the Worker.
 service AgentSessionDataRpc {
+  rpc ApplySessionEffect(ApplyWorkerSessionEffectRequest) returns (ApplyWorkerSessionEffectResponse);
+  rpc StageChildBinding(StageWorkerChildBindingRequest) returns (ReadWorkerSessionBindingResponse);
+  rpc ReadSessionBinding(ReadWorkerSessionBindingRequest) returns (ReadWorkerSessionBindingResponse);
   rpc ResolveAttachments(ResolveAttachmentsRequest) returns (stream ResolveAttachmentsResponse);
 }
 
@@ -22,6 +25,81 @@ service AgentSubagentControlRpc {
 
 service AgentToolImageRpc {
   rpc SaveToolImage(stream SaveToolImageRequest) returns (SaveToolImageResponse);
+}
+
+// Scoped access to existing Session/Turn owners, not a team execution protocol.
+message ApplyWorkerSessionEffectRequest {
+  reserved 7;
+  NodeAuth auth = 1;
+  string session_id = 2;
+  oneof effect {
+    uint32 count_children = 3;
+    Empty delete_child = 4;
+    ModelSelection set_child_model = 5;
+    Empty resolve_directory = 6;
+    Empty refresh_active_turn = 8;
+    Empty settle_idle_turn = 9;
+    string start_turn = 10;
+    WorkerTurnMessage message_turn = 11;
+    string interrupt_turn = 12;
+    WorkerTimelineNotice publish_notice = 13;
+  }
+}
+message WorkerTurnMessage { string turn_id = 1; string text = 2; }
+message WorkerTimelineNotice { string turn_id = 1; int64 occurred_at = 2; SystemNotice notice = 3; }
+message WorkerActiveTurn {
+  enum State { RUNNING = 0; WAITING_FOR_INPUT = 1; CANCELLING = 2; }
+  string turn_id = 1;
+  State state = 2;
+  bool cancellation_requested = 3;
+  optional string action_id = 4;
+}
+message WorkerTurnInterrupted {
+  oneof outcome { Empty cancelled = 1; Empty completed = 2; uint32 cleanup_unconfirmed = 3; }
+}
+message ApplyWorkerSessionEffectResponse {
+  oneof result {
+    Failure failure = 1;
+    Empty done = 2;
+    uint32 child_count = 3;
+    WorkerSessionBinding binding = 4;
+    string directory = 5;
+    WorkerActiveTurn active_turn = 6;
+    string started_turn_id = 7;
+    WorkerTurnInterrupted interrupted = 8;
+  }
+}
+
+// Stage a direct Agent-tree child using the persisted parent scope. Execution
+// admission remains separate, so the caller can finish preparing a batch.
+message StageWorkerChildBindingRequest {
+  NodeAuth auth = 1;
+  TurnRef parent = 2;
+  string child_path = 3;
+  ModelSelection parent_model = 4;
+  ModelSelection member_model = 5;
+}
+
+// This returns saved metadata only, never execution history or a bearer token.
+message ReadWorkerSessionBindingRequest {
+  NodeAuth auth = 1;
+  string session_id = 2;
+}
+message WorkerSessionBinding {
+  string session_id = 1;
+  string user_id = 2;
+  string agent_id = 3;
+  string execution_node_id = 4;
+  string workspace_id = 5;
+  ModelSelection model_selection = 6;
+  optional PermissionMode permission_mode = 7;
+  optional string current_directory = 8;
+  uint32 total_tokens = 9;
+  uint64 latest_turn_seq = 10;
+  optional string tree_root_session_id = 11;
+}
+message ReadWorkerSessionBindingResponse {
+  oneof result { WorkerSessionBinding binding = 1; Failure failure = 2; }
 }
 
 message ResolveAttachmentsParams { optional string project_id = 1; repeated string file_ids = 2; }

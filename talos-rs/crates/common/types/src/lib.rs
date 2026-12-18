@@ -102,3 +102,6 @@ pub use tool_file::{ToolInputFile, ToolOutputFile};
 
 mod personal_agent;
 pub use personal_agent::*;
+
+pub mod swarm;
+pub use swarm::*;

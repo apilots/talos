@@ -110,6 +110,7 @@ impl RegisteredWorker {
             Some(resources),
             &config,
             credential.clone(),
+            None,
         );
         let node = AgentNodeRunner::new(
             client,
@@ -259,6 +260,7 @@ async fn prepare_registered_worker(
             tool_image_store: shared_resources.clone(),
             agent_control: Some(shared_resources.clone()),
             automation_control: Some(shared_resources),
+            swarm_control: None,
         },
         talos_types::BrowserHostKind::Native,
     )
@@ -309,12 +311,14 @@ async fn prepare_registered_worker(
         talos_error::SessionOwnerKind::Server,
         || execution,
     )?;
+    let swarm = crate::swarm_registered::initialize(&worker, &host, resources.clone()).await?;
     let adapter = host.adapter();
     let (observer, lease_updates) = lease_observer(
         adapter.clone(),
         Some(resources),
         &config,
         credential.clone(),
+        Some(Arc::downgrade(&swarm)),
     );
     let node = AgentNodeRunner::new(
         node_client,
@@ -372,6 +376,7 @@ fn lease_observer(
     resources: Option<AgentSessionDataClient>,
     config: &Config,
     credential: String,
+    swarm: Option<std::sync::Weak<talos_agent_swarm::SwarmService>>,
 ) -> (
     crate::ingress::AgentNodeLeaseObserver,
     tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>>,
@@ -403,7 +408,11 @@ fn lease_observer(
         if let Some(store) = &store {
             store.complete_node_enrollment(&update.auth.node_id, &credential)?;
         }
-        lease_tx.send_replace(Some(published));
+        if lease_tx.send_replace(Some(published)).is_none() {
+            if let Some(swarm) = swarm.as_ref().and_then(std::sync::Weak::upgrade) {
+                swarm.wake();
+            }
+        }
         Ok(())
     });
     (observer, lease_rx)

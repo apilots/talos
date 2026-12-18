@@ -33,14 +33,19 @@ impl ToolRegistry {
             .iter()
             .map(|entry| entry.value().clone())
             .collect::<Vec<_>>();
-        if let (true, Some(models), Some(spawn)) = (
-            for_model,
-            &self.subagent_models,
-            specs.iter_mut().find(|spec| {
-                spec.source == ToolSource::Collaboration && spec.definition.name == "spawn_agent"
-            }),
-        ) {
-            crate::tools::subagent::describe_models(&mut spawn.definition.description, models());
+        if for_model {
+            if let Some(models) = &self.subagent_models {
+                let catalog_models = models();
+                for spec in specs.iter_mut().filter(|spec| {
+                    spec.source == ToolSource::Collaboration
+                        && matches!(spec.definition.name.as_str(), "spawn_agent" | "swarm")
+                }) {
+                    crate::tools::subagent::describe_models(
+                        &mut spec.definition.description,
+                        catalog_models.clone(),
+                    );
+                }
+            }
         }
         if let Some(manager) = self.mcp_manager.get() {
             specs.extend(manager.all_tool_specs());

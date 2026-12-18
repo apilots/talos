@@ -63,6 +63,7 @@ impl TuiApp {
             automation_snapshot: None,
             automation_error: None,
             automation_edit: None,
+            swarm_panel: crate::swarm::SwarmPanelState::default(),
             selected_automation: None,
             tasks_expanded: false,
             message_queue: MessageQueue {
@@ -317,6 +318,9 @@ impl TuiApp {
 
     pub(crate) fn apply_session_snapshot(&mut self, session: &SessionInfo) {
         // Patch responses omit the Agent ID. Keep the selected route within this Session.
+        if self.session_id.as_deref() != Some(session.id.as_str()) {
+            self.swarm_panel.reset();
+        }
         if self.session_id.as_deref() != Some(session.id.as_str()) || session.agent_id.is_some() {
             self.model_request.agent_id = session.agent_id.clone();
         }

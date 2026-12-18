@@ -42,6 +42,7 @@ const RPC_GROUPS: &[&str] = &[
     "project",
     "session",
     "skills",
+    "swarm",
     "trajectory",
 ];
 
@@ -107,6 +108,7 @@ fn http_route_spec(
     if wire.starts_with("automation/")
         || wire.starts_with("builtinJob/")
         || wire.starts_with("messageQueue/")
+        || wire.starts_with("swarm/")
         || (wire.starts_with("plugin/") && !wire.starts_with("plugin/source/"))
         || matches!(
             wire,
@@ -319,7 +321,12 @@ macro_rules! collect_gateway_client_entries {
                     );
                     write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", transport_only);
                     let has_http = http_route_spec($wire, stringify!($target)).is_some();
-                    if let Some((prefix, method)) = $wire.rsplit_once('/') {
+                    let group_binding = match $wire {
+                        "swarm/board/list" => Some(("swarm", "listBoard")),
+                        "swarm/member/model" => Some(("swarm", "switchMemberModel")),
+                        _ => $wire.rsplit_once('/'),
+                    };
+                    if let Some((prefix, method)) = group_binding {
                         if let Some(group) = groups.get_mut(prefix) {
                             write_group_method(group, $wire, method, stringify!($param_def) == "null");
                         }

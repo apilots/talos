@@ -16,7 +16,7 @@ use crate::state::{
     ToolResultBudgetState,
 };
 use crate::CommandRiskAssessor;
-use crate::{AgentControl, AutomationControl, WorkerToolEnvironment};
+use crate::{AgentControl, AutomationControl, SwarmControl, WorkerToolEnvironment};
 
 /// Classifies best-effort progress emitted while a tool is still running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +99,7 @@ pub struct ToolContext {
     kernel_config: Option<Arc<AgentKernelConfig>>,
     agent_control: Option<Arc<dyn AgentControl>>,
     automation_control: Option<Arc<dyn AutomationControl>>,
+    swarm_control: Option<Arc<dyn SwarmControl>>,
     worktree_control: Option<Arc<dyn crate::WorktreeControl>>,
     memory_reader: Option<Arc<dyn MemoryReader>>,
     image_store: Option<Arc<dyn crate::ToolImageStore>>,
@@ -202,6 +203,7 @@ impl ToolContext {
             kernel_config,
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
             worktree_control: None,
             memory_reader: None,
             image_store: None,
@@ -271,6 +273,8 @@ impl ToolContext {
             agent_control => with_agent_control : Arc<dyn AgentControl>;
             /// Attaches the invocation-owned Goal/Loop operation port.
             automation_control => with_automation_control : Arc<dyn AutomationControl>;
+            /// Attaches the invocation-owned Swarm collaboration port.
+            swarm_control => with_swarm_control : Arc<dyn SwarmControl>;
             memory_reader => with_memory_reader : Arc<dyn MemoryReader>;
             /// Attaches the application-owned User Workspace Memory mutation capability.
             user_workspace_memory_writer => with_user_workspace_memory_writer : Arc<dyn UserWorkspaceMemoryWriter>;

@@ -226,6 +226,55 @@ impl SessionService {
         .await
     }
 
+    /// Save a child binding without admitting execution. A caller with an authorized
+    /// parent can choose an address, not a different Worker, workspace or owner.
+    pub(crate) async fn stage_child_binding(
+        &self,
+        parent: SessionRecord,
+        turn: AgentTurnRef,
+        path: talos_types::AgentPath,
+        parent_model: talos_types::ModelSelection,
+        member_model: Option<talos_types::ModelSelection>,
+    ) -> TalosResult<SessionRecord> {
+        let (root, parent_path) = match &parent.tree_identity {
+            SessionTreeIdentity::Primary => (parent.id.clone(), talos_types::AgentPath::root()),
+            SessionTreeIdentity::Subagent {
+                tree_root_session_id,
+                path,
+                ..
+            } => (tree_root_session_id.clone(), path.clone()),
+        };
+        if turn.session_id != parent.id
+            || turn.turn_id.trim().is_empty()
+            || path.parent().as_ref() != Some(&parent_path)
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let mut source = talos_types::talos::SessionSource::system();
+        source.environment = parent.environment;
+        self.create_subagent_session(
+            CreateSessionParams {
+                session_id: None,
+                source,
+                user_id: parent.user_id,
+                target_agent: parent.agent_id,
+                execution_node_id: parent.execution_node_id,
+                model_selection: Some(parent_model),
+                conf: Some(talos_types::SessionConf {
+                    model_selection: member_model,
+                    user_permission_mode: parent.conf.user_permission_mode,
+                }),
+                workspace_id: parent.workspace_id,
+                project_id: parent.project_id,
+                current_directory: parent.current_directory,
+            },
+            turn,
+            root,
+            path,
+        )
+        .await
+    }
+
     async fn create_session_with_tree_identity(
         &self,
         mut params: CreateSessionParams,

@@ -84,6 +84,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             tool_image_store: tool_image_store.clone(),
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
         };
         let host = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
             talos_types::BrowserHostKind::Desktop
@@ -124,17 +125,13 @@ pub(crate) async fn build_application_runtime_with_policy(
     let (worker_rpc, embedded) = if let Some(worker) = &worker {
         let (rpc, local_auth) = worker.start_local(session_ownership.kind).await?;
         let environment = worker.local_environment(&rpc, local_auth.clone())?;
+        // Swarm's Turn port retains the coordinator. Its Harness factory must
+        // not retain the Worker (and thereby Swarm) in return.
         let factory_host = rpc.clone();
-        let factory_worker = worker.clone();
         let factory_auth = local_auth.clone();
         let factory_coordinator_id = host_id.clone();
         let harness_factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent_id| {
-            factory_worker.local_harness(
-                &factory_host,
-                agent_id,
-                &factory_auth,
-                factory_coordinator_id.as_str(),
-            )
+            factory_host.local_harness(agent_id, &factory_auth, factory_coordinator_id.as_str())
         });
         coordinator
             .register_worker(
@@ -243,6 +240,12 @@ pub(crate) async fn build_application_runtime_with_policy(
             ),
         ),
     )?;
+    if let Some(worker) = &worker {
+        let runtime = worker
+            .initialize_swarm(service.embedded_swarm_ports())
+            .await?;
+        service.bind_embedded_swarm(&runtime)?;
+    }
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
         storage: storage.clone(),
@@ -262,11 +265,13 @@ pub(crate) async fn build_application_runtime_with_policy(
     );
     if let Some(worker) = &worker {
         worker.use_local_resources({
+            let swarm_control = worker.swarm_control();
             let service = Arc::downgrade(&service);
             let attachments = attachment_reader.clone();
             let images = tool_image_store.clone();
             move |session| {
                 let data = local_data.clone();
+                let swarm_control = swarm_control.clone();
                 let service = service.clone();
                 let (attachments, images) = (attachments.clone(), images.clone());
                 Box::pin(async move {
@@ -283,15 +288,18 @@ pub(crate) async fn build_application_runtime_with_policy(
                         )
                     })?;
                     Ok(TalosWorkerResources {
-                    attachment_reader: files.clone(),
-                    tool_image_store: files,
-                    agent_control: Some(Arc::new(ApplicationAgentControl::new(service.clone()))),
-                    automation_control: Some(Arc::new(
-                        super::application_automation_control::ApplicationAutomationControl::new(
-                            service,
-                        ),
-                    )),
-                })
+                        attachment_reader: files.clone(),
+                        tool_image_store: files,
+                        agent_control: Some(Arc::new(ApplicationAgentControl::new(
+                            service.clone(),
+                        ))),
+                        automation_control: Some(Arc::new(
+                            super::application_automation_control::ApplicationAutomationControl::new(
+                                service.clone(),
+                            ),
+                        )),
+                        swarm_control,
+                    })
                 })
             }
         });

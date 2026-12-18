@@ -11,8 +11,10 @@ product = ["dep:talos-coordinator"]
 control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime"]
 
 [dependencies]
+talos-agent-swarm.workspace = true
 talos-run-control.workspace = true
 talos-agent-api.workspace = true
+talos-agent-store.workspace = true
 talos-file-preview.workspace = true
 talos-logging = { workspace = true }
 async-trait = { workspace = true }
@@ -49,10 +51,10 @@ url = "2"
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
-talos-agent-store.workspace = true
+talos-agent-swarm = { workspace = true, features = ["test-support"] }
 talos-agent.workspace = true
 talos-store = { workspace = true, features = ["test-support"] }
-talos-worker.workspace = true
+talos-worker = { workspace = true, features = ["test-support"] }
 flate2 = "1"
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }

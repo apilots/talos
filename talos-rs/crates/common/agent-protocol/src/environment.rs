@@ -31,6 +31,10 @@ pub fn valid_environment_context(context: &WorkerEnvironmentContext) -> bool {
 /// Callers authorize the selected node; network adapters additionally verify its lease
 /// and actor. Implementations own path validation and I/O, never product persistence.
 pub trait WorkerEnvironment: Send + Sync {
+    fn supports_swarm(&self) -> bool {
+        false
+    }
+
     /// Read canonical Worker facts using an authorized saved Session identity.
     /// These reads remain available after the executable Agent definition is removed.
     fn read_session_events(

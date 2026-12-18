@@ -45,7 +45,15 @@ pub enum WorktreeCommand {
     },
     Remove {
         checkout: PathBuf,
+        #[serde(default)]
         delete_branch: bool,
+        #[serde(default)]
+        target_rev: Option<String>,
+        #[serde(default)]
+        force_discard: bool,
+    },
+    Land {
+        checkout: PathBuf,
     },
 }
 
@@ -65,6 +73,8 @@ impl From<WorktreeAction> for WorktreeCommand {
             } => Self::Remove {
                 checkout,
                 delete_branch,
+                target_rev: None,
+                force_discard: false,
             },
         }
     }
@@ -89,11 +99,24 @@ pub struct WorktreeEntry {
     pub session_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct WorktreeLandResult {
+    pub source_rev: String,
+    pub target_rev: String,
+    pub files_changed: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorktreeResult {
     pub binding: Option<SessionWorktreeBinding>,
     pub worktrees: Vec<WorktreeEntry>,
+    #[serde(default)]
+    pub land: Option<WorktreeLandResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

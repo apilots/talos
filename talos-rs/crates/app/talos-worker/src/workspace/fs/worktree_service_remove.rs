@@ -6,6 +6,7 @@ pub(super) async fn remove(
     common: &Path,
     target: &WorktreeRemoval,
     delete_branch: bool,
+    force_discard: bool,
 ) -> TalosResult<()> {
     if delete_branch && target.branch.is_empty() {
         return Err(TalosError::new(
@@ -31,19 +32,19 @@ pub(super) async fn remove(
                 "The removal target changed.",
             ));
         }
-        git(
-            common,
-            &[
-                "--git-dir=.",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "worktree",
-                "remove",
-                "--",
-                path.as_ref(),
-            ],
-        )
-        .await?;
+        let mut args = vec![
+            "--git-dir=.",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "worktree",
+            "remove",
+        ];
+        if force_discard {
+            args.push("--force");
+        }
+        args.push("--");
+        args.push(path.as_ref());
+        git(common, &args).await?;
     } else if target.binding.checkout_root.exists() {
         return Err(TalosError::new(
             ErrorCode::Conflict,
@@ -65,9 +66,10 @@ pub(super) async fn remove(
         .trim()
         .is_empty()
         {
+            let delete_flag = if force_discard { "-D" } else { "-d" };
             git(
                 common,
-                &["--git-dir=.", "branch", "-d", "--", &target.branch],
+                &["--git-dir=.", "branch", delete_flag, "--", &target.branch],
             )
             .await
             .map_err(|error| {

@@ -136,15 +136,31 @@ message WorkerWorktreeOperation {
     PlaceGitCheckoutParams place = 7;
     RemoveWorktree remove = 8;
     bool verify = 9;
+    LandWorktree land = 10;
   }
 }
-message RemoveWorktree { string checkout = 1; bool delete_branch = 2; }
+message RemoveWorktree {
+  string checkout = 1;
+  bool delete_branch = 2;
+  optional string target_rev = 3;
+  bool force_discard = 4;
+}
+message LandWorktree {
+  string checkout = 1;
+}
+message WorktreeLandResult {
+  string source_rev = 1;
+  string target_rev = 2;
+  uint32 files_changed = 3;
+  uint32 insertions = 4;
+  uint32 deletions = 5;
+}
 message WorktreeOperationRequest {
   RequestHeader header = 1;
   WorkerWorktreeOperation params = 2;
 }
 message WorktreeEntry { string checkout = 1; optional string branch = 2; optional string session_id = 3; }
-message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; }
+message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; optional WorktreeLandResult land = 3; }
 message WorktreeOperationResponse {
   oneof update { GitPlacementNotice notice = 1; WorktreeResult completed = 2; Failure failure = 3; }
 }

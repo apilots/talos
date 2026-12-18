@@ -49,6 +49,7 @@ async fn build_worker_with_path(
             tool_image_store: Arc::new(UnusedFiles),
             agent_control: None,
             automation_control: None,
+            swarm_control: None,
         },
     )
     .await

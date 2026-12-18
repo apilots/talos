@@ -136,3 +136,6 @@ mod desktop_transport;
 pub use desktop_transport::DesktopTransport;
 mod session_scan_scope;
 pub use session_scan_scope::SessionScanScope;
+
+#[cfg(test)]
+mod environment_swarm_pb_tests;

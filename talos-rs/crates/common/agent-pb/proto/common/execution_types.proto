@@ -134,6 +134,14 @@ enum GitPlacementAction {
   GIT_PLACEMENT_ACTION_REMOVE = 4;
   GIT_PLACEMENT_ACTION_CHECKOUT = 5;
 }
+enum SwarmStatus {
+  SWARM_STATUS_UNSPECIFIED = 0;
+  SWARM_STATUS_PENDING_CONFIRMATION = 1;
+  SWARM_STATUS_ACTIVE = 2;
+  SWARM_STATUS_COMPLETED = 3;
+  SWARM_STATUS_CANCELLED = 4;
+  SWARM_STATUS_FAILED = 5;
+}
 
 message AgentCaller { string session_id = 1; string turn_id = 2; string agent_id = 3; }
 message TurnRef { string session_id = 1; string turn_id = 2; }
@@ -366,7 +374,20 @@ message CompactionDelta {
 }
 message SystemNotice {
   NoticeLevel level = 1;
-  oneof content { string text = 2; ApiError error = 3; PromptWarningNotice prompt_warning = 4; GitPlacementNotice git_placement = 5; }
+  oneof content { string text = 2; ApiError error = 3; PromptWarningNotice prompt_warning = 4; GitPlacementNotice git_placement = 5; SwarmCardNotice swarm_card = 6; }
+}
+message SwarmCardNotice {
+  string swarm_id = 1;
+  string title = 2;
+  string objective = 3;
+  SwarmStatus status = 4;
+  bool plan_confirmed = 5;
+  uint32 member_count = 6;
+  uint32 working_count = 7;
+  uint32 waiting_count = 8;
+  uint32 paused_approval_count = 9;
+  uint64 latest_seq = 10;
+  optional string summary = 11;
 }
 message GitPlacementSucceeded { string branch = 1; optional string checkout = 2; }
 message GitPlacementNotice {

@@ -83,6 +83,23 @@ pub(super) async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBind
 }
 
 pub(super) async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
+    let output = git_output(directory, arguments).await?;
+    if !output.status.success() {
+        let message = match arguments.first() {
+            Some(&"-c") => "Could not create the Git worktree.",
+            _ => "Could not resolve a Git checkout on the execution Worker.",
+        };
+        return Err(TalosError::new(ErrorCode::InvalidRequest, message)
+            .context(format!("{message} Git exited with {}", output.status)));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|error| TalosError::internal_with_source("Decode Git worktree metadata.", error))
+}
+
+pub(super) async fn git_output(
+    directory: &Path,
+    arguments: &[&str],
+) -> TalosResult<std::process::Output> {
     let mut command = Command::new("git");
     command
         .current_dir(directory)
@@ -94,22 +111,12 @@ pub(super) async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<Str
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .args(arguments);
-    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+    tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| TalosError::new(ErrorCode::Timeout, "The Git worktree operation timed out."))?
         .map_err(|error| {
             TalosError::internal_with_source("Run Git on the execution Worker.", error)
-        })?;
-    if !output.status.success() {
-        let message = match arguments.first() {
-            Some(&"-c") => "Could not create the Git worktree.",
-            _ => "Could not resolve a Git checkout on the execution Worker.",
-        };
-        return Err(TalosError::new(ErrorCode::InvalidRequest, message)
-            .context(format!("{message} Git exited with {}", output.status)));
-    }
-    String::from_utf8(output.stdout)
-        .map_err(|error| TalosError::internal_with_source("Decode Git worktree metadata.", error))
+        })
 }
 
 fn path_error(error: std::io::Error) -> TalosError {

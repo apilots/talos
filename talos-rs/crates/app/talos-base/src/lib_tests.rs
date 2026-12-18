@@ -19,6 +19,9 @@ mod upload_process_test;
 #[path = "application_shutdown_tests.rs"]
 mod shutdown_tests;
 
+#[path = "application_swarm_tests.rs"]
+mod swarm_tests;
+
 #[path = "desktop_cloud_grant_tests.rs"]
 mod cloud_grant_tests;
 

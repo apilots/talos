@@ -1,9 +1,14 @@
 mod automation_control;
+mod swarm_control;
 mod worktree_control;
 pub use worktree_control::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
 mod image;
 pub use automation_control::{AutomationControl, AutomationControlFuture};
 pub use image::ToolImageStore;
+pub use swarm_control::{
+    SwarmControl, SwarmControlFuture, SwarmToolRole, BOARD_POST_TOOL_NAME, BOARD_READ_TOOL_NAME,
+    SWARM_TOOL_NAME,
+};
 pub mod command_risk;
 pub mod context;
 pub mod handlers;
@@ -97,6 +102,7 @@ pub mod tools {
     pub mod memory_search;
     pub mod read;
     pub(super) mod subagent;
+    pub mod swarm;
     pub mod todo_write;
     pub mod tool_search;
     pub mod user_workspace_memory_update;
@@ -115,9 +121,9 @@ pub use tools::{
     ask_user_form::AskUserFormTool, ask_user_question::AskUserQuestionTool,
     automation::AutomationTool, bash::BashTool, edit::EditTool, glob::GlobTool, grep::GrepTool,
     memory_get::MemoryGetTool, memory_search::MemorySearchTool, read::ReadTool,
-    todo_write::TodoWriteTool, tool_search::ToolSearchTool,
-    user_workspace_memory_update::UserWorkspaceMemoryUpdateTool, web_fetch::WebFetchTool,
-    web_search::WebSearchTool, write::WriteTool,
+    swarm::BoardPostTool, swarm::BoardReadTool, swarm::SwarmTool, todo_write::TodoWriteTool,
+    tool_search::ToolSearchTool, user_workspace_memory_update::UserWorkspaceMemoryUpdateTool,
+    web_fetch::WebFetchTool, web_search::WebSearchTool, write::WriteTool,
 };
 
 use std::sync::Arc;
@@ -152,6 +158,13 @@ pub fn register_network_tools(registry: &ToolRegistry) {
 /// Registers the complete formal subagent Tool set as one release surface.
 pub fn register_subagent_tools(registry: &ToolRegistry) {
     for tool in tools::subagent::subagent_tools() {
+        registry.register(tool);
+    }
+}
+
+/// Registers the Swarm collaboration Tool set (`swarm`, `board_post`, `board_read`).
+pub fn register_swarm_tools(registry: &ToolRegistry) {
+    for tool in tools::swarm::swarm_tools() {
         registry.register(tool);
     }
 }

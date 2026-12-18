@@ -23,6 +23,7 @@ export type TalosWebClient = {
   trajectory: BrowserTalosClient["trajectory"];
   automation: BrowserTalosClient["automation"];
   builtinJobs: BrowserTalosClient["builtinJobs"];
+  swarms: BrowserTalosClient["swarms"];
   computers: Methods<
     BrowserTalosClient["computers"],
     "local" | "list" | "read" | "rename" | "setStatus" | "delete" |

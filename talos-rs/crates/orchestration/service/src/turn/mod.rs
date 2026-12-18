@@ -8,6 +8,7 @@ use talos_types::StartTurnResponse;
 mod agent_execution;
 mod agent_message;
 mod service;
+pub(crate) mod swarm_bridge;
 mod types;
 
 pub(crate) use agent_execution::AgentExecutionDriver;

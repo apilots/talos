@@ -184,3 +184,15 @@ pub use talos_types::{
     QueuedMessageSource, SessionAutomationReadRequest, SessionAutomationSnapshot, SessionGoal,
     SessionLoop,
 };
+
+pub use talos_types::{
+    SwarmBoardListRequest, SwarmBoardListResponse, SwarmBoardPost, SwarmBoardPostKind,
+    SwarmBoardPostOutcome, SwarmBudget, SwarmCancelRequest, SwarmCancelResponse, SwarmCardNotice,
+    SwarmCheckEvidence, SwarmConfirmRequest, SwarmConfirmResponse, SwarmEvidence, SwarmGetRequest,
+    SwarmGetResponse, SwarmLandingEvidence, SwarmListRequest, SwarmListResponse,
+    SwarmMemberActivityState, SwarmMemberInfo, SwarmMemberModelRequest, SwarmMemberModelResponse,
+    SwarmMemberRole, SwarmMessageMemberRequest, SwarmMessageMemberResponse, SwarmPlanMemberSpec,
+    SwarmPlanPreview, SwarmResumeRequest, SwarmResumeResponse, SwarmStartRequest,
+    SwarmStartResponse, SwarmStatus, SwarmSummary, SwarmWorkspaceMode,
+    DEFAULT_SWARM_MAX_CONCURRENCY,
+};

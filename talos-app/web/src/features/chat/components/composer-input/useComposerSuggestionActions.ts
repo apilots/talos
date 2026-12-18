@@ -44,6 +44,14 @@ export function useComposerSuggestionActions({
       return;
     }
 
+    if (suggestion.id === "swarm") {
+      const nextSwarm = replaceComposerTrigger(draft, trigger, "/swarm ");
+      onDraftChange(nextSwarm.value);
+      moveCursorToPosition(nextSwarm.cursorIndex);
+      session.cancelCurrentTrigger();
+      return;
+    }
+
     const next = replaceComposerTrigger(draft, trigger, "");
     onDraftChange(next.value);
     if (suggestion.id === "model") {

@@ -4,6 +4,7 @@ import "common/agent_definition.proto";
 import "common/primitives.proto";
 import "fs.proto";
 import "common/execution_types.proto";
+import "swarm.proto";
 
 enum AgentWorkKind {
   AGENT_WORK_KIND_UNSPECIFIED = 0;
@@ -92,6 +93,16 @@ message EnvironmentCommand {
     AgentDefinitionDeleteParams delete_agent_definition = 205;
     Empty list_agent_providers = 206;
     SessionActivityParams session_activity = 207;
+    SwarmStartRequest start_swarm = 208;
+    SwarmConfirmRequest confirm_swarm = 209;
+    SwarmListRequest list_swarms = 210;
+    SwarmGetRequest get_swarm = 211;
+    SwarmBoardListRequest list_swarm_board = 212;
+    SwarmMessageMemberRequest message_swarm_member = 213;
+    SwarmMemberModelRequest switch_swarm_member_model = 214;
+    SwarmCancelRequest cancel_swarm = 215;
+    SwarmResumeRequest resume_swarm = 216;
+    SwarmSessionGuardRequest check_swarm_session = 217;
   }
 }
 
@@ -115,5 +126,15 @@ message EnvironmentReply {
     Empty delete_agent_definition = 205;
     AgentProviderList list_agent_providers = 206;
     SessionActivityResult session_activity = 207;
+    SwarmStartResponse start_swarm = 208;
+    SwarmConfirmResponse confirm_swarm = 209;
+    SwarmListResponse list_swarms = 210;
+    SwarmGetResponse get_swarm = 211;
+    SwarmBoardListResponse list_swarm_board = 212;
+    SwarmMessageMemberResponse message_swarm_member = 213;
+    SwarmMemberModelResponse switch_swarm_member_model = 214;
+    SwarmCancelResponse cancel_swarm = 215;
+    SwarmResumeResponse resume_swarm = 216;
+    Empty check_swarm_session = 217;
   }
 }

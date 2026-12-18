@@ -6350,6 +6350,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-agent-swarm"
+version = "0.1.23-SNAPSHOT"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "sha2 0.10.9",
+ "talos-agent-api",
+ "talos-agent-store",
+ "talos-auth",
+ "talos-error",
+ "talos-guard-task",
+ "talos-logging",
+ "talos-types",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "talos-app-protocol"
 version = "0.1.23-SNAPSHOT"
 dependencies = [
@@ -6739,6 +6758,7 @@ dependencies = [
  "talos-agent",
  "talos-agent-api",
  "talos-agent-store",
+ "talos-agent-swarm",
  "talos-app-protocol",
  "talos-app-server",
  "talos-auth",
@@ -7138,6 +7158,7 @@ dependencies = [
  "talos-agent",
  "talos-agent-api",
  "talos-agent-store",
+ "talos-agent-swarm",
  "talos-auth",
  "talos-config",
  "talos-control-plane",
@@ -7398,6 +7419,7 @@ dependencies = [
  "talos-agent-provider-kernel",
  "talos-agent-provider-pi",
  "talos-agent-store",
+ "talos-agent-swarm",
  "talos-auth",
  "talos-browser",
  "talos-config",

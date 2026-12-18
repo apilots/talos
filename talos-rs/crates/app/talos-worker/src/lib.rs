@@ -31,6 +31,10 @@ mod runtime;
 mod session_title;
 mod standalone;
 mod startup;
+mod swarm;
+#[cfg(feature = "test-support")]
+pub use swarm::start_worker_swarm;
+mod swarm_registered;
 pub mod workspace;
 use startup::WorkerStartup;
 

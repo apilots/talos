@@ -176,6 +176,10 @@ impl TuiApp {
                 self.manage_builtin_job(&args).await?;
                 Ok(false)
             }
+            "swarm" => {
+                self.handle_swarm_command(&args).await?;
+                Ok(false)
+            }
             "help" => {
                 let settings = if self.native_session {
                     ""
@@ -183,7 +187,7 @@ impl TuiApp {
                     " /model /models /permissions"
                 };
                 self.push_system_notice(format!(
-                    "Commands: /help{settings} /sessions /status /compact /clear /goal /loop /automation /jobs /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
+                    "Commands: /help{settings} /sessions /status /compact /clear /goal /loop /automation /jobs /swarm /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
                 ));
                 Ok(false)
             }

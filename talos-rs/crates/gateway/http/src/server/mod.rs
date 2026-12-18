@@ -31,6 +31,7 @@ mod projects;
 mod sessions;
 mod skills;
 mod state;
+mod swarm;
 mod trajectory;
 mod user_profile;
 mod worker_runtime;
@@ -394,6 +395,7 @@ impl HttpServer {
                 "/v1/builtin-job/control",
                 post(automation::control_builtin_job_handler),
             )
+            .merge(swarm::routes())
             .route("/v1/message-queue/list", post(list_message_queue_handler))
             .route(
                 "/v1/message-queue/update",

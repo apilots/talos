@@ -1,0 +1,273 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/primitives.proto";
+import "common/execution_types.proto";
+
+// Worker-internal Swarm messages. These are carried on the existing
+// authenticated environment RPC; the app protocol is a separate boundary.
+
+
+enum SwarmMemberRole {
+  SWARM_MEMBER_ROLE_UNSPECIFIED = 0;
+  SWARM_MEMBER_ROLE_WORKER = 1;
+  SWARM_MEMBER_ROLE_VERIFIER = 2;
+  SWARM_MEMBER_ROLE_INTEGRATOR = 3;
+}
+
+enum SwarmWorkspaceMode {
+  SWARM_WORKSPACE_MODE_UNSPECIFIED = 0;
+  SWARM_WORKSPACE_MODE_INHERIT = 1;
+  SWARM_WORKSPACE_MODE_WORKTREE = 2;
+}
+
+enum SwarmMemberActivityState {
+  SWARM_MEMBER_ACTIVITY_STATE_UNSPECIFIED = 0;
+  SWARM_MEMBER_ACTIVITY_STATE_WORKING = 1;
+  SWARM_MEMBER_ACTIVITY_STATE_WAITING = 2;
+  SWARM_MEMBER_ACTIVITY_STATE_PAUSED_APPROVAL = 3;
+  SWARM_MEMBER_ACTIVITY_STATE_PAUSED_QUOTA = 4;
+  SWARM_MEMBER_ACTIVITY_STATE_PAUSED_AUTH = 5;
+  SWARM_MEMBER_ACTIVITY_STATE_REMOVED = 6;
+}
+
+enum SwarmBoardPostKind {
+  SWARM_BOARD_POST_KIND_UNSPECIFIED = 0;
+  SWARM_BOARD_POST_KIND_BRIEF = 1;
+  SWARM_BOARD_POST_KIND_UPDATE = 2;
+  SWARM_BOARD_POST_KIND_QUESTION = 3;
+  SWARM_BOARD_POST_KIND_HANDOFF = 4;
+  SWARM_BOARD_POST_KIND_REVIEW = 5;
+  SWARM_BOARD_POST_KIND_LANDING = 6;
+  SWARM_BOARD_POST_KIND_MONITOR = 7;
+  SWARM_BOARD_POST_KIND_SUMMARY = 8;
+  SWARM_BOARD_POST_KIND_CANCEL = 9;
+}
+
+enum SwarmBoardPostOutcome {
+  SWARM_BOARD_POST_OUTCOME_UNSPECIFIED = 0;
+  SWARM_BOARD_POST_OUTCOME_DONE = 1;
+  SWARM_BOARD_POST_OUTCOME_APPROVED = 2;
+  SWARM_BOARD_POST_OUTCOME_CHANGES_REQUESTED = 3;
+  SWARM_BOARD_POST_OUTCOME_BLOCKED = 4;
+  SWARM_BOARD_POST_OUTCOME_STALLED = 5;
+  SWARM_BOARD_POST_OUTCOME_FAILED = 6;
+}
+
+message SwarmBudget {
+  optional uint64 max_total_tokens = 1;
+  optional uint64 max_duration_seconds = 2;
+}
+
+message SwarmPlanMemberSpec {
+  string name = 1;
+  SwarmMemberRole role = 2;
+  SwarmWorkspaceMode workspace_mode = 3;
+  ModelSelection model_selection = 4;
+  repeated string owned_paths = 5;
+  repeated string exclusions = 6;
+  string responsibility = 7;
+}
+
+message SwarmPlanPreview {
+  string objective = 1;
+  repeated string success_criteria = 2;
+  repeated SwarmPlanMemberSpec members = 3;
+  uint32 max_concurrency = 4;
+  SwarmBudget budget = 5;
+  optional string cost_warning = 6;
+  optional string rationale = 7;
+}
+
+message SwarmLandingEvidence {
+  string author_member = 1;
+  string source_rev = 2;
+  string target_rev = 3;
+  uint32 files_changed = 4;
+  uint32 insertions = 5;
+  uint32 deletions = 6;
+}
+
+message SwarmCheckEvidence {
+  string command = 1;
+  bool passed = 2;
+  optional string summary = 3;
+}
+
+message SwarmEvidence {
+  SwarmLandingEvidence landing = 1;
+  repeated SwarmCheckEvidence checks = 2;
+  optional string commit_rev = 3;
+  repeated string touched_paths = 4;
+  repeated string skipped_checks = 5;
+  repeated string open_blockers = 6;
+  optional uint64 total_tokens = 7;
+}
+
+message SwarmSummary {
+  string swarm_id = 1;
+  string coordinator_session_id = 2;
+  string title = 3;
+  string objective = 4;
+  SwarmStatus status = 5;
+  bool plan_confirmed = 6;
+  SwarmPlanPreview plan_preview = 7;
+  uint32 max_concurrency = 8;
+  SwarmBudget budget = 9;
+  uint64 latest_seq = 10;
+  uint64 coordinator_last_read_seq = 11;
+  optional int64 last_board_at = 12;
+  int64 created_at = 13;
+  optional int64 closed_at = 14;
+}
+
+message SwarmMemberInfo {
+  string swarm_id = 1;
+  string member_name = 2;
+  string session_id = 3;
+  string agent_path = 4;
+  SwarmMemberRole role = 5;
+  SwarmWorkspaceMode workspace_mode = 6;
+  optional string worktree_checkout_root = 7;
+  optional string worktree_base_rev = 8;
+  optional string landed_rev = 9;
+  repeated string owned_paths = 10;
+  repeated string exclusions = 11;
+  SwarmMemberActivityState activity_state = 12;
+  optional string pause_reason = 13;
+  optional string pending_turn_id = 14;
+  optional string pending_action_id = 15;
+  ModelSelection model_selection = 16;
+  uint64 last_read_seq = 17;
+  uint64 last_post_seq = 18;
+  int64 created_at = 19;
+  optional int64 removed_at = 20;
+}
+
+message SwarmBoardPost {
+  string swarm_id = 1;
+  uint64 seq = 2;
+  string sender = 3;
+  repeated string recipients = 4;
+  SwarmBoardPostKind kind = 5;
+  optional SwarmBoardPostOutcome outcome = 6;
+  optional uint64 reply_to_seq = 7;
+  string body = 8;
+  SwarmEvidence evidence = 9;
+  int64 created_at = 10;
+}
+
+message SwarmStartRequest {
+  string coordinator_session_id = 1;
+  string client_request_id = 2;
+  optional string title = 3;
+  string objective = 4;
+  optional uint32 max_concurrency = 5;
+  SwarmBudget budget = 6;
+}
+
+message SwarmStartResponse {
+  SwarmSummary swarm = 1;
+}
+
+message SwarmConfirmRequest {
+  string coordinator_session_id = 1;
+  string swarm_id = 2;
+}
+
+message SwarmConfirmResponse {
+  SwarmSummary swarm = 1;
+}
+
+message SwarmListRequest {
+  string coordinator_session_id = 1;
+}
+
+message SwarmListResponse {
+  repeated SwarmSummary swarms = 1;
+}
+
+message SwarmGetRequest {
+  string coordinator_session_id = 1;
+  string swarm_id = 2;
+}
+
+message SwarmGetResponse {
+  SwarmSummary swarm = 1;
+  repeated SwarmMemberInfo members = 2;
+  uint32 pending_approval_count = 3;
+}
+
+message SwarmBoardListRequest {
+  string coordinator_session_id = 1;
+  string swarm_id = 2;
+  optional uint64 after_seq = 3;
+  optional uint64 before_seq = 4;
+  optional uint32 limit = 5;
+  optional string sender = 6;
+  optional string recipient = 7;
+}
+
+message SwarmBoardListResponse {
+  string swarm_id = 1;
+  uint64 latest_seq = 2;
+  repeated SwarmBoardPost posts = 3;
+  bool has_more = 4;
+}
+
+message SwarmMessageMemberRequest {
+  string coordinator_session_id = 1;
+  string swarm_id = 2;
+  string member_name = 3;
+  string message = 4;
+}
+
+message SwarmMessageMemberResponse {
+  string swarm_id = 1;
+  string member_name = 2;
+  string session_id = 3;
+  optional string turn_id = 4;
+  bool accepted = 5;
+}
+
+message SwarmMemberModelRequest {
+  string coordinator_session_id = 1;
+  string swarm_id = 2;
+  string member_name = 3;
+  ModelSelection model_selection = 4;
+}
+
+message SwarmMemberModelResponse {
+  SwarmMemberInfo member = 1;
+}
+
+message SwarmCancelRequest {
+  string coordinator_session_id = 1;
+  string swarm_id = 2;
+  optional string reason = 3;
+}
+
+message SwarmCancelResponse {
+  SwarmSummary swarm = 1;
+}
+
+message SwarmResumeRequest {
+  string coordinator_session_id = 1;
+  string swarm_id = 2;
+  optional string title = 3;
+  string objective = 4;
+  optional uint32 max_concurrency = 5;
+  SwarmBudget budget = 6;
+}
+
+message SwarmResumeResponse {
+  SwarmSummary swarm = 1;
+  uint64 resumed_seq = 2;
+  repeated string standing_members = 3;
+}
+
+// Internal guard: with a member ID, verify its approval return scope;
+// otherwise check that the coordinator Session can be retired.
+message SwarmSessionGuardRequest {
+  string coordinator_session_id = 1;
+  optional string member_session_id = 2;
+}

@@ -17,8 +17,13 @@
 mod error;
 mod sqlite;
 mod sqlite_helpers;
+mod storage_ext;
 pub use error::database_error;
 pub use sqlite_helpers::{decode_json, encode_json, opt_encode_json, storage_error, SqliteRowExt};
+pub use storage_ext::{
+    non_negative_i64_as, normalized_optional_string, StorageQueryExt, StorageRowExt,
+    StorageTxQueryExt,
+};
 
 pub use sqlite::{SqliteStorage, SqliteWriteTransaction};
 

@@ -527,6 +527,10 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
     let path = directory.path().join("execution.sqlite");
     let store = WorkerExecutionStore::open(&path).await.unwrap();
     admit(&store).await;
+    assert_eq!(
+        store.local_active_turn("session").await.unwrap(),
+        Some(("turn".into(), None))
+    );
     let waiting = event(
         2,
         AgentEventPayload::WaitingForInput(talos_agent_api::AgentPendingInput::Message {
@@ -596,11 +600,16 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
+    assert_eq!(
+        store.local_active_turn("session").await.unwrap(),
+        Some(("turn".into(), Some("action".into())))
+    );
     let page = read_page(&store, &session(), None, 10).await;
     let public_json = serde_json::to_string(&page).unwrap();
     assert!(!public_json.contains("private-worker-reference"));
     assert!(!public_json.contains("continuation"));
     finish_turn(&store, &session(), "turn", 3).await;
+    assert!(store.local_active_turn("session").await.unwrap().is_none());
     let private: (Option<i64>, Option<String>) = sqlx::query_as("SELECT waiting_sequence,provider_continuation_json FROM turn_checkpoints WHERE session_id='session' AND generation=0 AND turn_id='turn'").fetch_one(&store.pool).await.unwrap();
     assert_eq!(private, (None, None));
     assert!(store

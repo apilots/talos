@@ -284,6 +284,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                         tool_image_store: Arc::new(UnusedFiles),
                         agent_control: None,
                         automation_control: None,
+                        swarm_control: None,
                     })
                 })
             });

@@ -137,6 +137,111 @@ impl AgentSessionDataClient {
             .clone()
     }
 
+    pub async fn read_session_binding(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<pb::WorkerSessionBinding> {
+        use pb::read_worker_session_binding_response::Result as Reply;
+        if let Some(caller) = &self.caller {
+            if caller
+                .session
+                .as_ref()
+                .map(|session| session.session_id.as_str())
+                != Some(session_id)
+            {
+                return Err(TalosError::authorization_denied());
+            }
+        }
+        let auth = self.auth();
+        let reply =
+            pb::agent_session_data_rpc_client::AgentSessionDataRpcClient::new(self.channel.clone())
+                .read_session_binding(rpc_request(
+                    pb::ReadWorkerSessionBindingRequest {
+                        auth: Some(node_pb::encode_auth(auth.clone())),
+                        session_id: session_id.to_owned(),
+                    },
+                    Duration::from_secs(10),
+                ))
+                .await
+                .map_err(crate::decode_rpc_status)?
+                .into_inner();
+        match reply.result.ok_or_else(invalid_response)? {
+            Reply::Binding(binding)
+                if binding.session_id == session_id
+                    && binding.execution_node_id == auth.node_id =>
+            {
+                Ok(binding)
+            }
+            Reply::Binding(_) => Err(TalosError::authorization_denied()),
+            Reply::Failure(error) => Err(error_pb::decode_failure(error)?),
+        }
+    }
+
+    pub async fn apply_session_effect(
+        &self,
+        session_id: &str,
+        effect: pb::apply_worker_session_effect_request::Effect,
+    ) -> TalosResult<pb::apply_worker_session_effect_response::Result> {
+        use pb::apply_worker_session_effect_response::Result as Reply;
+        if self.caller.is_some() {
+            return Err(TalosError::authorization_denied());
+        }
+        let reply =
+            pb::agent_session_data_rpc_client::AgentSessionDataRpcClient::new(self.channel.clone())
+                .apply_session_effect(rpc_request(
+                    pb::ApplyWorkerSessionEffectRequest {
+                        auth: Some(node_pb::encode_auth(self.auth())),
+                        session_id: session_id.to_owned(),
+                        effect: Some(effect),
+                    },
+                    Duration::from_secs(45),
+                ))
+                .await
+                .map_err(crate::decode_rpc_status)?
+                .into_inner();
+        match reply.result.ok_or_else(invalid_response)? {
+            Reply::Failure(error) => Err(error_pb::decode_failure(error)?),
+            result => Ok(result),
+        }
+    }
+
+    pub async fn stage_child_binding(
+        &self,
+        parent: talos_types::AgentTurnRef,
+        path: &talos_types::AgentPath,
+        parent_model: talos_types::ModelSelection,
+        member_model: Option<talos_types::ModelSelection>,
+    ) -> TalosResult<pb::WorkerSessionBinding> {
+        use pb::read_worker_session_binding_response::Result as Reply;
+        if self.caller.is_some() {
+            return Err(TalosError::authorization_denied());
+        }
+        let auth = self.auth();
+        let reply =
+            pb::agent_session_data_rpc_client::AgentSessionDataRpcClient::new(self.channel.clone())
+                .stage_child_binding(rpc_request(
+                    pb::StageWorkerChildBindingRequest {
+                        auth: Some(node_pb::encode_auth(auth.clone())),
+                        parent: Some(agent_protocol::harness_pb::encode_turn_ref(parent)),
+                        child_path: path.as_str().to_owned(),
+                        parent_model: Some(agent_protocol::harness_pb::encode_model_selection(
+                            parent_model,
+                        )),
+                        member_model: member_model
+                            .map(agent_protocol::harness_pb::encode_model_selection),
+                    },
+                    Duration::from_secs(10),
+                ))
+                .await
+                .map_err(crate::decode_rpc_status)?
+                .into_inner();
+        match reply.result.ok_or_else(invalid_response)? {
+            Reply::Binding(binding) if binding.execution_node_id == auth.node_id => Ok(binding),
+            Reply::Binding(_) => Err(TalosError::authorization_denied()),
+            Reply::Failure(error) => Err(error_pb::decode_failure(error)?),
+        }
+    }
+
     pub async fn resolve_attachments(
         &self,
         scope: &TurnFileScope,

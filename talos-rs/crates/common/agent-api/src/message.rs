@@ -188,6 +188,7 @@ pub enum SystemNoticeContent {
     Error(talos_error::ApiError),
     PromptWarning(PromptWarningNotice),
     GitPlacement(GitPlacementNotice),
+    SwarmCard(talos_types::SwarmCardNotice),
 }
 
 pub use talos_types::{GitPlacementAction, GitPlacementNotice, GitPlacementStatus};
@@ -259,6 +260,15 @@ impl AgentSystemNotice {
                 GitPlacementStatus::Succeeded { .. } => "Git checkout is ready.",
                 GitPlacementStatus::Failed { error } => &error.message,
             },
+            SystemNoticeContent::SwarmCard(card) => {
+                card.summary.as_deref().filter(|s| !s.is_empty()).unwrap_or(
+                    if card.title.is_empty() {
+                        &card.objective
+                    } else {
+                        &card.title
+                    },
+                )
+            }
         }
     }
 }

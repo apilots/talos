@@ -206,3 +206,74 @@ describe("Git placement notice ingress", () => {
     expect(parseTimelineEvent(JSON.parse(JSON.stringify(retained)))).toEqual(retained);
   });
 });
+
+describe("Swarm card notice ingress", () => {
+  const validNotice = {
+    level: "info",
+    content: {
+      type: "swarmCard",
+      data: {
+        swarmId: "swarm_1",
+        title: "Demo Swarm",
+        objective: "Create hello and world notes",
+        status: "pendingConfirmation",
+        planConfirmed: false,
+        memberCount: 2,
+        workingCount: 0,
+        waitingCount: 2,
+        pausedApprovalCount: 0,
+        latestSeq: 1,
+        summary: null,
+      },
+    },
+  };
+
+  it("accepts valid swarmCard in live systemNotice and retained messageBlockCompleted", () => {
+    const liveEvent = {
+      event: { type: "systemNotice", data: { identity: { sessionId: "s", turnId: "t" }, notice: validNotice } },
+    };
+    expect(parseTimelineEvent(JSON.parse(JSON.stringify(liveEvent)))).toEqual(liveEvent);
+
+    const retained = {
+      event: {
+        type: "agent",
+        data: {
+          identity: { sessionId: "s", turnId: "t" },
+          payload: {
+            type: "messageBlockCompleted",
+            data: { block: { content: { type: "systemNotice", data: validNotice } } },
+          },
+        },
+      },
+    };
+    expect(parseTimelineEvent(JSON.parse(JSON.stringify(retained)))).toEqual(retained);
+  });
+
+  it("rejects malformed swarmCard status or negative counts", () => {
+    const badStatus = {
+      ...validNotice,
+      content: {
+        ...validNotice.content,
+        data: { ...validNotice.content.data, status: "unknown" },
+      },
+    };
+    expect(() =>
+      parseTimelineEvent({
+        event: { type: "systemNotice", data: { identity: { sessionId: "s", turnId: "t" }, notice: badStatus } },
+      }),
+    ).toThrow("Invalid Talos Swarm card notice.");
+
+    const badCount = {
+      ...validNotice,
+      content: {
+        ...validNotice.content,
+        data: { ...validNotice.content.data, memberCount: -1 },
+      },
+    };
+    expect(() =>
+      parseTimelineEvent({
+        event: { type: "systemNotice", data: { identity: { sessionId: "s", turnId: "t" }, notice: badCount } },
+      }),
+    ).toThrow("Invalid Talos Swarm card notice.");
+  });
+});
