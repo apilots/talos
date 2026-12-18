@@ -12,6 +12,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 type Key = (String, String);
 #[derive(Clone)]
 struct BoundResources {
+    auth: NodeAuth,
     invocation_id: String,
     node_id: String,
     product: TalosWorkerResources,
@@ -51,6 +52,7 @@ type LocalResolver = Arc<
 >;
 #[derive(Clone)]
 pub(crate) struct ResourceBindings {
+    pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<crate::WorkerRpcHost>>>,
     history: Arc<crate::execution_history::WorkerExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
@@ -59,6 +61,7 @@ pub(crate) struct ResourceBindings {
 impl ResourceBindings {
     pub(crate) fn new(history: Arc<crate::execution_history::WorkerExecutionHistory>) -> Self {
         Self {
+            host: Arc::default(),
             history,
             active: Arc::default(),
             local: Arc::default(),
@@ -92,6 +95,11 @@ impl ResourceBindings {
                         Arc::new(crate::agent::subagent::SubagentService {
                             store: bindings.history.0.clone(),
                             session: context.clone(),
+                            execution: bindings
+                                .host
+                                .get()
+                                .cloned()
+                                .map(|host| (host, resources.auth)),
                             legacy,
                         }) as Arc<dyn talos_tools::AgentControl>
                     }),
@@ -143,6 +151,7 @@ impl ResourceBindings {
             BoundResources {
                 invocation_id: id.clone(),
                 node_id: auth.node_id.clone(),
+                auth: auth.clone(),
                 product: resources,
             },
         );

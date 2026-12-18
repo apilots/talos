@@ -122,6 +122,10 @@ impl crate::TalosWorker {
             binder: self.resource_binder(),
             finished: CancellationToken::new(),
         });
+        self.resource_bindings
+            .host
+            .set(Arc::downgrade(&host))
+            .map_err(|_| TalosError::internal("Worker execution host already installed"))?;
         *boundary = Some(WorkerBoundary {
             host: host.clone(),
             auth: auth.clone(),
@@ -270,3 +274,7 @@ pub(crate) mod tests {
         drop(reopened);
     }
 }
+
+#[cfg(test)]
+#[path = "agent/subagent/control_tests.rs"]
+mod control_tests;

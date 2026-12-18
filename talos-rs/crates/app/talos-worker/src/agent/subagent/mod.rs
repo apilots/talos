@@ -15,6 +15,7 @@ use talos_types::{
 use talos_types::{SpawnSubagentRequest, SubagentSpawnResult};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
+mod control;
 mod projection;
 mod session_page;
 const MAX_AGENT_TREE_NODES: usize = 128;
@@ -24,6 +25,10 @@ const MAX_AGENT_TREE_RESPONSE_BYTES: usize = 32 * 1024;
 pub(crate) struct SubagentService {
     pub(crate) store: Arc<WorkerExecutionStore>,
     pub(crate) session: AgentSessionContext,
+    pub(crate) execution: Option<(
+        std::sync::Weak<crate::WorkerRpcHost>,
+        agent_protocol::NodeAuth,
+    )>,
     pub(crate) legacy: Arc<dyn AgentControl>,
 }
 
@@ -35,13 +40,13 @@ impl AgentControl for SubagentService {
         &self,
         request: SendSubagentMessageRequest,
     ) -> AgentControlFuture<'_, SendMessageResult> {
-        self.legacy.send_message(request)
+        Box::pin(self.send_message(request))
     }
     fn interrupt(
         &self,
         request: InterruptSubagentRequest,
     ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        self.legacy.interrupt(request)
+        Box::pin(self.interrupt(request))
     }
     fn follow_up(
         &self,

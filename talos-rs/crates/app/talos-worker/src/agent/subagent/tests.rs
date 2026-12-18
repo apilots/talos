@@ -109,6 +109,7 @@ async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
     let service = SubagentService {
         session,
         store: Arc::new(WorkerExecutionStore::open_current(&path).await.unwrap()),
+        execution: None,
         legacy: Arc::new(NoCallbacks),
     };
     let tree = AgentControl::list(
@@ -127,6 +128,27 @@ async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
         timeout_ms: 0,
     };
     assert!(service.wait(request.clone()).await.is_err());
+    let denied = AgentControl::send_message(
+        &service,
+        SendSubagentMessageRequest {
+            caller: request.caller.clone(),
+            target: request.target.clone(),
+            message: "steer".into(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(denied.is_code(talos_error::ErrorCode::ResourceNotFound));
+    let denied = AgentControl::interrupt(
+        &service,
+        InterruptSubagentRequest {
+            caller: request.caller.clone(),
+            target: request.target.clone(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(denied.is_code(talos_error::ErrorCode::ResourceNotFound));
     request.target = AgentTarget::canonical("/root/review/analysis".parse().unwrap());
     assert!(matches!(
         service.wait(request.clone()).await.unwrap().outcome,
@@ -149,6 +171,7 @@ async fn concurrent_waiters_observe_live_completion() {
     let service = SubagentService {
         session,
         store: store.clone(),
+        execution: None,
         legacy: Arc::new(NoCallbacks),
     };
     let request = WaitSubagentRequest {
@@ -361,6 +384,7 @@ async fn caller_authorization_rejects_live_cancellation_before_terminal_commit()
     let service = SubagentService {
         session,
         store,
+        execution: None,
         legacy: Arc::new(NoCallbacks),
     };
     service.authorize_caller(&caller("root")).await.unwrap();

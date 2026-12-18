@@ -454,7 +454,21 @@ impl WorkerExecution {
         }
     }
 
-    async fn interrupt_typed(
+    pub(crate) fn active_caller_peer(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+        caller: &talos_types::AgentCaller,
+    ) -> TalosResult<String> {
+        let state = self.session_gate.read(session)?;
+        if state.active_turn.as_ref() != Some(&caller.turn_ref()) {
+            return Err(TalosError::authorization_denied());
+        }
+        state
+            .coordinator_id
+            .ok_or_else(TalosError::authorization_denied)
+    }
+
+    pub(crate) async fn interrupt_typed(
         &self,
         auth: &NodeAuth,
         params: AgentInterruptParams,
