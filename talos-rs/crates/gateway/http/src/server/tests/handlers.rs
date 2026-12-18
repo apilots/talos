@@ -833,6 +833,39 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     let app = HttpServer::product_routes().with_state(state.clone());
     let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
 
+    let public_id = "ad2353e8-d6b5-4347-a925-a962934228b5";
+    for (authorized_local, expected) in [
+        (Some(public_id), vec![local.project_id.as_str()]),
+        (Some("different-computer"), vec![]),
+        (None, vec![]),
+    ] {
+        let mut scope = crate::SelectedComputer {
+            computer_id: public_id.into(),
+            requested_alias: None,
+        };
+        scope.bind_local_alias(authorized_local);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/projects?nodeId={public_id}"))
+                    .extension(owner.clone())
+                    .extension(scope)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let listed: ProjectListResponse = response_success_json(response).await;
+        assert_eq!(
+            listed
+                .projects
+                .iter()
+                .map(|p| p.project_id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
     let local_project = (local.project_id.as_str(), "embedded");
     let remote_project = (remote.project_id.as_str(), "offline-worker");
     let other_project = (other_proj.project_id.as_str(), "offline-worker");
