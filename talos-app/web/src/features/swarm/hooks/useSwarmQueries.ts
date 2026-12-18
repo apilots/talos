@@ -68,7 +68,7 @@ export function useSwarmDetailQuery(sessionId: string, swarmId: string | undefin
     queryFn: async () => {
       if (!swarmId) throw new Error("Swarm ID is required.");
       const client = await getTalosClient({ sessionId, readOnly: true });
-      return client.swarms.get({ swarmId });
+      return client.swarms.get({ coordinatorSessionId: sessionId, swarmId });
     },
     enabled: Boolean(sessionId && swarmId) && enabled,
     retry: false,
@@ -94,6 +94,7 @@ export function useSwarmBoardQuery(
       if (!swarmId) throw new Error("Swarm ID is required.");
       const client = await getTalosClient({ sessionId, readOnly: true });
       return client.swarms.listBoard({
+        coordinatorSessionId: sessionId,
         swarmId,
         afterSeq: params.afterSeq ?? null,
         beforeSeq: params.beforeSeq ?? null,
@@ -163,8 +164,9 @@ export function useStartSwarmMutation(sessionId: string) {
 export function useResumeSwarmMutation(sessionId: string) {
   return useSwarmMutation(
     sessionId,
-    async (client, request: AppProtocol.SwarmResumeRequest & { dispatchCoordinatorTurn?: boolean }) => {
+    async (client, request: Omit<AppProtocol.SwarmResumeRequest, "coordinatorSessionId"> & { dispatchCoordinatorTurn?: boolean }) => {
       const response = await client.swarms.resume({
+        coordinatorSessionId: sessionId,
         swarmId: request.swarmId,
         title: request.title ?? null,
         objective: request.objective,
@@ -194,7 +196,7 @@ export function useConfirmSwarmMutation(sessionId: string) {
   return useSwarmMutation(
     sessionId,
     async (client, swarmId: string) => {
-      const response = await client.swarms.confirm({ swarmId });
+      const response = await client.swarms.confirm({ coordinatorSessionId: sessionId, swarmId });
       await dispatchCoordinatorTurnBestEffort(
         client,
         sessionId,
@@ -210,7 +212,7 @@ export function useCancelSwarmMutation(sessionId: string) {
   return useSwarmMutation(
     sessionId,
     (client, { swarmId, reason }: { swarmId: string; reason?: string | null }) =>
-      client.swarms.cancel({ swarmId, reason: reason ?? null }),
+      client.swarms.cancel({ coordinatorSessionId: sessionId, swarmId, reason: reason ?? null }),
     (response) => response.swarm.swarmId,
   );
 }
@@ -218,7 +220,8 @@ export function useCancelSwarmMutation(sessionId: string) {
 export function useMessageSwarmMemberMutation(sessionId: string) {
   return useSwarmMutation(
     sessionId,
-    (client, request: AppProtocol.SwarmMessageMemberRequest) => client.swarms.messageMember(request),
+    (client, request: Omit<AppProtocol.SwarmMessageMemberRequest, "coordinatorSessionId">) =>
+      client.swarms.messageMember({ ...request, coordinatorSessionId: sessionId }),
     (response) => response.swarmId,
   );
 }
@@ -226,7 +229,8 @@ export function useMessageSwarmMemberMutation(sessionId: string) {
 export function useSwitchSwarmMemberModelMutation(sessionId: string) {
   return useSwarmMutation(
     sessionId,
-    (client, request: AppProtocol.SwarmMemberModelRequest) => client.swarms.switchMemberModel(request),
+    (client, request: Omit<AppProtocol.SwarmMemberModelRequest, "coordinatorSessionId">) =>
+      client.swarms.switchMemberModel({ ...request, coordinatorSessionId: sessionId }),
     (response) => response.member.swarmId,
   );
 }

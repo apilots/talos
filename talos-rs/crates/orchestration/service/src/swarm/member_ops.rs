@@ -49,7 +49,9 @@ impl SwarmService {
             ));
         }
         let _admission = self.reconcile_lock.lock().await;
-        let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let (swarm, coordinator) = self
+            .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
+            .await?;
         Self::ensure_local_worker(&coordinator)?;
         Self::require_active_swarm(&swarm)?;
         let member_name = lookup_member_name(&request.member_name);
@@ -145,7 +147,9 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmMemberModelRequest,
     ) -> TalosResult<SwarmMemberModelResponse> {
-        let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let (swarm, coordinator) = self
+            .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
+            .await?;
         Self::ensure_local_worker(&coordinator)?;
         let member_name = lookup_member_name(&request.member_name);
         let member = self
@@ -249,7 +253,9 @@ impl SwarmService {
         request: SwarmCancelRequest,
     ) -> TalosResult<SwarmCancelResponse> {
         let _admission = self.reconcile_lock.lock().await;
-        let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let (swarm, coordinator) = self
+            .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
+            .await?;
         Self::ensure_local_worker(&coordinator)?;
         if swarm.status == SwarmStatus::Cancelled {
             return Ok(SwarmCancelResponse {

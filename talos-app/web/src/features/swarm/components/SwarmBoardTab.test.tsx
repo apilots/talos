@@ -101,7 +101,7 @@ describe("SwarmBoardTab", () => {
 
     expect(await screen.findByRole("button", { name: "#2" })).toBeVisible();
     expect(swarmApi.listBoard).toHaveBeenCalledWith(
-      expect.objectContaining({ swarmId: "sw-1", afterSeq: null, beforeSeq: 36 }),
+      expect.objectContaining({ coordinatorSessionId: "sess-1", swarmId: "sw-1", afterSeq: null, beforeSeq: 36 }),
     );
     expect(screen.getByText("Reply to #1")).toBeVisible();
     expect(screen.getByText("#2–#2 / #35")).toBeVisible();

@@ -19619,6 +19619,9 @@
             "null"
           ]
         },
+        "coordinatorSessionId": {
+          "type": "string"
+        },
         "limit": {
           "default": null,
           "format": "uint32",
@@ -19647,6 +19650,7 @@
         }
       },
       "required": [
+        "coordinatorSessionId",
         "swarmId"
       ],
       "type": "object"
@@ -19799,6 +19803,9 @@
     "SwarmCancelRequest": {
       "additionalProperties": false,
       "properties": {
+        "coordinatorSessionId": {
+          "type": "string"
+        },
         "reason": {
           "default": null,
           "type": [
@@ -19811,6 +19818,7 @@
         }
       },
       "required": [
+        "coordinatorSessionId",
         "swarmId"
       ],
       "type": "object"
@@ -19916,11 +19924,15 @@
     "SwarmConfirmRequest": {
       "additionalProperties": false,
       "properties": {
+        "coordinatorSessionId": {
+          "type": "string"
+        },
         "swarmId": {
           "type": "string"
         }
       },
       "required": [
+        "coordinatorSessionId",
         "swarmId"
       ],
       "type": "object"
@@ -19999,11 +20011,15 @@
     "SwarmGetRequest": {
       "additionalProperties": false,
       "properties": {
+        "coordinatorSessionId": {
+          "type": "string"
+        },
         "swarmId": {
           "type": "string"
         }
       },
       "required": [
+        "coordinatorSessionId",
         "swarmId"
       ],
       "type": "object"
@@ -20229,6 +20245,9 @@
     "SwarmMemberModelRequest": {
       "additionalProperties": false,
       "properties": {
+        "coordinatorSessionId": {
+          "type": "string"
+        },
         "memberName": {
           "type": "string"
         },
@@ -20240,6 +20259,7 @@
         }
       },
       "required": [
+        "coordinatorSessionId",
         "memberName",
         "modelSelection",
         "swarmId"
@@ -20268,6 +20288,9 @@
     "SwarmMessageMemberRequest": {
       "additionalProperties": false,
       "properties": {
+        "coordinatorSessionId": {
+          "type": "string"
+        },
         "memberName": {
           "type": "string"
         },
@@ -20279,6 +20302,7 @@
         }
       },
       "required": [
+        "coordinatorSessionId",
         "memberName",
         "message",
         "swarmId"
@@ -20432,6 +20456,9 @@
           ],
           "default": null
         },
+        "coordinatorSessionId": {
+          "type": "string"
+        },
         "maxConcurrency": {
           "default": null,
           "format": "uint32",
@@ -20456,6 +20483,7 @@
         }
       },
       "required": [
+        "coordinatorSessionId",
         "objective",
         "swarmId"
       ],

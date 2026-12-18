@@ -36,6 +36,54 @@ fn add_action(
 }
 
 #[tokio::test]
+async fn swarm_lookup_is_bound_to_its_coordinator_session() {
+    let f = SwarmTestFixture::new().await;
+    let alice = Actor::regular("alice");
+    f.create_primary_session(&alice, "coord-1").await;
+    f.create_primary_session(&alice, "coord-2").await;
+    let started = f
+        .service
+        .start_swarm(
+            &alice,
+            SwarmStartRequest {
+                coordinator_session_id: "coord-1".into(),
+                client_request_id: "session-bound".into(),
+                title: None,
+                objective: "Check session binding".into(),
+                max_concurrency: None,
+                budget: None,
+            },
+        )
+        .await
+        .unwrap();
+    let swarm_id = started.swarm.swarm_id;
+    let err = f
+        .service
+        .get_swarm(
+            &alice,
+            SwarmGetRequest {
+                coordinator_session_id: "coord-2".into(),
+                swarm_id: swarm_id.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.error_code(), ErrorCode::ResourceNotFound);
+    let matching = f
+        .service
+        .get_swarm(
+            &alice,
+            SwarmGetRequest {
+                coordinator_session_id: "coord-1".into(),
+                swarm_id: swarm_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(matching.swarm.swarm_id, swarm_id);
+}
+
+#[tokio::test]
 async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
     let f = SwarmTestFixture::new().await;
     let alice = Actor::regular("alice");
@@ -110,6 +158,7 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
         .confirm_swarm(
             &alice,
             SwarmConfirmRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: started.swarm.swarm_id.clone(),
             },
         )
@@ -169,6 +218,7 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
         .confirm_swarm(
             &alice,
             SwarmConfirmRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: started.swarm.swarm_id.clone(),
             },
         )
@@ -321,6 +371,7 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
             .get_swarm(
                 &alice,
                 SwarmGetRequest {
+                    coordinator_session_id: "coord-1".into(),
                     swarm_id: started.swarm.swarm_id.clone(),
                 },
             )
@@ -472,6 +523,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
         .confirm_swarm(
             &alice,
             SwarmConfirmRequest {
+                coordinator_session_id: "coord-loop".into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -535,6 +587,7 @@ async fn mention_wakeups_zero_wake_on_pure_update_verifier_defect_loop_and_coale
             .get_swarm(
                 &alice,
                 SwarmGetRequest {
+                    coordinator_session_id: "coord-loop".into(),
                     swarm_id: swarm_id.clone(),
                 },
             )
@@ -785,6 +838,7 @@ async fn board_injection_enforces_10k_token_ceiling_and_board_read_advances_curs
         .confirm_swarm(
             &alice,
             SwarmConfirmRequest {
+                coordinator_session_id: "coord-trunc".into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -910,6 +964,7 @@ async fn board_injection_enforces_10k_token_ceiling_and_board_read_advances_curs
         .list_swarm_board(
             &alice,
             SwarmBoardListRequest {
+                coordinator_session_id: "coord-trunc".into(),
                 swarm_id: swarm_id.clone(),
                 after_seq: None,
                 before_seq: None,

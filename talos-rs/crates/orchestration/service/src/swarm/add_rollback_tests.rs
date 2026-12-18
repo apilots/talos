@@ -74,6 +74,7 @@ async fn add_count_two_rolls_back_first_member_when_second_fails() {
         .confirm_swarm(
             &alice,
             talos_types::SwarmConfirmRequest {
+                coordinator_session_id: COORD.into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -86,6 +87,7 @@ async fn add_count_two_rolls_back_first_member_when_second_fails() {
         .get_swarm(
             &alice,
             SwarmGetRequest {
+                coordinator_session_id: COORD.into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -132,6 +134,7 @@ async fn add_count_two_rolls_back_first_member_when_second_fails() {
         .list_swarm_board(
             &alice,
             SwarmBoardListRequest {
+                coordinator_session_id: COORD.into(),
                 swarm_id: swarm_id.clone(),
                 after_seq: None,
                 before_seq: None,

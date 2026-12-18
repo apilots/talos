@@ -3,6 +3,13 @@ import { describe, expect, it } from "vitest";
 import { assertDesktopRendererInvoke } from "./ipc-guard";
 
 describe("desktop Agent and file list IPC guards", () => {
+  it("requires coordinator session routing on a Swarm lookup", () => {
+    expect(() => assertDesktopRendererInvoke("swarm/get", { swarmId: "sw-1" })).toThrow();
+    expect(() =>
+      assertDesktopRendererInvoke("swarm/get", { coordinatorSessionId: "session-1", swarmId: "sw-1" }),
+    ).not.toThrow();
+  });
+
   it("allows provider defaults reads, updates and resets on the addressed computer", () => {
     const nodeId = "local";
     expect(() => assertDesktopRendererInvoke("config/get", { nodeId, path: "agentProviders" })).not.toThrow();

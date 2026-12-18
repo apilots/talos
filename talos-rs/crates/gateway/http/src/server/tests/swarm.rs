@@ -52,6 +52,7 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
         test_router(state.clone()),
         "/v1/swarm/get",
         serde_json::to_string(&SwarmGetRequest {
+            coordinator_session_id: "mock-session".into(),
             swarm_id: started.swarm.swarm_id.clone(),
         })
         .unwrap(),
@@ -62,10 +63,20 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
     let fetched: SwarmGetResponse = response_success_json(get_resp).await;
     assert_eq!(fetched.swarm.swarm_id, started.swarm.swarm_id);
 
+    let unscoped = post_json(
+        test_router(state.clone()),
+        "/v1/swarm/get",
+        serde_json::json!({ "swarmId": started.swarm.swarm_id }).to_string(),
+        None,
+    )
+    .await;
+    assert!(unscoped.status().is_client_error());
+
     let board_resp = post_json(
         test_router(state.clone()),
         "/v1/swarm/board/list",
         serde_json::to_string(&SwarmBoardListRequest {
+            coordinator_session_id: "mock-session".into(),
             swarm_id: started.swarm.swarm_id.clone(),
             after_seq: None,
             before_seq: None,
@@ -85,6 +96,7 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
         test_router(state.clone()),
         "/v1/swarm/cancel",
         serde_json::to_string(&SwarmCancelRequest {
+            coordinator_session_id: "mock-session".into(),
             swarm_id: started.swarm.swarm_id.clone(),
             reason: Some("test complete".into()),
         })
@@ -100,6 +112,7 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
         test_router(state.clone()),
         "/v1/swarm/resume",
         serde_json::to_string(&SwarmResumeRequest {
+            coordinator_session_id: "mock-session".into(),
             swarm_id: started.swarm.swarm_id.clone(),
             title: None,
             objective: "Resumed via HTTP".into(),
@@ -121,6 +134,7 @@ async fn swarm_http_routes_dispatch_and_preserve_error_contract() {
         test_router(state.clone()),
         "/v1/swarm/get",
         serde_json::to_string(&SwarmGetRequest {
+            coordinator_session_id: "mock-session".into(),
             swarm_id: "missing-swarm".into(),
         })
         .unwrap(),

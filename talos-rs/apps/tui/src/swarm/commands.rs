@@ -56,7 +56,10 @@ impl TuiApp {
             SwarmSubcommand::Confirm { swarm_id } => {
                 let swarm_id = self.resolve_target_swarm_id(&client, swarm_id).await?;
                 let res = client
-                    .confirm_swarm(SwarmConfirmRequest { swarm_id })
+                    .confirm_swarm(SwarmConfirmRequest {
+                        coordinator_session_id: self.require_swarm_session_id()?,
+                        swarm_id,
+                    })
                     .await?;
                 self.swarm_panel
                     .observe_swarm(&res.swarm.swarm_id, res.swarm.status);
@@ -75,7 +78,12 @@ impl TuiApp {
             }
             SwarmSubcommand::Status { swarm_id } => {
                 let swarm_id = self.resolve_target_swarm_id(&client, swarm_id).await?;
-                let res = client.get_swarm(SwarmGetRequest { swarm_id }).await?;
+                let res = client
+                    .get_swarm(SwarmGetRequest {
+                        coordinator_session_id: self.require_swarm_session_id()?,
+                        swarm_id,
+                    })
+                    .await?;
                 self.swarm_panel
                     .observe_swarm(&res.swarm.swarm_id, res.swarm.status);
                 self.push_system_notice(render::format_swarm_status(&res));
@@ -86,6 +94,7 @@ impl TuiApp {
                 let swarm_id = self.resolve_target_swarm_id(&client, swarm_id).await?;
                 let res = client
                     .list_swarm_board(SwarmBoardListRequest {
+                        coordinator_session_id: self.require_swarm_session_id()?,
                         swarm_id,
                         after_seq: filter.after_seq,
                         before_seq: filter.before_seq,
@@ -109,6 +118,7 @@ impl TuiApp {
                 let swarm_id = self.resolve_target_swarm_id(&client, None).await?;
                 let res = client
                     .message_swarm_member(SwarmMessageMemberRequest {
+                        coordinator_session_id: self.require_swarm_session_id()?,
                         swarm_id,
                         member_name,
                         message,
@@ -127,6 +137,7 @@ impl TuiApp {
                 let model_selection = self.resolve_swarm_model_selection(&provider, &model_id);
                 let res = client
                     .switch_swarm_member_model(SwarmMemberModelRequest {
+                        coordinator_session_id: self.require_swarm_session_id()?,
                         swarm_id,
                         member_name,
                         model_selection,
@@ -142,6 +153,7 @@ impl TuiApp {
                     .await?;
                 let res = client
                     .cancel_swarm(SwarmCancelRequest {
+                        coordinator_session_id: self.require_swarm_session_id()?,
                         swarm_id,
                         reason: reason.clone(),
                     })
@@ -235,6 +247,7 @@ impl TuiApp {
     ) -> TalosResult<()> {
         let res = client
             .resume_swarm(SwarmResumeRequest {
+                coordinator_session_id: self.require_swarm_session_id()?,
                 swarm_id,
                 title: None,
                 objective: objective.clone(),

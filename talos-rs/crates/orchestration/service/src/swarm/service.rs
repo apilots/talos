@@ -252,7 +252,9 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmConfirmRequest,
     ) -> TalosResult<SwarmConfirmResponse> {
-        let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let (swarm, _) = self
+            .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
+            .await?;
         if swarm.status == SwarmStatus::Active {
             return Ok(SwarmConfirmResponse {
                 swarm: swarm.to_summary(),
@@ -277,7 +279,9 @@ impl SwarmService {
                 "Swarm objective must not be empty.",
             ));
         }
-        let (swarm, coord_session) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let (swarm, coord_session) = self
+            .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
+            .await?;
         self.sessions
             .ensure_execution_supported(&coord_session.id)
             .await?;
@@ -347,7 +351,9 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmGetRequest,
     ) -> TalosResult<SwarmGetResponse> {
-        let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let (swarm, _) = self
+            .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
+            .await?;
         let (members, pending_approval_count) = self.load_member_infos(&swarm.swarm_id).await?;
         Ok(SwarmGetResponse {
             swarm: swarm.to_summary(),
@@ -361,7 +367,9 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmBoardListRequest,
     ) -> TalosResult<SwarmBoardListResponse> {
-        let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let (swarm, _) = self
+            .load_authorized_swarm(actor, &request.coordinator_session_id, &request.swarm_id)
+            .await?;
         self.store
             .list_board_posts(BoardListQuery {
                 swarm_id: swarm.swarm_id,

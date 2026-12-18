@@ -176,7 +176,7 @@ describe("SwarmComposerTodoBar", () => {
 
     const confirmBtn = await screen.findByRole("button", { name: "Confirm & start Swarm" });
     fireEvent.click(confirmBtn);
-    await waitFor(() => expect(swarmApi.confirm).toHaveBeenCalledWith({ swarmId: "sw-todo" }));
+    await waitFor(() => expect(swarmApi.confirm).toHaveBeenCalledWith({ coordinatorSessionId: "sess-1", swarmId: "sw-todo" }));
     await waitFor(() => expect(turnsStart).toHaveBeenCalledTimes(1));
 
     const completedSwarm: AppProtocol.SwarmSummary = {

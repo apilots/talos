@@ -147,18 +147,23 @@ impl SwarmService {
     pub(super) async fn load_authorized_swarm(
         &self,
         actor: &Actor,
+        coordinator_session_id: &str,
         swarm_id: &str,
     ) -> TalosResult<(SwarmRecord, SessionRecord)> {
-        let swarm = self.store.get_swarm(swarm_id).await?.ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ResourceNotFound,
-                format!("Swarm '{swarm_id}' was not found."),
-            )
-        })?;
         let session = self
             .access
-            .load_session(actor, &swarm.coordinator_session_id)
+            .load_session(actor, coordinator_session_id)
             .await?;
+        let swarm = self
+            .store
+            .get_swarm_for_coordinator(swarm_id, &session.id, &session.user_id)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ResourceNotFound,
+                    "Swarm was not found for this coordinator session.",
+                )
+            })?;
         Ok((swarm, session))
     }
 

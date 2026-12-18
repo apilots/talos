@@ -46,6 +46,7 @@ async fn setup_active_swarm(f: &SwarmTestFixture, actor: &Actor, session_id: &st
         .confirm_swarm(
             actor,
             SwarmConfirmRequest {
+                coordinator_session_id: session_id.into(),
                 swarm_id: started.swarm.swarm_id.clone(),
             },
         )
@@ -121,6 +122,7 @@ async fn worktree_land_can_land_authorization_and_land_before_remove_via_kill() 
         .message_swarm_member(
             &alice,
             SwarmMessageMemberRequest {
+                coordinator_session_id: "coord-wt".into(),
                 swarm_id: swarm_id.clone(),
                 member_name: "author".into(),
                 message: "hold for land check".into(),
@@ -291,6 +293,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
         .switch_swarm_member_model(
             &alice,
             SwarmMemberModelRequest {
+                coordinator_session_id: "coord-quota".into(),
                 swarm_id: swarm_id.clone(),
                 member_name: "helper".into(),
                 model_selection: model_sel("claude-opus"),
@@ -362,6 +365,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
         .switch_swarm_member_model(
             &alice,
             SwarmMemberModelRequest {
+                coordinator_session_id: "coord-quota".into(),
                 swarm_id: swarm_id.clone(),
                 member_name: "quota-worker".into(),
                 model_selection: model_sel("claude-opus"),
@@ -419,6 +423,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
         .list_swarm_board(
             &alice,
             SwarmBoardListRequest {
+                coordinator_session_id: "coord-quota".into(),
                 swarm_id: swarm_id.clone(),
                 after_seq: None,
                 before_seq: None,
@@ -469,6 +474,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
         .list_swarm_board(
             &alice,
             SwarmBoardListRequest {
+                coordinator_session_id: "coord-quota".into(),
                 swarm_id: swarm_id.clone(),
                 after_seq: None,
                 before_seq: None,
@@ -538,6 +544,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
         .switch_swarm_member_model(
             &alice,
             SwarmMemberModelRequest {
+                coordinator_session_id: "coord-quota".into(),
                 swarm_id: swarm_id.clone(),
                 member_name: "quota-worker".into(),
                 model_selection: model_sel("claude-opus"),
@@ -643,6 +650,7 @@ async fn approval_waiting_for_input_direct_message_off_board_cancel_and_session_
         .message_swarm_member(
             &alice,
             SwarmMessageMemberRequest {
+                coordinator_session_id: "coord-app".into(),
                 swarm_id: swarm_id.clone(),
                 member_name: "approver".into(),
                 message: "Direct user instruction off board".into(),
@@ -670,6 +678,7 @@ async fn approval_waiting_for_input_direct_message_off_board_cancel_and_session_
             .get_swarm(
                 &alice,
                 SwarmGetRequest {
+                    coordinator_session_id: "coord-app".into(),
                     swarm_id: swarm_id.clone(),
                 },
             )
@@ -734,6 +743,7 @@ async fn approval_waiting_for_input_direct_message_off_board_cancel_and_session_
         .message_swarm_member(
             &alice,
             SwarmMessageMemberRequest {
+                coordinator_session_id: "coord-app".into(),
                 swarm_id: swarm_id.clone(),
                 member_name: "approver".into(),
                 message: "Extra steer while running".into(),
@@ -760,6 +770,7 @@ async fn approval_waiting_for_input_direct_message_off_board_cancel_and_session_
         .cancel_swarm(
             &alice,
             SwarmCancelRequest {
+                coordinator_session_id: "coord-app".into(),
                 swarm_id: swarm_id.clone(),
                 reason: Some("User paused work for manual inspection".into()),
             },
@@ -776,6 +787,7 @@ async fn approval_waiting_for_input_direct_message_off_board_cancel_and_session_
         .list_swarm_board(
             &alice,
             SwarmBoardListRequest {
+                coordinator_session_id: "coord-app".into(),
                 swarm_id: swarm_id.clone(),
                 after_seq: None,
                 before_seq: None,
@@ -851,6 +863,7 @@ async fn subagent_admission_max_active_turns_1_max_depth_1_tree_node_limit_and_p
         .get_swarm(
             &alice,
             SwarmGetRequest {
+                coordinator_session_id: "coord-limits".into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -1057,6 +1070,7 @@ async fn swarm_reconciles_durable_cancellation_once_after_interrupted_request() 
         .list_swarm_board(
             &alice,
             SwarmBoardListRequest {
+                coordinator_session_id: "coord-stop-recovery".into(),
                 swarm_id,
                 after_seq: None,
                 before_seq: None,

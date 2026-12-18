@@ -231,7 +231,7 @@ describe("SwarmPanel reuse, + New, active badge, and Overview team strip", () =>
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Confirm & start Swarm" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm & start Swarm" }));
-    await waitFor(() => expect(swarmApi.confirm).toHaveBeenCalledWith({ swarmId: "sw-pend" }));
+    await waitFor(() => expect(swarmApi.confirm).toHaveBeenCalledWith({ coordinatorSessionId: "root", swarmId: "sw-pend" }));
     await waitFor(() => expect(turnsStart).toHaveBeenCalledTimes(1));
     const startedTurn = turnsStart.mock.calls[0]?.[0] as { sessionId?: string; input?: { content?: Array<{ text?: string }> } };
     expect(startedTurn.sessionId).toBe("root");

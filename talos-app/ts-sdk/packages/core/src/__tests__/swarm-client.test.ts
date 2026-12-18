@@ -9,18 +9,19 @@ const startReq = {
   objective: "Ship swarm RPCs",
   maxConcurrency: 4,
 };
-const confirmReq = { swarmId: "sw-1" };
+const confirmReq = { coordinatorSessionId: "s1", swarmId: "sw-1" };
 const listReq = { coordinatorSessionId: "s1" };
-const getReq = { swarmId: "sw-1" };
-const boardReq = { swarmId: "sw-1", afterSeq: 0, limit: 20 };
-const messageReq = { swarmId: "sw-1", memberName: "verifier", message: "Please re-check." };
+const getReq = { coordinatorSessionId: "s1", swarmId: "sw-1" };
+const boardReq = { coordinatorSessionId: "s1", swarmId: "sw-1", afterSeq: 0, limit: 20 };
+const messageReq = { coordinatorSessionId: "s1", swarmId: "sw-1", memberName: "verifier", message: "Please re-check." };
 const modelReq = {
+  coordinatorSessionId: "s1",
   swarmId: "sw-1",
   memberName: "verifier",
   modelSelection: { modelRef: { provider: "openai", id: "gpt-5" }, reasoningEffort: null },
 };
-const cancelReq = { swarmId: "sw-1", reason: "Done testing" };
-const resumeReq = { swarmId: "sw-1", objective: "Follow up on Wave 5A" };
+const cancelReq = { coordinatorSessionId: "s1", swarmId: "sw-1", reason: "Done testing" };
+const resumeReq = { coordinatorSessionId: "s1", swarmId: "sw-1", objective: "Follow up on Wave 5A" };
 
 describe("swarm public clients", () => {
   it("maps HTTP and AppServer transports to all 9 typed swarm operations", async () => {

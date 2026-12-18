@@ -78,6 +78,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .confirm_swarm(
             &alice,
             SwarmConfirmRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -143,6 +144,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .get_swarm(
             &alice,
             SwarmGetRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -191,6 +193,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .resume_swarm(
             &alice,
             SwarmResumeRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: swarm_id.clone(),
                 title: None,
                 objective: "Turn 2 follow-up".into(),
@@ -240,6 +243,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .get_swarm(
             &alice,
             SwarmGetRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: swarm_id.clone(),
             },
         )
@@ -268,6 +272,7 @@ async fn completed_swarm_resume_preserves_standing_team_and_avoids_spurious_wake
         .list_swarm_board(
             &alice,
             SwarmBoardListRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: swarm_id.clone(),
                 after_seq: Some(summary_seq),
                 before_seq: None,
@@ -360,6 +365,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .cancel_swarm(
             &alice,
             SwarmCancelRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id.clone(),
                 reason: Some("Paused before confirm".into()),
             },
@@ -371,6 +377,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .resume_swarm(
             &alice,
             SwarmResumeRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id.clone(),
                 title: Some("Resumed Unconfirmed".into()),
                 objective: "Refined initial".into(),
@@ -409,6 +416,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .confirm_swarm(
             &alice,
             SwarmConfirmRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id.clone(),
             },
         )
@@ -473,6 +481,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .resume_swarm(
             &alice,
             SwarmResumeRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id.clone(),
                 title: None,
                 objective: "Active updated objective".into(),
@@ -500,6 +509,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .cancel_swarm(
             &alice,
             SwarmCancelRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id.clone(),
                 reason: None,
             },
@@ -526,6 +536,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .resume_swarm(
             &alice,
             SwarmResumeRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id.clone(),
                 title: None,
                 objective: "Should conflict".into(),
@@ -543,6 +554,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .resume_swarm(
             &alice,
             SwarmResumeRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id.clone(),
                 title: None,
                 objective: "   ".into(),
@@ -559,6 +571,7 @@ async fn resume_handles_unconfirmed_cancel_active_unread_preservation_and_confli
         .resume_swarm(
             &bob,
             SwarmResumeRequest {
+                coordinator_session_id: "coord-1".into(),
                 swarm_id: s1.swarm.swarm_id,
                 title: None,
                 objective: "Hijack".into(),

@@ -18,6 +18,8 @@ const desktopOpenParams = (params:unknown) => isRecord(params) && ["nodeId","tar
 );
 const emptyParams = (params: unknown) => isRecord(params);
 const sessionParams = (params: unknown) => hasString(params, "sessionId");
+const swarmScopeParams = (params: unknown) =>
+  hasString(params, "coordinatorSessionId") && hasString(params, "swarmId");
 const projectParams = (params: unknown) => hasString(params, "project_id");
 const gitCheckoutParams = (params: unknown) => {
   if (!isRecord(params) || !isRecord(params.source)) return false;
@@ -316,19 +318,19 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
     hasString(params, "coordinatorSessionId") &&
     hasString(params, "clientRequestId") &&
     hasString(params, "objective"),
-  "swarm/confirm": (params) => hasString(params, "swarmId"),
-  "swarm/resume": (params) => hasString(params, "swarmId") && hasString(params, "objective"),
+  "swarm/confirm": swarmScopeParams,
+  "swarm/resume": (params) => swarmScopeParams(params) && hasString(params, "objective"),
   "swarm/list": (params) => hasString(params, "coordinatorSessionId"),
-  "swarm/get": (params) => hasString(params, "swarmId"),
-  "swarm/board/list": (params) => hasString(params, "swarmId"),
+  "swarm/get": swarmScopeParams,
+  "swarm/board/list": swarmScopeParams,
   "swarm/messageMember": (params) =>
-    hasString(params, "swarmId") && hasString(params, "memberName") && hasString(params, "message"),
+    swarmScopeParams(params) && hasString(params, "memberName") && hasString(params, "message"),
   "swarm/member/model": (params) =>
-    hasString(params, "swarmId") &&
+    swarmScopeParams(params) &&
     hasString(params, "memberName") &&
     isRecord(params) &&
     isRecord(params.modelSelection),
-  "swarm/cancel": (params) => hasString(params, "swarmId"),
+  "swarm/cancel": swarmScopeParams,
   "turn/input": turnInputParams,
   "turn/interrupt": (params) => isRecord(params) && turnIdentity(params.identity),
   "turn/retry": (params) =>

@@ -109,6 +109,24 @@ impl SwarmStore {
             .transpose()
     }
 
+    /// Read a Swarm within the binding of an already-authorized coordinator Session.
+    pub async fn get_swarm_for_coordinator(
+        &self,
+        swarm_id: &str,
+        coordinator_session_id: &str,
+        user_id: &str,
+    ) -> TalosResult<Option<SwarmRecord>> {
+        self.storage
+            .query_opt(
+                "SELECT * FROM swarms WHERE swarm_id = ? AND coordinator_session_id = ? AND user_id = ?",
+                &[swarm_id, coordinator_session_id, user_id],
+            )
+            .await?
+            .as_ref()
+            .map(parse_swarm_row)
+            .transpose()
+    }
+
     pub async fn get_active_or_pending_for_session(
         &self,
         session_id: &str,

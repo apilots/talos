@@ -38,7 +38,7 @@ export type SwarmStartRequest = { coordinatorSessionId: string, clientRequestId:
 
 export type SwarmStartResponse = { swarm: SwarmSummary, };
 
-export type SwarmConfirmRequest = { swarmId: string, };
+export type SwarmConfirmRequest = { coordinatorSessionId: string, swarmId: string, };
 
 export type SwarmConfirmResponse = { swarm: SwarmSummary, };
 
@@ -46,26 +46,26 @@ export type SwarmListRequest = { coordinatorSessionId: string, };
 
 export type SwarmListResponse = { swarms: Array<SwarmSummary>, };
 
-export type SwarmGetRequest = { swarmId: string, };
+export type SwarmGetRequest = { coordinatorSessionId: string, swarmId: string, };
 
 export type SwarmGetResponse = { swarm: SwarmSummary, members: Array<SwarmMemberInfo>, pendingApprovalCount: number, };
 
-export type SwarmBoardListRequest = { swarmId: string, afterSeq?: number | null, beforeSeq?: number | null, limit?: number | null, sender?: string | null, recipient?: string | null, };
+export type SwarmBoardListRequest = { coordinatorSessionId: string, swarmId: string, afterSeq?: number | null, beforeSeq?: number | null, limit?: number | null, sender?: string | null, recipient?: string | null, };
 
 export type SwarmBoardListResponse = { swarmId: string, latestSeq: number, posts: Array<SwarmBoardPost>, hasMore: boolean, };
 
-export type SwarmMessageMemberRequest = { swarmId: string, memberName: string, message: string, };
+export type SwarmMessageMemberRequest = { coordinatorSessionId: string, swarmId: string, memberName: string, message: string, };
 
 export type SwarmMessageMemberResponse = { swarmId: string, memberName: string, sessionId: string, turnId: string | null, accepted: boolean, };
 
-export type SwarmMemberModelRequest = { swarmId: string, memberName: string, modelSelection: ModelSelection, };
+export type SwarmMemberModelRequest = { coordinatorSessionId: string, swarmId: string, memberName: string, modelSelection: ModelSelection, };
 
 export type SwarmMemberModelResponse = { member: SwarmMemberInfo, };
 
-export type SwarmCancelRequest = { swarmId: string, reason?: string | null, };
+export type SwarmCancelRequest = { coordinatorSessionId: string, swarmId: string, reason?: string | null, };
 
 export type SwarmCancelResponse = { swarm: SwarmSummary, };
 
-export type SwarmResumeRequest = { swarmId: string, title?: string | null, objective: string, maxConcurrency?: number | null, budget?: SwarmBudget | null, };
+export type SwarmResumeRequest = { coordinatorSessionId: string, swarmId: string, title?: string | null, objective: string, maxConcurrency?: number | null, budget?: SwarmBudget | null, };
 
 export type SwarmResumeResponse = { swarm: SwarmSummary, resumedSeq: number, standingMembers: Array<string>, };

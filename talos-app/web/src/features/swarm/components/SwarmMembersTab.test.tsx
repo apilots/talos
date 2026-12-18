@@ -201,6 +201,7 @@ describe("SwarmMembersTab", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Claude 4" }));
     await waitFor(() =>
       expect(swarmApi.switchMemberModel).toHaveBeenCalledWith({
+        coordinatorSessionId: "sess-1",
         swarmId: "sw-1",
         memberName: "verifier",
         modelSelection: { modelRef: { provider: "anthropic", id: "claude-4" }, reasoningEffort: null },
@@ -212,6 +213,7 @@ describe("SwarmMembersTab", () => {
     fireEvent.submit(directInput.closest("form")!);
     await waitFor(() =>
       expect(swarmApi.messageMember).toHaveBeenCalledWith({
+        coordinatorSessionId: "sess-1",
         swarmId: "sw-1",
         memberName: "verifier",
         message: "Focus on edge cases",

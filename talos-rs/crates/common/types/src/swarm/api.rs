@@ -33,6 +33,7 @@ pub struct SwarmStartResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwarmConfirmRequest {
+    pub coordinator_session_id: String,
     pub swarm_id: String,
 }
 
@@ -57,6 +58,7 @@ pub struct SwarmListResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwarmGetRequest {
+    pub coordinator_session_id: String,
     pub swarm_id: String,
 }
 
@@ -71,6 +73,7 @@ pub struct SwarmGetResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwarmBoardListRequest {
+    pub coordinator_session_id: String,
     pub swarm_id: String,
     #[serde(default)]
     #[ts(type = "number | null", optional = nullable)]
@@ -102,6 +105,7 @@ pub struct SwarmBoardListResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwarmMessageMemberRequest {
+    pub coordinator_session_id: String,
     pub swarm_id: String,
     pub member_name: String,
     pub message: String,
@@ -120,6 +124,7 @@ pub struct SwarmMessageMemberResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwarmMemberModelRequest {
+    pub coordinator_session_id: String,
     pub swarm_id: String,
     pub member_name: String,
     pub model_selection: ModelSelection,
@@ -134,6 +139,7 @@ pub struct SwarmMemberModelResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwarmCancelRequest {
+    pub coordinator_session_id: String,
     pub swarm_id: String,
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -149,6 +155,7 @@ pub struct SwarmCancelResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwarmResumeRequest {
+    pub coordinator_session_id: String,
     pub swarm_id: String,
     #[serde(default)]
     #[ts(optional = nullable)]
