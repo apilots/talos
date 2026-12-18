@@ -687,3 +687,24 @@ fn pb_reused_pilot_types_preserve_json_contract_and_extension_helpers() {
         serde_json::json!({"nodeId": "n1", "expiresAt": 99})
     );
 }
+
+#[test]
+fn unconfigured_catalog_identifies_the_missing_default_model() {
+    let mut config = TalosConfig::default();
+    for model in ["missing", "", "  "] {
+        config.llm.model = model.into();
+        let error = ModelListResponse::configured(&config, None).unwrap_err();
+        assert_eq!(
+            error.to_api_error().localization,
+            Some(talos_error::ErrorLocalization::ModelNotConfigured {
+                provider: config.llm.provider.clone(),
+                model: if model.trim().is_empty() {
+                    "—"
+                } else {
+                    model
+                }
+                .into(),
+            })
+        );
+    }
+}

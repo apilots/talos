@@ -16,7 +16,7 @@ interface ComposerRunControlsProps {
   isBusy: boolean;
   isCancelling: boolean;
   modelTriggerRef?: Ref<HTMLButtonElement>;
-  models: ComposerModelOption[];
+  models?: ComposerModelOption[];
   onCancel?: () => void;
   onModelChange?: (model: string) => void;
   onModelPickerOpenChange?: (open: boolean) => void;
@@ -49,7 +49,7 @@ export function ComposerRunControls({
   return (
     <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_14rem] items-center justify-end gap-1">
       {agentProviderPicker}
-      {!compact ? (
+      {!compact && models ? (
         <ComposerModelPicker
           disabled={Boolean(disabled || isBusy)}
           models={models}

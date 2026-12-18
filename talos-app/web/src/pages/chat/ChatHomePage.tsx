@@ -9,6 +9,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   ChatComposer,
+  isModelNotConfigured,
   type ChatComposerProps,
   type ComposerComputerTarget,
   type ComposerGitDraft,
@@ -264,7 +265,8 @@ export function ChatHomeForm({
           automationCommands={commands.data?.data}
           activeProjectId={local?.projects.activeProjectId ?? UNBOUND_PROJECT_ID}
           disabled={!canSend}
-          submitDisabled={!providerReady}
+          submitDisabled={!providerReady || (destination.kind === "cloudTalo" && catalog.isPending)}
+          modelSetupRequired={destination.kind === "cloudTalo" ? isModelNotConfigured(catalog.error) : undefined}
           agentProviderPicker={providerPicker}
           draft={draft}
           isStreaming={false}
