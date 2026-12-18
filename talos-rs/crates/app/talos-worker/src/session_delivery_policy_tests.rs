@@ -310,7 +310,7 @@ async fn changed_permission_mode_and_transient_errors_preserve_safety_and_pendin
 
     // 2. Changed permission_mode on target session after initial preparation rejects on retry!
     // Prepare d_transient once (capturing permission_mode: None), then settle as busy/prepared.
-    let _ = store
+    let talos_agent_store::WorkerDeliveryPreparationOutcome::Ready(attempt) = store
         .prepare_delivery_admission(
             &d_transient.delivery_id,
             "alice",
@@ -336,10 +336,13 @@ async fn changed_permission_mode_and_transient_errors_preserve_safety_and_pendin
             }),
         )
         .await
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected Ready")
+    };
     store
         .settle_delivery_submission_outcome(
-            &d_transient.delivery_id,
+            &attempt,
             "alice",
             talos_agent_store::WorkerDeliverySubmissionOutcome::RestorePrepared,
         )
@@ -784,7 +787,7 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
         let ctx = worker
             .resolve_delivery_policy_and_context(&target_info_2)
             .await;
-        let WorkerDeliveryPreparationOutcome::Ready(_) = store
+        let WorkerDeliveryPreparationOutcome::Ready(attempt) = store
             .prepare_delivery_admission(&d_err.delivery_id, "alice", true, false, ctx)
             .await
             .unwrap()
@@ -795,6 +798,7 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
             submission_state(d_err.delivery_id.clone()).await,
             "submitting_uncertain"
         );
+        attempt
     };
 
     for (code, message) in [
@@ -803,11 +807,11 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
         (ErrorCode::ResourceExpired, "expired lease"),
         (ErrorCode::InternalError, "unclassified prestart failure"),
     ] {
-        re_prepare().await;
+        let attempt = re_prepare().await;
         let err = worker
             .reconcile_submission_error(
                 &host,
-                &d_err.delivery_id,
+                &attempt,
                 "alice",
                 &target,
                 SubmissionStage::PreStart,
@@ -823,7 +827,7 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
         );
     }
 
-    re_prepare().await;
+    let attempt = re_prepare().await;
     for (stage, code, message) in [
         (
             SubmissionStage::PreStart,
@@ -839,7 +843,7 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
         let err = worker
             .reconcile_submission_error(
                 &host,
-                &d_err.delivery_id,
+                &attempt,
                 "alice",
                 &target,
                 stage,
@@ -858,7 +862,7 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
     let unconfirmed = worker
         .reconcile_submission_error(
             &host,
-            &d_err.delivery_id,
+            &attempt,
             "alice",
             &target,
             SubmissionStage::PreStart,

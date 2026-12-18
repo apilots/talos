@@ -526,22 +526,22 @@ async fn user_enqueue_publishes_priority_before_ack_rolls_back_on_failure_and_re
         .await
         .unwrap();
     assert!(after_delete.messages.is_empty());
-    assert!(matches!(
-        journal
-            .prepare_delivery_admission(
-                &d1.delivery_id,
-                "alice",
-                true,
-                false,
-                Ok(default_prepared_context()),
-            )
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = journal
+        .prepare_delivery_admission(
+            &d1.delivery_id,
+            "alice",
+            true,
+            false,
+            Ok(default_prepared_context()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready")
+    };
     journal
         .settle_delivery_submission_outcome(
-            &d1.delivery_id,
+            &attempt,
             "alice",
             talos_agent_store::WorkerDeliverySubmissionOutcome::RestorePrepared,
         )
@@ -731,22 +731,22 @@ async fn worker_projection_ack_recovery_and_lost_release_publication_retry_unblo
         .unwrap()
         .messages
         .is_empty());
-    assert!(matches!(
-        journal
-            .prepare_delivery_admission(
-                &d1.delivery_id,
-                "alice",
-                true,
-                false,
-                Ok(default_prepared_context()),
-            )
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = journal
+        .prepare_delivery_admission(
+            &d1.delivery_id,
+            "alice",
+            true,
+            false,
+            Ok(default_prepared_context()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready")
+    };
     journal
         .settle_delivery_submission_outcome(
-            &d1.delivery_id,
+            &attempt,
             "alice",
             talos_agent_store::WorkerDeliverySubmissionOutcome::RestorePrepared,
         )

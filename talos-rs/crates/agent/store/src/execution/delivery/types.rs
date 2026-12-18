@@ -346,9 +346,7 @@ pub(super) struct StoredReceiptRow {
     pub message_id: String,
     pub author_json: String,
     pub forward_source_generation: Option<i64>,
-    pub status: String,
     pub admitted_turn_id: Option<String>,
-    pub rejected_reason: Option<String>,
 }
 
 #[cfg(test)]
@@ -369,9 +367,6 @@ pub(super) struct StoredDeliveryRow {
     pub forward_source_session_id: Option<String>,
     pub forward_source_turn_id: Option<String>,
     pub forward_source_generation: Option<i64>,
-    pub status: String,
-    pub admitted_turn_id: Option<String>,
-    pub rejected_reason: Option<String>,
     pub created_at: i64,
     pub hop_count: i64,
 }
@@ -420,9 +415,6 @@ pub(in crate::execution) struct StoredDeliveryAdmissionRow {
     pub forward_source_session_id: Option<String>,
     pub forward_source_turn_id: Option<String>,
     pub forward_source_generation: Option<i64>,
-    pub status: String,
-    pub admitted_turn_id: Option<String>,
-    pub rejected_reason: Option<String>,
     pub prepared_command_key: Option<String>,
     pub prepared_request_id: Option<String>,
     pub prepared_turn_id: Option<String>,
@@ -510,9 +502,7 @@ impl StoredDeliveryAdmissionRow {
             message_id: self.message_id,
             author_json: self.author_json,
             forward_source_generation: self.forward_source_generation,
-            status: self.status,
-            admitted_turn_id: self.admitted_turn_id,
-            rejected_reason: self.rejected_reason,
+            admitted_turn_id: None,
         }
         .into_receipt()
     }
@@ -531,9 +521,7 @@ impl StoredDeliveryAdmissionRow {
             message_id: self.message_id.clone(),
             author_json: self.author_json.clone(),
             forward_source_generation: self.forward_source_generation,
-            status: self.status.clone(),
-            admitted_turn_id: self.admitted_turn_id.clone(),
-            rejected_reason: self.rejected_reason.clone(),
+            admitted_turn_id: None,
         }
         .into_receipt()
     }
@@ -541,26 +529,11 @@ impl StoredDeliveryAdmissionRow {
 
 impl StoredReceiptRow {
     pub(super) fn into_receipt(self) -> TalosResult<WorkerDeliveryReceipt> {
-        let status = match self.status.as_str() {
-            "pending" => WorkerDeliveryReceiptStatus::Pending,
-            "admitted" => WorkerDeliveryReceiptStatus::Admitted {
-                turn: AgentTurnRef::new(
-                    &self.target_session_id,
-                    self.admitted_turn_id.ok_or_else(|| {
-                        TalosError::internal("Admitted delivery is missing its Turn ID.")
-                    })?,
-                ),
+        let status = match self.admitted_turn_id {
+            None => WorkerDeliveryReceiptStatus::Pending,
+            Some(turn) => WorkerDeliveryReceiptStatus::Admitted {
+                turn: AgentTurnRef::new(&self.target_session_id, turn),
             },
-            "rejected" => WorkerDeliveryReceiptStatus::Rejected {
-                reason: self.rejected_reason.ok_or_else(|| {
-                    TalosError::internal("Rejected delivery is missing its reason.")
-                })?,
-            },
-            _ => {
-                return Err(TalosError::internal(
-                    "Worker delivery has an unknown status.",
-                ));
-            }
         };
         let author: WorkerDeliveryAuthor = decode(&self.author_json)?;
         Ok(WorkerDeliveryReceipt {

@@ -645,26 +645,28 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     ));
     assert_eq!(llm.call_count(), 1);
     let pool = execution_sqlite_pool(&restarted).await;
-    let (saved_turn_id, saved_cmd_key, saved_req_id): (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    ) = sqlx::query_as(
-        "SELECT prepared_turn_id, prepared_command_key, prepared_request_id
-         FROM session_deliveries WHERE delivery_id = ?",
-    )
-    .bind(&d1.delivery_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(saved_turn_id.as_deref(), Some(prep.turn_id.as_str()));
+    let request: String =
+        sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE delivery_id = ?")
+            .bind(&d1.delivery_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let agent_protocol::AgentExecutionCommand::Run { params } =
+        serde_json::from_str(&request).unwrap()
+    else {
+        panic!("expected Run")
+    };
+    assert_eq!(params.context.turn_id, prep.turn_id);
+    assert_eq!(params.command.as_ref(), Some(&prep.command));
     assert_eq!(
-        saved_cmd_key.as_deref(),
-        Some(prep.command.idempotency_key.as_str())
-    );
-    assert_eq!(
-        saved_req_id.as_deref(),
-        Some(prep.command.request_id.as_str())
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM session_deliveries WHERE delivery_id = ?"
+        )
+        .bind(&d1.delivery_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
     );
 
     // Simulate dropped response after atomic commit: reopen Worker on unchanged committed state and retry.

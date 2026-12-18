@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use agent_protocol::{AgentAdmissionUnconfirmed, AgentRunExecution, AgentRunSettlementReceiver};
 use talos_agent_store::{
     WorkerDeliveryContextResolution, WorkerDeliveryPreparedContext, WorkerDeliveryReceipt,
-    WorkerDeliverySubmissionOutcome, WorkerDeliveryTargetInfo,
+    WorkerDeliveryReceiptStatus, WorkerDeliverySubmissionOutcome, WorkerDeliveryTargetInfo,
 };
 use talos_error::{ErrorCode, SessionOwnerKind, TalosError, TalosResult};
 use talos_types::SessionHistoryCursor;
@@ -174,14 +174,14 @@ impl TalosWorker {
     async fn reconcile_submission_error(
         &self,
         host: &Arc<WorkerRpcHost>,
-        delivery_id: &str,
+        attempt: &talos_agent_store::WorkerDeliveryPreparedSubmission,
         user_id: &str,
         target_binding: &agent_protocol::AgentSessionContext,
         stage: SubmissionStage,
         error: TalosError,
     ) -> TalosResult<WorkerAdmitDeliveryOutcome> {
         self.delivery_admission
-            .reconcile_submission_error(host, delivery_id, user_id, target_binding, stage, error)
+            .reconcile_submission_error(host, attempt, user_id, target_binding, stage, error)
             .await
     }
 }
@@ -288,7 +288,6 @@ impl DeliveryAdmissionRuntime {
         prepared: talos_agent_store::WorkerDeliveryPreparedSubmission,
         user_id: &str,
     ) -> TalosResult<WorkerAdmitDeliveryOutcome> {
-        let delivery_id = prepared.receipt.delivery_id.clone();
         let target_binding = prepared.target_binding.clone();
         let run_params = prepared.canonical_run_params();
 
@@ -341,7 +340,7 @@ impl DeliveryAdmissionRuntime {
                 return self
                     .reconcile_submission_error(
                         host,
-                        &delivery_id,
+                        &prepared,
                         user_id,
                         &target_binding,
                         SubmissionStage::PreStart,
@@ -357,7 +356,7 @@ impl DeliveryAdmissionRuntime {
                 return self
                     .reconcile_submission_error(
                         host,
-                        &delivery_id,
+                        &prepared,
                         user_id,
                         &target_binding,
                         SubmissionStage::PreStart,
@@ -377,9 +376,17 @@ impl DeliveryAdmissionRuntime {
                 drop(events);
                 let receipt = self
                     .execution_store
-                    .delivery_receipt(&delivery_id, user_id)
-                    .await?
-                    .ok_or_else(|| TalosError::internal("Admitted delivery receipt is missing."))?;
+                    .settle_delivery_submission_outcome(
+                        &prepared,
+                        user_id,
+                        WorkerDeliverySubmissionOutcome::KeepUncertain,
+                    )
+                    .await?;
+                if !matches!(receipt.status, WorkerDeliveryReceiptStatus::Admitted { .. }) {
+                    return Err(TalosError::internal(
+                        "Admitted delivery receipt is missing.",
+                    ));
+                }
                 Ok(WorkerAdmitDeliveryOutcome {
                     receipt,
                     completion: Some(settlement),
@@ -390,7 +397,7 @@ impl DeliveryAdmissionRuntime {
                 drop(settlement);
                 self.reconcile_submission_error(
                     host,
-                    &delivery_id,
+                    &prepared,
                     user_id,
                     &target_binding,
                     SubmissionStage::Consuming,
@@ -505,12 +512,16 @@ impl DeliveryAdmissionRuntime {
         }))
     }
 
-    async fn restore_prepared_best_effort(&self, delivery_id: &str, user_id: &str) {
+    async fn restore_prepared_best_effort(
+        &self,
+        attempt: &talos_agent_store::WorkerDeliveryPreparedSubmission,
+        user_id: &str,
+    ) {
         // Best-effort cleanup on definite pre-start failure so the original error propagates.
         let _ = self
             .execution_store
             .settle_delivery_submission_outcome(
-                delivery_id,
+                attempt,
                 user_id,
                 WorkerDeliverySubmissionOutcome::RestorePrepared,
             )
@@ -520,7 +531,7 @@ impl DeliveryAdmissionRuntime {
     async fn reconcile_submission_error(
         &self,
         host: &Arc<WorkerRpcHost>,
-        delivery_id: &str,
+        attempt: &talos_agent_store::WorkerDeliveryPreparedSubmission,
         user_id: &str,
         target_binding: &agent_protocol::AgentSessionContext,
         stage: SubmissionStage,
@@ -531,30 +542,21 @@ impl DeliveryAdmissionRuntime {
         }
         if error.is_code(ErrorCode::Unauthenticated) || error.is_code(ErrorCode::ResourceExpired) {
             if matches!(stage, SubmissionStage::PreStart) {
-                self.restore_prepared_best_effort(delivery_id, user_id)
-                    .await;
+                self.restore_prepared_best_effort(attempt, user_id).await;
             }
             return Err(error);
         }
-        if let Some(receipt) = self
+        let receipt = self
             .execution_store
-            .reconcile_delivery_committed(delivery_id, user_id)
-            .await?
+            .settle_delivery_submission_outcome(
+                attempt,
+                user_id,
+                WorkerDeliverySubmissionOutcome::KeepUncertain,
+            )
+            .await?;
+        if matches!(receipt.status, WorkerDeliveryReceiptStatus::Admitted { .. })
+            || AgentAdmissionUnconfirmed::contains(&error)
         {
-            return Ok(WorkerAdmitDeliveryOutcome {
-                receipt,
-                completion: None,
-            });
-        }
-        if AgentAdmissionUnconfirmed::contains(&error) {
-            let receipt = self
-                .execution_store
-                .settle_delivery_submission_outcome(
-                    delivery_id,
-                    user_id,
-                    WorkerDeliverySubmissionOutcome::KeepUncertain,
-                )
-                .await?;
             return Ok(WorkerAdmitDeliveryOutcome {
                 receipt,
                 completion: None,
@@ -567,7 +569,7 @@ impl DeliveryAdmissionRuntime {
             };
             let receipt = self
                 .execution_store
-                .settle_delivery_submission_outcome(delivery_id, user_id, settlement)
+                .settle_delivery_submission_outcome(attempt, user_id, settlement)
                 .await?;
             return Ok(WorkerAdmitDeliveryOutcome {
                 receipt,
@@ -581,7 +583,7 @@ impl DeliveryAdmissionRuntime {
             let receipt = self
                 .execution_store
                 .settle_delivery_submission_outcome(
-                    delivery_id,
+                    attempt,
                     user_id,
                     WorkerDeliverySubmissionOutcome::KeepUncertain,
                 )
@@ -595,8 +597,7 @@ impl DeliveryAdmissionRuntime {
             // Definite pre-start failures never reached `admission.permit.consume()`, so
             // restore `prepared` before propagating; consuming attempts stay uncertain.
             if matches!(stage, SubmissionStage::PreStart) {
-                self.restore_prepared_best_effort(delivery_id, user_id)
-                    .await;
+                self.restore_prepared_best_effort(attempt, user_id).await;
             }
             return Err(error);
         };
@@ -608,8 +609,7 @@ impl DeliveryAdmissionRuntime {
             Ok(state) => state,
             Err(state_error) => {
                 if matches!(stage, SubmissionStage::PreStart) {
-                    self.restore_prepared_best_effort(delivery_id, user_id)
-                        .await;
+                    self.restore_prepared_best_effort(attempt, user_id).await;
                 }
                 return Err(state_error);
             }
@@ -627,7 +627,7 @@ impl DeliveryAdmissionRuntime {
         };
         let receipt = self
             .execution_store
-            .settle_delivery_submission_outcome(delivery_id, user_id, settlement)
+            .settle_delivery_submission_outcome(attempt, user_id, settlement)
             .await?;
         Ok(WorkerAdmitDeliveryOutcome {
             receipt,

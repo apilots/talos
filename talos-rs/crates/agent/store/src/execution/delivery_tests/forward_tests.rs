@@ -499,13 +499,11 @@ async fn repeated_forward_preserves_original_identity_through_real_admission_and
         .unwrap();
     // A receipt for another Turn cannot relabel this input, and cannot block
     // ordinary messages from the same Turn.
-    sqlx::query(
-        "UPDATE session_deliveries SET admitted_turn_id = 'another-turn' WHERE delivery_id = ?",
-    )
-    .bind(&first.delivery_id)
-    .execute(&store.pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE turn_admissions SET turn_id = 'another-turn' WHERE delivery_id = ?")
+        .bind(&first.delivery_id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
     let mismatch = store
         .reserve_delivery(
             &forward_req(

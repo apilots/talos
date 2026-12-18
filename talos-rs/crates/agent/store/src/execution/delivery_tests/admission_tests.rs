@@ -287,7 +287,7 @@ async fn reconcile_recovers_committed_evidence_before_rejecting_and_protects_unc
     let target = seed_primary(&store, "target", "agent-b", "t-seed", true).await;
     let limits = WorkerDeliveryLimits::default();
 
-    // Case 1: Committed admission in turn_admissions while session_deliveries still says pending
+    // Case 1: Committed admission in turn_admissions after dequeue
     // (simulating lost ACK), even if a later cancellation or policy denial happened!
     let r1 = store
         .reserve_delivery(
@@ -326,16 +326,8 @@ async fn reconcile_recovers_committed_evidence_before_rejecting_and_protects_unc
         )
         .await
         .unwrap();
-    // Simulate uncommitted receipt row while turn_admissions + agent_events committed.
-    sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'pending', admitted_turn_id = NULL, submission_state = 'submitting_uncertain'
-         WHERE delivery_id = ?",
-    )
-    .bind(&r1.delivery_id)
-    .execute(&store.pool)
-    .await
-    .unwrap();
+    assert_eq!(total_delivery_rows(&store).await, 0);
+
     finish_turn(&store, &target, &prep1.turn_id, 3, vec![]).await;
     cancel_turn(&store, &target, "later-cancel").await;
 
@@ -526,10 +518,9 @@ async fn rechecks_enforce_cancellations_even_after_later_success_caller_and_forw
         )
         .await
         .unwrap();
-    assert!(matches!(
-        fresh_outcome,
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = fresh_outcome else {
+        panic!("expected Ready")
+    };
 
     // Clearing forward source rejects pending forward delivery.
     let d_fwd = store
@@ -591,13 +582,13 @@ async fn rechecks_enforce_cancellations_even_after_later_success_caller_and_forw
     assert_eq!(prep_ids.submission_state, "submitting_uncertain");
     assert_eq!(
         prep_ids.command_key.as_deref(),
-        Some(format!("delivery:{}", d_fresh.delivery_id).as_str())
+        Some(format!("delivery:{}:{}", d_fresh.delivery_id, d_fresh.fifo_seq).as_str())
     );
 
     // Settling a busy pre-admission rejection downgrades submitting_uncertain -> prepared while keeping all IDs.
     let settled_busy = store
         .settle_delivery_submission_outcome(
-            &d_fresh.delivery_id,
+            &attempt,
             "alice",
             WorkerDeliverySubmissionOutcome::RestorePrepared,
         )
@@ -612,7 +603,7 @@ async fn rechecks_enforce_cancellations_even_after_later_success_caller_and_forw
     assert_eq!(prep_ids.submission_state, "prepared");
     assert_eq!(
         prep_ids.command_key.as_deref(),
-        Some(format!("delivery:{}", d_fresh.delivery_id).as_str())
+        Some(format!("delivery:{}:{}", d_fresh.delivery_id, d_fresh.fifo_seq).as_str())
     );
     let _ = IdempotentCommand::TurnSubmission;
 }

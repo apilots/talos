@@ -8,6 +8,7 @@ mod content;
 pub(super) mod reconciliation;
 pub(super) mod scheduling;
 pub(super) mod types;
+pub(super) mod upgrade;
 mod validation;
 
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -148,7 +149,7 @@ impl WorkerExecutionStore {
         let pending_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*)
              FROM session_deliveries
-             WHERE target_session_id = ? AND target_generation = ? AND status = 'pending'",
+             WHERE target_session_id = ? AND target_generation = ?",
         )
         .bind(&request.target_session_id)
         .bind(target.generation as i64)
@@ -162,7 +163,8 @@ impl WorkerExecutionStore {
             ));
         }
 
-        let delivery_id = new_distinct_delivery_id(&resolved.message_id);
+        let delivery_id =
+            validation::delivery_id(&request_key, &request.target_session_id, target.generation)?;
         let chain = chain::reserve_chain_hop(
             &mut tx,
             request,
@@ -216,12 +218,12 @@ impl WorkerExecutionStore {
                 authorized_after_event_seq, chain_root_delivery_id, parent_delivery_id,
                 input_kind, message_id, author_json, message_text,
                 forward_source_session_id, forward_source_turn_id, forward_source_generation,
-                status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                submission_state, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?)
             RETURNING fifo_seq",
         )
         .bind(&delivery_id)
-        .bind(&request_key)
+        .bind(validation::digest(&request_key))
         .bind(&request_fingerprint)
         .bind(requester_kind)
         .bind(user_id)
@@ -307,11 +309,11 @@ impl WorkerExecutionStore {
             "SELECT fifo_seq, delivery_id, request_fingerprint, caller_generation,
                     target_session_id, target_generation, authorized_after_event_seq,
                     chain_root_delivery_id, parent_delivery_id, message_id, author_json,
-                    forward_source_generation, status, admitted_turn_id, rejected_reason
-             FROM session_deliveries
+                    forward_source_generation, admitted_turn_id
+             FROM live_deliveries
              WHERE request_key = ?",
         )
-        .bind(request_key)
+        .bind(validation::digest(request_key))
         .fetch_optional(&mut **tx)
         .await
         .map_err(database_error)?;
@@ -345,8 +347,8 @@ impl WorkerExecutionStore {
             "SELECT fifo_seq, delivery_id, request_fingerprint, caller_generation,
                     target_session_id, target_generation, authorized_after_event_seq,
                     chain_root_delivery_id, parent_delivery_id, message_id, author_json,
-                    forward_source_generation, status, admitted_turn_id, rejected_reason
-             FROM session_deliveries
+                    forward_source_generation, admitted_turn_id
+             FROM live_deliveries
              WHERE delivery_id = ? AND user_id = ?",
         )
         .bind(delivery_id)
@@ -373,12 +375,12 @@ impl WorkerExecutionStore {
             "SELECT d.fifo_seq, d.delivery_id, d.request_fingerprint, d.caller_generation,
                     d.target_session_id, d.target_generation, d.authorized_after_event_seq,
                     d.chain_root_delivery_id, d.parent_delivery_id, d.message_id, d.author_json,
-                    d.forward_source_generation, d.status, d.admitted_turn_id, d.rejected_reason
+                    d.forward_source_generation, NULL AS admitted_turn_id
              FROM session_deliveries d
              JOIN sessions s ON s.session_id = d.target_session_id
              WHERE d.target_session_id = ?
                AND d.user_id = ?
-               AND d.status = 'pending'
+
                AND s.retired = 0
                AND d.target_generation = s.generation
              ORDER BY d.fifo_seq ASC",
@@ -426,7 +428,7 @@ impl WorkerExecutionStore {
                     requester_kind, user_id, caller_agent_id, message_id,
                     author_json, forward_source_session_id, forward_source_turn_id,
                     forward_source_generation
-             FROM session_deliveries
+             FROM live_deliveries
              WHERE delivery_id = ? AND user_id = ?",
         )
         .bind(delivery_id)
@@ -517,7 +519,7 @@ impl WorkerExecutionStore {
                     d.target_session_id, d.target_generation, d.authorized_after_event_seq,
                     d.chain_root_delivery_id, d.parent_delivery_id, d.message_id, d.author_json,
                     d.message_text, d.forward_source_session_id, d.forward_source_turn_id,
-                    d.forward_source_generation, d.status, d.admitted_turn_id, d.rejected_reason,
+                    d.forward_source_generation,
                     d.created_at, c.hop_count
              FROM session_deliveries d
              JOIN delivery_chains c ON c.chain_root_delivery_id = d.chain_root_delivery_id
@@ -558,9 +560,7 @@ impl WorkerExecutionStore {
             message_id: row.message_id,
             author_json: row.author_json,
             forward_source_generation: row.forward_source_generation,
-            status: row.status,
-            admitted_turn_id: row.admitted_turn_id,
-            rejected_reason: row.rejected_reason,
+            admitted_turn_id: None,
         }
         .into_receipt()?;
         Ok(Some(WorkerDeliveryRecord {
@@ -571,14 +571,6 @@ impl WorkerExecutionStore {
             created_at,
         }))
     }
-}
-
-fn new_distinct_delivery_id(message_id: &str) -> String {
-    let mut delivery_id = uuid::Uuid::new_v4().to_string();
-    while delivery_id == message_id {
-        delivery_id = uuid::Uuid::new_v4().to_string();
-    }
-    delivery_id
 }
 
 #[cfg(test)]

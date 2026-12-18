@@ -3,38 +3,45 @@ use tokio::sync::Barrier;
 
 use super::*;
 
-#[tokio::test]
-async fn concurrent_100_identical_requests_create_one_reservation_and_charge_chain_once() {
-    let (_dir, store) = open_store().await;
-    let store = Arc::new(store);
-    seed_primary(&store, "caller", "agent-a", "t-caller", false).await;
-    seed_primary(&store, "target", "agent-b", "t-target", true).await;
-
+pub(super) async fn race_reservations(
+    store: &WorkerExecutionStore,
+    request: &WorkerDeliveryReservationRequest,
+) -> WorkerDeliveryReceipt {
     let barrier = Arc::new(Barrier::new(100));
     let mut handles = Vec::with_capacity(100);
     for _ in 0..100 {
         let store = store.clone();
+        let request = request.clone();
         let barrier = barrier.clone();
         handles.push(tokio::spawn(async move {
-            let req = tool_text_req(
-                "alice",
-                caller("caller", "t-caller", "agent-a"),
-                "call-1",
-                WorkerDeliveryCausalOrigin::FreshTurn,
-                "target",
-                "hello across workspace",
-            );
             barrier.wait().await;
             store
-                .reserve_delivery(&req, WorkerDeliveryLimits::default())
+                .reserve_delivery(&request, WorkerDeliveryLimits::default())
                 .await
+                .unwrap()
         }));
     }
-    let mut receipts = Vec::with_capacity(100);
+    let first = handles.pop().unwrap().await.unwrap();
     for handle in handles {
-        receipts.push(handle.await.unwrap().unwrap());
+        assert_eq!(handle.await.unwrap(), first);
     }
-    let first = &receipts[0];
+    first
+}
+
+#[tokio::test]
+async fn concurrent_100_identical_requests_create_one_reservation_and_charge_chain_once() {
+    let (_dir, store) = open_store().await;
+    seed_primary(&store, "caller", "agent-a", "t-caller", false).await;
+    seed_primary(&store, "target", "agent-b", "t-target", true).await;
+    let req = tool_text_req(
+        "alice",
+        caller("caller", "t-caller", "agent-a"),
+        "call-1",
+        WorkerDeliveryCausalOrigin::FreshTurn,
+        "target",
+        "hello across workspace",
+    );
+    let first = race_reservations(&store, &req).await;
     assert_ne!(first.delivery_id, first.message_id);
     assert!(uuid::Uuid::parse_str(&first.delivery_id).is_ok());
     assert!(uuid::Uuid::parse_str(&first.message_id).is_ok());
@@ -45,9 +52,6 @@ async fn concurrent_100_identical_requests_create_one_reservation_and_charge_cha
             agent_id: "agent-a".into()
         }
     );
-    for receipt in &receipts {
-        assert_eq!(receipt, first);
-    }
     assert_eq!(total_delivery_rows(&store).await, 1);
     let record = store
         .delivery_record(&first.delivery_id, "alice")
@@ -57,24 +61,11 @@ async fn concurrent_100_identical_requests_create_one_reservation_and_charge_cha
     assert_eq!(record.chain_hop_count, 1);
     assert_eq!(record.text, "hello across workspace");
 
-    let client_barrier = Arc::new(Barrier::new(100));
-    let mut client_handles = Vec::with_capacity(100);
-    for _ in 0..100 {
-        let store = store.clone();
-        let barrier = client_barrier.clone();
-        client_handles.push(tokio::spawn(async move {
-            let req = client_text_req("alice", "cli-req-1", "target", "from client");
-            barrier.wait().await;
-            store
-                .reserve_delivery(&req, WorkerDeliveryLimits::default())
-                .await
-        }));
-    }
-    let mut client_receipts = Vec::with_capacity(100);
-    for handle in client_handles {
-        client_receipts.push(handle.await.unwrap().unwrap());
-    }
-    let client_first = &client_receipts[0];
+    let client_first = race_reservations(
+        &store,
+        &client_text_req("alice", "cli-req-1", "target", "from client"),
+    )
+    .await;
     assert_ne!(client_first.delivery_id, client_first.message_id);
     assert!(client_first.fifo_seq > first.fifo_seq);
     assert_eq!(
@@ -83,9 +74,6 @@ async fn concurrent_100_identical_requests_create_one_reservation_and_charge_cha
             user_id: "alice".into()
         }
     );
-    for receipt in &client_receipts {
-        assert_eq!(receipt, client_first);
-    }
     assert_eq!(total_delivery_rows(&store).await, 2);
 }
 

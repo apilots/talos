@@ -231,9 +231,8 @@ pub(super) async fn revalidate_replay_scope(
 ) -> TalosResult<()> {
     let user_id = request.requester.user_id();
     let target = validate_primary_session(tx, &request.target_session_id, user_id).await?;
-    // A settled receipt is evidence of a past outcome, never a new admission.
-    // Recheck ownership even when its original generation has been cleared.
-    let pending = existing.status == "pending";
+    // Committed inputs can still be acknowledged after source clear. Recheck ownership.
+    let pending = existing.admitted_turn_id.is_none();
     if pending && target.generation as i64 != existing.target_generation {
         return Err(conflict());
     }
@@ -296,4 +295,17 @@ pub(super) async fn revalidate_replay_scope(
 
 pub(super) fn text_too_large(text: &str) -> TalosResult<bool> {
     Ok(text.len() > MAX_DELIVERY_TEXT_BYTES || encode(&text)?.len() > MAX_DELIVERY_TEXT_BYTES)
+}
+
+pub(super) fn digest(key: &str) -> String {
+    format!("{:x}", Sha256::digest(key.as_bytes()))
+}
+
+pub(super) fn delivery_id(key: &str, target: &str, generation: u64) -> TalosResult<String> {
+    let hash = Sha256::digest(encode(&("session-delivery-v1", key, target, generation))?);
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    Ok(uuid::Builder::from_custom_bytes(bytes)
+        .into_uuid()
+        .to_string())
 }

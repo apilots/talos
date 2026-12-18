@@ -267,7 +267,7 @@ async fn preauthorized_boundary_cannot_survive_clear_and_text_must_fit_after_esc
 }
 
 #[tokio::test]
-async fn settled_receipts_replay_after_clear_without_requeueing_or_bypassing_retirement() {
+async fn clear_allows_fresh_sends_but_retirement_prevents_replay() {
     let (_dir, store) = open_store().await;
     let target = seed_primary(&store, "target", "agent", "turn", true).await;
     let accepted = client_text_req("alice", "accepted", "target", "hello");
@@ -276,19 +276,15 @@ async fn settled_receipts_replay_after_clear_without_requeueing_or_bypassing_ret
     let a = store.reserve_delivery(&accepted, limits).await.unwrap();
     let b = store.reserve_delivery(&denied, limits).await.unwrap();
     admit_delivery_fixture(&store, &a.delivery_id, "turn").await;
-    sqlx::query("UPDATE session_deliveries SET status='rejected', rejected_reason='cancelled' WHERE delivery_id=?")
-        .bind(&b.delivery_id).execute(&store.pool).await.unwrap();
+    reject_delivery_fixture(&store, &b.delivery_id, "cancelled").await;
+    assert_eq!(total_delivery_rows(&store).await, 0);
     store.clear(&target, 0).await.unwrap();
-    let replay = store.reserve_delivery(&accepted, limits).await.unwrap();
-    assert_eq!(replay.delivery_id, a.delivery_id);
-    assert!(
-        matches!(replay.status, WorkerDeliveryReceiptStatus::Admitted { turn } if turn.turn_id == "turn")
-    );
-    let rejected = store.reserve_delivery(&denied, limits).await.unwrap();
-    assert_eq!(rejected.delivery_id, b.delivery_id);
-    assert!(
-        matches!(rejected.status, WorkerDeliveryReceiptStatus::Rejected { reason } if reason == "cancelled")
-    );
+    for (req, old) in [(accepted.clone(), a), (denied, b)] {
+        let fresh = store.reserve_delivery(&req, limits).await.unwrap();
+        assert_ne!(fresh.delivery_id, old.delivery_id);
+        assert_eq!(fresh.status, WorkerDeliveryReceiptStatus::Pending);
+        assert_eq!(fresh.target_generation, 1);
+    }
     assert_eq!(total_delivery_rows(&store).await, 2);
     store.retire(&target).await.unwrap();
     assert!(store

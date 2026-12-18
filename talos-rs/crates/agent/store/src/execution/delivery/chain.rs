@@ -21,9 +21,9 @@ pub(super) async fn reserve_chain_hop(
 ) -> TalosResult<ResolvedChain> {
     let user_id = request.requester.user_id();
     let max_hops = i64::from(max_automatic_hops.get());
-    if let Some(approval_id) = approval_id {
-        sqlx::query("INSERT INTO delivery_chains(chain_root_delivery_id, user_id, turn_root_key, hop_count) VALUES (?, ?, ?, 1)")
-            .bind(delivery_id).bind(user_id).bind(encode(&("explicit-approval", approval_id))?)
+    if approval_id.is_some() {
+        sqlx::query("INSERT INTO delivery_chains(chain_root_delivery_id, user_id, turn_root_key, hop_count) VALUES (?, ?, NULL, 1)")
+            .bind(delivery_id).bind(user_id)
             .execute(&mut **tx).await.map_err(database_error)?;
         return Ok(ResolvedChain {
             chain_root_delivery_id: delivery_id.to_owned(),
@@ -56,7 +56,7 @@ pub(super) async fn reserve_chain_hop(
             // rather than resetting its causal budget via FreshTurn.
             let started_by_delivery: bool = sqlx::query_scalar(
                 "SELECT EXISTS(
-                    SELECT 1 FROM session_deliveries
+                    SELECT 1 FROM live_deliveries
                     WHERE target_session_id = ?
                       AND target_generation = ?
                       AND status = 'admitted'
@@ -132,7 +132,7 @@ pub(super) async fn reserve_chain_hop(
                 sqlx::query_as(
                     "SELECT user_id, target_session_id, target_generation, status,
                             admitted_turn_id, chain_root_delivery_id
-                     FROM session_deliveries
+                     FROM live_deliveries
                      WHERE delivery_id = ?",
                 )
                 .bind(parent_delivery_id)
@@ -196,11 +196,15 @@ async fn ensure_new_target(
     target: &str,
 ) -> TalosResult<()> {
     let repeated: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM session_deliveries WHERE chain_root_delivery_id = ?
-         AND (target_session_id = ? OR caller_session_id = ?))",
+        "SELECT EXISTS(SELECT 1 FROM live_deliveries WHERE chain_root_delivery_id = ?
+         AND (target_session_id = ? OR caller_session_id = ?))
+         OR EXISTS (SELECT 1 FROM delivery_chains, json_each(visited_json)
+                    WHERE chain_root_delivery_id = ? AND value = ?)",
     )
     .bind(root)
     .bind(target)
+    .bind(target)
+    .bind(root)
     .bind(target)
     .fetch_one(&mut **tx)
     .await

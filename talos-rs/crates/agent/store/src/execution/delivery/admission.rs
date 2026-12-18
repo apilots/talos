@@ -173,7 +173,7 @@ impl WorkerExecutionStore {
                     )
                 }
                 None => (
-                    format!("delivery:{}", row.delivery_id),
+                    format!("delivery:{}:{}", row.delivery_id, row.fifo_seq),
                     format!("req_{}", uuid::Uuid::new_v4().simple()),
                     format!("turn_{}", uuid::Uuid::new_v4().simple()),
                     row.delivery_id.clone(),
@@ -207,7 +207,7 @@ impl WorkerExecutionStore {
                  prepared_context_json = ?,
                  prepared_at = ?,
                  submission_state = 'submitting_uncertain'
-             WHERE delivery_id = ? AND status = 'pending'",
+             WHERE delivery_id = ?",
         )
         .bind(&command_key)
         .bind(&request_id)

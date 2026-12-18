@@ -19,12 +19,13 @@ impl TurnService {
         let events = self
             .canonical_user_action_events(&identity, action_id)
             .await?;
-        let action = requested_user_action(&events, Some(action_id)).ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                format!("user action {action_id}"),
-            )
-        })?;
+        let (action, waiting_sequence) =
+            requested_user_action(&events, action_id).ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::ResourceNotFound,
+                    format!("user action {action_id}"),
+                )
+            })?;
         validate_user_action_response(&action.params, &response)?;
 
         if let Some(existing) = submitted_user_action_response(&events, action_id) {
@@ -38,6 +39,9 @@ impl TurnService {
             return self.user_action_state(&identity, &events, &response).await;
         }
 
+        self.execution
+            .wait_for_action_handoff(&identity, waiting_sequence)
+            .await;
         let ownership = self.pin_session(&identity.session_id)?;
         self.canonical_active_turn(&identity.session_id)
             .await?
@@ -223,13 +227,13 @@ impl TurnService {
 
 fn requested_user_action<'a>(
     events: &'a [AgentEvent],
-    action_id: Option<&str>,
-) -> Option<&'a talos_types::PendingUserAction> {
+    action_id: &str,
+) -> Option<(&'a talos_types::PendingUserAction, u64)> {
     events.iter().rev().find_map(|event| match &event.payload {
         CanonicalAgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action })
-            if action_id.is_none_or(|action_id| action.action_id == action_id) =>
+            if action.action_id == action_id =>
         {
-            Some(action)
+            Some((action, event.sequence))
         }
         _ => None,
     })

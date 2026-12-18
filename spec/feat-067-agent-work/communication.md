@@ -24,7 +24,7 @@ flowchart TD
 
 ### Session operations
 
-Keep the existing client list and history contracts unchanged. Add `session/send` to the client API with `clientRequestId` and the send arguments below. A direct text send has no source Session. Derive a forward’s content source from `turn.sessionId` and a Tool’s calling Session from `AgentCaller`. Return the same receipt. Clients continue using `session/list` and `session/history`. The proposed `session` Tool uses a tagged `action` with these variants. The table uses [wire field names](../../docs/development/API.md). An optional field ends in `?`. The runtime supplies trusted context and the retry key separately.
+Keep the existing client list and history contracts unchanged. Add `session/send` to the client API with `clientRequestId` and the send arguments below. A direct text send has no source Session. Derive a forward’s content source from `turn.sessionId` and a Tool’s calling Session from `AgentCaller`. Use the same receipt format as the Tool. Clients continue using `session/list` and `session/history`. The proposed `session` Tool uses a tagged `action` with these variants. The table uses [wire field names](../../docs/development/API.md). An optional field ends in `?`. The runtime supplies trusted context and the retry key separately.
 
 | Action | Arguments | Result |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Keep the existing client list and history contracts unchanged. Add `session/send
 
 Use `AgentTurnRef` for `turn`. Project only the permitted role and text from [`AgentMessage`](../../talos-rs/crates/common/agent-api/src/message.rs) and the active state from [`SessionActiveTurnStatus`](../../talos-rs/crates/common/agent-api/src/event.rs). A forward resolves its reference under read authorization. No raw history or private Tool arguments cross this boundary.
 
-A receipt is `pending` until admission is known, `admitted` with an `AgentTurnRef`, or `rejected` with a safe reason after definitive non-admission. Replaying the same authorized send returns the current receipt. Before acceptance use existing [`ErrorCode`](../../talos-rs/crates/infra/error/src/lib.rs) values such as `InvalidRequest`, `PermissionDenied` and `IdempotencyConflict`. Sending never creates work or registers a rule.
+A receipt is `pending` until admission is known, `admitted` with an `AgentTurnRef`, or `rejected` with a safe reason after definitive non-admission. An authorized replay finds a pending reservation or reconstructs admission from the target input. After definitive rejection or a target history clear, the same key may send again under the [replay rules](#queue-lifetime-and-replay). Before acceptance use existing [`ErrorCode`](../../talos-rs/crates/infra/error/src/lib.rs) values such as `InvalidRequest`, `PermissionDenied` and `IdempotencyConflict`. Sending never creates work or registers a rule.
 
 ### Local discovery and history
 
@@ -51,7 +51,7 @@ Send only to existing eligible primary Sessions in scope. Recheck the forward so
 | Identifier | Meaning |
 | --- | --- |
 | `messageId` | The original immutable content and author. A user approving an Agent message remains the approver. A forward requires read and send access and preserves this ID. |
-| `deliveryId` | One send to one Session. Record the sender or forwarder. Reuse this ID as the destination input's `AgentMessage.message_id`. Retries keep the same ID. |
+| `deliveryId` | The deterministic destination input ID for a scoped request in a target generation. Set `AgentMessage.message_id` to this value. Preserve the sender or forwarder separately. |
 | `AgentTurnRef` | The destination Session and Turn. Report this as admitted only after Worker confirmation. |
 
 Ordinary sends need no work ID. For Agent Work, the delivery references the saved [trigger](events.md). Only `AgentWorkService` can submit a `Wake` after claiming a matching [`WorkOutcomeRule`](outcome-rules.md).
@@ -60,32 +60,43 @@ Ordinary sends need no work ID. For Agent Work, the delivery references the save
 
 ```mermaid
 flowchart TD
-    S["Authorized request"] --> K{"Existing scoped key?"}
-    K -->|"Same hash"| Old["Return original receipt"]
+    S["Authorized request"] --> K{"Pending or admitted in current history?"}
+    K -->|"Same hash"| Old["Return pending or reconstruct admitted"]
     K -->|"Different hash"| Reject["Conflict"]
     K -->|"New"| Q["Queued and durable"]
     Q --> Gate{"Eligible and idle?"}
     Gate -->|"Busy"| Wait["Keep original order"]
     Wait -->|"Idle or recovery"| Gate
-    Gate -->|"Revoked or stale"| Stop["Reject or cancel with reason"]
+    Gate -->|"Revoked or stale"| Stop["Delete on definitive rejection"]
     Gate -->|"Yes"| Claim["Claim delivery ID"]
     Claim --> Admit["Submit queued message"]
-    Admit -->|"Confirmed"| Done["Admitted with Turn ID"]
-    Admit -->|"Unknown"| Check["Reconcile command and Worker receipt"]
+    Admit -->|"Confirmed"| Done["Commit target input and delete reservation atomically"]
+    Admit -->|"Unknown"| Check["Keep pending and check canonical admission"]
     Check -->|"Confirmed"| Done
+    Check -->|"Definitively rejected"| Stop
     Check -->|"Proven absent and retry allowed"| Q
 ```
 
+### Queue lifetime and replay
+
+The Worker queue contains only unfinished deliveries. A reservation ACK means durable enqueue. A destination ACK means durable Turn admission. Neither requires model completion. Return receipts to callers without maintaining a terminal receipt table.
+
+1. **Identify the request.** Use the authenticated account and `clientRequestId` for clients or the account and trusted caller Session, Turn and call ID for Tools. Derive an opaque `deliveryId` deterministically from the versioned scoped key and target generation. Keep a stable scoped key digest for conflict checks across targets. Fingerprint the operation, actor, target, generations, input and applicable work, rule, revision and policy proof. Exclude credentials. Two independent forwards share the source `messageId` and have distinct destination input IDs.
+2. **Resolve before enqueue.** Under the Worker writer boundary, check the scoped key against pending reservations and native target inputs in current history. Recheck authorization. A matching pending request returns the existing pending receipt. A matching committed input returns the original Turn even while running. Changed input or target under a live key gives `IdempotencyConflict`. Use indexed admission metadata, including the destination message ID, key digest and fingerprint. Preserve existing random IDs during upgrade and resolve them by scoped key. Never use a display page, Fork copy, imported event or source message ID as admission proof.
+3. **Admit once.** In one Worker transaction commit the canonical target input and Turn mapping with the metadata needed for replay, forwarding, attribution and causal limits, then physically delete the matching reservation. Return `admitted` after commit. A lost response is recovered from the target input. A rollback preserves the reservation. Release the queue copy of the body and prepared context immediately. Do not retain a terminal queue row, tombstone or expiring deduplication ledger.
+4. **Reject or retry.** On proven final non-admission, delete the matching reservation and return a safe `rejected` reason to the observing caller. A later send with that key is a new attempt, including when the rejection reply was lost. No rejected result is available for later lookup. Fence stale callbacks by reservation sequence and prepared command identity so they cannot settle a replacement with the same input ID. Timeouts and unknown outcomes keep the original reservation.
+5. **Clear and resend.** Clearing the target retires its previous generation from admission lookup. A subsequent authorized send may reuse the key and start a new Turn. Never move old pending input into the new generation. Reconcile any unresolved attempt for that key first. Neither clear nor rejection triggers an automatic resend. An incoming retry after either boundary can execute again. Apply current policy, capacity, cancellation, source visibility and chain limits afresh. Never reuse consumed approval or recreate a deleted target. Work claims and one-shot wakes retain their own revision and event guards.
+
 ### One admission path across processes
 
-1. **Accept locally.** In one Worker transaction persist the receipt, immutable content or checked reference, FIFO position, applicable generations, cancellation boundary and chain charge before ACK. Enforce target capacity. Key Tool requests by trusted invocation and client requests by user and `clientRequestId`. Fingerprint operation, actor, target, generations, input and applicable work, rule, revision and policy proof. Exclude credentials. Recheck scope on replay and reject conflicting input.
+1. **Accept locally.** If replay found no live match, atomically persist the pending reservation, immutable content or checked reference, FIFO position, applicable generations, cancellation boundary and chain charge before ACK. Serialize lookup and insertion with admission and clear.
 2. **Select locally.** Serialize admission per Session. Order local User input, ready FIFO delivery, eligible Loop and Goal. Defer while busy, held, waiting or stopping. Run bounded startup, idle and recovery scans. Keep durable deliveries outside editable queues. Product callers must communicate pending User priority before automatic dispatch and observe pending deliveries before submitting automation. Preserve process-local Loop occurrence semantics. Specify and race-test the ordering protocol before enabling send. The Tool never queries the Server queue.
 3. **Recheck.** Validate scope, policy and every recorded generation before admission. Reject any confirmed cancellation since `authorized_after_event_seq` even after a later success. Capture this boundary at authorization or wake registration. Only fresh authorization moves it forward.
-4. **Submit and reconcile.** Persist stable command, Turn and input IDs before local submission. Prevent TTL replacement while unresolved. Match command, generation, Turn and exact input against committed Worker admission before retiring the reservation. An expired lease, clear or lost ACK never proves absence. Keep uncertain admission pending. Retry with unchanged IDs and fresh checks only on proven absence. Clear, deletion and revocation stop new execution. Already admitted Turns use normal cancellation and cleanup.
+4. **Submit and reconcile.** Persist stable command, Turn and input IDs before local submission. Prevent TTL replacement while unresolved. Match command, generation, Turn and exact input against committed Worker admission before retiring the reservation. An expired lease, clear or lost ACK never proves absence. Keep uncertain admission pending. Retry with unchanged IDs and fresh checks only on proven absence. Clear, deletion and revocation stop execution of the affected reservation. Already admitted Turns use normal cancellation and cleanup.
 
 ### Reservation and admission boundary
 
-PR 2.1 stops at a committed pending receipt. The Worker reads `agent.session_delivery.max_pending_per_target` (default 32) and `agent.session_delivery.max_automatic_hops` (default 8) from trusted configuration. These limits are independent of the editable composer queue. Resolve a replay before applying either limit to new rows. Bind a pre-captured event offset to the target generation. Revalidate ownership and primary scope on every replay. A changed generation blocks a pending retry. A settled receipt remains evidence of the original admission or rejection after clear and cannot enqueue a new Turn. Concurrent retries and sibling sends share the same database writer boundary. A forward identifies the original Turn, message and author independently of the forwarding principal.
+The Worker reads `agent.session_delivery.max_pending_per_target` (default 32) and `agent.session_delivery.max_automatic_hops` (default 8) from trusted configuration. These limits are independent of the editable composer queue. Resolve a replay before applying either limit to new rows. Bind a pre-captured event offset to the target generation. Revalidate ownership and primary scope on every replay. A changed generation blocks a pending retry. Apply the [queue lifetime and replay rules](#queue-lifetime-and-replay) before accepting a new attempt. Concurrent retries and sibling sends share the same database writer boundary. A forward identifies the original Turn, message and author independently of the forwarding principal.
 
 Before enabling dispatch, extend the [existing User enqueue gate](../../talos-rs/crates/orchestration/service/src/turn/service.rs) with a Worker-owned priority record for each Session generation. The product owner must publish pending User input or a queue hold before acknowledging enqueue. Keep priority until the input is admitted or withdrawn. Use the owner's lease epoch to reconcile abandoned markers against the queue owner on reconnect. Defer automatic admission while ownership is unresolved.
 
@@ -95,7 +106,7 @@ Serialize the final choice with the target's Worker admission transaction. A rea
 
 Keep [`AutomationInputOrigin`](../../talos-rs/crates/common/types/src/automation.rs) exclusive to Goal and Loop. Carry the delivery ID in optional `delivery_input` through [`AgentRunParams`](../../talos-rs/crates/common/agent-protocol/src/run.rs), Worker `turn_admissions`, `AgentCommittedEvent` and [projection and rebuild](../../talos-rs/crates/orchestration/store/src/session/worker_projection_rebuild.rs). Omit absent fields from serialization and default them to absent on read. Reject dual origins. In `session/history`, clients opt in with `includeDeliveryInput: true` to resolve the ID into `SessionHistoryTurn.deliveryInput` with `deliveryId` and the [authorized attribution](events.md#same-result-different-requests). The flag defaults to false and is omitted by legacy requests; without it, omit `deliveryInput` and skip attribution lookup so strict older history readers can decode the whole page. For forwarded attribution, recheck the immediate source and the original author source, including their recorded generations. If either is inaccessible or cleared, omit the original message ID, author and source Turn while preserving the independent trigger and delivery ID. Fork or imported attribution also requires the original target to remain authorized; unverifiable attribution exposes only the delivery ID. Resolve work records only in the product projection. A User message role grants no authority.
 
-Keep local delivery distinct from User and automation inputs through preparation, admission and projection. Session deliveries cannot activate automation, steer or answer approvals. Rebuild and Fork may restore authorized attribution only. Imported history never acknowledges delivery, creates a work binding or starts a Turn.
+Resolve author, source references and chain ancestry from canonical input metadata after dequeue. Preserve the evidence required by live descendants without retaining queue payloads. Keep local delivery distinct from User and automation inputs through preparation, admission and projection. Session deliveries cannot activate automation, steer or answer approvals. Rebuild and Fork may restore authorized attribution only. Imported history never acknowledges delivery, creates a work binding or starts a Turn.
 
 ### Causal limits
 
