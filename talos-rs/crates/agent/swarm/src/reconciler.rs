@@ -175,19 +175,32 @@ impl SwarmService {
                 ) =>
                 {
                     let _lock = self.settlement_lock.lock().await;
-                    let terminal = self
-                        .timeline
-                        .get_latest_terminal_event(&child_session.id)
-                        .await?;
-                    if let Some(expected) = &current.pending_turn_id {
-                        if terminal
-                            .as_ref()
-                            .is_none_or(|event| &event.identity.turn_id != expected)
+                    let matching_terminal = || async {
+                        Ok::<_, talos_error::TalosError>(
+                            self.timeline
+                                .get_latest_terminal_event(&child_session.id)
+                                .await?
+                                .filter(|event| {
+                                    current.pending_turn_id.as_ref()
+                                        == Some(&event.identity.turn_id)
+                                }),
+                        )
+                    };
+                    let mut terminal = matching_terminal().await?;
+                    if terminal.is_none() {
+                        // Admission may lag. Only release the slot after the
+                        // ordinary Turn owner confirms the Session is idle.
+                        if self
+                            .turns
+                            .refresh_active_turn(&child_session)
+                            .await?
+                            .is_some()
                         {
-                            // Admission/observation may briefly lag. An older failed
-                            // Turn is not evidence that this Turn has settled.
                             continue;
                         }
+                        // Preserve a matching failure that arrived during refresh;
+                        // an earlier Turn must never pause the current one.
+                        terminal = matching_terminal().await?;
                     }
                     if let Some(term) = terminal {
                         if let AgentEventPayload::TurnFailed(failed) = &term.payload {

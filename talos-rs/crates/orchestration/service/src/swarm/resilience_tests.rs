@@ -56,6 +56,87 @@ async fn setup_active_swarm(f: &SwarmTestFixture, actor: &Actor, session_id: &st
 }
 
 #[tokio::test]
+async fn swarm_releases_a_member_when_its_accepted_turn_has_no_terminal_fact() {
+    let f = SwarmTestFixture::new().await;
+    let actor = Actor::regular("alice");
+    let swarm_id = setup_active_swarm(&f, &actor, "coord-missing-terminal").await;
+    let coordinator = f
+        .begin_held_turn(&actor, "coord-missing-terminal", "spawn")
+        .await;
+    let SwarmControlResult::Add { added_members, .. } = f
+        .service
+        .execute_swarm_tool(tool_req(
+            &coordinator.caller(),
+            "add-verifier",
+            SwarmManagementAction::Add {
+                name: "verifier".into(),
+                count: None,
+                role: Some(SwarmMemberRole::Verifier),
+                model_selection: None,
+                workspace_mode: None,
+                owned_paths: vec![],
+                exclusions: vec![],
+                dependencies: vec![],
+                dod: vec![],
+                checks: vec![],
+                brief: "Verify the change".into(),
+            },
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("expected Add");
+    };
+    let verifier = &added_members[0];
+    coordinator.release();
+    f.driver
+        .wait_for_session_runs(&verifier.session_id, 1)
+        .await;
+    f.wait_until("first Turn settled", || async {
+        f.swarm_store
+            .get_member(&swarm_id, "verifier")
+            .await
+            .unwrap()
+            .unwrap()
+            .activity_state
+            == SwarmMemberActivityState::Waiting
+    })
+    .await;
+
+    // Model the durable Swarm state left by an accepted Turn that did not
+    // produce a matching Worker fact. Its predecessor's terminal is still present.
+    f.swarm_store
+        .update_member_state(talos_agent_store::swarm::MemberStateUpdate {
+            swarm_id: swarm_id.clone(),
+            member_name: "verifier".into(),
+            activity_state: SwarmMemberActivityState::Working,
+            pause_reason: None,
+            pending_turn_id: Some("turn-without-worker-fact".into()),
+            pending_action_id: None,
+            removed_at: None,
+        })
+        .await
+        .unwrap();
+
+    f.service
+        .installed_swarm()
+        .unwrap()
+        .reconcile_now()
+        .await
+        .unwrap();
+    let recovered = f
+        .swarm_store
+        .get_member(&swarm_id, "verifier")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.activity_state, SwarmMemberActivityState::Waiting);
+    assert!(recovered.pending_turn_id.is_none());
+    assert_eq!(f.driver.runs_for(&verifier.session_id).len(), 1);
+    f.service.shutdown_session_swarm().await;
+}
+
+#[tokio::test]
 async fn worktree_land_can_land_authorization_and_land_before_remove_via_kill() {
     let f = SwarmTestFixture::new().await;
     let alice = Actor::regular("alice");
