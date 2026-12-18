@@ -128,3 +128,42 @@ async fn product_runtime_installs_swarm_definitions_without_executing() {
     drop(runtime);
     let _ = fs::remove_dir_all(workspace);
 }
+
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn server_without_embedded_worker_cannot_start_swarm() {
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "swarm-without-worker");
+    config.gateway.auth = false;
+    config.agent_node.embedded_worker = false;
+    config.storage.connection_string = workspace.join("server.sqlite").to_string_lossy().into();
+    let runtime = super::super::application_runtime::build_application_runtime_with_policy(
+        config,
+        Some(&test_migrations_dir()),
+        crate::SessionOwnershipPolicy::default(),
+        crate::LocalProduct::Server,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+
+    let error = runtime
+        .service
+        .start_swarm(
+            &talos_service::Actor::auth_disabled(),
+            SwarmStartRequest {
+                coordinator_session_id: "remote-session".into(),
+                client_request_id: "remote-start".into(),
+                title: None,
+                objective: "This Server must not start a Swarm".into(),
+                max_concurrency: None,
+                budget: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+
+    runtime.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(workspace);
+}

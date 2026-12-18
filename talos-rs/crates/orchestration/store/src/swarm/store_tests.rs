@@ -21,6 +21,7 @@ pub(super) async fn setup_store() -> (Arc<SqliteStorage>, SwarmStore) {
 
 pub(super) fn swarm_params(swarm_id: &str, session_id: &str, req_id: &str) -> CreateSwarmParams {
     CreateSwarmParams {
+        coordinator_token_baseline: 0,
         swarm_id: swarm_id.into(),
         user_id: "user-1".into(),
         coordinator_session_id: session_id.into(),

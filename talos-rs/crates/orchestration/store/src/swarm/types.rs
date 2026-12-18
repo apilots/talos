@@ -28,6 +28,8 @@ pub struct SwarmRecord {
     pub latest_seq: u64,
     pub coordinator_last_read_seq: u64,
     pub coordinator_wakeup_pending: bool,
+    pub coordinator_token_baseline: u32,
+    pub cancel_reason: Option<String>,
     pub last_board_at: Option<i64>,
     pub stall_notified_seq: Option<u64>,
     pub created_at: i64,
@@ -65,6 +67,7 @@ pub struct CreateSwarmParams {
     pub objective: String,
     pub max_concurrency: u32,
     pub budget: Option<SwarmBudget>,
+    pub coordinator_token_baseline: u32,
     pub created_at: i64,
 }
 
@@ -263,6 +266,8 @@ pub(super) fn parse_swarm_row(row: &Row) -> TalosResult<SwarmRecord> {
         latest_seq: non_negative_i64_as(row, "latest_seq"),
         coordinator_last_read_seq: non_negative_i64_as(row, "coordinator_last_read_seq"),
         coordinator_wakeup_pending: row.bool_col("coordinator_wakeup_pending"),
+        coordinator_token_baseline: non_negative_i64_as(row, "coordinator_token_baseline"),
+        cancel_reason: row.get_string("cancel_reason"),
         last_board_at: row.get_i64("last_board_at"),
         stall_notified_seq: row
             .get_i64("stall_notified_seq")

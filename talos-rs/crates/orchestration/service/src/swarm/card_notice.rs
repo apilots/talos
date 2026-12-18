@@ -124,7 +124,14 @@ impl SwarmService {
                 .sessions
                 .load_record(&swarm.coordinator_session_id)
                 .await?
-                .map_or(0u64, |s| u64::from(s.usage.tokens.total_tokens));
+                .map_or(0u64, |s| {
+                    u64::from(
+                        s.usage
+                            .tokens
+                            .total_tokens
+                            .saturating_sub(swarm.coordinator_token_baseline),
+                    )
+                });
             for member in self.store.list_members(&swarm.swarm_id).await? {
                 if let Some(rec) = self.sessions.load_record(&member.session_id).await? {
                     used = used.saturating_add(u64::from(rec.usage.tokens.total_tokens));

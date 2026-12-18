@@ -1032,3 +1032,47 @@ async fn subagent_admission_max_active_turns_1_max_depth_1_tree_node_limit_and_p
 
     f.service.shutdown_session_swarm().await;
 }
+
+#[tokio::test]
+async fn swarm_reconciles_durable_cancellation_once_after_interrupted_request() {
+    let f = SwarmTestFixture::new().await;
+    let alice = Actor::regular("alice");
+    let swarm_id = setup_active_swarm(&f, &alice, "coord-stop-recovery").await;
+    // Simulate the durable boundary after cancellation is recorded but before cleanup.
+    f.swarm_store
+        .request_cancel(&swarm_id, "Stop after recovery")
+        .await
+        .unwrap();
+
+    let swarm = f.service.installed_swarm().unwrap();
+    swarm.reconcile_now().await.unwrap();
+    swarm.reconcile_now().await.unwrap();
+    let stopped = f.swarm_store.get_swarm(&swarm_id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, SwarmStatus::Cancelled);
+    assert!(stopped.closed_at.is_some());
+    assert!(stopped.cancel_reason.is_none());
+
+    let board = f
+        .service
+        .list_swarm_board(
+            &alice,
+            SwarmBoardListRequest {
+                swarm_id,
+                after_seq: None,
+                before_seq: None,
+                limit: Some(20),
+                sender: None,
+                recipient: None,
+            },
+        )
+        .await
+        .unwrap();
+    let stops: Vec<_> = board
+        .posts
+        .iter()
+        .filter(|p| p.kind == SwarmBoardPostKind::Cancel)
+        .collect();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0].body, "Stop after recovery");
+    f.service.shutdown_session_swarm().await;
+}

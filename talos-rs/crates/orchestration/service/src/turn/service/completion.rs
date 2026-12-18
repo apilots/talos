@@ -508,7 +508,7 @@ impl TurnService {
             .await;
             automation_result = result;
         }
-        if let Some(swarm) = self.swarm.get() {
+        if let Some(swarm) = self.swarm.get().and_then(std::sync::Weak::upgrade) {
             if let Err(error) = swarm.on_turn_settled(event).await {
                 self.execution
                     .report_settlement_warning(fact, error.context("settle Session swarm"))

@@ -51,6 +51,14 @@ impl SwarmService {
             return Ok(());
         }
         let _guard = self.reconcile_lock.lock().await;
+        for swarm in self.store.list_pending_cancellations().await? {
+            if context.is_some_and(GuardTaskContext::is_cancelled) {
+                return Ok(());
+            }
+            if let Err(error) = self.settle_cancellation(&swarm).await {
+                talos_logging::report_error(&error);
+            }
+        }
         // Step 1: Load active swarms.
         let active_swarms = self
             .store
@@ -68,15 +76,25 @@ impl SwarmService {
     }
 
     async fn reconcile_one_swarm(&self, swarm: SwarmRecord, now: i64) -> TalosResult<()> {
-        // Step 2: Reconcile member states against TurnService.
-        self.reconcile_member_states(&swarm.swarm_id).await?;
-
         let Some(swarm) = self.store.get_swarm(&swarm.swarm_id).await? else {
             return Ok(());
         };
-        if swarm.status != SwarmStatus::Active {
+        if swarm.status != SwarmStatus::Active || swarm.cancel_reason.is_some() {
             return Ok(());
         }
+        let Some(coordinator) = self
+            .sessions
+            .load_record(&swarm.coordinator_session_id)
+            .await?
+        else {
+            return Ok(());
+        };
+        if Self::ensure_local_worker(&coordinator).is_err() {
+            return Ok(());
+        }
+
+        // Step 2: Reconcile member states on the owning Worker.
+        self.reconcile_member_states(&swarm.swarm_id).await?;
 
         // Step 3: FIFO wake waiting/resumable members within effective_max_concurrency.
         let woke_member = self.dispatch_member_wakeups(&swarm, now).await?;

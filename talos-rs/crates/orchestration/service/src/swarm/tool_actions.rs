@@ -173,6 +173,7 @@ impl SwarmService {
             ));
         }
         let session = self.load_required_session(&caller.session_id).await?;
+        Self::ensure_local_worker(&session)?;
         if session.agent_id != caller.agent_id {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -247,7 +248,7 @@ impl SwarmService {
     }
 
     pub(super) fn require_active_swarm(swarm: &SwarmRecord) -> TalosResult<()> {
-        if swarm.status == SwarmStatus::Active {
+        if swarm.status == SwarmStatus::Active && swarm.cancel_reason.is_none() {
             Ok(())
         } else {
             Err(TalosError::new(

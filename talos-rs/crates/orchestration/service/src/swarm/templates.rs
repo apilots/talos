@@ -89,17 +89,13 @@ pub(super) fn normalize_member_name(raw: &str) -> TalosResult<String> {
 }
 
 pub(super) fn build_swarm_agent_path(swarm_id: &str, member_name: &str) -> TalosResult<AgentPath> {
-    let short_raw = swarm_id.strip_prefix("swarm_").unwrap_or(swarm_id);
-    let mut short_id: String = short_raw
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .take(8)
-        .collect();
-    if short_id.is_empty() {
-        short_id.push('0');
-    }
-    let sanitized: String = member_name
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(swarm_id.as_bytes());
+    hash.update([0]);
+    hash.update(member_name.as_bytes());
+    let id = format!("{:x}", hash.finalize());
+    let label: String = member_name
         .chars()
         .map(|c| {
             if c.is_ascii_lowercase() || c.is_ascii_digit() {
@@ -108,10 +104,9 @@ pub(super) fn build_swarm_agent_path(swarm_id: &str, member_name: &str) -> Talos
                 '_'
             }
         })
-        .take(48)
+        .take(32)
         .collect();
-    let segment = format!("swarm_{short_id}_{sanitized}");
-    AgentPath::root().join(&segment)
+    AgentPath::root().join(&format!("swarm_{}_{label}", &id[..24]))
 }
 
 pub(super) fn normalize_recipient_filter(raw: &str) -> String {

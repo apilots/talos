@@ -21,6 +21,8 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 
 ![业务流程：启动确认、Subagent 派生、看板唤醒与集成收口](assets/swarm-product-flow.svg)
 
+**执行边界**：一期只有与产品同进程的本机 Worker 执行 Swarm。它持有协调与恢复循环，复用现有 TurnService；没有内嵌 Worker 的 Server 只安装查询接口，不启动循环。指向其他 Worker 的会话暂不能启动或恢复 Swarm。此处不迁移既有 TurnService。
+
 一期只保留 **3 个核心概念**（不造刚性 `Task` DAG 状态机，一期暂不建 `TeamPreset` 表）：
 
 | 对象 | 含义与边界 |
@@ -92,7 +94,7 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 - **0-token 空闲**：`waiting` 成员不设任何模型定时唤醒，仅在非 Monitor `board_post` 点名或用户直发消息时唤醒。
 - **Quota 暂停与显式恢复**：`paused_quota` 报错一次后禁止自动重试或配额刷新自动唤醒，仅在**非 Monitor 新帖 `@member`、切换模型、或用户直发消息**时恢复。
 - **原地切模型**：`waiting` / `paused_quota` 成员可通过 `swarm(model)` 或 `swarm/member/model` 更新 `SessionRecord.conf.model_selection`，保留原会话历史与 Brief；`working` 时拒绝并返回 `ErrorCode::ActiveTurnRunning`。
-- **取消保现场**：停止单成员或整个 Swarm 调用 `TurnService::interrupt_canonical_turn`（透传 `RunCleanupUnconfirmed`），保留全部历史、板帖与 worktree；超预算以 `ErrorCode::SessionBudgetExceeded` 停止新派发。
+- **取消保现场**：取消 Swarm 先持久化停止请求并阻止新派发，再结束 Swarm 专属成员的 Turn。若清理未确认，向请求方返回 `RunCleanupUnconfirmed`，由本机 Worker 继续对账；只在成员都停稳后写入终态和取消看板条目。不强行打断根 Session 中可能无关的用户 Turn，不删除历史和 worktree。Token 预算从创建时的协调者用量基线开始计。
 
 ## 5. 数据契约、Worktree 隔离与 API 最小集合
 

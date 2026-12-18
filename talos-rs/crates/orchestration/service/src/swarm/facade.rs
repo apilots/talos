@@ -21,7 +21,7 @@ use talos_store::session::SessionRecord;
 
 impl TalosService {
     pub(crate) fn installed_swarm(&self) -> Option<Arc<SwarmService>> {
-        self.turns.swarm.get().cloned()
+        self.swarm.get().cloned()
     }
 
     pub(crate) async fn load_turn_input_session(
@@ -66,9 +66,7 @@ impl TalosService {
             self.events.event_service_arc(),
             self.turns.max_active_subagent_turns(),
         )?;
-        self.turns.swarm.set(service).map_err(|_| {
-            TalosError::new(ErrorCode::Conflict, "Session swarm is already installed.")
-        })
+        self.attach_swarm(service)
     }
 
     /// Installs Swarm definition/query support without starting background execution tasks.
@@ -82,9 +80,16 @@ impl TalosService {
             self.events.event_service_arc(),
             self.turns.max_active_subagent_turns(),
         );
-        self.turns.swarm.set(service).map_err(|_| {
+        self.attach_swarm(service)
+    }
+
+    fn attach_swarm(&self, service: Arc<SwarmService>) -> ServiceResult<()> {
+        self.swarm.set(service.clone()).map_err(|_| {
             TalosError::new(ErrorCode::Conflict, "Session swarm is already installed.")
-        })
+        })?;
+        // Turn settlement observes Swarm without retaining the runtime that owns it.
+        let _ = self.turns.swarm.set(Arc::downgrade(&service));
+        Ok(())
     }
 
     /// Gracefully stops and joins the `SwarmReconciler` background task.

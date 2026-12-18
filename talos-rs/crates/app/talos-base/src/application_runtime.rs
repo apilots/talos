@@ -247,7 +247,11 @@ pub(crate) async fn build_application_runtime_with_policy(
     let swarm_store = Arc::new(talos_store::swarm::SwarmStore::new(
         storage_connection.clone(),
     ));
-    service.install_session_swarm(swarm_store)?;
+    if worker_rpc.is_some() {
+        service.install_session_swarm(swarm_store)?;
+    } else {
+        service.install_session_swarm_definitions(swarm_store)?;
+    }
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
         storage: storage.clone(),

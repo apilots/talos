@@ -3,14 +3,12 @@
 use talos_agent_api::ActiveTurnState;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_store::swarm::{
-    AppendBoardPostParams, MemberStateUpdate, SwarmMemberRecord, SwarmRecord,
-};
+use talos_store::swarm::{MemberStateUpdate, SwarmMemberRecord, SwarmRecord};
 use talos_types::{
     AgentUserContent, AgentUserInput, ModelSelection, SessionConfigOverridePolicy, SessionPatch,
-    StartTurnRequest, SwarmBoardPostKind, SwarmCancelRequest, SwarmCancelResponse,
-    SwarmMemberActivityState, SwarmMemberInfo, SwarmMemberModelRequest, SwarmMemberModelResponse,
-    SwarmMessageMemberRequest, SwarmMessageMemberResponse, SwarmStatus,
+    StartTurnRequest, SwarmCancelRequest, SwarmCancelResponse, SwarmMemberActivityState,
+    SwarmMemberInfo, SwarmMemberModelRequest, SwarmMemberModelResponse, SwarmMessageMemberRequest,
+    SwarmMessageMemberResponse, SwarmStatus,
 };
 
 use super::templates::lookup_member_name;
@@ -51,7 +49,9 @@ impl SwarmService {
                 "Direct member message must not be empty.",
             ));
         }
-        let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        let _admission = self.reconcile_lock.lock().await;
+        let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        Self::ensure_local_worker(&coordinator)?;
         Self::require_active_swarm(&swarm)?;
         let member_name = lookup_member_name(&request.member_name);
         let member = self
@@ -146,7 +146,9 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmMemberModelRequest,
     ) -> TalosResult<SwarmMemberModelResponse> {
-        let (swarm, _) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        self.ensure_executes()?;
+        let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        Self::ensure_local_worker(&coordinator)?;
         let member_name = lookup_member_name(&request.member_name);
         let member = self
             .load_required_member(&swarm.swarm_id, &member_name)
@@ -250,28 +252,14 @@ impl SwarmService {
         actor: &Actor,
         request: SwarmCancelRequest,
     ) -> TalosResult<SwarmCancelResponse> {
-        let (swarm, coord_session) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        self.ensure_executes()?;
+        let _admission = self.reconcile_lock.lock().await;
+        let (swarm, coordinator) = self.load_authorized_swarm(actor, &request.swarm_id).await?;
+        Self::ensure_local_worker(&coordinator)?;
         if swarm.status == SwarmStatus::Cancelled {
             return Ok(SwarmCancelResponse {
                 swarm: swarm.to_summary(),
             });
-        }
-        if swarm.status.is_terminal() {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Cannot cancel a swarm that has already completed.",
-            ));
-        }
-        self.store
-            .update_swarm_status(&swarm.swarm_id, SwarmStatus::Cancelled, Some(now_ts()))
-            .await?;
-        self.store
-            .set_coordinator_wakeup(&swarm.swarm_id, false)
-            .await?;
-        self.interrupt_all_active_members(&swarm.swarm_id).await?;
-        if let Some(active) = self.turns.refresh_active_turn(&coord_session).await? {
-            self.interrupt_turn_checked(&coord_session, &active.identity.turn_id)
-                .await?;
         }
         let reason = request
             .reason
@@ -279,28 +267,28 @@ impl SwarmService {
             .unwrap_or_else(|| {
                 "Swarm cancelled; session history, board, and worktrees preserved.".into()
             });
-        self.store
-            .append_board_post(AppendBoardPostParams {
-                swarm_id: swarm.swarm_id.clone(),
-                sender: "coordinator".into(),
-                recipients: vec!["@all".into()],
-                kind: SwarmBoardPostKind::Cancel,
-                outcome: None,
-                reply_to_seq: None,
-                body: reason.clone(),
-                evidence: None,
-                created_at: now_ts(),
-                wake_coordinator: false,
-            })
-            .await?;
-        let latest = self
-            .store
-            .get_swarm(&swarm.swarm_id)
-            .await?
-            .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound, "Swarm not found."))?;
-        self.publish_swarm_card(&latest, None, Some(reason)).await?;
+        let pending = self.store.request_cancel(&swarm.swarm_id, &reason).await?;
+        self.wake();
+        let stopped = self.settle_cancellation(&pending).await?;
         Ok(SwarmCancelResponse {
-            swarm: latest.to_summary(),
+            swarm: stopped.to_summary(),
         })
+    }
+
+    pub(super) async fn settle_cancellation(
+        &self,
+        swarm: &SwarmRecord,
+    ) -> TalosResult<SwarmRecord> {
+        let coordinator = self
+            .load_required_session(&swarm.coordinator_session_id)
+            .await?;
+        Self::ensure_local_worker(&coordinator)?;
+        // The root session can also have an unrelated user Turn. Only member sessions
+        // are exclusively owned by the Swarm; do not interrupt the root indiscriminately.
+        self.interrupt_all_active_members(&swarm.swarm_id).await?;
+        let stopped = self.store.finish_cancel(&swarm.swarm_id, now_ts()).await?;
+        self.publish_swarm_card(&stopped, None, swarm.cancel_reason.clone())
+            .await?;
+        Ok(stopped)
     }
 }

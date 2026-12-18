@@ -170,6 +170,7 @@ impl SwarmService {
         session: &SessionRecord,
         prompt: String,
     ) -> TalosResult<StartTurnResponse> {
+        Self::ensure_local_worker(session)?;
         let turns = self.turns.clone();
         let record = session.clone();
         let req = build_turn_request(record.id.clone(), prompt);

@@ -96,9 +96,15 @@ impl SwarmService {
         caller: &AgentCaller,
         args: AddMemberArgs,
     ) -> TalosResult<SwarmControlResult> {
-        Self::require_active_swarm(swarm)?;
+        let _admission = self.reconcile_lock.lock().await;
+        let swarm = self
+            .store
+            .get_swarm(&swarm.swarm_id)
+            .await?
+            .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound, "Swarm not found."))?;
+        Self::require_active_swarm(&swarm)?;
         let now = now_ts();
-        if self.is_swarm_budget_exceeded(swarm, now).await? {
+        if self.is_swarm_budget_exceeded(&swarm, now).await? {
             return Err(TalosError::new(
                 ErrorCode::SessionBudgetExceeded,
                 "Swarm token or duration budget has been exceeded.",

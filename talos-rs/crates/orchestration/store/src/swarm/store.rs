@@ -30,8 +30,9 @@ impl SwarmStore {
         let budget = opt_encode_json(params.budget.as_ref(), "swarm budget")?.unwrap_or_default();
         let max_conc = params.max_concurrency.max(1).to_string();
         let created_at = params.created_at.to_string();
+        let baseline = params.coordinator_token_baseline.to_string();
         with_write_tx(&self.storage, async |tx| {
-            let ins = "INSERT INTO swarms (swarm_id, user_id, coordinator_session_id, client_request_id, title, objective, plan_confirmed, status, max_concurrency, budget_json, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, 'pending_confirmation', ?, NULLIF(?, ''), ?) ON CONFLICT(coordinator_session_id, client_request_id) DO NOTHING";
+            let ins = "INSERT INTO swarms (swarm_id, user_id, coordinator_session_id, client_request_id, title, objective, plan_confirmed, status, max_concurrency, budget_json, created_at, coordinator_token_baseline) VALUES (?, ?, ?, ?, ?, ?, 0, 'pending_confirmation', ?, NULLIF(?, ''), ?, ?) ON CONFLICT(coordinator_session_id, client_request_id) DO NOTHING";
             let changed = tx
                 .execute(
                     ins,
@@ -45,6 +46,7 @@ impl SwarmStore {
                         &max_conc,
                         &budget,
                         &created_at,
+                        &baseline,
                     ],
                 )
                 .await?;
@@ -134,7 +136,7 @@ impl SwarmStore {
         let swarm_id = swarm_id.to_owned();
         with_write_tx(&self.storage, async |tx| {
                 tx.execute(
-                    "UPDATE swarms SET plan_confirmed = 1, status = 'active' WHERE swarm_id = ? AND status = 'pending_confirmation' AND plan_preview_json IS NOT NULL",
+                    "UPDATE swarms SET plan_confirmed = 1, status = 'active' WHERE swarm_id = ? AND status = 'pending_confirmation' AND cancel_reason IS NULL AND plan_preview_json IS NOT NULL",
                     &[&swarm_id],
                 )
                 .await?;
@@ -143,7 +145,7 @@ impl SwarmStore {
                     .await?
                     .ok_or_else(|| not_found("Swarm not found."))?;
                 let swarm = parse_swarm_row(&row)?;
-                if swarm.status == SwarmStatus::Active {
+                if swarm.status == SwarmStatus::Active && swarm.cancel_reason.is_none() {
                     return Ok(swarm);
                 }
                 if swarm.status.is_terminal() {
@@ -154,6 +156,46 @@ impl SwarmStore {
                 ))
             })
             .await
+    }
+
+    pub async fn list_pending_cancellations(&self) -> TalosResult<Vec<SwarmRecord>> {
+        self.storage
+            .query("SELECT * FROM swarms WHERE cancel_reason IS NOT NULL", &[])
+            .await?
+            .iter()
+            .map(parse_swarm_row)
+            .collect()
+    }
+
+    pub async fn request_cancel(&self, swarm_id: &str, reason: &str) -> TalosResult<SwarmRecord> {
+        let row = self.storage
+            .query_opt(
+                "UPDATE swarms SET cancel_reason = COALESCE(cancel_reason, ?), coordinator_wakeup_pending = 0
+                 WHERE swarm_id = ? AND status IN ('pending_confirmation', 'active') RETURNING *",
+                &[reason, swarm_id],
+            )
+            .await?
+            .ok_or_else(|| conflict("Swarm no longer accepts cancellation."))?;
+        parse_swarm_row(&row)
+    }
+
+    pub async fn finish_cancel(&self, swarm_id: &str, now: i64) -> TalosResult<SwarmRecord> {
+        let now = now.to_string();
+        with_write_tx(&self.storage, async |tx| {
+            tx.execute(
+                "INSERT INTO swarm_board_posts (swarm_id, seq, sender, recipients_json, kind, body, created_at)
+                 SELECT swarm_id, latest_seq + 1, 'coordinator', ?, 'cancel', cancel_reason, ?
+                 FROM swarms WHERE swarm_id = ? AND cancel_reason IS NOT NULL",
+                &[r#"["@all"]"#, &now, swarm_id],
+            ).await?;
+            let row = tx.query_opt(
+                "UPDATE swarms SET status = 'cancelled', cancel_reason = NULL, closed_at = ?,
+                 latest_seq = latest_seq + 1, last_board_at = ?, coordinator_wakeup_pending = 0
+                 WHERE swarm_id = ? AND cancel_reason IS NOT NULL RETURNING *",
+                &[&now, &now, swarm_id],
+            ).await?.ok_or_else(|| conflict("Swarm has no pending cancellation."))?;
+            parse_swarm_row(&row)
+        }).await
     }
 
     pub async fn update_swarm_status(
@@ -193,6 +235,9 @@ impl SwarmStore {
                     return Err(conflict(
                         "Session already has another active or pending swarm.",
                     ));
+                }
+                if swarm.cancel_reason.is_some() {
+                    return Err(conflict("Swarm cancellation has not settled yet."));
                 }
                 let was_terminal = swarm.status.is_terminal();
                 let next_status = if swarm.plan_confirmed {
@@ -305,8 +350,8 @@ impl SwarmStore {
     ) -> TalosResult<()> {
         let seq = last_read_seq.to_string();
         let clear = if clear_wakeup { "1" } else { "0" };
-        let sql = "UPDATE swarms SET coordinator_last_read_seq = MAX(coordinator_last_read_seq, CAST(? AS INTEGER)), coordinator_wakeup_pending = CASE WHEN ? = '1' THEN 0 ELSE coordinator_wakeup_pending END WHERE swarm_id = ?";
-        self.exec_swarm(sql, &[&seq, clear, swarm_id]).await
+        let sql = "UPDATE swarms SET coordinator_last_read_seq = MAX(coordinator_last_read_seq, CAST(? AS INTEGER)), coordinator_wakeup_pending = CASE WHEN ? = '1' AND latest_seq <= CAST(? AS INTEGER) THEN 0 ELSE coordinator_wakeup_pending END WHERE swarm_id = ?";
+        self.exec_swarm(sql, &[&seq, clear, &seq, swarm_id]).await
     }
 
     pub async fn mark_stall_notified(&self, swarm_id: &str, seq: u64) -> TalosResult<()> {

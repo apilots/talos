@@ -154,6 +154,18 @@ impl SwarmService {
         self.stall_timeout_secs.load(Ordering::Relaxed)
     }
 
+    pub(super) fn ensure_local_worker(
+        session: &talos_store::session::SessionRecord,
+    ) -> TalosResult<()> {
+        if session.execution_node_id == "embedded" {
+            return Ok(());
+        }
+        Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Swarm execution requires the local Worker that owns this session.",
+        ))
+    }
+
     pub(super) fn ensure_executes(&self) -> TalosResult<()> {
         if self.executes {
             Ok(())
@@ -225,6 +237,7 @@ impl SwarmService {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
+        Self::ensure_local_worker(&session)?;
         self.ensure_kernel_provider(&session, None).await?;
         if let Some(existing) = self
             .store
@@ -259,6 +272,7 @@ impl SwarmService {
                     .unwrap_or(DEFAULT_SWARM_MAX_CONCURRENCY)
                     .max(1),
                 budget: request.budget,
+                coordinator_token_baseline: session.usage.tokens.total_tokens,
                 created_at: now_ts(),
             })
             .await?;
@@ -306,6 +320,7 @@ impl SwarmService {
         self.sessions
             .ensure_execution_supported(&coord_session.id)
             .await?;
+        Self::ensure_local_worker(&coord_session)?;
         self.ensure_kernel_provider(&coord_session, None).await?;
         let objective = request.objective;
         let divider_body = swarm

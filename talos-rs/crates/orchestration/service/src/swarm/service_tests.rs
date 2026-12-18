@@ -132,13 +132,16 @@ async fn plan_preview_latch_role_cardinality_visibility_and_swarm_cards() {
         .unwrap_err();
     assert_eq!(add_unconfirmed.error_code(), ErrorCode::Conflict);
 
+    let mut plan = sample_plan_action();
+    if let SwarmManagementAction::PlanPreview {
+        max_concurrency, ..
+    } = &mut plan
+    {
+        *max_concurrency = Some(3);
+    }
     let preview_res = f
         .service
-        .execute_swarm_tool(tool_req(
-            &coord_turn.caller(),
-            "call-plan",
-            sample_plan_action(),
-        ))
+        .execute_swarm_tool(tool_req(&coord_turn.caller(), "call-plan", plan))
         .await
         .unwrap();
     let SwarmControlResult::PlanPreview { swarm: previewed } = preview_res else {
@@ -922,5 +925,75 @@ async fn board_injection_enforces_10k_token_ceiling_and_board_read_advances_curs
 
     v_held.release();
     c2.release();
+    f.service.shutdown_session_swarm().await;
+}
+
+#[test]
+fn swarm_member_paths_distinguish_same_timestamp_bucket_and_normalized_names() {
+    use super::templates::build_swarm_agent_path;
+    let a = "swarm_019c0428111170008000000000000001";
+    let b = "swarm_019c0428111170008000000000000002";
+    let path = build_swarm_agent_path(a, "api-tests").unwrap();
+    assert_ne!(path, build_swarm_agent_path(b, "api-tests").unwrap());
+    assert_ne!(path, build_swarm_agent_path(a, "api_tests").unwrap());
+    assert!(build_swarm_agent_path(a, "abcdefghijklmnopqrstuvwxyz012345").is_ok());
+}
+
+#[tokio::test]
+async fn swarm_budget_counts_only_usage_after_start() {
+    use talos_storage::Storage;
+    use talos_types::{SessionUsage, SwarmBudget};
+
+    let f = SwarmTestFixture::new().await;
+    let alice = Actor::regular("alice");
+    let session_id = "coord-budget-baseline";
+    f.create_primary_session(&alice, session_id).await;
+    let mut usage = SessionUsage::default();
+    usage.tokens.total_tokens = 1_000;
+    f.storage
+        .execute(
+            "UPDATE sessions SET usage_json = ? WHERE session_key = ?",
+            &[&serde_json::to_string(&usage).unwrap(), session_id],
+        )
+        .await
+        .unwrap();
+    let swarm_id = f
+        .service
+        .start_swarm(
+            &alice,
+            SwarmStartRequest {
+                coordinator_session_id: session_id.into(),
+                client_request_id: "budget-start".into(),
+                title: None,
+                objective: "Verify current Swarm only".into(),
+                max_concurrency: None,
+                budget: Some(SwarmBudget {
+                    max_total_tokens: Some(10),
+                    max_duration_seconds: None,
+                }),
+            },
+        )
+        .await
+        .unwrap()
+        .swarm
+        .swarm_id;
+    let record = f.swarm_store.get_swarm(&swarm_id).await.unwrap().unwrap();
+    let swarm = f.service.installed_swarm().unwrap();
+    assert!(!swarm
+        .is_swarm_budget_exceeded(&record, record.created_at)
+        .await
+        .unwrap());
+    usage.tokens.total_tokens += 11;
+    f.storage
+        .execute(
+            "UPDATE sessions SET usage_json = ? WHERE session_key = ?",
+            &[&serde_json::to_string(&usage).unwrap(), session_id],
+        )
+        .await
+        .unwrap();
+    assert!(swarm
+        .is_swarm_budget_exceeded(&record, record.created_at)
+        .await
+        .unwrap());
     f.service.shutdown_session_swarm().await;
 }

@@ -123,7 +123,19 @@ async fn board_append_allocates_atomic_monotonic_seq_and_tracks_sender_and_wakeu
     );
 
     store
-        .mark_coordinator_read("swarm-1", 3, true)
+        .mark_coordinator_read("swarm-1", 2, true)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .get_swarm("swarm-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .coordinator_wakeup_pending
+    );
+    store
+        .mark_coordinator_read("swarm-1", 4, true)
         .await
         .unwrap();
     store
@@ -132,7 +144,7 @@ async fn board_append_allocates_atomic_monotonic_seq_and_tracks_sender_and_wakeu
         .unwrap();
     store.mark_stall_notified("swarm-1", 4).await.unwrap();
     let updated = store.get_swarm("swarm-1").await.unwrap().unwrap();
-    assert_eq!(updated.coordinator_last_read_seq, 3);
+    assert_eq!(updated.coordinator_last_read_seq, 4);
     assert!(!updated.coordinator_wakeup_pending);
     assert_eq!(updated.stall_notified_seq, Some(4));
 

@@ -25,7 +25,13 @@ impl SwarmService {
         open_blockers: Vec<String>,
         evidence: Option<SwarmEvidence>,
     ) -> TalosResult<SwarmControlResult> {
-        Self::require_active_swarm(swarm)?;
+        let _admission = self.reconcile_lock.lock().await;
+        let swarm = self
+            .store
+            .get_swarm(&swarm.swarm_id)
+            .await?
+            .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound, "Swarm not found."))?;
+        Self::require_active_swarm(&swarm)?;
         if summary.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,

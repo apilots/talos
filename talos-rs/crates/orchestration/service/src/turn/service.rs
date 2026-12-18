@@ -55,7 +55,7 @@ pub(crate) struct TurnService {
     pub(super) execution: AgentExecutionDriver,
     automation:
         Arc<std::sync::OnceLock<Arc<crate::automation::goal_loop::SessionAutomationService>>>,
-    pub(crate) swarm: Arc<std::sync::OnceLock<Arc<crate::swarm::SwarmService>>>,
+    pub(crate) swarm: Arc<std::sync::OnceLock<std::sync::Weak<crate::swarm::SwarmService>>>,
     profile_store: Arc<dyn ProfileStore>,
     message_queue: SessionMessageQueueService,
     base_config: TalosConfig,
