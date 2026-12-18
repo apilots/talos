@@ -13,7 +13,6 @@ test-support = []
 async-trait.workspace = true
 chrono.workspace = true
 sha2 = "0.10"
-serde.workspace = true
 talos-agent-api.workspace = true
 talos-agent-store.workspace = true
 talos-auth.workspace = true

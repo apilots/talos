@@ -6355,7 +6355,6 @@ version = "0.1.23-SNAPSHOT"
 dependencies = [
  "async-trait",
  "chrono",
- "serde",
  "sha2 0.10.9",
  "talos-agent-api",
  "talos-agent-store",
@@ -7167,7 +7166,6 @@ dependencies = [
  "talos-error",
  "talos-file-preview",
  "talos-fs",
- "talos-guard-task",
  "talos-logging",
  "talos-mcp",
  "talos-plugin",
