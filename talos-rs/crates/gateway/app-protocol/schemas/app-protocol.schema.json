@@ -24000,6 +24000,33 @@
     "subscribe_timeline_response": {
       "$ref": "#/definitions/SubscribeTimelineResponse"
     },
+    "swarm_board_list_response": {
+      "$ref": "#/definitions/SwarmBoardListResponse"
+    },
+    "swarm_cancel_response": {
+      "$ref": "#/definitions/SwarmCancelResponse"
+    },
+    "swarm_confirm_response": {
+      "$ref": "#/definitions/SwarmConfirmResponse"
+    },
+    "swarm_get_response": {
+      "$ref": "#/definitions/SwarmGetResponse"
+    },
+    "swarm_list_response": {
+      "$ref": "#/definitions/SwarmListResponse"
+    },
+    "swarm_member_model_response": {
+      "$ref": "#/definitions/SwarmMemberModelResponse"
+    },
+    "swarm_message_member_response": {
+      "$ref": "#/definitions/SwarmMessageMemberResponse"
+    },
+    "swarm_resume_response": {
+      "$ref": "#/definitions/SwarmResumeResponse"
+    },
+    "swarm_start_response": {
+      "$ref": "#/definitions/SwarmStartResponse"
+    },
     "timeline_event": {
       "$ref": "#/definitions/TimelineEvent"
     },
@@ -24194,6 +24221,15 @@
     "submit_turn_input_response",
     "subscribe_timeline_request",
     "subscribe_timeline_response",
+    "swarm_board_list_response",
+    "swarm_cancel_response",
+    "swarm_confirm_response",
+    "swarm_get_response",
+    "swarm_list_response",
+    "swarm_member_model_response",
+    "swarm_message_member_response",
+    "swarm_resume_response",
+    "swarm_start_response",
     "timeline_event",
     "timeline_recovery_response",
     "trajectory_capabilities_response",
