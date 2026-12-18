@@ -544,6 +544,8 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     let worker = TalosWorker::build(config.clone(), worker_resources())
         .await
         .unwrap();
+    // Recovery phases are driven explicitly rather than by background delivery scans.
+    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let target =
         seed_primary_session(&worker, "target-crash", "default", "alice", "seed", true).await;
     let store = worker.execution_store();
@@ -618,6 +620,7 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     let restarted = TalosWorker::build(config.clone(), worker_resources())
         .await
         .unwrap();
+    restarted.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let outcome = restarted
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
             delivery_id: d1.delivery_id.clone(),
@@ -665,6 +668,7 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     let restarted = TalosWorker::build(config.clone(), worker_resources())
         .await
         .unwrap();
+    restarted.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let lost_ack_recovered = restarted
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
             delivery_id: d1.delivery_id.clone(),
@@ -803,6 +807,7 @@ async fn crash_before_commit_expired_ttl_and_lost_ack_after_commit_preserve_same
     let restarted2 = TalosWorker::build(config, worker_resources())
         .await
         .unwrap();
+    restarted2.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let after_midturn_crash = restarted2
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
             delivery_id: d2.delivery_id,

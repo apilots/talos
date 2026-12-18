@@ -392,6 +392,8 @@ async fn permission_change_between_preparation_and_exclusive_binding_rejects_wit
     let home = tempfile::tempdir().unwrap();
     let cfg = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
     let worker = TalosWorker::build(cfg, worker_resources()).await.unwrap();
+    // This test controls preparation and submission across an interleaved Turn.
+    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let target = seed_primary_session(
         &worker,
