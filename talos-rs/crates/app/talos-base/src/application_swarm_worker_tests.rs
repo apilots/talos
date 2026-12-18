@@ -32,24 +32,33 @@ async fn exercise(transport: AgentNodeTransport) {
     } = start_registered(transport).await;
     let dir = _home.path().join("project");
     std::fs::create_dir(&dir).unwrap();
-    tokio::time::timeout(Duration::from_secs(15), async {
-        while runtime
-            .gateway
-            .list_skills(
-                &actor,
-                SkillsListRequest {
-                    node_id: Some(node_id.clone()),
-                    include_disabled: false,
-                },
-            )
-            .await
-            .is_err()
-        {
+    let dir = dir.canonicalize().unwrap();
+    let mut last_error = None;
+    let ready = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            match runtime
+                .gateway
+                .list_skills(
+                    &actor,
+                    SkillsListRequest {
+                        node_id: Some(node_id.clone()),
+                        include_disabled: false,
+                    },
+                )
+                .await
+            {
+                Ok(_) => break,
+                Err(error) => last_error = Some(error),
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
-    .await
-    .expect("independently registered Worker ready");
+    .await;
+    assert!(
+        ready.is_ok(),
+        "independently registered Worker not ready: {}",
+        last_error.map_or_else(|| "no response".into(), |error| error.to_string())
+    );
 
     let id = uuid::Uuid::new_v4().to_string();
     let case = uuid::Uuid::new_v4().simple().to_string();
@@ -70,7 +79,7 @@ async fn exercise(transport: AgentNodeTransport) {
                 model_selection: None,
                 user_permission_mode: Some(UserPermissionMode::FullAccess),
                 project_id: None,
-                current_directory: Some(dir.clone()),
+                current_directory: (phase == "seed").then(|| dir.clone()),
                 client_request_id: Some(uuid::Uuid::new_v4().to_string()),
             },
             None,
