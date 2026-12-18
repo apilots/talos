@@ -26,8 +26,15 @@ async fn cancel_user_turn(
             retryable: false,
         }),
     });
-    crate::test_worker::seed_worker_events(service.sessions.as_ref(), store, journal, events, None)
-        .await;
+    crate::test_worker::seed_worker_events(
+        (service.access.coordinator(), &service.test_worker),
+        service.sessions.as_ref(),
+        store,
+        journal,
+        events,
+        None,
+    )
+    .await;
     service
         .turns
         .reconcile_worker_events("alice")

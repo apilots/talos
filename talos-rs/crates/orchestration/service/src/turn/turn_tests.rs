@@ -179,17 +179,14 @@ async fn test_service_with_storage(
         .unwrap()
         .install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
     *agent_execution.worker_store.lock().unwrap() = Some(journal);
-    (
-        TurnService::new(
-            AgentExecutionDriver::new(coordinator, store.clone(), event_service.clone(), sessions),
-            profile_store,
-            config,
-            Arc::new(agent_protocol::NodeAdmissionGates::default()),
-        ),
-        event_service,
-        store,
-        message_queue,
-    )
+    *agent_execution.worker.lock().unwrap() = Arc::downgrade(&worker);
+    let service = TurnService::new(
+        AgentExecutionDriver::new(coordinator, store.clone(), event_service.clone(), sessions),
+        profile_store,
+        config,
+        Arc::new(agent_protocol::NodeAdmissionGates::default()),
+    );
+    (service, event_service, store, message_queue)
 }
 
 async fn insert_pending_dynamic_action(store: &DatabaseSessionStore, item_id: Option<&str>) {
@@ -374,7 +371,9 @@ async fn seed_worker_fixture(
     events: Vec<CanonicalAgentEvent>,
 ) {
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    let worker = execution.worker.lock().unwrap().upgrade().unwrap();
     crate::test_worker::seed_worker_events(
+        (service.execution.coordinator.as_ref(), &worker),
         service.execution.sessions.as_ref(),
         product,
         journal.as_ref(),

@@ -625,7 +625,21 @@ async fn reset_clears_the_complete_session_history_summary() {
 async fn model_selection_change_preserves_usage() {
     let mut config = config_with_model("anthropic", "model-a");
     config.llm.anthropic.models.push(provider_model("model-b"));
-    let (service, session) = session_with_usage(config).await;
+    use crate::test_support::recording_provider::{
+        RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
+    };
+    let (mut service, session) = session_with_usage(config.clone()).await;
+    let (coordinator, _journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+        crate::test_support::with_environment(Arc::new(RecordingAgentCoordinator), config.clone())
+            .await,
+        RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
+        Default::default(),
+        crate::SessionMessageQueueService::new(10).unwrap(),
+        config,
+        Default::default(),
+    )
+    .await;
+    service.coordinator = coordinator;
     service
         .patch_session(
             session.clone(),

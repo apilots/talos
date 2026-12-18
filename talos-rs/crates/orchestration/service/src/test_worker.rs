@@ -21,8 +21,9 @@ pub(crate) enum AdmissionFault {
     },
 }
 
-pub(crate) type WorkerSlot =
-    Arc<std::sync::OnceLock<talos_worker::agent::automation::test_support::AutomationWorker>>;
+pub(crate) type WorkerHandle =
+    std::sync::OnceLock<talos_worker::agent::automation::test_support::AutomationWorker>;
+pub(crate) type WorkerSlot = Arc<WorkerHandle>;
 
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
     worker: WorkerSlot,
@@ -328,13 +329,40 @@ async fn durable_worker<P: talos_agent::AgentProvider>(
 
 /// Write an explicit fixture source into the Worker before projecting its committed page.
 pub(crate) async fn seed_worker_events(
+    worker: (&dyn AgentCoordinator, &WorkerSlot),
     sessions: &crate::session::SessionService,
     product: &talos_store::session::DatabaseSessionStore,
     journal: &talos_agent_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) -> Vec<talos_store::session::AgentEventRecord> {
-    seed_worker_events_with_origin(sessions, product, journal, events, continuation, None).await
+    let waiting = events
+        .last()
+        .filter(|event| {
+            matches!(
+                event.payload,
+                talos_agent_api::AgentEventPayload::WaitingForInput(_)
+            )
+        })
+        .map(|event| event.identity.clone());
+    let projected =
+        seed_worker_events_with_origin(sessions, product, journal, events, continuation, None)
+            .await;
+    if let Some(identity) = waiting {
+        let (coordinator, slot) = worker;
+        let scope = journal
+            .session_scope(&identity.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        coordinator.session_harness(&scope).await.unwrap();
+        slot.get()
+            .unwrap()
+            .seed_waiting_marker(&identity)
+            .await
+            .unwrap();
+    }
+    projected
 }
 
 pub(crate) async fn seed_worker_events_with_origin(
@@ -492,11 +520,12 @@ pub(crate) async fn seed_running_worker(
     identity: talos_agent_api::AgentTurnRef,
     message: talos_agent_api::AgentMessage,
 ) {
-    seed_worker_events(
+    seed_worker_events_with_origin(
         sessions,
         product,
         journal,
         crate::test_support::canonical_user_admission(identity, message, 1, true),
+        None,
         None,
     )
     .await;

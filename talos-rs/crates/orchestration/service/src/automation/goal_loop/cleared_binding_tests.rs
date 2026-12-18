@@ -116,6 +116,7 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
         }),
     );
     crate::test_worker::seed_worker_events(
+        (service.access.coordinator(), &service.test_worker),
         service.sessions.as_ref(),
         &store,
         &journal,

@@ -163,6 +163,63 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
         .unwrap()
         .unwrap();
     assert!(state.active_turn.is_none());
+    // A fabricated root cannot supply tree authority.
+    let attempt = harness.start(child.clone()).await.unwrap();
+    assert!(attempt
+        .admission
+        .permit
+        .consume()
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    let store = worker.execution_store();
+    assert!(store
+        .session_scope("ordinary-child")
+        .await
+        .unwrap()
+        .is_none());
+
+    // A legacy directory may contain an ordinary parent without a journal.
+    // Import that topology under an admitted root, retaining the absent parent scope.
+    let mut root = run(&worker, "default", "root");
+    root.context.working_directory = None;
+    admit(harness.as_ref(), root.clone()).await;
+    let path = AgentPath::root().join("parent").unwrap();
+    let parent = AgentTurnRef::new("ordinary-root", "turn-parent");
+    let child_path = path.join("child").unwrap();
+    let entry = |id: &str, path, parent| agent_protocol::ChildSession {
+        subagent: talos_types::SubagentRef {
+            session_id: id.into(),
+            path,
+            parent,
+        },
+        agent_id: "default".into(),
+        model_selection: None,
+        created_at: 1,
+        last_activity: 1,
+    };
+    store
+        .import_subagents(
+            &root.context.session,
+            None,
+            vec![
+                entry(&parent.session_id, path, root.context.identity()),
+                entry("ordinary-child", child_path.clone(), parent.clone()),
+            ],
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .session_scope(&parent.session_id)
+        .await
+        .unwrap()
+        .is_none());
+    child.context.tree_identity = SessionTreeIdentity::Subagent {
+        parent,
+        tree_root_session_id: root.context.session.session_id,
+        path: child_path,
+    };
     admit(harness.as_ref(), child).await;
     worker.shutdown().await.unwrap();
 }

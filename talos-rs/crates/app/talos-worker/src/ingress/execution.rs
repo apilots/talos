@@ -371,6 +371,38 @@ impl WorkerExecution {
         }
     }
 
+    /// Reproduce the causal marker for a fixture that wrote its waiting
+    /// checkpoint directly to the journal instead of executing a provider.
+    #[cfg(feature = "test-support")]
+    pub(crate) async fn seed_waiting_marker(
+        &self,
+        identity: &talos_agent_api::AgentTurnRef,
+        peer: &str,
+    ) -> TalosResult<()> {
+        let store = self.execution_store.as_ref().expect("fixture journal");
+        let scope = store
+            .session_scope(&identity.session_id)
+            .await?
+            .expect("fixture Session");
+        let state = store.execution_state(&scope).await?.expect("fixture state");
+        assert_eq!(
+            store.active_turn_state(&identity.session_id).await?,
+            Some((
+                identity.clone(),
+                talos_agent_api::ActiveTurnState::WaitingForInput
+            ))
+        );
+        let mut reservation = self.session_gate.reserve(
+            &scope,
+            identity,
+            peer,
+            &state.history_cursor,
+            session_gate::RunAdmission::NewTurn,
+        )?;
+        reservation.consuming(identity)?;
+        self.session_gate.cleaned(identity)
+    }
+
     #[cfg(feature = "test-support")]
     pub fn test_harness(
         self,

@@ -13,6 +13,9 @@ impl AutomationWorker {
     pub(crate) fn new(worker: WorkerExecution, auth: NodeAuth, peer: String) -> Self {
         Self { worker, auth, peer }
     }
+    pub async fn seed_waiting_marker(&self, identity: &AgentTurnRef) -> TalosResult<()> {
+        self.worker.seed_waiting_marker(identity, &self.peer).await
+    }
     pub fn install(&self, skills: Arc<dyn AutomationSkillResolver>) {
         let journal = self.worker.execution_store.clone().unwrap();
         assert!(self

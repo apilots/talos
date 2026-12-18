@@ -958,6 +958,7 @@ async fn seed_worker_fixture(
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {
     crate::test_worker::seed_worker_events(
+        (service.access.coordinator(), &service.test_worker),
         service.sessions.as_ref(),
         product,
         journal,
