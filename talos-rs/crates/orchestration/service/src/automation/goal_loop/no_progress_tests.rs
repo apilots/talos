@@ -31,7 +31,13 @@ async fn append_tool_call(
                 .into(),
                 name: name.into(),
                 arguments: AgentToolCallArguments::Complete {
-                    value: serde_json::json!({}).into(),
+                    // Completed blocks and messages together exceed a replay page,
+                    // while each individual event remains valid.
+                    value: if name == "Read" {
+                        serde_json::json!({"path":"x".repeat(agent_protocol::MAX_EXECUTION_PAGE_BYTES / 2)}).into()
+                    } else {
+                        serde_json::json!({}).into()
+                    },
                 },
                 progress: vec![],
             }),

@@ -106,6 +106,7 @@ impl AgentHarness for RemoteAgentClient {
         Box::pin(async move {
             self.check_agent(&context.session.agent_id)?;
             let caller = self.execution_caller(&context.session, None, context.project_id.clone());
+            let transport_error = queue_transport_error(&command);
             let request = pb::MessageQueueRequest {
                 auth: Some(node_pb::encode_auth(self.auth.clone())),
                 caller: Some(caller),
@@ -117,7 +118,8 @@ impl AgentHarness for RemoteAgentClient {
                 self.transport.message_queue(rpc_request(request, wait)),
                 wait,
             )
-            .await?
+            .await
+            .map_err(transport_error)?
             .into_inner();
             match response.result.ok_or_else(invalid_response)? {
                 pb::message_queue_response::Result::Reply(reply) => decode_queue_reply(reply),
@@ -415,4 +417,35 @@ impl AgentHarness for RemoteAgentClient {
     fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(self.run_shutdown(timeout))
     }
+}
+
+fn queue_transport_error(
+    command: &agent_protocol::QueueCommand,
+) -> impl FnOnce(TalosError) -> TalosError + use<> {
+    use agent_protocol::QueueCommand::{Add, Start, Steer};
+    let admission = matches!(command, Start { .. } | Steer { .. } | Add(_));
+    move |error| {
+        if admission {
+            agent_protocol::AgentAdmissionUnconfirmed::wrap(error)
+        } else {
+            error
+        }
+    }
+}
+
+#[test]
+fn remote_steer_delivery_failure_preserves_command_lease() {
+    use agent_protocol::{AgentAdmissionUnconfirmed, QueueCommand};
+    let lost = || TalosError::new(ErrorCode::Timeout, "reply lost");
+    let steer = QueueCommand::Steer {
+        message_id: "input".into(),
+        turn_id: "turn".into(),
+        command: None,
+    };
+    assert!(AgentAdmissionUnconfirmed::contains(&queue_transport_error(
+        &steer
+    )(lost())));
+    assert!(!AgentAdmissionUnconfirmed::contains(
+        &queue_transport_error(&QueueCommand::List)(lost())
+    ));
 }

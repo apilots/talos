@@ -24,11 +24,16 @@ impl DatabaseAutomationStore {
         Self { storage }
     }
 
-    pub async fn list_binding(&self, owner: &str, node: &str) -> TalosResult<Option<String>> {
+    pub async fn list_binding(
+        &self,
+        owner: &str,
+        node: &str,
+        excluded: Option<&str>,
+    ) -> TalosResult<Option<String>> {
         let rows = self.storage.query(
             "SELECT session_key FROM sessions WHERE user_id=? AND execution_node_id=?
-            AND execution_architecture='worker' AND NULLIF(parent_session_id,'') IS NULL ORDER BY session_key LIMIT 1",
-            &[owner, node],
+            AND execution_architecture='worker' AND NULLIF(parent_session_id,'') IS NULL AND session_key<>? ORDER BY last_activity DESC,session_key LIMIT 1",
+            &[owner, node,excluded.unwrap_or_default()],
         ).await?;
         Ok(rows.first().and_then(|row| row.get_string("session_key")))
     }

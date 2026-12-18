@@ -18,6 +18,9 @@ mod record;
 pub trait SessionStore: Send + Sync {
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()>;
 
+    async fn child_tree_imported(&self, root: &SessionRecord) -> TalosResult<bool>;
+    async fn acknowledge_child_tree(&self, root: &SessionRecord) -> TalosResult<()>;
+
     async fn project_child_sessions(
         &self,
         root: &SessionRecord,
@@ -392,6 +395,13 @@ impl SessionStore for DatabaseSessionStore {
         transaction.commit().await
     }
 
+    async fn child_tree_imported(&self, root: &SessionRecord) -> TalosResult<bool> {
+        self.storage.exists("SELECT 1 FROM sessions WHERE session_key=? AND user_id=? AND execution_node_id=? AND workspace_id=? AND child_tree_imported=1", &[&root.id,&root.user_id,&root.execution_node_id,&root.workspace_id]).await
+    }
+    async fn acknowledge_child_tree(&self, root: &SessionRecord) -> TalosResult<()> {
+        self.storage.execute("UPDATE sessions SET child_tree_imported=1 WHERE session_key=? AND user_id=? AND execution_node_id=? AND workspace_id=?", &[&root.id,&root.user_id,&root.execution_node_id,&root.workspace_id]).await?;
+        Ok(())
+    }
     async fn project_child_sessions(
         &self,
         root: &SessionRecord,

@@ -142,17 +142,9 @@ impl SessionAutomationService {
                     {
                         return Err(conflict());
                     }
-                    self.declarations
-                        .lock()
-                        .expect("automation declarations")
-                        .insert(
-                            turn_key(&caller.turn_ref()),
-                            Declaration::Goal {
-                                goal_id,
-                                revision: objective_revision,
-                                evidence,
-                            },
-                        );
+                    self.store
+                        .record_goal_evidence(&caller.turn_ref(), &evidence)
+                        .await?;
                     effect = AutomationEffect::PendingSettlement;
                 }
                 GoalAction::Edit {

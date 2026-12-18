@@ -89,10 +89,10 @@ async fn exercise(remote: bool) {
             )
             .unwrap()
     };
-    let context = context(AgentTurnRef::new("autonomous", ""));
+    let initial = context(AgentTurnRef::new("autonomous", ""));
     let reply = client
         .automation(
-            context,
+            initial,
             WorkerAutomationCommand {
                 owner: "user-1".into(),
                 action: WorkerAutomationAction::Execute(AutomationAction::Goal {
@@ -110,8 +110,38 @@ async fn exercise(remote: bool) {
         crate::agent::automation::next_due_at(&reply.snapshot),
         Some(goal.created_at + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS)
     );
-    drop(client);
     let service = host.execution.automation_service().unwrap();
+    if !remote {
+        // Exercise an idle settings change and generation reset without
+        // deleting the definition or manually scheduling its next Turn.
+        let mut changed = context(AgentTurnRef::new("autonomous", ""));
+        changed.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
+        client
+            .message_queue(
+                changed.clone(),
+                agent_protocol::QueueCommand::RefreshBinding,
+            )
+            .await
+            .unwrap();
+        let saved = service
+            .store
+            .binding("autonomous")
+            .await
+            .unwrap()
+            .unwrap()
+            .1;
+        assert_eq!(saved.permission_mode, changed.permission_mode);
+        client
+            .clear_session(changed.session, Default::default())
+            .await
+            .unwrap();
+        assert!(store
+            .active_turn_state("autonomous")
+            .await
+            .unwrap()
+            .is_none());
+    }
+    drop(client);
     assert_eq!(
         service.store.active_goal_sessions().await.unwrap(),
         ["autonomous"]
@@ -139,6 +169,21 @@ async fn exercise(remote: bool) {
     .expect("Worker should schedule without any further request");
     assert!(
         matches!(store.turn_automation_origin(&identity).await.unwrap().unwrap().origin,AutomationTurnOrigin::Goal{goal_id,..} if goal_id==goal.id)
+    );
+    let peer = service
+        .store
+        .binding("autonomous")
+        .await
+        .unwrap()
+        .unwrap()
+        .3;
+    assert_eq!(
+        host.execution
+            .durable_state(&context(identity.clone()).session)
+            .await
+            .unwrap()
+            .coordinator_id,
+        Some(peer)
     );
     host.finished.cancel();
     provider.release.notify_one();

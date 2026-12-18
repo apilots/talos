@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use agent_protocol::{AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
+use agent_protocol::{AgentRunIntent, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
 use talos_agent_api::{
     AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics, AgentStopReason,
     AgentTurnRef, AgentUserInput,
@@ -74,11 +74,23 @@ impl Default for SessionScanPolicy {
 
 struct TurnSubmission {
     input: AgentUserInput,
-    retry_of_message_id: Option<String>,
+    intent: AgentRunIntent,
     git_placement: Option<talos_types::GitPlacement>,
 }
 
 impl TurnService {
+    /// The journal reader may discover Worker-started children. Keep the link
+    /// weak so background delivery cannot retain a stopped product runtime.
+    pub(crate) fn shared(self) -> Arc<Self> {
+        let service = Arc::new(self);
+        assert!(service
+            .execution
+            .child_observer
+            .set(Arc::downgrade(&service))
+            .is_ok());
+        service
+    }
+
     pub(crate) fn begin_execution_drain(&self) {
         self.execution.begin_delivery_drain();
     }
@@ -312,7 +324,7 @@ impl TurnService {
             session,
             TurnSubmission {
                 input: request.input,
-                retry_of_message_id: None,
+                intent: AgentRunIntent::Start,
                 git_placement: request.git_placement,
             },
             None,
@@ -348,9 +360,10 @@ impl TurnService {
         // Keep the same file lock from recovery through new execution.
         let ownership = async {
             let ownership = self.pin_session(&session.id)?;
-            if ownership.is_some() && submission.retry_of_message_id.is_none() {
+            if ownership.is_some() && submission.intent == AgentRunIntent::Start {
                 self.recover_if_orphan(&session).await?;
             }
+            self.import_before_admission(&session).await?;
             Ok(ownership)
         }
         .await;
@@ -423,12 +436,10 @@ impl TurnService {
                 }
             }
         }
-        let validation = match submission.retry_of_message_id.as_deref() {
-            Some(retry_of_message_id) => {
-                self.validate_retry_attempt(&session, retry_of_message_id)
-                    .await
-            }
-            None => self.reject_active_turn(&session_id).await,
+        let validation = if matches!(submission.intent, AgentRunIntent::Retry { .. }) {
+            self.preflight_projected_turn(&session).await
+        } else {
+            self.reject_active_turn(&session_id).await
         };
         if let Err(error) = validation {
             self.release_command(command_lease.take()).await;
@@ -474,22 +485,12 @@ impl TurnService {
                 automation_origin: None,
                 context,
                 input,
-                intent: agent_protocol::AgentRunIntent::Start,
+                intent: submission.intent,
             })
         };
-        let subagent_limit = matches!(
-            session.tree_identity,
-            talos_store::session::SessionTreeIdentity::Subagent { .. }
-        )
-        .then_some(self.base_config.agent.subagent_admission.max_active_turns);
         let execution_result = self
             .execution
-            .start(
-                identity.clone(),
-                prepare,
-                command_lease.clone(),
-                subagent_limit,
-            )
+            .start(identity.clone(), prepare, command_lease.clone())
             .await
             .map_err(|error| {
                 if placement_completed {
@@ -554,8 +555,6 @@ impl TurnService {
                 };
                 let readiness = async {
                     let _ownership = self.pin_session(&session.id)?;
-                    self.validate_retry_attempt(&session, &request.retry_of_message_id)
-                        .await?;
                     nodes
                         .acquire_managed_worker(actor, &session.execution_node_id)
                         .await?;
@@ -573,59 +572,15 @@ impl TurnService {
             session,
             TurnSubmission {
                 input: request.input,
-                retry_of_message_id: Some(request.retry_of_message_id),
+                intent: AgentRunIntent::Retry {
+                    retry_of_message_id: request.retry_of_message_id,
+                },
                 git_placement: None,
             },
             Some(idempotency_key),
             prepared,
         )
         .await
-    }
-
-    async fn validate_retry_attempt(
-        &self,
-        session: &SessionRecord,
-        retry_of_message_id: &str,
-    ) -> TalosResult<()> {
-        let session_id = &session.id;
-        self.preflight_projected_turn(session).await?;
-        if self.canonical_active_turn(session_id).await?.is_some() {
-            return Err(TalosError::new(talos_error::ErrorCode::ActiveTurnRunning,
-                "The original turn is still active; reconnect to the existing event stream instead."
-                    .to_string(),
-            ));
-        }
-        let terminal = self
-            .execution
-            .execution_store
-            .get_agent_terminal_event_by_initial_message(session_id, retry_of_message_id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::RetrySourceMismatch,
-                    "retry_of_message_id does not identify the initial message of a terminal turn."
-                        .to_string(),
-                )
-            })?;
-        match terminal.event.payload {
-            talos_agent_api::AgentEventPayload::TurnCompleted(_) => Err(TalosError::new(
-                talos_error::ErrorCode::RetrySourceCompleted,
-                "The original turn has already completed; refresh session history instead."
-                    .to_string(),
-            )),
-            talos_agent_api::AgentEventPayload::TurnFailed(_) => Ok(()),
-            talos_agent_api::AgentEventPayload::TurnStarted(_)
-            | talos_agent_api::AgentEventPayload::MessageStarted(_)
-            | talos_agent_api::AgentEventPayload::MessageBlockStarted(_)
-            | talos_agent_api::AgentEventPayload::MessageBlockDelta(_)
-            | talos_agent_api::AgentEventPayload::MessageBlockCompleted(_)
-            | talos_agent_api::AgentEventPayload::MessageSnapshot(_)
-            | talos_agent_api::AgentEventPayload::MessageCompleted(_)
-            | talos_agent_api::AgentEventPayload::WaitingForInput(_)
-            | talos_agent_api::AgentEventPayload::MetricsUpdated(_) => Err(TalosError::internal(
-                "terminal Agent event query returned a nonterminal fact",
-            )),
-        }
     }
 
     pub(crate) async fn recover_if_orphan(&self, session: &SessionRecord) -> TalosResult<()> {

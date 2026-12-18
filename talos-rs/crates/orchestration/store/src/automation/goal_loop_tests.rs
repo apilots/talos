@@ -6,13 +6,13 @@ async fn legacy_automation_handoff_is_owner_scoped_and_wake_is_independent() {
     let (storage, session, store) = managed_session().await;
     assert_eq!(
         store
-            .list_binding(&session.user_id, "unrelated")
+            .list_binding(&session.user_id, "unrelated", None)
             .await
             .unwrap(),
         None
     );
     let bindings = vec![store
-        .list_binding(&session.user_id, &session.execution_node_id)
+        .list_binding(&session.user_id, &session.execution_node_id, None)
         .await
         .unwrap()
         .unwrap()];

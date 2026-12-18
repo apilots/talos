@@ -1,7 +1,7 @@
 //! Resolve an authenticated file owner before forwarding any operation.
 use super::{unavailable, FileGateway};
 use talos_auth::Actor;
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_types::{FileListRequest, FileScope};
 
 const LOCAL: &str = "embedded";
@@ -15,7 +15,21 @@ impl FileGateway {
         Ok(node)
     }
 
-    pub(super) async fn record(&self, actor: &Actor, id: &str, node: &str) -> TalosResult<()> {
+    // Existing records are protected by the Manager's account and project
+    // checks. This grants neither embedded execution nor new uploads.
+    pub(super) async fn catalog(&self, actor: &Actor, node: String) -> TalosResult<String> {
+        if node == LOCAL && self.local.is_some() {
+            return Ok(node);
+        }
+        self.authorized(actor, node).await
+    }
+
+    pub(in crate::service) async fn record(
+        &self,
+        actor: &Actor,
+        id: &str,
+        node: &str,
+    ) -> TalosResult<()> {
         if node != LOCAL {
             self.routes
                 .as_ref()
@@ -26,16 +40,7 @@ impl FileGateway {
         Ok(())
     }
 
-    pub(super) async fn owner(&self, actor: &Actor, id: &str) -> TalosResult<String> {
-        self.owner_except(actor, id, None).await
-    }
-
-    pub(super) async fn owner_except(
-        &self,
-        actor: &Actor,
-        id: &str,
-        excluded: Option<&str>,
-    ) -> TalosResult<String> {
+    pub(in crate::service) async fn owner(&self, actor: &Actor, id: &str) -> TalosResult<String> {
         let recorded = match &self.routes {
             Some(routes) => routes.owner(&actor.user_id, id).await?,
             None => None,
@@ -44,11 +49,8 @@ impl FileGateway {
             .as_deref()
             .or(actor.selected_computer.as_deref())
             .unwrap_or(LOCAL);
-        if excluded == Some(node) {
-            return Err(TalosError::new(
-                ErrorCode::ResourceNotFound,
-                "File unavailable.",
-            ));
+        if recorded.is_some() {
+            return self.catalog(actor, node.to_owned()).await;
         }
         self.authorized(actor, node.to_owned()).await
     }
@@ -78,7 +80,10 @@ impl FileGateway {
         request: &FileListRequest,
     ) -> TalosResult<Vec<(String, Vec<String>)>> {
         let project = match request.scope.as_ref() {
-            Some(scope @ FileScope::Project { .. }) => Some(self.destination(actor, scope).await?),
+            Some(FileScope::Project { project_id }) => {
+                let project = self.access.get_project(actor, project_id).await?;
+                Some(self.catalog(actor, project.execution_node_id).await?)
+            }
             _ => None,
         };
         if let Some(id) = &request.session_id {
@@ -96,7 +101,7 @@ impl FileGateway {
                     }
                 }
                 for (node, files) in groups {
-                    let node = self.authorized(actor, node).await?;
+                    let node = self.catalog(actor, node).await?;
                     for batch in files.chunks(agent_protocol::managed_files::MAX_FILE_REFERENCES) {
                         targets.push((node.clone(), batch.to_vec()));
                     }
@@ -106,15 +111,20 @@ impl FileGateway {
         }
         let nodes = match project {
             // Legacy project uploads can remain in the embedded Manager.
-            Some(node)
-                if node != LOCAL
-                    && self.local.is_some()
-                    && self.access.ensure_worker_access(actor, LOCAL).await.is_ok() =>
-            {
+            Some(node) if node != LOCAL && self.local.is_some() => {
                 vec![LOCAL.to_owned(), node]
             }
             Some(node) => vec![node],
-            None => vec![self.destination(actor, &FileScope::Personal).await?],
+            None => vec![
+                self.catalog(
+                    actor,
+                    actor
+                        .selected_computer
+                        .clone()
+                        .unwrap_or_else(|| LOCAL.to_owned()),
+                )
+                .await?,
+            ],
         };
         Ok(nodes.into_iter().map(|node| (node, Vec::new())).collect())
     }

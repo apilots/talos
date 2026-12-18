@@ -99,7 +99,7 @@ pub struct TalosService {
     pub account: AccountService,
     pub nodes: crate::ProductNodeAccess,
     pub profile: ProfileService,
-    turns: TurnService,
+    turns: Arc<TurnService>,
     pub events: TimelineSubscriptionService,
     history: SessionHistoryService,
     #[cfg(test)]
@@ -217,7 +217,8 @@ impl TalosService {
             base_config.clone(),
             execution_gate.clone(),
         )
-        .with_managed_workers(nodes.clone());
+        .with_managed_workers(nodes.clone())
+        .shared();
         let history = SessionHistoryService::new(event_service.clone());
         let access = ResourceAccessService::with_services(
             coordinator.clone(),
@@ -412,11 +413,7 @@ impl TalosService {
 
     async fn prepare_history_read(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
         let session = self.access.load_history_session(actor, session_id).await?;
-        if matches!(
-            session.tree_identity,
-            talos_types::SessionTreeIdentity::Subagent { .. }
-        ) && self.sessions.supports_worker_execution(&session.id).await?
-        {
+        if self.sessions.supports_worker_execution(&session.id).await? {
             self.prepare_worker_timeline_read(&session).await?;
         }
         Ok(())

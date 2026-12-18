@@ -64,6 +64,27 @@ impl WorkerAutomationStore {
         Ok(self.input_origin(turn).await?.map(|item| item.origin))
     }
 
+    pub async fn record_goal_evidence(
+        &self,
+        turn: &AgentTurnRef,
+        evidence: &str,
+    ) -> TalosResult<()> {
+        let mut tx = self.writer(&turn.session_id).await?;
+        let offset = self.running(&mut tx, turn).await?;
+        let changed=sqlx::query("UPDATE turn_admissions SET goal_evidence=? WHERE first_offset=? AND (goal_evidence IS NULL OR goal_evidence=?)")
+            .bind(evidence).bind(offset).bind(evidence).execute(&mut *tx).await.map_err(database_error)?;
+        if changed.rows_affected() != 1 {
+            return Err(conflict());
+        }
+        tx.commit().await.map_err(database_error)
+    }
+
+    pub async fn goal_evidence(&self, turn: &AgentTurnRef) -> TalosResult<Option<String>> {
+        sqlx::query_scalar("SELECT goal_evidence FROM turn_admissions a JOIN sessions s USING(session_id,generation)
+            WHERE a.session_id=? AND a.turn_id=? AND goal_evidence IS NOT NULL ORDER BY first_offset LIMIT 1")
+            .bind(&turn.session_id).bind(&turn.turn_id).fetch_optional(&self.history.pool).await.map_err(database_error)
+    }
+
     pub async fn record_loop_decision(
         &self,
         turn: &AgentTurnRef,
@@ -134,6 +155,49 @@ impl WorkerAutomationStore {
             .map(Some)
     }
 
+    /// Scan only indexed tool blocks and completed Agent messages, one
+    /// journal record at a time, independently of replay page limits.
+    pub async fn any_tool_block(
+        &self,
+        terminal: &AgentEvent,
+        matches: impl Fn(&talos_agent_api::AgentMessageBlock) -> bool,
+    ) -> TalosResult<bool> {
+        let turn = &terminal.identity;
+        let _reader = self
+            .history
+            .session_gate(&turn.session_id)?
+            .read_owned()
+            .await;
+        let generation = self.history.current_generation(&turn.session_id).await?;
+        let mut after = -1i64;
+        loop {
+            let rows:Vec<(i64,i64,i64)>=sqlx::query_as("SELECT sequence,body_offset,body_bytes FROM agent_events WHERE session_id=? AND turn_id=? AND generation=? AND sequence>? AND sequence<=? AND (event_kind='messageBlockCompleted' OR (event_kind='messageCompleted' AND message_role='agent')) ORDER BY sequence LIMIT 64")
+                .bind(&turn.session_id).bind(&turn.turn_id).bind(generation as i64).bind(after).bind(terminal.sequence as i64).fetch_all(&self.history.pool).await.map_err(database_error)?;
+            let done = rows.len() < 64;
+            for (seq, offset, bytes) in rows {
+                after = seq;
+                let event = self
+                    .history
+                    .read_turn_event(&turn.session_id, generation, RecordRange { offset, bytes })
+                    .await?;
+                match event.payload {
+                    AgentEventPayload::MessageBlockCompleted(data) if matches(&data.block) => {
+                        return Ok(true)
+                    }
+                    AgentEventPayload::MessageCompleted(data)
+                        if data.blocks.iter().any(&matches) =>
+                    {
+                        return Ok(true)
+                    }
+                    _ => {}
+                }
+            }
+            if done {
+                return Ok(false);
+            }
+        }
+    }
+
     pub async fn initial_user_input(
         &self,
         turn: &AgentTurnRef,
@@ -141,7 +205,11 @@ impl WorkerAutomationStore {
         match self
             .fact(
                 turn,
-                "event_kind='messageCompleted' AND message_role='user'",
+                "event_kind='messageCompleted' AND message_role='user'
+                    AND message_id=(SELECT json_extract(a.request_json,'$.params.input.messageId')
+                    FROM turn_admissions a WHERE a.session_id=agent_events.session_id
+                    AND a.generation=agent_events.generation AND a.turn_id=agent_events.turn_id
+                    ORDER BY a.first_offset LIMIT 1)",
                 "ASC",
             )
             .await?

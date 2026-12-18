@@ -19,7 +19,7 @@ pub(crate) async fn waiting_run_state(
     params: &AgentRunParams,
 ) -> TalosResult<Option<WaitingRunState>> {
     match params.intent {
-        AgentRunIntent::Start => return Ok(None),
+        AgentRunIntent::Start | AgentRunIntent::Retry { .. } => return Ok(None),
         AgentRunIntent::RespondUserAction => {}
     }
     let identity = params.context.identity();

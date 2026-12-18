@@ -154,6 +154,7 @@ impl WorkerExecution {
         let subagent_limit = self.subagent_limit(&context);
         let binder = bind.clone();
         let target = turn_id.clone();
+        let automatic = origin.is_some();
         let run = binding
             .start(
                 self,
@@ -174,29 +175,20 @@ impl WorkerExecution {
             )
             .await?;
         run.admission.permit.consume().await?;
-        let state = self
-            .queue_dispatch
-            .0
-            .lock()
-            .expect("queue dispatch lock")
-            .get(&session_id)
-            .cloned();
+        if automatic {
+            if let Some(policy) = self.automation.get() {
+                policy.emit(&session_id);
+            }
+        }
         tokio::spawn(async move {
             let mut events = run.events;
-            while events.recv().await.is_some() {
-                if let Some(state) = &state {
-                    state.notify();
-                }
-            }
+            while events.recv().await.is_some() {}
             if let Err(error)
             | Ok(agent_protocol::AgentRunSettlement::Finished {
                 result: Err(error), ..
             }) = run.settlement.recv().await
             {
                 talos_logging::report_error(&error);
-            }
-            if let Some(state) = state {
-                state.notify();
             }
         });
         Ok(StartTurnResponse {

@@ -18,6 +18,7 @@ use talos_types::{
     TalosConfig, UserPermissionMode,
 };
 struct TestServices {
+    profile: Arc<talos_store::profile::DatabaseProfileStore>,
     sessions: Arc<SessionService>,
     store: Arc<DatabaseSessionStore>,
     journal: Arc<talos_agent_store::WorkerExecutionStore>,
@@ -45,6 +46,7 @@ async fn test_services() -> TestServices {
         Default::default(),
     )
     .await;
+    let profile = Arc::new(talos_store::profile::DatabaseProfileStore::new(&storage));
     let projects = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let project_id = projects
         .create_project_on_node("Project", workspace.path(), "user-1", "embedded")
@@ -58,6 +60,7 @@ async fn test_services() -> TestServices {
         coordinator.clone(),
     ));
     TestServices {
+        profile,
         sessions,
         store,
         journal,
@@ -387,6 +390,7 @@ async fn legacy_directory_import_preserves_children_without_a_turn() {
         )
         .await
         .unwrap();
+    assert!(services.store.child_tree_imported(&root).await.unwrap());
     assert!(page.data.is_empty());
     let records = services
         .journal
@@ -476,6 +480,13 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         Arc::new(crate::TimelineEventService::new(services.store.clone())),
         services.sessions.clone(),
     );
+    let turns = crate::turn::TurnService::new(
+        driver.clone(),
+        services.profile.clone(),
+        test_config(),
+        Default::default(),
+    )
+    .shared();
     driver.project_worker(&scope).await.unwrap();
     let row = services
         .sessions
@@ -484,12 +495,18 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         .unwrap()
         .unwrap();
     assert_eq!(row.agent_id, parent.agent_id);
-    let child_scope = services
-        .sessions
-        .build_agent_session_context(&row)
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        turns.drain_execution_delivery(),
+    )
+    .await
+    .unwrap();
+    assert!(services
+        .store
+        .pending_worker_settlements(&child.session_id)
         .await
-        .unwrap();
-    driver.project_worker(&child_scope).await.unwrap();
+        .unwrap()
+        .is_empty());
     let history = services
         .store
         .list_agent_turn_events(&turn, 64)

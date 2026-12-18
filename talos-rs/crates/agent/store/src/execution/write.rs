@@ -414,6 +414,18 @@ impl WorkerExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
+        if !retire {
+            // Definitions outlive history, but references granting authority
+            // to a particular invocation end with its generation.
+            sqlx::query(
+                "UPDATE automation_definitions SET activation_turn_id=NULL,
+                activation_call_id=NULL,pending_turn_id=NULL WHERE session_id=?",
+            )
+            .bind(&session.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        }
         if retire {
             sqlx::query("DELETE FROM automation_sessions WHERE session_id=?")
                 .bind(&session.session_id)

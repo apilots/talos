@@ -43,17 +43,18 @@ impl WorkerRpcHost {
         let execution = self.execution.clone();
         Arc::new(move |auth, session| {
             if let Some(resources) = &resources {
-                if matches!(execution.file_owner(auth), Ok(None)) {
-                    let (resources, parent, auth, session) = (
-                        resources.clone(),
-                        parent.clone(),
-                        auth.clone(),
-                        session.clone(),
-                    );
-                    return Box::pin(
-                        async move { resources.inherit(&parent, &auth, &session).await },
-                    );
-                }
+                let (resources, parent, auth, session) = (
+                    resources.clone(),
+                    parent.clone(),
+                    auth.clone(),
+                    session.clone(),
+                );
+                let owner = execution.file_owner(&auth);
+                return Box::pin(async move {
+                    resources
+                        .inherit(&parent, &auth, &session, owner?.as_deref())
+                        .await
+                });
             }
             let caller = agent_pb::CoordinatorCallContext {
                 coordinator_id: peer.clone(),

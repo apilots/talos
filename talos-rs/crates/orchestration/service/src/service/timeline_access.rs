@@ -46,7 +46,7 @@ impl TalosService {
                 talos_types::SessionTreeIdentity::Primary
             ) {
             let automation = match self.turns.automation.get() {
-                Some(route) if worker => Some(route.watch(session).await),
+                Some(route) if worker => Some(route.watch(session, self.turns.clone()).await),
                 _ => None,
             };
             self.events
@@ -66,25 +66,9 @@ impl TalosService {
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> ServiceResult<()> {
-        let personal = self.node_type == talos_types::NodeType::Personal
-            && session.execution_node_id == "embedded";
         self.turns.select_automation_session(session).await;
         self.turns.select_session_for_scan(&session.id);
         let _refresh_lease = if let Some(owner) = self.turns.session_owner() {
-            // Ordinary personal views read the shared projection directly.
-            if personal
-                && matches!(
-                    session.tree_identity,
-                    talos_types::SessionTreeIdentity::Primary
-                )
-                && self
-                    .turns
-                    .canonical_active_turn(&session.id)
-                    .await?
-                    .is_none()
-            {
-                return Ok(());
-            }
             match owner.pin(&session.id) {
                 Ok(lease) => Some(lease),
                 Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => return Ok(()),
@@ -111,6 +95,16 @@ impl TalosService {
             }
             Err(error) => return Err(error),
         };
+        if !self.turns.has_local_delivery(&session.id) {
+            if state
+                .as_ref()
+                .is_some_and(|state| state.active_turn.is_some())
+            {
+                self.turns.observe_worker(session, u64::MAX);
+            } else if state.is_some() {
+                self.turns.settle_projected(&session.id);
+            }
+        }
         if let Some(active) = self.turns.canonical_active_turn(&session.id).await? {
             if state.as_ref().and_then(|s| s.active_turn.as_ref()) != Some(&active.identity)
                 && !self.turns.is_turn_execution_active(&active.identity)

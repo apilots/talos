@@ -42,7 +42,8 @@ pub fn enum_domain(name: &str) -> Option<String> {
         "TaskStatus" => "talos_types::TalosToolTaskStatus",
         "ConnectionMode" => "talos_types::TalosConnectionMode",
         "AgentCommandKind" => "talos_types::IdempotentCommand",
-        "AgentRunIntent" => "crate::AgentRunIntent",
+        // RunParams.admission also carries a retry source. Decode the oneof together.
+        "AgentRunIntent" => return None,
         "BashOutputCaptureStatus" => "talos_types::talos::BashOutputCaptureStatus",
         _ => return Some(format!("talos_types::{name}")),
     };

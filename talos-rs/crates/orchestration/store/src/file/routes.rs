@@ -32,16 +32,24 @@ impl FileRoutes {
             return Ok(recorded);
         }
 
-        // Only the typed tool-produced image is evidence of origin. User input,
-        // arbitrary JSON, and forwarded history can contain unrelated file IDs.
+        // Historical tool outputs are routing hints only. Browser and ACP resources
+        // use the structured files array. The target still authorizes each file ID.
         let nodes: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT s.execution_node_id
              FROM sessions s JOIN visible_agent_events e ON e.session_id=s.session_key
              JOIN json_each(e.payload_json,'$.data.block.content.data.content') item
              WHERE s.user_id=? AND json_extract(e.payload_json,'$.type')='messageBlockCompleted'
                AND json_extract(e.payload_json,'$.data.block.content.type')='toolResult'
-               AND item.type='object' AND json_extract(item.value,'$.type')='image'
-               AND json_extract(item.value,'$.fileId')=? LIMIT 2",
+               AND item.type='object' AND (
+                 (json_extract(item.value,'$.type')='image' AND json_extract(item.value,'$.fileId')=?2)
+                 OR (json_extract(item.value,'$.type')='json' AND json_type(item.value,'$.value.files')='array'
+                     AND EXISTS (SELECT 1 FROM json_each(item.value,'$.value.files') file
+                         WHERE file.type='object' AND json_extract(file.value,'$.fileId')=?2
+                           AND json_extract(file.value,'$.scope.type')='personal'
+                           AND json_type(file.value,'$.originalFilename')='text'
+                           AND json_type(file.value,'$.mimeType')='text'
+                           AND json_type(file.value,'$.sizeBytes')='integer'))
+               ) LIMIT 2",
         )
         .bind(owner)
         .bind(id)
@@ -75,6 +83,22 @@ impl FileRoutes {
         WHERE f.file_id IS NOT NULL OR r.file_id IS NOT NULL ORDER BY node_id,refs.file_id")
         .bind(session_id).bind(owner).bind(owner).bind(owner).fetch_all(self.storage.pool()).await
         .map_err(storage_error("resolve Session file references"))
+    }
+
+    pub async fn remove(&self, owner: &str, id: &str, node: &str) -> TalosResult<()> {
+        with_write_tx(&self.storage, async |tx| {
+            sqlx::query(
+                "DELETE FROM file_routes WHERE owner_user_id=? AND file_id=? AND node_id=?",
+            )
+            .bind(owner)
+            .bind(id)
+            .bind(node)
+            .execute(&mut **tx)
+            .await
+            .map_err(storage_error("remove deleted file route"))?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn record(&self, owner: &str, id: &str, node: &str) -> TalosResult<()> {

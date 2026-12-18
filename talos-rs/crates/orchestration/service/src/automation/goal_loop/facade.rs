@@ -60,7 +60,7 @@ impl TalosService {
         } else {
             let node = actor.selected_computer.as_deref().unwrap_or("embedded");
             self.access.ensure_worker_access(actor, node).await?;
-            let Some(id) = route.store.list_binding(&actor.user_id, node).await? else {
+            let Some(id) = route.store.list_binding(&actor.user_id, node, None).await? else {
                 return Ok(AutomationListResponse {
                     data: vec![],
                     next_cursor: None,
@@ -71,17 +71,47 @@ impl TalosService {
             }
             id
         };
-        let session = self.access.load_session(actor, &id).await?;
-        let _activity = self
-            .nodes
-            .acquire_managed_worker(actor, &session.execution_node_id)
-            .await?;
         let scoped = request.session_id.is_some();
-        let page = route
-            .request(&session, Action::List(request))
-            .await?
-            .list
-            .ok_or_else(|| TalosError::internal("Worker omitted automation page."))?;
+        let node = actor.selected_computer.as_deref().unwrap_or("embedded");
+        let load = |key: String| {
+            let action = Action::List(request.clone());
+            async move {
+                let session = self.access.load_session(actor, &key).await?;
+                let _activity = self
+                    .nodes
+                    .acquire_managed_worker(actor, &session.execution_node_id)
+                    .await?;
+                let page = route
+                    .request(&session, action)
+                    .await?
+                    .list
+                    .ok_or_else(|| TalosError::internal("Worker omitted automation page."))?;
+                Ok::<_, TalosError>((session, page))
+            }
+        };
+        // A removed agent or retired transport Session is not the list owner.
+        // Retry a read once on the same authorized Computer, never fan out.
+        let (session, page) = match load(id.clone()).await {
+            Err(e)
+                if !scoped
+                    && matches!(
+                        e.error_code(),
+                        talos_error::ErrorCode::SessionNotFound
+                            | talos_error::ErrorCode::ResourceNotFound
+                            | talos_error::ErrorCode::ServiceUnavailable
+                    ) =>
+            {
+                let Some(other) = route
+                    .store
+                    .list_binding(&actor.user_id, node, Some(&id))
+                    .await?
+                else {
+                    return Err(e);
+                };
+                load(other).await?
+            }
+            result => result?,
+        };
         let ids: Vec<_> = page
             .data
             .iter()

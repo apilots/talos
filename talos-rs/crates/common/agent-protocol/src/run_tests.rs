@@ -42,7 +42,7 @@ fn worker_intents_survive_protobuf_without_provider_restore_inputs() {
     );
     for intent in [AgentRunIntent::Start, AgentRunIntent::RespondUserAction] {
         let mut params = run_params();
-        params.intent = intent;
+        params.intent = intent.clone();
         params.context.session.workspace =
             config.resolve_workspace("workspace-1", "user-1").unwrap();
         if intent == AgentRunIntent::RespondUserAction {
@@ -63,7 +63,7 @@ fn worker_intents_survive_protobuf_without_provider_restore_inputs() {
         );
         for invalid in [0, 999] {
             let mut malformed = wire.clone();
-            malformed.intent = invalid;
+            malformed.admission = Some(agent_pb::run_params::Admission::Intent(invalid));
             assert!(crate::harness_pb::decode_run_params(malformed, &config)
                 .unwrap_err()
                 .is_code(talos_error::ErrorCode::InvalidRequest));
@@ -137,4 +137,43 @@ fn run_params() -> AgentRunParams {
         },
         intent: AgentRunIntent::Start,
     }
+}
+
+#[test]
+fn retry_carries_the_source_and_older_workers_cannot_decode_it_as_start() {
+    use prost::Message;
+    #[derive(Clone, PartialEq, Message)]
+    struct PreviousRun {
+        #[prost(int32, tag = "8")]
+        intent: i32,
+    }
+    let config = talos_config::Config::default().with_workspace_definition(
+        talos_config::WorkspaceDefinition::new("workspace-1", "/tmp/workspace-1"),
+    );
+    let mut params = run_params();
+    params.context.session.workspace = config.resolve_workspace("workspace-1", "user-1").unwrap();
+    params.intent = AgentRunIntent::Retry {
+        retry_of_message_id: "source_with_underscores".into(),
+    };
+    assert!(params.validate().is_err());
+    params.command = Some(crate::AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnSubmission,
+        idempotency_key: "opaque".into(),
+        request_id: "request".into(),
+    });
+    let wire = crate::harness_pb::encode_run_params(params.clone()).unwrap();
+    let previous = PreviousRun::decode(wire.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(
+        previous.intent,
+        agent_pb::AgentRunIntent::Unspecified as i32
+    );
+    assert_eq!(
+        crate::harness_pb::decode_run_params(wire.clone(), &config).unwrap(),
+        params
+    );
+    let mut invalid = wire;
+    invalid.admission = Some(agent_pb::run_params::Admission::RetryOfMessageId(
+        " ".into(),
+    ));
+    assert!(crate::harness_pb::decode_run_params(invalid, &config).is_err());
 }

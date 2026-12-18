@@ -1022,6 +1022,11 @@ async fn library_and_tls_queue_retain_input_while_a_turn_runs() {
             .await
             .unwrap();
         assert!(added.active && added.started.is_none());
+        let error = client
+            .message_queue(context.clone(), QueueCommand::RefreshBinding)
+            .await
+            .unwrap_err();
+        assert!(error.is_code(ErrorCode::ActiveTurnRunning));
         let listed = client
             .message_queue(context.clone(), QueueCommand::List)
             .await

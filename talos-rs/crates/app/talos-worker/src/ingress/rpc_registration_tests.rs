@@ -162,9 +162,10 @@ async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
     assert!(rx.try_recv().is_err());
     drop(update);
     let automation = adapter.execution.automation_service().unwrap();
+    let now = chrono::Utc::now().timestamp();
     for (id, owner, created_at) in [
-        ("later", "owner", 200),
-        ("first", "owner", 100),
+        ("later", "owner", now + 200),
+        ("first", "owner", now + 100),
         ("foreign", "other", 50),
     ] {
         let context = talos_agent::test_support::context(talos_types::AgentTurnRef::new(id, ""));
@@ -193,10 +194,22 @@ async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
                     ..Default::default()
                 },
                 true,
+                &uuid::Uuid::new_v4().to_string(),
             )
             .await
             .unwrap();
     }
+    let goal = automation.store.goal("goal-first").await.unwrap();
+    let mut due = goal.clone();
+    due.created_at = now - talos_types::AUTOMATION_INITIAL_DELAY_SECONDS;
+    automation.store.replace_goal(&goal, &due).await.unwrap();
+    assert!(adapter
+        .registration_admission(sleep.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(rx.try_recv().is_err());
+    automation.store.replace_goal(&due, &goal).await.unwrap();
     let hint = adapter
         .registration_admission(sleep)
         .await
@@ -205,7 +218,7 @@ async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
     assert_eq!(hint.session_id, "first");
     assert_eq!(
         hint.due_at,
-        100 + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS
+        now + 100 + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS
     );
     assert!(matches!(
         rx.try_recv().unwrap(),

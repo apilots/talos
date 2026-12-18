@@ -129,6 +129,10 @@ impl TurnService {
                     } => (request_id, message_id, command),
                     TurnInputReservation::Completed(response) => return Ok(response),
                 };
+                if let Err(error) = self.require_running_turn(&request.identity).await {
+                    self.release_command(command).await;
+                    return Err(error);
+                }
                 if let Err(error) = self
                     .steer_queued_message(
                         session,

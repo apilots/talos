@@ -359,16 +359,49 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     })
     .await
     .unwrap();
-    let attachments = AttachmentReader::read(
-        &resources,
-        &TurnFileScope {
-            owner_user_id: "ignored-by-wire".into(),
-            project_id: Some("project-1".into()),
-        },
-        &["file-1".into()],
-    )
-    .await
-    .unwrap();
+    let scope = TurnFileScope {
+        owner_user_id: "ignored-by-wire".into(),
+        project_id: None,
+    };
+    let ids = ["file-1".into()];
+    assert!(resources.resolve_attachments(&scope, &ids).await.is_err());
+    let context = agent_protocol::AgentSessionContext::from_saved_ids(
+        session.agent_id,
+        session.id,
+        session.workspace_id,
+        session.user_id,
+    );
+    let scoped = |context: &agent_protocol::AgentSessionContext| {
+        resources
+            .for_invocation(resources.current_auth(), context, None)
+            .unwrap()
+    };
+    for field in 0..3 {
+        let mut forged = context.clone();
+        match field {
+            0 => forged.agent_id.push_str("-other"),
+            1 => forged.workspace.workspace_id.push_str("-other"),
+            _ => forged.workspace.user_id.push_str("-other"),
+        }
+        assert!(scoped(&forged)
+            .resolve_attachments(&scope, &ids)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+    }
+    let reader = scoped(&context);
+    assert!(reader
+        .resolve_attachments(
+            &TurnFileScope {
+                project_id: Some("project-1".into()),
+                ..scope.clone()
+            },
+            &ids
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    let attachments = AttachmentReader::read(&reader, &scope, &ids).await.unwrap();
     assert_eq!(attachments[0].bytes, bytes::Bytes::from_static(b"content"));
     stop_node.cancel();
     node_task.await.unwrap().unwrap();

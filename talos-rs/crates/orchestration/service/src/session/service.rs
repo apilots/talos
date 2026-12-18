@@ -36,7 +36,6 @@ pub(crate) struct SessionService {
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     embedded_admin_auth: Option<Arc<dyn talos_auth::AuthService>>,
     managed_nodes: Option<crate::ProductNodeAccess>,
-    imported_trees: child_sessions::ImportedTrees,
 }
 
 impl SessionService {
@@ -68,7 +67,6 @@ impl SessionService {
             ownership: Default::default(),
             embedded_admin_auth: None,
             managed_nodes: None,
-            imported_trees: Default::default(),
         }
     }
 
@@ -647,6 +645,7 @@ impl SessionService {
         mut record: SessionRecord,
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
+        let previous = record.clone();
         if patch.reset_permission_mode {
             if patch
                 .conf
@@ -702,11 +701,17 @@ impl SessionService {
                 }
             }
         }
+        let changed =
+            previous.conf != record.conf || previous.current_directory != record.current_directory;
+        if changed {
+            self.refresh_worker_binding(&record).await?;
+        }
         let last_activity = chrono::Utc::now()
             .timestamp_millis()
             .try_into()
             .unwrap_or_default();
-        self.session_store
+        let result = self
+            .session_store
             .patch_session(PatchSessionParams {
                 session_id: record.id,
                 change: SessionRecordPatch::Settings {
@@ -716,7 +721,27 @@ impl SessionService {
                 },
                 last_activity,
             })
-            .await
+            .await;
+        if changed && !matches!(result, Ok(Some(_))) {
+            if let Err(error) = self.refresh_worker_binding(&previous).await {
+                talos_logging::report_error(&error);
+            }
+        }
+        result
+    }
+
+    async fn refresh_worker_binding(&self, record: &SessionRecord) -> TalosResult<()> {
+        // Worker checks the actual idle boundary before changing the policy
+        // retained by queued messages and autonomous Turns.
+        let context = self
+            .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
+            .await?;
+        self.coordinator
+            .session_harness(&context.session)
+            .await?
+            .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
+            .await?;
+        Ok(())
     }
 }
 

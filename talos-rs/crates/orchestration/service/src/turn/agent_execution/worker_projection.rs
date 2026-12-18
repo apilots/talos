@@ -53,11 +53,25 @@ impl AgentExecutionDriver {
             // A lost Spawn response must replay directory discovery before cursor advance.
             // Resolve identities from the Worker tree, never from untrusted tool content.
             if cutoff.is_none() {
-                let spawned = spawned_children(&page.events);
+                let (spawned, started) = referenced_children(&page.events);
                 if !spawned.is_empty() {
-                    self.sessions
+                    let children = self
+                        .sessions
                         .refresh_child_directory(&record, Some(spawned))
                         .await?;
+                    // Only new admissions need an observer. Listing a tree must
+                    // not start a separate reader for every descendant.
+                    if let Some(turns) =
+                        self.child_observer.get().and_then(std::sync::Weak::upgrade)
+                    {
+                        for child in children {
+                            if started.contains(child.id.as_str())
+                                && !self.has_live_execution(&child.id)
+                            {
+                                turns.observe_worker(&child, u64::MAX);
+                            }
+                        }
+                    }
                 }
             }
             let more = page.has_more;
@@ -156,12 +170,16 @@ impl AgentExecutionDriver {
     }
 }
 
-fn spawned_children(
+fn referenced_children(
     events: &[agent_protocol::AgentCommittedEvent],
-) -> std::collections::HashSet<&str> {
+) -> (
+    std::collections::HashSet<&str>,
+    std::collections::HashSet<&str>,
+) {
     use talos_agent_api::AgentMessageBlockContent;
     use talos_types::{CollaborationToolResult, TalosContentItem};
 
+    let mut started = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
     for fact in events {
         let AgentEventPayload::MessageCompleted(message) = &fact.event.payload else {
@@ -172,14 +190,29 @@ fn spawned_children(
                 continue;
             };
             for item in &tool.content {
-                if let TalosContentItem::SubagentResult {
-                    result: CollaborationToolResult::SpawnAgent(spawn),
-                } = item
-                {
-                    ids.insert(spawn.subagent.session_id.as_str());
+                let TalosContentItem::SubagentResult { result } = item else {
+                    continue;
+                };
+                use CollaborationToolResult::*;
+                let child = match result {
+                    SpawnAgent(item) => &item.subagent,
+                    SendMessage(item) => &item.subagent,
+                    WaitAgent(item) | InterruptAgent(item) | FollowupTask(item) => &item.subagent,
+                    ListAgents(tree) => {
+                        let mut pending = tree.children.iter().collect::<Vec<_>>();
+                        while let Some(node) = pending.pop() {
+                            ids.insert(node.snapshot.subagent.session_id.as_str());
+                            pending.extend(&node.children);
+                        }
+                        continue;
+                    }
+                };
+                ids.insert(child.session_id.as_str());
+                if matches!(result, SpawnAgent(_) | FollowupTask(_)) {
+                    started.insert(child.session_id.as_str());
                 }
             }
         }
     }
-    ids
+    (ids, started)
 }

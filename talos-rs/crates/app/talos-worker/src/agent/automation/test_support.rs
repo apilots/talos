@@ -45,6 +45,9 @@ impl AutomationWorker {
     fn policy(&self) -> &SessionAutomationService {
         self.worker.automation_service().unwrap()
     }
+    pub fn coordinator_id(&self) -> &str {
+        &self.peer
+    }
     pub fn store(&self) -> WorkerAutomationStore {
         self.policy().store.clone()
     }

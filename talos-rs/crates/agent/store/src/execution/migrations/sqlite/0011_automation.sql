@@ -4,6 +4,7 @@ CREATE TABLE automation_sessions (
     owner TEXT NOT NULL,
     context_json TEXT NOT NULL,
     remote INTEGER NOT NULL,
+    coordinator_id TEXT NOT NULL,
     imported INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX automation_owner ON automation_sessions(owner,session_id);

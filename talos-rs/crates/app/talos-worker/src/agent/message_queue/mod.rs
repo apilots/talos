@@ -30,6 +30,7 @@ struct Pending {
 }
 
 struct SessionDispatch {
+    dispatching: std::sync::atomic::AtomicUsize,
     pending: tokio::sync::Mutex<Pending>,
     changed: watch::Sender<u64>,
 }
@@ -37,6 +38,7 @@ impl Default for SessionDispatch {
     fn default() -> Self {
         Self {
             pending: Default::default(),
+            dispatching: Default::default(),
             changed: watch::channel(0).0,
         }
     }
@@ -85,53 +87,82 @@ impl WorkerExecution {
         let auth = auth.clone();
         // Keep mutations and permit acknowledgement together on caller cancellation.
         tokio::spawn(async move {
-            let mut pending = state.pending.lock().await;
-            worker.authorize_queue(&auth, &context.session)?;
-            if let Some((binding, _)) = &pending.source {
-                worker.check_session_binding(&auth, &context.session, binding)?;
-            }
-            if let Some(store) = &worker.execution_store {
-                if store.is_retired(&id).await? {
-                    return Err(TalosError::new(
-                        ErrorCode::SessionNotFound,
-                        "The Session has been retired.",
-                    ));
-                }
-            }
-            let before = worker.message_queue.list(&id)?.revision;
-            let mut started = None;
             let reading = matches!(command, QueueCommand::List);
-            if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-                let binding = worker.bind_session(&auth, context.clone(), &peer)?;
-                let _ownership = worker.session_owner().pin(&id)?;
-                pending.source = Some((binding, bind));
-                started = worker
-                    .apply_queue(&auth, &id, &mut pending, command)
-                    .await?;
-            }
-            let queue = worker.message_queue.list(&id)?;
-            if queue.messages.is_empty() {
-                pending.source = None;
-            }
-            if before != queue.revision {
-                state.notify();
-            }
-            let reserved = queue
-                .messages
-                .iter()
-                .filter_map(|m| match worker.message_queue.is_reserved(&m.id, &id) {
-                    Ok(true) => Some(Ok(m.id.clone())),
-                    Ok(false) => None,
-                    Err(e) => Some(Err(e)),
+            let refresh = matches!(command, QueueCommand::RefreshBinding);
+            let result: TalosResult<QueueReply> = async {
+                let _refresh = if refresh {
+                    Some(worker.automation_mutations.write().await)
+                } else {
+                    None
+                };
+                let mut pending = state.pending.lock().await;
+                worker.authorize_queue(&auth, &context.session)?;
+                if let Some((binding, _)) = &pending.source {
+                    worker.check_session_binding(&auth, &context.session, binding)?;
+                }
+                if let Some(store) = &worker.execution_store {
+                    if store.is_retired(&id).await? {
+                        return Err(TalosError::new(
+                            ErrorCode::SessionNotFound,
+                            "The Session has been retired.",
+                        ));
+                    }
+                }
+                let before = worker.message_queue.list(&id)?.revision;
+                let mut started = None;
+                if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
+                    let _ownership = worker.session_owner().pin(&id)?;
+                    let _reservation = if refresh {
+                        Some(
+                            worker
+                                .reserve_binding_update(&context.session, &peer)
+                                .await?,
+                        )
+                    } else {
+                        None
+                    };
+                    let binding = worker.bind_session(&auth, context.clone(), &peer)?;
+                    if refresh {
+                        worker.refresh_automation_context(&binding).await?;
+                    }
+                    pending.source = Some((binding, bind));
+                    started = worker
+                        .apply_queue(&auth, &id, &mut pending, command)
+                        .await?;
+                }
+                let queue = worker.message_queue.list(&id)?;
+                if queue.messages.is_empty() {
+                    pending.source = None;
+                }
+                if before != queue.revision {
+                    state.notify();
+                }
+                let revision = *state.changed.borrow();
+                let active = worker
+                    .durable_state(&context.session)
+                    .await?
+                    .active_turn
+                    .is_some()
+                    || state.dispatching.load(std::sync::atomic::Ordering::Acquire) > 0;
+                Ok(QueueReply {
+                    queue,
+                    started,
+                    revision,
+                    active,
                 })
-                .collect::<TalosResult<Vec<_>>>()?;
-            let revision = *state.changed.borrow();
-            let active = worker
-                .durable_state(&context.session)
-                .await?
-                .active_turn
-                .is_some();
-            if queue.messages.is_empty() && (!active || reading && *state.changed.borrow() == 0) {
+            }
+            .await;
+            let cleanup = match &result {
+                Ok(reply) => {
+                    reply.queue.messages.is_empty()
+                        && (!reply.active || reading && reply.revision == 0)
+                }
+                Err(_) => worker
+                    .message_queue
+                    .list(&id)
+                    .is_ok_and(|q| q.messages.is_empty()),
+            };
+            if cleanup {
                 let mut sessions = worker.queue_dispatch.0.lock().expect("queue dispatch lock");
                 if Arc::strong_count(&state) == 2
                     && sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &state))
@@ -139,13 +170,7 @@ impl WorkerExecution {
                     sessions.remove(&id);
                 }
             }
-            Ok(QueueReply {
-                queue,
-                started,
-                reserved,
-                revision,
-                active,
-            })
+            result
         })
         .await
         .map_err(|e| TalosError::internal_with_source("Worker queue operation failed", e))?
@@ -203,6 +228,7 @@ impl WorkerExecution {
                 self.steer_queued_message(auth, binding, &message_id, &turn_id, command)
                     .await?;
             }
+            RefreshBinding => {}
             List | Watch(_) => unreachable!(),
         }
         Ok(None)
@@ -225,6 +251,9 @@ impl WorkerExecution {
             return;
         };
         let worker = self.clone();
+        state
+            .dispatching
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         tokio::spawn(async move {
             let mut pending = state.pending.lock().await;
             if let Some((binding, _)) = &mut pending.source {
@@ -248,6 +277,9 @@ impl WorkerExecution {
                     pending.source = None;
                 }
             }
+            state
+                .dispatching
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             state.notify();
         });
     }

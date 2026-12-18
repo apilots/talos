@@ -147,6 +147,16 @@ impl AgentHarnessRpcAdapter {
 
     async fn sleep_wake_hint(&self, owner: &str) -> TalosResult<Option<pb::ManagedWakeHint>> {
         let automation = self.execution.automation_service()?;
+        for event in automation.store.pending_settlements(None).await? {
+            if matches!(automation.store.binding(&event.identity.session_id).await?,
+                Some((user, _, true, _)) if user == owner)
+            {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Talo automation settlement is pending.",
+                ));
+            }
+        }
         let goals = automation.store.active_goal_sessions().await?;
         let loops = automation.store.active_loop_sessions().await?;
         let mut earliest: Option<pb::ManagedWakeHint> = None;
@@ -155,14 +165,33 @@ impl AgentHarnessRpcAdapter {
             .chain(loops)
             .collect::<std::collections::BTreeSet<_>>()
         {
-            let Some((user, _, true)) = automation.store.binding(&session_id).await? else {
+            let Some((user, _, true, _)) = automation.store.binding(&session_id).await? else {
                 continue;
             };
             if user != owner {
                 continue;
             }
-            let snapshot = automation.snapshot(&session_id).await?;
+            let mut snapshot = automation.snapshot(&session_id).await?;
+            if let Some(goal) = &snapshot.goal {
+                if !automation
+                    .can_dispatch_automation(
+                        &session_id,
+                        &talos_types::AutomationObjectRef::Goal {
+                            goal_id: goal.id.clone(),
+                        },
+                    )
+                    .await?
+                {
+                    snapshot.goal = None;
+                }
+            }
             if let Some(due_at) = crate::agent::automation::next_due_at(&snapshot) {
+                if due_at <= chrono::Utc::now().timestamp() {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Talo automation is due.",
+                    ));
+                }
                 if earliest
                     .as_ref()
                     .is_none_or(|previous| due_at < previous.due_at)

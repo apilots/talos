@@ -11,7 +11,6 @@ impl NodeSessionDataRpc {
         self.authorize_scope(
             "embedded",
             &context.session_id,
-            &context.session_id,
             &context.agent_id,
             &context.workspace.workspace_id,
             &context.workspace.user_id,
@@ -20,39 +19,42 @@ impl NodeSessionDataRpc {
     }
 
     #[cfg(feature = "server")]
-    pub(super) async fn authorize(
+    pub(super) async fn authorize_attachments(
         &self,
-        auth: Option<pb::NodeAuth>,
-        session_id: &str,
+        auth: &NodeAuth,
+        caller: pb::CoordinatorCallContext,
+        project_id: Option<&str>,
     ) -> TalosResult<SessionRecord> {
-        let auth = node_pb::decode_auth(auth)?;
-        self.nodes
-            .as_ref()
-            .ok_or_else(denied)?
-            .authenticate_lease(&auth)
+        let scope = caller.session.ok_or_else(denied)?;
+        let nodes = self.nodes.as_ref().ok_or_else(denied)?;
+        nodes.authenticate_lease(auth).await?;
+        let record = self
+            .authorize_scope(
+                &auth.node_id,
+                &scope.session_id,
+                &scope.agent_id,
+                &scope.workspace_id,
+                &scope.user_id,
+            )
             .await?;
-        let session = self.session(session_id).await?;
-        self.nodes
-            .as_ref()
-            .ok_or_else(denied)?
+        nodes
             .authorize_session_lease(
-                &auth,
+                auth,
                 &talos_control_plane::SessionLeaseBinding {
-                    execution_node_id: &session.execution_node_id,
-                    user_id: &session.user_id,
+                    execution_node_id: &record.execution_node_id,
+                    user_id: &record.user_id,
                 },
             )
             .await?;
-        Ok(session)
+        // A project invocation may narrow an image read to personal files.
+        if caller.project_id != record.project_id
+            || project_id.is_some_and(|id| Some(id) != record.project_id.as_deref())
+        {
+            return Err(denied());
+        }
+        Ok(record)
     }
-    #[cfg(feature = "server")]
-    pub(super) async fn authorize_owner(&self, auth: &NodeAuth) -> TalosResult<String> {
-        self.nodes
-            .as_ref()
-            .ok_or_else(denied)?
-            .authorize_lease_owner(auth)
-            .await
-    }
+
     async fn session(&self, session_id: &str) -> TalosResult<SessionRecord> {
         self.sessions
             .get_session_record(session_id)
@@ -63,7 +65,6 @@ impl NodeSessionDataRpc {
         &self,
         computer_id: &str,
         session_id: &str,
-        scope_session_id: &str,
         agent_id: &str,
         workspace_id: &str,
         user_id: &str,
@@ -74,8 +75,7 @@ impl NodeSessionDataRpc {
             .get_workspace_user_id(session_id)
             .await?
             .unwrap_or_else(|| session.user_id.clone());
-        if scope_session_id != session_id
-            || agent_id != session.agent_id
+        if agent_id != session.agent_id
             || user_id != namespace
             || workspace_id != session.workspace_id
             || computer_id != session.execution_node_id

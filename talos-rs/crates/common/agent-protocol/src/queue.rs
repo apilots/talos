@@ -22,13 +22,13 @@ pub enum QueueCommand {
         command: Option<crate::AgentCommandIdentity>,
     },
     Watch(u64),
+    RefreshBinding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueReply {
     pub queue: MessageQueue,
     pub started: Option<StartTurnResponse>,
-    pub reserved: Vec<String>,
     pub revision: u64,
     pub active: bool,
 }

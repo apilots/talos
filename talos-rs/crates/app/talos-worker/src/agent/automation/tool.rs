@@ -33,7 +33,7 @@ impl AutomationControl for ModelControl {
                 .ok_or_else(TalosError::authorization_denied)?;
             policy
                 .store
-                .register_session(owner, context, binding.owner.is_some())
+                .register_session(owner, context, binding.owner.is_some(), &peer)
                 .await?;
             let result = policy
                 .execute(

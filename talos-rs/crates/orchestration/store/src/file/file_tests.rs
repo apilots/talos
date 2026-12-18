@@ -297,6 +297,10 @@ async fn file_route_preserves_existing_locations_and_rejects_reassignment() {
         Some("node")
     );
     assert!(routes.owner("another", "remote").await.unwrap().is_none());
+    routes.remove("user", "remote", "other-node").await.unwrap();
+    assert!(routes.owner("user", "remote").await.unwrap().is_some());
+    routes.remove("user", "remote", "node").await.unwrap();
+    assert!(routes.owner("user", "remote").await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -336,7 +340,7 @@ async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
 }
 
 #[tokio::test]
-async fn file_route_recognizes_only_tool_images_in_the_owners_sessions() {
+async fn file_route_recognizes_tool_images_and_structured_downloads_in_the_owners_sessions() {
     use crate::session::{DatabaseSessionStore, SessionStore};
     let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
     let sessions = DatabaseSessionStore::new(std::sync::Arc::new(storage.clone()))
@@ -350,10 +354,23 @@ async fn file_route_recognizes_only_tool_images_in_the_owners_sessions() {
         .into_iter()
         .enumerate()
     {
-        let payload = serde_json::json!({"type":"messageBlockCompleted","data":{"block":{"content":{"type":kind,"data":{"content":[{"type":"image","fileId":id},{"type":"json","value":{"fileId":"nested"}}]}}}}});
+        let payload = serde_json::json!({"type":"messageBlockCompleted","data":{"block":{"content":{"type":kind,"data":{"content":[{"type":"image","fileId":id},{"type":"json","value":{"fileId":"nested","files":[{"fileId":format!("{id}-download"),"scope":{"type":"personal"},"originalFilename":"report.pdf","sizeBytes":2,"mimeType":"application/pdf"}]}}]}}}}});
         sqlx::query("INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES ('session','turn',?,1,1,?)")
             .bind(index as i64+1).bind(payload.to_string()).execute(storage.pool()).await.unwrap();
     }
+    assert!(routes
+        .owner("user-1", "input-download")
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        routes
+            .owner("user-1", "output-download")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("tool-owner")
+    );
     assert!(routes.owner("user-1", "input").await.unwrap().is_none());
     assert!(routes.owner("user-1", "nested").await.unwrap().is_none());
     routes

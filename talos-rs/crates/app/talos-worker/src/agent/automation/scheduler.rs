@@ -64,7 +64,8 @@ impl WorkerExecution {
                 continue;
             }
             let result: TalosResult<()> = async {
-                let Some((owner, context, remote)) = service.store.binding(&id).await? else {
+                let _mutation = worker.automation_mutations.read().await;
+                let Some((owner, context, remote, peer)) = service.store.binding(&id).await? else {
                     return Ok(());
                 };
                 if service.execution.is_retired(&id).await? {
@@ -78,10 +79,7 @@ impl WorkerExecution {
                 } else {
                     local.clone()
                 };
-                let _mutation = worker.automation_mutations.read().await;
                 worker.authorize_queue(&auth, &context.session)?;
-                let state = worker.durable_state(&context.session).await?;
-                let peer = state.coordinator_id.unwrap_or_else(|| service.peer.clone());
                 let binding = worker.automation_binding(&auth, context, &peer)?;
                 let project_id = binding.context().project_id.clone();
                 let peer = binding.peer.clone();

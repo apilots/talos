@@ -398,13 +398,6 @@ pub trait AgentExecutionStore: Send + Sync {
         limit: usize,
     ) -> TalosResult<Vec<AgentEventRecord>>;
 
-    /// Read the terminal fact for the Turn started by one exact User message.
-    async fn get_agent_terminal_event_by_initial_message(
-        &self,
-        session_id: &str,
-        message_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>>;
-
     /// Read the current nonterminal index for one Session.
     async fn get_agent_active_turn(
         &self,

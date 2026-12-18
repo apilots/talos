@@ -15,8 +15,8 @@ use futures_util::future::BoxFuture;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use talos_agent_api::{
-    ActiveTurnState, AgentEvent, AgentEventPayload, AgentMessageBlockContent, AgentMessageRole,
-    AgentRunMetrics, AgentTurnRef,
+    ActiveTurnState, AgentEvent, AgentEventPayload, AgentMessageBlockContent, AgentRunMetrics,
+    AgentTurnRef,
 };
 use talos_agent_store::{WorkerAutomationStore, WorkerExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -48,7 +48,6 @@ pub(crate) enum AutomationSettlement {
 }
 
 pub struct SessionAutomationService {
-    peer: String,
     scope: Mutex<(agent_protocol::SessionScanScope, Option<String>)>,
 
     pub(crate) store: WorkerAutomationStore,
@@ -57,16 +56,7 @@ pub struct SessionAutomationService {
     resolver: Arc<dyn AutomationSkillResolver>,
     changed: tokio::sync::broadcast::Sender<AutomationChangedNotification>,
     gates: Arc<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>>,
-    declarations: Arc<Mutex<HashMap<(String, String), Declaration>>>,
     explicit_dispatch: Arc<Mutex<HashMap<String, Vec<explicit_dispatch::ExplicitDispatch>>>>,
-}
-#[derive(Clone)]
-enum Declaration {
-    Goal {
-        goal_id: String,
-        revision: u64,
-        evidence: String,
-    },
 }
 impl SessionAutomationService {
     pub(crate) fn new(
@@ -81,11 +71,9 @@ impl SessionAutomationService {
             queue,
             resolver,
 
-            peer: uuid::Uuid::new_v4().to_string(),
             scope: Mutex::new((agent_protocol::SessionScanScope::All, None)),
             changed: tokio::sync::broadcast::channel(128).0,
             gates: Default::default(),
-            declarations: Default::default(),
             explicit_dispatch: Default::default(),
         }
     }
@@ -125,28 +113,13 @@ impl SessionAutomationService {
             .await?
             .filter(|a| a.0 == *turn)
             .ok_or_else(conflict)?;
-        let initial_id = active.2.ok_or_else(conflict)?;
-        let events = self.execution.turn_events(turn).await?;
-        for event in events {
-            if let AgentEventPayload::MessageCompleted(message) = event.payload {
-                if message.role == AgentMessageRole::User && message.message_id == initial_id {
-                    return Ok(AgentUserInput {
-                        content: message
-                            .blocks
-                            .into_iter()
-                            .filter_map(|b| match b.content {
-                                AgentMessageBlockContent::UserContent(content) => Some(content),
-                                _ => None,
-                            })
-                            .collect(),
-                    });
-                }
-            }
-        }
-        Err(TalosError::new(
-            ErrorCode::ResourceNotFound,
-            "The original User input is not available.",
-        ))
+        active.2.ok_or_else(conflict)?;
+        self.store.initial_user_input(turn).await?.ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "The original User input is not available.",
+            )
+        })
     }
     pub(crate) async fn validate_mode(
         &self,
@@ -386,10 +359,6 @@ fn next_due(now: i64, minutes: u32) -> TalosResult<i64> {
         .ok_or_else(|| invalid("Automation interval is too large."))
 }
 
-fn turn_key(turn: &AgentTurnRef) -> (String, String) {
-    (turn.session_id.clone(), turn.turn_id.clone())
-}
-
 impl SessionAutomationService {
     pub(crate) async fn failed_loop_admission(
         &self,
@@ -454,7 +423,7 @@ impl WorkerExecution {
         };
         let context = binding.context();
         let id = &context.session.session_id;
-        let Some((owner, previous, remote)) = policy.store.binding(id).await? else {
+        let Some((owner, previous, remote, peer)) = policy.store.binding(id).await? else {
             return Ok(());
         };
         if remote != binding.owner.is_some()
@@ -465,10 +434,10 @@ impl WorkerExecution {
         {
             return Err(TalosError::authorization_denied());
         }
-        if &previous != context {
+        if &previous != context || peer != binding.peer {
             policy
                 .store
-                .register_session(&owner, context, remote)
+                .register_session(&owner, context, remote, &binding.peer)
                 .await?;
         }
         Ok(())
@@ -479,7 +448,7 @@ impl WorkerExecution {
         params: &mut agent_protocol::AgentRunParams,
     ) -> TalosResult<Option<AutomationMode>> {
         if params.automation_origin.is_some()
-            || params.intent != agent_protocol::AgentRunIntent::Start
+            || params.intent == agent_protocol::AgentRunIntent::RespondUserAction
             || !matches!(params.context.tree_identity, SessionTreeIdentity::Primary)
         {
             return Ok(None);

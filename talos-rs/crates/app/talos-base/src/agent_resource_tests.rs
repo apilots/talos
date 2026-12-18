@@ -47,7 +47,7 @@ impl AttachmentReader for TestAttachments {
     > {
         Box::pin(async move {
             assert_eq!(scope.owner_user_id, "user-1");
-            assert_eq!(scope.project_id.as_deref(), Some("project-1"));
+            assert!(scope.project_id.is_none());
             assert_eq!(file_ids, ["file-1"]);
             Ok(vec![ResolvedAttachment {
                 file_id: "file-1".into(),

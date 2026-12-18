@@ -57,6 +57,19 @@ impl<'a> From<&'a AgentEvent> for EventIndex<'a> {
                     )
                 }),
             },
+            AgentEventPayload::MessageBlockCompleted(completed)
+                if matches!(
+                    completed.block.content,
+                    AgentMessageBlockContent::ToolCall(_)
+                ) =>
+            {
+                Self {
+                    kind: Some("messageBlockCompleted"),
+                    message_id: None,
+                    role: None,
+                    has_title_text: false,
+                }
+            }
             AgentEventPayload::MetricsUpdated(_) => Self {
                 kind: Some("metricsUpdated"),
                 message_id: None,

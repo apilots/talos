@@ -4,6 +4,8 @@ use agent_protocol::{AgentExecutionCommand, AgentRunIntent, AgentRunParams};
 use talos_agent_api::{AgentMessage, AgentMessageRole, AgentMessageStatus, AgentTurnStarted};
 use talos_types::{LoopSchedule, ModelRef, ModelSelection};
 
+const PEER: &str = "00000000-0000-0000-0000-000000000001";
+
 struct Fixture {
     dir: tempfile::TempDir,
     automation: WorkerAutomationStore,
@@ -32,7 +34,7 @@ async fn fixture() -> Fixture {
         .unwrap();
     let automation = WorkerAutomationStore::new(Arc::new(history));
     automation
-        .register_session("owner", &context(), false)
+        .register_session("owner", &context(), false, PEER)
         .await
         .unwrap();
     Fixture { dir, automation }
@@ -120,6 +122,28 @@ async fn origin_and_cumulative_usage_are_bound_to_the_original_goal() {
     let g = goal("old");
     let identity = AgentTurnRef::new("session", "turn");
     f.automation.create_goal(&g, Some(&identity)).await.unwrap();
+    for _ in 0..2 {
+        f.automation
+            .record_goal_evidence(&identity, "verified")
+            .await
+            .unwrap();
+    }
+    assert!(f
+        .automation
+        .record_goal_evidence(&identity, "replaced")
+        .await
+        .is_err());
+    let reopened = WorkerExecutionStore::open(&f.dir.path().join("journal.sqlite"))
+        .await
+        .unwrap();
+    assert_eq!(
+        WorkerAutomationStore::new(Arc::new(reopened))
+            .goal_evidence(&identity)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("verified")
+    );
     f.automation.account_usage(&identity, 10, 2).await.unwrap();
     f.automation.account_usage(&identity, 10, 2).await.unwrap();
     f.automation.account_usage(&identity, 7, 2).await.unwrap();
@@ -233,7 +257,7 @@ async fn original_session_deletion_cleans_definitions_without_foreign_key_assump
     assert!(f.automation.loop_task("l").await.is_err());
     assert!(f
         .automation
-        .register_session("owner", &context(), false)
+        .register_session("owner", &context(), false, PEER)
         .await
         .is_err());
 }
@@ -245,7 +269,7 @@ async fn automation_reopens_before_first_turn_and_fences_stale_revisions() {
     f.automation.create_goal(&initial, None).await.unwrap();
     assert!(f
         .automation
-        .register_session("other", &context(), false)
+        .register_session("other", &context(), false, PEER)
         .await
         .is_err());
     let path = f.dir.path().join("journal.sqlite");
@@ -324,27 +348,56 @@ async fn legacy_definitions_import_atomically_and_retries_preserve_changes() {
     legacy.loops[0].definition.session_id = "wrong".into();
     assert!(f
         .automation
-        .import_session(owner, &context(), &legacy, false)
+        .import_session(owner, &context(), &legacy, false, PEER)
         .await
         .is_err());
     assert!(f.automation.goals("session").await.unwrap().is_empty());
     legacy.loops[0].definition.session_id = "session".into();
+    legacy.goals[0].status = GoalStatus::Paused;
+    assert!(f
+        .automation
+        .import_session(owner, &context(), &legacy, false, PEER)
+        .await
+        .is_err());
+    legacy.goals[0].status = GoalStatus::Complete;
     f.automation
-        .import_session(owner, &context(), &legacy, false)
+        .import_session(owner, &context(), &legacy, false, PEER)
         .await
         .unwrap();
     f.automation.clear_loop(&task()).await.unwrap();
     f.automation
-        .import_session(owner, &context(), &legacy, false)
+        .import_session(owner, &context(), &legacy, false, PEER)
         .await
         .unwrap();
     assert!(f.automation.loops("session").await.unwrap().is_empty());
     assert!(f
         .automation
-        .import_session("other", &context(), &legacy, false)
+        .import_session("other", &context(), &legacy, false, PEER)
         .await
         .is_err());
     assert_eq!(f.automation.goals("session").await.unwrap(), legacy.goals);
+    let page = talos_types::AutomationListRequest {
+        session_id: None,
+        scope: talos_types::AutomationListScope::Ended,
+        cursor: None,
+        limit: None,
+    };
+    assert_eq!(
+        f.automation
+            .list(owner, false, &page)
+            .await
+            .unwrap()
+            .data
+            .len(),
+        1
+    );
+    assert!(f
+        .automation
+        .list(owner, true, &page)
+        .await
+        .unwrap()
+        .data
+        .is_empty());
 }
 
 #[tokio::test]
@@ -354,7 +407,7 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
     let f = fixture().await;
     assert!(f
         .automation
-        .register_session("owner", &context(), true)
+        .register_session("owner", &context(), true, PEER)
         .await
         .is_err());
     admit(&f, None).await.unwrap();

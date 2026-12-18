@@ -89,6 +89,15 @@ impl WorkerExecution {
         .map_err(|err| TalosError::internal_with_source("Recover interrupted Worker Turn.", err))?
     }
 
+    pub(crate) async fn reserve_binding_update(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<impl Send> {
+        let cursor = self.durable_state(session).await?.into_idle_cursor()?;
+        self.session_gate.maintenance(session, peer, &cursor)
+    }
+
     pub(super) async fn maintain_session(
         &self,
         session: agent_protocol::AgentSessionContext,
@@ -105,7 +114,19 @@ impl WorkerExecution {
         if !retry {
             cursor.ensure_matches(&expected)?;
         }
+        let clear_guard = if matches!(operation, SessionMaintenance::Clear) {
+            Some(self.automation_mutations.write().await)
+        } else {
+            None
+        };
         let _reservation = self.session_gate.maintenance(&session, peer, &cursor)?;
+        if clear_guard.is_some() {
+            if let Some(policy) = self.automation.get() {
+                if let Some((_, context, _, _)) = policy.store.binding(&session.session_id).await? {
+                    policy.settle_pending(&context).await?;
+                }
+            }
+        }
         let harness = self.harness(&session.agent_id)?;
         let result = match operation {
             SessionMaintenance::Clear => harness.clear_session(session.clone(), expected).await,
@@ -116,6 +137,8 @@ impl WorkerExecution {
             Ok(()) => {
                 if matches!(operation, SessionMaintenance::Retire) {
                     self.forget_queue(&session.session_id)?;
+                } else if let Some(policy) = self.automation.get() {
+                    policy.forget_session_dispatch(&session.session_id);
                 }
                 self.finish_clear(&session, &harness).await
             }

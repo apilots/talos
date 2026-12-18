@@ -40,7 +40,7 @@ impl WorkerExecution {
                 "Session retired.",
             ));
         }
-        if let Some((saved, previous, registered)) = policy.store.binding(id).await? {
+        if let Some((saved, previous, registered, _)) = policy.store.binding(id).await? {
             if saved != owner
                 || registered != remote
                 || previous.session.agent_id != context.session.agent_id
@@ -81,20 +81,31 @@ impl WorkerExecution {
                 if request.session_id.as_ref().is_some_and(|key| key != id) {
                     return Err(TalosError::authorization_denied());
                 }
-                list = Some(policy.store.list(&owner, &request).await?);
+                list = Some(policy.store.list(&owner, remote, &request).await?);
             }
             Action::Import(data) => {
                 let _guard = policy.lock(id).await;
                 policy
                     .store
-                    .import_session(&owner, &context, &data, remote)
+                    .import_session(&owner, &context, &data, remote, peer)
                     .await?;
             }
             Action::Execute(action) => {
-                let binding = self.automation_binding(auth, context.clone(), peer)?;
+                // An in-flight Turn keeps its admitted authority. Once idle,
+                // prefer the authenticated settings over an older queue handle.
+                let binding = if self
+                    .durable_state(&context.session)
+                    .await?
+                    .active_turn
+                    .is_some()
+                {
+                    self.automation_binding(auth, context.clone(), peer)?
+                } else {
+                    self.bind_session(auth, context.clone(), peer)?
+                };
                 policy
                     .store
-                    .register_session(&owner, binding.context(), remote)
+                    .register_session(&owner, binding.context(), remote, &binding.peer)
                     .await?;
                 policy.select(id);
                 result = Some(self.execute_user(auth, &binding, &bind, action).await?);

@@ -383,3 +383,103 @@ async fn replaced_session_policy_invalidates_a_paused_worker_admission() {
         .is_code(ErrorCode::Conflict));
     assert!(!provider.started.load(Ordering::Acquire));
 }
+
+#[tokio::test]
+async fn tls_retry_checks_only_the_initial_message_of_the_current_generation() {
+    let home = tempfile::tempdir().unwrap();
+    let journal = open_journal(home.path()).await;
+    let provider = FakeProvider::new(FakeMode::Input);
+    let harness = create_agent_harness(
+        TEST_AGENT_ID.into(),
+        provider.clone(),
+        journal.clone(),
+        Default::default(),
+    );
+    let execution = crate::ingress::WorkerExecution::new(
+        auth().node_id,
+        config(home.path()),
+        vec![(TEST_AGENT_ID.into(), harness)],
+    )
+    .with_execution_store(journal);
+    let adapter = AgentHarnessRpcAdapter::new(execution);
+    register(&adapter, 90);
+    let server = TlsServer::start(home, |builder| {
+        builder.add_service(AgentHarnessRpcServer::new(adapter))
+    })
+    .await;
+    let client = server.client(auth()).await;
+    let retry = |source: &str| {
+        let mut params = run_params(AgentTurnRef::new("session-1", "retry"), "retry-message");
+        params.command = Some(agent_protocol::AgentCommandIdentity {
+            command: talos_types::IdempotentCommand::TurnSubmission,
+            idempotency_key: "opaque".into(),
+            request_id: "request".into(),
+        });
+        params.intent = agent_protocol::AgentRunIntent::Retry {
+            retry_of_message_id: source.into(),
+        };
+        params
+    };
+    expect_start_error(
+        &client,
+        retry("initial"),
+        ErrorCode::RetrySourceMismatch,
+        "empty journal",
+    )
+    .await;
+    assert!(!provider.started.load(Ordering::Acquire));
+    let identity = AgentTurnRef::new("session-1", "original");
+    let (events, settlement) =
+        start_live(&client, &provider, run_params(identity.clone(), "initial")).await;
+    deliver_input(&client, &provider, input_params(&identity, "steer")).await;
+    drain_finished(events, settlement).await.unwrap();
+    expect_start_error(
+        &client,
+        retry("steer"),
+        ErrorCode::RetrySourceMismatch,
+        "steer",
+    )
+    .await;
+    expect_start_error(
+        &client,
+        retry("initial"),
+        ErrorCode::RetrySourceCompleted,
+        "completed",
+    )
+    .await;
+    let cursor = execution_state(&client).await.history_cursor;
+    client
+        .clear_session(session_params(), cursor)
+        .await
+        .unwrap();
+    expect_start_error(
+        &client,
+        retry("initial"),
+        ErrorCode::RetrySourceMismatch,
+        "cleared source",
+    )
+    .await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn stale_completed_replay_does_not_retain_the_old_turn() {
+    let (_home, _, _adapter, client) = library_client(FakeMode::LargeHistory).await;
+    let first = run_params(AgentTurnRef::new("session-1", "first"), "first");
+    let second = run_params(AgentTurnRef::new("session-1", "second"), "second");
+    for params in [first.clone(), second, first] {
+        let run = client.start(params).await.unwrap();
+        run.admission.permit.consume().await.unwrap();
+        drain_finished(run.events, run.settlement).await.unwrap();
+    }
+    let state = execution_state(client.as_ref()).await;
+    assert!(state.active_turn.is_none() && state.handoff_ready);
+    assert_eq!(
+        state.history_cursor.completed_turn_id.as_deref(),
+        Some("second")
+    );
+    client
+        .clear_session(session_params(), state.history_cursor)
+        .await
+        .unwrap();
+}

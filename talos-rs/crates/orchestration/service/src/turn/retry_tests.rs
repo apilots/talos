@@ -1,13 +1,14 @@
 use super::*;
-use crate::test_support::commit_test_running_turn;
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 
 #[tokio::test]
 async fn retry_accepts_the_exact_initial_message_of_a_failed_canonical_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
-    let (service, _event_service, store, _message_queue) = test_service(agent_execution).await;
+    let (service, _event_service, store, _message_queue) =
+        test_service(agent_execution.clone()).await;
     create_test_session_record(store.clone()).await;
     commit_terminal_source(
+        &service,
+        &agent_execution,
         store.as_ref(),
         "message-failed",
         CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
@@ -21,28 +22,37 @@ async fn retry_accepts_the_exact_initial_message_of_a_failed_canonical_turn() {
     )
     .await;
 
+    let actor = crate::Actor::regular(test_session().user_id);
+    let request = TurnRetryParams {
+        input: test_user_input("retry"),
+        client_message_id: "client_message_retry".into(),
+        retry_of_message_id: "message-failed".into(),
+    };
     let response = service
-        .submit_retry(
-            &crate::Actor::regular(test_session().user_id),
-            test_session(),
-            TurnRetryParams {
-                input: test_user_input("retry"),
-                client_message_id: "message-retry".to_string(),
-                retry_of_message_id: "message-failed".to_string(),
-            },
-        )
+        .submit_retry(&actor, test_session(), request.clone())
         .await
         .expect("failed canonical Turn should be retryable");
-
     assert_eq!(response.status, talos_types::TurnCommandStatus::Accepted);
+    let replay = service
+        .submit_retry(&actor, test_session(), request)
+        .await
+        .unwrap();
+    assert_eq!(replay.turn_id, response.turn_id);
+    assert_eq!(replay.request_id, response.request_id);
+    assert_eq!(replay.message_id, response.message_id);
+    wait_for_stream_requests(&agent_execution, 1).await;
+    assert_eq!(agent_execution.stream_requests.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn retry_rejects_a_completed_canonical_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
-    let (service, _event_service, store, _message_queue) = test_service(agent_execution).await;
+    let (service, _event_service, store, _message_queue) =
+        test_service(agent_execution.clone()).await;
     create_test_session_record(store.clone()).await;
     commit_terminal_source(
+        &service,
+        &agent_execution,
         store.as_ref(),
         "message-completed",
         CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
@@ -115,6 +125,8 @@ async fn retry_observes_terminal_committed_by_targeted_worker_state_read() {
 }
 
 async fn commit_terminal_source(
+    service: &TurnService,
+    execution: &RecordingAgentExecution,
     store: &DatabaseSessionStore,
     message_id: &str,
     payload: CanonicalAgentEventPayload,
@@ -127,21 +139,13 @@ async fn commit_terminal_source(
         1,
     )
     .expect("canonical User message should be valid");
-    let admission = commit_test_running_turn(store, identity.clone(), message).await;
-    store
-        .project_test_events(TestWorkerEvents::new(vec![CanonicalAgentEvent {
-            identity,
-            sequence: admission
-                .events
-                .last()
-                .expect("canonical admission event")
-                .event
-                .sequence
-                .saturating_add(1),
-            occurred_at: 2,
-            payload,
-        }]))
-        .await
-        .map(last_projected_event)
-        .expect("canonical terminal source should commit");
+    let mut events = canonical_user_admission(identity.clone(), message, 1, true);
+    let sequence = events.last().unwrap().sequence + 1;
+    events.push(CanonicalAgentEvent {
+        identity,
+        sequence,
+        occurred_at: 2,
+        payload,
+    });
+    seed_worker_fixture(service, store, execution, events).await;
 }

@@ -158,7 +158,12 @@ impl FileGateway {
         Ok(FileListResponse { data, next_cursor })
     }
 
-    async fn read_at(&self, actor: &Actor, node: &str, id: &str) -> TalosResult<FileInfo> {
+    pub(super) async fn read_at(
+        &self,
+        actor: &Actor,
+        node: &str,
+        id: &str,
+    ) -> TalosResult<FileInfo> {
         let request = FileReadRequest {
             file_id: id.to_owned(),
         };
@@ -214,10 +219,16 @@ impl FileGateway {
         if node == "embedded" {
             return self.embedded()?.delete(actor, request).await;
         }
-        self.remote(actor, &node)
+        let id = request.file_id.clone();
+        let result = self
+            .remote(actor, &node)
             .await?
             .delete_file(context(actor), request)
-            .await
+            .await?;
+        if let Some(routes) = &self.routes {
+            routes.remove(&actor.user_id, &id, &node).await?;
+        }
+        Ok(result)
     }
 
     pub async fn ensure_project_has_no_files(
@@ -225,14 +236,8 @@ impl FileGateway {
         actor: &Actor,
         project_id: &str,
     ) -> TalosResult<()> {
-        let node = self
-            .destination(
-                actor,
-                &FileScope::Project {
-                    project_id: project_id.to_owned(),
-                },
-            )
-            .await?;
+        let project = self.access.get_project(actor, project_id).await?;
+        let node = self.catalog(actor, project.execution_node_id).await?;
         if let Some(local) = &self.local {
             local.ensure_project_has_no_files(project_id).await?;
         }
@@ -261,12 +266,12 @@ impl FileGateway {
             return self.embedded()?.read_preview_range(actor, id, range).await;
         }
         let worker = self.remote(actor, &node).await?;
-        Self::range(&*worker, actor, id, range, false).await
+        Self::range(&*worker, context(actor), id, range, false).await
     }
 
     async fn range(
         worker: &dyn WorkerEnvironment,
-        actor: &Actor,
+        scope: agent_protocol::WorkerEnvironmentContext,
         id: &str,
         range: Range<u64>,
         attachment: bool,
@@ -274,7 +279,7 @@ impl FileGateway {
         let limit = range.end.saturating_sub(range.start);
         let part = worker
             .read_file_range(
-                context(actor),
+                scope,
                 ManagedFileRange {
                     file_id: id.to_owned(),
                     offset: range.start,
@@ -300,22 +305,23 @@ impl FileGateway {
         request: FileReadRequest,
     ) -> TalosResult<FileContent> {
         let node = self.owner(actor, &request.file_id).await?;
-        self.content_at(actor, &node, request).await
-    }
 
-    async fn content_at(
-        &self,
-        actor: &Actor,
-        node: &str,
-        request: FileReadRequest,
-    ) -> TalosResult<FileContent> {
         if node == "embedded" {
             return self.embedded()?.read_content(actor, request).await;
         }
-        let worker = self.remote(actor, node).await?;
-        let id = &request.file_id;
+        let worker = self.remote(actor, &node).await?;
+        self.remote_content(&*worker, context(actor), &request.file_id)
+            .await
+    }
+
+    async fn remote_content(
+        &self,
+        worker: &dyn WorkerEnvironment,
+        scope: agent_protocol::WorkerEnvironmentContext,
+        id: &str,
+    ) -> TalosResult<FileContent> {
         let limit = u64::from(FILE_PREVIEW_MAX_READ_BYTES);
-        let first = Self::range(&*worker, actor, id, 0..limit, true).await?;
+        let first = Self::range(worker, scope.clone(), id, 0..limit, true).await?;
         let file = first.file;
         if file.size_bytes
             > self
@@ -328,7 +334,7 @@ impl FileGateway {
         let mut bytes = bytes::BytesMut::from(first.bytes.as_ref());
         while (bytes.len() as u64) < file.size_bytes {
             let offset = bytes.len() as u64;
-            let part = Self::range(&*worker, actor, id, offset..offset + limit, true).await?;
+            let part = Self::range(worker, scope.clone(), id, offset..offset + limit, true).await?;
             if part.file != file {
                 return Err(unavailable());
             }

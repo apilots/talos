@@ -89,6 +89,18 @@ impl TurnService {
         })
     }
 
+    pub(crate) async fn import_before_admission(&self, session: &SessionRecord) -> TalosResult<()> {
+        if matches!(
+            session.tree_identity,
+            talos_types::SessionTreeIdentity::Primary
+        ) {
+            if let Some(route) = self.automation.get() {
+                route.import_legacy(session).await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn automation_notice(
         &self,
         session: &SessionRecord,
@@ -112,10 +124,18 @@ impl TurnService {
 
 impl AutomationRoute {
     pub(crate) async fn import_legacy(&self, session: &SessionRecord) -> TalosResult<()> {
-        self.target(session).await.map(drop)
+        if let Some(legacy) = self
+            .store
+            .legacy_session(&session.user_id, &session.id)
+            .await?
+        {
+            let target = self.bind(session).await?;
+            self.import(session, &target, legacy).await?;
+        }
+        Ok(())
     }
 
-    async fn target(&self, session: &SessionRecord) -> TalosResult<Target> {
+    async fn bind(&self, session: &SessionRecord) -> TalosResult<Target> {
         self.execution
             .sessions
             .ensure_execution_supported(&session.id)
@@ -130,20 +150,31 @@ impl AutomationRoute {
             .coordinator
             .session_harness(&context.session)
             .await?;
-        let target = Target {
+        Ok(Target {
             context,
             harness,
             owner: session.user_id.clone(),
-        };
+        })
+    }
+    async fn import(
+        &self,
+        session: &SessionRecord,
+        target: &Target,
+        legacy: agent_protocol::AutomationImport,
+    ) -> TalosResult<()> {
+        target.send(Action::Import(legacy)).await?;
+        self.store
+            .acknowledge_import(&session.user_id, &session.id)
+            .await
+    }
+    async fn target(&self, session: &SessionRecord) -> TalosResult<Target> {
+        let target = self.bind(session).await?;
         if let Some(legacy) = self
             .store
             .legacy_session(&session.user_id, &session.id)
             .await?
         {
-            target.send(Action::Import(legacy)).await?;
-            self.store
-                .acknowledge_import(&session.user_id, &session.id)
-                .await?;
+            self.import(session, &target, legacy).await?;
         }
         Ok(target)
     }
@@ -162,6 +193,7 @@ impl AutomationRoute {
     pub(crate) async fn watch(
         &self,
         session: SessionRecord,
+        turns: Arc<TurnService>,
     ) -> broadcast::Receiver<AutomationChangedNotification> {
         let route = self.clone();
         let (tx, rx) = broadcast::channel(8);
@@ -197,6 +229,9 @@ impl AutomationRoute {
                     .as_ref()
                     .is_none_or(|(_, snapshot)| snapshot != &reply.snapshot)
                 {
+                    if !turns.has_local_delivery(&session.id) {
+                        turns.observe_worker(&session, u64::MAX);
+                    }
                     let _ = tx.send(AutomationChangedNotification {
                         session_id: session.id.clone(),
                     });

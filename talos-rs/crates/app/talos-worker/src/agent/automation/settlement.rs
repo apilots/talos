@@ -64,11 +64,6 @@ impl SessionAutomationService {
                     .await?;
             }
         }
-        let declaration = self
-            .declarations
-            .lock()
-            .expect("automation declarations")
-            .remove(&turn_key(&event.identity));
         let waiting = matches!(event.payload, AgentEventPayload::WaitingForInput(_));
         let failed = match &event.payload {
             AgentEventPayload::TurnFailed(f) => Some(f.error.code),
@@ -132,20 +127,13 @@ impl SessionAutomationService {
                 }
                 // Registration is bound to the Input but has admitted no work yet.
                 let registered = goal.latest_turn_id.is_none();
-                if let Some(Declaration::Goal {
-                    goal_id: id,
-                    revision,
-                    evidence,
-                }) = declaration
-                {
-                    if id == goal.id && revision == goal.objective_revision {
-                        let mut next = goal.clone();
-                        next.status = GoalStatus::Complete;
-                        next.completion_evidence = Some(evidence);
-                        next.updated_at = now;
-                        self.store.replace_goal(&goal, &next).await?;
-                        return Ok(super::AutomationSettlement::Applied);
-                    }
+                if let Some(evidence) = self.store.goal_evidence(&event.identity).await? {
+                    let mut next = goal.clone();
+                    next.status = GoalStatus::Complete;
+                    next.completion_evidence = Some(evidence);
+                    next.updated_at = now;
+                    self.store.replace_goal(&goal, &next).await?;
+                    return Ok(super::AutomationSettlement::Applied);
                 }
                 if Self::goal_budget_exhausted(&goal, now) {
                     self.pause(&goal, GoalPauseReason::BudgetExhausted, now)
@@ -248,25 +236,9 @@ impl SessionAutomationService {
     /// Inspect existing committed facts only. Control reads/decisions are not
     /// business progress; ordinary Tool calls retain the original progress policy.
     async fn goal_has_work_tool(&self, terminal: &AgentEvent) -> TalosResult<bool> {
-        let mut progressed = false;
-        for record in self.execution.turn_events(&terminal.identity).await? {
-            if record.sequence > terminal.sequence {
-                continue;
-            }
-            let work_tool = match record.payload {
-                AgentEventPayload::MessageBlockCompleted(completed) => {
-                    is_business_tool_call(&completed.block)
-                }
-                AgentEventPayload::MessageCompleted(message)
-                    if message.role == AgentMessageRole::Agent =>
-                {
-                    message.blocks.iter().any(is_business_tool_call)
-                }
-                _ => false,
-            };
-            progressed |= work_tool;
-        }
-        Ok(progressed)
+        self.store
+            .any_tool_block(terminal, is_business_tool_call)
+            .await
     }
 
     pub(crate) async fn scan(

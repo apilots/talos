@@ -50,6 +50,9 @@ impl TurnService {
                     true
                 }
             };
+            turn_service
+                .observe_queued_successor(&identity.session_id)
+                .await;
             if !needs_projection {
                 match turn_service
                     .finish_pending_delivery(&identity.session_id)

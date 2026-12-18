@@ -39,6 +39,12 @@ impl BoundSession {
         }
         params.context = AgentContext {
             turn_id: params.context.turn_id,
+            history_cursor: Some(
+                worker
+                    .durable_state(&self.context.session)
+                    .await?
+                    .history_cursor,
+            ),
             ..self.context.clone()
         };
         params.validate()?;
@@ -47,5 +53,43 @@ impl BoundSession {
                 bind(auth, session)
             })
             .await?
+    }
+}
+
+impl WorkerExecution {
+    /// The Session reservation fences other admissions and generation changes.
+    /// Rejection drops the unconsumed reservation before any Provider is started.
+    pub(crate) async fn validate_retry_attempt(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> TalosResult<()> {
+        use talos_agent_api::AgentEventPayload;
+        let store = self.execution_store.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker execution history is unavailable.",
+            )
+        })?;
+        if store.active_turn_state(session_id).await?.is_some() {
+            return Err(TalosError::new(ErrorCode::ActiveTurnRunning,
+                "The original turn is still active; reconnect to the existing event stream instead."));
+        }
+        match store
+            .terminal_by_initial_message(session_id, message_id)
+            .await?
+            .map(|event| event.payload)
+        {
+            Some(AgentEventPayload::TurnFailed(_)) => Ok(()),
+            Some(AgentEventPayload::TurnCompleted(_)) => Err(TalosError::new(
+                ErrorCode::RetrySourceCompleted,
+                "The original turn has already completed; refresh session history instead.",
+            )),
+            None => Err(TalosError::new(
+                ErrorCode::RetrySourceMismatch,
+                "retry_of_message_id does not identify the initial message of a terminal turn.",
+            )),
+            Some(_) => Err(TalosError::internal("Expected a terminal Agent event.")),
+        }
     }
 }

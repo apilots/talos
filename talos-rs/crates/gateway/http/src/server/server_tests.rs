@@ -382,7 +382,13 @@ impl AgentCoordinator for TestAgentCoordinator {
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        talos_agent::AgentHarness::start(self.harness.as_ref(), params).await
+        // Pre-seeded UserAction continuations have a Harness checkpoint but
+        // no live Worker reservation. New Turns enter through the Worker.
+        let harness = match params.intent {
+            agent_protocol::AgentRunIntent::RespondUserAction => &self.harness,
+            _ => &self.queue_harness,
+        };
+        harness.start(params).await
     }
 
     async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {

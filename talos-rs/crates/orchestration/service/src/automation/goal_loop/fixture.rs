@@ -97,7 +97,12 @@ pub(super) async fn fixture_with_skills(
         service
             .automation_worker()
             .store()
-            .register_session(&record.user_id, &context, false)
+            .register_session(
+                &record.user_id,
+                &context,
+                false,
+                service.automation_worker().coordinator_id(),
+            )
             .await
             .unwrap();
     }

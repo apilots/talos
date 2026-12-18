@@ -96,6 +96,7 @@ pub(crate) struct AgentExecutionDriver {
     active: Arc<Mutex<HashMap<String, LiveExecution>>>,
     delivery_tasks: tokio_util::task::TaskTracker,
     remote_observation_stop: tokio_util::sync::CancellationToken,
+    pub(super) child_observer: Arc<std::sync::OnceLock<std::sync::Weak<super::TurnService>>>,
 }
 
 impl AgentExecutionDriver {
@@ -178,6 +179,7 @@ impl AgentExecutionDriver {
             active: Arc::new(Mutex::new(HashMap::new())),
             delivery_tasks: tokio_util::task::TaskTracker::new(),
             remote_observation_stop: tokio_util::sync::CancellationToken::new(),
+            child_observer: Default::default(),
         }
     }
 
@@ -222,7 +224,6 @@ impl AgentExecutionDriver {
         identity: AgentTurnRef,
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
         command: Option<CommandLease>,
-        subagent_limit: Option<std::num::NonZeroU32>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
         self.begin_admission(identity.clone()).await?;
         let mut params = match prepare.await {
@@ -232,9 +233,8 @@ impl AgentExecutionDriver {
                 return Err(error);
             }
         };
-        params.subagent_limit = subagent_limit;
         params.command = command.as_ref().map(command_identity);
-        if params.intent != agent_protocol::AgentRunIntent::Start {
+        if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
             self.remove_live_execution(&identity);
             return Err(TalosError::internal(
                 "fresh Agent execution requires a start intent",

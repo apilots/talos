@@ -371,7 +371,7 @@ async fn queued_messages_auto_dispatch_in_fifo_order_after_fast_completion() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store).await;
+    create_test_session_record(store.clone()).await;
     message_queue.add("s1", test_user_input("first")).unwrap();
     message_queue.add("s1", test_user_input("second")).unwrap();
 
@@ -386,6 +386,22 @@ async fn queued_messages_auto_dispatch_in_fifo_order_after_fast_completion() {
         .expect("queue should contain a message");
     wait_for_stream_requests(agent_execution.as_ref(), 2).await;
 
+    let second = agent_execution.stream_requests.lock().unwrap()[1]
+        .context
+        .identity();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !store
+            .list_agent_turn_events(&second, 64)
+            .await
+            .unwrap()
+            .iter()
+            .any(|record| record.event.payload.is_terminal())
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Worker successor must reach the product journal without another request");
     let request_texts = agent_execution
         .stream_requests
         .lock()

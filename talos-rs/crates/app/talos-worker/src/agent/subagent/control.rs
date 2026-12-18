@@ -95,7 +95,8 @@ impl SubagentService {
             return self.snapshot(&child).await;
         };
         let (host, auth, peer) = self.execution(&request.caller)?;
-        match host
+        let events = self.store.subscribe_terminal_turns();
+        let result = host
             .execution
             .interrupt_typed(
                 auth,
@@ -105,15 +106,44 @@ impl SubagentService {
                 },
                 &peer,
             )
-            .await?
-        {
-            AgentInterruptOutcome::Cancelled | AgentInterruptOutcome::Completed => {
-                self.snapshot_exact(&child, &identity.turn_id).await
+            .await;
+        match result {
+            Ok(AgentInterruptOutcome::CleanupUnconfirmed { task_count }) => {
+                return Err(TalosError::new(
+                    ErrorCode::RunCleanupUnconfirmed,
+                    format!("Subagent cleanup is unconfirmed for {task_count} task(s)"),
+                ))
             }
-            AgentInterruptOutcome::CleanupUnconfirmed { task_count } => Err(TalosError::new(
+            Err(error)
+                if !matches!(
+                    error.error_code(),
+                    ErrorCode::Conflict | ErrorCode::ResourceNotFound
+                ) =>
+            {
+                return Err(error)
+            }
+            _ => {}
+        }
+        let snapshot = self.snapshot_exact(&child, &identity.turn_id).await?;
+        if Self::is_terminal(&snapshot.outcome) {
+            return Ok(snapshot);
+        }
+        result?;
+        let snapshot = self
+            .wait_for_turn(
+                &child,
+                &identity.turn_id,
+                Instant::now() + MAX_WAIT_DURATION,
+                events,
+            )
+            .await?;
+        if Self::is_terminal(&snapshot.outcome) {
+            Ok(snapshot)
+        } else {
+            Err(TalosError::new(
                 ErrorCode::RunCleanupUnconfirmed,
-                format!("Subagent cleanup is unconfirmed for {task_count} task(s)"),
-            )),
+                "Subagent terminal event was not confirmed.",
+            ))
         }
     }
 }

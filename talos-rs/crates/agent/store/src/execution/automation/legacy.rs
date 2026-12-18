@@ -10,8 +10,9 @@ impl WorkerAutomationStore {
         context: &AgentContext,
         legacy: &AutomationImport,
         remote: bool,
+        peer: &str,
     ) -> TalosResult<()> {
-        self.register_session(owner, context, remote).await?;
+        self.register_session(owner, context, remote, peer).await?;
         let session = &context.session.session_id;
         let mut tx = self.writer(session).await?;
         let accepted=sqlx::query("UPDATE automation_sessions SET imported=1 WHERE session_id=? AND owner=? AND imported=0")
@@ -22,6 +23,9 @@ impl WorkerAutomationStore {
         for goal in &legacy.goals {
             if &goal.session_id != session || goal.objective_revision == 0 {
                 return Err(conflict());
+            }
+            if matches!(goal.status, GoalStatus::Paused | GoalStatus::Active) {
+                super::definitions::ensure_mode(&mut tx, session, "goal").await?;
             }
             sqlx::query(
                 "INSERT INTO automation_definitions(id,session_id,kind,body) VALUES (?,?,'goal',?)",
@@ -42,6 +46,9 @@ impl WorkerAutomationStore {
                 || row.pending_turn_id.is_some() && row.pending_turn_id != task.latest_turn_id
             {
                 return Err(conflict());
+            }
+            if !row.cleared && task.status == LoopStatus::Active {
+                super::definitions::ensure_mode(&mut tx, session, "loop").await?;
             }
             sqlx::query("INSERT INTO automation_definitions(id,session_id,kind,body,activation_turn_id,activation_call_id,pending_turn_id,cleared)
                 VALUES (?,?,'loop',?,?,?,?,?)").bind(&task.id).bind(session).bind(encode(task)?)

@@ -325,7 +325,7 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
 
 #[tokio::test]
 async fn session_library_merges_only_referenced_files_across_managers_before_paging() {
-    let (_home, service, storage, catalog, actor, remote) = remote_files().await;
+    let (home, service, storage, catalog, actor, remote) = remote_files().await;
     let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     let mut row = crate::test_support::test_session_record("library");
     row.user_id = actor.user_id.clone();
@@ -354,6 +354,40 @@ async fn session_library_merges_only_referenced_files_across_managers_before_pag
         .await
         .unwrap()
         .file;
+    let scope = agent_protocol::TurnFileScope {
+        owner_user_id: actor.user_id.clone(),
+        project_id: None,
+    };
+    for (source, target) in [("embedded", &foreign), (remote.as_str(), &local)] {
+        let ids = std::slice::from_ref(&target.file_id);
+        let items = service
+            .files
+            .read_attachments_from(source, &scope, ids)
+            .await
+            .unwrap();
+        assert_eq!(items[0].bytes, Bytes::from_static(b"# hello"));
+        assert!(service
+            .files
+            .read_attachments_from(
+                source,
+                &agent_protocol::TurnFileScope {
+                    owner_user_id: "other".into(),
+                    project_id: None,
+                },
+                ids
+            )
+            .await
+            .is_err());
+    }
+    let history = talos_agent_store::WorkerExecutionStore::open(&home.path().join("empty.sqlite"))
+        .await
+        .unwrap();
+    service
+        .files
+        .local
+        .as_ref()
+        .unwrap()
+        .set_history(Arc::new(history));
     let personal = talos_types::FileListRequest::default();
     assert_eq!(
         service

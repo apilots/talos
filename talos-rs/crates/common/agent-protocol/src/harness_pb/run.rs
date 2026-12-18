@@ -6,7 +6,9 @@ pub use crate::generated_pb_codecs::{
     encode_interrupt_result_infallible as encode_interrupt_outcome,
 };
 
+use crate::AgentRunIntent;
 use agent_pb as pb;
+use pb::run_params::Admission;
 use talos_config::Config;
 use talos_error::TalosResult;
 
@@ -27,7 +29,15 @@ pub fn encode_run_params(value: AgentRunParams) -> TalosResult<pb::RunParams> {
             .map(crate::automation_pb::encode_origin),
         context: Some(encode_context(value.context)?),
         input: Some(encode_message(value.input)?),
-        intent: crate::generated_pb_codecs::encode_agent_run_intent(value.intent),
+        admission: Some(match value.intent {
+            AgentRunIntent::Start => Admission::Intent(pb::AgentRunIntent::Start as i32),
+            AgentRunIntent::RespondUserAction => {
+                Admission::Intent(pb::AgentRunIntent::RespondUserAction as i32)
+            }
+            AgentRunIntent::Retry {
+                retry_of_message_id,
+            } => Admission::RetryOfMessageId(retry_of_message_id),
+        }),
     })
 }
 
@@ -44,7 +54,16 @@ pub fn decode_run_params(value: pb::RunParams, config: &Config) -> TalosResult<A
             .transpose()?,
         context: decode_context(value.context, config)?,
         input: decode_message(value.input.ok_or_else(invalid)?)?,
-        intent: crate::generated_pb_codecs::decode_agent_run_intent(value.intent, invalid)?,
+        intent: match value.admission.ok_or_else(invalid)? {
+            Admission::Intent(intent) => match pb::AgentRunIntent::try_from(intent) {
+                Ok(pb::AgentRunIntent::Start) => AgentRunIntent::Start,
+                Ok(pb::AgentRunIntent::RespondUserAction) => AgentRunIntent::RespondUserAction,
+                _ => return Err(invalid()),
+            },
+            Admission::RetryOfMessageId(retry_of_message_id) => AgentRunIntent::Retry {
+                retry_of_message_id,
+            },
+        },
     };
     value.validate()?;
     Ok(value)

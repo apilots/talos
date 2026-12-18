@@ -238,6 +238,7 @@ impl WorkerExecution {
                     _ = lease.ended() => break,
                     event = events.recv(), if events_open => match event {
                         Some(event) => {
+                            host.notify_queue(&session.session_id);
                             if delivery_open {
                                 tokio::select! {
                                     biased;
@@ -261,6 +262,7 @@ impl WorkerExecution {
                         if matches!(&result, Ok(agent_protocol::AgentRunSettlement::Finished { .. })) {
                             host.advance_queue(auth, session.session_id.clone(), completed_binding);
                         }
+                        host.notify_queue(&session.session_id);
                         if let Err(Err(error) | Ok(agent_protocol::AgentRunSettlement::Finished { result:Err(error),.. })) = settlement_tx.send(result) {
                             talos_logging::report_error(&error);
                         }
@@ -367,13 +369,21 @@ impl WorkerExecution {
         )))
     }
 
-    async fn replay_active(
+    async fn replay_admitted(
         &self,
         _owned: &OwnedRun,
         params: &agent_protocol::AgentRunParams,
         coordinator: &str,
     ) -> TalosResult<Option<AgentRunExecution>> {
         let marker = self.session_gate.read(&params.context.session)?;
+        // Replaying a finished command must never reserve its old Turn again.
+        // A newer terminal cursor cannot settle that stale reservation.
+        if marker.active_turn.is_none() && marker.history_cursor.completed_turn_id.is_some() {
+            return self
+                .harness(&params.context.session.agent_id)?
+                .replay_admitted_run(params.clone())
+                .await;
+        }
         if marker.active_turn.as_ref() != Some(&params.context.identity())
             || marker.coordinator_id.as_deref() != Some(coordinator)
         {
@@ -412,7 +422,7 @@ impl WorkerExecution {
             return Err(TalosError::authorization_denied());
         }
         let activation = self.prepare_automation_input(&mut params).await?;
-        if let Some(execution) = self.replay_active(&owned, &params, coordinator).await? {
+        if let Some(execution) = self.replay_admitted(&owned, &params, coordinator).await? {
             return Ok(Ok(execution));
         }
         let admission = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
@@ -423,6 +433,13 @@ impl WorkerExecution {
         let mut prepared = self
             .prepare_run(owned, auth, &params.context, admission, coordinator)
             .await?;
+        if let agent_protocol::AgentRunIntent::Retry {
+            retry_of_message_id,
+        } = &params.intent
+        {
+            self.validate_retry_attempt(&params.context.session.session_id, retry_of_message_id)
+                .await?;
+        }
         // Configuration may have changed while we waited for the journal.
         prepared.reservation.execution = Some(match binding {
             Some(binding) => {
@@ -478,7 +495,7 @@ impl WorkerExecution {
             }
         }
         if params.automation_origin.is_none()
-            && params.intent == agent_protocol::AgentRunIntent::Start
+            && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
         {
             if let Some(current) = &prepared.reservation.execution {
                 self.refresh_automation_context(current).await?;

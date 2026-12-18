@@ -81,25 +81,15 @@ impl pb::agent_session_data_rpc_server::AgentSessionDataRpc for NodeSessionDataR
             let request = request.into_inner();
             let params = request.params.ok_or_else(invalid_resource_request)?;
             let auth = node_pb::decode_auth(request.auth)?;
-            let owner_user_id = self.authorize_owner(&auth).await?;
-            if let Some(caller) = request.caller {
-                let scope = caller
-                    .session
-                    .as_ref()
-                    .ok_or_else(invalid_resource_request)?;
-                let session = self
-                    .authorize(Some(node_pb::encode_auth(auth.clone())), &scope.session_id)
-                    .await?;
-                if caller.project_id != params.project_id || session.project_id != params.project_id
-                {
-                    return Err(TalosError::authorization_denied());
-                }
-            }
+            let caller = request.caller.ok_or_else(invalid_resource_request)?;
+            let session = self
+                .authorize_attachments(&auth, caller, params.project_id.as_deref())
+                .await?;
             self.attachments
                 .read_from(
                     &auth.node_id,
                     &TurnFileScope {
-                        owner_user_id,
+                        owner_user_id: session.user_id,
                         project_id: params.project_id,
                     },
                     &params.file_ids,

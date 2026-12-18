@@ -148,7 +148,7 @@ impl WorkerAutomationStore {
     }
 }
 
-async fn ensure_mode(
+pub(super) async fn ensure_mode(
     tx: &mut Transaction<'_, Sqlite>,
     session: &str,
     kind: &str,

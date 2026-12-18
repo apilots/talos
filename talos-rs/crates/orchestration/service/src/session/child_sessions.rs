@@ -3,9 +3,6 @@ use super::*;
 use agent_protocol::{AgentSessionContext, ChildSession};
 use std::collections::HashSet;
 
-type Binding = (String, String, String, String);
-pub(super) type ImportedTrees = Arc<RwLock<HashSet<Binding>>>;
-
 fn child(root: &SessionRecord, row: &SessionRecord) -> TalosResult<ChildSession> {
     let SessionTreeIdentity::Subagent {
         tree_root_session_id,
@@ -54,46 +51,21 @@ impl SessionService {
     }
 
     pub(crate) async fn ensure_child_sessions(&self, row: &SessionRecord) -> TalosResult<()> {
-        let id = match &row.tree_identity {
-            SessionTreeIdentity::Primary => &row.id,
-            SessionTreeIdentity::Subagent {
-                tree_root_session_id,
-                ..
-            } => tree_root_session_id,
-        };
-        let key = (
-            id.clone(),
-            row.user_id.clone(),
-            row.workspace_id.clone(),
-            row.execution_node_id.clone(),
-        );
-        if self
-            .imported_trees
-            .read()
-            .expect("Session tree import lock")
-            .contains(&key)
-        {
+        let root = self.tree_root(row).await?;
+        if self.session_store.child_tree_imported(&root).await? {
             return Ok(());
         }
-        let rows = self.list_subagent_tree_records(id.clone(), None).await?;
+        let rows = self
+            .list_subagent_tree_records(root.id.clone(), None)
+            .await?;
         if !rows.is_empty() {
-            let root = self.tree_root(row).await?;
             let children = rows
                 .iter()
                 .map(|r| child(&root, r))
                 .collect::<TalosResult<Vec<_>>>()?;
             self.import_children(&root, children).await?;
         }
-        // The Worker persists the import fence. Eviction only repeats the directory check.
-        let mut imported = self
-            .imported_trees
-            .write()
-            .expect("Session tree import lock");
-        if imported.len() >= 1024 {
-            imported.clear();
-        }
-        imported.insert(key);
-        Ok(())
+        self.session_store.acknowledge_child_tree(&root).await
     }
 
     async fn child_scope(&self, root: &SessionRecord) -> TalosResult<AgentSessionContext> {
@@ -119,6 +91,14 @@ impl SessionService {
         root: &SessionRecord,
         request: talos_types::SessionSubagentsRequest,
     ) -> TalosResult<talos_types::SessionSubagentsResponse> {
+        self.child_page(root, request).await.map(|(page, _)| page)
+    }
+
+    async fn child_page(
+        &self,
+        root: &SessionRecord,
+        request: talos_types::SessionSubagentsRequest,
+    ) -> TalosResult<(talos_types::SessionSubagentsResponse, Vec<SessionRecord>)> {
         let scope = self.child_scope(root).await?;
         self.ensure_child_sessions(root).await?;
         let agent_protocol::ChildPage { page, children } = self
@@ -172,19 +152,20 @@ impl SessionService {
         self.session_store
             .project_child_sessions(root, &scope.workspace.user_id, &children)
             .await?;
-        Ok(page)
+        Ok((page, children))
     }
 
     pub(crate) async fn refresh_child_directory(
         &self,
         row: &SessionRecord,
         mut pending: Option<HashSet<&str>>,
-    ) -> TalosResult<()> {
+    ) -> TalosResult<Vec<SessionRecord>> {
+        let mut found = Vec::new();
         let root = self.tree_root(row).await?;
         let mut cursor = None;
         loop {
-            let page = self
-                .session_subagents(
+            let (page, children) = self
+                .child_page(
                     &root,
                     talos_types::SessionSubagentsRequest {
                         session_id: root.id.clone(),
@@ -194,15 +175,17 @@ impl SessionService {
                 )
                 .await?;
             if let Some(ids) = pending.as_mut() {
-                for item in page.data {
-                    ids.remove(item.subagent.session_id.as_str());
-                }
+                found.extend(
+                    children
+                        .into_iter()
+                        .filter(|child| ids.remove(child.id.as_str())),
+                );
                 if ids.is_empty() {
-                    return Ok(());
+                    return Ok(found);
                 }
             }
             let Some(next) = page.next_cursor else {
-                return Ok(());
+                return Ok(found);
             };
             cursor = Some(next);
         }
