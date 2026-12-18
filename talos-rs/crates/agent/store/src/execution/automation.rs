@@ -195,15 +195,15 @@ impl WorkerAutomationStore {
             .collect::<TalosResult<_>>()?;
         Ok(AutomationListResponse { data, next_cursor })
     }
-    async fn active_sessions(&self, kind: &str) -> TalosResult<Vec<String>> {
-        sqlx::query_scalar("SELECT DISTINCT session_id FROM automation_definitions WHERE kind=? AND status='active' AND cleared=0")
-        .bind(kind).fetch_all(&self.history.pool).await.map_err(database_error)
-    }
-    pub async fn active_loop_sessions(&self) -> TalosResult<Vec<String>> {
-        self.active_sessions("loop").await
-    }
-    pub async fn active_goal_sessions(&self) -> TalosResult<Vec<String>> {
-        self.active_sessions("goal").await
+
+    pub async fn active_sessions(&self) -> TalosResult<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT session_id FROM automation_definitions
+             WHERE status='active' AND cleared=0 ORDER BY session_id",
+        )
+        .fetch_all(&self.history.pool)
+        .await
+        .map_err(database_error)
     }
 }
 fn missing() -> TalosError {

@@ -45,11 +45,10 @@ impl WorkerExecution {
         }
         let mut ids = service
             .store
-            .active_goal_sessions()
+            .active_sessions()
             .await?
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>();
-        ids.extend(service.store.active_loop_sessions().await?);
         ids.extend(
             service
                 .store
