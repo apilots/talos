@@ -648,17 +648,18 @@ async fn cancelled_and_cleared_heads_settle_rejected_and_stopping_blocks_new_adm
 
     // Enable scan -> D1 is rejected by cancellation boundary, then D2 immediately drains and admits!
     worker.set_delivery_scan_scope(SessionScanScope::All);
-    let s1 = wait_for_receipt(&worker.execution_store, &d1.delivery_id, |s| {
-        matches!(s, WorkerDeliveryReceiptStatus::Rejected { .. })
-    })
-    .await;
-    assert!(matches!(s1, WorkerDeliveryReceiptStatus::Rejected { .. }));
     let s2 = wait_for_receipt(&worker.execution_store, &d2.delivery_id, |s| {
         matches!(s, WorkerDeliveryReceiptStatus::Admitted { .. })
     })
     .await;
     assert!(matches!(s2, WorkerDeliveryReceiptStatus::Admitted { .. }));
 
+    assert!(worker
+        .execution_store
+        .delivery_receipt(&d1.delivery_id, "alice")
+        .await
+        .unwrap()
+        .is_none());
     // After shutdown begins, no new admissions run.
     worker.shutdown().await.unwrap();
     let d3 = reserve_client_text(
@@ -1076,17 +1077,12 @@ async fn fresh_generation_delivery_progresses_after_clear_with_old_uncertain_sti
         fresh_status,
         WorkerDeliveryReceiptStatus::Admitted { .. }
     ));
-    let stale_status = worker
+    assert!(worker
         .execution_store
         .delivery_receipt(&d_stale.delivery_id, "alice")
         .await
         .unwrap()
-        .unwrap()
-        .status;
-    assert!(matches!(
-        stale_status,
-        WorkerDeliveryReceiptStatus::Rejected { .. }
-    ));
+        .is_none());
     let uncertain_status = worker
         .execution_store
         .delivery_receipt(&d_uncertain.delivery_id, "alice")

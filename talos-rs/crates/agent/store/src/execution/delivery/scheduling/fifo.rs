@@ -79,13 +79,11 @@ impl WorkerExecutionStore {
             "SELECT head.delivery_id, head.user_id, head.target_session_id, head.target_generation,
                     head.fifo_seq, head.submission_state
              FROM session_deliveries head
-             WHERE head.status = 'pending'
-               AND head.fifo_seq = (
+             WHERE head.fifo_seq = (
                    SELECT MIN(d.fifo_seq)
                    FROM session_deliveries d
                    LEFT JOIN sessions s ON s.session_id = d.target_session_id
                    WHERE d.target_session_id = head.target_session_id
-                     AND d.status = 'pending'
                      AND {SCANNABLE_PENDING_FILTER}
                )
                AND (? IS NULL OR head.target_session_id > ?)
@@ -114,7 +112,6 @@ impl WorkerExecutionStore {
              FROM session_deliveries d
              LEFT JOIN sessions s ON s.session_id = d.target_session_id
              WHERE d.target_session_id = ?
-               AND d.status = 'pending'
                AND {SCANNABLE_PENDING_FILTER}
              ORDER BY d.fifo_seq ASC
              LIMIT 1"
@@ -140,7 +137,6 @@ pub(in crate::execution) async fn has_pending_delivery_in_tx(
             SELECT 1 FROM session_deliveries
             WHERE target_session_id = ?
               AND target_generation = ?
-              AND status = 'pending'
         )",
     )
     .bind(session_id)
@@ -164,7 +160,6 @@ pub(in crate::execution) async fn is_fifo_head_in_tx(
          FROM session_deliveries
          WHERE target_session_id = ?
            AND target_generation = ?
-           AND status = 'pending'
          ORDER BY fifo_seq ASC
          LIMIT 1",
     )

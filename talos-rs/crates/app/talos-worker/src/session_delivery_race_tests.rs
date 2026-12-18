@@ -178,7 +178,7 @@ async fn busy_session_cancellation_then_success_and_clear_revocation_policies_wo
     ));
     assert_eq!(llm.call_count(), calls_before_cancel_check + 1);
 
-    // 3. Clear & retire reject pending unadmitted deliveries, while already admitted receipts survive clear.
+    // 3. Clear & retire reject pending unadmitted deliveries, and retire earlier admissions.
     let d_cleared = store
         .reserve_delivery(
             &WorkerDeliveryReservationRequest {
@@ -217,19 +217,11 @@ async fn busy_session_cancellation_then_success_and_clear_revocation_policies_wo
         rejected_clear.receipt.status,
         WorkerDeliveryReceiptStatus::Rejected { .. }
     ));
-    // Already-admitted d_busy still replays Admitted after clear!
-    let d_busy_after_clear = worker
-        .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
-            delivery_id: d_busy.delivery_id,
-            user_id: "alice".into(),
-            session_owner_kind: Some(SessionOwnerKind::Server),
-        })
+    assert!(store
+        .delivery_receipt(&d_busy.delivery_id, "alice")
         .await
-        .unwrap();
-    assert!(matches!(
-        d_busy_after_clear.receipt.status,
-        WorkerDeliveryReceiptStatus::Admitted { .. }
-    ));
+        .unwrap()
+        .is_none());
     assert_eq!(llm.call_count(), calls_before_cancel_check + 1);
 
     worker.shutdown().await.unwrap();
@@ -914,7 +906,7 @@ async fn pre_start_busy_contention_restores_prepared_and_error_classification_pr
     let ctx_2 = worker
         .resolve_delivery_policy_and_context(&target_info_2)
         .await;
-    let WorkerDeliveryPreparationOutcome::Ready(_) = store
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = store
         .prepare_delivery_admission(&d2.delivery_id, "alice", true, false, ctx_2)
         .await
         .unwrap()
@@ -925,7 +917,7 @@ async fn pre_start_busy_contention_restores_prepared_and_error_classification_pr
     let unc_clear = worker
         .reconcile_submission_error(
             &host,
-            &d2.delivery_id,
+            &attempt,
             "alice",
             &target,
             SubmissionStage::Consuming,
@@ -951,7 +943,7 @@ async fn pre_start_busy_contention_restores_prepared_and_error_classification_pr
     let internal_err = worker
         .reconcile_submission_error(
             &host,
-            &d2.delivery_id,
+            &attempt,
             "alice",
             &target,
             SubmissionStage::Consuming,
@@ -966,7 +958,7 @@ async fn pre_start_busy_contention_restores_prepared_and_error_classification_pr
     let conflict_err = worker
         .reconcile_submission_error(
             &host,
-            &d2.delivery_id,
+            &attempt,
             "alice",
             &target,
             SubmissionStage::Consuming,
@@ -981,7 +973,7 @@ async fn pre_start_busy_contention_restores_prepared_and_error_classification_pr
     let permanent_reject = worker
         .reconcile_submission_error(
             &host,
-            &d2.delivery_id,
+            &attempt,
             "alice",
             &target,
             SubmissionStage::Consuming,

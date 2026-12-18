@@ -11,7 +11,7 @@ use talos_agent_api::{
 };
 use talos_types::{ModelRef, ModelSelection, SessionTreeIdentity, UserPermissionMode};
 
-fn ctx_with_policy(
+pub(super) fn ctx_with_policy(
     permission_mode: Option<UserPermissionMode>,
     environment: Option<talos_types::talos::TalosSessionEnvironment>,
 ) -> WorkerDeliveryPreparedContext {
@@ -29,7 +29,7 @@ fn ctx_with_policy(
     }
 }
 
-fn run_events_for(cmd: &AgentExecutionCommand) -> Vec<AgentEvent> {
+pub(super) fn run_events_for(cmd: &AgentExecutionCommand) -> Vec<AgentEvent> {
     let AgentExecutionCommand::Run { params } = cmd else {
         unreachable!()
     };
@@ -405,7 +405,7 @@ async fn changed_permission_or_environment_on_retry_rejects_safely_without_silen
         .await
         .unwrap();
 
-    let WorkerDeliveryPreparationOutcome::Ready(_) = store
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = store
         .prepare_delivery_admission(
             &receipt.delivery_id,
             "alice",
@@ -420,7 +420,7 @@ async fn changed_permission_or_environment_on_retry_rejects_safely_without_silen
     };
     store
         .settle_delivery_submission_outcome(
-            &receipt.delivery_id,
+            &attempt,
             "alice",
             WorkerDeliverySubmissionOutcome::RestorePrepared,
         )
@@ -451,7 +451,7 @@ async fn changed_permission_or_environment_on_retry_rejects_safely_without_silen
 }
 
 #[tokio::test]
-async fn wrong_journal_evidence_fails_reconciliation_and_historical_admitted_reads_survive() {
+async fn wrong_journal_evidence_blocks_dequeue_until_exact_reconciliation() {
     let (_dir, store) = open_store().await;
     let target = seed_primary(&store, "target", "agent-b", "t-seed", true).await;
     let limits = WorkerDeliveryLimits::default();
@@ -480,21 +480,20 @@ async fn wrong_journal_evidence_fails_reconciliation_and_historical_admitted_rea
     let cmd = AgentExecutionCommand::Run {
         params: Box::new(prep.canonical_run_params()),
     };
+    sqlx::query("CREATE TABLE saved_attempt AS SELECT * FROM session_deliveries")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     store
         .admit(&target, &cmd, run_events_for(&cmd), &checkpoint(2))
         .await
         .unwrap();
-    // Revert session_deliveries to pending/submitting_uncertain to simulate lost ACK,
-    // then tamper turn_admissions.input_id so it mismatches command_key.
-    sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'pending', admitted_turn_id = NULL, submission_state = 'submitting_uncertain'
-         WHERE delivery_id = ?",
-    )
-    .bind(&r1.delivery_id)
-    .execute(&store.pool)
-    .await
-    .unwrap();
+    // Recreate legacy partial evidence to exercise exact reconciliation.
+    sqlx::query("UPDATE turn_admissions SET delivery_id=NULL,delivery_key=NULL,delivery_metadata=NULL,delivery_chain_root=NULL,delivery_fingerprint=NULL WHERE delivery_id=?").bind(&r1.delivery_id).execute(&store.pool).await.unwrap();
+    sqlx::query("INSERT INTO session_deliveries SELECT * FROM saved_attempt")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE turn_admissions SET input_id = 'tampered-input-id' WHERE turn_id = ?")
         .bind(&prep.turn_id)
         .execute(&store.pool)
@@ -563,44 +562,7 @@ async fn wrong_journal_evidence_fails_reconciliation_and_historical_admitted_rea
         }
     );
 
-    // 2. Historical admitted row (prepared_* NULL, status='admitted') continues reading cleanly.
-    let r_hist = store
-        .reserve_delivery(
-            &client_text_req("alice", "req-hist", "target", "historical"),
-            limits,
-        )
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'admitted', admitted_turn_id = 'hist-turn', submission_state = 'admitted'
-         WHERE delivery_id = ?",
-    )
-    .bind(&r_hist.delivery_id)
-    .execute(&store.pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        store
-            .delivery_receipt(&r_hist.delivery_id, "alice")
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        WorkerDeliveryReceiptStatus::Admitted {
-            turn: AgentTurnRef::new("target", "hist-turn"),
-        }
-    );
-    assert!(matches!(
-        store
-            .reconcile_delivery_committed(&r_hist.delivery_id, "alice")
-            .await
-            .unwrap(),
-        Some(WorkerDeliveryReceipt {
-            status: WorkerDeliveryReceiptStatus::Admitted { .. },
-            ..
-        })
-    ));
+    assert_eq!(total_delivery_rows(&store).await, 0);
 }
 
 #[tokio::test]
@@ -760,10 +722,12 @@ async fn transient_validation_failures_propagate_pending_while_explicit_denials_
             .prepare_delivery_admission(id, "alice", true, false, Ok(ctx_with_policy(None, None)))
             .await
             .unwrap();
-        assert!(matches!(ready, WorkerDeliveryPreparationOutcome::Ready(_)));
+        let WorkerDeliveryPreparationOutcome::Ready(attempt) = ready else {
+            panic!("expected Ready")
+        };
         store
             .settle_delivery_submission_outcome(
-                id,
+                &attempt,
                 "alice",
                 WorkerDeliverySubmissionOutcome::RestorePrepared,
             )
@@ -909,7 +873,7 @@ async fn pre_start_contention_restores_prepared_with_other_active_turn_and_uncer
         )
         .await
         .unwrap();
-    let WorkerDeliveryPreparationOutcome::Ready(_) = store
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = store
         .prepare_delivery_admission(
             &d1.delivery_id,
             "alice",
@@ -936,7 +900,7 @@ async fn pre_start_contention_restores_prepared_with_other_active_turn_and_uncer
     // Definite pre-start contention restores retryable `prepared` even while `t-other` is active.
     let pending = store
         .settle_delivery_submission_outcome(
-            &d1.delivery_id,
+            &attempt,
             "alice",
             WorkerDeliverySubmissionOutcome::RestorePrepared,
         )
@@ -982,7 +946,7 @@ async fn pre_start_contention_restores_prepared_with_other_active_turn_and_uncer
         )
         .await
         .unwrap();
-    let WorkerDeliveryPreparationOutcome::Ready(_) = store
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = store
         .prepare_delivery_admission(
             &d2.delivery_id,
             "alice",
@@ -998,7 +962,7 @@ async fn pre_start_contention_restores_prepared_with_other_active_turn_and_uncer
     store.clear(&target, 1).await.unwrap();
     let kept_pending = store
         .settle_delivery_submission_outcome(
-            &d2.delivery_id,
+            &attempt,
             "alice",
             WorkerDeliverySubmissionOutcome::RejectIfProvenAbsent {
                 reason: "must not reject uncertain clear",

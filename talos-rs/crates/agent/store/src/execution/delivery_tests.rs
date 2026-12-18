@@ -267,31 +267,31 @@ fn forward_req(
 }
 
 async fn admit_delivery_fixture(store: &WorkerExecutionStore, delivery_id: &str, turn_id: &str) {
-    let result = sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'admitted', admitted_turn_id = ?, rejected_reason = NULL
-         WHERE delivery_id = ? AND status = 'pending'",
-    )
-    .bind(turn_id)
-    .bind(delivery_id)
-    .execute(&store.pool)
-    .await
-    .unwrap();
-    assert_eq!(result.rows_affected(), 1);
+    let mut tx = store.pool.begin().await.unwrap();
+    let row = reconciliation::load_admission_row(&mut tx, delivery_id)
+        .await
+        .unwrap();
+    // Chain fixtures seed the caller Turn first. Attach its synthetic origin
+    // through the same native metadata projection as a real admission.
+    sqlx::query("UPDATE turn_admissions SET request_json = json_set(request_json, '$.params.delivery_input', ?)
+        WHERE session_id = ? AND generation = ? AND turn_id = ?")
+        .bind(delivery_id).bind(&row.target_session_id).bind(row.target_generation).bind(turn_id)
+        .execute(&mut *tx).await.unwrap();
+    reconciliation::mark_admitted_in_tx(&mut tx, &row, turn_id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn reject_delivery_fixture(store: &WorkerExecutionStore, delivery_id: &str, reason: &str) {
-    let result = sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'rejected', admitted_turn_id = NULL, rejected_reason = ?
-         WHERE delivery_id = ? AND status = 'pending'",
-    )
-    .bind(reason)
-    .bind(delivery_id)
-    .execute(&store.pool)
-    .await
-    .unwrap();
-    assert_eq!(result.rows_affected(), 1);
+    let mut tx = store.pool.begin().await.unwrap();
+    let row = reconciliation::load_admission_row(&mut tx, delivery_id)
+        .await
+        .unwrap();
+    reconciliation::mark_rejected_in_tx(&mut tx, &row, reason)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn total_delivery_rows(store: &WorkerExecutionStore) -> i64 {
@@ -313,3 +313,8 @@ mod owner_writer_tests;
 
 #[path = "delivery_tests/approval_tests.rs"]
 mod approval_tests;
+
+#[path = "delivery_tests/lifetime_tests.rs"]
+mod lifetime_tests;
+#[path = "delivery_tests/upgrade_tests.rs"]
+mod upgrade_tests;

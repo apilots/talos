@@ -639,7 +639,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         )
         .await
         .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::Conflict);
+    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
 
     // Even after turn_1 finishes, replay of admitted command still works.
     assert!(store
@@ -666,13 +666,11 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         )
         .await
         .unwrap();
-    sqlx::query(
-        "UPDATE session_deliveries SET status = 'admitted', admitted_turn_id = 'other-admitted-turn' WHERE delivery_id = ?",
-    )
-    .bind(&r_admitted.delivery_id)
-    .execute(&store.pool)
-    .await
-    .unwrap();
+    sqlx::query("DELETE FROM session_deliveries WHERE delivery_id = ?")
+        .bind(&r_admitted.delivery_id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
     let non_pending_turn = AgentTurnRef::new(&target.session_id, "non-pending-turn");
     let non_pending_cmd = delivery_run_command(
         &target,
@@ -690,7 +688,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         )
         .await
         .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::Conflict);
+    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
 
     // 9. Stale generation after clear() cannot admit an old-generation reservation.
     let r_gen0 = store

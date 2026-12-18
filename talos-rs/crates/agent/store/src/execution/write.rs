@@ -459,6 +459,18 @@ impl WorkerExecutionStore {
             self.carry_delivery_policy_across_clear(&mut tx, &session.session_id, generation)
                 .await?;
         }
+        // Preserve only the visited Sessions needed by surviving descendants.
+        sqlx::query(
+            "UPDATE delivery_chains AS c SET visited_json = (
+                SELECT json_group_array(id) FROM (
+                    SELECT value AS id FROM json_each(c.visited_json)
+                    UNION SELECT target_session_id FROM live_deliveries WHERE chain_root_delivery_id = c.chain_root_delivery_id AND status = 'admitted'
+                    UNION SELECT caller_session_id FROM live_deliveries WHERE chain_root_delivery_id = c.chain_root_delivery_id AND status = 'admitted' AND caller_session_id IS NOT NULL
+                )
+             ) WHERE chain_root_delivery_id IN (
+                SELECT delivery_chain_root FROM turn_admissions WHERE session_id = ? AND delivery_chain_root IS NOT NULL
+             )",
+        ).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
         for table in [
             "agent_events",
             "turn_admissions",

@@ -107,37 +107,20 @@ pub(super) async fn commit_delivery_admission(
     if cmd.command != talos_types::IdempotentCommand::TurnSubmission {
         return Err(conflict());
     }
-    let result = sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'admitted',
-             admitted_turn_id = ?,
-             rejected_reason = NULL,
-             submission_state = 'admitted'
-         WHERE delivery_id = ?
-           AND target_session_id = ?
-           AND target_generation = ?
-           AND status = 'pending'
-           AND submission_state = 'submitting_uncertain'
-           AND prepared_turn_id = ?
-           AND prepared_command_key = ?
-           AND prepared_request_id = ?
-           AND prepared_input_id = ?
-           AND prepared_at IS NOT NULL",
-    )
-    .bind(turn_id)
-    .bind(delivery_id)
-    .bind(session_id)
-    .bind(generation as i64)
-    .bind(turn_id)
-    .bind(&cmd.idempotency_key)
-    .bind(&cmd.request_id)
-    .bind(delivery_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(database_error)?;
-    if result.rows_affected() != 1 {
+    let row = load_admission_row_opt(tx, delivery_id)
+        .await?
+        .ok_or_else(conflict)?;
+    if row.target_session_id != session_id
+        || row.target_generation != generation as i64
+        || row.submission_state != "submitting_uncertain"
+        || row.prepared_turn_id.as_deref() != Some(turn_id)
+        || row.prepared_command_key.as_ref() != Some(&cmd.idempotency_key)
+        || row.prepared_request_id.as_ref() != Some(&cmd.request_id)
+        || row.prepared_input_id.as_deref() != Some(delivery_id)
+    {
         return Err(conflict());
     }
+    super::super::delivery::reconciliation::mark_admitted_in_tx(tx, &row, turn_id).await?;
     Ok(())
 }
 
@@ -166,7 +149,7 @@ pub(super) async fn validate_run_delivery_admission(
         }
     } else {
         let claimed_delivery: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM session_deliveries WHERE delivery_id = ?)",
+            "SELECT EXISTS(SELECT 1 FROM live_deliveries WHERE delivery_id = ?)",
         )
         .bind(&params.input.message_id)
         .fetch_one(&mut **tx)
@@ -195,7 +178,7 @@ pub(super) async fn validate_input_delivery_rejection(
     message_id: &str,
 ) -> TalosResult<()> {
     let claimed_delivery: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM session_deliveries WHERE delivery_id = ?)
+        "SELECT EXISTS(SELECT 1 FROM live_deliveries WHERE delivery_id = ?)
          OR EXISTS(
              SELECT 1 FROM turn_admissions
              WHERE session_id = ? AND generation = ?
@@ -348,9 +331,7 @@ async fn validate_delivery_reservation(
     if row.user_id != session.workspace.user_id || row.target_session_id != session.session_id {
         return Err(TalosError::authorization_denied());
     }
-    if row.target_generation != generation as i64
-        || row.status != "pending"
-        || row.submission_state != "submitting_uncertain"
+    if row.target_generation != generation as i64 || row.submission_state != "submitting_uncertain"
     {
         return Err(conflict());
     }

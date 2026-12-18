@@ -28,19 +28,23 @@ impl WorkerExecutionStore {
                 .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
         )
         .await?;
-        if validate_ledger(&pool, OpenMode::ExclusiveInitializer)
-            .await?
-            .is_some_and(|v| v < TURN_LOG_SCHEMA_VERSION)
-        {
+        let version = validate_ledger(&pool, OpenMode::ExclusiveInitializer).await?;
+        if version.is_some_and(|v| v < TURN_LOG_SCHEMA_VERSION) {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Run Worker Upgrade before opening this execution database.",
             ));
         }
-        MIGRATOR.run(&pool).await.map_err(|error| {
+        let store = Self::from_pool(path, pool, OpenMode::ExclusiveInitializer);
+        let mut tx = store.pool.begin().await.map_err(database_error)?;
+        if let Some(version @ 9..=14) = version {
+            store.verify_legacy_deliveries(&mut tx, version).await?;
+        }
+        MIGRATOR.run_direct(&mut *tx).await.map_err(|error| {
             TalosError::internal_with_source("Initialize Worker execution storage.", error)
         })?;
-        Ok(Self::from_pool(path, pool, OpenMode::ExclusiveInitializer))
+        tx.commit().await.map_err(database_error)?;
+        Ok(store)
     }
 
     /// Join without creating storage, changing journal mode, migrating, or repairing logs.

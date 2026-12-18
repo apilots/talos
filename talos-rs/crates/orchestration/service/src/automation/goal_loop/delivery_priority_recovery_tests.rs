@@ -41,22 +41,22 @@ async fn embedded_enqueue_failed_publish_never_dispatches_and_leaves_no_abandone
         .unwrap()
         .messages
         .is_empty());
-    assert!(matches!(
-        journal
-            .prepare_delivery_admission(
-                &d1.delivery_id,
-                "alice",
-                true,
-                false,
-                Ok(default_prepared_context()),
-            )
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = journal
+        .prepare_delivery_admission(
+            &d1.delivery_id,
+            "alice",
+            true,
+            false,
+            Ok(default_prepared_context()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready")
+    };
     journal
         .settle_delivery_submission_outcome(
-            &d1.delivery_id,
+            &attempt,
             "alice",
             talos_agent_store::WorkerDeliverySubmissionOutcome::RestorePrepared,
         )
@@ -98,22 +98,22 @@ async fn embedded_enqueue_failed_publish_never_dispatches_and_leaves_no_abandone
         WorkerDeliveryPreparationOutcome::Pending(_)
     ));
     assert_eq!(service.recover_embedded_session_queues().await.unwrap(), 1);
-    assert!(matches!(
-        journal
-            .prepare_delivery_admission(
-                &d1.delivery_id,
-                "alice",
-                true,
-                false,
-                Ok(default_prepared_context()),
-            )
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = journal
+        .prepare_delivery_admission(
+            &d1.delivery_id,
+            "alice",
+            true,
+            false,
+            Ok(default_prepared_context()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready")
+    };
     journal
         .settle_delivery_submission_outcome(
-            &d1.delivery_id,
+            &attempt,
             "alice",
             talos_agent_store::WorkerDeliverySubmissionOutcome::RestorePrepared,
         )
@@ -265,22 +265,22 @@ async fn embedded_enqueue_cancelled_caller_leaves_no_ghost_row_or_permanent_hold
         WorkerDeliveryPreparationOutcome::Pending(_)
     ));
     assert_eq!(service.recover_embedded_session_queues().await.unwrap(), 1);
-    assert!(matches!(
-        journal
-            .prepare_delivery_admission(
-                &d1.delivery_id,
-                "alice",
-                true,
-                false,
-                Ok(default_prepared_context()),
-            )
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
+    let WorkerDeliveryPreparationOutcome::Ready(attempt) = journal
+        .prepare_delivery_admission(
+            &d1.delivery_id,
+            "alice",
+            true,
+            false,
+            Ok(default_prepared_context()),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Ready")
+    };
     journal
         .settle_delivery_submission_outcome(
-            &d1.delivery_id,
+            &attempt,
             "alice",
             talos_agent_store::WorkerDeliverySubmissionOutcome::RestorePrepared,
         )

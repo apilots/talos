@@ -436,28 +436,12 @@ async fn session_send_execution_settings_follow_patch_queue_reset_and_clear() {
         .clear_session(&actor, "policy-target")
         .await
         .unwrap();
-    let gate = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .acquire_session_delivery_gate("policy-target")
-        .await;
-    assert_eq!(
-        tokio::time::timeout(
-            Duration::from_secs(1),
-            runtime.gateway.send_session_message(&actor, queued_request)
-        )
-        .await
-        .expect("settled replay must bypass the busy gate and stale policy")
-        .unwrap(),
-        settled
-    );
-    drop(gate);
     let cleared = runtime
         .gateway
-        .send_session_message(&actor, send_request("after-clear"))
+        .send_session_message(&actor, queued_request)
         .await
         .unwrap();
+    assert_ne!(cleared.delivery_id, settled.delivery_id);
     admit(&runtime, &cleared).await;
     assert_eq!(
         context(&runtime, 1).await.permission_mode,

@@ -21,7 +21,7 @@ pub(in crate::execution) const SELECT_ADMISSION_ROW: &str = "
            target_session_id, target_generation, authorized_after_event_seq,
            chain_root_delivery_id, parent_delivery_id, input_kind, message_id,
            author_json, message_text, forward_source_session_id, forward_source_turn_id,
-           forward_source_generation, status, admitted_turn_id, rejected_reason,
+           forward_source_generation,
            prepared_command_key, prepared_request_id, prepared_turn_id, prepared_input_id,
            prepared_context_json, prepared_at, submission_state
     FROM session_deliveries
@@ -53,24 +53,38 @@ impl WorkerExecutionStore {
     /// Reconcile a delivery after Harness submission failed or lost its acknowledgement.
     pub async fn settle_delivery_submission_outcome(
         &self,
-        delivery_id: &str,
+        attempt: &super::WorkerDeliveryPreparedSubmission,
         user_id: &str,
         outcome: WorkerDeliverySubmissionOutcome<'_>,
     ) -> TalosResult<WorkerDeliveryReceipt> {
+        let delivery_id = &attempt.receipt.delivery_id;
         let info = self.delivery_target_info(delivery_id, user_id).await?;
         let _gate = self
             .session_gate(&info.target_session_id)?
             .read_owned()
             .await;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let row =
-            match load_or_reconcile_committed_in_tx(self, &mut tx, delivery_id, user_id).await? {
-                ReconciledDeliveryRow::Settled(receipt) => {
-                    tx.commit().await.map_err(database_error)?;
-                    return Ok(*receipt);
+        let row = match load_or_reconcile_committed_in_tx(self, &mut tx, delivery_id, user_id)
+            .await?
+        {
+            ReconciledDeliveryRow::Settled(receipt) => {
+                if receipt.fifo_seq != attempt.receipt.fifo_seq
+                    || !matches!(&receipt.status,WorkerDeliveryReceiptStatus::Admitted{turn} if turn.turn_id==attempt.turn_id)
+                {
+                    return Err(conflict());
                 }
-                ReconciledDeliveryRow::Pending(row) => *row,
-            };
+                tx.commit().await.map_err(database_error)?;
+                return Ok(*receipt);
+            }
+            ReconciledDeliveryRow::Pending(row) => *row,
+        };
+        if row.fifo_seq != attempt.receipt.fifo_seq
+            || row.prepared_command_key.as_ref() != Some(&attempt.command.idempotency_key)
+            || row.prepared_request_id.as_ref() != Some(&attempt.command.request_id)
+            || row.prepared_turn_id.as_ref() != Some(&attempt.turn_id)
+        {
+            return Err(conflict());
+        }
         match outcome {
             WorkerDeliverySubmissionOutcome::KeepUncertain => {}
             WorkerDeliverySubmissionOutcome::RestorePrepared => {
@@ -193,14 +207,14 @@ pub(super) async fn load_or_reconcile_committed_in_tx(
     user_id: &str,
 ) -> TalosResult<ReconciledDeliveryRow> {
     acquire_delivery_writer(tx, delivery_id).await?;
+    if let Some(receipt) = sqlx::query_as::<_, super::types::StoredReceiptRow>(
+        "SELECT * FROM live_deliveries WHERE delivery_id = ? AND user_id = ? AND status = 'admitted'",
+    ).bind(delivery_id).bind(user_id).fetch_optional(&mut **tx).await.map_err(database_error)? {
+        return Ok(ReconciledDeliveryRow::Settled(Box::new(receipt.into_receipt()?)));
+    }
     let row = load_admission_row(tx, delivery_id).await?;
     if row.user_id != user_id {
         return Err(TalosError::authorization_denied());
-    }
-    if row.status != "pending" {
-        return row
-            .into_receipt()
-            .map(|receipt| ReconciledDeliveryRow::Settled(Box::new(receipt)));
     }
     if let Some(turn_id) = find_committed_admission_in_tx(store, tx, &row).await? {
         let updated = mark_admitted_in_tx(tx, &row, &turn_id).await?;
@@ -221,7 +235,7 @@ async fn acquire_delivery_writer(
     Ok(())
 }
 
-async fn load_admission_row(
+pub(super) async fn load_admission_row(
     tx: &mut Transaction<'_, Sqlite>,
     delivery_id: &str,
 ) -> TalosResult<StoredDeliveryAdmissionRow> {
@@ -238,7 +252,7 @@ async fn load_admission_row(
         })
 }
 
-async fn find_committed_admission_in_tx(
+pub(super) async fn find_committed_admission_in_tx(
     store: &WorkerExecutionStore,
     tx: &mut Transaction<'_, Sqlite>,
     row: &StoredDeliveryAdmissionRow,
@@ -416,20 +430,22 @@ async fn find_committed_admission_in_tx(
     Ok(Some(turn_id.clone()))
 }
 
-pub(super) async fn mark_admitted_in_tx(
+pub(in crate::execution) async fn mark_admitted_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     row: &StoredDeliveryAdmissionRow,
     turn_id: &str,
 ) -> TalosResult<WorkerDeliveryReceipt> {
     let result = sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'admitted',
-             admitted_turn_id = ?,
-             rejected_reason = NULL,
-             submission_state = 'admitted'
-         WHERE delivery_id = ?
-           AND status = 'pending'",
+        "UPDATE turn_admissions SET
+         (delivery_id, delivery_key, delivery_fingerprint, delivery_chain_root, delivery_metadata) =
+            (SELECT delivery_id, request_key, request_fingerprint, chain_root_delivery_id, metadata
+             FROM delivery_metadata_source WHERE fifo_seq = ?)
+         WHERE session_id = ? AND generation = ? AND turn_id = ?
+           AND json_extract(request_json, '$.params.delivery_input') = ? AND delivery_id IS NULL",
     )
+    .bind(row.fifo_seq)
+    .bind(&row.target_session_id)
+    .bind(row.target_generation)
     .bind(turn_id)
     .bind(&row.delivery_id)
     .execute(&mut **tx)
@@ -438,6 +454,7 @@ pub(super) async fn mark_admitted_in_tx(
     if result.rows_affected() != 1 {
         return Err(conflict());
     }
+    delete_reservation(tx, row).await?;
     let mut receipt = row.to_receipt()?;
     receipt.status = WorkerDeliveryReceiptStatus::Admitted {
         turn: AgentTurnRef::new(&row.target_session_id, turn_id),
@@ -452,7 +469,7 @@ async fn restore_prepared_in_tx(
     sqlx::query(
         "UPDATE session_deliveries
          SET submission_state = 'prepared'
-         WHERE delivery_id = ? AND status = 'pending'",
+         WHERE delivery_id = ?",
     )
     .bind(delivery_id)
     .execute(&mut **tx)
@@ -466,26 +483,28 @@ pub(super) async fn mark_rejected_in_tx(
     row: &StoredDeliveryAdmissionRow,
     reason: &str,
 ) -> TalosResult<WorkerDeliveryReceipt> {
-    let result = sqlx::query(
-        "UPDATE session_deliveries
-         SET status = 'rejected',
-             admitted_turn_id = NULL,
-             rejected_reason = ?,
-             submission_state = 'rejected'
-         WHERE delivery_id = ?
-           AND status = 'pending'",
-    )
-    .bind(reason)
-    .bind(&row.delivery_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(database_error)?;
-    if result.rows_affected() != 1 {
-        return Err(conflict());
-    }
+    delete_reservation(tx, row).await?;
+    // A client root has no descendants before admission. Automatic Turn roots
+    // keep their shared hop charge even when one sibling is rejected.
+    sqlx::query("DELETE FROM delivery_chains AS c WHERE chain_root_delivery_id = ? AND turn_root_key IS NULL
+        AND NOT EXISTS (SELECT 1 FROM live_deliveries WHERE chain_root_delivery_id = c.chain_root_delivery_id)")
+        .bind(&row.chain_root_delivery_id).execute(&mut **tx).await.map_err(database_error)?;
     let mut receipt = row.to_receipt()?;
     receipt.status = WorkerDeliveryReceiptStatus::Rejected {
         reason: reason.to_owned(),
     };
     Ok(receipt)
+}
+
+async fn delete_reservation(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &StoredDeliveryAdmissionRow,
+) -> TalosResult<()> {
+    let result = sqlx::query("DELETE FROM session_deliveries WHERE fifo_seq = ? AND delivery_id = ? AND prepared_command_key IS ?")
+        .bind(row.fifo_seq).bind(&row.delivery_id).bind(&row.prepared_command_key)
+        .execute(&mut **tx).await.map_err(database_error)?;
+    if result.rows_affected() != 1 {
+        return Err(conflict());
+    }
+    Ok(())
 }

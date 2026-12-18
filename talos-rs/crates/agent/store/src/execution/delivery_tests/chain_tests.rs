@@ -375,7 +375,14 @@ async fn followup_requires_admitted_parent_in_caller_turn_and_blocks_fresh_turn_
             )
             .await
             .unwrap_err();
-        assert!(err.is_code(ErrorCode::PermissionDenied), "{key}");
+        assert_eq!(
+            err.error_code(),
+            if key == "pend-parent" {
+                ErrorCode::PermissionDenied
+            } else {
+                ErrorCode::InvalidRequest
+            }
+        );
     }
 
     admit_delivery_fixture(&store, &d_pending.delivery_id, "t1").await;
@@ -396,7 +403,7 @@ async fn followup_requires_admitted_parent_in_caller_turn_and_blocks_fresh_turn_
         .await
         .unwrap_err();
     assert!(bypass_err.is_code(ErrorCode::PermissionDenied));
-    assert_eq!(total_delivery_rows(&store).await, 2);
+    assert_eq!(total_delivery_rows(&store).await, 0);
 
     // Wrong Turn on the same Session cannot reuse t1's admitted delivery as FollowUp parent.
     finish_turn(&store, &s1_ctx, "t1", 2, vec![]).await;
@@ -469,5 +476,5 @@ async fn followup_requires_admitted_parent_in_caller_turn_and_blocks_fresh_turn_
         )
         .await
         .unwrap_err();
-    assert!(stale_gen_err.is_code(ErrorCode::PermissionDenied));
+    assert!(stale_gen_err.is_code(ErrorCode::InvalidRequest));
 }

@@ -72,7 +72,7 @@ async fn capacity_failure_rolls_back_approval_consumption_and_changed_payload_is
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
-    sqlx::query("UPDATE session_deliveries SET status = 'rejected', rejected_reason = 'test withdrawal' WHERE delivery_id = ?").bind(&filler.delivery_id).execute(&store.pool).await.unwrap();
+    reject_delivery_fixture(&store, &filler.delivery_id, "test withdrawal").await;
     let accepted = store
         .reserve_confirmed_tool_delivery(&request, limits, Some(&token))
         .await
@@ -91,7 +91,13 @@ async fn capacity_failure_rolls_back_approval_consumption_and_changed_payload_is
     .fetch_one(&store.pool)
     .await
     .unwrap();
-    assert_eq!(consumed, Some(accepted.delivery_id));
+    assert_eq!(consumed.as_ref(), Some(&accepted.delivery_id));
+    reject_delivery_fixture(&store, &accepted.delivery_id, "withdrawn").await;
+    assert!(store
+        .reserve_confirmed_tool_delivery(&request, limits, Some(&token))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
 }
 
 #[tokio::test]
