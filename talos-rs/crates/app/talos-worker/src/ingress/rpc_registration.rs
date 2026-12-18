@@ -73,7 +73,7 @@ impl AgentHarnessRpcAdapter {
             Some(
                 self.execution
                     .session_gate
-                    .reserve_configuration()
+                    .reserve_exclusive(false)
                     .map_err(|error| {
                         if error.is_code(ErrorCode::ActiveTurnRunning) {
                             TalosError::localized(
@@ -95,6 +95,14 @@ impl AgentHarnessRpcAdapter {
                 Some(RegistrationAdmission::StopManaged)
             }
             (true, Some(ManagedDesktop::IdleBeforeUnixSeconds(idle_before))) => {
+                // The registration fence holds admission while the Worker checks
+                // its own queues. Explicit stops keep their normal precedence.
+                if self.execution.has_queued_messages() {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Talo has queued messages.",
+                    ));
+                }
                 Some(RegistrationAdmission::SleepManaged { idle_before })
             }
             (false, None) => Some(RegistrationAdmission::Unblock),

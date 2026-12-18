@@ -71,6 +71,14 @@ impl SessionMessageQueueService {
         })
     }
 
+    pub(crate) fn has_messages(&self) -> bool {
+        self.inner.queues.read().map_or(true, |queues| {
+            queues
+                .values()
+                .any(|queue| queue.lock().map_or(true, |q| !q.messages.is_empty()))
+        })
+    }
+
     pub fn subscribe_changed(&self) -> broadcast::Receiver<MessageQueueChangedNotification> {
         self.inner.changed_tx.subscribe()
     }
@@ -79,7 +87,7 @@ impl SessionMessageQueueService {
         self.add_from(session_id, input, talos_types::QueuedMessageSource::User)
     }
 
-    pub(crate) fn add_loop(
+    pub fn add_loop(
         &self,
         session_id: &str,
         input: AgentUserInput,
@@ -352,7 +360,7 @@ impl SessionMessageQueueService {
         Ok(())
     }
 
-    pub(crate) fn is_reserved(&self, id: &str, session: &str) -> TalosResult<bool> {
+    pub fn is_reserved(&self, id: &str, session: &str) -> TalosResult<bool> {
         Ok(self
             .with_queue(session, QueueAccess::Existing, |queue| {
                 Ok(queue.busy_message_ids.contains(id))

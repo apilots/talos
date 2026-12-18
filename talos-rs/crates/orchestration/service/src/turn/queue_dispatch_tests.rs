@@ -41,7 +41,7 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     )
     .await;
     create_test_session_record(store).await;
-    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN (SELECT COUNT(*) FROM agent_events WHERE json_extract(payload_json, '$.type') = 'turnCompleted') = 1 BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
+    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM agent_events WHERE json_extract(payload_json, '$.type') = 'turnCompleted' ORDER BY event_seq LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
         .execute(storage.pool()).await.unwrap();
     queue.add("s1", test_user_input("first")).unwrap();
     queue.add("s1", test_user_input("next")).unwrap();
@@ -49,7 +49,23 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     let mut second_client = timeline.subscribe_live_events();
     let first = service.try_dispatch_next("s1").await.unwrap().unwrap();
     wait_for_stream_requests(execution.as_ref(), 2).await;
-    let replay = timeline.list_events_after("s1", None, 100).await.unwrap();
+    // Worker admission of the successor no longer waits for product projection.
+    let replay = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let replay = timeline.list_events_after("s1", None, 100).await.unwrap();
+            if replay.iter().any(|event| {
+                matches!(
+                    event.event,
+                    talos_agent_api::TimelineEventPayload::SystemNotice(_)
+                )
+            }) {
+                return replay;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the failed first usage write must publish its notice");
     let notice = replay
         .iter()
         .find(|event| {
@@ -160,12 +176,22 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .unwrap()
         .next_cursor;
     *execution.hold_running_turn.lock().unwrap() = true;
-    queue.add("s1", test_user_input("next")).unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
         .recover_active_turn(test_session(), active, /*dispatch*/ true)
         .await
         .unwrap();
+    // The fixture seeded a terminal receipt without an in-process invocation.
+    // Recovery projects that fact. A new enqueue runs at the Worker itself.
+    assert!(execution.stream_requests.lock().unwrap().is_empty());
+    service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Add(test_user_input("next")),
+        )
+        .await
+        .unwrap();
+    assert!(queue.list("s1").unwrap().messages.is_empty());
     wait_for_stream_requests(execution.as_ref(), 1).await;
     let usage_count = || async {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM profile_turn_usage WHERE session_id='s1' AND turn_id='failed-turn'")
@@ -469,14 +495,22 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
         .unwrap();
     sqlx::query("UPDATE agent_events SET automation_origin_json='invalid-json' WHERE session_id='s1' AND turn_id='recovered-turn' AND sequence=1")
         .execute(storage.pool()).await.unwrap();
-    queue
-        .add("s1", test_user_input("Next ordinary work"))
-        .unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
         .recover_active_turn(test_session(), active, /*dispatch*/ true)
         .await
         .unwrap();
+    // The fixture seeded a terminal receipt without an in-process invocation.
+    // Recovery projects that fact. A new enqueue runs at the Worker itself.
+    assert!(execution.stream_requests.lock().unwrap().is_empty());
+    service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Add(test_user_input("Next ordinary work")),
+        )
+        .await
+        .unwrap();
+    assert!(queue.list("s1").unwrap().messages.is_empty());
     wait_for_stream_requests(execution.as_ref(), 1).await;
     let remaining_usage: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM profile_turn_usage WHERE session_id='s1' AND turn_id='recovered-turn'",
@@ -596,9 +630,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     .await;
     create_test_session_record(store.clone()).await;
     sqlx::query("CREATE TRIGGER reject_projection BEFORE INSERT ON agent_events BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(storage.pool()).await.unwrap();
-    queue
-        .add("s1", test_user_input("queued once after replay"))
-        .unwrap();
+    *execution.hold_running_turn.lock().unwrap() = true;
     let request = StartTurnRequest {
         agent_id: None,
         git_placement: None,
@@ -619,6 +651,20 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     )
     .await
     .unwrap();
+    wait_for_stream_requests(&execution, 1).await;
+    let pending = service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Add(test_user_input(
+                "queued once while projection is offline",
+            )),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.queue.messages.len(), 1);
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    *execution.hold_running_turn.lock().unwrap() = false;
+    execution.finish_turn.notify_one();
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -635,12 +681,15 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     })
     .await
     .unwrap();
-    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    // Autonomous work is independent of the failed projection.
+    wait_for_stream_requests(&execution, 2).await;
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
+    assert!(queue.list("s1").unwrap().messages.is_empty());
     assert!(service
         .reserve_start_turn(&request, Some("durable-original"), Duration::ZERO)
         .await
         .is_err());
-    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
     sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
         .execute(storage.pool()).await.unwrap();
     sqlx::query("DROP TRIGGER reject_projection")
@@ -686,15 +735,19 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
 
 #[tokio::test]
 async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
+    disconnected_dispatch(crate::test_worker::AdmissionFault::AfterCommit).await;
+}
+
+#[tokio::test]
+async fn unknown_commit_not_received_retries_original_queue_identity() {
+    disconnected_dispatch(crate::test_worker::AdmissionFault::BeforeCommit).await;
+}
+
+async fn disconnected_dispatch(fault: crate::test_worker::AdmissionFault) {
+    let committed = matches!(fault, crate::test_worker::AdmissionFault::AfterCommit);
     let execution = Arc::new(RecordingAgentExecution::default());
-    *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::AfterCommit;
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    *execution.admission_fault.lock().unwrap() = fault;
+    let (service, _, store, queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let first = queue
         .add("s1", test_user_input("original queued input"))
@@ -702,23 +755,22 @@ async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
         .messages[0]
         .id
         .clone();
-    queue
-        .add("s1", test_user_input("next queued input"))
-        .unwrap();
+    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
     let error = service.try_dispatch_next("s1").await.unwrap_err();
     assert!(agent_protocol::AgentAdmissionUnconfirmed::contains(&error));
     assert!(!queue.is_reserved(&first, "s1").unwrap());
+    if committed {
+        assert!(queue.list("s1").unwrap().messages.is_empty());
+    } else {
+        assert!(execution.stream_requests.lock().unwrap().is_empty());
+        assert!(journal.session_scope("s1").await.unwrap().is_none());
+        assert_eq!(queue.list("s1").unwrap().messages[0].id, first);
+        let accepted = service.try_dispatch_next("s1").await.unwrap().unwrap();
+        assert_eq!(accepted.message_id.as_ref(), Some(&first));
+    }
     wait_for_stream_requests(&execution, 1).await;
     let original = execution.stream_requests.lock().unwrap()[0].clone();
-    let reserved_turn: String = sqlx::query_scalar(
-        "SELECT turn_id FROM agent_command_idempotency WHERE session_id='s1' AND idempotency_key=?",
-    )
-    .bind(format!("queued:{first}"))
-    .fetch_one(storage.pool())
-    .await
-    .unwrap();
-    assert_eq!(reserved_turn, original.context.turn_id);
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    assert_eq!(original.input.message_id, first);
     tokio::time::timeout(Duration::from_secs(2), async {
         while journal
             .settlement(&original.context.identity())
@@ -732,64 +784,22 @@ async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
     .await
     .unwrap();
     service.reconcile_worker_events("s1").await.unwrap();
-    wait_for_stream_requests(&execution, 2).await;
-    assert!(!queue
-        .list("s1")
-        .unwrap()
-        .messages
-        .iter()
-        .any(|message| message.id == first));
-    assert_eq!(
-        execution
-            .stream_requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|params| params.context.turn_id == original.context.turn_id)
-            .count(),
-        1
-    );
-}
-
-#[tokio::test]
-async fn unknown_commit_not_received_retries_original_queue_identity_after_lease_expiry() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let execution = Arc::new(RecordingAgentExecution::default());
-    *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::BeforeCommit;
-    let (service, _, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
-    create_test_session_record(store.clone()).await;
-    let message_id = queue
-        .add("s1", test_user_input("original input"))
-        .unwrap()
-        .messages[0]
-        .id
-        .clone();
-    let error = service.try_dispatch_next("s1").await.unwrap_err();
-    assert!(agent_protocol::AgentAdmissionUnconfirmed::contains(&error));
-    assert!(!queue.is_reserved(&message_id, "s1").unwrap());
-    assert!(execution.stream_requests.lock().unwrap().is_empty());
-    let original: (String, String) = sqlx::query_as("SELECT turn_id, message_id FROM agent_command_idempotency WHERE session_id='s1' AND idempotency_key=?")
-        .bind(format!("queued:{message_id}")).fetch_one(storage.pool()).await.unwrap();
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    assert!(journal.session_scope("s1").await.unwrap().is_none());
-    // The existing product command lease governs uncertainty; reclaims keep original identities.
-    sqlx::query("UPDATE agent_command_idempotency SET lease_expires_at=1 WHERE status='reserved'")
-        .execute(storage.pool())
+    assert!(service.try_dispatch_next("s1").await.unwrap().is_none());
+    let page = journal
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session: journal.session_scope("s1").await.unwrap().unwrap(),
+            after_cursor: None,
+            limit: 256,
+        })
         .await
         .unwrap();
-    let accepted = service.try_dispatch_next("s1").await.unwrap().unwrap();
-    assert_eq!(accepted.turn_id, original.0);
-    assert_eq!(accepted.message_id.as_deref(), Some(message_id.as_str()));
-    wait_for_stream_requests(&execution, 1).await;
-    let retry = execution.stream_requests.lock().unwrap()[0].clone();
-    assert_eq!(retry.context.turn_id, original.0);
-    assert_eq!(retry.input.message_id, original.1);
-    wait_for_canonical_terminal(store.as_ref()).await;
+    let commands: Vec<_> = page
+        .events
+        .into_iter()
+        .filter_map(|fact| fact.command.map(|command| command.idempotency_key))
+        .collect();
+    assert_eq!(commands, vec![format!("queued:{first}")]);
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
     assert_eq!(
         journal
             .terminal_events("s1", None, 256)
@@ -798,6 +808,7 @@ async fn unknown_commit_not_received_retries_original_queue_identity_after_lease
             .len(),
         1
     );
+    assert!(queue.list("s1").unwrap().messages.is_empty());
 }
 
 #[tokio::test]

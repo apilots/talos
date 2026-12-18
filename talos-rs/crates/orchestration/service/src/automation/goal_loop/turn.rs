@@ -70,7 +70,12 @@ impl TurnService {
             return Ok(());
         }
         if self.canonical_active_turn(&session.id).await?.is_some()
-            || !self.message_queue.list(&session.id)?.messages.is_empty()
+            || !self
+                .message_queue
+                .list(&session.id)
+                .await?
+                .messages
+                .is_empty()
         {
             return Ok(());
         }
@@ -129,7 +134,6 @@ impl TurnService {
             self.submit_turn(
                 session,
                 TurnSubmission {
-                    queue_message_id: None,
                     input,
                     retry_of_message_id: None,
                     git_placement: None,
@@ -138,7 +142,6 @@ impl TurnService {
                         objective_revision: goal.objective_revision,
                     }),
                 },
-                None,
                 None,
                 None,
             )

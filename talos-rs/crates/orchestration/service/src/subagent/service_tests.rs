@@ -4,7 +4,7 @@ use crate::test_support::recording_provider::{
 use std::sync::Arc;
 
 use crate::test_support::{canonical_completed_message_events, canonical_user_admission};
-use crate::SessionMessageQueueService;
+
 use agent_protocol::AgentRunParams;
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEvent as CanonicalAgentEvent,
@@ -104,7 +104,6 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
             sessions.clone(),
         ),
         profile_store,
-        SessionMessageQueueService::new(10).expect("queue service should initialize"),
         config,
         Arc::new(agent_protocol::NodeAdmissionGates::default()),
     ));

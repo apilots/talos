@@ -25,8 +25,8 @@ use crate::session::SessionService;
 use crate::subagent::SubagentService;
 use crate::turn::{StartTurnReservation, TurnRetryParams, TurnService};
 use crate::{
-    AccountService, Actor, ProfileService, SessionHistoryService, SessionMessageQueueService,
-    TimelineEventService, TimelineSubscriptionService,
+    AccountService, Actor, ProfileService, SessionHistoryService, TimelineEventService,
+    TimelineSubscriptionService,
 };
 
 #[path = "../automation/goal_loop/facade.rs"]
@@ -102,7 +102,8 @@ pub struct TalosService {
     turns: TurnService,
     pub events: TimelineSubscriptionService,
     history: SessionHistoryService,
-    message_queue: SessionMessageQueueService,
+    #[cfg(test)]
+    message_queue: crate::SessionMessageQueueService,
     subagents: SubagentService,
     pub files: Arc<FileService>,
     execution_gate: Arc<agent_protocol::NodeAdmissionGates>,
@@ -199,10 +200,6 @@ impl TalosService {
         });
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
-        let message_queue = SessionMessageQueueService::new(
-            base_config.agent.message_queue.max_messages_per_session,
-        )
-        .expect("message queue config must be validated before service assembly");
         let turns = TurnService::new(
             crate::turn::AgentExecutionDriver::new(
                 coordinator.clone(),
@@ -211,7 +208,6 @@ impl TalosService {
                 sessions.clone(),
             ),
             profile_store.clone(),
-            message_queue.clone(),
             base_config.clone(),
             execution_gate.clone(),
         )
@@ -262,7 +258,8 @@ impl TalosService {
             ),
             events: TimelineSubscriptionService::new(event_service.clone()),
             history,
-            message_queue,
+            #[cfg(test)]
+            message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
             subagents,
             files,
             execution_gate,

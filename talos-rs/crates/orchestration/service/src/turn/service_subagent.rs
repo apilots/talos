@@ -44,12 +44,11 @@ impl TurnService {
             session,
             TurnSubmission {
                 origin: None,
-                queue_message_id: None,
+
                 input: request.input,
                 retry_of_message_id: None,
                 git_placement: None,
             },
-            None,
             None,
             None,
         )

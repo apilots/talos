@@ -90,8 +90,10 @@ impl TalosService {
             None
         };
         let before = self
+            .turns
             .message_queue
-            .list(&session.id)?
+            .list(&session.id)
+            .await?
             .messages
             .into_iter()
             .map(|m| m.id)
@@ -104,8 +106,10 @@ impl TalosService {
             )
             .await?;
         let new_wake = self
+            .turns
             .message_queue
-            .list(&session.id)?
+            .list(&session.id)
+            .await?
             .messages
             .iter()
             .any(|m| !before.contains(&m.id));

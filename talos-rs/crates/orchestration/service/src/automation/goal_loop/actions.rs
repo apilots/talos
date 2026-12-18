@@ -204,7 +204,7 @@ impl SessionAutomationService {
                     if !snapshot.loops.is_empty() {
                         return Err(conflict());
                     }
-                    for message in self.queue.list(&session.id)?.messages {
+                    for message in self.queue.list(&session.id).await?.messages {
                         if explicit_automation_mode(&message.input)? == Some(AutomationMode::Loop) {
                             return Err(conflict());
                         }
@@ -335,7 +335,7 @@ impl SessionAutomationService {
                     next.prompt = prompt;
                     next.schedule = schedule;
                     next.updated_at = now;
-                    let queued=self.queue.list(&session.id)?.messages.iter().any(|m|matches!(&m.source,QueuedMessageSource::Loop{loop_id,..} if loop_id==&task.id));
+                    let queued=self.queue.list(&session.id).await?.messages.iter().any(|m|matches!(&m.source,QueuedMessageSource::Loop{loop_id,..} if loop_id==&task.id));
                     let running = if let Some(active) =
                         self.execution.get_agent_active_turn(&session.id).await?
                     {
@@ -377,7 +377,7 @@ impl SessionAutomationService {
                 LoopAction::Clear { loop_id } => {
                     let task = self.owned_loop(&session.id, &loop_id).await?;
                     self.store.clear_loop(&task).await?;
-                    self.queue.remove_loop(&session.id, &loop_id)?;
+                    self.queue.remove_loop(&session.id, &loop_id).await?;
                     self.forget_explicit_dispatch(
                         &session.id,
                         &AutomationObjectRef::Loop { loop_id },
@@ -471,7 +471,7 @@ impl SessionAutomationService {
         next.next_due_at = None;
         next.updated_at = now;
         self.store.replace_loop(task, &next).await?;
-        self.queue.remove_loop(&task.session_id, &task.id)?;
+        self.queue.remove_loop(&task.session_id, &task.id).await?;
         self.emit(&task.session_id);
         Ok(())
     }

@@ -105,6 +105,7 @@ impl WorkerExecution {
             talos_run_control::SessionLease,
             Box<dyn Send>,
             super::session_gate::Reservation,
+            NodeAuth,
         ),
     ) -> AgentRunExecution {
         use agent_protocol::{
@@ -125,7 +126,7 @@ impl WorkerExecution {
             settlement,
         } = execution;
         tokio::spawn(async move {
-            let (ownership, _resource_guard, mut reservation) = resources;
+            let (ownership, _resource_guard, mut reservation, auth) = resources;
             tokio::select! {
                 biased;
                 _ = lease.ended() => return,
@@ -240,7 +241,11 @@ impl WorkerExecution {
                             result => result,
                         };
                         host.active.lock().expect("Agent active lock poisoned").remove(&(agent_id, identity.session_id, identity.turn_id));
+                        let completed_binding = reservation.execution.take();
                         drop(reservation);
+                        if matches!(&result, Ok(agent_protocol::AgentRunSettlement::Finished { .. })) {
+                            host.advance_queue(auth, session.session_id.clone(), completed_binding);
+                        }
                         if let Err(Err(error) | Ok(agent_protocol::AgentRunSettlement::Finished { result:Err(error),.. })) = settlement_tx.send(result) {
                             talos_logging::report_error(&error);
                         }
@@ -338,7 +343,12 @@ impl WorkerExecution {
             execution,
             prepared.session,
             prepared.identity,
-            (prepared.ownership, resource_guard, prepared.reservation),
+            (
+                prepared.ownership,
+                resource_guard,
+                prepared.reservation,
+                prepared.auth,
+            ),
         )))
     }
 
@@ -404,6 +414,26 @@ impl WorkerExecution {
                 self.bind_resolved_session(params.context.clone(), coordinator, &prepared.lease)?
             }
         });
+        if let Some(origin) = params.automation_origin.as_ref() {
+            // Recheck after asynchronous Skill resolution under the same owner gate
+            // used by User enqueue. An unadmitted automatic turn never jumps User work.
+            let waiting = self
+                .message_queue
+                .list(&params.context.session.session_id)?
+                .messages;
+            let human_waiting = waiting
+                .iter()
+                .any(|message| message.source == talos_types::QueuedMessageSource::User);
+            if human_waiting
+                || (matches!(origin, talos_types::AutomationTurnOrigin::Goal { .. })
+                    && !waiting.is_empty())
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "Automatic work must wait for queued User messages.",
+                ));
+            }
+        }
         let execution = prepared.harness.start(params).await;
         self.finish_admission(prepared, execution, bind).await
     }
@@ -428,7 +458,7 @@ impl WorkerExecution {
         self.finish_admission(prepared, execution, bind).await
     }
 
-    pub(super) async fn admit_input(
+    pub(crate) async fn admit_input(
         &self,
         auth: &NodeAuth,
         params: agent_protocol::AgentInputParams,

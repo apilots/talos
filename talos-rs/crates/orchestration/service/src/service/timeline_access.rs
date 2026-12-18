@@ -49,7 +49,7 @@ impl TalosService {
             self.events
                 .subscribe_with_changes(
                     command,
-                    self.message_queue.subscribe_changed(),
+                    self.turns.message_queue.subscribe_changed(),
                     automation
                         .as_ref()
                         .map(|service| service.subscribe_changed()),

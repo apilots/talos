@@ -1,6 +1,6 @@
 use super::*;
 impl WorkerExecution {
-    pub(super) async fn durable_state(
+    pub(crate) async fn durable_state(
         &self,
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
@@ -113,7 +113,12 @@ impl WorkerExecution {
             SessionMaintenance::Close => return Ok(harness.close_session(session, expected).await),
         };
         Ok(match result {
-            Ok(()) => self.finish_clear(&session, &harness).await,
+            Ok(()) => {
+                if matches!(operation, SessionMaintenance::Retire) {
+                    self.forget_queue(&session.session_id)?;
+                }
+                self.finish_clear(&session, &harness).await
+            }
             Err(error) => Err(error),
         })
     }
@@ -207,6 +212,42 @@ impl LocalAgentHarness {
     }
 }
 impl AgentHarness for LocalAgentHarness {
+    fn message_queue(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        command: agent_protocol::QueueCommand,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::QueueReply>> {
+        Box::pin(async move {
+            context.session = self.session(context.session)?;
+            let bind = self.bind.clone();
+            #[cfg(feature = "test-support")]
+            let delivery = self
+                .host
+                .queue_delivery
+                .as_ref()
+                .filter(|_| matches!(command, agent_protocol::QueueCommand::Dispatch));
+            #[cfg(feature = "test-support")]
+            if let Some(check) = delivery {
+                check(/*committed*/ false)?;
+            }
+            let reply = self
+                .host
+                .message_queue(
+                    &self.auth,
+                    context,
+                    &self.coordinator_id,
+                    command,
+                    Arc::new(move |auth, session, _| bind(auth, session)),
+                )
+                .await?;
+            #[cfg(feature = "test-support")]
+            if let Some(check) = delivery {
+                check(/*committed*/ true)?;
+            }
+            Ok(reply)
+        })
+    }
+
     fn fork_session_history(
         &self,
         mut params: agent_protocol::AgentSessionForkParams,

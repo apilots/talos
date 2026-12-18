@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "rpc_queue.rs"]
+mod queue;
+
 impl AgentHarnessRpcAdapter {
     async fn serve_maintenance(
         &self,
@@ -43,6 +46,22 @@ impl AgentHarnessRpcAdapter {
 
 #[tonic::async_trait]
 impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
+    async fn message_queue(
+        &self,
+        request: Request<pb::MessageQueueRequest>,
+    ) -> Result<Response<pb::MessageQueueResponse>, Status> {
+        use pb::message_queue_response::Result;
+        let result = match self.serve_queue(request.into_inner()).await {
+            Ok(reply) => Result::Reply(
+                agent_protocol::generated_pb_codecs::encode_queue_reply_infallible(reply),
+            ),
+            Err(error) => Result::Failure(failure(&error)),
+        };
+        Ok(Response::new(pb::MessageQueueResponse {
+            result: Some(result),
+        }))
+    }
+
     async fn fork_session_history(
         &self,
         request: Request<pb::ForkSessionHistoryRequest>,

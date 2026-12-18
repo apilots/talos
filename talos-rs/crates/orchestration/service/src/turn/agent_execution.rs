@@ -13,9 +13,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::{AgentExecutionStore, CommandLease};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::message_queue::MessageQueueReservation;
 use crate::timeline::TimelineEventService;
-use crate::SessionMessageQueueService;
 
 mod execution_task;
 mod notice;
@@ -71,35 +69,8 @@ impl Drop for SessionMaintenanceGuard {
 
 struct RunningInputCommit {
     permit: AgentAdmissionPermit,
-    queued_input: Option<QueuedRunningInput>,
+
     result_tx: oneshot::Sender<TalosResult<()>>,
-}
-
-struct QueuedRunningInput {
-    queue: SessionMessageQueueService,
-    reservation: Option<MessageQueueReservation>,
-}
-
-impl QueuedRunningInput {
-    fn commit(mut self) -> TalosResult<()> {
-        let reservation = self
-            .reservation
-            .take()
-            .expect("queued running input reservation is consumed once");
-        self.queue
-            .acknowledge_admission(reservation.session_id(), reservation.message_id())
-    }
-}
-
-impl Drop for QueuedRunningInput {
-    fn drop(&mut self) {
-        let Some(reservation) = self.reservation.take() else {
-            return;
-        };
-        if let Err(error) = self.queue.release(reservation) {
-            tracing::error!(error = %error, "failed to release queued running input reservation");
-        }
-    }
 }
 
 enum ExecutionPurpose {
@@ -125,7 +96,6 @@ pub(crate) struct AgentExecutionDriver {
     active: Arc<Mutex<HashMap<String, LiveExecution>>>,
     delivery_tasks: tokio_util::task::TaskTracker,
     remote_observation_stop: tokio_util::sync::CancellationToken,
-    message_queue: Option<SessionMessageQueueService>,
 }
 
 impl AgentExecutionDriver {
@@ -208,13 +178,7 @@ impl AgentExecutionDriver {
             active: Arc::new(Mutex::new(HashMap::new())),
             delivery_tasks: tokio_util::task::TaskTracker::new(),
             remote_observation_stop: tokio_util::sync::CancellationToken::new(),
-            message_queue: None,
         }
-    }
-
-    pub(crate) fn with_message_queue(mut self, queue: SessionMessageQueueService) -> Self {
-        self.message_queue = Some(queue);
-        self
     }
 
     /// Reconcile an original in-flight identity before returning a duplicate reservation.
@@ -385,34 +349,6 @@ impl AgentExecutionDriver {
         params: AgentInputParams,
         command: Option<CommandLease>,
     ) -> TalosResult<()> {
-        self.admit_running_input_inner(params, command, None).await
-    }
-
-    /// Persist one queued running input, consume its queue reservation, and schedule delivery.
-    pub(crate) async fn admit_queued_running_input(
-        &self,
-        params: AgentInputParams,
-        command: Option<CommandLease>,
-        message_queue: SessionMessageQueueService,
-        reservation: MessageQueueReservation,
-    ) -> TalosResult<()> {
-        self.admit_running_input_inner(
-            params,
-            command,
-            Some(QueuedRunningInput {
-                queue: message_queue,
-                reservation: Some(reservation),
-            }),
-        )
-        .await
-    }
-
-    async fn admit_running_input_inner(
-        &self,
-        params: AgentInputParams,
-        command: Option<CommandLease>,
-        queued_input: Option<QueuedRunningInput>,
-    ) -> TalosResult<()> {
         self.ensure_accepting()?;
         let identity = params.identity.clone();
         let active = self
@@ -427,22 +363,28 @@ impl AgentExecutionDriver {
                 LiveExecution::Admitting(_)
                 | LiveExecution::Running(_)
                 | LiveExecution::Maintenance { .. } => None,
-            })
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::Conflict,
-                    "message input targets no active Timeline writer",
-                )
-            })?;
+            });
         let mut params = params;
         params.command = command.as_ref().map(command_identity);
         let admission = self.coordinator.submit_input(params).await?;
+        let Some(active) = active else {
+            // Autonomous Turns have a Worker journal, but no product Start stream.
+            // SubmitInput has already checked the exact running identity.
+            admission.permit.consume().await?;
+            if let Some(session) = self.sessions.load_record(&identity.session_id).await? {
+                let scope = self.sessions.build_agent_session_context(&session).await?;
+                if let Err(error) = self.project_worker(&scope).await {
+                    self.report_warning(&identity, error).await;
+                }
+            }
+            return Ok(());
+        };
         let (result_tx, result_rx) = oneshot::channel();
         active
             .input_tx
             .send(RunningInputCommit {
                 permit: admission.permit,
-                queued_input,
+
                 result_tx,
             })
             .await
@@ -606,7 +548,7 @@ fn user_action_response(input: &AgentMessage) -> Option<(&str, &talos_types::Use
     Some((action_id, response))
 }
 
-fn command_identity(lease: &CommandLease) -> agent_protocol::AgentCommandIdentity {
+pub(super) fn command_identity(lease: &CommandLease) -> agent_protocol::AgentCommandIdentity {
     agent_protocol::AgentCommandIdentity {
         command: lease.command,
         idempotency_key: lease.idempotency_key.clone(),

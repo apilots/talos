@@ -102,3 +102,60 @@ async fn waiting_turn_marker_prevents_registration_deletion_after_worker_restart
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
 }
+
+#[tokio::test]
+async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
+    use pb::set_registration_admission_request::ManagedDesktop;
+    let home = tempfile::tempdir().unwrap();
+    let mut adapter = adapter(home.path());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    adapter.execution =
+        adapter
+            .execution
+            .with_managed_desktop_admission(Arc::new(move |action, _| {
+                tx.send(action).unwrap();
+                Box::pin(async { Ok(()) })
+            }));
+    let queue = &adapter.execution.message_queue;
+    let added = queue
+        .add(
+            "session",
+            talos_types::AgentUserInput {
+                content: vec![talos_types::AgentUserContent::Text {
+                    text: "waiting".into(),
+                }],
+            },
+        )
+        .unwrap();
+    let mut sleep = request(/* blocked */ true);
+    sleep.managed_desktop = Some(ManagedDesktop::IdleBeforeUnixSeconds(100));
+    let error = adapter
+        .registration_admission(sleep.clone())
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::Conflict));
+    assert!(rx.try_recv().is_err());
+
+    let mut stop = request(/* blocked */ true);
+    stop.managed_desktop = Some(ManagedDesktop::RejectController(true));
+    adapter.registration_admission(stop).await.unwrap();
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        agent_protocol::RegistrationAdmission::StopManaged
+    ));
+    adapter
+        .registration_admission(request(/* blocked */ false))
+        .await
+        .unwrap();
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        agent_protocol::RegistrationAdmission::Unblock
+    ));
+
+    queue.delete("session", &added.messages[0].id).unwrap();
+    adapter.registration_admission(sleep).await.unwrap();
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        agent_protocol::RegistrationAdmission::SleepManaged { idle_before: 100 }
+    ));
+}

@@ -318,6 +318,11 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
 #[rustfmt::skip]
 pub const STRUCT_SPECS: &[StructSpec] = &[
     // Skills
+    StructSpec::new("QueueInput", "talos_types::AgentUserInput", HARNESS_INV, false, true),
+    StructSpec::new("QueuedMessage", "talos_types::QueuedMessage", HARNESS_INV, false, true),
+    StructSpec::new("MessageQueue", "talos_types::MessageQueue", HARNESS_INV, false, true),
+    StructSpec::new("StartTurnResponse", "talos_types::StartTurnResponse", HARNESS_INV, false, true),
+    StructSpec::new("QueueReply", "crate::QueueReply", HARNESS_INV, false, true).rules(&[("started", FieldRule::Opt)]),
     StructSpec::new("SkillsListParams", "talos_types::SkillsListRequest", ENV_INV, true, true).extra(&[("node_id", "None")]),
     StructSpec::new("SkillsRefreshParams", "talos_types::SkillsRefreshRequest", ENV_INV, true, true).extra(&[("node_id", "None")]),
     StructSpec::new("SkillsSuggestParams", "talos_types::SkillsSuggestRequest", ENV_INV, true, true).extra(&[("node_id", "None")]).rules(&[("limit", FieldRule::OptTryInto)]),
@@ -582,6 +587,17 @@ const LOOP_ID: VariantShape = VariantShape::Struct {
 
 #[rustfmt::skip]
 pub const ONEOF_SPECS: &[OneofSpec] = &[
+    OneofSpec::harness("queued_message_source", "QueuedMessageSource", "talos_types::QueuedMessageSource", &[
+        ("loop_task", VariantShape::Struct { rename: Some("Loop"), rules: &[] }),
+    ]),
+    OneofSpec::harness("queue_command", "QueueCommand", "crate::QueueCommand", &[
+        ("update", VariantShape::Struct { rename: None, rules: &[] }),
+        ("reorder", VariantShape::Struct { rename: None, rules: &[] }),
+        ("start", VariantShape::Struct { rename: None, rules: &[] }),
+        ("steer", VariantShape::Struct { rename: None, rules: &[("command", FieldRule::Opt)] }),
+        ("explicit_loop", VariantShape::Struct { rename: None, rules: &[] }),
+        ("add_loop", VariantShape::Struct { rename: None, rules: &[] }),
+    ]),
     OneofSpec { fn_stem: "session_activity_result", pb_msg: "SessionActivityResult", domain_ty: "talos_types::SessionActivityResponse", invalid_fn: ENV_INV, enc_fallible: true, dec_fallible: true,
         variants: &[("cancel_work", VariantShape::Named("item")), ("account_status", VariantShape::Named("status"))], post_decode: None },
     OneofSpec::harness("agent_config_value", "AgentConfigValue", "talos_types::AgentConfigValue", &[]),

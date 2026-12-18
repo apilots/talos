@@ -400,8 +400,14 @@ impl AgentNodeService {
             .await
             .get(&record.node_id)
             .and_then(|registration| registration.prepare_deletion.clone());
+        // Only the live Worker can certify that its in-memory queues are empty.
+        // A missing route or lost acknowledgement cannot authorize idle sleep.
+        let sleeping = record.operation == Some(Action::Sleep);
+        if sleeping && prepare.is_none() {
+            return Err(busy());
+        }
         if let Some(prepare) = &prepare {
-            let admission = if record.operation == Some(Action::Sleep) {
+            let admission = if sleeping {
                 agent_protocol::RegistrationAdmission::SleepManaged {
                     idle_before: now()
                         - i64::from(self.managed_runtime()?.policy.idle_timeout_seconds),
@@ -418,7 +424,17 @@ impl AgentNodeService {
                             | ErrorCode::ResourceExpired
                             | ErrorCode::ServiceUnavailable
                             | ErrorCode::Timeout
-                    ) => {}
+                    ) =>
+                {
+                    if sleeping {
+                        if let Err(cleanup) =
+                            prepare(agent_protocol::RegistrationAdmission::Unblock).await
+                        {
+                            talos_logging::report_error(&cleanup);
+                        }
+                        return Err(busy());
+                    }
+                }
                 Err(error) => return Err(error),
             }
         }

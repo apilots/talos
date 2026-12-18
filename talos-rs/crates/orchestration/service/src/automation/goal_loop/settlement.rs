@@ -174,7 +174,7 @@ impl SessionAutomationService {
                 if normal {
                     // A duplicate terminal callback cannot replace a known schedule
                     // or recreate an occurrence already waiting in the original queue.
-                    if task.next_due_at.is_some() || self.queue.list(&session.id)?.messages.iter()
+                    if task.next_due_at.is_some() || self.queue.list(&session.id).await?.messages.iter()
                         .any(|message| matches!(&message.source, QueuedMessageSource::Loop { loop_id, .. } if loop_id == &task.id))
                     {
                         return Ok(super::AutomationSettlement::Applied);
@@ -289,7 +289,7 @@ impl SessionAutomationService {
             if task.status != LoopStatus::Active || task.next_due_at.is_some() {
                 continue;
             }
-            if self.loop_is_queued(&session.id, &task.id)? {
+            if self.loop_is_queued(&session.id, &task.id).await? {
                 continue;
             }
             let task = if let Some(terminal) = self.store.pending_loop_terminal(&task.id).await? {
@@ -297,7 +297,7 @@ impl SessionAutomationService {
                 let settled = self.store.loop_task(&task.id).await?;
                 if settled.status != LoopStatus::Active
                     || settled.next_due_at.is_some()
-                    || self.loop_is_queued(&session.id, &task.id)?
+                    || self.loop_is_queued(&session.id, &task.id).await?
                 {
                     continue;
                 }
@@ -320,13 +320,19 @@ impl SessionAutomationService {
         Ok(())
     }
 
-    fn loop_is_queued(&self, session_id: &str, loop_id: &str) -> TalosResult<bool> {
-        Ok(self.queue.list(session_id)?.messages.iter().any(|message| {
-            matches!(
-                &message.source,
-                QueuedMessageSource::Loop { loop_id: id, .. } if id == loop_id
-            )
-        }))
+    async fn loop_is_queued(&self, session_id: &str, loop_id: &str) -> TalosResult<bool> {
+        Ok(self
+            .queue
+            .list(session_id)
+            .await?
+            .messages
+            .iter()
+            .any(|message| {
+                matches!(
+                    &message.source,
+                    QueuedMessageSource::Loop { loop_id: id, .. } if id == loop_id
+                )
+            }))
     }
 }
 

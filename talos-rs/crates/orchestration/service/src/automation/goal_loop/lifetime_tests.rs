@@ -425,7 +425,7 @@ async fn restarted_scanner_reconciles_durable_loop_decisions_without_replaying_a
         let scanner = crate::automation::goal_loop::SessionAutomationService::new(
             db.clone(),
             store.clone(),
-            crate::SessionMessageQueueService::new(10).unwrap(),
+            fixture().await.0.turns.message_queue.clone(),
             Arc::new(TestSkills),
         );
         let locks = tempfile::tempdir().unwrap();

@@ -39,7 +39,7 @@ bytes = { workspace = true }
 
 [dev-dependencies]
 talos-agent-store.workspace = true
-talos-worker.workspace = true
+talos-worker = { workspace = true, features = ["test-support"] }
 talos-service = { workspace = true, features = ["product", "control-plane"] }
 talos-mcp = { workspace = true }
 talos-agent = { workspace = true }

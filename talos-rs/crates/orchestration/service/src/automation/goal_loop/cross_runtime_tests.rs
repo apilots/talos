@@ -46,8 +46,8 @@ async fn independent_runtime_queues_share_one_durable_deadline_claim() {
             skills.clone(),
         )
     };
-    let first_queue = crate::SessionMessageQueueService::new(10).unwrap();
-    let second_queue = crate::SessionMessageQueueService::new(10).unwrap();
+    let first_queue = fixture().await.0.turns.message_queue.clone();
+    let second_queue = fixture().await.0.turns.message_queue.clone();
     let first = owner(first_queue.clone());
     let second = owner(second_queue.clone());
     let (left, right) = tokio::join!(
@@ -56,8 +56,8 @@ async fn independent_runtime_queues_share_one_durable_deadline_claim() {
     );
     left.unwrap();
     right.unwrap();
-    let queued = first_queue.list(&session.id).unwrap().messages.len()
-        + second_queue.list(&session.id).unwrap().messages.len();
+    let queued = first_queue.list(&session.id).await.unwrap().messages.len()
+        + second_queue.list(&session.id).await.unwrap().messages.len();
     assert_eq!(queued, 1);
     assert_eq!(
         store

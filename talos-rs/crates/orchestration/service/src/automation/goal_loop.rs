@@ -1,5 +1,5 @@
 //! Session automation policy. The original Turn owner performs all execution.
-use crate::SessionMessageQueueService;
+use crate::turn::QueueRoute;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -51,7 +51,7 @@ pub struct SessionAutomationService {
     assembly: AutomationAssembly,
     pub(crate) store: DatabaseAutomationStore,
     execution: Arc<dyn AgentExecutionStore>,
-    queue: SessionMessageQueueService,
+    queue: QueueRoute,
     resolver: Arc<dyn AutomationSkillResolver>,
     nodes: Option<crate::ProductNodeAccess>,
     changed: tokio::sync::broadcast::Sender<AutomationChangedNotification>,
@@ -71,7 +71,7 @@ impl SessionAutomationService {
     pub(crate) fn new(
         store: DatabaseAutomationStore,
         execution: Arc<dyn AgentExecutionStore>,
-        queue: SessionMessageQueueService,
+        queue: QueueRoute,
         resolver: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
         Self {
@@ -172,7 +172,11 @@ impl SessionAutomationService {
         {
             return Err(conflict());
         }
-        for message in self.queue.list(session)?.messages {
+        let waiting = self
+            .queue
+            .request(session, agent_protocol::QueueCommand::List)
+            .await?;
+        for message in waiting.queue.messages {
             if Some(message.id.as_str()) == own_message {
                 continue;
             }
@@ -180,7 +184,7 @@ impl SessionAutomationService {
                 // Preserve the original queue identity as the canonical initial
                 // User message ID. Equality of prompt text is not an identity.
                 if let Some(turn_id) = own_turn {
-                    if self.queue.is_reserved(&message.id, session)?
+                    if waiting.reserved.contains(&message.id)
                         && self
                             .execution
                             .get_agent_active_turn(session)
@@ -325,12 +329,21 @@ impl SessionAutomationService {
         task: &SessionLoop,
         input: AgentUserInput,
     ) -> TalosResult<()> {
-        match self.queue.add_loop(
-            &session.id,
-            input,
-            task.id.clone(),
-            format!("occ_{}", uuid::Uuid::now_v7().simple()),
-        ) {
+        match self
+            .queue
+            .request(
+                &session.id,
+                agent_protocol::QueueCommand::AddLoop {
+                    input,
+                    origin: AutomationTurnOrigin::Loop {
+                        loop_id: task.id.clone(),
+                        occurrence_id: format!("occ_{}", uuid::Uuid::now_v7().simple()),
+                        config_revision: task.config_revision,
+                    },
+                },
+            )
+            .await
+        {
             Ok(_) => Ok(()),
             Err(error) if error.is_code(ErrorCode::MessageQueueFull) => {
                 let mut next = task.clone();
@@ -414,7 +427,7 @@ impl SessionAutomationService {
             Err(e) => return Err(e),
         };
         if task.status != LoopStatus::Active {
-            self.queue.remove_loop(&task.session_id, &task.id)?;
+            self.queue.remove_loop(&task.session_id, &task.id).await?;
             return Ok(());
         }
         if !error.is_code(ErrorCode::Conflict)

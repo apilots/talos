@@ -103,3 +103,23 @@ impl SessionAutomationService {
             .remove(session_id);
     }
 }
+
+impl SessionAutomationService {
+    pub(crate) async fn explicit_loop(&self, id: &str) -> TalosResult<Option<(String, String)>> {
+        let Some(boundary) = self.cancelled_dispatch_boundary(id).await? else {
+            return Ok(None);
+        };
+        let sessions = self.explicit_dispatch.lock().expect("explicit dispatch");
+        Ok(sessions.get(id).into_iter().flatten().find_map(|entry| {
+            if entry.boundary != boundary {
+                return None;
+            }
+            match &entry.object {
+                AutomationObjectRef::Loop { loop_id } => {
+                    Some((loop_id.clone(), boundary.identity.turn_id.clone()))
+                }
+                _ => None,
+            }
+        }))
+    }
+}

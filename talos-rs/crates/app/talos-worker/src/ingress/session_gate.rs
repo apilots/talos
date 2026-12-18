@@ -104,9 +104,25 @@ impl Reservation {
     }
 }
 impl SessionGate {
+    /// Serialize capacity changes with the final idle-sleep check.
+    pub(super) fn with_queue_write<T>(
+        &self,
+        operation: impl FnOnce() -> TalosResult<T>,
+    ) -> TalosResult<T> {
+        let state = self.state.lock().expect("Worker Session gate lock");
+        if state.configuration_reserved {
+            return Err(busy());
+        }
+        operation()
+    }
+
     /// Configuration changes exclude every unfinished Session, including waiting
     /// continuations and recovery markers loaded after a Worker restart.
     pub(super) fn reserve_configuration(&self) -> TalosResult<Reservation> {
+        self.reserve_exclusive(true)
+    }
+
+    pub(super) fn reserve_exclusive(&self, invalidate_bindings: bool) -> TalosResult<Reservation> {
         let mut state = self.state.lock().expect("Worker Session gate lock");
         if state.configuration_reserved || !state.reservations.is_empty() {
             return Err(busy());
@@ -136,7 +152,9 @@ impl SessionGate {
             Err(error) => return Err(io_error(error)),
         }
         state.configuration_reserved = true;
-        state.bindings.clear();
+        if invalidate_bindings {
+            state.bindings.clear();
+        }
         Ok(Reservation {
             gate: self.clone(),
             execution: None,

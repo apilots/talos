@@ -10,8 +10,7 @@ mod desktop;
 pub mod file;
 #[cfg(feature = "product")]
 mod history;
-#[cfg(feature = "product")]
-mod message_queue;
+
 #[cfg(feature = "product")]
 mod model;
 #[cfg(feature = "product")]
@@ -50,8 +49,6 @@ pub use file::{FileByteStream, FileContent, FileService};
 #[cfg(feature = "product")]
 pub use history::SessionHistoryService;
 #[cfg(feature = "product")]
-pub use message_queue::SessionMessageQueueService;
-#[cfg(feature = "product")]
 pub use native_jobs::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
@@ -59,6 +56,8 @@ pub use native_jobs::{
 pub use profile::{ProfileService, ProfileUsageRetention};
 #[cfg(feature = "product")]
 pub use service::{McpPersonalCallback, ServiceResult, TalosService};
+#[cfg(all(feature = "product", test))]
+pub(crate) use talos_worker::agent::message_queue::SessionMessageQueueService;
 #[cfg(feature = "product")]
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,

@@ -3,6 +3,39 @@
 use super::*;
 
 impl AgentHarness for RemoteAgentClient {
+    fn message_queue(
+        &self,
+        context: agent_protocol::AgentContext,
+        command: agent_protocol::QueueCommand,
+    ) -> AgentFuture<'_, AgentResult<agent_protocol::QueueReply>> {
+        use agent_protocol::generated_pb_codecs::{
+            decode_queue_reply, encode_queue_command_infallible,
+        };
+        Box::pin(async move {
+            self.check_agent(&context.session.agent_id)?;
+            let caller = self.execution_caller(&context.session, None, context.project_id.clone());
+            let request = pb::MessageQueueRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(caller),
+                context: Some(harness_pb::encode_context(context)?),
+                command: Some(encode_queue_command_infallible(command)),
+            };
+            let wait = Duration::from_secs(30);
+            let response = rpc_response(
+                self.transport.message_queue(rpc_request(request, wait)),
+                wait,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::message_queue_response::Result::Reply(reply) => decode_queue_reply(reply),
+                pb::message_queue_response::Result::Failure(error) => {
+                    Err(error_pb::decode_failure(error)?)
+                }
+            }
+        })
+    }
+
     fn generate_session_title(
         &self,
         params: agent_protocol::AgentSessionTitleParams,

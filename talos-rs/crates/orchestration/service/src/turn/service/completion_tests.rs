@@ -3,7 +3,7 @@ use crate::test_support::recording_provider::{
     RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
 };
 use crate::test_support::{run_test_migrations, test_session_record};
-use crate::{SessionMessageQueueService, TimelineEventService};
+use crate::TimelineEventService;
 use agent_protocol::{AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor};
 use talos_agent_api::{AgentEvent, AgentTurnCompleted};
 use talos_storage::SqliteStorage;
@@ -67,7 +67,7 @@ async fn test_turn_service(
         )
         .await,
     );
-    let message_queue = SessionMessageQueueService::new(10).unwrap();
+
     let execution = Arc::new(RecordingAgentExecution::default());
     let (coordinator, _) = crate::test_worker::durable_with_provider_and_fault(
         Arc::new(RecordingAgentCoordinator),
@@ -79,7 +79,6 @@ async fn test_turn_service(
         TurnService::new(
             AgentExecutionDriver::new(coordinator, store.clone(), event_service, sessions),
             profile_store,
-            message_queue,
             config,
             Arc::new(agent_protocol::NodeAdmissionGates::default()),
         ),

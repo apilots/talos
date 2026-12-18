@@ -8,6 +8,7 @@ import "memory.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
+  rpc MessageQueue(MessageQueueRequest) returns (MessageQueueResponse);
   rpc ForkSessionHistory(ForkSessionHistoryRequest) returns (ForkSessionHistoryResponse);
   rpc ReadSessionEvents(ReadSessionEventsRequest) returns (ReadSessionEventsResponse);
   rpc ReadExecutionPayload(ReadExecutionPayloadRequest) returns (ReadExecutionPayloadResponse);
@@ -139,4 +140,60 @@ message AgentSessionTitleResult {
 }
 message GenerateSessionTitleResponse {
   oneof result { AgentSessionTitleResult generated = 1; Empty no_input = 2; Failure failure = 3; }
+}
+
+message MessageQueueRequest {
+  NodeAuth auth = 1;
+  AgentContext context = 2;
+  CoordinatorCallContext caller = 3;
+  QueueCommand command = 4;
+}
+message MessageQueueResponse { oneof result { QueueReply reply = 1; Failure failure = 2; } }
+message QueueCommand {
+  oneof command {
+    Empty list = 1;
+    QueueInput add = 2;
+    QueueUpdate update = 3;
+    string delete = 4;
+    QueueReorder reorder = 5;
+    QueueStart start = 6;
+    QueueSteer steer = 7;
+    QueueAddLoop add_loop = 8;
+    string remove_loop = 9;
+    Empty dispatch = 10;
+    uint64 watch = 11;
+    QueueExplicitLoop explicit_loop = 12;
+  }
+}
+message QueueExplicitLoop { string loop_id = 1; string cancelled_turn_id = 2; }
+message QueueInput { repeated UserContent content = 1; }
+message QueueUpdate { string message_id = 1; QueueInput input = 2; }
+message QueueReorder { repeated string message_ids = 1; }
+message QueueStart { optional string message_id = 1; }
+message QueueSteer { string message_id = 1; string turn_id = 2; AgentCommandIdentity command = 3; }
+message QueueAddLoop { QueueInput input = 1; AutomationTurnOrigin origin = 2; }
+message QueueReply {
+  MessageQueue queue = 1;
+  StartTurnResponse started = 2;
+  repeated string reserved = 3;
+  uint64 revision = 4;
+  bool active = 5;
+}
+message MessageQueue { uint64 revision = 1; uint32 max_messages = 2; repeated QueuedMessage messages = 3; }
+message QueuedMessage { string id = 1; QueueInput input = 2; QueuedMessageSource source = 3; }
+message QueuedMessageSource { oneof source { Empty user = 1; QueuedLoop loop_task = 2; } }
+message QueuedLoop { string loop_id = 1; string occurrence_id = 2; }
+message StartTurnResponse {
+  string request_id = 1;
+  optional string message_id = 2;
+  string session_id = 3;
+  string turn_id = 4;
+  TurnCommandStatus status = 5;
+}
+enum TurnCommandStatus {
+  TURN_COMMAND_STATUS_UNSPECIFIED = 0;
+  TURN_COMMAND_STATUS_PENDING = 1;
+  TURN_COMMAND_STATUS_ACCEPTED = 2;
+  TURN_COMMAND_STATUS_FAILED = 3;
+  TURN_COMMAND_STATUS_FAILED_NO_FIRST_EVENT = 4;
 }

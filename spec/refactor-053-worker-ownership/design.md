@@ -80,7 +80,7 @@ Move the ordinary queue with its existing in-memory lifetime, ordering, limits, 
 
 Move the [six existing operations](../../talos-rs/crates/action/tools/src/tools/subagent.rs) behind the Agent API. Share the authorized local tree and Turn state across client and Tool calls. Preserve depth, path uniqueness, model eligibility, same-machine placement and cleanup on failed creation. Keep children out of ordinary primary Session discovery.
 
-Preserve registered children before their first Turn in the directory and paginated Session view. Keep the existing Tool outcome contract when execution state is missing. Wait subscribes before reading and follows the exact Turn through completion, timeout and stream lag. Send and interrupt operate on the intended running child. Follow-up requires an idle child. Competing requests must yield at most one admission. A cancelled parent, stale identity or sibling cannot acquire new authority.
+Keep children registered before their first Turn. Include them in cursor calculation and omit them from page results until they have Turn state. Keep the existing Tool outcome contract when execution state is missing. Wait subscribes before reading and follows the exact Turn through completion, timeout and stream lag. Send and interrupt operate on the intended running child. Follow-up requires an idle child. Competing requests must yield at most one admission. A cancelled parent, stale identity or sibling cannot acquire new authority.
 
 ### Files and attachments
 
@@ -97,7 +97,9 @@ Move [definitions and scheduling](../feat-053-session-goal-loop/design.md) with 
 
 Keep first-run delays, fixed and model-decided schedules, pause and resume, missed-occurrence behavior, approval gates and manual takeover. A single Worker claims due work and checks queue priority before starting it. Preserve execution after clients disconnect. Do not reconstruct lost in-memory occurrences or dispatch twice following restart.
 
-Reuse the [managed instance lifecycle](../feat-054-managed-talo/design.md) and Cloud eligibility checks. Operations require access to the owning machine. The existing access boundary handles offline and manually stopped machines. Keep the existing managed wake path for eligible idle-sleeping instances. A nonempty queue prevents automatic sleep. Do not add a second scheduler or an offline queue on Server.
+Server controls automatic sleep and on-demand wake exclusively for [managed Talo](../feat-054-managed-talo/design.md) Workers. Reuse Cloud eligibility and lifecycle checks. Only idle-sleeping instances qualify for wake. The Worker reports whether it can sleep and vetoes automatic sleep while its queue is nonempty.
+
+An offline or manually stopped owner is unavailable. This includes a remote embedded node. Same-host embedded access stays local. Server never wakes unmanaged nodes, dispatches on behalf of an offline Worker, or stores missed work for reconnect.
 
 ## Compatibility and migration
 

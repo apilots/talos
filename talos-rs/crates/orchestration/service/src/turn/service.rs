@@ -2,8 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 use agent_protocol::{AgentInputParams, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
 use talos_agent_api::{
-    ActiveTurnState, AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics,
-    AgentStopReason, AgentTurnRef, AgentUserContent, AgentUserInput,
+    AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics, AgentStopReason,
+    AgentTurnRef, AgentUserContent, AgentUserInput,
 };
 use talos_error::{TalosError, TalosResult};
 use talos_store::profile::{
@@ -19,14 +19,13 @@ use talos_types::{
 use tokio::sync::oneshot;
 use {tracing::error, uuid::Uuid};
 
-use crate::message_queue::MessageQueueReservation;
-use crate::SessionMessageQueueService;
+pub(crate) use message_queue::QueueRoute;
 
 use super::{
     auto_dispatch_session_from_event, retry_idempotency_key,
     start_response_from_idempotency_record, start_turn_hash, turn_submission_hash,
-    validate_active_turn_input, validate_retry_request, validate_user_input, AgentExecutionDriver,
-    PreparedTurnSubmission, StartTurnReservation, TurnRetryParams,
+    validate_retry_request, validate_user_input, AgentExecutionDriver, PreparedTurnSubmission,
+    StartTurnReservation, TurnRetryParams,
 };
 
 #[path = "../automation/goal_loop/turn.rs"]
@@ -56,7 +55,7 @@ pub(crate) struct TurnService {
     automation:
         Arc<std::sync::OnceLock<Arc<crate::automation::goal_loop::SessionAutomationService>>>,
     profile_store: Arc<dyn ProfileStore>,
-    message_queue: SessionMessageQueueService,
+    pub(crate) message_queue: QueueRoute,
     base_config: TalosConfig,
     execution_gate: Arc<NodeAdmissionGates>,
     nodes: Option<crate::ProductNodeAccess>,
@@ -81,7 +80,6 @@ impl Default for SessionScanPolicy {
 }
 
 struct TurnSubmission {
-    queue_message_id: Option<String>,
     origin: Option<talos_types::AutomationTurnOrigin>,
     input: AgentUserInput,
     retry_of_message_id: Option<String>,
@@ -107,15 +105,16 @@ impl TurnService {
     pub fn new(
         execution: AgentExecutionDriver,
         profile_store: Arc<dyn ProfileStore>,
-        message_queue: SessionMessageQueueService,
+
         base_config: TalosConfig,
         execution_gate: Arc<NodeAdmissionGates>,
     ) -> Self {
         Self {
-            execution: execution.with_message_queue(message_queue.clone()),
+            message_queue: QueueRoute::new(execution.clone()),
+            execution,
             automation: Default::default(),
             profile_store,
-            message_queue,
+
             base_config,
             execution_gate,
             nodes: None,
@@ -328,14 +327,13 @@ impl TurnService {
             session,
             TurnSubmission {
                 origin: None,
-                queue_message_id: None,
+
                 input: request.input,
                 retry_of_message_id: None,
                 git_placement: request.git_placement,
             },
             None,
             Some(prepared),
-            None,
         )
         .await
     }
@@ -346,18 +344,11 @@ impl TurnService {
         submission: TurnSubmission,
         idempotency_key: Option<String>,
         prepared: Option<PreparedTurnSubmission>,
-        auto_dispatch_ready: Option<oneshot::Receiver<()>>,
     ) -> TalosResult<StartTurnResponse> {
         let service = self.clone();
         await_admission(self.execution.track_admission()?, async move {
             service
-                .submit_turn_owned(
-                    session,
-                    submission,
-                    idempotency_key,
-                    prepared,
-                    auto_dispatch_ready,
-                )
+                .submit_turn_owned(session, submission, idempotency_key, prepared)
                 .await
         })
         .await
@@ -369,7 +360,6 @@ impl TurnService {
         mut submission: TurnSubmission,
         idempotency_key: Option<String>,
         mut prepared: Option<PreparedTurnSubmission>,
-        auto_dispatch_ready: Option<oneshot::Receiver<()>>,
     ) -> TalosResult<StartTurnResponse> {
         // Recover before taking the gates used by terminal product settlement.
         // Keep the same file lock from recovery through new execution.
@@ -410,29 +400,10 @@ impl TurnService {
                         "Automatic work must wait for an explicit request after cancellation.",
                     ));
                 }
-                // Recheck after asynchronous Skill resolution under the same owner gate
-                // used by User enqueue. An unadmitted automatic turn never jumps User work.
-                let waiting = self.message_queue.list(&session.id)?.messages;
-                let human_waiting = waiting
-                    .iter()
-                    .any(|message| message.source == talos_types::QueuedMessageSource::User);
-                if human_waiting
-                    || (matches!(origin, talos_types::AutomationTurnOrigin::Goal { .. })
-                        && !waiting.is_empty())
-                {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::Conflict,
-                        "Automatic work must wait for queued User messages.",
-                    ));
-                }
             }
             if submission.origin.is_none() {
                 automation
-                    .validate_user_input(
-                        &session.id,
-                        &submission.input,
-                        submission.queue_message_id.as_deref(),
-                    )
+                    .validate_user_input(&session.id, &submission.input, None)
                     .await?;
                 submission.input = automation
                     .normalize_activation(&session, submission.input)
@@ -449,10 +420,7 @@ impl TurnService {
         let now_ms = chrono::Utc::now().timestamp_millis();
         let mut request_id = format!("req_{}", Uuid::new_v4().simple());
         let mut turn_id = format!("turn_{}", Uuid::new_v4().simple());
-        let mut message_id = submission
-            .queue_message_id
-            .clone()
-            .unwrap_or_else(|| format!("msg_{}", Uuid::new_v4().simple()));
+        let mut message_id = format!("msg_{}", Uuid::new_v4().simple());
         let mut command_lease = None;
 
         let has_prepared = prepared.is_some();
@@ -608,13 +576,7 @@ impl TurnService {
             }
             automation.emit(&session_id);
         }
-        self.spawn_turn_completion(
-            identity,
-            &session.execution_node_id,
-            auto_dispatch_ready,
-            completion,
-            ownership,
-        );
+        self.spawn_turn_completion(identity, &session.execution_node_id, completion, ownership);
 
         Ok(StartTurnResponse {
             request_id,
@@ -669,14 +631,13 @@ impl TurnService {
             session,
             TurnSubmission {
                 origin: None,
-                queue_message_id: None,
+
                 input: request.input,
                 retry_of_message_id: Some(request.retry_of_message_id),
                 git_placement: None,
             },
             Some(idempotency_key),
             prepared,
-            None,
         )
         .await
     }

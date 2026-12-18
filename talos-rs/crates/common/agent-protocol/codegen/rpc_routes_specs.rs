@@ -68,6 +68,7 @@ impl RpcSpec {
 
 #[rustfmt::skip]
 pub const HARNESS_RPCS: &[RpcSpec] = &[
+    RpcSpec::new("MessageQueue", TimeoutSpec::Secs(30), "harness", ReqMode::Unary),
     RpcSpec::new("ForkSessionHistory", TimeoutSpec::Secs(300), "resources", ReqMode::Unary),
     RpcSpec::new("ReadSessionEvents", TimeoutSpec::Secs(10), "resources", ReqMode::Unary),
     RpcSpec::new("ReadExecutionPayload", TimeoutSpec::Secs(10), "resources", ReqMode::Unary),

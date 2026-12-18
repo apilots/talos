@@ -109,6 +109,10 @@ fn connection_auth_extracts_auth_across_boxed_and_present_requests() {
             }),
             params: None,
         })),
+        Call::MessageQueue(Box::new(pb::MessageQueueRequest {
+            auth: Some(auth.clone()),
+            ..Default::default()
+        })),
         Call::ForkSessionHistory(Box::new(pb::ForkSessionHistoryRequest {
             auth: Some(auth.clone()),
             params: None,

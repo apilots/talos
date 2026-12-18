@@ -5,6 +5,7 @@ mod resources;
 mod runner;
 
 pub use execution::rpc::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};
+pub(crate) use execution::QueueResourceBinder;
 pub use execution::{LocalResourceBinder, WorkerExecution};
 pub use execution_connection::run_execution_connection;
 pub use resources::WorkerSessionResources;

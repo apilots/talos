@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
-use talos_agent_api::{AgentEvent, AgentEventPayload, AgentUserContent, AgentUserInput};
+
+use talos_agent_api::{AgentEvent, AgentEventPayload, AgentUserInput};
 use talos_error::{TalosError, TalosResult};
 use talos_store::session::IdempotencyRecord;
 use talos_types::StartTurnResponse;
@@ -11,58 +11,10 @@ mod types;
 
 pub(crate) use agent_execution::AgentExecutionDriver;
 pub(crate) use agent_protocol::{completed_agent_user_input, completed_user_action_message};
-pub(crate) use service::{await_admission, TurnService, WorkerPlacementAccepted};
+pub(crate) use service::{await_admission, QueueRoute, TurnService, WorkerPlacementAccepted};
 pub(crate) use types::{PreparedTurnSubmission, StartTurnReservation, TurnRetryParams};
 
-fn validate_user_input(input: &AgentUserInput) -> TalosResult<()> {
-    let has_text = input.content.iter().any(|item| match item {
-        AgentUserContent::Text { text } => !text.trim().is_empty(),
-        _ => false,
-    });
-    let file_ids = input
-        .content
-        .iter()
-        .filter_map(|item| match item {
-            AgentUserContent::File { file_id } => Some(file_id),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let mut unique_ids = HashSet::with_capacity(file_ids.len());
-    if file_ids
-        .iter()
-        .any(|file_id| file_id.trim().is_empty() || !unique_ids.insert(file_id.as_str()))
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "file ids must be non-empty and unique".to_string(),
-        ));
-    }
-    if has_text || !file_ids.is_empty() {
-        Ok(())
-    } else {
-        Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "input must include non-empty text or files".to_string(),
-        ))
-    }
-}
-
-fn validate_active_turn_input(input: &AgentUserInput) -> TalosResult<()> {
-    validate_user_input(input)?;
-    if input.content.iter().any(|item| {
-        !matches!(
-            item,
-            AgentUserContent::Text { .. } | AgentUserContent::File { .. }
-        )
-    }) {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "active turn input supports only text and files",
-        ));
-    }
-    Ok(())
-}
-
+pub(crate) use agent_protocol::{validate_active_turn_input, validate_user_input};
 fn validate_retry_request(request: &TurnRetryParams) -> TalosResult<()> {
     if request.client_message_id.trim().is_empty() {
         return Err(TalosError::new(

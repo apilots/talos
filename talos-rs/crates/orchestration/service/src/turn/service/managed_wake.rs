@@ -3,7 +3,6 @@ use crate::agent_node::ManagedDispatch;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum WakeCandidate {
-    Queue,
     Goal { explicit: bool },
 }
 
@@ -58,7 +57,6 @@ impl TurnService {
                 return;
             }
             let result = match candidate {
-                WakeCandidate::Queue => self.try_dispatch_next(&session.id).await.map(|_| ()),
                 WakeCandidate::Goal { explicit } => self.continue_goal(session, explicit).await,
             };
             if let Err(error) = result {

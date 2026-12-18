@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
 use talos_store::session::{AgentExecutionStore, SessionStore};
+use talos_worker::agent::message_queue::SessionMessageQueueService;
 
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
 #[derive(Default)]
@@ -25,7 +26,8 @@ struct DurableCoordinator<P: talos_agent::AgentProvider> {
     harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
     provider: P,
     store: Arc<talos_agent_store::WorkerExecutionStore>,
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
+    queue: Option<(SessionMessageQueueService, talos_config::Config)>,
     admission_fault: Arc<Mutex<AdmissionFault>>,
 }
 impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
@@ -37,7 +39,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
             .or_insert_with(|| {
                 let fault = self.admission_fault.clone();
                 let store = self.store.clone();
-                talos_agent::create_agent_harness(
+                let harness = talos_agent::create_agent_harness(
                     agent_id.to_owned(),
                     self.provider.clone(),
                     self.store.clone(),
@@ -68,7 +70,45 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                         })),
                         ..Default::default()
                     },
+                );
+                let Some((queue, config)) = &self.queue else {
+                    return harness;
+                };
+                let config =
+                    config
+                        .clone()
+                        .with_runtime_paths(talos_config::TalosPaths::from_home(
+                            self.directory.path().to_owned(),
+                        ));
+                let fault = self.admission_fault.clone();
+                let delivery = Arc::new(move |committed| {
+                    let mut fault = fault.lock().unwrap();
+                    if matches!(
+                        (&*fault, committed),
+                        (AdmissionFault::BeforeCommit, false) | (AdmissionFault::AfterCommit, true)
+                    ) {
+                        *fault = AdmissionFault::None;
+                        return Err(AgentAdmissionUnconfirmed::wrap(
+                            talos_error::TalosError::new(
+                                talos_error::ErrorCode::ServiceUnavailable,
+                                "Worker queue dispatch disconnected.",
+                            ),
+                        ));
+                    }
+                    Ok(())
+                });
+                talos_worker::WorkerExecution::new(
+                    "embedded".into(),
+                    Arc::new(std::sync::RwLock::new(config)),
+                    vec![(agent_id.to_owned(), harness)],
                 )
+                .test_harness(
+                    agent_id.to_owned(),
+                    queue.clone(),
+                    self.store.clone(),
+                    delivery,
+                )
+                .unwrap()
             })
             .clone()
     }
@@ -228,6 +268,37 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
     Arc<dyn AgentCoordinator>,
     Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
+    durable_worker(coordinator, provider, admission_fault, None).await
+}
+
+pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::AgentProvider>(
+    coordinator: Arc<dyn AgentCoordinator>,
+    provider: P,
+    admission_fault: Arc<Mutex<AdmissionFault>>,
+    queue: SessionMessageQueueService,
+    config: talos_config::Config,
+) -> (
+    Arc<dyn AgentCoordinator>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
+) {
+    durable_worker(
+        coordinator,
+        provider,
+        admission_fault,
+        Some((queue, config)),
+    )
+    .await
+}
+
+async fn durable_worker<P: talos_agent::AgentProvider>(
+    coordinator: Arc<dyn AgentCoordinator>,
+    provider: P,
+    admission_fault: Arc<Mutex<AdmissionFault>>,
+    queue: Option<(SessionMessageQueueService, talos_config::Config)>,
+) -> (
+    Arc<dyn AgentCoordinator>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
+) {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
         talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
@@ -240,7 +311,8 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
             harnesses: Default::default(),
             provider,
             store: store.clone(),
-            _directory: directory,
+            directory,
+            queue,
             admission_fault,
         }),
         store,

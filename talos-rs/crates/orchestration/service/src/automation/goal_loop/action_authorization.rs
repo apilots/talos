@@ -117,7 +117,7 @@ impl SessionAutomationService {
             .get_agent_active_turn(&session.id)
             .await?
             .is_some()
-            || !self.queue.list(&session.id)?.messages.is_empty()
+            || !self.queue.list(&session.id).await?.messages.is_empty()
         {
             return Err(conflict());
         }

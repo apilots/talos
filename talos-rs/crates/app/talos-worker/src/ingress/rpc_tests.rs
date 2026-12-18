@@ -612,6 +612,14 @@ async fn rpc_rejects_wrong_lease_and_dropped_admission_has_no_provider_effect() 
         .await;
     let identity = AgentTurnRef::new("session-1", "turn-drop");
     let error = wrong
+        .message_queue(
+            context(identity.clone()),
+            agent_protocol::QueueCommand::List,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::Unauthenticated));
+    let error = wrong
         .start(run_params(identity.clone(), "message-1"))
         .await
         .err()
@@ -994,4 +1002,47 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
         .await
         .expect_err("successful shutdown removes the exact Harness instance");
     assert!(agent_protocol::error_pb::decode_status(removed).is_code(ErrorCode::ResourceNotFound));
+}
+
+#[tokio::test]
+async fn library_and_tls_queue_retain_input_while_a_turn_runs() {
+    use agent_protocol::QueueCommand;
+    async fn exercise(client: &dyn AgentHarness, provider: &FakeProvider) {
+        let params = run_params(AgentTurnRef::new("session-1", "turn-1"), "message-1");
+        let mut context = params.context.clone();
+        context.turn_id.clear();
+        let (events, settlement) = start_live(client, provider, params).await;
+        let input = talos_types::AgentUserInput {
+            content: vec![talos_types::AgentUserContent::Text {
+                text: "next".into(),
+            }],
+        };
+        let added = client
+            .message_queue(context.clone(), QueueCommand::Add(input.clone()))
+            .await
+            .unwrap();
+        assert!(added.active && added.started.is_none());
+        let listed = client
+            .message_queue(context.clone(), QueueCommand::List)
+            .await
+            .unwrap();
+        assert_eq!(listed.queue, added.queue);
+        assert_eq!(listed.queue.messages[0].input, input);
+        let deleted = client
+            .message_queue(
+                context,
+                QueueCommand::Delete(listed.queue.messages[0].id.clone()),
+            )
+            .await
+            .unwrap();
+        assert!(deleted.queue.messages.is_empty());
+        provider.release.notify_one();
+        drain_finished(events, settlement).await.unwrap();
+    }
+    let (_home, provider, _, local) = library_client(FakeMode::Release).await;
+    exercise(local.as_ref(), &provider).await;
+    let provider = FakeProvider::new(FakeMode::Release);
+    let (remote, _, server) = server(&provider).await;
+    exercise(&remote, &provider).await;
+    server.close().await;
 }

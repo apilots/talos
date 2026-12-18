@@ -73,7 +73,11 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
 
 #[tokio::test]
 async fn session_sse_delivers_live_message_queue_change_without_timeline_id() {
-    let state = state_with_events(vec![events::turn_started("turn-1")]).await;
+    let state = build_test_state(TestStateConfig {
+        worker_fixture: Some(running_agent_events("mock-session", "turn-1").await),
+        ..Default::default()
+    })
+    .await;
     let app = test_router(state.clone());
 
     let response = get_response(

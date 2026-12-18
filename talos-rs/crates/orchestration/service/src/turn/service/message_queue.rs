@@ -1,42 +1,171 @@
+//! Resolve the authorized owner and project changes from its journal.
 use super::*;
+use agent_protocol::{QueueCommand, QueueReply};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use talos_types::{MessageQueue, MessageQueueChangedNotification};
+use tokio::sync::broadcast;
 
+#[derive(Clone)]
+pub(crate) struct QueueRoute {
+    execution: AgentExecutionDriver,
+    changed: broadcast::Sender<MessageQueueChangedNotification>,
+    watching: Arc<Mutex<HashSet<String>>>,
+    revisions: Arc<Mutex<HashMap<String, u64>>>,
+}
+impl QueueRoute {
+    pub(super) fn new(execution: AgentExecutionDriver) -> Self {
+        Self {
+            execution,
+            changed: broadcast::channel(128).0,
+            watching: Default::default(),
+            revisions: Default::default(),
+        }
+    }
+    pub(crate) fn subscribe_changed(&self) -> broadcast::Receiver<MessageQueueChangedNotification> {
+        self.changed.subscribe()
+    }
+    pub(crate) async fn request(&self, id: &str, command: QueueCommand) -> TalosResult<QueueReply> {
+        let session = self
+            .execution
+            .sessions
+            .load_record(id)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::SessionNotFound,
+                    "Session is unavailable.",
+                )
+            })?;
+        self.call(&session, command).await
+    }
+    async fn call(
+        &self,
+        session: &SessionRecord,
+        command: QueueCommand,
+    ) -> TalosResult<QueueReply> {
+        let id = &session.id;
+        let context = self
+            .execution
+            .sessions
+            .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
+            .await?;
+        let harness = self
+            .execution
+            .coordinator
+            .session_harness(&context.session)
+            .await?;
+        let reply = harness.message_queue(context, command).await?;
+        self.publish(id, reply.queue.revision);
+        Ok(reply)
+    }
+    fn publish(&self, id: &str, revision: u64) {
+        let mut revisions = self.revisions.lock().expect("queue projection");
+        if revision == 0 {
+            revisions.remove(id);
+            return;
+        }
+        let previous = revisions.entry(id.to_owned()).or_default();
+        if revision > *previous {
+            *previous = revision;
+            let _ = self.changed.send(MessageQueueChangedNotification {
+                session_id: id.to_owned(),
+                revision,
+            });
+        }
+    }
+    pub(crate) async fn list(&self, id: &str) -> TalosResult<MessageQueue> {
+        Ok(self.request(id, QueueCommand::List).await?.queue)
+    }
+    pub(crate) async fn remove_loop(&self, id: &str, loop_id: &str) -> TalosResult<()> {
+        self.request(id, QueueCommand::RemoveLoop(loop_id.to_owned()))
+            .await?;
+        Ok(())
+    }
+}
 impl TurnService {
+    pub(crate) async fn queue_command(
+        &self,
+        session: &SessionRecord,
+        command: QueueCommand,
+    ) -> TalosResult<QueueReply> {
+        let id = session.id.clone();
+        let reply = self.message_queue.call(session, command).await?;
+        if reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty()) {
+            let scope = self
+                .execution
+                .sessions
+                .build_agent_session_context(session)
+                .await?;
+            if let Err(error) = self.execution.project_worker(&scope).await {
+                // A projection outage cannot undo acceptance or authorize a second enqueue.
+                talos_logging::report_error(&error);
+            }
+            if self
+                .message_queue
+                .watching
+                .lock()
+                .expect("queue watches")
+                .insert(id.clone())
+            {
+                let service = self.clone();
+                let version = reply.revision;
+                self.execution.spawn_delivery(async move {
+                    let result = service.watch_queue(&scope, version).await;
+                    service
+                        .message_queue
+                        .watching
+                        .lock()
+                        .expect("queue watches")
+                        .remove(&id);
+                    if let Err(error) = result {
+                        talos_logging::report_error(&error);
+                    }
+                });
+            }
+        }
+        Ok(reply)
+    }
+    async fn watch_queue(
+        &self,
+        scope: &agent_protocol::AgentSessionContext,
+        mut revision: u64,
+    ) -> TalosResult<()> {
+        let stop = self.execution.delivery_stop();
+        let id = &scope.session_id;
+        loop {
+            let reply = tokio::select! {
+                _=stop.cancelled()=>return Ok(()),
+                result=self.message_queue.request(id, QueueCommand::Watch(revision))=>result?,
+            };
+            revision = reply.revision;
+            let projected = self.execution.project_worker(scope).await;
+            if let Err(error) = projected {
+                talos_logging::report_error(&error);
+                self.retry_worker_delivery(id, true).await;
+                return Ok(());
+            }
+            if !self.execution.has_live_execution(id) {
+                self.recover_worker_settlements(id, false).await?;
+            }
+            if !reply.active {
+                if !self
+                    .execution
+                    .execution_store
+                    .pending_worker_settlements(id)
+                    .await?
+                    .is_empty()
+                {
+                    self.retry_worker_delivery(id, false).await;
+                }
+                return Ok(());
+            }
+        }
+    }
     pub(crate) async fn try_dispatch_next(
         &self,
         session_id: &str,
     ) -> TalosResult<Option<StartTurnResponse>> {
-        let auto_dispatch = self.can_auto_dispatch(session_id).await?;
-        let reservation = match self.message_queue.reserve_front(session_id) {
-            Ok(Some(reservation)) => reservation,
-            Ok(None) => return Ok(None),
-            // Another original dispatcher owns this row while admission is in flight.
-            Err(error) if error.is_code(talos_error::ErrorCode::MessageQueueBusy) => {
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        if !auto_dispatch {
-            let allowed = if let talos_types::QueuedMessageSource::Loop { loop_id, .. } =
-                reservation.source()
-            {
-                self.can_dispatch_automation(
-                    session_id,
-                    &talos_types::AutomationObjectRef::Loop {
-                        loop_id: loop_id.clone(),
-                    },
-                )
-                .await
-            } else {
-                Ok(false)
-            };
-            match allowed {
-                Ok(true) => {}
-                result => {
-                    self.message_queue.release(reservation)?;
-                    return result.map(|_| None);
-                }
-            }
-        }
         let session = self
             .execution
             .sessions
@@ -44,34 +173,62 @@ impl TurnService {
             .await?
             .ok_or_else(|| {
                 TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Session {session_id} was not found."),
+                    talos_error::ErrorCode::SessionNotFound,
+                    "Session is unavailable.",
                 )
-            });
-        let session = match session {
-            Ok(session) => session,
-            Err(error) => {
-                self.message_queue.release(reservation)?;
-                return Err(error);
-            }
-        };
-        match self
-            .defer_managed_dispatch(&session, super::managed_wake::WakeCandidate::Queue)
-            .await
-        {
-            Ok(false) => {}
-            result => {
-                self.message_queue.release(reservation)?;
-                return result.map(|_| None);
+            })?;
+        let mut command = QueueCommand::Dispatch;
+        if let Some(automation) = self.installed_automation() {
+            if let Some((loop_id, cancelled_turn_id)) = automation.explicit_loop(session_id).await?
+            {
+                command = QueueCommand::ExplicitLoop {
+                    loop_id,
+                    cancelled_turn_id,
+                };
             }
         }
-        match self.submit_queue_reservation(session, reservation).await {
-            Ok(result) => Ok(Some(result)),
-            Err(error) if error.is_code(talos_error::ErrorCode::ActiveTurnRunning) => Ok(None),
-            Err(error) => Err(error),
-        }
+        Ok(self.queue_command(&session, command).await?.started)
     }
-
+    pub(crate) async fn start_queued_message(
+        &self,
+        session: SessionRecord,
+        message_id: Option<&str>,
+    ) -> TalosResult<StartTurnResponse> {
+        self.queue_command(
+            &session,
+            QueueCommand::Start {
+                message_id: message_id.map(str::to_owned),
+            },
+        )
+        .await?
+        .started
+        .ok_or_else(|| TalosError::internal("Missing queue admission receipt"))
+    }
+    pub(crate) async fn steer_queued_message(
+        &self,
+        session: SessionRecord,
+        message_id: &str,
+        turn_id: &str,
+        command: Option<CommandLease>,
+    ) -> TalosResult<()> {
+        self.queue_command(
+            &session,
+            QueueCommand::Steer {
+                message_id: message_id.to_owned(),
+                turn_id: turn_id.to_owned(),
+                command: command
+                    .as_ref()
+                    .map(super::super::agent_execution::command_identity),
+            },
+        )
+        .await?;
+        let scope = self
+            .execution
+            .sessions
+            .build_agent_session_context(&session)
+            .await?;
+        self.execution.project_worker(&scope).await
+    }
     pub(super) async fn can_auto_dispatch(&self, session_id: &str) -> TalosResult<bool> {
         if self.canonical_active_turn(session_id).await?.is_some() {
             return Ok(false);
@@ -106,247 +263,5 @@ impl TurnService {
             }
             None => Ok(false),
         }
-    }
-
-    pub(crate) async fn start_queued_message(
-        &self,
-        session: talos_store::session::SessionRecord,
-        message_id: Option<&str>,
-    ) -> TalosResult<StartTurnResponse> {
-        let session_id = session.id.clone();
-        let _ownership = self.pin_session(&session_id)?;
-        self.preflight_projected_turn(&session).await?;
-        if self.canonical_active_turn(&session_id).await?.is_some() {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ActiveTurnRunning,
-                format!("session `{session_id}` already has an active turn"),
-            ));
-        }
-        let cancelled_boundary = if let Some(automation) = self.automation.get() {
-            automation.cancelled_dispatch_boundary(&session_id).await?
-        } else {
-            None
-        };
-        let reservation = match message_id {
-            Some(message_id) => self.message_queue.reserve(&session_id, message_id)?,
-            None => self
-                .message_queue
-                .reserve_front(&session_id)?
-                .ok_or_else(|| {
-                    TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest,
-                        format!("message queue is empty for session `{session_id}`"),
-                    )
-                })?,
-        };
-        if let (Some(automation), talos_types::QueuedMessageSource::Loop { loop_id, .. }) =
-            (self.automation.get(), reservation.source())
-        {
-            automation.allow_explicit_dispatch(
-                &session_id,
-                talos_types::AutomationObjectRef::Loop {
-                    loop_id: loop_id.clone(),
-                },
-                cancelled_boundary,
-            );
-        }
-        self.submit_queue_reservation(session, reservation).await
-    }
-
-    async fn submit_queue_reservation(
-        &self,
-        session: talos_store::session::SessionRecord,
-        reservation: MessageQueueReservation,
-    ) -> TalosResult<StartTurnResponse> {
-        let service = self.clone();
-        super::await_admission(self.execution.track_admission()?, async move {
-            service
-                .submit_queue_reservation_owned(session, reservation)
-                .await
-        })
-        .await
-    }
-
-    async fn submit_queue_reservation_owned(
-        &self,
-        session: talos_store::session::SessionRecord,
-        reservation: MessageQueueReservation,
-    ) -> TalosResult<StartTurnResponse> {
-        let source = reservation.source().clone();
-        let session_id = session.id.clone();
-        let preparation = self.prepare_queued_automation(&session, &reservation).await;
-        let (input, origin) = match preparation {
-            Ok(Some(value)) => value,
-            Ok(None) => {
-                self.message_queue.discard(reservation)?;
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::Conflict,
-                    "Loop is no longer eligible for admission.",
-                ));
-            }
-            Err(error) => {
-                if agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
-                    self.message_queue.release(reservation)?;
-                    return Err(error);
-                }
-                self.message_queue.release(reservation)?;
-                if let talos_types::QueuedMessageSource::Loop { loop_id, .. } = source {
-                    self.automation_service()?
-                        .failed_loop_admission(&loop_id, &error)
-                        .await?;
-                }
-                return Err(error);
-            }
-        };
-
-        let queue_key = format!("queued:{}", reservation.message_id());
-        let (auto_dispatch_tx, auto_dispatch_rx) = oneshot::channel();
-        let result = self
-            .submit_turn_owned(
-                session,
-                TurnSubmission {
-                    origin,
-                    queue_message_id: Some(reservation.message_id().to_owned()),
-                    input,
-                    retry_of_message_id: None,
-                    git_placement: None,
-                },
-                Some(queue_key),
-                None,
-                Some(auto_dispatch_rx),
-            )
-            .await;
-        match result {
-            Ok(result) => {
-                self.message_queue
-                    .acknowledge_admission(&session_id, reservation.message_id())?;
-                let _ = auto_dispatch_tx.send(());
-                Ok(result)
-            }
-            Err(error) => {
-                if agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
-                    self.message_queue.release(reservation)?;
-                    return Err(error);
-                }
-                self.message_queue.release(reservation)?;
-                if let talos_types::QueuedMessageSource::Loop { loop_id, .. } = source {
-                    self.automation_service()?
-                        .failed_loop_admission(&loop_id, &error)
-                        .await?;
-                }
-                Err(error)
-            }
-        }
-    }
-
-    async fn prepare_queued_automation(
-        &self,
-        session: &talos_store::session::SessionRecord,
-        reservation: &MessageQueueReservation,
-    ) -> TalosResult<Option<(AgentUserInput, Option<talos_types::AutomationTurnOrigin>)>> {
-        if let talos_types::QueuedMessageSource::Loop {
-            loop_id,
-            occurrence_id,
-        } = reservation.source()
-        {
-            return self
-                .automation_service()?
-                .prepare_loop(session, loop_id, occurrence_id)
-                .await
-                .map(|value| value.map(|(input, origin)| (input, Some(origin))));
-        }
-        if let Some(automation) = self.automation.get() {
-            automation
-                .validate_user_input(
-                    &session.id,
-                    reservation.input(),
-                    Some(reservation.message_id()),
-                )
-                .await?;
-        }
-        Ok(Some((reservation.input().clone(), None)))
-    }
-
-    pub(crate) async fn steer_queued_message(
-        &self,
-        session: talos_store::session::SessionRecord,
-        message_id: &str,
-        turn_id: &str,
-        command: Option<CommandLease>,
-    ) -> TalosResult<()> {
-        let scope = self
-            .execution
-            .sessions
-            .build_agent_session_context(&session)
-            .await?;
-        self.execution.project_worker(&scope).await?;
-        let session_id = session.id.clone();
-        let reservation = self.message_queue.reserve(&session_id, message_id)?;
-        if reservation.source() != &talos_types::QueuedMessageSource::User {
-            self.message_queue.release(reservation)?;
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "Automatic Loop messages cannot Steer.",
-            ));
-        }
-        let activation = match talos_types::explicit_automation_mode(reservation.input()) {
-            Ok(mode) => mode,
-            Err(error) => {
-                self.message_queue.release(reservation)?;
-                return Err(error);
-            }
-        };
-        if activation.is_some() {
-            self.message_queue.release(reservation)?;
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "Automation activation messages must wait for their own Turn.",
-            ));
-        }
-        if let Err(error) = validate_active_turn_input(reservation.input()) {
-            self.message_queue.release(reservation)?;
-            return Err(error);
-        }
-        let active_turn = self.canonical_active_turn(&session_id).await?;
-        if !matches!(
-            active_turn,
-            Some(ref active)
-                if active.identity.turn_id == turn_id && active.state == ActiveTurnState::Running && !active.cancellation_requested
-        ) {
-            self.message_queue.release(reservation)?;
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                format!("active turn `{turn_id}` for session `{session_id}`"),
-            ));
-        }
-        let input = reservation.input().clone();
-        let identity = AgentTurnRef::new(&session_id, turn_id);
-        let input = crate::turn::completed_agent_user_input(
-            turn_id,
-            message_id,
-            input,
-            command.as_ref().map_or_else(
-                || chrono::Utc::now().timestamp(),
-                |command| command.created_at / 1_000,
-            ),
-        )?;
-        self.execution
-            .admit_queued_running_input(
-                AgentInputParams {
-                    command: None,
-                    agent_id: session.agent_id,
-                    identity,
-                    input,
-                },
-                command,
-                self.message_queue.clone(),
-                reservation,
-            )
-            .await?;
-        Ok(())
-    }
-
-    pub(crate) fn validate_message_queue_input(input: &AgentUserInput) -> TalosResult<()> {
-        validate_user_input(input)
     }
 }
