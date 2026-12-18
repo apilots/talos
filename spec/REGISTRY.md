@@ -9,6 +9,7 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | ID | Directory | Status |
 | --- | --- | --- |
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
+| feat-068 | [Swarm：共享看板的多 Agent 并行协作](feat-068-swarm-agent-teams/design.md) | implemented |
 | feat-067 | [Agent Work and authorized Session communication](feat-067-agent-work/design.md) | draft |
 | feat-066 | [ACP capability completion for Codex, Claude and Agy](feat-066-acp-capability-completion/design.md) | implemented |
 | refactor-052 | [Post-271 architecture upgrade and redundancy cleanup](refactor-052-post-271-architecture-and-simplification/design.md) | implemented |
@@ -16,7 +17,6 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | refactor-050 | [代码库去冗余与样板收敛](refactor-050-codebase-simplification/design.md) | draft |
 | refactor-049 | [Worker business modules](refactor-049-worker-business-modules/design.md) | implemented |
 | feat-064 | [Personal Agents management](feat-064-personal-agents/design.md) | active |
-| feat-066 | [Swarm：共享看板的多 Agent 并行协作](feat-066-swarm-agent-teams/design.md) | draft |
 | feat-065 | [Third-party Agent Providers through ACP](feat-065-acp-harness/design.md) | draft |
 | feat-063 | [Session file access and composer placement](feat-063-session-preview-and-composer/design.md) | active |
 | feat-062 | [Worker outbound WebSocket](feat-062-worker-outbound-websocket/design.md) | implemented |
