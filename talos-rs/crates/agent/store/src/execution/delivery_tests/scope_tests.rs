@@ -297,3 +297,116 @@ async fn settled_receipts_replay_after_clear_without_requeueing_or_bypassing_ret
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
 }
+
+#[tokio::test]
+async fn clear_carries_local_delivery_context_but_never_revives_invalidated_policy() {
+    let (_dir, store) = open_store().await;
+    let target = seed_primary(&store, "clear-target", "agent-b", "seed", true).await;
+    let before = store
+        .latest_session_prepared_context("clear-target", 0)
+        .await
+        .unwrap()
+        .unwrap();
+    store.clear(&target, 0).await.unwrap();
+    assert_eq!(
+        store
+            .published_delivery_policy("clear-target", 1)
+            .await
+            .unwrap(),
+        Some(before.clone())
+    );
+    store.clear(&target, 1).await.unwrap();
+    assert_eq!(
+        store
+            .published_delivery_policy("clear-target", 2)
+            .await
+            .unwrap(),
+        Some(before)
+    );
+    store
+        .invalidate_delivery_policy("clear-target")
+        .await
+        .unwrap();
+    store.clear(&target, 2).await.unwrap();
+    assert!(store
+        .published_delivery_policy("clear-target", 3)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
+}
+
+#[tokio::test]
+async fn local_fallback_after_clear_yields_to_new_admitted_permissions_and_directory() {
+    let (_dir, store) = open_store().await;
+    let target = seed_primary(&store, "policy-target", "agent-b", "seed", true).await;
+    let json: String = sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE session_id = 'policy-target' ORDER BY first_offset LIMIT 1").fetch_one(&store.pool).await.unwrap();
+    let agent_protocol::AgentExecutionCommand::Run { mut params } =
+        serde_json::from_str(&json).unwrap()
+    else {
+        unreachable!()
+    };
+    store.clear(&target, 0).await.unwrap();
+    params.context.turn_id = "after-clear".into();
+    params.context.permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
+    params.context.working_directory = Some("/tmp/new-safe-directory".into());
+    params.context.history_cursor = Some(talos_types::SessionHistoryCursor {
+        history_generation: 1,
+        ..Default::default()
+    });
+    params.input = make_message(
+        "after-clear",
+        "after-clear-input",
+        AgentMessageRole::User,
+        vec![],
+    );
+    let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    started.identity = AgentTurnRef::new("policy-target", "after-clear");
+    store
+        .admit(
+            &target,
+            &agent_protocol::AgentExecutionCommand::Run { params },
+            vec![started],
+            &checkpoint(1),
+        )
+        .await
+        .unwrap();
+    let context = store
+        .published_delivery_policy("policy-target", 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        context.permission_mode,
+        Some(talos_types::UserPermissionMode::AskForApproval)
+    );
+    assert_eq!(
+        context.working_directory,
+        Some("/tmp/new-safe-directory".into())
+    );
+    finish_turn(&store, &target, "after-clear", 2, vec![]).await;
+    store.clear(&target, 1).await.unwrap();
+    assert_eq!(
+        store
+            .published_delivery_policy("policy-target", 2)
+            .await
+            .unwrap(),
+        Some(context)
+    );
+    store
+        .invalidate_delivery_policy("policy-target")
+        .await
+        .unwrap();
+    seed_run(
+        &store,
+        &target,
+        "after-invalidation",
+        SessionTreeIdentity::Primary,
+        true,
+    )
+    .await;
+    assert!(store
+        .published_delivery_policy("policy-target", 2)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
+}

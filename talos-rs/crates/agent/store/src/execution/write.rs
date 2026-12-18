@@ -455,6 +455,10 @@ impl WorkerExecutionStore {
                 }
             }
         }
+        if !retire {
+            self.carry_delivery_policy_across_clear(&mut tx, &session.session_id, generation)
+                .await?;
+        }
         for table in [
             "agent_events",
             "turn_admissions",

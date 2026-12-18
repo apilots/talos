@@ -19,6 +19,11 @@ use super::types::{
 use super::validation::{text_too_large, validate_primary_session};
 use crate::execution::{database_error, decode, turn::RecordRange, WorkerExecutionStore};
 
+const LATEST_CONTEXT_SQL: &str = "SELECT request_json FROM turn_admissions
+    WHERE session_id = ? AND generation = ?
+      AND json_extract(request_json, '$.type') IN ('run', 'compaction')
+    ORDER BY first_offset DESC LIMIT 1";
+
 impl WorkerExecutionStore {
     /// Load minimal target info for a delivery owned by `user_id` before locking Session ownership.
     pub async fn delivery_target_info(
@@ -72,39 +77,51 @@ impl WorkerExecutionStore {
         session_id: &str,
         generation: u64,
     ) -> TalosResult<Option<WorkerDeliveryPreparedContext>> {
-        let request_json: Option<String> = sqlx::query_scalar(
-            "SELECT request_json
-             FROM turn_admissions
-             WHERE session_id = ?
-               AND generation = ?
-               AND json_extract(request_json, '$.type') IN ('run', 'compaction')
-             ORDER BY first_offset DESC
-             LIMIT 1",
-        )
-        .bind(session_id)
-        .bind(generation as i64)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(database_error)?;
-        let Some(request_json) = request_json else {
-            return Ok(None);
-        };
-        let command: AgentExecutionCommand = decode(&request_json)?;
-        let context = match command {
-            AgentExecutionCommand::Run { params } => params.context,
-            AgentExecutionCommand::Compaction { context } => *context,
-            AgentExecutionCommand::Input { .. } => return Ok(None),
-        };
-        Ok(Some(WorkerDeliveryPreparedContext {
-            history_cursor: None,
-            project_id: context.project_id,
-            working_directory: context.working_directory,
-            environment: context.environment,
-            model: context.model,
-            model_selection: context.model_selection,
-            permission_mode: context.permission_mode,
-        }))
+        let request_json: Option<String> = sqlx::query_scalar(LATEST_CONTEXT_SQL)
+            .bind(session_id)
+            .bind(generation as i64)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(database_error)?;
+        prepared_context_from_request(request_json)
     }
+
+    pub(in crate::execution) async fn latest_session_prepared_context_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        session_id: &str,
+        generation: u64,
+    ) -> TalosResult<Option<WorkerDeliveryPreparedContext>> {
+        let request = sqlx::query_scalar(LATEST_CONTEXT_SQL)
+            .bind(session_id)
+            .bind(generation as i64)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        prepared_context_from_request(request)
+    }
+}
+
+fn prepared_context_from_request(
+    request_json: Option<String>,
+) -> TalosResult<Option<WorkerDeliveryPreparedContext>> {
+    let Some(request_json) = request_json else {
+        return Ok(None);
+    };
+    let command: AgentExecutionCommand = decode(&request_json)?;
+    let context = match command {
+        AgentExecutionCommand::Run { params } => params.context,
+        AgentExecutionCommand::Compaction { context } => *context,
+        AgentExecutionCommand::Input { .. } => return Ok(None),
+    };
+    Ok(Some(WorkerDeliveryPreparedContext {
+        history_cursor: None,
+        project_id: context.project_id,
+        working_directory: context.working_directory,
+        environment: context.environment,
+        model: context.model,
+        model_selection: context.model_selection,
+        permission_mode: context.permission_mode,
+    }))
 }
 
 pub(super) struct LoadedForwardSource {

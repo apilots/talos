@@ -582,6 +582,11 @@ const LOOP_ID: VariantShape = VariantShape::Struct {
 
 #[rustfmt::skip]
 pub const ONEOF_SPECS: &[OneofSpec] = &[
+    OneofSpec::harness("session_send_input", "SessionSendInput", "talos_types::SessionSendInput", &[
+        ("text", VariantShape::Named("text")),
+        ("forward", VariantShape::Struct { rename: None, rules: &[] }),
+    ]),
+
     OneofSpec { fn_stem: "session_activity_result", pb_msg: "SessionActivityResult", domain_ty: "talos_types::SessionActivityResponse", invalid_fn: ENV_INV, enc_fallible: true, dec_fallible: true,
         variants: &[("cancel_work", VariantShape::Named("item")), ("account_status", VariantShape::Named("status"))], post_decode: None },
     OneofSpec::harness("agent_config_value", "AgentConfigValue", "talos_types::AgentConfigValue", &[]),

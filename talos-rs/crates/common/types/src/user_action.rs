@@ -212,7 +212,7 @@ pub enum QuestionAnswer {
     },
 }
 
-/// Server-authored sandbox approval presented to the user.
+/// Runtime-authored execution approval presented to the user.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxApprovalParams {
@@ -222,17 +222,18 @@ pub struct SandboxApprovalParams {
     pub available_decisions: Vec<SandboxApprovalDecision>,
 }
 
-/// Stable reason category for a sandbox approval.
+/// Stable reason category for an execution approval.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SandboxApprovalReason {
+    SessionCommunication,
     NetworkAccess,
     FileSystemAccessOutsideWorkspace,
     SandboxBypass,
     RiskyCommand,
 }
 
-/// Bounded user-facing facts for the requested sandbox capability.
+/// User-facing facts for the exact requested execution capability.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(
     tag = "type",
@@ -240,6 +241,12 @@ pub enum SandboxApprovalReason {
     rename_all_fields = "camelCase"
 )]
 pub enum SandboxApprovalPresentation {
+    SessionSend {
+        #[serde(rename = "sessionId")]
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        input: crate::SessionSendInput,
+    },
     Command {
         command: String,
         cwd: String,

@@ -1,6 +1,7 @@
 //! Durable Worker-local delivery reservation, deduplication, and causal chain accounting.
 
 mod admission;
+mod approval;
 pub(super) mod canonical;
 mod chain;
 mod content;
@@ -45,19 +46,50 @@ impl WorkerExecutionStore {
         limits: WorkerDeliveryLimits,
         context: Option<&agent_protocol::AgentContext>,
     ) -> TalosResult<WorkerDeliveryReceipt> {
+        self.reserve_delivery_authorized(request, limits, context, None)
+            .await
+    }
+
+    /// Consume exact committed confirmation together with reservation, or reserve an allowed send.
+    pub async fn reserve_confirmed_tool_delivery(
+        &self,
+        request: &WorkerDeliveryReservationRequest,
+        limits: WorkerDeliveryLimits,
+        token: Option<&str>,
+    ) -> TalosResult<WorkerDeliveryReceipt> {
+        let mut request = request.clone();
+        if let Some(token) = token {
+            let binding: Option<String> = sqlx::query_scalar(
+                "SELECT binding_json FROM session_tool_approvals WHERE token = ? AND request_key = ?",
+            )
+            .bind(token)
+            .bind(validation::delivery_request_key(&request.requester)?)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(database_error)?;
+            let binding: approval::ConfirmationBinding =
+                serde_json::from_str(&binding.ok_or_else(TalosError::authorization_denied)?)
+                    .map_err(|_| TalosError::authorization_denied())?;
+            request.authorization_boundary = Some(WorkerDeliveryBoundary {
+                target_generation: binding.target_generation,
+                event_offset: binding.event_offset,
+            });
+        }
+        self.reserve_delivery_authorized(&request, limits, None, token)
+            .await
+    }
+
+    async fn reserve_delivery_authorized(
+        &self,
+        request: &WorkerDeliveryReservationRequest,
+        limits: WorkerDeliveryLimits,
+        context: Option<&agent_protocol::AgentContext>,
+        token: Option<&str>,
+    ) -> TalosResult<WorkerDeliveryReceipt> {
         validation::validate_request_shape(request)?;
 
-        // Acquire the JSONL reader gate before starting the SQLite transaction so
-        // lock ordering matches `clear`/`retire` (`session_gate` -> SQLite tx).
-        let _forward_gate = match &request.input {
-            WorkerDeliveryInput::Forward { source_turn, .. } => Some(
-                self.session_gate(&source_turn.session_id)?
-                    .read_owned()
-                    .await,
-            ),
-            WorkerDeliveryInput::Text { .. } => None,
-        };
-
+        // Acquire sorted, deduplicated JSONL gates before the SQLite writer boundary.
+        let _read_gates = self.confirmation_read_gates(request).await?;
         let request_key = validation::delivery_request_key(&request.requester)?;
         let request_fingerprint = validation::delivery_request_fingerprint(request)?;
         let user_id = request.requester.user_id();
@@ -108,6 +140,10 @@ impl WorkerExecutionStore {
         };
 
         let resolved = self.resolve_delivery_content(&mut tx, request).await?;
+        if let Some(token) = token {
+            self.consume_tool_confirmation(&mut tx, request, token)
+                .await?;
+        }
 
         let pending_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*)
@@ -133,6 +169,7 @@ impl WorkerExecutionStore {
             &delivery_id,
             caller_generation,
             limits.max_automatic_hops,
+            token,
         )
         .await?;
 
@@ -219,6 +256,16 @@ impl WorkerExecutionStore {
                 return Err(TalosError::authorization_denied());
             }
             Self::write_delivery_policy(&mut tx, context).await?;
+        }
+        if let Some(token) = token {
+            sqlx::query(
+                "UPDATE session_tool_approvals SET consumed_delivery_id = ? WHERE token = ?",
+            )
+            .bind(&delivery_id)
+            .bind(token)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
         }
         tx.commit().await.map_err(database_error)?;
 

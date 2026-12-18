@@ -17,9 +17,19 @@ pub(super) async fn reserve_chain_hop(
     delivery_id: &str,
     caller_generation: Option<u64>,
     max_automatic_hops: NonZeroU32,
+    approval_id: Option<&str>,
 ) -> TalosResult<ResolvedChain> {
     let user_id = request.requester.user_id();
     let max_hops = i64::from(max_automatic_hops.get());
+    if let Some(approval_id) = approval_id {
+        sqlx::query("INSERT INTO delivery_chains(chain_root_delivery_id, user_id, turn_root_key, hop_count) VALUES (?, ?, ?, 1)")
+            .bind(delivery_id).bind(user_id).bind(encode(&("explicit-approval", approval_id))?)
+            .execute(&mut **tx).await.map_err(database_error)?;
+        return Ok(ResolvedChain {
+            chain_root_delivery_id: delivery_id.to_owned(),
+            parent_delivery_id: None,
+        });
+    }
     match &request.requester {
         WorkerDeliveryRequester::Client { .. } => {
             sqlx::query(

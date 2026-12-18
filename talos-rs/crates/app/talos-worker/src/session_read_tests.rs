@@ -108,7 +108,7 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
     );
     let registry = ToolRegistry::new();
     talos_tools::register_core_local_tools(&registry);
-    registry.set_session_control(Arc::new(WorkerSessionToolControl(store.clone())));
+    registry.set_session_control(Arc::new(WorkerSessionToolControl::for_test(store.clone())));
     let source = session_ctx("source", "alice", "ws-1");
     let target = session_ctx("target", "alice", "ws-2");
     seed_run(

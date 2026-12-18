@@ -821,3 +821,7 @@ mod session_send_tests;
 #[cfg(test)]
 #[path = "application_delivery_policy_tests.rs"]
 mod delivery_policy_tests;
+
+#[cfg(test)]
+#[path = "application_session_tool_send_tests.rs"]
+mod session_tool_send_tests;

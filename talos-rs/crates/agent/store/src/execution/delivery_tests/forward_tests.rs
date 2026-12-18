@@ -273,7 +273,7 @@ async fn prepare_forward(
         .unwrap()
 }
 
-async fn admit_forward(
+pub(super) async fn admit_forward(
     store: &WorkerExecutionStore,
     delivery_id: &str,
 ) -> WorkerDeliveryPreparedSubmission {
@@ -415,6 +415,23 @@ async fn repeated_forward_preserves_original_identity_through_real_admission_and
     );
     let admitted_c = admit_forward(&store, &second.delivery_id).await;
     assert_eq!(admitted_c.message_text, "Original answer");
+    if let Some(output) = std::env::var_os("TALOS_DELIVERY_TRACE_DIR") {
+        let trace = serde_json::json!({
+            "scenario": "one immutable message, two deliveries, one committed Turn per delivery",
+            "messageId": first.message_id, "author": first.author,
+            "deliveries": [
+                {"deliveryId":first.delivery_id,"turn":{"sessionId":"b","turnId":admitted_b.turn_id},"inputId":admitted_b.input_id},
+                {"deliveryId":second.delivery_id,"turn":{"sessionId":"c","turnId":admitted_c.turn_id},"inputId":admitted_c.input_id}
+            ]
+        });
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(
+            std::path::Path::new(&output).join("immutable-message-two-deliveries.json"),
+            serde_json::to_vec_pretty(&trace).unwrap(),
+        )
+        .unwrap();
+    }
+
     assert_eq!(
         store
             .delivery_receipt(&second.delivery_id, "alice")

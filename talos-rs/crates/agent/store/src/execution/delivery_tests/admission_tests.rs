@@ -396,6 +396,36 @@ async fn reconcile_recovers_committed_evidence_before_rejecting_and_protects_unc
         after_clear,
         WorkerDeliveryPreparationOutcome::Pending(ref receipt) if receipt.status == WorkerDeliveryReceiptStatus::Pending
     ));
+    let reopened = WorkerExecutionStore::open(&_dir.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    let after_restart = reopened
+        .prepare_delivery_admission(
+            &r2.delivery_id,
+            "alice",
+            true,
+            false,
+            Ok(default_prepared_context()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after_restart, after_clear);
+    if let Some(output) = std::env::var_os("TALOS_DELIVERY_TRACE_DIR") {
+        let ids = reopened
+            .delivery_prepared_ids(&r2.delivery_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let trace = serde_json::json!({"scenario":"uncertain admission across clear remains pending", "deliveryId":r2.delivery_id,
+            "messageId":r2.message_id, "status":"pending", "targetGeneration":r2.target_generation,
+            "currentTargetGeneration":reopened.current_generation("target").await.unwrap(), "commandKey":ids.command_key,"turnId":ids.turn_id,"inputId":ids.input_id,"submissionState":ids.submission_state});
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(
+            std::path::Path::new(&output).join("uncertain-pending.json"),
+            serde_json::to_vec_pretty(&trace).unwrap(),
+        )
+        .unwrap();
+    }
 }
 
 #[tokio::test]

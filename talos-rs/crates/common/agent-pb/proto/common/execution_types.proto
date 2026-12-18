@@ -73,6 +73,7 @@ enum ApprovalReason {
   APPROVAL_REASON_FILE_SYSTEM_ACCESS_OUTSIDE_WORKSPACE = 2;
   APPROVAL_REASON_SANDBOX_BYPASS = 3;
   APPROVAL_REASON_RISKY_COMMAND = 4;
+  APPROVAL_REASON_SESSION_COMMUNICATION = 5;
 }
 enum ApprovalDecision {
   APPROVAL_DECISION_UNSPECIFIED = 0;
@@ -226,9 +227,12 @@ message QuestionOption { string id = 1; string label = 2; string description = 3
 message Question { string header = 1; string question = 2; repeated QuestionOption options = 3; }
 message ApprovalCommand { string command = 1; string cwd = 2; optional string risk_summary = 3; }
 message ApprovalFileSystem { FileOperation operation = 1; repeated string paths = 2; }
+message SessionSendForward { TurnRef turn = 1; string message_id = 2; }
+message SessionSendInput { oneof input { string text = 1; SessionSendForward forward = 2; } }
+message ApprovalSessionSend { string session_id = 1; SessionSendInput input = 2; }
 message SandboxApproval {
   string tool_name = 1; ApprovalReason reason = 2;
-  oneof presentation { ApprovalCommand command = 3; ApprovalFileSystem file_system = 4; string network_scope = 5; }
+  oneof presentation { ApprovalCommand command = 3; ApprovalFileSystem file_system = 4; string network_scope = 5; ApprovalSessionSend session_send = 7; }
   repeated ApprovalDecision available_decisions = 6;
 }
 enum ExternalPermissionOptionKind {

@@ -16094,7 +16094,7 @@
       "type": "string"
     },
     "SandboxApprovalParams": {
-      "description": "Server-authored sandbox approval presented to the user.",
+      "description": "Runtime-authored execution approval presented to the user.",
       "properties": {
         "availableDecisions": {
           "items": {
@@ -16121,8 +16121,30 @@
       "type": "object"
     },
     "SandboxApprovalPresentation": {
-      "description": "Bounded user-facing facts for the requested sandbox capability.",
+      "description": "User-facing facts for the exact requested execution capability.",
       "oneOf": [
+        {
+          "properties": {
+            "input": {
+              "$ref": "#/definitions/SessionSendInput"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "sessionSend"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "input",
+            "sessionId",
+            "type"
+          ],
+          "type": "object"
+        },
         {
           "properties": {
             "command": {
@@ -16198,8 +16220,9 @@
       ]
     },
     "SandboxApprovalReason": {
-      "description": "Stable reason category for a sandbox approval.",
+      "description": "Stable reason category for an execution approval.",
       "enum": [
+        "sessionCommunication",
         "networkAccess",
         "fileSystemAccessOutsideWorkspace",
         "sandboxBypass",

@@ -90,7 +90,7 @@ impl WorkerExecutionStore {
         sqlx::query(
             "INSERT INTO session_delivery_policy(session_id, generation, binding_json, context_json) VALUES (?, ?, ?, ?)
              ON CONFLICT(session_id) DO UPDATE SET generation = excluded.generation,
-                 binding_json = excluded.binding_json, context_json = excluded.context_json",
+                 binding_json = excluded.binding_json, context_json = excluded.context_json, origin = 'product'",
         )
         .bind(&context.session.session_id)
         .bind(generation)
@@ -99,6 +99,41 @@ impl WorkerExecutionStore {
         .execute(&mut **tx)
         .await
         .map_err(database_error)?;
+        Ok(())
+    }
+
+    /// Preserve only valid policy through a history-only clear; invalidation remains a fence.
+    pub(super) async fn carry_delivery_policy_across_clear(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        session_id: &str,
+        generation: u64,
+    ) -> TalosResult<()> {
+        let origin: Option<String> =
+            sqlx::query_scalar("SELECT origin FROM session_delivery_policy WHERE session_id = ?")
+                .bind(session_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(database_error)?;
+        if origin.as_deref() == Some("product") {
+            sqlx::query("UPDATE session_delivery_policy SET generation = generation + 1 WHERE session_id = ? AND generation = ? AND binding_json IS NOT NULL AND context_json IS NOT NULL")
+                .bind(session_id).bind(generation as i64).execute(&mut **tx).await.map_err(database_error)?;
+        } else {
+            let context =
+                Self::latest_session_prepared_context_in_tx(tx, session_id, generation).await?;
+            match (origin, context) {
+                (None, Some(context)) => {
+                    sqlx::query("INSERT INTO session_delivery_policy(session_id, generation, binding_json, context_json, origin) SELECT session_id, generation + 1, binding_json, ?, 'localFallback' FROM sessions WHERE session_id = ? AND generation = ?")
+                        .bind(encode(&context)?).bind(session_id).bind(generation as i64).execute(&mut **tx).await.map_err(database_error)?;
+                }
+                (Some(_), context) => {
+                    let json = context.as_ref().map(encode).transpose()?;
+                    sqlx::query("UPDATE session_delivery_policy SET generation = generation + 1, context_json = COALESCE(?, context_json) WHERE session_id = ? AND generation = ? AND binding_json IS NOT NULL AND context_json IS NOT NULL")
+                        .bind(json).bind(session_id).bind(generation as i64).execute(&mut **tx).await.map_err(database_error)?;
+                }
+                (None, None) => {}
+            }
+        }
         Ok(())
     }
 
@@ -114,10 +149,11 @@ impl WorkerExecutionStore {
             policy_binding: Option<String>,
             context_json: Option<String>,
             session_binding: Option<String>,
+            origin: String,
         }
         let row: Option<PublishedPolicyRow> = sqlx::query_as(
             "SELECT p.generation, p.binding_json AS policy_binding, p.context_json,
-                    s.binding_json AS session_binding
+                    s.binding_json AS session_binding, p.origin
              FROM session_delivery_policy p LEFT JOIN sessions s ON s.session_id = p.session_id
              WHERE p.session_id = ?",
         )
@@ -132,10 +168,19 @@ impl WorkerExecutionStore {
                 policy_binding: Some(saved_binding),
                 context_json: Some(json),
                 session_binding: Some(binding),
+                origin,
             }) if saved_generation == generation as i64
                 && decode::<AgentSessionContext>(&saved_binding)?
                     == decode::<AgentSessionContext>(&binding)? =>
             {
+                if origin == "localFallback" {
+                    if let Some(context) = self
+                        .latest_session_prepared_context(session_id, generation)
+                        .await?
+                    {
+                        return Ok(Some(context));
+                    }
+                }
                 decode(&json).map(Some)
             }
             Some(_) => Err(TalosError::new(

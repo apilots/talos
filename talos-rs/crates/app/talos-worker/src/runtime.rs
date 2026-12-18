@@ -190,9 +190,15 @@ impl TalosWorker {
                     talos_types::resolve_model_catalog(&config.llm)
                 }),
         );
-        tool_registry.set_session_control(Arc::new(crate::session_tool::WorkerSessionToolControl(
-            execution_store.clone(),
-        )));
+        let delivery_drain =
+            Arc::new(crate::session_delivery_drain::SessionDeliveryDrainState::default());
+        tool_registry.set_session_control(Arc::new(
+            crate::session_tool::WorkerSessionToolControl {
+                store: execution_store.clone(),
+                config: active_config.clone(),
+                drain: delivery_drain.clone(),
+            },
+        ));
         tool_registry.set_worktree_control(Arc::new(crate::worktree::WorkerWorktreeToolControl(
             worktrees.clone(),
         )));
@@ -355,8 +361,6 @@ impl TalosWorker {
             resource_bindings: resource_bindings.clone(),
             execution_namespace: execution_namespace.clone(),
         });
-        let delivery_drain =
-            Arc::new(crate::session_delivery_drain::SessionDeliveryDrainState::default());
         // Set the initial policy before registering the run-on-start drain task.
         delivery_drain.set_scan_scope(delivery_scan_scope);
         let worker = Self {

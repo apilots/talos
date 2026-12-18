@@ -11,7 +11,7 @@ import { filesResources } from "./filesResources";
 import { mcpResources } from "./mcpResources";
 import { modelSettingsResources } from "./modelSettings";
 import { settingsResources } from "./settingsResources";
-import { userActionDockResources, userFormResources } from "./userActionResources";
+import { sessionSendApprovalResources, userActionDockResources, userFormResources } from "./userActionResources";
 import { webPreviewResources } from "./webPreviewResources";
 
 export const resources = {
@@ -161,6 +161,7 @@ export const resources = {
       userActionOther: "Other",
       userActionSubmit: "Submit response",
       userActionDock: userActionDockResources.en,
+      sessionSendApproval: sessionSendApprovalResources.en,
       userForm: userFormResources.en,
       userActionState: {
         responseAccepted: "Response accepted.",
@@ -178,6 +179,7 @@ export const resources = {
         cancel: "Cancel",
       },
       sandboxReason: {
+        sessionCommunication: "This Agent wants to send a message to another Session.",
         networkAccess: "This action needs network access.",
         fileSystemAccessOutsideWorkspace: "This action needs access outside the workspace.",
         sandboxBypass: "This action needs to run without sandbox isolation.",
@@ -654,6 +656,7 @@ export const resources = {
       userActionOther: "其他",
       userActionSubmit: "提交回答",
       userActionDock: userActionDockResources.zh,
+      sessionSendApproval: sessionSendApprovalResources.zh,
       userForm: userFormResources.zh,
       userActionState: {
         responseAccepted: "已接受响应。",
@@ -671,6 +674,7 @@ export const resources = {
         cancel: "取消",
       },
       sandboxReason: {
+        sessionCommunication: "此 Agent 请求向另一个会话发送消息。",
         networkAccess: "此操作需要访问网络。",
         fileSystemAccessOutsideWorkspace: "此操作需要访问工作区以外的文件。",
         sandboxBypass: "此操作需要脱离沙箱隔离执行。",
