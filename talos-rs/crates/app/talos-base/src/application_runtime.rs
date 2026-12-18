@@ -125,17 +125,13 @@ pub(crate) async fn build_application_runtime_with_policy(
     let (worker_rpc, embedded) = if let Some(worker) = &worker {
         let (rpc, local_auth) = worker.start_local(session_ownership.kind).await?;
         let environment = worker.local_environment(&rpc, local_auth.clone())?;
+        // Swarm's Turn port retains the coordinator. Its Harness factory must
+        // not retain the Worker (and thereby Swarm) in return.
         let factory_host = rpc.clone();
-        let factory_worker = worker.clone();
         let factory_auth = local_auth.clone();
         let factory_coordinator_id = host_id.clone();
         let harness_factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent_id| {
-            factory_worker.local_harness(
-                &factory_host,
-                agent_id,
-                &factory_auth,
-                factory_coordinator_id.as_str(),
-            )
+            factory_host.local_harness(agent_id, &factory_auth, factory_coordinator_id.as_str())
         });
         coordinator
             .register_worker(

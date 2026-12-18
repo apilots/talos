@@ -19,12 +19,7 @@ impl crate::TalosWorker {
         coordinator_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
         self.ensure_execution_host(host)?;
-        host.execution.local_harness(
-            agent_id.to_owned(),
-            auth.clone(),
-            coordinator_id.to_owned(),
-            host.local_resources(),
-        )
+        host.local_harness(agent_id, auth, coordinator_id)
     }
 
     pub fn local_environment(
@@ -34,5 +29,22 @@ impl crate::TalosWorker {
     ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
         self.ensure_execution_host(host)?;
         host.execution.local_environment(auth)
+    }
+}
+
+impl WorkerRpcHost {
+    /// Open a Harness through this host's private in-process execution boundary.
+    pub fn local_harness(
+        &self,
+        agent_id: &str,
+        auth: &NodeAuth,
+        coordinator_id: &str,
+    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
+        self.execution.local_harness(
+            agent_id.to_owned(),
+            auth.clone(),
+            coordinator_id.to_owned(),
+            self.local_resources(),
+        )
     }
 }
