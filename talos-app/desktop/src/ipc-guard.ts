@@ -18,6 +18,27 @@ const desktopOpenParams = (params:unknown) => isRecord(params) && ["nodeId","tar
 );
 const emptyParams = (params: unknown) => isRecord(params);
 const sessionParams = (params: unknown) => hasString(params, "sessionId");
+const hasOnlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
+  Object.keys(value).every(key => keys.includes(key));
+const hasNonemptyString = (value: unknown, key: string) =>
+  isRecord(value) && typeof value[key] === "string" && value[key].trim().length > 0;
+const sessionSendParams = (params: unknown) => {
+  if (!isRecord(params) || !hasOnlyKeys(params, ["sessionId", "clientRequestId", "input"])
+    || !hasNonemptyString(params, "sessionId") || !hasNonemptyString(params, "clientRequestId")
+    || !isRecord(params.input)) return false;
+  const input = params.input;
+  if (input.type === "text") return hasOnlyKeys(input, ["type", "text"]) && hasNonemptyString(input, "text");
+  if (input.type !== "forward" || !hasOnlyKeys(input, ["type", "turn", "messageId"])) return false;
+  return isRecord(input.turn) && hasOnlyKeys(input.turn, ["sessionId", "turnId"])
+    && hasNonemptyString(input.turn, "sessionId") && hasNonemptyString(input.turn, "turnId")
+    && hasNonemptyString(input, "messageId");
+};
+const sessionHistoryParams = (params: unknown) => isRecord(params) && sessionParams(params)
+  && hasOnlyKeys(params, ["sessionId", "sort", "cursor", "limit", "includeDeliveryInput"])
+  && (params.includeDeliveryInput === undefined || typeof params.includeDeliveryInput === "boolean")
+  && (params.sort == null || params.sort === "asc" || params.sort === "desc")
+  && (params.cursor == null || typeof params.cursor === "string")
+  && (params.limit == null || (typeof params.limit === "number" && Number.isSafeInteger(params.limit) && params.limit >= 0));
 const projectParams = (params: unknown) => hasString(params, "project_id");
 const gitCheckoutParams = (params: unknown) => {
   if (!isRecord(params) || !isRecord(params.source)) return false;
@@ -268,11 +289,12 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
       || (type === "cancelWork" && (kind === "tool" || kind === "terminal" || kind === "subagent")
         && typeof id === "string" && id.trim().length > 0);
   },
-  "session/history": sessionParams,
+  "session/history": sessionHistoryParams,
   "session/subagents": sessionParams,
   "session/list": emptyParams,
   "session/patch": sessionParams,
   "session/get": sessionParams,
+  "session/send": sessionSendParams,
   "session/fork": (params) => sessionParams(params) && hasString(params, "atTurnId") && hasString(params, "requestId"),
   "timeline/recover": sessionParams,
   "plugin/source/list": emptyParams,
