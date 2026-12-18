@@ -5,9 +5,7 @@ async fn busy_session_cancellation_then_success_and_clear_revocation_policies_wo
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config).await;
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let target =
         seed_primary_session(&worker, "target-flow", "default", "alice", "seed", true).await;
@@ -254,13 +252,7 @@ async fn two_processes_competing_over_one_isolated_home_admit_once_with_single_p
         std::env::var_os(ENV_GO_FILE).map(PathBuf::from),
     ) {
         let config = worker_config(&home, &endpoint);
-        let worker = TalosWorker::build_personal(
-            config,
-            worker_resources(),
-            talos_types::BrowserHostKind::Native,
-        )
-        .await
-        .unwrap();
+        let worker = build_manual_personal_worker(config).await;
         std::fs::write(&ready, b"ready").unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while !go.exists() {
@@ -291,13 +283,7 @@ async fn two_processes_competing_over_one_isolated_home_admit_once_with_single_p
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build_personal(
-        config,
-        worker_resources(),
-        talos_types::BrowserHostKind::Native,
-    )
-    .await
-    .unwrap();
+    let worker = build_manual_personal_worker(config).await;
     let target =
         seed_primary_session(&worker, "target-race", "default", "alice", "seed", true).await;
     let store = worker.execution_store();
@@ -417,9 +403,7 @@ async fn policy_denials_forward_revalidation_and_unconfirmed_session_gate_behave
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config).await;
     let store = worker.execution_store();
 
     // 1. Valid forward delivery preserves original message_id & author; cleared forward source rejects.
@@ -690,9 +674,7 @@ async fn concurrent_same_worker_admit_serializes_single_provider_call_valid_sett
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config).await;
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let target = seed_primary_session(
         &worker,
@@ -774,7 +756,7 @@ async fn concurrent_same_worker_admit_serializes_single_provider_call_valid_sett
         AgentRunSettlement::Finished { result: Ok(()), .. }
     ));
     assert_eq!(llm.call_count(), 1);
-    assert_eq!(worker.delivery_gate.in_flight_count(), 0);
+    assert_eq!(worker.delivery_admission.delivery_gate.in_flight_count(), 0);
 
     // SessionGate remains usable for subsequent Turns after the same-Worker race.
     let next_turn = run_ordinary_harness_turn(&worker, &target, "post-race-turn", "still ok").await;
@@ -794,9 +776,7 @@ async fn pre_start_busy_contention_restores_prepared_and_error_classification_pr
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config).await;
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let target = seed_primary_session(
         &worker,

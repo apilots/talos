@@ -8,9 +8,10 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) struct WorkerBoundary {
     pub(crate) host: Arc<WorkerRpcHost>,
-    auth: NodeAuth,
+    pub(crate) auth: NodeAuth,
     node_id: String,
     kind: talos_error::SessionOwnerKind,
+    pub(crate) embedded: bool,
 }
 
 /// Local and remote entries share one execution owner and its resource ports.
@@ -72,7 +73,7 @@ impl crate::TalosWorker {
         &self,
         session_kind: talos_error::SessionOwnerKind,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
-        self.execution_host("embedded", session_kind, || {
+        self.execution_host("embedded", session_kind, true, || {
             WorkerExecution::new("embedded".into(), self.config(), vec![])
                 .with_session_policy(session_kind)
                 .with_registration_revocation_hook({
@@ -91,11 +92,22 @@ impl crate::TalosWorker {
                 .execution_boundary
                 .lock()
                 .expect("Worker boundary lock");
-            boundary
-                .as_ref()
-                .map(|entry| (entry.host.clone(), entry.auth.clone(), entry.kind))
+            boundary.as_ref().map(|entry| {
+                (
+                    entry.host.clone(),
+                    entry.auth.clone(),
+                    entry.kind,
+                    entry.embedded,
+                )
+            })
         };
-        if let Some((host, auth, kind)) = existing {
+        if let Some((host, auth, kind, embedded)) = existing {
+            if !embedded {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Local session delivery is only supported on embedded Worker hosts.",
+                ));
+            }
             if preferred_kind.is_some_and(|wanted| wanted != kind) {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
@@ -118,6 +130,7 @@ impl crate::TalosWorker {
         &self,
         node_id: &str,
         kind: talos_error::SessionOwnerKind,
+        embedded: bool,
         build: impl FnOnce() -> WorkerExecution,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
         let mut boundary = self
@@ -125,7 +138,8 @@ impl crate::TalosWorker {
             .lock()
             .expect("Worker boundary lock");
         if let Some(existing) = boundary.as_ref() {
-            if existing.node_id != node_id || existing.kind != kind {
+            if existing.node_id != node_id || existing.kind != kind || existing.embedded != embedded
+            {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
                     "Worker execution entry policy is already fixed.",
@@ -145,6 +159,14 @@ impl crate::TalosWorker {
             .with_environment(Arc::new(manager))
             .with_router(self.router.clone())
             .with_execution_store(self.execution_store.clone());
+        let execution = if embedded {
+            let drain_for_idle = self.delivery_drain.clone();
+            execution.with_session_idle_hook(Arc::new(move |session_id| {
+                drain_for_idle.notify_session_ready(session_id);
+            }))
+        } else {
+            execution
+        };
         let auth = NodeAuth {
             node_id: node_id.into(),
             token: format!(
@@ -165,7 +187,12 @@ impl crate::TalosWorker {
             auth: auth.clone(),
             node_id: node_id.into(),
             kind,
+            embedded,
         });
+        drop(boundary);
+        if embedded {
+            self.delivery_drain.wake_all();
+        }
         Ok((host, auth))
     }
 

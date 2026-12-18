@@ -78,6 +78,7 @@ struct RunningInputCommit {
 struct QueuedRunningInput {
     queue: SessionMessageQueueService,
     reservation: Option<MessageQueueReservation>,
+    queue_priority: Option<super::service::queue_priority::QueuePriorityOwner>,
 }
 
 impl QueuedRunningInput {
@@ -86,8 +87,15 @@ impl QueuedRunningInput {
             .reservation
             .take()
             .expect("queued running input reservation is consumed once");
-        self.queue
-            .acknowledge_admission(reservation.session_id(), reservation.message_id())
+        let removed_user = self
+            .queue
+            .acknowledge_admission(reservation.session_id(), reservation.message_id())?;
+        if removed_user {
+            if let Some(priority) = &self.queue_priority {
+                priority.mark_dirty(reservation.session_id());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -126,6 +134,7 @@ pub(crate) struct AgentExecutionDriver {
     delivery_tasks: tokio_util::task::TaskTracker,
     remote_observation_stop: tokio_util::sync::CancellationToken,
     message_queue: Option<SessionMessageQueueService>,
+    queue_priority: Option<super::service::queue_priority::QueuePriorityOwner>,
 }
 
 impl AgentExecutionDriver {
@@ -209,11 +218,20 @@ impl AgentExecutionDriver {
             delivery_tasks: tokio_util::task::TaskTracker::new(),
             remote_observation_stop: tokio_util::sync::CancellationToken::new(),
             message_queue: None,
+            queue_priority: None,
         }
     }
 
     pub(crate) fn with_message_queue(mut self, queue: SessionMessageQueueService) -> Self {
         self.message_queue = Some(queue);
+        self
+    }
+
+    pub(crate) fn with_queue_priority(
+        mut self,
+        queue_priority: super::service::queue_priority::QueuePriorityOwner,
+    ) -> Self {
+        self.queue_priority = Some(queue_priority);
         self
     }
 
@@ -407,6 +425,7 @@ impl AgentExecutionDriver {
         command: Option<CommandLease>,
         message_queue: SessionMessageQueueService,
         reservation: MessageQueueReservation,
+        mark_queue_priority_dirty: bool,
     ) -> TalosResult<()> {
         self.admit_running_input_inner(
             params,
@@ -414,6 +433,9 @@ impl AgentExecutionDriver {
             Some(QueuedRunningInput {
                 queue: message_queue,
                 reservation: Some(reservation),
+                queue_priority: mark_queue_priority_dirty
+                    .then(|| self.queue_priority.clone())
+                    .flatten(),
             }),
         )
         .await

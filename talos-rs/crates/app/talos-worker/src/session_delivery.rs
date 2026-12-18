@@ -21,7 +21,7 @@ pub(crate) struct SessionDeliveryGate {
 }
 
 impl SessionDeliveryGate {
-    fn try_acquire(&self, session_id: &str) -> Option<SessionDeliveryInFlightGuard> {
+    pub(crate) fn try_acquire(&self, session_id: &str) -> Option<SessionDeliveryInFlightGuard> {
         let mut guard = self
             .in_flight
             .lock()
@@ -44,7 +44,7 @@ impl SessionDeliveryGate {
     }
 }
 
-struct SessionDeliveryInFlightGuard {
+pub(crate) struct SessionDeliveryInFlightGuard {
     in_flight: Arc<Mutex<HashSet<String>>>,
     session_id: String,
 }
@@ -80,7 +80,32 @@ pub struct WorkerAdmitDeliveryOutcome {
     pub completion: Option<AgentRunSettlementReceiver>,
 }
 
+/// Owned runtime slice needed to admit/reconcile one reserved delivery without retaining
+/// `GuardTasks` (preventing reference cycles with background drain tasks).
+#[derive(Clone)]
+pub(crate) struct DeliveryAdmissionRuntime {
+    pub(crate) execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
+    pub(crate) delivery_gate: SessionDeliveryGate,
+    pub(crate) agents: crate::definitions::AgentDefinitions,
+    pub(crate) router: crate::agent::AgentRouter,
+    pub(crate) config: Arc<std::sync::RwLock<talos_config::Config>>,
+    pub(crate) resource_bindings: crate::resource_binding::ResourceBindings,
+    pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
+}
+
 impl TalosWorker {
+    /// Try to acquire the per-Session delivery admission gate without blocking so a cohosted
+    /// embedded product owner can serialize final automation admission against local deliveries.
+    pub fn try_acquire_session_delivery_gate(
+        &self,
+        session_id: &str,
+    ) -> Option<Box<dyn Send + Sync>> {
+        self.delivery_admission
+            .delivery_gate
+            .try_acquire(session_id)
+            .map(|guard| Box::new(guard) as Box<dyn Send + Sync>)
+    }
+
     /// Admit and reconcile exactly one durable reserved input using the Worker's local
     /// execution store, real local Harness, and Session ownership.
     pub async fn admit_reserved_delivery(
@@ -90,6 +115,58 @@ impl TalosWorker {
         let (host, auth) = self
             .ensure_local_execution(request.session_owner_kind)
             .await?;
+        self.delivery_admission
+            .admit_with_host(host, auth, request)
+            .await
+    }
+
+    #[cfg(test)]
+    async fn resolve_delivery_policy_and_context(
+        &self,
+        target_info: &WorkerDeliveryTargetInfo,
+    ) -> WorkerDeliveryContextResolution {
+        self.delivery_admission
+            .resolve_delivery_policy_and_context(target_info)
+            .await
+    }
+
+    #[cfg(test)]
+    async fn submit_prepared_delivery(
+        &self,
+        host: &Arc<WorkerRpcHost>,
+        auth: agent_protocol::NodeAuth,
+        target_info: &WorkerDeliveryTargetInfo,
+        prepared: talos_agent_store::WorkerDeliveryPreparedSubmission,
+        user_id: &str,
+    ) -> TalosResult<WorkerAdmitDeliveryOutcome> {
+        self.delivery_admission
+            .submit_prepared_delivery(host, auth, target_info, prepared, user_id)
+            .await
+    }
+
+    #[cfg(test)]
+    async fn reconcile_submission_error(
+        &self,
+        host: &Arc<WorkerRpcHost>,
+        delivery_id: &str,
+        user_id: &str,
+        target_binding: &agent_protocol::AgentSessionContext,
+        stage: SubmissionStage,
+        error: TalosError,
+    ) -> TalosResult<WorkerAdmitDeliveryOutcome> {
+        self.delivery_admission
+            .reconcile_submission_error(host, delivery_id, user_id, target_binding, stage, error)
+            .await
+    }
+}
+
+impl DeliveryAdmissionRuntime {
+    pub(crate) async fn admit_with_host(
+        &self,
+        host: Arc<WorkerRpcHost>,
+        auth: agent_protocol::NodeAuth,
+        request: WorkerAdmitDeliveryRequest,
+    ) -> TalosResult<WorkerAdmitDeliveryOutcome> {
         host.execution.authorize_caller(&auth)?;
         let target_info = self
             .execution_store
@@ -328,7 +405,7 @@ impl TalosWorker {
             Err(error) => return WorkerDeliveryContextResolution::DeferredError(error),
         };
 
-        let config = match self.config().read() {
+        let config = match self.config.read() {
             Ok(guard) => guard.clone(),
             Err(_) => {
                 return WorkerDeliveryContextResolution::DeferredError(TalosError::internal(

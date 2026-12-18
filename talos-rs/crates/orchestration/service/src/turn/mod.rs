@@ -12,6 +12,9 @@ mod types;
 
 pub(crate) use agent_execution::AgentExecutionDriver;
 pub(crate) use agent_message::{completed_agent_user_input, completed_user_action_message};
+pub use service::queue_priority::{
+    EmbeddedDeliveryFuture, EmbeddedSessionDeliveryGuard, EmbeddedSessionDeliveryPort,
+};
 pub(crate) use service::{await_admission, TurnService, WorkerPlacementAccepted};
 pub(crate) use types::{PreparedTurnSubmission, StartTurnReservation, TurnRetryParams};
 

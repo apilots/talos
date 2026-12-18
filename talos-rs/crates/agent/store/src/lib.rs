@@ -11,10 +11,10 @@ pub use execution::{
     WorkerDeliveryPreparationOutcome, WorkerDeliveryPreparedContext,
     WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
     WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliverySubmissionOutcome,
-    WorkerDeliveryTargetInfo, WorkerExecutionStore, WorkerPrimarySessionEntry,
-    WorkerPrimarySessionPage, WorkerSessionHistoryState, WorkerSessionListQuery,
-    WorkerSessionPageCursor, WorkerSessionScope, WorktreeOperationRecord, WorktreeRemoval,
-    TURN_LOG_SCHEMA_VERSION,
+    WorkerDeliveryTargetInfo, WorkerExecutionStore, WorkerPendingDeliveryHead,
+    WorkerPrimarySessionEntry, WorkerPrimarySessionPage, WorkerSessionHistoryState,
+    WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope, WorktreeOperationRecord,
+    WorktreeRemoval, TURN_LOG_SCHEMA_VERSION,
 };
 
 #[cfg(feature = "test-support")]

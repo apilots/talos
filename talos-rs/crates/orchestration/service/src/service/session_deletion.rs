@@ -85,9 +85,17 @@ impl TalosService {
             _ => error,
         })?;
         // Do not time out the durable commit: a timed-out preflight cannot delete data.
+        let is_embedded = self.turns.uses_embedded_queue_priority(&session);
         let deleted = self.sessions.delete_session(session).await?;
         if deleted {
             self.message_queue.clear_session(session_id)?;
+            if is_embedded {
+                self.turns
+                    .mark_session_queue_priority_dirty_by_id(session_id);
+                self.turns
+                    .publish_session_queue_priority_by_id_best_effort(session_id)
+                    .await;
+            }
             if let Some(automation) = self.turns.installed_automation() {
                 automation.forget_session_dispatch(session_id);
             }

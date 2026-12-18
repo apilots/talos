@@ -10,9 +10,7 @@ async fn configured_worker_exercises_resolver_sentinel_and_unconfigured_normal_p
     // 1. Unconfigured Worker: normal start_local + local_harness fails closed before AND after admit_reserved_delivery.
     let home_unconf = tempfile::tempdir().unwrap();
     let cfg_unconf = write_worker_config_file(&worker_config(home_unconf.path(), &llm.endpoint));
-    let unconf = TalosWorker::build(cfg_unconf, worker_resources())
-        .await
-        .unwrap();
+    let unconf = build_manual_worker(cfg_unconf).await;
     let target_unconf =
         seed_primary_session(&unconf, "target-unconf", "default", "alice", "seed", true).await;
 
@@ -70,9 +68,7 @@ async fn configured_worker_exercises_resolver_sentinel_and_unconfigured_normal_p
     // while regular invocations still consult the resolver and fail closed on denial.
     let home_conf = tempfile::tempdir().unwrap();
     let cfg_conf = write_worker_config_file(&worker_config(home_conf.path(), &llm.endpoint));
-    let conf = TalosWorker::build(cfg_conf, worker_resources())
-        .await
-        .unwrap();
+    let conf = build_manual_worker(cfg_conf).await;
     let target_conf =
         seed_primary_session(&conf, "target-conf", "default", "alice", "seed", true).await;
 
@@ -99,7 +95,7 @@ async fn configured_worker_exercises_resolver_sentinel_and_unconfigured_normal_p
     });
 
     // Simulate a configured custom/registered Worker host (`node_id != "embedded"`).
-    conf.execution_host("node-configured-1", SessionOwnerKind::Server, || {
+    conf.execution_host("node-configured-1", SessionOwnerKind::Server, true, || {
         crate::ingress::WorkerExecution::new("node-configured-1".into(), conf.config(), vec![])
             .with_session_policy(SessionOwnerKind::Server)
     })
@@ -212,9 +208,7 @@ async fn changed_permission_mode_and_transient_errors_preserve_safety_and_pendin
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config.clone(), worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config.clone()).await;
     let target =
         seed_primary_session(&worker, "target-policy", "default", "alice", "seed", true).await;
     let store = worker.execution_store();
@@ -390,7 +384,7 @@ async fn permission_change_between_preparation_and_exclusive_binding_rejects_wit
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let cfg = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(cfg, worker_resources()).await.unwrap();
+    let worker = build_manual_worker(cfg).await;
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let target = seed_primary_session(
         &worker,
@@ -531,7 +525,7 @@ async fn cleared_and_retired_deliveries_reject_deterministically_without_default
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let cfg = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(cfg, worker_resources()).await.unwrap();
+    let worker = build_manual_worker(cfg).await;
     let target_clear = seed_primary_session(
         &worker,
         "target-no-llm-clear",
@@ -628,9 +622,7 @@ async fn pre_start_clear_conflict_and_errors_restore_prepared_without_downgradin
     let llm = MockLlmServer::start().await;
     let home = tempfile::tempdir().unwrap();
     let config = write_worker_config_file(&worker_config(home.path(), &llm.endpoint));
-    let worker = TalosWorker::build(config, worker_resources())
-        .await
-        .unwrap();
+    let worker = build_manual_worker(config).await;
     worker.use_local_resources(|_| Box::pin(async { Ok(worker_resources()) }));
     let store = worker.execution_store();
     let pool = execution_sqlite_pool(&worker).await;

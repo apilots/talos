@@ -136,3 +136,7 @@ mod desktop_transport;
 pub use desktop_transport::DesktopTransport;
 mod session_scan_scope;
 pub use session_scan_scope::SessionScanScope;
+mod session_queue_priority;
+pub use session_queue_priority::{
+    SessionQueueOwnerReconcile, SessionQueuePriorityEntry, SessionQueuePriorityUpdate,
+};

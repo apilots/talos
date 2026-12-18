@@ -85,6 +85,9 @@ impl TalosService {
             None
         };
         let cancelled_boundary = if start_goal || created_loop || explicit_target.is_some() {
+            if self.turns.uses_embedded_queue_priority(&session) {
+                self.turns.refresh_active_turn(&session).await?;
+            }
             automation.cancelled_dispatch_boundary(&session.id).await?
         } else {
             None
@@ -223,6 +226,9 @@ impl TalosService {
                 } else {
                     None
                 };
+                if self.turns.uses_embedded_queue_priority(&session) {
+                    self.turns.refresh_active_turn(&session).await?;
+                }
                 automation.scan(&session, now, ownership.as_ref()).await?;
                 self.turns.try_dispatch_next(&id).await?;
                 self.turns.continue_goal(session, false).await?;

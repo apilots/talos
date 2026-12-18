@@ -5,11 +5,13 @@ pub(super) mod canonical;
 mod chain;
 mod content;
 pub(super) mod reconciliation;
+pub(super) mod scheduling;
 pub(super) mod types;
 mod validation;
 
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+pub use scheduling::WorkerPendingDeliveryHead;
 use types::StoredReceiptRow;
 #[cfg(test)]
 use types::{StoredDeliveryRow, WorkerDeliveryRecord};

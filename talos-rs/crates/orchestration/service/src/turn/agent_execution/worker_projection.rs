@@ -66,8 +66,19 @@ impl AgentExecutionDriver {
                 .last()
                 .map(|record| record.event.identity.clone());
             if let Some(queue) = &self.message_queue {
+                let mut user_acknowledged = false;
                 for message_id in &commit.queue_ack_message_ids {
-                    queue.acknowledge_admission(&session.session_id, message_id)?;
+                    if queue.acknowledge_admission(&session.session_id, message_id)? {
+                        user_acknowledged = true;
+                    }
+                }
+                if user_acknowledged {
+                    if let Some(priority) = &self.queue_priority {
+                        priority.mark_dirty_for_session(&record);
+                        priority
+                            .publish_best_effort(&record, &self.sessions, queue)
+                            .await;
+                    }
                 }
             }
             self.event_service.publish_committed(commit.events);

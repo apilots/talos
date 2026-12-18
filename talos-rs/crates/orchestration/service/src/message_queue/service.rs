@@ -114,7 +114,7 @@ impl SessionMessageQueueService {
             }
 
             let revision = next_revision(queue.revision)?;
-            let message=QueuedMessage {
+            let message = QueuedMessage {
                 id: format!("qmsg_{}", Uuid::now_v7().simple()),
                 input,
                 source: source.clone(),
@@ -136,6 +136,27 @@ impl SessionMessageQueueService {
                 Ok(self.snapshot(queue))
             })?
             .unwrap_or_else(|| self.empty_queue()))
+    }
+
+    /// Snapshot `(session_id, pending_user_count)` for all Sessions with queued User messages.
+    pub(crate) fn user_queued_sessions(&self) -> Vec<(String, u32)> {
+        let queues = self
+            .inner
+            .queues
+            .read()
+            .expect("message queue map lock poisoned");
+        queues
+            .iter()
+            .filter_map(|(session_id, queue)| {
+                let guard = queue.lock().expect("session message queue lock poisoned");
+                let count = guard
+                    .messages
+                    .iter()
+                    .filter(|m| m.source == talos_types::QueuedMessageSource::User)
+                    .count();
+                (count > 0).then(|| (session_id.clone(), u32::try_from(count).unwrap_or(u32::MAX)))
+            })
+            .collect()
     }
 
     pub fn update(
@@ -334,22 +355,31 @@ impl SessionMessageQueueService {
     }
 
     /// Retire a queued row once the Worker source proves that exact message admitted.
-    pub(crate) fn acknowledge_admission(&self, session: &str, message_id: &str) -> TalosResult<()> {
-        self.with_queue(session, QueueAccess::Existing, |queue| {
-            if let Some(index) = queue
-                .messages
-                .iter()
-                .position(|message| message.id == message_id)
-            {
-                let revision = next_revision(queue.revision)?;
-                queue.messages.remove(index);
-                queue.busy_message_ids.remove(message_id);
-                queue.revision = revision;
-                self.publish_changed(session, revision);
-            }
-            Ok(())
-        })?;
-        Ok(())
+    /// Returns `Ok(true)` when a User-authored queued message was removed.
+    pub(crate) fn acknowledge_admission(
+        &self,
+        session: &str,
+        message_id: &str,
+    ) -> TalosResult<bool> {
+        Ok(self
+            .with_queue(session, QueueAccess::Existing, |queue| {
+                if let Some(index) = queue
+                    .messages
+                    .iter()
+                    .position(|message| message.id == message_id)
+                {
+                    let revision = next_revision(queue.revision)?;
+                    let removed = queue.messages.remove(index);
+                    queue.busy_message_ids.remove(message_id);
+                    queue.revision = revision;
+                    self.publish_changed(session, revision);
+                    return Ok(
+                        removed.is_some_and(|m| m.source == talos_types::QueuedMessageSource::User)
+                    );
+                }
+                Ok(false)
+            })?
+            .unwrap_or(false))
     }
 
     pub(crate) fn is_reserved(&self, id: &str, session: &str) -> TalosResult<bool> {

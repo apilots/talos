@@ -49,6 +49,7 @@ mod configured_provider;
 
 mod session_delivery;
 pub use session_delivery::{WorkerAdmitDeliveryOutcome, WorkerAdmitDeliveryRequest};
+mod session_delivery_drain;
 mod session_tool;
 mod worktree;
 

@@ -34,6 +34,7 @@ mod input;
 mod interrupt;
 mod managed_wake;
 mod message_queue;
+pub(crate) mod queue_priority;
 mod rebuild;
 mod retry;
 mod submission;
@@ -63,6 +64,7 @@ pub(crate) struct TurnService {
         Arc<std::sync::Mutex<std::collections::HashSet<(String, managed_wake::WakeCandidate)>>>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
     scan_policy: Arc<std::sync::RwLock<SessionScanPolicy>>,
+    queue_priority: queue_priority::QueuePriorityOwner,
 }
 
 struct SessionScanPolicy {
@@ -92,6 +94,7 @@ impl TurnService {
 
     pub(crate) async fn drain_execution_delivery(&self) {
         self.execution.drain_delivery().await;
+        self.release_session_queue_owner_best_effort().await;
     }
 
     /// Assemble turn policy around the existing execution driver and its shared dependencies.
@@ -102,8 +105,11 @@ impl TurnService {
         base_config: TalosConfig,
         execution_gate: Arc<NodeAdmissionGates>,
     ) -> Self {
+        let queue_priority = queue_priority::QueuePriorityOwner::default();
         Self {
-            execution: execution.with_message_queue(message_queue.clone()),
+            execution: execution
+                .with_message_queue(message_queue.clone())
+                .with_queue_priority(queue_priority.clone()),
             automation: Default::default(),
             profile_store,
             message_queue,
@@ -113,6 +119,7 @@ impl TurnService {
             wake_dispatches: Default::default(),
             session_owner: Default::default(),
             scan_policy: Default::default(),
+            queue_priority,
         }
     }
 
@@ -141,6 +148,9 @@ impl TurnService {
             .write()
             .expect("Session scan policy lock")
             .scope = scope;
+        if let Some(port) = self.queue_priority.embedded_port() {
+            port.set_delivery_scan_scope(scope);
+        }
     }
 
     pub(crate) fn background_scan_enabled(&self) -> bool {
@@ -152,9 +162,19 @@ impl TurnService {
     }
 
     pub(crate) fn select_session_for_scan(&self, session_id: &str) {
-        let mut policy = self.scan_policy.write().expect("Session scan policy lock");
-        if policy.scope == agent_protocol::SessionScanScope::Selected {
-            policy.selected_session = Some(session_id.to_owned());
+        let selected = {
+            let mut policy = self.scan_policy.write().expect("Session scan policy lock");
+            if policy.scope == agent_protocol::SessionScanScope::Selected {
+                policy.selected_session = Some(session_id.to_owned());
+                true
+            } else {
+                false
+            }
+        };
+        if selected {
+            if let Some(port) = self.queue_priority.embedded_port() {
+                port.select_delivery_scan_session(session_id);
+            }
         }
     }
 
@@ -295,6 +315,7 @@ impl TurnService {
         };
         let PreparedExecutionSubmission {
             ownership,
+            _delivery_gate_guard,
             _automation_guard,
             _admission_guard,
             request_id,

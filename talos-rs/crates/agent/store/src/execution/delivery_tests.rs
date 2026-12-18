@@ -21,6 +21,8 @@ mod forward_tests;
 mod reconciliation_tests;
 #[path = "delivery_tests/reservation_tests.rs"]
 mod reservation_tests;
+#[path = "delivery_tests/scheduling_tests.rs"]
+mod scheduling_tests;
 #[path = "delivery_tests/scope_tests.rs"]
 mod scope_tests;
 
