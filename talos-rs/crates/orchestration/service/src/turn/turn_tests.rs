@@ -109,7 +109,7 @@ async fn assert_input_replay(
     assert_eq!(replay, first);
 }
 
-async fn test_service(
+pub(super) async fn test_service(
     agent_execution: Arc<RecordingAgentExecution>,
 ) -> (
     TurnService,

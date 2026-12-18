@@ -372,14 +372,36 @@ impl AgentExecutionDriver {
         &self,
         identity: &AgentTurnRef,
     ) -> Option<watch::Receiver<bool>> {
+        self.writer_observer(identity).map(|(_, waiter)| waiter)
+    }
+
+    /// The Worker can publish WaitingForInput before the previous product writer exits.
+    /// Only that writer can release its slot. Never wait for a newer continuation.
+    pub(super) async fn wait_for_action_handoff(
+        &self,
+        identity: &AgentTurnRef,
+        waiting_sequence: u64,
+    ) {
+        let Some((admitted_through, mut waiter)) = self.writer_observer(identity) else {
+            return;
+        };
+        if admitted_through < waiting_sequence {
+            // Waiting closes the channel after removal. A terminal commit wakes us
+            // for revalidation too. On timeout the normal admission guard still applies.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), waiter.changed()).await;
+        }
+    }
+
+    fn writer_observer(&self, identity: &AgentTurnRef) -> Option<(u64, watch::Receiver<bool>)> {
         self.active
             .lock()
             .expect("active Timeline stream lock")
             .get(&identity.session_id)
             .and_then(|execution| match execution {
-                LiveExecution::Running(active) if active.identity == *identity => {
-                    Some(active.terminal_commit_tx.subscribe())
-                }
+                LiveExecution::Running(active) if active.identity == *identity => Some((
+                    active.admitted_through,
+                    active.terminal_commit_tx.subscribe(),
+                )),
                 LiveExecution::Admitting(_)
                 | LiveExecution::Running(_)
                 | LiveExecution::Maintenance { .. } => None,
@@ -648,3 +670,7 @@ fn command_identity(lease: &CommandLease) -> agent_protocol::AgentCommandIdentit
         request_id: lease.request_id.clone(),
     }
 }
+
+#[cfg(test)]
+#[path = "agent_execution/handoff_tests.rs"]
+mod handoff_tests;
