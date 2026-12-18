@@ -60,6 +60,9 @@ mod personal_agent_catalog_tests;
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;
 
+#[path = "session_send_tests.rs"]
+mod session_send_tests;
+
 #[path = "first_turn_rollback_tests.rs"]
 mod first_turn_rollback_tests;
 #[path = "project_lifecycle_tests.rs"]

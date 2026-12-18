@@ -181,7 +181,9 @@ pub(in crate::execution) async fn verify_forward_source_in_tx(
         Err(error) => return Err(error),
     };
     let expected_author: WorkerDeliveryAuthor = decode(&row.author_json)?;
-    Ok(loaded.author == expected_author && loaded.text == row.message_text)
+    Ok(loaded.message_id == row.message_id
+        && loaded.author == expected_author
+        && loaded.text == row.message_text)
 }
 
 fn is_definitive_forward_unavailability(error: &TalosError) -> bool {

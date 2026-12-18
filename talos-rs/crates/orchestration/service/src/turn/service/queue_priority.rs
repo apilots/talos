@@ -29,6 +29,8 @@ pub type EmbeddedSessionDeliveryGuard = Box<dyn Send + Sync>;
 const EMBEDDED_NODE_ID: &str = "embedded";
 const MAX_EMBEDDED_QUEUE_RECOVERY_PER_SCAN: usize = 32;
 
+pub use talos_types::EmbeddedDeliveryAttribution;
+
 /// Direct in-process port to a cohosted embedded `TalosWorker` (no wire RPC or remote routing).
 pub trait EmbeddedSessionDeliveryPort: Send + Sync {
     fn claim_session_queue_owner<'a>(
@@ -63,9 +65,61 @@ pub trait EmbeddedSessionDeliveryPort: Send + Sync {
         session_id: &str,
     ) -> Option<EmbeddedSessionDeliveryGuard>;
 
+    fn acquire_session_delivery_gate<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> EmbeddedDeliveryFuture<'a, EmbeddedSessionDeliveryGuard>;
+
     fn set_delivery_scan_scope(&self, scope: SessionScanScope);
 
     fn select_delivery_scan_session(&self, session_id: &str);
+
+    fn invalidate_delivery_policy<'a>(
+        &'a self,
+        _session_id: &'a str,
+    ) -> EmbeddedDeliveryFuture<'a, TalosResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Embedded Worker does not support trusted delivery configuration.",
+            ))
+        })
+    }
+
+    fn publish_delivery_policy<'a>(
+        &'a self,
+        _context: &'a agent_protocol::AgentContext,
+    ) -> EmbeddedDeliveryFuture<'a, TalosResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Embedded Worker does not support trusted delivery configuration.",
+            ))
+        })
+    }
+
+    fn replay_client_delivery<'a>(
+        &'a self,
+        _user_id: &'a str,
+        _request: talos_types::SessionSendRequest,
+    ) -> EmbeddedDeliveryFuture<'a, TalosResult<Option<talos_types::SessionSendResponse>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn reserve_client_delivery<'a>(
+        &'a self,
+        user_id: &'a str,
+        request: talos_types::SessionSendRequest,
+        context: &'a agent_protocol::AgentContext,
+    ) -> EmbeddedDeliveryFuture<'a, TalosResult<talos_types::SessionSendResponse>>;
+
+    fn read_delivery_attribution<'a>(
+        &'a self,
+        _delivery_id: &'a str,
+        _user_id: &'a str,
+    ) -> EmbeddedDeliveryFuture<'a, TalosResult<Option<EmbeddedDeliveryAttribution>>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 #[derive(Clone)]
@@ -595,6 +649,12 @@ impl TurnService {
             return Ok(false);
         };
         port.has_pending_session_delivery(&session.id).await
+    }
+
+    pub(crate) fn embedded_session_delivery_port(
+        &self,
+    ) -> Option<Arc<dyn EmbeddedSessionDeliveryPort>> {
+        self.queue_priority.embedded_port()
     }
 
     pub(crate) fn try_acquire_session_delivery_gate(

@@ -9,7 +9,9 @@ mod browser;
 mod desktop;
 mod file_preview;
 mod gateway_client;
+mod sessions;
 mod subagents;
+pub use sessions::generate_typescript as generate_sessions_typescript;
 mod user_action;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
@@ -167,6 +169,7 @@ pub struct AppProtocolSchemaRoot {
     pub session_close_response: talos_types::SessionCloseResponse,
     pub session_compact_response: talos_types::SessionCompactResponse,
     pub session_clear_response: talos_types::SessionClearResponse,
+    pub session_send_response: talos_types::SessionSendResponse,
     pub session_info: talos_types::SessionInfo,
     pub project_create_response: talos_types::ProjectCreateResponse,
     pub project_list_response: talos_types::ProjectListResponse,
@@ -225,6 +228,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
     output.push_str(&subagents::imports());
+    output.push_str(&sessions::imports());
     output.push_str(&user_action::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
@@ -251,38 +255,14 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ProfileReadResponse>());
     output.push_str(&export::<talos_types::ProfileDailyUsage>());
     output.push_str(&export::<talos_types::ProfileModelUsage>());
-    output.push_str(&export::<talos_types::SessionListRequest>());
-    output.push_str(&export::<talos_types::SessionListEntry>());
-    output.push_str(&export::<talos_types::SessionListResponse>());
-    output.push_str(&export::<talos_types::SessionGetRequest>());
-    output.push_str(&export::<talos_types::SessionGetResponse>());
-    output.push_str(&export::<talos_types::SessionPatchRequest>());
-    output.push_str(&export::<talos_types::SessionUpdateResponse>());
-    output.push_str(&export::<talos_types::SessionDeleteRequest>());
-    output.push_str(&export::<talos_types::SessionDeleteResponse>());
-    output.push_str(&export::<talos_types::SessionCloseRequest>());
-    output.push_str(&export::<talos_types::SessionCloseResponse>());
-    output.push_str(&export::<talos_types::SessionCompactRequest>());
-    output.push_str(&export::<talos_types::SessionCompactResponse>());
-    output.push_str(&export::<talos_types::SessionClearRequest>());
-    output.push_str(&export::<talos_types::SessionClearResponse>());
-    output.push_str(&export::<talos_types::SessionForkRequest>());
-    output.push_str(&export::<talos_types::SessionRebuildViewRequest>());
-    output.push_str(&export::<talos_types::SessionRebuildViewResponse>());
-    output.push_str(&export::<talos_types::SessionInfo>());
-    output.push_str(&export::<talos_types::SessionUsage>());
+
     output.push_str(&export::<talos_types::ContextUsage>());
     output.push_str(&export::<talos_types::UserPermissionMode>());
     output.push_str(&export::<talos_types::PendingUserAction>());
     output.push_str(&export::<talos_types::UserActionParams>());
     output.push_str(&export::<talos_types::UserActionResponse>());
     output.push_str(&export::<talos_types::TimelineUserActionEvent>());
-    output.push_str(&export::<talos_types::SessionActiveTurnRequest>());
-    output.push_str(&export::<talos_agent_api::SessionActiveTurnResponse>());
-    output.push_str(&export::<talos_agent_api::SessionActiveTurnStatus>());
-    output.push_str(&export::<
-        talos_agent_api::SessionActiveTurnChangedNotification,
-    >());
+
     output.push_str(&export::<talos_agent_api::trajectory::PayloadRef>());
     output.push_str(&export::<
         talos_agent_api::trajectory::TrajectoryCapabilitiesResponse,
@@ -346,15 +326,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<
         talos_agent_api::trajectory::TrajectoryPayloadEncoding,
     >());
-    output.push_str(&export::<talos_types::SessionSubagentsRequest>());
-    output.push_str(&export::<talos_types::SessionSubagentsResponse>());
-    output.push_str(&export::<talos_types::SessionSubagent>());
-    output.push_str(&export::<talos_types::SessionSubagentStatus>());
-    output.push_str(&export::<talos_types::SessionHistorySort>());
 
-    output.push_str(&export::<talos_types::SessionHistoryRequest>());
-    output.push_str(&export::<talos_agent_api::SessionHistoryResponse>());
-    output.push_str(&export::<talos_agent_api::SessionHistoryTurn>());
     output.push_str(&export::<talos_agent_api::AgentRunResult>());
     output.push_str(&export::<talos_agent_api::AgentRunOutput>());
     output.push_str(&export::<talos_agent_api::AgentRunFailure>());
@@ -447,8 +419,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::SubscribeTimelineResponse>());
     output.push_str(&export::<talos_types::RecoverTimelineRequest>());
     output.push_str(&export::<talos_types::TurnCommandStatus>());
-    output.push_str(&export::<talos_types::talos::SessionSourceType>());
-    output.push_str(&export::<talos_types::talos::SessionSourceProvider>());
+
     output.push_str(&export::<talos_types::talos::TalosSessionEnvironment>());
     output.push_str(&export::<talos_types::talos::TalosConnectionMode>());
     output.push_str(&export::<talos_types::EventUnsubscribeRequest>());
@@ -477,7 +448,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::WebSearchProviderRuntimeConfig>());
     output.push_str(&export::<talos_types::AgentProviderDefaults>());
     output.push_str(&export::<talos_types::ConfigPath>());
-    output.push_str(&export::<talos_types::SessionMessageSendPolicy>());
+
     output.push_str(&export::<talos_types::ConfigGetRequest>());
     output.push_str(&export::<talos_types::ConfigUpdateRequest>());
     output.push_str(&export::<talos_types::ConfigResponse>());
@@ -680,7 +651,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_auth::UserType>());
     output.push_str(&export::<talos_auth::UserDto>());
     output.push_str(&export::<talos_types::OptionalCurrentDirectoryPatch>());
-    output.push_str(&export::<talos_types::SessionConf>());
+
     output.push_str(&export::<talos_agent_api::TimelineEvent>());
     output.push_str(&export::<talos_agent_api::TimelineEventPayload>());
     output.push_str(&export::<talos_agent_api::TimelineSystemNotice>());
@@ -736,7 +707,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_error::BrowserCapabilityOperation>());
     output.push_str(&export::<talos_error::BrowserCapabilityReason>());
     output.push_str(&export::<talos_error::AutomationRequestReason>());
-    output.push_str(&export::<talos_error::SessionOwnerKind>());
+
     output.push_str(&export::<talos_error::ErrorLocalization>());
     output.push_str(&export::<
         talos_types::ApiResponse<talos_types::UserCurrentResponse>,

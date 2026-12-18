@@ -18,6 +18,9 @@ export type { FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSo
 import type { AgentPath, AgentTurnRef, SubagentRef, SubagentSpawnResult, SendMessageResult, SubagentOutcome, SubagentUpdateKind, SubagentUpdate, SubagentSnapshot, AgentTreeNode, AgentTreeSnapshot, CollaborationToolResult } from "./subagents";
 export type { AgentPath, AgentTurnRef, SubagentRef, SubagentSpawnResult, SendMessageResult, SubagentOutcome, SubagentUpdateKind, SubagentUpdate, SubagentSnapshot, AgentTreeNode, AgentTreeSnapshot, CollaborationToolResult };
 
+import type { SessionListRequest, SessionListEntry, SessionListResponse, SessionGetRequest, SessionGetResponse, SessionPatchRequest, SessionUpdateResponse, SessionDeleteRequest, SessionDeleteResponse, SessionCloseRequest, SessionCloseResponse, SessionCompactRequest, SessionCompactResponse, SessionClearRequest, SessionClearResponse, SessionForkRequest, SessionRebuildViewRequest, SessionRebuildViewResponse, SessionInfo, SessionUsage, SessionActiveTurnRequest, SessionActiveTurnResponse, SessionActiveTurnStatus, SessionActiveTurnChangedNotification, SessionSubagentsRequest, SessionSubagentsResponse, SessionSubagent, SessionSubagentStatus, SessionHistorySort, SessionHistoryRequest, SessionHistoryResponse, SessionHistoryTurn, SessionSourceType, SessionSourceProvider, SessionMessageSendPolicy, SessionConf, SessionOwnerKind, SessionSendInput, SessionSendRequest, SessionDeliveryStatus, SessionSendResponse, SessionDeliveryTriggerSource, SessionDeliveryAuthor, SessionDeliveryInput } from "./sessions";
+export type { SessionListRequest, SessionListEntry, SessionListResponse, SessionGetRequest, SessionGetResponse, SessionPatchRequest, SessionUpdateResponse, SessionDeleteRequest, SessionDeleteResponse, SessionCloseRequest, SessionCloseResponse, SessionCompactRequest, SessionCompactResponse, SessionClearRequest, SessionClearResponse, SessionForkRequest, SessionRebuildViewRequest, SessionRebuildViewResponse, SessionInfo, SessionUsage, SessionActiveTurnRequest, SessionActiveTurnResponse, SessionActiveTurnStatus, SessionActiveTurnChangedNotification, SessionSubagentsRequest, SessionSubagentsResponse, SessionSubagent, SessionSubagentStatus, SessionHistorySort, SessionHistoryRequest, SessionHistoryResponse, SessionHistoryTurn, SessionSourceType, SessionSourceProvider, SessionMessageSendPolicy, SessionConf, SessionOwnerKind, SessionSendInput, SessionSendRequest, SessionDeliveryStatus, SessionSendResponse, SessionDeliveryTriggerSource, SessionDeliveryAuthor, SessionDeliveryInput };
+
 import type { UserActionState, DynamicToolResultParams, DynamicToolResult, QuestionParams, QuestionOption, QuestionAnswer, UserFormParams, UserFormField, UserFormFieldKind, UserFormTextFormat, UserFormOption, UserFormNumber, UserFormResponse, UserFormValue, SandboxApprovalParams, SandboxApprovalReason, SandboxApprovalPresentation, SandboxFileOperation, SandboxApprovalDecision } from "./user-action";
 export type { UserActionState, DynamicToolResultParams, DynamicToolResult, QuestionParams, QuestionOption, QuestionAnswer, UserFormParams, UserFormField, UserFormFieldKind, UserFormTextFormat, UserFormOption, UserFormNumber, UserFormResponse, UserFormValue, SandboxApprovalParams, SandboxApprovalReason, SandboxApprovalPresentation, SandboxFileOperation, SandboxApprovalDecision };
 
@@ -40,9 +43,9 @@ export const AppServerErrorCode = {
 
 export type AppServerErrorBody = { code: AppServerErrorCode, message: string, };
 
-export type ClientMethod = "agentProvider/list" | "agent/list" | "agent/read" | "agent/create" | "agent/update" | "agent/delete" | "automation/read" | "automation/execute" | "automation/list" | "automation/commandCatalog" | "automation/resolveCommand" | "builtinJob/list" | "builtinJob/control" | "initialize" | "desktop/streamOpen" | "desktop/streamSend" | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll" | "computer/local" | "computer/list" | "computer/read" | "computer/create" | "computer/rename" | "computer/delete" | "computer/setStatus" | "computer/rotateCredential" | "computer/readManagedWorker" | "computer/createManagedWorker" | "computer/startManagedWorker" | "computer/stopManagedWorker" | "computer/resetManagedWorker" | "computer/deleteManagedWorker" | "profile/read" | "trajectory/capabilities" | "trajectory/readTurn" | "trajectory/readRequest" | "trajectory/readTool" | "trajectory/readPayload" | "session/list" | "session/get" | "session/patch" | "session/delete" | "session/close" | "session/compact" | "session/clear" | "session/fork" | "session/rebuildView" | "session/activity" | "session/subagents" | "session/active_turn" | "session/history" | "timeline/recover" | "project/create" | "project/list" | "project/read" | "project/patch" | "project/delete" | "git/checkout/read" | "fs/directory/read" | "fs/directory/create" | "turn/start" | "turn/interrupt" | "turn/input" | "turn/retry" | "messageQueue/add" | "messageQueue/list" | "messageQueue/update" | "messageQueue/delete" | "messageQueue/reorder" | "messageQueue/start" | "event/subscribe" | "event/unsubscribe" | "model/list" | "config/get" | "config/update" | "config/delete" | "config/reload" | "file/upload" | "file/list" | "file/read" | "file/content" | "file/preview/prepare" | "file/preview/read" | "file/preview/close" | "file/update" | "file/delete" | "memory/file/list" | "memory/file/read" | "memory/file/write" | "workspace/info" | "workspace/doc/list" | "workspace/doc/read" | "workspace/doc/write" | "skills/list" | "skills/refresh" | "skills/suggest" | "skills/read" | "skills/resolve" | "plugin/source/list" | "plugin/source/add" | "plugin/source/refresh" | "plugin/source/remove" | "plugin/search" | "browser/operate" | "desktop/open" | "mcp/server/list" | "mcp/server/credentials/update" | "mcp/server/auth/start" | "mcp/server/auth/read" | "mcp/server/import" | "plugin/list" | "plugin/read" | "plugin/install" | "plugin/update" | "plugin/uninstall" | "plugin/enable" | "plugin/disable" | "auth/logout" | "auth/login/start" | "auth/login/status" | "auth/login/cancel" | "auth/session/read" | "auth/session/clear" | "user/current" | "memory/search" | "memory/get";
+export type ClientMethod = "agentProvider/list" | "agent/list" | "agent/read" | "agent/create" | "agent/update" | "agent/delete" | "automation/read" | "automation/execute" | "automation/list" | "automation/commandCatalog" | "automation/resolveCommand" | "builtinJob/list" | "builtinJob/control" | "initialize" | "desktop/streamOpen" | "desktop/streamSend" | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll" | "computer/local" | "computer/list" | "computer/read" | "computer/create" | "computer/rename" | "computer/delete" | "computer/setStatus" | "computer/rotateCredential" | "computer/readManagedWorker" | "computer/createManagedWorker" | "computer/startManagedWorker" | "computer/stopManagedWorker" | "computer/resetManagedWorker" | "computer/deleteManagedWorker" | "profile/read" | "trajectory/capabilities" | "trajectory/readTurn" | "trajectory/readRequest" | "trajectory/readTool" | "trajectory/readPayload" | "session/list" | "session/get" | "session/patch" | "session/delete" | "session/close" | "session/compact" | "session/clear" | "session/fork" | "session/send" | "session/rebuildView" | "session/activity" | "session/subagents" | "session/active_turn" | "session/history" | "timeline/recover" | "project/create" | "project/list" | "project/read" | "project/patch" | "project/delete" | "git/checkout/read" | "fs/directory/read" | "fs/directory/create" | "turn/start" | "turn/interrupt" | "turn/input" | "turn/retry" | "messageQueue/add" | "messageQueue/list" | "messageQueue/update" | "messageQueue/delete" | "messageQueue/reorder" | "messageQueue/start" | "event/subscribe" | "event/unsubscribe" | "model/list" | "config/get" | "config/update" | "config/delete" | "config/reload" | "file/upload" | "file/list" | "file/read" | "file/content" | "file/preview/prepare" | "file/preview/read" | "file/preview/close" | "file/update" | "file/delete" | "memory/file/list" | "memory/file/read" | "memory/file/write" | "workspace/info" | "workspace/doc/list" | "workspace/doc/read" | "workspace/doc/write" | "skills/list" | "skills/refresh" | "skills/suggest" | "skills/read" | "skills/resolve" | "plugin/source/list" | "plugin/source/add" | "plugin/source/refresh" | "plugin/source/remove" | "plugin/search" | "browser/operate" | "desktop/open" | "mcp/server/list" | "mcp/server/credentials/update" | "mcp/server/auth/start" | "mcp/server/auth/read" | "mcp/server/import" | "plugin/list" | "plugin/read" | "plugin/install" | "plugin/update" | "plugin/uninstall" | "plugin/enable" | "plugin/disable" | "auth/logout" | "auth/login/start" | "auth/login/status" | "auth/login/cancel" | "auth/session/read" | "auth/session/clear" | "user/current" | "memory/search" | "memory/get";
 
-export type ClientRequestParams = { "method": "agentProvider/list", "params": GetNodeRequest } | { "method": "agent/list", "params": AgentListRequest } | { "method": "agent/read", "params": AgentReadRequest } | { "method": "agent/create", "params": AgentCreateRequest } | { "method": "agent/update", "params": AgentUpdateRequest } | { "method": "agent/delete", "params": AgentDeleteRequest } | { "method": "automation/read", "params": SessionAutomationReadRequest } | { "method": "automation/execute", "params": AutomationRequest } | { "method": "automation/list", "params": AutomationListRequest } | { "method": "automation/commandCatalog", "params": AutomationCommandCatalogRequest } | { "method": "automation/resolveCommand", "params": AutomationCommandResolveRequest } | { "method": "builtinJob/list", "params": BuiltinJobListRequest } | { "method": "builtinJob/control", "params": BuiltinJobControlRequest } | { "method": "initialize", "params": InitializeParams } | { "method": "desktop/streamOpen", "params": DesktopStreamOpen } | { "method": "desktop/streamSend", "params": DesktopStreamSend } | { "method": "desktop/streamClose", "params": DesktopStreamClose } | { "method": "desktop/workerIdentity", "params": null } | { "method": "desktop/workerEnroll", "params": DesktopWorkerEnrollParams } | { "method": "computer/local", "params": null } | { "method": "computer/list", "params": ComputerListRequest } | { "method": "computer/read", "params": GetNodeRequest } | { "method": "computer/create", "params": CreateNodeRequest } | { "method": "computer/rename", "params": RenameComputerRequest } | { "method": "computer/delete", "params": DeleteComputerRequest } | { "method": "computer/setStatus", "params": SetComputerStatusRequest } | { "method": "computer/rotateCredential", "params": RotateCredentialRequest } | { "method": "computer/readManagedWorker", "params": ManagedWorkerParams | null } | { "method": "computer/createManagedWorker", "params": ManagedWorkerParams | null } | { "method": "computer/startManagedWorker", "params": ManagedWorkerActionRequest } | { "method": "computer/stopManagedWorker", "params": ManagedWorkerActionRequest } | { "method": "computer/resetManagedWorker", "params": ManagedWorkerActionRequest } | { "method": "computer/deleteManagedWorker", "params": DeleteManagedWorkerRequest } | { "method": "profile/read", "params": ProfileReadRequest } | { "method": "trajectory/capabilities", "params": null } | { "method": "trajectory/readTurn", "params": TrajectoryReadTurnRequest } | { "method": "trajectory/readRequest", "params": TrajectoryReadModelRequestRequest } | { "method": "trajectory/readTool", "params": TrajectoryReadToolRequest } | { "method": "trajectory/readPayload", "params": TrajectoryReadPayloadRequest } | { "method": "session/list", "params": SessionListRequest } | { "method": "session/get", "params": SessionGetRequest } | { "method": "session/patch", "params": SessionPatchRequest } | { "method": "session/delete", "params": SessionDeleteRequest } | { "method": "session/close", "params": SessionCloseRequest } | { "method": "session/compact", "params": SessionCompactRequest } | { "method": "session/clear", "params": SessionClearRequest } | { "method": "session/fork", "params": SessionForkRequest } | { "method": "session/rebuildView", "params": SessionRebuildViewRequest } | { "method": "session/activity", "params": SessionActivityParams } | { "method": "session/subagents", "params": SessionSubagentsRequest } | { "method": "session/active_turn", "params": SessionActiveTurnRequest } | { "method": "session/history", "params": SessionHistoryRequest } | { "method": "timeline/recover", "params": RecoverTimelineRequest } | { "method": "project/create", "params": ProjectCreateRequest } | { "method": "project/list", "params": ProjectListRequest } | { "method": "project/read", "params": ProjectReadRequest } | { "method": "project/patch", "params": ProjectPatchRequest } | { "method": "project/delete", "params": ProjectDeleteRequest } | { "method": "git/checkout/read", "params": GitCheckoutRequest } | { "method": "fs/directory/read", "params": FsDirectoryReadRequest } | { "method": "fs/directory/create", "params": FsDirectoryCreateRequest } | { "method": "turn/start", "params": StartTurnRequest } | { "method": "turn/interrupt", "params": InterruptTurnRequest } | { "method": "turn/input", "params": SubmitTurnInputRequest } | { "method": "turn/retry", "params": RetryTurnRequest } | { "method": "messageQueue/add", "params": MessageQueueAddRequest } | { "method": "messageQueue/list", "params": MessageQueueListRequest } | { "method": "messageQueue/update", "params": MessageQueueUpdateRequest } | { "method": "messageQueue/delete", "params": MessageQueueDeleteRequest } | { "method": "messageQueue/reorder", "params": MessageQueueReorderRequest } | { "method": "messageQueue/start", "params": MessageQueueStartRequest } | { "method": "event/subscribe", "params": SubscribeTimelineRequest } | { "method": "event/unsubscribe", "params": EventUnsubscribeRequest } | { "method": "model/list", "params": ModelListRequest } | { "method": "config/get", "params": ConfigGetRequest } | { "method": "config/update", "params": ConfigUpdateRequest } | { "method": "config/delete", "params": ConfigDeleteRequest } | { "method": "config/reload", "params": ConfigReloadRequest } | { "method": "file/upload", "params": FileUploadParams } | { "method": "file/list", "params": FileListRequest } | { "method": "file/read", "params": FileReadRequest } | { "method": "file/content", "params": FileReadRequest } | { "method": "file/preview/prepare", "params": FilePreviewPrepareRequest } | { "method": "file/preview/read", "params": FilePreviewReadRequest } | { "method": "file/preview/close", "params": FilePreviewCloseRequest } | { "method": "file/update", "params": FileUpdateRequest } | { "method": "file/delete", "params": FileDeleteRequest } | { "method": "memory/file/list", "params": MemoryFileListRequest } | { "method": "memory/file/read", "params": MemoryFileReadRequest } | { "method": "memory/file/write", "params": MemoryFileWriteRequest } | { "method": "workspace/info", "params": WorkspaceInfoRequest } | { "method": "workspace/doc/list", "params": WorkspaceDocListRequest } | { "method": "workspace/doc/read", "params": WorkspaceDocReadRequest } | { "method": "workspace/doc/write", "params": WorkspaceDocWriteRequest } | { "method": "skills/list", "params": SkillsListRequest } | { "method": "skills/refresh", "params": SkillsRefreshRequest } | { "method": "skills/suggest", "params": SkillsSuggestRequest } | { "method": "skills/read", "params": SkillsReadRequest } | { "method": "skills/resolve", "params": SkillsResolveRequest } | { "method": "plugin/source/list", "params": PluginSourceListRequest } | { "method": "plugin/source/add", "params": PluginSourceAddRequest } | { "method": "plugin/source/refresh", "params": PluginSourceRefreshRequest } | { "method": "plugin/source/remove", "params": PluginSourceRemoveRequest } | { "method": "plugin/search", "params": PluginSearchRequest } | { "method": "browser/operate", "params": BrowserRequest } | { "method": "desktop/open", "params": DesktopOpenRequest } | { "method": "mcp/server/list", "params": McpServerListRequest } | { "method": "mcp/server/credentials/update", "params": McpCredentialsUpdateRequest } | { "method": "mcp/server/auth/start", "params": McpAuthenticationStartRequest } | { "method": "mcp/server/auth/read", "params": McpAuthenticationReadRequest } | { "method": "mcp/server/import", "params": McpServerImportRequest } | { "method": "plugin/list", "params": PluginListRequest } | { "method": "plugin/read", "params": PluginReadRequest } | { "method": "plugin/install", "params": PluginInstallRequest } | { "method": "plugin/update", "params": PluginUpdateRequest } | { "method": "plugin/uninstall", "params": PluginUninstallRequest } | { "method": "plugin/enable", "params": PluginEnableRequest } | { "method": "plugin/disable", "params": PluginDisableRequest } | { "method": "auth/logout", "params": AuthLogoutRequest } | { "method": "auth/login/start", "params": CloudLoginStartRequest } | { "method": "auth/login/status", "params": CloudLoginStatusRequest } | { "method": "auth/login/cancel", "params": CloudLoginCancelRequest } | { "method": "auth/session/read", "params": AuthSessionReadRequest } | { "method": "auth/session/clear", "params": AuthSessionClearRequest } | { "method": "user/current", "params": UserCurrentRequest } | { "method": "memory/search", "params": MemorySearchRequest } | { "method": "memory/get", "params": MemoryGetRequest };
+export type ClientRequestParams = { "method": "agentProvider/list", "params": GetNodeRequest } | { "method": "agent/list", "params": AgentListRequest } | { "method": "agent/read", "params": AgentReadRequest } | { "method": "agent/create", "params": AgentCreateRequest } | { "method": "agent/update", "params": AgentUpdateRequest } | { "method": "agent/delete", "params": AgentDeleteRequest } | { "method": "automation/read", "params": SessionAutomationReadRequest } | { "method": "automation/execute", "params": AutomationRequest } | { "method": "automation/list", "params": AutomationListRequest } | { "method": "automation/commandCatalog", "params": AutomationCommandCatalogRequest } | { "method": "automation/resolveCommand", "params": AutomationCommandResolveRequest } | { "method": "builtinJob/list", "params": BuiltinJobListRequest } | { "method": "builtinJob/control", "params": BuiltinJobControlRequest } | { "method": "initialize", "params": InitializeParams } | { "method": "desktop/streamOpen", "params": DesktopStreamOpen } | { "method": "desktop/streamSend", "params": DesktopStreamSend } | { "method": "desktop/streamClose", "params": DesktopStreamClose } | { "method": "desktop/workerIdentity", "params": null } | { "method": "desktop/workerEnroll", "params": DesktopWorkerEnrollParams } | { "method": "computer/local", "params": null } | { "method": "computer/list", "params": ComputerListRequest } | { "method": "computer/read", "params": GetNodeRequest } | { "method": "computer/create", "params": CreateNodeRequest } | { "method": "computer/rename", "params": RenameComputerRequest } | { "method": "computer/delete", "params": DeleteComputerRequest } | { "method": "computer/setStatus", "params": SetComputerStatusRequest } | { "method": "computer/rotateCredential", "params": RotateCredentialRequest } | { "method": "computer/readManagedWorker", "params": ManagedWorkerParams | null } | { "method": "computer/createManagedWorker", "params": ManagedWorkerParams | null } | { "method": "computer/startManagedWorker", "params": ManagedWorkerActionRequest } | { "method": "computer/stopManagedWorker", "params": ManagedWorkerActionRequest } | { "method": "computer/resetManagedWorker", "params": ManagedWorkerActionRequest } | { "method": "computer/deleteManagedWorker", "params": DeleteManagedWorkerRequest } | { "method": "profile/read", "params": ProfileReadRequest } | { "method": "trajectory/capabilities", "params": null } | { "method": "trajectory/readTurn", "params": TrajectoryReadTurnRequest } | { "method": "trajectory/readRequest", "params": TrajectoryReadModelRequestRequest } | { "method": "trajectory/readTool", "params": TrajectoryReadToolRequest } | { "method": "trajectory/readPayload", "params": TrajectoryReadPayloadRequest } | { "method": "session/list", "params": SessionListRequest } | { "method": "session/get", "params": SessionGetRequest } | { "method": "session/patch", "params": SessionPatchRequest } | { "method": "session/delete", "params": SessionDeleteRequest } | { "method": "session/close", "params": SessionCloseRequest } | { "method": "session/compact", "params": SessionCompactRequest } | { "method": "session/clear", "params": SessionClearRequest } | { "method": "session/fork", "params": SessionForkRequest } | { "method": "session/send", "params": SessionSendRequest } | { "method": "session/rebuildView", "params": SessionRebuildViewRequest } | { "method": "session/activity", "params": SessionActivityParams } | { "method": "session/subagents", "params": SessionSubagentsRequest } | { "method": "session/active_turn", "params": SessionActiveTurnRequest } | { "method": "session/history", "params": SessionHistoryRequest } | { "method": "timeline/recover", "params": RecoverTimelineRequest } | { "method": "project/create", "params": ProjectCreateRequest } | { "method": "project/list", "params": ProjectListRequest } | { "method": "project/read", "params": ProjectReadRequest } | { "method": "project/patch", "params": ProjectPatchRequest } | { "method": "project/delete", "params": ProjectDeleteRequest } | { "method": "git/checkout/read", "params": GitCheckoutRequest } | { "method": "fs/directory/read", "params": FsDirectoryReadRequest } | { "method": "fs/directory/create", "params": FsDirectoryCreateRequest } | { "method": "turn/start", "params": StartTurnRequest } | { "method": "turn/interrupt", "params": InterruptTurnRequest } | { "method": "turn/input", "params": SubmitTurnInputRequest } | { "method": "turn/retry", "params": RetryTurnRequest } | { "method": "messageQueue/add", "params": MessageQueueAddRequest } | { "method": "messageQueue/list", "params": MessageQueueListRequest } | { "method": "messageQueue/update", "params": MessageQueueUpdateRequest } | { "method": "messageQueue/delete", "params": MessageQueueDeleteRequest } | { "method": "messageQueue/reorder", "params": MessageQueueReorderRequest } | { "method": "messageQueue/start", "params": MessageQueueStartRequest } | { "method": "event/subscribe", "params": SubscribeTimelineRequest } | { "method": "event/unsubscribe", "params": EventUnsubscribeRequest } | { "method": "model/list", "params": ModelListRequest } | { "method": "config/get", "params": ConfigGetRequest } | { "method": "config/update", "params": ConfigUpdateRequest } | { "method": "config/delete", "params": ConfigDeleteRequest } | { "method": "config/reload", "params": ConfigReloadRequest } | { "method": "file/upload", "params": FileUploadParams } | { "method": "file/list", "params": FileListRequest } | { "method": "file/read", "params": FileReadRequest } | { "method": "file/content", "params": FileReadRequest } | { "method": "file/preview/prepare", "params": FilePreviewPrepareRequest } | { "method": "file/preview/read", "params": FilePreviewReadRequest } | { "method": "file/preview/close", "params": FilePreviewCloseRequest } | { "method": "file/update", "params": FileUpdateRequest } | { "method": "file/delete", "params": FileDeleteRequest } | { "method": "memory/file/list", "params": MemoryFileListRequest } | { "method": "memory/file/read", "params": MemoryFileReadRequest } | { "method": "memory/file/write", "params": MemoryFileWriteRequest } | { "method": "workspace/info", "params": WorkspaceInfoRequest } | { "method": "workspace/doc/list", "params": WorkspaceDocListRequest } | { "method": "workspace/doc/read", "params": WorkspaceDocReadRequest } | { "method": "workspace/doc/write", "params": WorkspaceDocWriteRequest } | { "method": "skills/list", "params": SkillsListRequest } | { "method": "skills/refresh", "params": SkillsRefreshRequest } | { "method": "skills/suggest", "params": SkillsSuggestRequest } | { "method": "skills/read", "params": SkillsReadRequest } | { "method": "skills/resolve", "params": SkillsResolveRequest } | { "method": "plugin/source/list", "params": PluginSourceListRequest } | { "method": "plugin/source/add", "params": PluginSourceAddRequest } | { "method": "plugin/source/refresh", "params": PluginSourceRefreshRequest } | { "method": "plugin/source/remove", "params": PluginSourceRemoveRequest } | { "method": "plugin/search", "params": PluginSearchRequest } | { "method": "browser/operate", "params": BrowserRequest } | { "method": "desktop/open", "params": DesktopOpenRequest } | { "method": "mcp/server/list", "params": McpServerListRequest } | { "method": "mcp/server/credentials/update", "params": McpCredentialsUpdateRequest } | { "method": "mcp/server/auth/start", "params": McpAuthenticationStartRequest } | { "method": "mcp/server/auth/read", "params": McpAuthenticationReadRequest } | { "method": "mcp/server/import", "params": McpServerImportRequest } | { "method": "plugin/list", "params": PluginListRequest } | { "method": "plugin/read", "params": PluginReadRequest } | { "method": "plugin/install", "params": PluginInstallRequest } | { "method": "plugin/update", "params": PluginUpdateRequest } | { "method": "plugin/uninstall", "params": PluginUninstallRequest } | { "method": "plugin/enable", "params": PluginEnableRequest } | { "method": "plugin/disable", "params": PluginDisableRequest } | { "method": "auth/logout", "params": AuthLogoutRequest } | { "method": "auth/login/start", "params": CloudLoginStartRequest } | { "method": "auth/login/status", "params": CloudLoginStatusRequest } | { "method": "auth/login/cancel", "params": CloudLoginCancelRequest } | { "method": "auth/session/read", "params": AuthSessionReadRequest } | { "method": "auth/session/clear", "params": AuthSessionClearRequest } | { "method": "user/current", "params": UserCurrentRequest } | { "method": "memory/search", "params": MemorySearchRequest } | { "method": "memory/get", "params": MemoryGetRequest };
 
 export type InitializeParams = { client_info: ClientInfo, capabilities: ClientCapabilities, actor_credentials: ActorCredentials | null, };
 
@@ -72,55 +75,6 @@ export type ProfileDailyUsage = { date: string, usage: TokenUsage, usageAvailabl
 
 export type ProfileModelUsage = { modelRef: ModelRef, turnCount: number, usage: TokenUsage, usageAvailable: boolean, };
 
-export type SessionListRequest = { includeAgentIdentity?: boolean, agentId?: string | null,
-/**
- * Omitted or null preserves the existing target selection.
- */
-nodeId?: string, projectId: string | null, limit: number | null, offset: number | null, };
-
-export type SessionListEntry = {
-/**
- * Includes running, waiting-for-input and cancelling Turns.
- * False does not assert a successful terminal outcome.
- */
-hasActiveTurn: boolean, agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
-
-export type SessionListResponse = { sessions: Array<SessionListEntry>, };
-
-export type SessionGetRequest = { sessionId: string, includeAgentIdentity?: boolean, };
-
-export type SessionGetResponse = { session: SessionInfo, };
-
-export type SessionPatchRequest = { resetPermissionMode?: boolean, sessionId: string, conf: SessionConf | null, currentDirectory: OptionalCurrentDirectoryPatch | null, pinned?: boolean, };
-
-export type SessionUpdateResponse = { session: SessionInfo, };
-
-export type SessionDeleteRequest = { sessionId: string, };
-
-export type SessionDeleteResponse = { success: boolean, };
-
-export type SessionCloseRequest = { sessionId: string, };
-
-export type SessionCloseResponse = { success: boolean, };
-
-export type SessionCompactRequest = { sessionId: string, };
-
-export type SessionCompactResponse = { session: SessionInfo, };
-
-export type SessionClearRequest = { sessionId: string, };
-
-export type SessionClearResponse = { session: SessionInfo, };
-
-export type SessionForkRequest = { sessionId: string, atTurnId: string, requestId: string, };
-
-export type SessionRebuildViewRequest = { sessionId: string, };
-
-export type SessionRebuildViewResponse = { session: SessionInfo, };
-
-export type SessionInfo = { agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode?: UserPermissionMode | null, effectiveMode: UserPermissionMode | null, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
-
-export type SessionUsage = { tokens: TokenUsage, context: ContextUsage | null, };
-
 export type ContextUsage = { usedTokens: number, contextWindowTokens: number, effectivePromptBudgetTokens: number, measuredAt: number, };
 
 export type UserPermissionMode = "askForApproval" | "approveForMe" | "fullAccess";
@@ -132,25 +86,6 @@ export type UserActionParams = { "type": "dynamicToolResult", "params": DynamicT
 export type UserActionResponse = { "type": "dynamicToolResult", "response": DynamicToolResult } | { "type": "question", "response": QuestionAnswer } | { "type": "form", "response": UserFormResponse } | { "type": "sandboxApproval", "response": SandboxApprovalDecision } | { "type": "externalPermission", "response": ExternalPermissionResponse };
 
 export type TimelineUserActionEvent = { "type": "requested", action: PendingUserAction, } | { "type": "finished", actionId: string, state: UserActionState, response?: UserActionResponse, };
-
-export type SessionActiveTurnRequest = { sessionId: string, };
-
-export type SessionActiveTurnResponse = { activeTurn: ActiveTurnSnapshot | null,
-/**
- * Latest terminal Turn covered by the captured running offset (or idle tail).
- * Parallel History reads must cover this position before restoring the Turn.
- */
-lastCompletedEventSeq: number,
-/**
- * Latest durable Session event, including terminal facts and product notices.
- * Metadata observation only; ordered events update connected clients incrementally.
- * This is not a history replay boundary.
- */
-latestEventId: string | null, };
-
-export type SessionActiveTurnStatus = { activeTurn: TimelineActiveTurn | null, latestEventId: string | null, };
-
-export type SessionActiveTurnChangedNotification = { sessionId: string, state: SessionActiveTurnStatus, };
 
 export type PayloadRef = { payloadId: string,
 /**
@@ -237,49 +172,6 @@ export type TrajectoryReadPayloadRequest = { identity: AgentTurnRef, payloadId: 
 export type TrajectoryReadPayloadResponse = { payloadId: string, encoding: TrajectoryPayloadEncoding, data: string, nextCursor: string | null, };
 
 export type TrajectoryPayloadEncoding = "utf8Json";
-
-export type SessionSubagentsRequest = { sessionId: string, cursor: string | null, limit: number | null, };
-
-export type SessionSubagentsResponse = { data: Array<SessionSubagent>, nextCursor: string | null, };
-
-export type SessionSubagent = { subagent: SubagentRef, modelSelection: ModelSelection, status: SessionSubagentStatus,
-/**
- * Start of the current turn or settlement of the last turn, in Unix seconds.
- */
-statusAt: number, };
-
-export type SessionSubagentStatus = "running" | "waitingUserAction" | "cancelling" | "completed" | "failed" | "interrupted";
-
-export type SessionHistorySort = "asc" | "desc";
-
-export type SessionHistoryRequest = {
-/**
- * Omitted or null selects ascending order. Keep the same sort across pages.
- */
-sort?: SessionHistorySort | null, sessionId: string, cursor: string | null, limit: number | null, };
-
-export type SessionHistoryResponse = { data: Array<SessionHistoryTurn>, nextCursor: string | null,
-/**
- * Newest completed Turn in this page, independent of sort order.
- * Ascending consumers finish pagination before replay; descending consumers
- * use the first page boundary and load older pages independently.
- * This never advances past unfinished execution; null means no completed Turn.
- */
-lastStableEventId: string | null, };
-
-export type SessionHistoryTurn = {
-/**
- * Exact admitted automation Input; later User Steer messages remain ordinary.
- */
-automationInput: AutomationInputOrigin | null, identity: AgentTurnRef, result: AgentRunResult,
-/**
- * Pre-admission notices in Timeline order, including failed earlier submissions.
- */
-precedingNotices: Array<TimelineEvent>,
-/**
- * Product notices do not alter execution results or Provider continuation state.
- */
-notices: Array<TimelineEvent>, completedEventSeq: number, completedAt: number, };
 
 export type AgentRunResult = { "status": "completed", "result": AgentRunOutput } | { "status": "failed", "result": AgentRunFailure };
 
@@ -553,10 +445,6 @@ export type RecoverTimelineRequest = { sessionId: string, afterEventId: string |
 
 export type TurnCommandStatus = "pending" | "accepted" | "failed" | "failedNoFirstEvent";
 
-export type SessionSourceType = "http" | "desktop" | "im" | "cli" | "ws" | "system";
-
-export type SessionSourceProvider = "http" | "sdk" | "cli" | "telegram" | "web_socket" | "system";
-
 export type TalosSessionEnvironment = { directory: string, connection_mode: TalosConnectionMode, };
 
 export type TalosConnectionMode = "embedded" | "remote";
@@ -781,8 +669,6 @@ export type WebSearchProviderRuntimeConfig = { api_key?: string, base_url?: stri
 export type AgentProviderDefaults = { model?: ModelRef, reasoningEffort?: ReasoningEffort, permissionMode?: UserPermissionMode, };
 
 export type ConfigPath = "llm" | "webSearch" | "sessionMessageSendPolicy" | "agentProviders";
-
-export type SessionMessageSendPolicy = "queue" | "steer";
 
 export type ConfigGetRequest = { nodeId?: string | null, path: ConfigPath, };
 
@@ -1258,8 +1144,6 @@ export type UserDto = { user_id: string, username: string, email: string | null,
 
 export type OptionalCurrentDirectoryPatch = { "type": "set", path: string, } | { "type": "clear" };
 
-export type SessionConf = { modelSelection: ModelSelection | null, userPermissionMode: UserPermissionMode | null, };
-
 export type TimelineEvent = { eventId: string, eventSeq: number, persistedAt: number, event: TimelineEventPayload, };
 
 export type TimelineEventPayload = { "type": "agent", "data": AgentEvent } | { "type": "systemNotice", "data": TimelineSystemNotice };
@@ -1420,8 +1304,6 @@ export type BrowserCapabilityOperation = "remoteDesktop" | "takeControl" | "rele
 export type BrowserCapabilityReason = "nativeHost" | "notBundled" | "hostPolicy" | "unsupportedVersion" | "clientMismatch";
 
 export type AutomationRequestReason = "selectedModeManagementConflict" | "selectedModeConflict" | "computerRequired" | "chatRequired" | "taskNotFound" | "goalNotFound" | "systemSkillUnavailable";
-
-export type SessionOwnerKind = "tui" | "exec" | "cli" | "server" | "desktop" | "unknown";
 
 export type ErrorLocalization = { "type": "automationRequest", reason: AutomationRequestReason, } | { "type": "browserCapabilityUnavailable", operation: BrowserCapabilityOperation, reason: BrowserCapabilityReason, } | { "type": "computerDeletionActive" } | { "type": "computerRegistrationRemoved" } | { "type": "computerDeletionUnverified" } | { "type": "modelNotConfigured", provider: string, model: string, } | { "type": "attachmentCountExceeded", limit: number, actual: number, } | { "type": "sessionHeld", sessionId: string, ownerKind: SessionOwnerKind, pid: number, host: string, since: string, };
 

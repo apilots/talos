@@ -80,6 +80,21 @@ impl TestEmbeddedDeliveryPort {
 }
 
 impl EmbeddedSessionDeliveryPort for TestEmbeddedDeliveryPort {
+    fn reserve_client_delivery<'a>(
+        &'a self,
+        _user_id: &'a str,
+        _request: talos_types::SessionSendRequest,
+        _context: &'a agent_protocol::AgentContext,
+    ) -> EmbeddedDeliveryFuture<'a, talos_error::TalosResult<talos_types::SessionSendResponse>>
+    {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Test port does not send client deliveries.",
+            ))
+        })
+    }
+
     fn claim_session_queue_owner<'a>(
         &'a self,
         owner_id: &'a str,
@@ -188,6 +203,16 @@ impl EmbeddedSessionDeliveryPort for TestEmbeddedDeliveryPort {
             in_flight: self.delivery_gate.clone(),
             session_id: session_id.to_owned(),
         }))
+    }
+
+    fn acquire_session_delivery_gate<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> EmbeddedDeliveryFuture<'a, EmbeddedSessionDeliveryGuard> {
+        Box::pin(async move {
+            self.try_acquire_session_delivery_gate(session_id)
+                .expect("test gate available")
+        })
     }
 
     fn set_delivery_scan_scope(&self, scope: agent_protocol::SessionScanScope) {

@@ -54,6 +54,7 @@ interface GatewayRpcResults {
   "session/compact": AppProtocol.SessionCompactResponse;
   "session/clear": AppProtocol.SessionClearResponse;
   "session/fork": AppProtocol.SessionInfo;
+  "session/send": AppProtocol.SessionSendResponse;
   "session/rebuildView": AppProtocol.SessionRebuildViewResponse;
   "session/activity": AppProtocol.SessionActivityResponse;
   "session/subagents": AppProtocol.SessionSubagentsResponse;
@@ -227,6 +228,7 @@ export const GATEWAY_HTTP_ROUTES = {
   "session/compact": ["POST", "/v1/sessions/{sessionId}/compact", "none"],
   "session/clear": ["POST", "/v1/sessions/{sessionId}/clear", "none"],
   "session/fork": ["POST", "/v1/sessions/{sessionId}/fork", "json"],
+  "session/send": ["POST", "/v1/sessions/{sessionId}/send", "json"],
   "session/rebuildView": ["POST", "/v1/sessions/{sessionId}/rebuild-view", "none"],
   "session/subagents": ["GET", "/v1/sessions/{sessionId}/subagents", "queryRest"],
   "session/active_turn": ["GET", "/v1/sessions/{sessionId}/active-turn", "none"],
@@ -478,6 +480,10 @@ export abstract class GeneratedGatewayClient {
 
   forkSession(request: GatewayRpcMethodMap["session/fork"]["params"]) {
     return this.call("session/fork", request);
+  }
+
+  sendSessionMessage(request: GatewayRpcMethodMap["session/send"]["params"]) {
+    return this.call("session/send", request);
   }
 
   rebuildSessionView(request: GatewayRpcMethodMap["session/rebuildView"]["params"]) {
@@ -942,6 +948,7 @@ export function createSessionRpc(call: GatewayGroupCall<"session">) {
     compact: (request: GatewayRpcMethodMap["session/compact"]["params"]) => call("session/compact", request),
     clear: (request: GatewayRpcMethodMap["session/clear"]["params"]) => call("session/clear", request),
     fork: (request: GatewayRpcMethodMap["session/fork"]["params"]) => call("session/fork", request),
+    send: (request: GatewayRpcMethodMap["session/send"]["params"]) => call("session/send", request),
     rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) => call("session/rebuildView", request),
     activity: (request: GatewayRpcMethodMap["session/activity"]["params"]) => call("session/activity", request),
     subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) => call("session/subagents", request),
@@ -960,6 +967,7 @@ export function createSessionHttpRpc(call: GatewayHttpGroupCall<"session">) {
     compact: (request: GatewayRpcMethodMap["session/compact"]["params"]) => call("session/compact", request),
     clear: (request: GatewayRpcMethodMap["session/clear"]["params"]) => call("session/clear", request),
     fork: (request: GatewayRpcMethodMap["session/fork"]["params"]) => call("session/fork", request),
+    send: (request: GatewayRpcMethodMap["session/send"]["params"]) => call("session/send", request),
     rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) => call("session/rebuildView", request),
     subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) => call("session/subagents", request),
     active_turn: (request: GatewayRpcMethodMap["session/active_turn"]["params"]) => call("session/active_turn", request),

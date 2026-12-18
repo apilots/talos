@@ -6,11 +6,11 @@ use super::*;
 use std::path::PathBuf;
 use talos_config::TalosPaths;
 
-fn migrations_dir() -> PathBuf {
+pub(super) fn migrations_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")
 }
 
-fn isolated_config(home: &Path) -> Config {
+pub(super) fn isolated_config(home: &Path) -> Config {
     let paths = TalosPaths::from_home(home.to_path_buf());
     paths.ensure_base_dirs().unwrap();
     let mut config = Config::default().with_runtime_paths(paths);
@@ -512,6 +512,16 @@ async fn disabled_cohosted_worker_schedules_metadata_only_dirty_cleanup_without_
     }
 
     impl EmbeddedSessionDeliveryPort for FailOneReleasePort {
+        fn reserve_client_delivery<'a>(
+            &'a self,
+            user_id: &'a str,
+            request: talos_types::SessionSendRequest,
+            context: &'a agent_protocol::AgentContext,
+        ) -> EmbeddedDeliveryFuture<'a, TalosResult<talos_types::SessionSendResponse>> {
+            self.inner
+                .reserve_client_delivery(user_id, request, context)
+        }
+
         fn claim_session_queue_owner<'a>(
             &'a self,
             owner_id: &'a str,
@@ -571,6 +581,13 @@ async fn disabled_cohosted_worker_schedules_metadata_only_dirty_cleanup_without_
             session_id: &str,
         ) -> Option<talos_service::EmbeddedSessionDeliveryGuard> {
             self.inner.try_acquire_session_delivery_gate(session_id)
+        }
+
+        fn acquire_session_delivery_gate<'a>(
+            &'a self,
+            session_id: &'a str,
+        ) -> EmbeddedDeliveryFuture<'a, talos_service::EmbeddedSessionDeliveryGuard> {
+            self.inner.acquire_session_delivery_gate(session_id)
         }
 
         fn set_delivery_scan_scope(&self, scope: agent_protocol::SessionScanScope) {

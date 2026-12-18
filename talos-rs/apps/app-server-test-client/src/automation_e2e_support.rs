@@ -135,6 +135,7 @@ pub(super) async fn history(
     loop {
         let history = client
             .get_session_history(SessionHistoryRequest {
+                include_delivery_input: false,
                 sort: None,
                 session_id: session.into(),
                 cursor: None,

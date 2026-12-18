@@ -21,9 +21,10 @@ just gen-app-protocol
 The generator refreshes these repository paths:
 
 - `talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json`
-- `talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts`
+- `talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts` and its generated sibling modules, including `sessions.ts` for Session lifecycle, history and delivery contracts.
 
-The generated TypeScript file is consumed by `@talos/sdk-core` and then
+The main module imports and re-exports each sibling contract, preserving existing SDK imports.
+The generated TypeScript is consumed by `@talos/sdk-core` and then
 re-exported through the browser and desktop-facing SDK packages. Product code
 should import protocol request and response types from the SDK packages rather
 than duplicating app protocol DTOs.
@@ -32,7 +33,7 @@ than duplicating app protocol DTOs.
 
 After running the generator:
 
-- Review both generated diffs before committing.
+- Review the generated schema and TypeScript diffs before committing.
 - Confirm Rust serde rename rules and generated TypeScript field names match.
 - Run the app protocol schema tests.
 - Run the TypeScript SDK typecheck if the generated TypeScript file changed.

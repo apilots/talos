@@ -57,6 +57,7 @@ fn typescript_fixture_is_current() {
         ("file-preview.ts", generate_file_preview_typescript()),
         ("gateway-client.ts", generate_gateway_client_typescript()),
         ("subagents.ts", generate_subagents_typescript()),
+        ("sessions.ts", generate_sessions_typescript()),
         ("user-action.ts", generate_user_action_typescript()),
         ("worker-runtime.ts", generate_worker_runtime_typescript()),
     ] {

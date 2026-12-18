@@ -48,6 +48,13 @@ impl SessionHistoryService {
             .read_execution_payload(identity, payload_id)
             .await
     }
+    pub(crate) async fn read_delivery_input_ids(
+        &self,
+        identities: &[talos_agent_api::AgentTurnRef],
+    ) -> TalosResult<HashMap<(String, String), String>> {
+        self.event_service.read_delivery_input_ids(identities).await
+    }
+
     pub fn new(event_service: Arc<TimelineEventService>) -> Self {
         Self { event_service }
     }
@@ -295,6 +302,7 @@ impl SessionHistoryService {
         };
         Ok(SessionHistoryTurn {
             automation_input: None,
+            delivery_input: None,
             identity: event.identity,
             result,
             preceding_notices: Vec::new(),

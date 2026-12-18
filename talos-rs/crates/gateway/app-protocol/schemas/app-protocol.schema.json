@@ -5552,6 +5552,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/send"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionSendRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/rebuildView"
               ],
               "type": "string"
@@ -9745,6 +9763,9 @@
         "session/rebuildView": {
           "$ref": "#/definitions/SessionRebuildViewResponse"
         },
+        "session/send": {
+          "$ref": "#/definitions/SessionSendResponse"
+        },
         "session/subagents": {
           "$ref": "#/definitions/SessionSubagentsResponse"
         },
@@ -9916,6 +9937,7 @@
         "session/list",
         "session/patch",
         "session/rebuildView",
+        "session/send",
         "session/subagents",
         "skills/list",
         "skills/read",
@@ -17096,6 +17118,199 @@
       ],
       "type": "object"
     },
+    "SessionDeliveryAuthor": {
+      "description": "Verified original author of the delivered message content.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            },
+            "userId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "userId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "agentId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "agent"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "agentId",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SessionDeliveryInput": {
+      "additionalProperties": false,
+      "description": "Authorized delivery attribution projected onto `SessionHistoryTurn.deliveryInput`.\n\nInaccessible details are omitted rather than disclosing unauthorized references.",
+      "properties": {
+        "author": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionDeliveryAuthor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deliveryId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceTurn": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentTurnRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "triggerSource": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionDeliveryTriggerSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "deliveryId"
+      ],
+      "type": "object"
+    },
+    "SessionDeliveryStatus": {
+      "description": "Durable admission status returned on a `session/send` receipt.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "pending"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "turn": {
+              "$ref": "#/definitions/AgentTurnRef"
+            },
+            "type": {
+              "enum": [
+                "admitted"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "turn",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "rejected"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SessionDeliveryTriggerSource": {
+      "description": "Verified requester that initiated a Session delivery.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            },
+            "userId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "userId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "agent": {
+              "$ref": "#/definitions/AgentRef"
+            },
+            "type": {
+              "enum": [
+                "agent"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SessionForkRequest": {
       "additionalProperties": false,
       "description": "Create an independent Session through the selected completed Turn.",
@@ -17234,6 +17449,10 @@
             "null"
           ]
         },
+        "includeDeliveryInput": {
+          "description": "Opt in to authorized delivery attribution; omitted for strict legacy history readers.",
+          "type": "boolean"
+        },
         "limit": {
           "format": "uint",
           "minimum": 0.0,
@@ -17322,6 +17541,17 @@
         "completedEventSeq": {
           "format": "int64",
           "type": "integer"
+        },
+        "deliveryInput": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionDeliveryInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Authorized Session delivery attribution when this Turn was admitted via delivery."
         },
         "identity": {
           "$ref": "#/definitions/AgentTurnRef"
@@ -17824,6 +18054,97 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "SessionSendInput": {
+      "description": "Tagged payload accepted by `session/send`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Direct text message with no source Session.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Immutable forward reference to a completed visible message.",
+          "properties": {
+            "messageId": {
+              "type": "string"
+            },
+            "turn": {
+              "$ref": "#/definitions/AgentTurnRef"
+            },
+            "type": {
+              "enum": [
+                "forward"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "messageId",
+            "turn",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SessionSendRequest": {
+      "additionalProperties": false,
+      "description": "Authenticated client request to deliver a text or forwarded message to an existing Session.",
+      "properties": {
+        "clientRequestId": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/definitions/SessionSendInput"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "input",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionSendResponse": {
+      "additionalProperties": false,
+      "description": "Receipt returned upon durable delivery reservation or idempotent replay.",
+      "properties": {
+        "deliveryId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/SessionDeliveryStatus"
+        }
+      },
+      "required": [
+        "deliveryId",
+        "messageId",
+        "status"
       ],
       "type": "object"
     },
@@ -22698,6 +23019,9 @@
     "session_rebuild_view_response": {
       "$ref": "#/definitions/SessionRebuildViewResponse"
     },
+    "session_send_response": {
+      "$ref": "#/definitions/SessionSendResponse"
+    },
     "session_subagents_response": {
       "$ref": "#/definitions/SessionSubagentsResponse"
     },
@@ -22916,6 +23240,7 @@
     "session_list_response",
     "session_loop",
     "session_rebuild_view_response",
+    "session_send_response",
     "session_subagents_response",
     "session_update_response",
     "skills_list_response",

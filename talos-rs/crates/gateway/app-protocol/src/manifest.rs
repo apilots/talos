@@ -53,6 +53,7 @@ macro_rules! gateway_api_manifest {
             (SessionCompact, "session/compact", compact_session, $crate::__reexports::talos_types::SessionCompactRequest, $crate::__reexports::talos_types::SessionCompactResponse, [], obj, normal, none);
             (SessionClear, "session/clear", clear_session, $crate::__reexports::talos_types::SessionClearRequest, $crate::__reexports::talos_types::SessionClearResponse, [], obj, normal, none);
             (SessionFork, "session/fork", fork_session, $crate::__reexports::talos_types::SessionForkRequest, $crate::__reexports::talos_types::SessionInfo, [], obj, normal, none);
+            (SessionSend, "session/send", send_session_message, $crate::__reexports::talos_types::SessionSendRequest, $crate::__reexports::talos_types::SessionSendResponse, [], obj, normal, none);
             (SessionRebuildView, "session/rebuildView", rebuild_session_view, $crate::__reexports::talos_types::SessionRebuildViewRequest, $crate::__reexports::talos_types::SessionRebuildViewResponse, [], obj, normal, none);
             (SessionActivity, "session/activity", session_activity, $crate::__reexports::talos_types::SessionActivityParams, $crate::__reexports::talos_types::SessionActivityResponse, [], obj, normal, none);
             (SessionSubagents, "session/subagents", get_session_subagents, $crate::__reexports::talos_types::SessionSubagentsRequest, $crate::__reexports::talos_types::SessionSubagentsResponse, [], obj, normal, none);

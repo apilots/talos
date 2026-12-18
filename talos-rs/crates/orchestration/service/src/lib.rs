@@ -66,7 +66,10 @@ pub use timeline::{
     TimelineSubscriptionMessage, TimelineSubscriptionService,
 };
 #[cfg(feature = "product")]
-pub use turn::{EmbeddedDeliveryFuture, EmbeddedSessionDeliveryGuard, EmbeddedSessionDeliveryPort};
+pub use turn::{
+    EmbeddedDeliveryAttribution, EmbeddedDeliveryFuture, EmbeddedSessionDeliveryGuard,
+    EmbeddedSessionDeliveryPort,
+};
 
 #[cfg(feature = "control-plane")]
 mod worker_runtime_settings;

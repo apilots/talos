@@ -76,6 +76,7 @@ impl SessionHistoryReader for WorkerExecutionHistory {
                     result.push(SessionHistoryReadTurn {
                         turn: SessionHistoryTurn {
                             automation_input: None,
+                            delivery_input: None,
                             identity: event.identity,
                             result: turn_result,
                             preceding_notices: Vec::new(),
@@ -141,6 +142,7 @@ impl SessionHistoryReader for WorkerExecutionHistory {
                 };
                 let turn = SessionHistoryTurn {
                     automation_input,
+                    delivery_input: None,
                     identity: event.identity,
                     result: turn_result,
                     preceding_notices: Vec::new(),
