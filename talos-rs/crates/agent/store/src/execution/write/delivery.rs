@@ -298,13 +298,18 @@ async fn validate_delivery_reservation(
     delivery_id: &str,
     params: &agent_protocol::AgentRunParams,
 ) -> TalosResult<()> {
-    let has_turn_history: bool = sqlx::query_scalar(
+    // Admission removes the reservation. Check native inputs before treating
+    // an absent reservation as an unknown delivery ID.
+    let already_used: bool = sqlx::query_scalar(
         "SELECT EXISTS(
             SELECT 1 FROM agent_events
             WHERE session_id = ? AND generation = ? AND turn_id = ?
         ) OR EXISTS(
             SELECT 1 FROM turn_admissions
             WHERE session_id = ? AND generation = ? AND turn_id = ?
+        ) OR EXISTS(
+            SELECT 1 FROM turn_admissions
+            WHERE session_id = ? AND generation = ? AND delivery_id = ?
         )",
     )
     .bind(&session.session_id)
@@ -313,10 +318,13 @@ async fn validate_delivery_reservation(
     .bind(&session.session_id)
     .bind(generation as i64)
     .bind(turn_id)
+    .bind(&session.session_id)
+    .bind(generation as i64)
+    .bind(delivery_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(database_error)?;
-    if has_turn_history {
+    if already_used {
         return Err(conflict());
     }
 
@@ -336,24 +344,6 @@ async fn validate_delivery_reservation(
         return Err(conflict());
     }
     verify_prepared_run_params(params, &row, session)?;
-
-    let already_admitted: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM turn_admissions
-            WHERE session_id = ?
-              AND generation = ?
-              AND json_extract(request_json, '$.params.delivery_input') = ?
-        )",
-    )
-    .bind(&session.session_id)
-    .bind(generation as i64)
-    .bind(delivery_id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(database_error)?;
-    if already_admitted {
-        return Err(conflict());
-    }
 
     if !verify_caller_scope_in_tx(tx, &row).await? {
         return Err(conflict());

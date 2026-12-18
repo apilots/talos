@@ -639,7 +639,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         )
         .await
         .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::InvalidRequest);
+    assert_eq!(err.error_code(), ErrorCode::Conflict);
 
     // Even after turn_1 finishes, replay of admitted command still works.
     assert!(store
@@ -648,7 +648,7 @@ async fn store_enforces_reservation_scope_text_sequence_and_prevents_reuse_while
         .unwrap()
         .is_some());
 
-    // 8. Non-pending reservations (admitted / rejected) cannot be admitted.
+    // 8. A removed reservation without a native admission is unknown.
     let r_admitted = store
         .reserve_delivery(
             &WorkerDeliveryReservationRequest {
