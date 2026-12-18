@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { cn } from "@/shared/lib/cn";
+import { useAppStore } from "@/shared/store/app-store";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import {
@@ -39,6 +40,16 @@ function TodoStatusIcon({ item }: { item: CompletionItem }) {
     return <XCircle aria-hidden="true" className="shrink-0 text-danger" size={13} />;
   }
   return <Circle aria-hidden="true" className="shrink-0 text-muted" size={13} />;
+}
+
+export function SessionSwarmTodoBar({ sessionId }: { sessionId: string }) {
+  const openWorkspaceWindow = useAppStore((state) => state.openWorkspaceWindow);
+  return (
+    <SwarmComposerTodoBar
+      sessionId={sessionId}
+      onOpenSwarm={(swarmId) => openWorkspaceWindow({ kind: "swarm", sessionId, swarmId })}
+    />
+  );
 }
 
 export function SwarmComposerTodoBar({ sessionId, onOpenSwarm }: SwarmComposerTodoBarProps) {
