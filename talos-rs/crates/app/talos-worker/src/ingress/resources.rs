@@ -4,14 +4,8 @@ use agent_pb as pb;
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{Attachment, AttachmentKind};
-use talos_tools::{
-    AgentControl, AgentControlFuture, AutomationControl, AutomationControlFuture, ToolImageStore,
-};
-use talos_types::{
-    AgentTreeSnapshot, FileInfo, FollowUpSubagentRequest, InterruptSubagentRequest,
-    ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest,
-    SubagentSnapshot, SubagentSpawnResult, WaitSubagentRequest,
-};
+use talos_tools::{AutomationControl, AutomationControlFuture, ToolImageStore};
+use talos_types::FileInfo;
 
 /// Adapts the existing resource client to interfaces consumed by Worker execution.
 #[derive(Clone)]
@@ -38,41 +32,6 @@ impl AttachmentReader for WorkerSessionResources {
 impl AutomationControl for WorkerSessionResources {
     fn execute(&self, request: talos_types::AutomationModelRequest) -> AutomationControlFuture<'_> {
         Box::pin(self.client.execute_automation(request))
-    }
-}
-
-impl AgentControl for WorkerSessionResources {
-    fn spawn(&self, request: SpawnSubagentRequest) -> AgentControlFuture<'_, SubagentSpawnResult> {
-        Box::pin(self.client.spawn_subagent(request))
-    }
-
-    fn send_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> AgentControlFuture<'_, SendMessageResult> {
-        Box::pin(self.client.send_subagent_message(request))
-    }
-
-    fn wait(&self, request: WaitSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(self.client.wait_subagent(request))
-    }
-
-    fn interrupt(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(self.client.interrupt_subagent(request))
-    }
-
-    fn follow_up(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(self.client.follow_up_subagent(request))
-    }
-
-    fn list(&self, request: ListSubagentsRequest) -> AgentControlFuture<'_, AgentTreeSnapshot> {
-        Box::pin(self.client.list_subagents(request))
     }
 }
 

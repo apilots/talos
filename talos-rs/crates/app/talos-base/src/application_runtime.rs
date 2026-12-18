@@ -12,14 +12,10 @@ use talos_store::node::DatabaseAgentNodeStore;
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
 
-#[cfg(feature = "server")]
-use talos_tools::AgentControl;
 use talos_tools::ToolImageStore;
 use talos_worker::{TalosWorker, TalosWorkerResources};
 
-use super::{
-    application_automation, application_storage, ApplicationAgentControl, TalosApplicationRuntime,
-};
+use super::{application_automation, application_storage, TalosApplicationRuntime};
 
 #[cfg(test)]
 pub(crate) async fn build_application_runtime_with_migration_dir(
@@ -82,7 +78,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         let resources = TalosWorkerResources {
             attachment_reader: file_service.clone(),
             tool_image_store: tool_image_store.clone(),
-            agent_control: None,
             automation_control: None,
         };
         let host = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
@@ -250,9 +245,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         nodes: node_store,
     });
     #[cfg(feature = "server")]
-    let agent_control: Arc<dyn AgentControl> =
-        Arc::new(ApplicationAgentControl::new(service.clone()));
-    #[cfg(feature = "server")]
     let automation_control: Arc<dyn talos_tools::AutomationControl> = Arc::new(
         super::application_automation_control::ApplicationAutomationControl::new(service.clone()),
     );
@@ -285,7 +277,6 @@ pub(crate) async fn build_application_runtime_with_policy(
                     Ok(TalosWorkerResources {
                     attachment_reader: files.clone(),
                     tool_image_store: files,
-                    agent_control: Some(Arc::new(ApplicationAgentControl::new(service.clone()))),
                     automation_control: Some(Arc::new(
                         super::application_automation_control::ApplicationAutomationControl::new(
                             service,
@@ -518,8 +509,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         session_store,
         #[cfg(feature = "server")]
         attachment_reader,
-        #[cfg(feature = "server")]
-        agent_control,
         #[cfg(feature = "server")]
         automation_control,
         #[cfg(feature = "server")]

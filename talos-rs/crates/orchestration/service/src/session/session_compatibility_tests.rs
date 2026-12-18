@@ -91,7 +91,7 @@ fn ordinary_acp_selection_uses_the_bound_catalog_and_its_default() {
     catalog.default_model_selection = selection("one", Some(ReasoningEffort::High));
     let agent_id = AgentProviderKind::Codex.session_agent_id().unwrap();
     let resolve = |catalog, selection: &ModelSelection| {
-        crate::session::SessionService::resolve_catalog_selection(agent_id, catalog, selection)
+        talos_types::ModelListResponse::resolve_catalog_selection(agent_id, catalog, selection)
     };
     assert!(resolve(
         catalog.clone(),

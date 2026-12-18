@@ -91,7 +91,7 @@ impl ResourceBindings {
                 tool_executor: Arc::new(ResourceTools {
                     registry: tools.clone(),
                     images: resources.product.tool_image_store,
-                    control: resources.product.agent_control.map(|legacy| {
+                    control: Some({
                         Arc::new(crate::agent::subagent::SubagentService {
                             store: bindings.history.0.clone(),
                             session: context.clone(),
@@ -100,7 +100,6 @@ impl ResourceBindings {
                                 .get()
                                 .cloned()
                                 .map(|host| (host, resources.auth)),
-                            legacy,
                         }) as Arc<dyn talos_tools::AgentControl>
                     }),
                     automation: resources.product.automation_control,
@@ -121,7 +120,30 @@ impl ResourceBindings {
             .expect("Worker resource lock poisoned")
             .clone();
         let resources = if let Some(local) = local {
-            local(context.clone()).await?
+            // H7 removes this embedded file owner lookup. A newly spawned child
+            // inherits its parent's project and file owner before directory projection.
+            // The child keeps its own invocation and Turn file scope.
+            let scope = match self.history.0.tree_identity(&context.session_id).await? {
+                talos_types::SessionTreeIdentity::Primary => context.clone(),
+                talos_types::SessionTreeIdentity::Subagent {
+                    tree_root_session_id,
+                    ..
+                } => {
+                    let root = self
+                        .history
+                        .0
+                        .session_scope(&tree_root_session_id)
+                        .await?
+                        .ok_or_else(TalosError::authorization_denied)?;
+                    if root.workspace.user_id != context.workspace.user_id
+                        || root.workspace.workspace_id != context.workspace.workspace_id
+                    {
+                        return Err(TalosError::authorization_denied());
+                    }
+                    root
+                }
+            };
+            local(scope).await?
         } else {
             let remote = self
                 .remote
@@ -299,7 +321,6 @@ fn client_resources(client: AgentSessionDataClient) -> TalosWorkerResources {
     TalosWorkerResources {
         attachment_reader: shared.clone(),
         tool_image_store: shared.clone(),
-        agent_control: Some(shared.clone()),
         automation_control: Some(shared),
     }
 }
@@ -329,7 +350,6 @@ mod tests {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
-                    agent_control: None,
                     automation_control: None,
                 })
             })
@@ -471,7 +491,6 @@ mod tests {
 
     #[tokio::test]
     async fn local_tools_list_and_wait_without_reverse_subagent_calls() {
-        use crate::agent::subagent::tests::NoCallbacks;
         use talos_types::{
             AgentCaller, AgentTarget, ListSubagentsRequest, SubagentOutcome, SubagentRef,
             WaitSubagentRequest,
@@ -506,6 +525,7 @@ mod tests {
                     subagent: subagent.clone(),
                     agent_id: child.agent_id.clone(),
                     model_selection: None,
+                    created_at: 1,
                     last_activity: 1,
                 }],
                 true,
@@ -516,16 +536,28 @@ mod tests {
         let bindings = ResourceBindings::new(Arc::new(
             crate::execution_history::WorkerExecutionHistory(store),
         ));
-        *bindings.local.write().unwrap() = Some(Arc::new(|_| {
+        let expected = root.clone();
+        *bindings.local.write().unwrap() = Some(Arc::new(move |scope| {
+            assert_eq!(scope, expected);
             Box::pin(async {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
-                    agent_control: Some(Arc::new(NoCallbacks)),
                     automation_control: None,
                 })
             })
         }));
+        let _child_guard = bindings
+            .bind(
+                &NodeAuth {
+                    node_id: "embedded".into(),
+                    token: "local".into(),
+                },
+                &child,
+                None,
+            )
+            .await
+            .unwrap();
         let _guard = bindings
             .bind(
                 &NodeAuth {

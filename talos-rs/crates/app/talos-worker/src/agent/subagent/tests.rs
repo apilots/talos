@@ -4,36 +4,6 @@ use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentRunCh
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentTurnFailed, AgentTurnRef, AgentTurnStarted,
 };
-pub(crate) struct NoCallbacks;
-impl AgentControl for NoCallbacks {
-    fn spawn(&self, _request: SpawnSubagentRequest) -> AgentControlFuture<'_, SubagentSpawnResult> {
-        panic!("unexpected reverse RPC")
-    }
-    fn send_message(
-        &self,
-        _request: SendSubagentMessageRequest,
-    ) -> AgentControlFuture<'_, SendMessageResult> {
-        panic!("unexpected reverse RPC")
-    }
-    fn interrupt(
-        &self,
-        _request: InterruptSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        panic!("unexpected reverse RPC")
-    }
-    fn follow_up(
-        &self,
-        _request: FollowUpSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        panic!("unexpected reverse RPC")
-    }
-    fn list(&self, _request: ListSubagentsRequest) -> AgentControlFuture<'_, AgentTreeSnapshot> {
-        panic!("unexpected reverse RPC")
-    }
-    fn wait(&self, _request: WaitSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        panic!("unexpected reverse RPC")
-    }
-}
 fn event(id: &str, sequence: u64, payload: AgentEventPayload) -> AgentEvent {
     AgentEvent {
         identity: AgentTurnRef::new(id, "turn-1"),
@@ -110,7 +80,6 @@ async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
         session,
         store: Arc::new(WorkerExecutionStore::open_current(&path).await.unwrap()),
         execution: None,
-        legacy: Arc::new(NoCallbacks),
     };
     let tree = AgentControl::list(
         &service,
@@ -172,7 +141,6 @@ async fn concurrent_waiters_observe_live_completion() {
         session,
         store: store.clone(),
         execution: None,
-        legacy: Arc::new(NoCallbacks),
     };
     let request = WaitSubagentRequest {
         caller: caller("root"),
@@ -251,6 +219,7 @@ fn registered(id: &str, parent: &str, path: &str, at: u64) -> ChildSession {
             parent: AgentTurnRef::new(parent, "turn-1"),
         },
         model_selection: None,
+        created_at: at,
         last_activity: at,
     }
 }
@@ -315,8 +284,8 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
     )
     .await
     .unwrap();
-    assert!(page.data.is_empty());
-    assert_eq!(page.next_cursor.as_deref(), Some("a"));
+    assert!(page.page.data.is_empty());
+    assert_eq!(page.page.next_cursor.as_deref(), Some("a"));
     let mut wrong = root.clone();
     wrong.workspace.user_id = "mallory".into();
     assert!(store
@@ -385,7 +354,6 @@ async fn caller_authorization_rejects_live_cancellation_before_terminal_commit()
         session,
         store,
         execution: None,
-        legacy: Arc::new(NoCallbacks),
     };
     service.authorize_caller(&caller("root")).await.unwrap();
     control
@@ -402,3 +370,6 @@ async fn caller_authorization_rejects_live_cancellation_before_terminal_commit()
         .await
         .is_err());
 }
+
+#[path = "snapshot_tests.rs"]
+mod snapshot_tests;

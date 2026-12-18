@@ -1080,10 +1080,11 @@ async fn remote_child_import_retries_and_fences_an_unadmitted_child() {
         agent_id: TEST_AGENT_ID.into(),
         model_selection: None,
         last_activity: 1,
+        created_at: 1,
     };
     for _ in 0..2 {
         remote
-            .import_subagents(root.clone(), vec![child.clone()], /*register*/ false)
+            .import_subagents(root.clone(), vec![child.clone()])
             .await
             .unwrap();
     }
@@ -1103,6 +1104,7 @@ async fn remote_child_import_retries_and_fences_an_unadmitted_child() {
         .session_subagents(root.clone(), page.clone())
         .await
         .unwrap()
+        .page
         .data
         .is_empty());
     let mut other = root.clone();
@@ -1112,12 +1114,12 @@ async fn remote_child_import_retries_and_fences_an_unadmitted_child() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
-    remote
-        .discard_subagent(root.clone(), child.subagent.clone())
+    journal
+        .discard_subagent(&root, &child.subagent)
         .await
         .unwrap();
     remote
-        .import_subagents(root.clone(), vec![child], /*register*/ false)
+        .import_subagents(root.clone(), vec![child])
         .await
         .unwrap();
     assert!(journal

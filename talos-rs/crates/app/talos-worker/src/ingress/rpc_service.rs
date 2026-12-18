@@ -2,8 +2,7 @@
 
 use super::*;
 use agent_protocol::generated_pb_codecs::{
-    decode_child_session, decode_subagent_page, decode_subagent_ref,
-    encode_subagent_page_result_infallible,
+    decode_child_session, decode_subagent_page, encode_subagent_page_result_infallible,
 };
 
 #[path = "rpc_queue.rs"]
@@ -83,26 +82,7 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
                         .into_iter()
                         .map(decode_child_session)
                         .collect::<TalosResult<Vec<_>>>()?,
-                    request.register,
-                )
-                .await
-        }
-        .await;
-        Ok(Response::new(empty_response(result)))
-    }
-    async fn discard_subagent(
-        &self,
-        request: Request<pb::DiscardSubagentRequest>,
-    ) -> Result<Response<pb::EmptyResponse>, Status> {
-        let request = request.into_inner();
-        let result = async {
-            let (auth, root) =
-                self.child_scope(request.auth, request.root, request.caller.as_ref())?;
-            self.execution
-                .discard_subagent(
-                    &auth,
-                    root,
-                    decode_subagent_ref(request.child.ok_or_else(invalid_request)?)?,
+                    /*register*/ false,
                 )
                 .await
         }

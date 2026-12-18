@@ -1,9 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
-use agent_protocol::{AgentInputParams, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
+use agent_protocol::{AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
 use talos_agent_api::{
     AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics, AgentStopReason,
-    AgentTurnRef, AgentUserContent, AgentUserInput,
+    AgentTurnRef, AgentUserInput,
 };
 use talos_error::{TalosError, TalosResult};
 use talos_store::profile::{
@@ -38,8 +38,6 @@ mod managed_wake;
 mod message_queue;
 mod rebuild;
 
-#[path = "service_subagent.rs"]
-mod subagent;
 #[path = "user_action_resume.rs"]
 mod user_action_resume;
 
@@ -87,12 +85,6 @@ struct TurnSubmission {
 }
 
 impl TurnService {
-    pub(crate) fn track_admission(
-        &self,
-    ) -> TalosResult<tokio_util::task::task_tracker::TaskTrackerToken> {
-        self.execution.track_admission()
-    }
-
     pub(crate) fn begin_execution_drain(&self) {
         self.execution.begin_delivery_drain();
     }

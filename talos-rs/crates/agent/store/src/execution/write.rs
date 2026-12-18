@@ -229,7 +229,7 @@ impl WorkerExecutionStore {
             sqlx::query(
                 "UPDATE child_sessions SET last_activity=MAX(last_activity, ?) WHERE session_id=?",
             )
-            .bind(last.occurred_at)
+            .bind(last.occurred_at.saturating_mul(1000))
             .bind(&session.session_id)
             .execute(&mut *tx)
             .await

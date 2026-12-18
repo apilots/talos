@@ -70,7 +70,6 @@ impl DesktopFixture {
                     sessions,
                     Arc::new(TestAttachments),
                 ),
-                agent_control: Arc::new(TestAgentControl),
                 automation_control: Arc::new(TestAutomationControl),
                 tool_images: NodeToolImageRpc::new(nodes.clone(), Arc::new(TestToolImages), 1024),
             },

@@ -67,7 +67,6 @@ message WorkerRpcCall {
     TalosRequest talos = 200;
     MessageQueueRequest message_queue = 135;
     ImportSubagentsRequest import_subagents = 136;
-    DiscardSubagentRequest discard_subagent = 137;
     SessionSubagentsRequest session_subagents = 138;
     ForkSessionHistoryRequest fork_session_history = 134;
     ReadSessionEventsRequest read_session_events = 128;

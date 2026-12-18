@@ -11,7 +11,7 @@ mod types;
 
 pub(crate) use agent_execution::AgentExecutionDriver;
 pub(crate) use agent_protocol::{completed_agent_user_input, completed_user_action_message};
-pub(crate) use service::{await_admission, QueueRoute, TurnService, WorkerPlacementAccepted};
+pub(crate) use service::{QueueRoute, TurnService, WorkerPlacementAccepted};
 pub(crate) use types::{PreparedTurnSubmission, StartTurnReservation, TurnRetryParams};
 
 pub(crate) use agent_protocol::{validate_active_turn_input, validate_user_input};

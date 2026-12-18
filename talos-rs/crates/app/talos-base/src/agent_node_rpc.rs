@@ -11,15 +11,13 @@ use talos_config::AgentNodeControlConfig;
 use talos_coordinator::CoordinatorImpl;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{Actor, AgentNodeRevocationHook, AgentNodeService};
-use talos_tools::{AgentControl, AutomationControl};
+use talos_tools::AutomationControl;
 use tokio_util::sync::CancellationToken;
 
 use tonic::{Request, Response, Status};
 
 use crate::agent_node_resources_rpc as resources;
-pub use resources::{
-    NodeAutomationControlRpc, NodeSessionDataRpc, NodeSubagentControlRpc, NodeToolImageRpc,
-};
+pub use resources::{NodeAutomationControlRpc, NodeSessionDataRpc, NodeToolImageRpc};
 #[path = "agent_node_connect.rs"]
 mod connect;
 #[path = "agent_desktop_rpc.rs"]
@@ -28,7 +26,6 @@ mod desktop;
 /// Existing resource owners shared by TLS ingress and in-process Worker bindings.
 pub struct NodeResourceServices {
     pub session_data: NodeSessionDataRpc,
-    pub agent_control: Arc<dyn AgentControl>,
     pub automation_control: Arc<dyn AutomationControl>,
     pub tool_images: NodeToolImageRpc,
 }
@@ -39,7 +36,6 @@ pub struct NodeRpcServer {
     nodes: AgentNodeService,
     auth_service: Arc<dyn AuthService>,
     session_data: NodeSessionDataRpc,
-    subagent_control: NodeSubagentControlRpc,
     automation_control: NodeAutomationControlRpc,
     tool_images: NodeToolImageRpc,
     remote_publisher: RemoteNodePublisher,
@@ -59,7 +55,6 @@ impl NodeRpcServer {
     ) -> TalosResult<Self> {
         let NodeResourceServices {
             session_data,
-            agent_control,
             automation_control,
             tool_images,
         } = resources;
@@ -82,7 +77,6 @@ impl NodeRpcServer {
                 error,
             )
         })?;
-        let subagent_control = NodeSubagentControlRpc::new(session_data.clone(), agent_control);
         let automation_control =
             NodeAutomationControlRpc::new(session_data.clone(), automation_control);
         Ok(Self {
@@ -91,7 +85,6 @@ impl NodeRpcServer {
             nodes,
             auth_service,
             session_data,
-            subagent_control,
             automation_control,
             tool_images,
             remote_publisher,
@@ -136,10 +129,6 @@ impl NodeRpcServer {
             pb::agent_node_management_server::AgentNodeManagementServer::new(management);
         let session_data =
             pb::agent_session_data_rpc_server::AgentSessionDataRpcServer::new(self.session_data);
-        let subagent_control =
-            pb::agent_subagent_control_rpc_server::AgentSubagentControlRpcServer::new(
-                self.subagent_control,
-            );
         let tool_images =
             pb::agent_tool_image_rpc_server::AgentToolImageRpcServer::new(self.tool_images);
         let automation_control =
@@ -150,7 +139,6 @@ impl NodeRpcServer {
             .add_service(management)
             .add_service(desktop)
             .add_service(session_data)
-            .add_service(subagent_control)
             .add_service(automation_control)
             .add_service(tool_images);
         if let Some(adapter) = self.worker_adapter {

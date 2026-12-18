@@ -27,12 +27,7 @@ use talos_logging::LogGuard;
 #[cfg(feature = "server")]
 use talos_service::AgentNodeService;
 use talos_service::{TalosService, TimelineEventService};
-use talos_tools::{AgentControl, AgentControlFuture};
-use talos_types::{
-    AgentTreeSnapshot, FollowUpSubagentRequest, InterruptSubagentRequest, ListSubagentsRequest,
-    SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest, SubagentSnapshot,
-    SubagentSpawnResult, WaitSubagentRequest,
-};
+
 pub use talos_upgrade::{ClientAccess, LocalProduct};
 use tracing::info;
 
@@ -164,8 +159,6 @@ pub struct TalosApplicationRuntime {
     #[cfg(feature = "server")]
     pub(crate) attachment_reader: Arc<dyn agent_protocol::AttachmentReader>,
     #[cfg(feature = "server")]
-    pub(crate) agent_control: Arc<dyn talos_tools::AgentControl>,
-    #[cfg(feature = "server")]
     pub(crate) automation_control: Arc<dyn talos_tools::AutomationControl>,
     #[cfg(feature = "server")]
     pub(crate) tool_image_store: Arc<dyn talos_tools::ToolImageStore>,
@@ -177,51 +170,6 @@ impl TalosApplicationRuntime {
     /// Stable management identity for authenticated Connect and Relay.
     pub fn host_id(&self) -> &str {
         &self.host_id
-    }
-}
-
-struct ApplicationAgentControl {
-    service: Arc<TalosService>,
-}
-
-impl ApplicationAgentControl {
-    fn new(service: Arc<TalosService>) -> Self {
-        Self { service }
-    }
-}
-
-impl AgentControl for ApplicationAgentControl {
-    fn spawn(&self, request: SpawnSubagentRequest) -> AgentControlFuture<'_, SubagentSpawnResult> {
-        Box::pin(async move { self.service.spawn_subagent(request).await })
-    }
-
-    fn send_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> AgentControlFuture<'_, SendMessageResult> {
-        Box::pin(async move { self.service.send_subagent_message(request).await })
-    }
-
-    fn wait(&self, request: WaitSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async move { self.service.wait_subagent(request).await })
-    }
-
-    fn interrupt(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async move { self.service.interrupt_subagent(request).await })
-    }
-
-    fn follow_up(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async move { self.service.follow_up_subagent(request).await })
-    }
-
-    fn list(&self, request: ListSubagentsRequest) -> AgentControlFuture<'_, AgentTreeSnapshot> {
-        Box::pin(async move { self.service.list_subagents(request).await })
     }
 }
 

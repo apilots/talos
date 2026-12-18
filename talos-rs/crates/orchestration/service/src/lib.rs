@@ -24,8 +24,6 @@ mod service;
 #[cfg(feature = "product")]
 mod session;
 #[cfg(feature = "product")]
-mod subagent;
-#[cfg(feature = "product")]
 mod timeline;
 #[cfg(feature = "product")]
 pub mod turn;

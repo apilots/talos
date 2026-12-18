@@ -257,7 +257,6 @@ async fn prepare_registered_worker(
         TalosWorkerResources {
             attachment_reader: shared_resources.clone(),
             tool_image_store: shared_resources.clone(),
-            agent_control: Some(shared_resources.clone()),
             automation_control: Some(shared_resources),
         },
         talos_types::BrowserHostKind::Native,

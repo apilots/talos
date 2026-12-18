@@ -23,6 +23,17 @@ impl TalosService {
                 .write_owned()
                 .await;
             self.sessions.ensure_execution_supported(session_id).await?;
+            let removed = self
+                .sessions
+                .execution_node_permanently_removed(&session)
+                .await?;
+            if !removed {
+                self.connect_selected_computer(actor, &session.execution_node_id)
+                    .await?;
+                self.sessions
+                    .refresh_child_directory(&session, None)
+                    .await?;
+            }
             let mut tree = self
                 .sessions
                 .list_subagent_tree_records(session_id.into(), None)
@@ -40,10 +51,6 @@ impl TalosService {
                 leases.extend(self.turns.pin_session(&child.id)?);
             }
             tree.push(session.clone());
-            let removed = self
-                .sessions
-                .execution_node_permanently_removed(&session)
-                .await?;
             if !removed && ownership.is_some() {
                 for record in &tree {
                     self.turns.preflight_projected_turn(record).await?;
@@ -61,8 +68,6 @@ impl TalosService {
                 }
                 return Ok((session, (guard, leases)));
             }
-            self.connect_selected_computer(actor, &session.execution_node_id)
-                .await?;
             // Settle the entire tree before retiring any source. Retire exactly
             // the history we settled, even if another peer has since run a Turn.
             let mut prepared = Vec::with_capacity(tree.len());
@@ -102,8 +107,12 @@ impl TalosService {
                 "Session has a nonterminal Turn and cannot be deleted.",
             ));
         }
-        self.subagents
-            .ensure_tree_locally_inactive(session_id)
-            .await
+        if self.sessions.has_active_subagent_turn(session_id).await? {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ActiveTurnRunning,
+                format!("session tree '{session_id}' has an active subagent turn"),
+            ));
+        }
+        Ok(())
     }
 }

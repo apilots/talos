@@ -50,6 +50,16 @@ impl AgentExecutionDriver {
                 page.has_more = page.next_cursor.offset < end;
                 page.active_turn = None;
             }
+            // A lost Spawn response must replay directory discovery before cursor advance.
+            // Resolve identities from the Worker tree, never from untrusted tool content.
+            if cutoff.is_none() {
+                let spawned = spawned_children(&page.events);
+                if !spawned.is_empty() {
+                    self.sessions
+                        .refresh_child_directory(&record, Some(spawned))
+                        .await?;
+                }
+            }
             let more = page.has_more;
             let commit = self
                 .execution_store
@@ -144,4 +154,32 @@ impl AgentExecutionDriver {
             .clone()
             .context("Worker execution has not yet published a settlement"))
     }
+}
+
+fn spawned_children(
+    events: &[agent_protocol::AgentCommittedEvent],
+) -> std::collections::HashSet<&str> {
+    use talos_agent_api::AgentMessageBlockContent;
+    use talos_types::{CollaborationToolResult, TalosContentItem};
+
+    let mut ids = std::collections::HashSet::new();
+    for fact in events {
+        let AgentEventPayload::MessageCompleted(message) = &fact.event.payload else {
+            continue;
+        };
+        for block in &message.blocks {
+            let AgentMessageBlockContent::ToolResult(tool) = &block.content else {
+                continue;
+            };
+            for item in &tool.content {
+                if let TalosContentItem::SubagentResult {
+                    result: CollaborationToolResult::SpawnAgent(spawn),
+                } = item
+                {
+                    ids.insert(spawn.subagent.session_id.as_str());
+                }
+            }
+        }
+    }
+    ids
 }

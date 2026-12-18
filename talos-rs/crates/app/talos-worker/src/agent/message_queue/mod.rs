@@ -87,7 +87,7 @@ impl WorkerExecution {
             let mut pending = state.pending.lock().await;
             worker.authorize_queue(&auth, &context.session)?;
             if let Some((binding, _)) = &pending.source {
-                worker.check_queue_binding(&auth, &context.session, binding)?;
+                worker.check_session_binding(&auth, &context.session, binding)?;
             }
             if let Some(store) = &worker.execution_store {
                 if store.is_retired(&id).await? {

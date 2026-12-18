@@ -31,6 +31,7 @@ fn child(root: &SessionRecord, row: &SessionRecord) -> TalosResult<ChildSession>
         agent_id: row.agent_id.clone(),
         model_selection: row.conf.model_selection.clone(),
         last_activity: row.last_activity,
+        created_at: row.created_at,
     })
 }
 
@@ -81,8 +82,7 @@ impl SessionService {
                 .iter()
                 .map(|r| child(&root, r))
                 .collect::<TalosResult<Vec<_>>>()?;
-            self.import_children(&root, children, /*register*/ false)
-                .await?;
+            self.import_children(&root, children).await?;
         }
         // The Worker persists the import fence. Eviction only repeats the directory check.
         let mut imported = self
@@ -105,35 +105,12 @@ impl SessionService {
         &self,
         root: &SessionRecord,
         children: Vec<ChildSession>,
-        register: bool,
     ) -> TalosResult<()> {
         let scope = self.child_scope(root).await?;
         self.coordinator
             .session_harness(&scope)
             .await?
-            .import_subagents(scope, children, register)
-            .await
-    }
-
-    pub(crate) async fn register_child(
-        &self,
-        root: &SessionRecord,
-        row: &SessionRecord,
-    ) -> TalosResult<()> {
-        self.import_children(root, vec![child(root, row)?], /*register*/ true)
-            .await
-    }
-
-    pub(crate) async fn discard_child(
-        &self,
-        root: &SessionRecord,
-        row: &SessionRecord,
-    ) -> TalosResult<()> {
-        let scope = self.child_scope(root).await?;
-        self.coordinator
-            .session_harness(&scope)
-            .await?
-            .discard_subagent(scope, child(root, row)?.subagent)
+            .import_subagents(scope, children)
             .await
     }
 
@@ -144,10 +121,94 @@ impl SessionService {
     ) -> TalosResult<talos_types::SessionSubagentsResponse> {
         let scope = self.child_scope(root).await?;
         self.ensure_child_sessions(root).await?;
-        self.coordinator
+        let agent_protocol::ChildPage { page, children } = self
+            .coordinator
             .session_harness(&scope)
             .await?
-            .session_subagents(scope, request)
-            .await
+            .session_subagents(scope.clone(), request)
+            .await?;
+        if !page
+            .data
+            .iter()
+            .map(|item| &item.subagent)
+            .eq(children.iter().map(|child| &child.subagent))
+        {
+            return Err(TalosError::internal(
+                "Worker child page identities do not match.",
+            ));
+        }
+        let children = children
+            .into_iter()
+            .map(|item| {
+                let source = talos_types::talos::SessionSource::system();
+                SessionRecord {
+                    id: item.subagent.session_id,
+                    agent_id: item.agent_id,
+                    tree_identity: SessionTreeIdentity::Subagent {
+                        tree_root_session_id: root.id.clone(),
+                        parent: item.subagent.parent,
+                        path: item.subagent.path,
+                    },
+                    source_type: source.source_type,
+                    source_provider: source.source_provider,
+                    channel_id: None,
+                    thread_id: None,
+                    conf: talos_types::SessionConf {
+                        model_selection: item.model_selection,
+                        user_permission_mode: root.conf.user_permission_mode,
+                    },
+                    created_at: item.created_at,
+                    last_activity: item.last_activity,
+                    title: DEFAULT_SESSION_TITLE.into(),
+                    message_count: 0,
+                    latest_turn_seq: 0,
+                    memory_processed_until_event_seq: 0,
+                    usage: Default::default(),
+                    pinned: false,
+                    ..root.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        self.session_store
+            .project_child_sessions(root, &scope.workspace.user_id, &children)
+            .await?;
+        Ok(page)
+    }
+
+    pub(crate) async fn refresh_child_directory(
+        &self,
+        row: &SessionRecord,
+        mut pending: Option<HashSet<&str>>,
+    ) -> TalosResult<()> {
+        let root = self.tree_root(row).await?;
+        let mut cursor = None;
+        loop {
+            let page = self
+                .session_subagents(
+                    &root,
+                    talos_types::SessionSubagentsRequest {
+                        session_id: root.id.clone(),
+                        cursor,
+                        limit: Some(100),
+                    },
+                )
+                .await?;
+            if let Some(ids) = pending.as_mut() {
+                for item in page.data {
+                    ids.remove(item.subagent.session_id.as_str());
+                }
+                if ids.is_empty() {
+                    return Ok(());
+                }
+            }
+            let Some(next) = page.next_cursor else {
+                return Ok(());
+            };
+            cursor = Some(next);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "child_sessions_tests.rs"]
+mod tests;

@@ -202,7 +202,7 @@ impl WorkerExecution {
         self.session_gate.ensure_current(binding).is_ok()
     }
 
-    pub(crate) fn check_queue_binding(
+    pub(crate) fn check_session_binding(
         &self,
         auth: &NodeAuth,
         session: &agent_protocol::AgentSessionContext,
@@ -421,7 +421,7 @@ impl WorkerExecution {
         self
     }
 
-    fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
+    pub(crate) fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
         self.router.harness(agent_id)
     }
 
@@ -452,6 +452,30 @@ impl WorkerExecution {
         } else {
             Ok(None)
         }
+    }
+
+    pub(crate) fn child_parent(
+        &self,
+        auth: &NodeAuth,
+        caller: &agent_protocol::AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        let binding = self.session_gate.active_binding(&caller.session_id)?;
+        self.check_session_binding(auth, caller, &binding)?;
+        if binding.peer != peer {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(binding)
+    }
+
+    pub(crate) fn subagent_depth(&self) -> usize {
+        self.config
+            .read()
+            .expect("Worker config lock")
+            .agent
+            .subagent_admission
+            .max_depth
+            .get()
     }
 
     pub(crate) fn active_caller_peer(

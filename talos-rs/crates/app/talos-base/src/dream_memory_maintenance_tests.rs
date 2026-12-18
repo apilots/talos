@@ -305,7 +305,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         talos_worker::TalosWorkerResources {
             attachment_reader: file_service.clone(),
             tool_image_store: Arc::new(crate::tool_images::ToolImages(file_service.clone())),
-            agent_control: None,
             automation_control: None,
         },
     )
@@ -325,7 +324,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
                 Ok(talos_worker::TalosWorkerResources {
                     attachment_reader: files.clone(),
                     tool_image_store: Arc::new(crate::tool_images::ToolImages(files)),
-                    agent_control: None,
                     automation_control: None,
                 })
             })

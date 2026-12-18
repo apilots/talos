@@ -25,7 +25,6 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
         talos_worker::TalosWorkerResources {
             attachment_reader: Arc::new(TestAttachments),
             tool_image_store: Arc::new(TestToolImages),
-            agent_control: None,
             automation_control: None,
         },
     )

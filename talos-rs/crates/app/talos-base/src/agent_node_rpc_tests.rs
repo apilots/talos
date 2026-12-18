@@ -13,12 +13,8 @@ use talos_error::TalosResult;
 use talos_llm_provider::{Attachment, AttachmentKind};
 use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore};
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
-use talos_tools::{AgentControl, AgentControlFuture, ToolImageStore};
-use talos_types::{
-    AgentTreeSnapshot, FileInfo, FileScope, FollowUpSubagentRequest, InterruptSubagentRequest,
-    ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest,
-    SubagentSnapshot, SubagentSpawnResult, WaitSubagentRequest,
-};
+use talos_tools::ToolImageStore;
+use talos_types::{FileInfo, FileScope};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
@@ -38,37 +34,6 @@ impl talos_tools::AutomationControl for TestAutomationControl {
                 "Automation is not installed in this resource-only fixture",
             ))
         })
-    }
-}
-
-struct TestAgentControl;
-
-impl AgentControl for TestAgentControl {
-    fn spawn(&self, _: SpawnSubagentRequest) -> AgentControlFuture<'_, SubagentSpawnResult> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn send_message(
-        &self,
-        _: SendSubagentMessageRequest,
-    ) -> AgentControlFuture<'_, SendMessageResult> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn wait(&self, _: WaitSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn interrupt(&self, _: InterruptSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn follow_up(&self, _: FollowUpSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn list(&self, _: ListSubagentsRequest) -> AgentControlFuture<'_, AgentTreeSnapshot> {
-        Box::pin(async { Ok(AgentTreeSnapshot { children: vec![] }) })
     }
 }
 
@@ -350,7 +315,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         .unwrap(),
         NodeResourceServices {
             session_data,
-            agent_control: Arc::new(TestAgentControl),
             automation_control: Arc::new(TestAutomationControl),
             tool_images: NodeToolImageRpc::new(nodes.clone(), Arc::new(TestToolImages), 1024),
         },
@@ -461,20 +425,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     .await
     .unwrap();
     assert_eq!(attachments[0].bytes, bytes::Bytes::from_static(b"content"));
-    assert!(AgentControl::list(
-        &talos_worker::WorkerSessionResources::new(resources.clone()),
-        ListSubagentsRequest {
-            caller: talos_types::AgentCaller {
-                session_id: "session-1".into(),
-                turn_id: "turn-1".into(),
-                agent_id: "talos".into(),
-            },
-        },
-    )
-    .await
-    .unwrap()
-    .children
-    .is_empty());
     let files = ToolImageStore::save(
         &talos_worker::WorkerSessionResources::new(resources.clone()),
         "ignored-by-wire",

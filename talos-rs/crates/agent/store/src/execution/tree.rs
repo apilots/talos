@@ -98,11 +98,12 @@ impl WorkerExecutionStore {
             String,
             Option<String>,
             i64,
+            i64,
             bool,
             String,
             String,
         );
-        let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.agent_id,c.parent_json,c.model_json,c.last_activity,
+        let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.agent_id,c.parent_json,c.model_json,c.created_at,c.last_activity,
             s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id FROM child_sessions c LEFT JOIN sessions s ON c.session_id=s.session_id
             WHERE c.root_id=? AND (? IS NULL OR c.agent_path=?) ORDER BY c.last_activity DESC,c.session_id ASC LIMIT ?")
             .bind(root).bind(path.map(AgentPath::as_str)).bind(path.map(AgentPath::as_str)).bind(limit.map_or(-1,|n|n as i64))
@@ -115,6 +116,7 @@ impl WorkerExecutionStore {
                     agent_id,
                     parent,
                     model,
+                    created_at,
                     last_activity,
                     active,
                     user,
@@ -133,6 +135,7 @@ impl WorkerExecutionStore {
                             },
                             agent_id,
                             model_selection: model.as_deref().map(decode).transpose()?,
+                            created_at: created_at as u64,
                             last_activity: last_activity as u64,
                         },
                         active,
@@ -278,6 +281,7 @@ impl WorkerExecutionStore {
         {
             return Err(TalosError::authorization_denied());
         }
+        let at = at.saturating_mul(1000);
         let child = ChildSession {
             subagent: SubagentRef {
                 session_id: session.session_id.clone(),
@@ -286,6 +290,7 @@ impl WorkerExecutionStore {
             },
             agent_id: session.agent_id.clone(),
             model_selection: Some(context.model_selection.clone()),
+            created_at: at.max(0) as u64,
             last_activity: at.max(0) as u64,
         };
         register(tx, session, tree_root_session_id, &child).await?;
@@ -376,8 +381,8 @@ async fn register(
     }
     let result = sqlx::query(
         "INSERT INTO child_sessions(session_id,root_id,agent_path,agent_id,user_id,workspace_id,
-            parent_json,model_json,last_activity)
-         VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET session_id=excluded.session_id
+            parent_json,model_json,created_at,last_activity)
+         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET session_id=excluded.session_id
          WHERE root_id=excluded.root_id AND agent_path=excluded.agent_path AND agent_id=excluded.agent_id
            AND user_id=excluded.user_id AND workspace_id=excluded.workspace_id AND parent_json=excluded.parent_json",
     )
@@ -389,6 +394,7 @@ async fn register(
     .bind(&scope.workspace.workspace_id)
     .bind(encode(&sub.parent)?)
     .bind(child.model_selection.as_ref().map(encode).transpose()?)
+    .bind(i64::try_from(child.created_at).map_err(|_| conflict())?)
     .bind(i64::try_from(child.last_activity).map_err(|_| conflict())?)
     .execute(&mut **tx)
     .await

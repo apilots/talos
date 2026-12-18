@@ -212,6 +212,7 @@ impl SessionService {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn create_subagent_session(
         &self,
         params: CreateSessionParams,
@@ -404,16 +405,6 @@ impl SessionService {
         self.session_store.get_session_record(session_id).await
     }
 
-    pub(crate) async fn get_subagent_record(
-        &self,
-        tree_root_session_id: &str,
-        agent_path: &talos_types::AgentPath,
-    ) -> TalosResult<Option<SessionRecord>> {
-        self.session_store
-            .get_subagent_record(tree_root_session_id, agent_path)
-            .await
-    }
-
     pub(crate) async fn list_subagent_tree_records(
         &self,
         tree_root_session_id: String,
@@ -517,6 +508,7 @@ impl SessionService {
         self.session_store.delete_session_tree(session_id).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn delete_subagent_session(&self, record: SessionRecord) -> TalosResult<bool> {
         let session_id = &record.id;
         if !matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
@@ -615,20 +607,11 @@ impl SessionService {
         SessionConfigOverridePolicy::validate_conf(&conf)?;
         Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
         let selection = conf.model_selection.get_or_insert(effective_selection);
-        let model = Self::resolve_catalog_selection(&params.target_agent, catalog, selection)?;
-        // An explicit child override inherits the selected Kernel model's default.
-        // Native Agents own their reasoning options.
-        if matches!(tree_identity, SessionTreeIdentity::Subagent { .. })
-            && params
-                .conf
-                .is_some_and(|patch| patch.model_selection.is_some())
-            && selection.reasoning_effort.is_none()
-        {
-            if let Some(model) = model {
-                selection.reasoning_effort = model.selection_capabilities.default_reasoning_effort;
-                selection.resolve_reasoning(&model)?;
-            }
-        }
+        talos_types::ModelListResponse::resolve_catalog_selection(
+            &params.target_agent,
+            catalog,
+            selection,
+        )?;
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {
@@ -700,7 +683,11 @@ impl SessionService {
                     .await?;
                 Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
                 if let Some(selection) = &conf.model_selection {
-                    Self::resolve_catalog_selection(&record.agent_id, catalog, selection)?;
+                    talos_types::ModelListResponse::resolve_catalog_selection(
+                        &record.agent_id,
+                        catalog,
+                        selection,
+                    )?;
                 }
             }
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);

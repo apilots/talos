@@ -8,13 +8,11 @@ use talos_store::profile::ProfileStore;
 use talos_store::project::ProjectStore;
 use talos_store::session::{AgentExecutionStore, SessionRecord, SessionStore};
 use talos_types::{
-    AgentTreeSnapshot, FollowUpSubagentRequest, InterruptSubagentRequest, ListSubagentsRequest,
     MessageQueue, MessageQueueAddRequest, MessageQueueDeleteRequest, MessageQueueListRequest,
     MessageQueueReorderRequest, MessageQueueStartRequest, MessageQueueUpdateRequest,
-    OptionalCurrentDirectoryPatch, RetryTurnRequest as SharedRetryTurnRequest, SendMessageResult,
-    SendSubagentMessageRequest, SessionConfigOverridePolicy, SessionInfo, SessionListRequest,
-    SessionPatch, SpawnSubagentRequest, StartTurnRequest, StartTurnResponse, SubagentSnapshot,
-    SubagentSpawnResult, TalosConfig, WaitSubagentRequest,
+    OptionalCurrentDirectoryPatch, RetryTurnRequest as SharedRetryTurnRequest,
+    SessionConfigOverridePolicy, SessionInfo, SessionListRequest, SessionPatch, StartTurnRequest,
+    StartTurnResponse, TalosConfig,
 };
 
 use super::types::ServiceResult;
@@ -22,7 +20,6 @@ use crate::access::{CreateSessionRequest, ResourceAccessService};
 use crate::file::FileService;
 use crate::project::ProjectService;
 use crate::session::SessionService;
-use crate::subagent::SubagentService;
 use crate::turn::{StartTurnReservation, TurnRetryParams, TurnService};
 use crate::{
     AccountService, Actor, ProfileService, SessionHistoryService, TimelineEventService,
@@ -104,7 +101,6 @@ pub struct TalosService {
     history: SessionHistoryService,
     #[cfg(test)]
     message_queue: crate::SessionMessageQueueService,
-    subagents: SubagentService,
     pub files: Arc<FileService>,
     execution_gate: Arc<agent_protocol::NodeAdmissionGates>,
     native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::native_jobs::NativeJobService>>>,
@@ -213,12 +209,6 @@ impl TalosService {
         )
         .with_managed_workers(nodes.clone());
         let history = SessionHistoryService::new(event_service.clone());
-        let subagents = SubagentService::new(
-            sessions.clone(),
-            Arc::new(turns.clone()),
-            event_service.clone(),
-        );
-
         Self {
             product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
                 base_config.source_path(),
@@ -260,7 +250,6 @@ impl TalosService {
             history,
             #[cfg(test)]
             message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
-            subagents,
             files,
             execution_gate,
         }
@@ -400,14 +389,24 @@ impl TalosService {
         self.sessions.session_subagents(&root, request).await
     }
 
+    async fn prepare_history_read(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
+        let session = self.access.load_history_session(actor, session_id).await?;
+        if matches!(
+            session.tree_identity,
+            talos_types::SessionTreeIdentity::Subagent { .. }
+        ) && self.sessions.supports_worker_execution(&session.id).await?
+        {
+            self.prepare_worker_timeline_read(&session).await?;
+        }
+        Ok(())
+    }
+
     pub async fn get_session_history(
         &self,
         actor: &Actor,
         request: talos_types::SessionHistoryRequest,
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        let _session = self
-            .access
-            .load_history_session(actor, &request.session_id)
+        self.prepare_history_read(actor, &request.session_id)
             .await?;
         self.history
             .read_sorted(
@@ -424,7 +423,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        let _session = self.access.load_history_session(actor, session_id).await?;
+        self.prepare_history_read(actor, session_id).await?;
         self.events.read_active_turn(session_id).await
     }
 
@@ -679,54 +678,6 @@ impl TalosService {
     ) -> ServiceResult<StartTurnResponse> {
         self.submit_start_turn(actor, source, request, idempotency_key)
             .await
-    }
-
-    /// Starts one child Session owned by the caller's active parent turn.
-    pub async fn spawn_subagent(
-        &self,
-        request: SpawnSubagentRequest,
-    ) -> ServiceResult<SubagentSpawnResult> {
-        self.subagents.spawn(request).await
-    }
-
-    /// Sends a message to one authorized running child Turn.
-    pub async fn send_subagent_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> ServiceResult<SendMessageResult> {
-        self.subagents.send_message(request).await
-    }
-
-    /// Waits until one selected child reaches a terminal state or the timeout expires.
-    pub async fn wait_subagent(
-        &self,
-        request: WaitSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.wait(request).await
-    }
-
-    /// Requests cancellation of one authorized descendant Session.
-    pub async fn interrupt_subagent(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.interrupt(request).await
-    }
-
-    /// Starts another turn in an idle authorized descendant Session.
-    pub async fn follow_up_subagent(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.follow_up(request).await
-    }
-
-    /// Lists the complete Agent tree rooted at the caller's collaboration root.
-    pub async fn list_subagents(
-        &self,
-        request: ListSubagentsRequest,
-    ) -> ServiceResult<AgentTreeSnapshot> {
-        self.subagents.list(request).await
     }
 
     async fn submit_retry(

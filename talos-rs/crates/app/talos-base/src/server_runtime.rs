@@ -259,7 +259,6 @@ pub(super) async fn start_server_after_startup(
                 runtime.remote_publisher.clone(),
                 agent_node_rpc::NodeResourceServices {
                     session_data,
-                    agent_control: runtime.agent_control.clone(),
                     automation_control: runtime.automation_control.clone(),
                     tool_images: agent_node_rpc::NodeToolImageRpc::new(
                         nodes.clone(),

@@ -3,7 +3,6 @@
 use super::*;
 use agent_protocol::generated_pb_codecs::{
     decode_subagent_page_result, encode_child_session_infallible, encode_subagent_page,
-    encode_subagent_ref_infallible,
 };
 
 impl AgentHarness for RemoteAgentClient {
@@ -11,7 +10,6 @@ impl AgentHarness for RemoteAgentClient {
         &self,
         root: AgentSessionContext,
         children: Vec<agent_protocol::ChildSession>,
-        register: bool,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
             self.check_agent(&root.agent_id)?;
@@ -19,7 +17,6 @@ impl AgentHarness for RemoteAgentClient {
                 auth: Some(node_pb::encode_auth(self.auth.clone())),
                 caller: Some(self.execution_caller(&root, None, None)),
                 root: Some(harness_pb::encode_session_context(root)),
-                register,
                 children: children
                     .into_iter()
                     .map(encode_child_session_infallible)
@@ -35,34 +32,11 @@ impl AgentHarness for RemoteAgentClient {
             decode_empty(response)
         })
     }
-    fn discard_subagent(
-        &self,
-        root: AgentSessionContext,
-        child: talos_types::SubagentRef,
-    ) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(async move {
-            self.check_agent(&root.agent_id)?;
-            let request = pb::DiscardSubagentRequest {
-                auth: Some(node_pb::encode_auth(self.auth.clone())),
-                caller: Some(self.execution_caller(&root, None, None)),
-                root: Some(harness_pb::encode_session_context(root)),
-                child: Some(encode_subagent_ref_infallible(child)),
-            };
-            let wait = Duration::from_secs(30);
-            let response = rpc_response(
-                self.transport.discard_subagent(rpc_request(request, wait)),
-                wait,
-            )
-            .await?
-            .into_inner();
-            decode_empty(response)
-        })
-    }
     fn session_subagents(
         &self,
         root: AgentSessionContext,
         page: talos_types::SessionSubagentsRequest,
-    ) -> AgentFuture<'_, AgentResult<talos_types::SessionSubagentsResponse>> {
+    ) -> AgentFuture<'_, AgentResult<agent_protocol::ChildPage>> {
         Box::pin(async move {
             self.check_agent(&root.agent_id)?;
             let request = pb::SessionSubagentsRequest {

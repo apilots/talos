@@ -10,7 +10,6 @@ import "memory.proto";
 service AgentHarnessRpc {
   rpc MessageQueue(MessageQueueRequest) returns (MessageQueueResponse);
   rpc ImportSubagents(ImportSubagentsRequest) returns (EmptyResponse);
-  rpc DiscardSubagent(DiscardSubagentRequest) returns (EmptyResponse);
   rpc SessionSubagents(SessionSubagentsRequest) returns (SessionSubagentsResponse);
   rpc ForkSessionHistory(ForkSessionHistoryRequest) returns (ForkSessionHistoryResponse);
   rpc ReadSessionEvents(ReadSessionEventsRequest) returns (ReadSessionEventsResponse);
@@ -201,16 +200,16 @@ enum TurnCommandStatus {
   TURN_COMMAND_STATUS_FAILED_NO_FIRST_EVENT = 4;
 }
 
-message ImportSubagentsRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; repeated ChildSession children = 4; bool register = 5; }
+message ImportSubagentsRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; repeated ChildSession children = 4; }
 
-message DiscardSubagentRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; SubagentRef child = 4; }
 
 message SessionSubagentsRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; SubagentPage page = 4; }
 
-message ChildSession { SubagentRef subagent = 1; string agent_id = 2; ModelSelection model_selection = 3; uint64 last_activity = 4; }
+message ChildSession { SubagentRef subagent = 1; string agent_id = 2; ModelSelection model_selection = 3; uint64 last_activity = 4; uint64 created_at = 5; }
 message SubagentPage { string session_id = 1; optional string cursor = 2; optional uint64 limit = 3; }
 message SessionSubagentsResponse { oneof result { SubagentPageResult page = 1; Failure failure = 2; } }
-message SubagentPageResult { repeated SessionSubagent data = 1; optional string next_cursor = 2; }
+message SubagentPageResult { PublicSubagentPage page = 1; repeated ChildSession children = 2; }
+message PublicSubagentPage { repeated SessionSubagent data = 1; optional string next_cursor = 2; }
 message SessionSubagent { SubagentRef subagent = 1; ModelSelection model_selection = 2; SessionSubagentStatus status = 3; int64 status_at = 4; }
 enum SessionSubagentStatus {
   SESSION_SUBAGENT_STATUS_UNSPECIFIED = 0;

@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[cfg(feature = "server")]
 use agent_pb as pb;
 #[cfg(feature = "server")]
-use agent_protocol::{generated_pb_codecs as gen, node_pb, resources_pb};
+use agent_protocol::{generated_pb_codecs as gen, node_pb};
 #[cfg(feature = "server")]
 use agent_protocol::{AttachmentReader, TurnFileScope};
 #[cfg(feature = "server")]
@@ -20,7 +20,7 @@ use talos_llm_provider::{Attachment, AttachmentKind};
 use talos_service::AgentNodeService;
 use talos_store::session::{SessionRecord, SessionStore};
 #[cfg(feature = "server")]
-use talos_tools::{AgentControl, ToolImageStore};
+use talos_tools::ToolImageStore;
 #[cfg(feature = "server")]
 use tonic::{Request, Response, Status};
 
@@ -35,14 +35,9 @@ mod automation;
 #[path = "agent_resource_images.rs"]
 mod images;
 #[cfg(feature = "server")]
-#[path = "agent_resource_subagents.rs"]
-mod subagents;
-#[cfg(feature = "server")]
 pub use automation::NodeAutomationControlRpc;
 #[cfg(feature = "server")]
 pub use images::NodeToolImageRpc;
-#[cfg(feature = "server")]
-pub use subagents::NodeSubagentControlRpc;
 
 /// Serves the control-plane-owned dependencies used by a remote Kernel. The
 /// node lease is checked against the persisted Session before any owner runs.

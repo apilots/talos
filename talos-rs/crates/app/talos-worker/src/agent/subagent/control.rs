@@ -7,7 +7,7 @@ use talos_types::{AgentUserContent, AgentUserInput};
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 
 impl SubagentService {
-    fn execution(
+    pub(super) fn execution(
         &self,
         caller: &AgentCaller,
     ) -> TalosResult<(Arc<crate::WorkerRpcHost>, &NodeAuth, String)> {

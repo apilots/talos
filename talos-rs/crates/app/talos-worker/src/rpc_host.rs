@@ -30,6 +30,26 @@ impl WorkerRpcHost {
         Arc::new(move |auth, session| bind(auth, session, None))
     }
 
+    pub(crate) fn child_resources(
+        &self,
+        peer: String,
+        turn_id: String,
+        project_id: Option<String>,
+    ) -> crate::ingress::LocalResourceBinder {
+        let bind = self.binder.clone();
+        Arc::new(move |auth, session| {
+            let caller = agent_pb::CoordinatorCallContext {
+                coordinator_id: peer.clone(),
+                session: Some(agent_protocol::harness_pb::encode_session_context(
+                    session.clone(),
+                )),
+                turn_id: Some(turn_id.clone()),
+                project_id: project_id.clone(),
+            };
+            bind(auth, session, Some(&caller))
+        })
+    }
+
     pub fn adapter(&self) -> AgentHarnessRpcAdapter {
         AgentHarnessRpcAdapter::new(self.execution.clone())
             .with_resource_binder(self.binder.clone())
@@ -220,7 +240,6 @@ pub(crate) mod tests {
             crate::TalosWorkerResources {
                 attachment_reader: Arc::new(UnusedFiles),
                 tool_image_store: Arc::new(UnusedFiles),
-                agent_control: None,
                 automation_control: None,
             },
         )
@@ -262,7 +281,6 @@ pub(crate) mod tests {
                 crate::TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
-                    agent_control: None,
                     automation_control: None,
                 },
             )

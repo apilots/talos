@@ -390,6 +390,15 @@ impl SessionGate {
         Ok(binding)
     }
 
+    pub(super) fn active_binding(&self, session_id: &str) -> TalosResult<Arc<super::BoundSession>> {
+        let state = self.state.lock().expect("Worker Session gate lock");
+        state
+            .bindings
+            .get(session_id)
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(TalosError::authorization_denied)
+    }
+
     pub(super) fn ensure_current(&self, binding: &Arc<super::BoundSession>) -> TalosResult<()> {
         let state = self.state.lock().expect("Worker Session gate lock");
         Self::check_binding(&state, binding)

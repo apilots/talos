@@ -216,22 +216,15 @@ impl AgentHarness for LocalAgentHarness {
         &self,
         root: agent_protocol::AgentSessionContext,
         children: Vec<agent_protocol::ChildSession>,
-        register: bool,
     ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
             self.host
-                .import_subagents(&self.auth, self.session(root)?, children, register)
-                .await
-        })
-    }
-    fn discard_subagent(
-        &self,
-        root: agent_protocol::AgentSessionContext,
-        child: talos_types::SubagentRef,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            self.host
-                .discard_subagent(&self.auth, self.session(root)?, child)
+                .import_subagents(
+                    &self.auth,
+                    self.session(root)?,
+                    children,
+                    /*register*/ false,
+                )
                 .await
         })
     }
@@ -239,7 +232,7 @@ impl AgentHarness for LocalAgentHarness {
         &self,
         root: agent_protocol::AgentSessionContext,
         page: talos_types::SessionSubagentsRequest,
-    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_types::SessionSubagentsResponse>> {
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::ChildPage>> {
         Box::pin(async move {
             self.host
                 .session_subagents(&self.auth, self.session(root)?, page)

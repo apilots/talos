@@ -323,7 +323,8 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
         dec: "value.model_selection.map(|selection| crate::harness_pb::decode_model_selection(Some(selection))).transpose()?",
     })]),
     StructSpec::new("SubagentPage", "talos_types::SessionSubagentsRequest", HARNESS_INV, true, true).rules(&[("limit", FieldRule::OptTryInto)]),
-    StructSpec::new("SubagentPageResult", "talos_types::SessionSubagentsResponse", HARNESS_INV, false, true),
+    StructSpec::new("SubagentPageResult", "crate::ChildPage", HARNESS_INV, false, true),
+    StructSpec::new("PublicSubagentPage", "talos_types::SessionSubagentsResponse", HARNESS_INV, false, true),
     StructSpec::new("SessionSubagent", "talos_types::SessionSubagent", HARNESS_INV, false, true).rules(&[("model_selection", FieldRule::Expr {
         enc: "Some(crate::harness_pb::encode_model_selection(value.model_selection))",
         dec: "crate::harness_pb::decode_model_selection(value.model_selection)?",
@@ -496,12 +497,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("WorktreeResult", "talos_types::WorktreeResult", ENV_INV, true, true).rules(&[("binding", FieldRule::Opt)]),
     // Resources (resources_pb.rs)
     StructSpec::new("AgentCaller", "talos_types::AgentCaller", "crate::resources_pb::invalid", false, true).checks(None, Some("crate::resources_pb::validate_caller")),
-    StructSpec::new("SpawnSubagentParams", "talos_types::SpawnSubagentRequest", "crate::resources_pb::invalid", false, true).rules(&[("model_selection", FieldRule::Opt)]),
-    StructSpec::new("SendSubagentMessageParams", "talos_types::SendSubagentMessageRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("WaitSubagentParams", "talos_types::WaitSubagentRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("InterruptSubagentParams", "talos_types::InterruptSubagentRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("FollowUpSubagentParams", "talos_types::FollowUpSubagentRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("ListSubagentsParams", "talos_types::ListSubagentsRequest", "crate::resources_pb::invalid", false, true),
     StructSpec::new("ToolFileInfo", "talos_types::FileInfo", "crate::resources_pb::invalid", true, true).checks(None, Some("crate::resources_pb::validate_tool_file")),
     // Dream & ExecutionState & Memory
     StructSpec::new("AgentSessionEventsPage", "crate::AgentSessionEventsResult", REPLAY_INV, true, true).rules(&[("active_turn", FieldRule::Opt)]).checks(None, Some("crate::execution_events_pb::validate_page")),
@@ -570,8 +565,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("AgentSessionEventCursor", "crate::AgentSessionEventCursor", "crate::execution_events_pb::invalid", false, true).named("event_cursor").checks(None, Some("crate::execution_events_pb::validate_cursor")),
 ];
 
-#[rustfmt::skip]
-const SUBAGENT_TARGET: &[(&str, FieldRule)] = &[("target", FieldRule::Expr { enc: "crate::resources_pb::encode_target(value.target)", dec: "crate::resources_pb::decode_target(value.target)?" })];
 #[rustfmt::skip]
 const INSTALLED_PLUGIN: VariantShape = VariantShape::Struct { rename: None, rules: &[("install_id", FieldRule::Newtype("talos_types::PluginInstallId")), ("installed_path", FieldRule::Path)] };
 #[rustfmt::skip]

@@ -62,7 +62,7 @@ impl TalosService {
         Ok(subscription)
     }
 
-    async fn prepare_worker_timeline_read(
+    pub(super) async fn prepare_worker_timeline_read(
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> ServiceResult<()> {
@@ -72,6 +72,10 @@ impl TalosService {
         let _refresh_lease = if let Some(owner) = self.turns.session_owner() {
             // Ordinary personal views read the shared projection directly.
             if personal
+                && matches!(
+                    session.tree_identity,
+                    talos_types::SessionTreeIdentity::Primary
+                )
                 && self
                     .turns
                     .canonical_active_turn(&session.id)

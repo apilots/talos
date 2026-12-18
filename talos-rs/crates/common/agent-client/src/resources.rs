@@ -9,11 +9,7 @@ use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use bytes::Bytes;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{Attachment, AttachmentKind};
-use talos_types::{
-    AgentTreeSnapshot, FileInfo, FollowUpSubagentRequest, InterruptSubagentRequest,
-    ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest,
-    SubagentSnapshot, SubagentSpawnResult, WaitSubagentRequest,
-};
+use talos_types::FileInfo;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
@@ -196,153 +192,6 @@ impl AgentSessionDataClient {
         Err(invalid_response())
     }
 
-    pub async fn spawn_subagent(
-        &self,
-        request: SpawnSubagentRequest,
-    ) -> TalosResult<SubagentSpawnResult> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .spawn_subagent(rpc_request(
-            pb::SpawnSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_spawn_subagent_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        match response.result.ok_or_else(invalid_response)? {
-            pb::spawn_subagent_response::Result::Spawned(value) => {
-                gen::decode_subagent_spawn_result(value)
-            }
-            pb::spawn_subagent_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
-
-    pub async fn send_subagent_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> TalosResult<SendMessageResult> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .send_subagent_message(rpc_request(
-            pb::SendSubagentMessageRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_send_subagent_message_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        match response.result.ok_or_else(invalid_response)? {
-            pb::send_subagent_message_response::Result::Sent(value) => {
-                gen::decode_send_message_result(value)
-            }
-            pb::send_subagent_message_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
-
-    pub async fn wait_subagent(
-        &self,
-        request: WaitSubagentRequest,
-    ) -> TalosResult<SubagentSnapshot> {
-        let deadline =
-            Duration::from_millis(request.timeout_ms).saturating_add(Duration::from_secs(10));
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .wait_subagent(rpc_request(
-            pb::WaitSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_wait_subagent_params_infallible(request)),
-            },
-            deadline,
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        decode_snapshot_response(response)
-    }
-
-    pub async fn interrupt_subagent(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> TalosResult<SubagentSnapshot> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .interrupt_subagent(rpc_request(
-            pb::InterruptSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_interrupt_subagent_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        decode_snapshot_response(response)
-    }
-
-    pub async fn follow_up_subagent(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> TalosResult<SubagentSnapshot> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .follow_up_subagent(rpc_request(
-            pb::FollowUpSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_follow_up_subagent_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        decode_snapshot_response(response)
-    }
-
-    pub async fn list_subagents(
-        &self,
-        request: ListSubagentsRequest,
-    ) -> TalosResult<AgentTreeSnapshot> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .list_subagents(rpc_request(
-            pb::ListSubagentsRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_list_subagents_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        match response.result.ok_or_else(invalid_response)? {
-            pb::list_subagents_response::Result::Tree(value) => gen::decode_agent_tree(value),
-            pb::list_subagents_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
-
     pub async fn save_tool_image(&self, image: Attachment) -> TalosResult<FileInfo> {
         self.save_tool_file(image, pb::ToolFilePurpose::Image).await
     }
@@ -421,19 +270,6 @@ impl AttachmentReader for AgentSessionDataClient {
         file_ids: &'a [String],
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
         Box::pin(self.resolve_attachments(scope, file_ids))
-    }
-}
-
-fn decode_snapshot_response(
-    response: pb::SubagentSnapshotResponse,
-) -> TalosResult<SubagentSnapshot> {
-    match response.result.ok_or_else(invalid_response)? {
-        pb::subagent_snapshot_response::Result::Snapshot(value) => {
-            gen::decode_subagent_snapshot(value)
-        }
-        pb::subagent_snapshot_response::Result::Failure(value) => {
-            Err(error_pb::decode_failure(value)?)
-        }
     }
 }
 

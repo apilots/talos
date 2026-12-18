@@ -1,6 +1,6 @@
 //! Keep Session page reads on the active index and terminal facts.
 use crate::ingress::WorkerExecution;
-use agent_protocol::{AgentSessionContext, ChildSession, NodeAuth};
+use agent_protocol::{AgentSessionContext, ChildPage, ChildSession, NodeAuth};
 use talos_agent_api::{ActiveTurnState, AgentEventPayload};
 use talos_agent_store::WorkerExecutionStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -37,7 +37,7 @@ impl WorkerExecution {
         auth: &NodeAuth,
         root: AgentSessionContext,
         request: SessionSubagentsRequest,
-    ) -> TalosResult<SessionSubagentsResponse> {
+    ) -> TalosResult<ChildPage> {
         let (store, account) = self.subagent_store(auth, &root, &[])?;
         store.check_tree_owner(&root, account.as_deref()).await?;
         session_page(&store, &root, request).await
@@ -47,7 +47,7 @@ pub(super) async fn session_page(
     store: &WorkerExecutionStore,
     root: &AgentSessionContext,
     request: SessionSubagentsRequest,
-) -> TalosResult<SessionSubagentsResponse> {
+) -> TalosResult<ChildPage> {
     if request.session_id != root.session_id {
         return Err(TalosError::authorization_denied());
     }
@@ -72,6 +72,7 @@ pub(super) async fn session_page(
     let next_cursor = (records.len() > offset + limit)
         .then(|| records[offset + limit - 1].0.subagent.session_id.clone());
     let mut data = Vec::new();
+    let mut children = Vec::new();
     for (record, active) in records.into_iter().skip(offset).take(limit) {
         let id = &record.subagent.session_id;
         let turn = if active {
@@ -103,13 +104,18 @@ pub(super) async fn session_page(
             continue;
         };
         data.push(SessionSubagent {
-            subagent: record.subagent,
+            subagent: record.subagent.clone(),
             model_selection: record
                 .model_selection
+                .clone()
                 .ok_or_else(|| TalosError::internal("Missing child model selection."))?,
             status,
             status_at: at,
         });
+        children.push(record);
     }
-    Ok(SessionSubagentsResponse { data, next_cursor })
+    Ok(ChildPage {
+        page: SessionSubagentsResponse { data, next_cursor },
+        children,
+    })
 }

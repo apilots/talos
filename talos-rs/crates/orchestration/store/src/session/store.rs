@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
-use talos_types::{AgentPath, ContextUsage, DEFAULT_SESSION_TITLE};
+use talos_types::{ContextUsage, DEFAULT_SESSION_TITLE};
 
 use super::{
     AccumulateSessionUsageParams, AgentExecutionStore, PatchSessionParams, SessionQuery,
@@ -17,6 +17,13 @@ mod record;
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()>;
+
+    async fn project_child_sessions(
+        &self,
+        root: &SessionRecord,
+        workspace_owner: &str,
+        children: &[SessionRecord],
+    ) -> TalosResult<()>;
 
     async fn insert_session_with_fork_boundary(
         &self,
@@ -99,12 +106,6 @@ pub trait SessionStore: Send + Sync {
         title: &str,
     ) -> TalosResult<bool>;
 
-    async fn get_subagent_record(
-        &self,
-        tree_root_session_id: &str,
-        agent_path: &AgentPath,
-    ) -> TalosResult<Option<SessionRecord>>;
-
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>>;
 
     /// Batch display activity for already authorized Session IDs, without replaying history.
@@ -166,6 +167,74 @@ pub struct DatabaseSessionStore {
 }
 
 impl DatabaseSessionStore {
+    fn session_row(
+        record: &SessionRecord,
+        workspace_owner: &str,
+        fork_cutoff: i64,
+    ) -> TalosResult<RowBuilder> {
+        let (parent_session_id, parent_turn_id, tree_root_session_id, agent_path) =
+            match &record.tree_identity {
+                SessionTreeIdentity::Primary => (None, None, None, None),
+                SessionTreeIdentity::Subagent {
+                    parent,
+                    tree_root_session_id,
+                    path,
+                } => (
+                    Some(parent.session_id.clone()),
+                    Some(parent.turn_id.clone()),
+                    Some(tree_root_session_id.clone()),
+                    Some(path.to_string()),
+                ),
+            };
+        let mut row = RowBuilder::new();
+        row.str("execution_architecture", "worker")
+            .str("session_key", &record.id)
+            .str("session_kind", record.session_kind.as_str())
+            .str("user_id", &record.user_id)
+            .str("source_type", record.source_type.as_str())
+            .str("source_provider", record.source_provider.as_str())
+            .opt_str("channel_id", record.channel_id.clone())
+            .str("agent_id", &record.agent_id)
+            .str("execution_node_id", &record.execution_node_id)
+            .opt_str("parent_session_id", parent_session_id)
+            .opt_str("parent_turn_id", parent_turn_id)
+            .opt_str("tree_root_session_id", tree_root_session_id)
+            .opt_str("agent_path", agent_path)
+            .opt_str("thread_id", record.thread_id.clone())
+            .str(
+                "environment_json",
+                encode_json(&record.environment, "session state")?,
+            )
+            .num("created_at", record.created_at)
+            .num("last_activity", record.last_activity)
+            .str("title", &record.title)
+            .num("message_count", record.message_count)
+            .num("latest_turn_seq", record.latest_turn_seq)
+            .num(
+                "memory_processed_until_event_seq",
+                record.memory_processed_until_event_seq,
+            )
+            .str("usage_json", encode_json(&record.usage, "session state")?)
+            .str("conf_json", encode_json(&record.conf, "session state")?)
+            .str("workspace_id", &record.workspace_id)
+            .opt_str("project_id", record.project_id.clone())
+            .opt_str(
+                "current_directory",
+                record
+                    .current_directory
+                    .as_ref()
+                    .map(|path| path.display().to_string()),
+            )
+            .num("pinned", i64::from(record.pinned));
+        if workspace_owner != record.user_id {
+            row.str("workspace_user_id", workspace_owner);
+        }
+        if fork_cutoff != 0 {
+            row.num("fork_copied_through", fork_cutoff);
+        }
+        Ok(row)
+    }
+
     /// Constructs automation persistence on the exact original transaction owner.
     pub fn automation_store(&self) -> crate::automation::goal_loop::DatabaseAutomationStore {
         crate::automation::goal_loop::DatabaseAutomationStore::new(self.storage.clone())
@@ -310,66 +379,7 @@ impl SessionStore for DatabaseSessionStore {
         workspace_owner: &str,
         fork_cutoff: i64,
     ) -> TalosResult<()> {
-        let (parent_session_id, parent_turn_id, tree_root_session_id, agent_path) =
-            match &record.tree_identity {
-                SessionTreeIdentity::Primary => (None, None, None, None),
-                SessionTreeIdentity::Subagent {
-                    parent,
-                    tree_root_session_id,
-                    path,
-                } => (
-                    Some(parent.session_id.clone()),
-                    Some(parent.turn_id.clone()),
-                    Some(tree_root_session_id.clone()),
-                    Some(path.to_string()),
-                ),
-            };
-        let mut row = RowBuilder::new();
-        row.str("execution_architecture", "worker")
-            .str("session_key", &record.id)
-            .str("session_kind", record.session_kind.as_str())
-            .str("user_id", &record.user_id)
-            .str("source_type", record.source_type.as_str())
-            .str("source_provider", record.source_provider.as_str())
-            .opt_str("channel_id", record.channel_id.clone())
-            .str("agent_id", &record.agent_id)
-            .str("execution_node_id", &record.execution_node_id)
-            .opt_str("parent_session_id", parent_session_id)
-            .opt_str("parent_turn_id", parent_turn_id)
-            .opt_str("tree_root_session_id", tree_root_session_id)
-            .opt_str("agent_path", agent_path)
-            .opt_str("thread_id", record.thread_id.clone())
-            .str(
-                "environment_json",
-                encode_json(&record.environment, "session state")?,
-            )
-            .num("created_at", record.created_at)
-            .num("last_activity", record.last_activity)
-            .str("title", &record.title)
-            .num("message_count", record.message_count)
-            .num("latest_turn_seq", record.latest_turn_seq)
-            .num(
-                "memory_processed_until_event_seq",
-                record.memory_processed_until_event_seq,
-            )
-            .str("usage_json", encode_json(&record.usage, "session state")?)
-            .str("conf_json", encode_json(&record.conf, "session state")?)
-            .str("workspace_id", &record.workspace_id)
-            .opt_str("project_id", record.project_id.clone())
-            .opt_str(
-                "current_directory",
-                record
-                    .current_directory
-                    .as_ref()
-                    .map(|path| path.display().to_string()),
-            )
-            .num("pinned", i64::from(record.pinned));
-        if workspace_owner != record.user_id {
-            row.str("workspace_user_id", workspace_owner);
-        }
-        if fork_cutoff != 0 {
-            row.num("fork_copied_through", fork_cutoff);
-        }
+        let row = Self::session_row(record, workspace_owner, fork_cutoff)?;
         let (sql, params) = row.build_insert("sessions", " ON CONFLICT(session_key) DO NOTHING");
         let mut transaction = self.storage.begin_transaction().await?;
         let inserted = transaction.execute(&sql, &params).await?;
@@ -382,26 +392,77 @@ impl SessionStore for DatabaseSessionStore {
         transaction.commit().await
     }
 
+    async fn project_child_sessions(
+        &self,
+        root: &SessionRecord,
+        workspace_owner: &str,
+        children: &[SessionRecord],
+    ) -> TalosResult<()> {
+        if children.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.storage.begin_transaction().await?;
+        // Never publish a late page after the authorized root was deleted.
+        let bound = tx
+            .query(
+                "SELECT 1 FROM sessions WHERE session_key=? AND user_id=? AND execution_node_id=?
+             AND workspace_id=? AND COALESCE(workspace_user_id, user_id)=?
+             AND NULLIF(parent_session_id, '') IS NULL",
+                &[
+                    &root.id,
+                    &root.user_id,
+                    &root.execution_node_id,
+                    &root.workspace_id,
+                    workspace_owner,
+                ],
+            )
+            .await?;
+        if bound.is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
+        let keys = children
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>();
+        let placeholders = vec!["?"; keys.len()].join(",");
+        let sql = format!(
+            "SELECT {} FROM sessions WHERE session_key IN ({placeholders})",
+            record::SESSION_COLUMNS
+        );
+        let mut saved = std::collections::HashMap::new();
+        for row in tx.query(&sql, &keys).await? {
+            let existing = Self::parse_session_record(&row)?;
+            saved.insert(existing.id.clone(), existing);
+        }
+        for child in children {
+            if !matches!(&child.tree_identity, SessionTreeIdentity::Subagent { tree_root_session_id, parent, .. }
+                if tree_root_session_id == &root.id && parent.session_id != child.id)
+                || child.user_id != root.user_id
+                || child.execution_node_id != root.execution_node_id
+                || child.workspace_id != root.workspace_id
+            {
+                return Err(TalosError::authorization_denied());
+            }
+            if let Some(existing) = saved.get(&child.id) {
+                if existing.tree_identity != child.tree_identity
+                    || existing.user_id != root.user_id
+                    || existing.execution_node_id != root.execution_node_id
+                    || existing.workspace_id != root.workspace_id
+                {
+                    return Err(TalosError::authorization_denied());
+                }
+                continue;
+            }
+            let row = Self::session_row(child, workspace_owner, 0)?;
+            let (sql, params) = row.build_insert("sessions", "");
+            tx.execute(&sql, &params).await?;
+        }
+        tx.commit().await
+    }
+
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
         let row = self.fetch_session_row(session_id).await?;
         row.as_ref().map(Self::parse_session_record).transpose()
-    }
-
-    async fn get_subagent_record(
-        &self,
-        tree_root_session_id: &str,
-        agent_path: &AgentPath,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let sql = format!(
-            "SELECT {} FROM sessions WHERE tree_root_session_id = ? AND agent_path = ?",
-            record::SESSION_COLUMNS
-        );
-        self.storage
-            .query_opt(&sql, &[tree_root_session_id, agent_path.as_str()])
-            .await?
-            .as_ref()
-            .map(Self::parse_session_record)
-            .transpose()
     }
 
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {

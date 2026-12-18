@@ -139,14 +139,6 @@ impl TimelineEventService {
         Ok((reducer.into_checkpoint(), pending_input))
     }
 
-    pub(crate) async fn scan_turn_events(
-        &self,
-        identity: &AgentTurnRef,
-        visit: impl FnMut(talos_agent_api::AgentEvent) -> TalosResult<()> + Send,
-    ) -> TalosResult<()> {
-        super::scan_turn_events(self.execution_store.as_ref(), identity, visit).await
-    }
-
     pub async fn latest_event_id(&self, session_id: &str) -> TalosResult<Option<TimelineEventId>> {
         self.execution_store
             .get_latest_timeline_event_seq(session_id)
@@ -304,15 +296,6 @@ impl TimelineEventService {
         session_id: &str,
     ) -> TalosResult<Option<AgentActiveTurnRecord>> {
         self.execution_store.get_agent_active_turn(session_id).await
-    }
-
-    pub(crate) async fn get_latest_terminal_event(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>> {
-        self.execution_store
-            .get_latest_agent_terminal_event(session_id)
-            .await
     }
 
     pub(crate) async fn list_latest_terminal_events(
