@@ -291,6 +291,9 @@ async fn resolve_attachments(
     context: &AgentContext,
     file_ids: &[String],
 ) -> AgentResult<Vec<talos_agent_kernel::ResolvedAttachment>> {
+    if file_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let resolved = provider
         .attachment_reader
         .read(
