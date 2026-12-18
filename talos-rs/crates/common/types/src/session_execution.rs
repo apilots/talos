@@ -10,3 +10,23 @@ pub struct SessionHistoryCursor {
     pub completed_turn_id: Option<String>,
     pub completed_event_sequence: u64,
 }
+
+impl SessionHistoryCursor {
+    /// A lost clear response can be retried only before the next completed Turn.
+    #[must_use]
+    pub fn is_cleared_successor_of(&self, generation: u64) -> bool {
+        generation.checked_add(1) == Some(self.history_generation)
+            && self.completed_turn_id.is_none()
+            && self.completed_event_sequence == 0
+    }
+
+    pub fn ensure_matches(&self, expected: &Self) -> talos_error::TalosResult<()> {
+        if self != expected {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::EventCursorExpired,
+                "Worker maintenance targets another causal history cursor.",
+            ));
+        }
+        Ok(())
+    }
+}

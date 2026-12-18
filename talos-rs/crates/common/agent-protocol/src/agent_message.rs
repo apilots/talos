@@ -6,7 +6,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::UserActionResponse;
 
 /// Builds one canonical User message from the public Agent input contract.
-pub(crate) fn completed_agent_user_input(
+pub fn completed_agent_user_input(
     turn_id: &str,
     message_id: &str,
     input: AgentUserInput,
@@ -16,7 +16,7 @@ pub(crate) fn completed_agent_user_input(
 }
 
 /// Builds the canonical User message used to claim one waiting continuation.
-pub(crate) fn completed_user_action_message(
+pub fn completed_user_action_message(
     turn_id: &str,
     message_id: &str,
     action_id: &str,

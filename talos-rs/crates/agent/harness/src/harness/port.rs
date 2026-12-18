@@ -202,26 +202,15 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
             let session = self.maintenance_scope(session).await?;
-            if let Some(state) = self.inner.execution_store.execution_state(&session).await? {
-                if expected.history_generation.checked_add(1)
-                    == Some(state.history_cursor.history_generation)
-                    && state.history_cursor.completed_turn_id.is_none()
-                    && state.history_cursor.completed_event_sequence == 0
-                    && state.active_turn.is_none()
-                {
-                    return self
-                        .inner
-                        .execution_store
-                        .reclaim_cleared_log(&session)
-                        .await;
-                }
-                if state.history_cursor.history_generation != expected.history_generation {
-                    return Err(TalosError::new(
-                        ErrorCode::EventCursorExpired,
-                        "Worker clear targets another Session generation.",
-                    ));
-                }
+            let cursor = self.idle_cursor(&session).await?;
+            if cursor.is_cleared_successor_of(expected.history_generation) {
+                return self
+                    .inner
+                    .execution_store
+                    .reclaim_cleared_log(&session)
+                    .await;
             }
+            cursor.ensure_matches(&expected)?;
             let generation = expected.history_generation;
             Harness::clear_session(self, session.clone()).await?;
             self.inner.execution_store.clear(&session, generation).await
@@ -230,7 +219,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     fn retire_session(
         &self,
         session: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
+        expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
             let _workspace_guard = self.workspace_guard().await?;
@@ -247,6 +236,9 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
                     .reclaim_cleared_log(&session)
                     .await;
             }
+            self.idle_cursor(&session)
+                .await?
+                .ensure_matches(&expected)?;
             Harness::clear_session(self, session.clone()).await?;
             Harness::close_session(self, session.clone()).await?;
             self.inner.execution_store.retire(&session).await
@@ -255,10 +247,13 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     fn close_session(
         &self,
         session: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
+        expected: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
             let session = self.maintenance_scope(session).await?;
+            self.idle_cursor(&session)
+                .await?
+                .ensure_matches(&expected)?;
             Harness::close_session(self, session).await
         })
     }

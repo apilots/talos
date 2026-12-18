@@ -63,14 +63,15 @@ impl TalosService {
             }
             self.connect_selected_computer(actor, &session.execution_node_id)
                 .await?;
-            self.subagents.ensure_tree_inactive(session_id).await?;
-            // Complete every receipt before retiring any source. A later retirement
-            // failure leaves the product identities available for an idempotent retry.
+            // Settle the entire tree before retiring any source. Retire exactly
+            // the history we settled, even if another peer has since run a Turn.
+            let mut prepared = Vec::with_capacity(tree.len());
             for record in &tree {
-                self.turns.prepare_session_destruction(record).await?;
+                let cursor = self.turns.prepare_session_destruction(record).await?;
+                prepared.push((record, cursor));
             }
-            for record in tree {
-                self.access.prepare_session_deletion(record).await?;
+            for (record, cursor) in prepared {
+                self.access.retire_session(record, cursor).await?;
             }
             Ok::<_, TalosError>((session, (guard, leases)))
         })

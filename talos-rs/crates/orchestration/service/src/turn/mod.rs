@@ -6,12 +6,11 @@ use talos_store::session::IdempotencyRecord;
 use talos_types::StartTurnResponse;
 
 mod agent_execution;
-mod agent_message;
 mod service;
 mod types;
 
 pub(crate) use agent_execution::AgentExecutionDriver;
-pub(crate) use agent_message::{completed_agent_user_input, completed_user_action_message};
+pub(crate) use agent_protocol::{completed_agent_user_input, completed_user_action_message};
 pub(crate) use service::{await_admission, TurnService, WorkerPlacementAccepted};
 pub(crate) use types::{PreparedTurnSubmission, StartTurnReservation, TurnRetryParams};
 

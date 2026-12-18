@@ -307,3 +307,79 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
         .is_code(ErrorCode::Conflict));
     server.close().await;
 }
+
+#[tokio::test]
+async fn bound_turn_finishes_without_a_projection_and_replays_from_the_worker() {
+    let (_home, provider, adapter, client) = library_client(FakeMode::Release).await;
+    let worker = adapter.execution();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let auth = embedded_auth();
+    let identity = AgentTurnRef::new("session-1", "bound-turn");
+    let params = run_params(identity.clone(), "bound-input");
+    let initial = worker
+        .bind_session(&auth, params.context.clone(), &peer)
+        .unwrap();
+    assert!(initial.context().turn_id.is_empty());
+    let mut updated = params.context.clone();
+    updated.permission_mode = None;
+    let current = worker.bind_session(&auth, updated, &peer).unwrap();
+    let bind: crate::ingress::LocalResourceBinder =
+        Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+    assert!(matches!(
+        initial.start(worker, &auth, params.clone(), bind.clone()).await,
+        Err(error) if error.is_code(ErrorCode::Conflict)
+    ));
+    assert!(!provider.started.load(Ordering::Acquire));
+    let run = current.start(worker, &auth, params, bind).await.unwrap();
+    run.admission.permit.consume().await.unwrap();
+    drop((run.events, run.settlement, current));
+    provider.wait_started().await;
+    provider.release.notify_one();
+    wait_until(|| async {
+        let state = execution_state(client.as_ref()).await;
+        state.handoff_ready
+            && state.history_cursor.completed_turn_id.as_ref() == Some(&identity.turn_id)
+    })
+    .await;
+    let page = client
+        .read_session_events(agent_protocol::AgentSessionEventsParams {
+            session: session_params(),
+            after_cursor: None,
+            limit: 32,
+        })
+        .await
+        .unwrap();
+    let terminal = page.events.last().unwrap();
+    assert_eq!(terminal.event.identity, identity);
+    assert!(terminal.settlement.is_some());
+}
+
+#[tokio::test]
+async fn replaced_session_policy_invalidates_a_paused_worker_admission() {
+    let (_home, provider, adapter, _client) = library_client(FakeMode::Release).await;
+    let worker = adapter.execution();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let auth = embedded_auth();
+    let params = run_params(AgentTurnRef::new("session-1", "paused"), "user");
+    let mut settings = params.context.clone();
+    let binding = worker.bind_session(&auth, settings.clone(), &peer).unwrap();
+    let run = binding
+        .start(
+            worker,
+            &auth,
+            params,
+            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        )
+        .await
+        .unwrap();
+    settings.permission_mode = None;
+    let _replacement = worker.bind_session(&auth, settings, &peer).unwrap();
+    assert!(run
+        .admission
+        .permit
+        .consume()
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(!provider.started.load(Ordering::Acquire));
+}

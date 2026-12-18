@@ -379,9 +379,14 @@ impl ResourceAccessService {
             })
     }
 
-    pub(crate) async fn clear_session(&self, session: SessionRecord) -> TalosResult<SessionInfo> {
-        let session = self.sessions.prepare_execution(&session).await?;
-        let mut expected_history_cursor = self.sessions.ensure_worker_idle(&session).await?;
+    pub(crate) async fn clear_session(
+        &self,
+        session: SessionRecord,
+        mut expected_history_cursor: talos_types::SessionHistoryCursor,
+    ) -> TalosResult<SessionInfo> {
+        self.sessions
+            .ensure_execution_product_binding(&session)
+            .await?;
         expected_history_cursor.history_generation = self
             .sessions
             .product_history_generation(&session.id)
@@ -395,7 +400,9 @@ impl ResourceAccessService {
     }
 
     pub(crate) async fn close_session(&self, session: SessionRecord) -> TalosResult<()> {
-        let session = self.sessions.prepare_execution(&session).await?;
+        self.sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
         let expected_history_cursor = self.sessions.ensure_worker_idle(&session).await?;
         let context = self.sessions.build_agent_session_context(&session).await?;
         self.coordinator
@@ -404,17 +411,18 @@ impl ResourceAccessService {
         Ok(())
     }
 
-    pub(crate) async fn prepare_session_deletion(
+    pub(crate) async fn retire_session(
         &self,
-        session: SessionRecord,
-    ) -> TalosResult<SessionRecord> {
-        let session = self.sessions.prepare_execution(&session).await?;
-        let expected_history_cursor = self.sessions.ensure_worker_idle(&session).await?;
-        let context = self.sessions.build_agent_session_context(&session).await?;
+        session: &SessionRecord,
+        expected_history_cursor: talos_types::SessionHistoryCursor,
+    ) -> TalosResult<()> {
+        self.sessions
+            .ensure_execution_product_binding(session)
+            .await?;
+        let context = self.sessions.build_agent_session_context(session).await?;
         self.coordinator
             .retire_session(context, expected_history_cursor)
-            .await?;
-        Ok(session)
+            .await
     }
 
     pub(crate) async fn list_projects(&self, actor: &Actor) -> TalosResult<Vec<ProjectRecord>> {

@@ -1,4 +1,5 @@
 //! Worker Agent API backed by the same admission and execution contracts as RPC.
+pub mod session;
 pub use crate::definitions::AgentDefinitions;
 use crate::WorkerRpcHost;
 use agent_protocol::NodeAuth;

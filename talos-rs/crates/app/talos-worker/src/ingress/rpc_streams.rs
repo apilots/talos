@@ -140,7 +140,7 @@ impl AgentHarnessRpcAdapter {
             .map_err(status_from_error)?;
         let execution = self
             .execution
-            .admit_start(&auth, params, coordinator, |auth, session| {
+            .admit_start(&auth, params, coordinator, None, |auth, session| {
                 self.bind_resources(auth, session, callback)
             })
             .await

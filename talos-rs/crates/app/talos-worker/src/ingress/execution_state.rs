@@ -99,23 +99,11 @@ impl WorkerExecution {
         // Reclaim a cleared journal under the same ownership and reservation
         // as the original clear, even if the previous response was lost.
         let _owner = self.session_owner.pin(&session.session_id)?;
-        let state = self.durable_state(&session).await?;
-        if state.active_turn.is_some() {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                "Worker Session must be idle for maintenance.",
-            ));
-        }
-        let cursor = state.history_cursor;
+        let cursor = self.durable_state(&session).await?.into_idle_cursor()?;
         let retry = matches!(operation, SessionMaintenance::Clear)
-            && expected.history_generation.checked_add(1) == Some(cursor.history_generation)
-            && cursor.completed_turn_id.is_none()
-            && cursor.completed_event_sequence == 0;
-        if !retry && cursor != expected {
-            return Err(TalosError::new(
-                ErrorCode::EventCursorExpired,
-                "Worker maintenance targets another causal history cursor.",
-            ));
+            && cursor.is_cleared_successor_of(expected.history_generation);
+        if !retry {
+            cursor.ensure_matches(&expected)?;
         }
         let _reservation = self.session_gate.maintenance(&session, peer, &cursor)?;
         let harness = self.harness(&session.agent_id)?;
@@ -282,9 +270,13 @@ impl AgentHarness for LocalAgentHarness {
             }
             params.context.session = self.session(params.context.session)?;
             self.host
-                .admit_start(&self.auth, params, &self.coordinator_id, |auth, session| {
-                    (self.bind)(auth, session)
-                })
+                .admit_start(
+                    &self.auth,
+                    params,
+                    &self.coordinator_id,
+                    None,
+                    |auth, session| (self.bind)(auth, session),
+                )
                 .await?
         })
     }

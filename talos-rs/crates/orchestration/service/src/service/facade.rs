@@ -791,8 +791,8 @@ impl TalosService {
             .write_owned()
             .await;
         self.ensure_session_write_allowed(&session).await?;
-        self.turns.prepare_session_destruction(&session).await?;
-        self.access.clear_session(session).await
+        let cursor = self.turns.prepare_session_destruction(&session).await?;
+        self.access.clear_session(session, cursor).await
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {

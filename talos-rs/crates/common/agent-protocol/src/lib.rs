@@ -8,6 +8,8 @@ pub mod generated_pb_codecs {
 }
 include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 
+mod agent_message;
+pub use agent_message::{completed_agent_user_input, completed_user_action_message};
 pub mod automation_pb;
 mod capability;
 mod checkpoint;

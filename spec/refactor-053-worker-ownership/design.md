@@ -4,7 +4,7 @@ Status: draft
 
 ## Decision
 
-Move the existing implementations of machine-local operations from product services to the Worker that owns the machine. Preserve existing behavior except for the explicit offline file decision below. Server continues to expose the standard client APIs. A Tool running on the owning Worker calls the same local implementation used by those APIs.
+Move the existing implementations of machine-local operations from product services to the Worker that owns the machine. Preserve business behavior and reuse existing machine access rules. Server continues to expose the standard client APIs. A Tool running on the owning Worker calls the same local implementation used by those APIs.
 
 Today an embedded host injects product services in process. A standalone Worker can call back through [resource bindings](../../talos-rs/crates/app/talos-worker/src/resource_binding.rs) for files, Subagents and automation. Some callbacks result in a command returning to that same Worker. This couples local execution to the availability of the product host and splits decisions about one Session across processes.
 
@@ -37,6 +37,8 @@ Move the current business code and tests into their owning Worker modules. Keep 
 
 ## Authority and API boundaries
 
+Server has no Agent or Worker business implementation. Its responsibilities are external gateway and access checks, routing, node registration, lifecycle and cross-node coordination. The same rule applies when Server and Worker share a process. A request that reaches the correct Worker must not return to Server for a machine-local decision. A local Tool uses that same Worker operation without traversing either transport.
+
 | Owner | Decisions and state |
 | --- | --- |
 | Server Gateway and product services | Keep current routes, SDKs, authentication, account and project access, public naming, Worker selection, cross-machine aggregation and client event delivery. Forward operations to the bound Worker. Retain routing records and management projections needed by existing clients. |
@@ -49,11 +51,28 @@ Resolve the machine from trusted account, Session and resource bindings. Authori
 
 Each mutable fact has one writer. A Server projection can serve existing reads where their consistency contract permits it. It cannot grant admission, consume a queue entry, resolve a Tool approval or advance a schedule. Route commands requiring current state to the owner. Reuse existing typed ports, domain types and errors. Move the business implementation with its tests. Avoid duplicate rule engines, generic proxy services and new public client protocols.
 
+## Module placement
+
+Paths below are relative to `talos-rs/crates/`. Keep a single business implementation per operation. These are ownership boundaries. Existing lower-level modules can remain where they are.
+
+| Entry or module | Code to place here |
+| --- | --- |
+| `app/talos-worker/src/agent.rs` and `agent/{session,message_queue,subagent,automation}/` under that entry | Session execution binding, queue and dispatch, child operations, Goal and Loop. Split by complete business operation. |
+| `app/talos-worker/src/manager/` | File operations under `files/` alongside existing plugin management. Reuse `workspace/`, `config/` and Agent definitions. |
+| `app/talos-worker/src/metrics.rs` | Existing observations only. |
+| `agent/{harness,kernel,store}/` | Shared execution guards, Provider and Tool execution, journal and transactional data access. Keep SQL and migration logic with the owning store. |
+| `app/talos-worker/src/ingress/` and `common/agent-{protocol,pb,client}/` | Authentication at the transport boundary, codecs, routing and delivery of calls. Delegate business decisions to the same entry points used locally. |
+| `orchestration/{service,coordinator,router,control-plane,store}/` | External request handling, routing, registration and lifecycle, cross-node coordination and projections. Remove local execution implementations once moved. |
+
 ## Behavior by domain
 
 ### Session and queue
 
 Keep public Session IDs, project membership, visibility, pagination, titles and history compatible. The product directory links the Session to its machine. The Worker serializes local creation, execution, recovery, clear, Fork and retirement with its existing ownership and generation checks. Project committed results back to clients. Retry an uncertain operation against its original owner and identity before accepting another execution.
+
+A maintenance cursor alone does not make the Worker the execution owner. Before enabling autonomous operations, bind the authorized execution settings to the owning Worker even for a Session without a Turn. Reuse the existing Session configuration, model resolution, Workspace binding, approval and generation checks. Refresh or invalidate the binding on changes. Do not copy user credentials or reuse stale authorization from the last command.
+
+Move the common preparation, admission, completion and local dispatch path with the binding. A queued message, child or scheduled Turn must be able to finish on its owner without the original request stream. Forward committed events to the existing projection in order. Replaying a projection cannot start another Turn. Server must not select the next message or reconstruct a local command from a queue snapshot.
 
 Move the ordinary queue with its existing in-memory lifetime, ordering, limits, hold, edit, reorder, manual start, steering and cancellation semantics. Reuse one local arbitration point for user input, due Loop work and Goal continuation. Preserve the current priority and waiting-for-input behavior. Reconnects and restarts must not manufacture work. [Session communication](../feat-067-agent-work/communication.md) is an independent change. When present, its durable FIFO retains its own recovery rules and sits after ready User input and before Loop and Goal. This refactor does not introduce that feature.
 
@@ -61,7 +80,7 @@ Move the ordinary queue with its existing in-memory lifetime, ordering, limits, 
 
 Move the [six existing operations](../../talos-rs/crates/action/tools/src/tools/subagent.rs) behind the Agent API. Share the authorized local tree and Turn state across client and Tool calls. Preserve depth, path uniqueness, model eligibility, same-machine placement and cleanup on failed creation. Keep children out of ordinary primary Session discovery.
 
-List includes registered children before their first Turn. Wait subscribes before reading and follows the exact Turn through completion, timeout and stream lag. Send and interrupt operate on the intended running child. Follow-up requires an idle child. Competing requests must yield at most one admission. A cancelled parent, stale identity or sibling cannot acquire new authority.
+Preserve registered children before their first Turn in the directory and paginated Session view. Keep the existing Tool outcome contract when execution state is missing. Wait subscribes before reading and follows the exact Turn through completion, timeout and stream lag. Send and interrupt operate on the intended running child. Follow-up requires an idle child. Competing requests must yield at most one admission. A cancelled parent, stale identity or sibling cannot acquire new authority.
 
 ### Files and attachments
 
@@ -78,13 +97,13 @@ Move [definitions and scheduling](../feat-053-session-goal-loop/design.md) with 
 
 Keep first-run delays, fixed and model-decided schedules, pause and resume, missed-occurrence behavior, approval gates and manual takeover. A single Worker claims due work and checks queue priority before starting it. Preserve execution after clients disconnect. Do not reconstruct lost in-memory occurrences or dispatch twice following restart.
 
-A sleeping managed Worker cannot run a timer. Preserve [managed wake and account eligibility](../feat-054-managed-talo/design.md) across the move. Reuse the current wake path. Where it needs a deadline while the Worker is asleep, project only the next required wake time and binding revision to the control plane. A changed or cancelled schedule invalidates stale wake information. Reconcile wake information before allowing idle sleep and after reconnect. Server may start the instance. The Worker rechecks current eligibility, schedule, ownership and cancellation before dispatch. Manual stop, reset and deletion retain precedence. Server never dispatches an occurrence from a cached deadline.
+Reuse the [managed instance lifecycle](../feat-054-managed-talo/design.md) and Cloud eligibility checks. Operations require access to the owning machine. The existing access boundary handles offline and manually stopped machines. Keep the existing managed wake path for eligible idle-sleeping instances. A nonempty queue prevents automatic sleep. Do not add a second scheduler or an offline queue on Server.
 
 ## Compatibility and migration
 
 The ownership decisions above replace the product-host placement in the [original file design](../archive/2026/feat-033-user-file-storage-model-input/design.md), [resource callback contract](../feat-042-distributed-agent-execution/contracts/control-plane-dependencies.md), Session automation and managed deployment designs for migrated operations. Their product behavior remains the acceptance baseline.
 
-1. Inventory existing Session bindings, live queues, file references, scheduled work and in-flight commands. Identify a unique destination and supported API version before moving each resource. Continue serving unmigrated resources through their current owner.
+1. Inventory existing Session bindings, live queues, file references, scheduled work and in-flight commands. Identify a unique destination and supported API version before moving each resource. Keep the current owner authoritative until the move is verified. Resolve legacy routing through compatibility adapters without maintaining two business implementations.
 2. Quiesce conflicting writes and dispatch at the old owner. Drain or explicitly hand off live work under existing admission guards. Transfer durable records with stable IDs, revisions, ownership, ancestry, deadlines and command identities. Verify referenced bytes, access boundaries and replay on the destination before switching routing.
 3. Switch authority once per resource. Reject stale writers. On interruption, resume from verified state. Before cutover, rollback leaves the old owner authoritative. After new writes, reconcile them before reversing ownership. A timeout never authorizes a second writer or automatic rerouting.
 4. Remove obsolete reverse calls only after supported library and remote paths use the new owner. Keep genuine control-plane operations, cross-machine access and projection delivery. Existing clients must see the same request and response shapes, errors, event order and retry behavior.
@@ -98,5 +117,5 @@ Run identical scenarios through the existing client surface against an embedded 
 Before switching a resource, resolve these compatibility risks with fixtures from the existing behavior.
 
 - A personal upload can lack a target machine. Historical files can be shared by Sessions on different machines. Determine placement from existing bindings or retain the current owner until an unambiguous migration is available.
-- A disconnected standalone Worker cannot serve its files. Return the existing Worker-unavailable error for those operations. Server must not read a second copy or bypass the Worker using storage credentials. Embedded products retain current access. Verify disconnect and reconnect with both FS and S3-compatible storage.
+- File availability follows the owning machine. Return the existing Worker-unavailable error when that machine is offline, including access from one embedded product to another. Server must not read a second copy or bypass the Worker using storage credentials. Local files on the same embedded host retain current access. Verify disconnect and reconnect with both FS and S3-compatible storage.
 - Exercise process loss during transfer, mixed versions, stale wake requests and concurrent admission. Preserve old IDs and prove that at most one owner can mutate each resource. If equivalent behavior requires a product decision, leave that operation on its current path until the decision is made.

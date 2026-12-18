@@ -123,20 +123,12 @@ impl SessionService {
     ) -> TalosResult<talos_types::SessionHistoryCursor> {
         self.ensure_execution_product_binding(record).await?;
         let session = self.build_agent_session_context(record).await?;
-        let state = self
-            .coordinator
+        self.coordinator
             .read_session_execution_state(session)
-            .await?;
-        if state
-            .as_ref()
-            .is_some_and(|state| state.active_turn.is_some())
-        {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                "Session has a nonterminal Turn on its Worker.",
-            ));
-        }
-        Ok(state.map_or_else(Default::default, |state| state.history_cursor))
+            .await?
+            .map(agent_protocol::SessionExecutionState::into_idle_cursor)
+            .transpose()
+            .map(Option::unwrap_or_default)
     }
 
     pub(crate) async fn remote_active_target(

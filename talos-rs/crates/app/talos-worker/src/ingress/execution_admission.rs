@@ -368,14 +368,21 @@ impl WorkerExecution {
         harness.replay_admitted_run(params.clone()).await
     }
 
-    pub(super) async fn admit_start(
+    pub(crate) async fn admit_start(
         &self,
         auth: &NodeAuth,
         params: agent_protocol::AgentRunParams,
         coordinator: &str,
+        binding: Option<&Arc<BoundSession>>,
         bind: impl FnOnce(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
     ) -> Preflight<AgentRunExecution> {
         let owned = self.own_run(auth, &params.context)?;
+        if let Some(binding) = binding {
+            if binding.owner.as_deref() != owned.lease.account() {
+                return Err(unauthenticated());
+            }
+            self.session_gate.ensure_current(binding)?;
+        }
         if let Some(execution) = self.replay_active(&owned, &params, coordinator).await? {
             return Ok(Ok(execution));
         }
@@ -384,9 +391,19 @@ impl WorkerExecution {
         } else {
             super::session_gate::RunAdmission::NewTurn
         };
-        let prepared = self
+        let mut prepared = self
             .prepare_run(owned, auth, &params.context, admission, coordinator)
             .await?;
+        // Configuration may have changed while we waited for the journal.
+        prepared.reservation.execution = Some(match binding {
+            Some(binding) => {
+                self.session_gate.ensure_current(binding)?;
+                binding.clone()
+            }
+            None => {
+                self.bind_resolved_session(params.context.clone(), coordinator, &prepared.lease)?
+            }
+        });
         let execution = prepared.harness.start(params).await;
         self.finish_admission(prepared, execution, bind).await
     }

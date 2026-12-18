@@ -181,20 +181,6 @@ impl SubagentService {
         Ok(())
     }
 
-    pub(crate) async fn ensure_tree_inactive(&self, tree_root_session_id: &str) -> TalosResult<()> {
-        self.ensure_tree_locally_inactive(tree_root_session_id)
-            .await?;
-        for record in self
-            .sessions
-            .list_subagent_tree_records(tree_root_session_id.into(), None)
-            .await?
-        {
-            let record = self.sessions.prepare_execution(&record).await?;
-            self.sessions.ensure_worker_idle(&record).await?;
-        }
-        Ok(())
-    }
-
     fn validate_request(request: &SpawnSubagentRequest) -> TalosResult<()> {
         if request.caller.session_id.trim().is_empty()
             || request.caller.turn_id.trim().is_empty()

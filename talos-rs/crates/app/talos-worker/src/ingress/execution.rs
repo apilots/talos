@@ -49,6 +49,8 @@ pub type ManagedDesktopAdmission = Arc<
         + Sync,
 >;
 
+use crate::agent::session::BoundSession;
+
 struct ActiveInterrupt {
     harness: Arc<dyn AgentHarness>,
     cleanup_confirmed: bool,
@@ -70,6 +72,13 @@ struct Lease {
 }
 
 impl Lease {
+    fn account(&self) -> Option<&str> {
+        match &self.owner {
+            AuthorizationOwner::Host => None,
+            AuthorizationOwner::User(user) => Some(user),
+        }
+    }
+
     fn expired(&self) -> bool {
         self.owner != AuthorizationOwner::Host && *self.deadline.borrow() <= Instant::now()
     }
@@ -111,6 +120,42 @@ pub struct WorkerExecution {
 }
 
 impl WorkerExecution {
+    /// Resolve trusted Session policy even when the Session has no Turn yet.
+    pub fn bind_session(
+        &self,
+        auth: &NodeAuth,
+        mut context: agent_protocol::AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        let lease = self.authorize(auth)?;
+        if uuid::Uuid::parse_str(peer).is_err() || context.session.session_id.is_empty() {
+            return Err(invalid_request());
+        }
+        self.harness(&context.session.agent_id)?;
+        let config = self.config.read().expect("Worker config lock");
+        context.session.workspace = config.resolve_workspace(
+            &context.session.workspace.workspace_id,
+            &context.session.workspace.user_id,
+        )?;
+        self.bind_resolved_session(context, peer, &lease)
+    }
+
+    fn bind_resolved_session(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        peer: &str,
+        lease: &Lease,
+    ) -> TalosResult<Arc<BoundSession>> {
+        context.turn_id.clear();
+        context.history_cursor = None;
+        context.model = None;
+        self.session_gate.bind_session(BoundSession {
+            context,
+            peer: peer.to_owned(),
+            owner: lease.account().map(str::to_owned),
+        })
+    }
+
     /// Bind the existing typed Harness API to this host's authorization and
     /// causal gate. Shares state with remote ingress; never opens a listener.
     pub(crate) fn local_harness(
