@@ -155,14 +155,29 @@ async fn test_service_with_storage(
     );
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
+    let worker = crate::test_worker::WorkerSlot::default();
     let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
         coordinator,
         RecordingProvider::new(agent_execution.clone()),
         agent_execution.admission_fault.clone(),
         message_queue.clone(),
         config.clone(),
+        worker.clone(),
     )
     .await;
+    coordinator
+        .session_harness(
+            &sessions
+                .build_agent_session_context(&test_session())
+                .await
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    worker
+        .get()
+        .unwrap()
+        .install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
     *agent_execution.worker_store.lock().unwrap() = Some(journal);
     (
         TurnService::new(

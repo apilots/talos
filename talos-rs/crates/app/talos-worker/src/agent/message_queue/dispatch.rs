@@ -22,17 +22,14 @@ impl WorkerExecution {
         {
             return Ok(None);
         }
-        if let Some(store) = &self.execution_store {
-            if let Some((_, event)) = store.terminal_events(session_id, None, 1).await?.last() {
-                if matches!(&event.payload,talos_agent_api::AgentEventPayload::TurnFailed(failed) if failed.error.code==ErrorCode::Cancelled)
-                {
-                    let queue = self.message_queue.list(session_id)?;
-                    if !matches!(queue.messages.first().map(|m|&m.source),Some(QueuedMessageSource::Loop{loop_id,..}) if pending.explicit.get(loop_id)==Some(&event.identity.turn_id))
-                    {
-                        return Ok(None);
-                    }
-                }
-            }
+        if self.execution_store.is_some()
+            && self
+                .automation_service()?
+                .cancelled_dispatch_boundary(session_id)
+                .await?
+                .is_some()
+        {
+            return Ok(None);
         }
         let reservation = match self.message_queue.reserve_front(session_id) {
             Ok(Some(reservation)) => reservation,
@@ -40,6 +37,10 @@ impl WorkerExecution {
             Err(error) if error.is_code(ErrorCode::MessageQueueBusy) => return Ok(None),
             Err(error) => return Err(error),
         };
+        if reservation.source() != &QueuedMessageSource::User {
+            self.message_queue.release(reservation)?;
+            return Ok(None);
+        }
         match self
             .submit_queue_reservation(auth, pending, reservation)
             .await
@@ -100,95 +101,104 @@ impl WorkerExecution {
     ) -> TalosResult<StartTurnResponse> {
         let (binding, bind) = pending.source.as_ref().expect("bound queue");
         let session_id = reservation.session_id().to_owned();
-        let origin = match reservation.source() {
-            QueuedMessageSource::User => None,
-            QueuedMessageSource::Loop {
-                loop_id,
-                occurrence_id,
-            } => {
-                let Some(origin)=pending.loops.get(loop_id).filter(|origin|matches!(origin,AutomationTurnOrigin::Loop{occurrence_id:current,..} if current==occurrence_id)) else {
-                    self.message_queue.discard(reservation)?;
-                    return Err(TalosError::new(ErrorCode::Conflict,"Loop is no longer eligible for admission."));
-                };
-                Some(origin.clone())
+        let message_id = reservation.message_id().to_owned();
+        let result = self
+            .submit_local_input(
+                auth,
+                binding,
+                bind,
+                reservation.input().clone(),
+                None,
+                Some(&message_id),
+            )
+            .await;
+        match result {
+            Ok(response) => {
+                self.message_queue
+                    .acknowledge_admission(&session_id, &message_id)?;
+                Ok(response)
             }
-        };
+            Err(error) => {
+                self.message_queue.release(reservation)?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn submit_local_input(
+        &self,
+        auth: &NodeAuth,
+        binding: &Arc<BoundSession>,
+        bind: &QueueResourceBinder,
+        input: talos_types::AgentUserInput,
+        origin: Option<AutomationTurnOrigin>,
+        queued: Option<&str>,
+    ) -> TalosResult<StartTurnResponse> {
+        let session_id = binding.context().session.session_id.clone();
         let request_id = format!("req_{}", Uuid::new_v4().simple());
         let turn_id = format!("turn_{}", Uuid::new_v4().simple());
-        let message_id = reservation.message_id().to_owned();
-        let admission = async {
-            agent_protocol::validate_user_input(reservation.input())?;
-            let input = agent_protocol::completed_agent_user_input(
-                &turn_id,
-                &message_id,
-                reservation.input().clone(),
-                chrono::Utc::now().timestamp(),
-            )?;
-            let context = AgentContext {
-                turn_id: turn_id.clone(),
-                ..binding.context().clone()
-            };
-            let subagent_limit = self.subagent_limit(&context);
-            let binder = bind.clone();
-            let target = turn_id.clone();
-            let run = binding
-                .start(
-                    self,
-                    auth,
-                    AgentRunParams {
-                        context,
-                        input,
-                        subagent_limit,
-                        command: Some(AgentCommandIdentity {
-                            command: talos_types::IdempotentCommand::TurnSubmission,
-                            idempotency_key: format!("queued:{message_id}"),
-                            request_id: request_id.clone(),
-                        }),
-                        automation_origin: origin,
-                        intent: AgentRunIntent::Start,
-                    },
-                    Arc::new(move |auth, session| binder(auth, session, &target)),
-                )
-                .await?;
-            run.admission.permit.consume().await?;
-            let state = self
-                .queue_dispatch
-                .0
-                .lock()
-                .expect("queue dispatch lock")
-                .get(&session_id)
-                .cloned();
-            tokio::spawn(async move {
-                let mut events = run.events;
-                while events.recv().await.is_some() {
-                    if let Some(state) = &state {
-                        state.notify();
-                    }
-                }
-                if let Err(error)
-                | Ok(agent_protocol::AgentRunSettlement::Finished {
-                    result: Err(error), ..
-                }) = run.settlement.recv().await
-                {
-                    talos_logging::report_error(&error);
-                }
-                if let Some(state) = state {
+        let message_id = queued
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("msg_{}", Uuid::new_v4().simple()));
+        agent_protocol::validate_user_input(&input)?;
+        let input = agent_protocol::completed_agent_user_input(
+            &turn_id,
+            &message_id,
+            input,
+            chrono::Utc::now().timestamp(),
+        )?;
+        let context = AgentContext {
+            turn_id: turn_id.clone(),
+            ..binding.context().clone()
+        };
+        let subagent_limit = self.subagent_limit(&context);
+        let binder = bind.clone();
+        let target = turn_id.clone();
+        let run = binding
+            .start(
+                self,
+                auth,
+                AgentRunParams {
+                    context,
+                    input,
+                    subagent_limit,
+                    command: queued.map(|_| AgentCommandIdentity {
+                        command: talos_types::IdempotentCommand::TurnSubmission,
+                        idempotency_key: format!("queued:{message_id}"),
+                        request_id: request_id.clone(),
+                    }),
+                    automation_origin: origin,
+                    intent: AgentRunIntent::Start,
+                },
+                Arc::new(move |auth, session| binder(auth, session, &target)),
+            )
+            .await?;
+        run.admission.permit.consume().await?;
+        let state = self
+            .queue_dispatch
+            .0
+            .lock()
+            .expect("queue dispatch lock")
+            .get(&session_id)
+            .cloned();
+        tokio::spawn(async move {
+            let mut events = run.events;
+            while events.recv().await.is_some() {
+                if let Some(state) = &state {
                     state.notify();
                 }
-            });
-            Ok(())
-        }
-        .await;
-        if let Err(error) = admission {
-            self.message_queue.release(reservation)?;
-            return Err(error);
-        }
-        if let QueuedMessageSource::Loop { loop_id, .. } = reservation.source() {
-            pending.loops.remove(loop_id);
-            pending.explicit.remove(loop_id);
-        }
-        self.message_queue
-            .acknowledge_admission(&session_id, &message_id)?;
+            }
+            if let Err(error)
+            | Ok(agent_protocol::AgentRunSettlement::Finished {
+                result: Err(error), ..
+            }) = run.settlement.recv().await
+            {
+                talos_logging::report_error(&error);
+            }
+            if let Some(state) = state {
+                state.notify();
+            }
+        });
         Ok(StartTurnResponse {
             request_id,
             message_id: Some(message_id),

@@ -27,8 +27,6 @@ pub(crate) struct Dispatches(Arc<Mutex<HashMap<String, Arc<SessionDispatch>>>>);
 #[derive(Default)]
 struct Pending {
     source: Option<(Arc<BoundSession>, QueueResourceBinder)>,
-    loops: HashMap<String, AutomationTurnOrigin>,
-    explicit: HashMap<String, String>,
 }
 
 struct SessionDispatch {
@@ -51,6 +49,9 @@ impl SessionDispatch {
 
 impl WorkerExecution {
     pub(crate) fn forget_queue(&self, session: &str) -> TalosResult<()> {
+        if let Some(policy) = self.automation.get() {
+            policy.forget_session_dispatch(session);
+        }
         self.message_queue.clear_session(session)?;
         self.queue_dispatch
             .0
@@ -161,8 +162,11 @@ impl WorkerExecution {
         let queue = &self.message_queue;
         match command {
             Add(input) => {
+                let binding = &pending.source.as_ref().expect("bound queue").0;
+                let (input, guard) = self.prepare_queue_input(binding, input, None).await?;
                 agent_protocol::validate_user_input(&input)?;
                 self.with_queue_write(auth, || queue.add(id, input))?;
+                drop(guard);
                 match self.try_dispatch_next(auth, id, pending).await {
                     Ok(result) => return Ok(result),
                     Err(error) => {
@@ -171,6 +175,10 @@ impl WorkerExecution {
                 }
             }
             Update { message_id, input } => {
+                let binding = &pending.source.as_ref().expect("bound queue").0;
+                let (input, _guard) = self
+                    .prepare_queue_input(binding, input, Some(&message_id))
+                    .await?;
                 agent_protocol::validate_user_input(&input)?;
                 queue.update(id, &message_id, input)?;
             }
@@ -195,37 +203,6 @@ impl WorkerExecution {
                 self.steer_queued_message(auth, binding, &message_id, &turn_id, command)
                     .await?;
             }
-            AddLoop { input, origin } => {
-                let AutomationTurnOrigin::Loop {
-                    loop_id,
-                    occurrence_id,
-                    ..
-                } = &origin
-                else {
-                    return Err(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Only Loop occurrences may enter the automatic queue.",
-                    ));
-                };
-                let snapshot = self.with_queue_write(auth, || {
-                    queue.add_loop(id, input, loop_id.clone(), occurrence_id.clone())
-                })?;
-                if snapshot.messages.iter().any(|m|matches!(&m.source,talos_types::QueuedMessageSource::Loop{occurrence_id:queued,..} if queued==occurrence_id)){
-                    pending.loops.insert(loop_id.clone(),origin);
-                }
-            }
-            RemoveLoop(loop_id) => {
-                queue.remove_loop(id, &loop_id)?;
-                pending.loops.remove(&loop_id);
-            }
-            ExplicitLoop {
-                loop_id,
-                cancelled_turn_id,
-            } => {
-                pending.explicit.insert(loop_id, cancelled_turn_id);
-                return self.try_dispatch_next(auth, id, pending).await;
-            }
-            Dispatch => return self.try_dispatch_next(auth, id, pending).await,
             List | Watch(_) => unreachable!(),
         }
         Ok(None)
@@ -273,5 +250,152 @@ impl WorkerExecution {
             }
             state.notify();
         });
+    }
+}
+
+impl WorkerExecution {
+    pub(crate) fn notify_queue(&self, id: &str) {
+        if let Some(state) = self
+            .queue_dispatch
+            .0
+            .lock()
+            .expect("queue dispatch lock")
+            .get(id)
+        {
+            state.notify();
+        }
+    }
+
+    async fn prepare_queue_input(
+        &self,
+        binding: &BoundSession,
+        input: talos_types::AgentUserInput,
+        own: Option<&str>,
+    ) -> TalosResult<(
+        talos_types::AgentUserInput,
+        Option<tokio::sync::OwnedMutexGuard<()>>,
+    )> {
+        if talos_types::explicit_automation_mode(&input)?.is_none() {
+            return Ok((input, None));
+        }
+        let policy = self.automation_service()?;
+        let session = binding.context();
+        let id = &session.session.session_id;
+        let guard = policy.lock(id).await;
+        policy.validate_user_input(id, &input, own).await?;
+        Ok((
+            policy.normalize_activation(session, input).await?,
+            Some(guard),
+        ))
+    }
+
+    pub(crate) async fn advance_local_queue(
+        &self,
+        auth: &NodeAuth,
+        binding: &Arc<BoundSession>,
+        bind: &QueueResourceBinder,
+    ) -> TalosResult<()> {
+        let session = binding.context();
+        let id = &session.session.session_id;
+        if self.message_queue.list(id)?.messages.is_empty()
+            || self
+                .durable_state(&session.session)
+                .await?
+                .active_turn
+                .is_some()
+        {
+            return Ok(());
+        }
+        let state = self
+            .queue_dispatch
+            .0
+            .lock()
+            .expect("queue dispatch lock")
+            .entry(id.clone())
+            .or_default()
+            .clone();
+        let mut pending = state.pending.lock().await;
+        let queue = self.message_queue.list(id)?;
+        let Some(talos_types::QueuedMessageSource::Loop {
+            loop_id,
+            occurrence_id,
+        }) = queue.messages.first().map(|m| &m.source)
+        else {
+            pending.source = Some((binding.clone(), bind.clone()));
+            let dispatched = self.try_dispatch_next(auth, id, &mut pending).await;
+            if self.message_queue.list(id)?.messages.is_empty() {
+                pending.source = None;
+            }
+            dispatched?;
+            state.notify();
+            return Ok(());
+        };
+        let policy = self.automation_service()?;
+        if !policy
+            .can_dispatch_automation(
+                id,
+                &talos_types::AutomationObjectRef::Loop {
+                    loop_id: loop_id.clone(),
+                },
+            )
+            .await?
+        {
+            return Ok(());
+        }
+        let reserved = match self.message_queue.reserve_front(id) {
+            Ok(Some(r)) => r,
+            Ok(None) => return Ok(()),
+            Err(e) if e.is_code(ErrorCode::MessageQueueBusy) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if reserved.source() != &queue.messages[0].source {
+            self.message_queue.release(reserved)?;
+            return Ok(());
+        }
+        // Skill lookup cannot block a User enqueue or a newer cancellation.
+        drop(pending);
+        let prepared = policy.prepare_loop(session, loop_id, occurrence_id).await;
+        let mut pending = state.pending.lock().await;
+        let result = match prepared {
+            Ok(Some((input, origin))) => {
+                self.submit_local_input(
+                    auth,
+                    binding,
+                    bind,
+                    input,
+                    Some(origin),
+                    Some(reserved.message_id()),
+                )
+                .await
+            }
+            Ok(None) => {
+                self.message_queue.discard(reserved)?;
+                if self.message_queue.list(id)?.messages.is_empty() {
+                    pending.source = None;
+                }
+                state.notify();
+                return Ok(());
+            }
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(_) => {
+                self.message_queue
+                    .acknowledge_admission(id, reserved.message_id())?;
+                if self.message_queue.list(id)?.messages.is_empty() {
+                    pending.source = None;
+                }
+            }
+            Err(error) => {
+                self.message_queue.release(reserved)?;
+                if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
+                    policy.failed_loop_admission(loop_id, &error).await?;
+                }
+                state.notify();
+                return Err(error);
+            }
+        }
+        state.notify();
+        Ok(())
     }
 }

@@ -91,7 +91,7 @@ impl SessionAutomationService {
     }
     pub(super) async fn require_creation(
         &self,
-        session: &SessionRecord,
+        session: &AgentContext,
         mode: AutomationMode,
         caller: Option<&AgentCaller>,
     ) -> TalosResult<()> {
@@ -113,15 +113,24 @@ impl SessionAutomationService {
                 ));
             }
         } else if self
-            .execution
-            .get_agent_active_turn(&session.id)
+            .store
+            .active_turn(&session.session.session_id)
             .await?
             .is_some()
-            || !self.queue.list(&session.id).await?.messages.is_empty()
+            || !self
+                .queue
+                .list(&session.session.session_id)?
+                .messages
+                .is_empty()
         {
             return Err(conflict());
         }
-        self.validate_mode(&session.id, mode, caller.map(|c| c.turn_id.as_str()), None)
-            .await
+        self.validate_mode(
+            &session.session.session_id,
+            mode,
+            caller.map(|c| c.turn_id.as_str()),
+            None,
+        )
+        .await
     }
 }

@@ -94,11 +94,7 @@ pub(super) fn recover_erased(
     session: talos_store::session::SessionRecord,
     active: AgentActiveTurnRecord,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TalosResult<()>> + Send>> {
-    Box::pin(async move {
-        service
-            .recover_active_turn(session, active, /*dispatch*/ false)
-            .await
-    })
+    Box::pin(async move { service.recover_active_turn(session, active).await })
 }
 
 impl TurnService {
@@ -106,13 +102,10 @@ impl TurnService {
         &self,
         session: talos_store::session::SessionRecord,
         active: AgentActiveTurnRecord,
-        dispatch: bool,
     ) -> TalosResult<()> {
         let service = self.clone();
         super::await_admission(self.execution.track_admission()?, async move {
-            service
-                .recover_active_turn_owned(session, active, dispatch)
-                .await
+            service.recover_active_turn_owned(session, active).await
         })
         .await
     }
@@ -121,13 +114,11 @@ impl TurnService {
         &self,
         session: talos_store::session::SessionRecord,
         _active: AgentActiveTurnRecord,
-        dispatch: bool,
     ) -> TalosResult<()> {
         let _ownership = self.pin_session(&session.id)?;
         self.observe_active_turn(&session).await?;
         if !self.execution.has_live_execution(&session.id) {
-            self.recover_worker_settlements(&session.id, dispatch)
-                .await?;
+            self.recover_worker_settlements(&session.id).await?;
         }
         Ok(())
     }

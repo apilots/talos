@@ -1,229 +1,213 @@
 use super::*;
-use crate::session::{AgentExecutionStore, DatabaseSessionStore, SessionRecord, SessionStore};
-use crate::test_support::test_session_record;
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
-use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
-    AgentTurnStarted,
-};
-use talos_types::LoopSchedule;
-struct Fixture {
-    _dir: tempfile::TempDir,
-    storage: Arc<talos_storage::SqliteStorage>,
-    session: DatabaseSessionStore,
-    automation: DatabaseAutomationStore,
-}
-async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
-    let storage =
-        crate::sqlite_helpers::file_backed_sqlite(&dir.path().join("automation.db"), 5).await;
-    let session = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    session
-        .insert_session_record(&SessionRecord {
-            title: "Automation".into(),
-            user_id: "u".into(),
-            ..test_session_record("s")
-        })
+use crate::session::{DatabaseSessionStore, SessionStore};
+
+#[tokio::test]
+async fn legacy_automation_handoff_is_owner_scoped_and_wake_is_independent() {
+    let (storage, session, store) = managed_session().await;
+    assert_eq!(
+        store
+            .list_binding(&session.user_id, "unrelated")
+            .await
+            .unwrap(),
+        None
+    );
+    let bindings = vec![store
+        .list_binding(&session.user_id, &session.execution_node_id)
+        .await
+        .unwrap()
+        .unwrap()];
+    assert_eq!(bindings, vec!["old"]);
+    store
+        .validate_bindings(&session.user_id, &session.execution_node_id, &bindings)
         .await
         .unwrap();
-    Fixture {
-        _dir: dir,
-        automation: DatabaseAutomationStore::new(storage.clone()),
-        session,
-        storage,
-    }
-}
-fn goal(id: &str) -> SessionGoal {
-    SessionGoal {
-        id: id.into(),
-        session_id: "s".into(),
-        objective: "Pass checks".into(),
-        objective_revision: 1,
-        status: GoalStatus::Active,
-        pause_reason: None,
-        reason: None,
-        token_budget: Some(100),
-        tokens_used: 0,
-        latest_turn_id: None,
-        completion_evidence: None,
-        created_at: 1,
-        updated_at: 1,
-    }
-}
-fn task() -> SessionLoop {
-    SessionLoop {
-        id: "l".into(),
-        session_id: "s".into(),
-        prompt: "Check CI".into(),
-        schedule: LoopSchedule::ModelDecided {},
-        config_revision: 1,
-        status: LoopStatus::Active,
+    assert!(store
+        .validate_bindings("other", &session.execution_node_id, &bindings)
+        .await
+        .is_err());
+    assert!(store
+        .validate_bindings(&session.user_id, "other", &bindings)
+        .await
+        .is_err());
+    let task = SessionLoop {
+        id: "loop".into(),
+        session_id: "old".into(),
+        prompt: "Review".into(),
+        schedule: talos_types::LoopSchedule::FixedInterval { minutes: 5 },
+        config_revision: 8,
+        status: talos_types::LoopStatus::Active,
         stop_reason: None,
         reason: None,
-        next_due_at: None,
+        next_due_at: Some(12345),
         latest_turn_id: None,
         created_at: 1,
-        updated_at: 1,
-    }
-}
-fn user_msg_event(seq: u64, occurred_at: i64, message_id: &str) -> AgentEvent {
-    AgentEvent {
-        identity: AgentTurnRef::new("s", "t"),
-        sequence: seq,
-        occurred_at,
-        payload: AgentEventPayload::MessageCompleted(AgentMessage {
-            message_id: message_id.into(),
-            turn_id: "t".into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![],
-            created_at: occurred_at,
-            completed_at: Some(occurred_at),
-        }),
-    }
+        updated_at: 2,
+    };
+    assert!(store
+        .legacy_session(&session.user_id, "old")
+        .await
+        .unwrap()
+        .is_none());
+    store.create_loop(&task).await.unwrap();
+    storage
+        .execute(
+            "UPDATE sessions SET execution_architecture='legacy_read_only' WHERE session_key='old'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .legacy_session(&session.user_id, "old")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .pending_imports(&session.user_id, &session.execution_node_id)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(store.due_sessions(0).await.unwrap().is_empty());
+    storage
+        .execute(
+            "UPDATE sessions SET execution_architecture='worker' WHERE session_key='old'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .legacy_session("other", "old")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store.acknowledge_import("other", "old").await.is_err());
+    assert_eq!(
+        store
+            .pending_imports(&session.user_id, &session.execution_node_id)
+            .await
+            .unwrap(),
+        vec!["old"]
+    );
+    assert!(store
+        .pending_imports(&session.user_id, "unrelated")
+        .await
+        .unwrap()
+        .is_empty());
+    let exported = store
+        .legacy_session(&session.user_id, "old")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exported.loops[0].definition, task);
+    assert!(store.due_sessions(12344).await.unwrap().is_empty());
+    assert_eq!(
+        store.due_sessions(12345).await.unwrap(),
+        vec![("old".into(), true)]
+    );
+    storage
+        .execute("UPDATE managed_workers SET desired='running'", &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        store.due_sessions(0).await.unwrap(),
+        vec![("old".into(), true)]
+    );
+    storage
+        .execute("UPDATE managed_workers SET desired='manual_stop'", &[])
+        .await
+        .unwrap();
+    assert!(store.due_sessions(12345).await.unwrap().is_empty());
+    storage
+        .execute("UPDATE managed_workers SET desired='idle_sleep'", &[])
+        .await
+        .unwrap();
+    storage
+        .execute("UPDATE session_loops SET next_due_at=NULL", &[])
+        .await
+        .unwrap();
+    assert!(store.due_sessions(12345).await.unwrap().is_empty());
+    store
+        .replace_wake_hint(&session.execution_node_id, Some(("old", 12)))
+        .await
+        .unwrap();
+    store
+        .acknowledge_import(&session.user_id, "old")
+        .await
+        .unwrap();
+    assert!(store
+        .pending_imports(&session.user_id, &session.execution_node_id)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(store
+        .legacy_session(&session.user_id, "old")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store.due_sessions(11).await.unwrap().is_empty());
+    assert_eq!(
+        store.due_sessions(12).await.unwrap(),
+        vec![("old".into(), false)]
+    );
+    assert!(store
+        .replace_wake_hint(&session.execution_node_id, Some(("unknown", 13)))
+        .await
+        .is_err());
+    assert_eq!(store.due_sessions(12).await.unwrap().len(), 1);
+    storage
+        .execute("UPDATE managed_workers SET desired='manual_stop'", &[])
+        .await
+        .unwrap();
+    assert!(store.due_sessions(12).await.unwrap().is_empty());
+    storage
+        .execute("UPDATE managed_workers SET desired='idle_sleep'", &[])
+        .await
+        .unwrap();
+    store
+        .replace_wake_hint(&session.execution_node_id, None)
+        .await
+        .unwrap();
+    assert!(store.due_sessions(12).await.unwrap().is_empty());
 }
 
-async fn admit(f: &Fixture, origin: Option<AutomationTurnOrigin>) -> TalosResult<()> {
-    f.session
-        .project_test_events(TestWorkerEvents {
-            automation_origin: origin,
-            ..TestWorkerEvents::new(vec![
-                AgentEvent {
-                    identity: AgentTurnRef::new("s", "t"),
-                    sequence: 1,
-                    occurred_at: 1,
-                    payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
-                },
-                user_msg_event(2, 1, "m"),
-            ])
-        })
-        .await
-        .map(|_| ())
+async fn managed_session() -> (
+    Arc<talos_storage::SqliteStorage>,
+    crate::session::SessionRecord,
+    DatabaseAutomationStore,
+) {
+    let storage = Arc::new(crate::sqlite_helpers::in_memory_sqlite().await.unwrap());
+    let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    let mut session = crate::test_support::test_session_record("old");
+    session.execution_node_id = "node-a".into();
+    storage.execute("INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,created_at,updated_at) VALUES('node-a',?,'Talo','remote',1,1)",&[&session.user_id]).await.unwrap();
+    storage.execute("INSERT INTO managed_workers(instance_id,owner_user_id,node_id,short_id,image,revision,generation,desired,step,home_ready,last_activity_at,operation_at)
+         VALUES('i',?,'node-a','12345678','test',1,1,'idle_sleep','stable',1,1,1)",&[&session.user_id]).await.unwrap();
+    sessions.insert_session_record(&session).await.unwrap();
+    let store = DatabaseAutomationStore::new(storage.clone());
+    (storage, session, store)
 }
+
 #[tokio::test]
-async fn origin_and_cumulative_usage_are_bound_to_the_original_goal() {
-    let f = fixture().await;
-    admit(&f, None).await.unwrap();
-    let g = goal("old");
-    let identity = AgentTurnRef::new("s", "t");
-    f.automation.create_goal(&g, Some(&identity)).await.unwrap();
-    f.automation.account_usage(&identity, 10, 2).await.unwrap();
-    f.automation.account_usage(&identity, 10, 2).await.unwrap();
-    f.automation.account_usage(&identity, 7, 2).await.unwrap();
-    let previous = f.automation.goal("old").await.unwrap();
-    let mut cleared = previous.clone();
-    cleared.status = GoalStatus::Cleared;
-    f.automation
-        .replace_goal(&previous, &cleared)
-        .await
-        .unwrap();
-    f.automation.create_goal(&goal("new"), None).await.unwrap();
-    f.automation.account_usage(&identity, 16, 3).await.unwrap();
-    assert_eq!(f.automation.goal("old").await.unwrap().tokens_used, 16);
-    assert_eq!(f.automation.goal("new").await.unwrap().tokens_used, 0);
+async fn legacy_goal_wake_waits_for_initial_delay_only_before_first_turn() {
+    let (storage, _, store) = managed_session().await;
+    storage.execute("INSERT INTO session_goals(id, session_id, objective, objective_revision, status, created_at, updated_at)
+        VALUES('g','old','review',1,'active',100,100)",&[]).await.unwrap();
+    let first = 100 + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS;
+    assert!(store.due_sessions(first - 1).await.unwrap().is_empty());
     assert_eq!(
-        f.automation.origin(&identity).await.unwrap(),
-        Some(AutomationTurnOrigin::Goal {
-            goal_id: "old".into(),
-            objective_revision: 1
-        })
+        store.due_sessions(first).await.unwrap(),
+        vec![("old".into(), true)]
     );
-}
-#[tokio::test]
-async fn clear_loop_retains_admitted_history_provenance() {
-    let f = fixture().await;
-    let l = task();
-    f.automation.create_loop(&l).await.unwrap();
-    let origin = AutomationTurnOrigin::Loop {
-        loop_id: l.id.clone(),
-        occurrence_id: "o".into(),
-        config_revision: 1,
-    };
-    admit(&f, Some(origin.clone())).await.unwrap();
-    let admitted = f.automation.loop_task(&l.id).await.unwrap();
-    f.automation.clear_loop(&admitted).await.unwrap();
+    storage
+        .execute("UPDATE session_goals SET latest_turn_id='previous'", &[])
+        .await
+        .unwrap();
     assert_eq!(
-        f.automation
-            .origin(&AgentTurnRef::new("s", "t"))
-            .await
-            .unwrap(),
-        Some(origin)
+        store.due_sessions(first - 1).await.unwrap(),
+        vec![("old".into(), true)]
     );
-}
-#[tokio::test]
-async fn later_user_steer_does_not_inherit_triggering_input_origin() {
-    let f = fixture().await;
-    admit(&f, None).await.unwrap();
-    let identity = AgentTurnRef::new("s", "t");
-    f.automation
-        .create_goal(&goal("g"), Some(&identity))
+    storage
+        .execute("UPDATE managed_workers SET desired='manual_stop'", &[])
         .await
         .unwrap();
-    let _active = f.session.get_agent_active_turn("s").await.unwrap().unwrap();
-    f.session
-        .project_test_events(TestWorkerEvents::new(vec![user_msg_event(
-            3,
-            2,
-            "steer-message",
-        )]))
-        .await
-        .unwrap();
-    let binding = f.automation.input_origin(&identity).await.unwrap().unwrap();
-    assert_eq!(binding.message_id, "m");
-    assert_ne!(binding.message_id, "steer-message");
-    let batch = f
-        .automation
-        .input_origins(&[identity.clone(), AgentTurnRef::new("s", "ordinary")])
-        .await
-        .unwrap();
-    assert_eq!(batch, vec![(identity, binding)]);
-}
-#[tokio::test]
-async fn tool_call_identity_allows_multiple_loops_without_duplicate_or_clear_revival() {
-    let f = fixture().await;
-    admit(&f, None).await.unwrap();
-    let identity = AgentTurnRef::new("s", "t");
-    let first = task();
-    let stored = f
-        .automation
-        .create_loop_for_call(&first, &identity, "call-1")
-        .await
-        .unwrap();
-    assert_eq!(stored, first);
-    let mut retry = task();
-    retry.id = "discarded-proposal".into();
-    assert_eq!(
-        f.automation
-            .create_loop_for_call(&retry, &identity, "call-1")
-            .await
-            .unwrap(),
-        first
-    );
-    let mut second = task();
-    second.id = "second".into();
-    f.automation
-        .create_loop_for_call(&second, &identity, "call-2")
-        .await
-        .unwrap();
-    assert_eq!(f.automation.loops("s").await.unwrap().len(), 2);
-    f.automation.clear_loop(&stored).await.unwrap();
-    let late = f
-        .automation
-        .create_loop_for_call(&retry, &identity, "call-1")
-        .await
-        .unwrap();
-    assert_eq!(late.id, "l");
-    assert_eq!(late.status, LoopStatus::Stopped);
-    assert!(f.automation.loop_task("l").await.is_err());
-    assert_eq!(f.automation.loops("s").await.unwrap(), vec![second]);
-}
-#[tokio::test]
-async fn original_session_deletion_cleans_definitions_without_foreign_key_assumptions() {
-    let f = fixture().await;
-    f.automation.create_loop(&task()).await.unwrap();
-    f.storage
-        .execute("DELETE FROM sessions WHERE session_key='s'", &[])
-        .await
-        .unwrap();
-    assert!(f.automation.loop_task("l").await.is_err());
+    assert!(store.due_sessions(first).await.unwrap().is_empty());
 }

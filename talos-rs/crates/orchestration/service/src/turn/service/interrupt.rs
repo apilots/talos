@@ -125,7 +125,7 @@ impl TurnService {
         {
             talos_logging::report_error(&error);
         }
-        self.recover_worker_settlements(&identity.session_id, true)
+        self.recover_worker_settlements(&identity.session_id)
             .await?;
         Ok(cleanup)
     }

@@ -222,7 +222,6 @@ impl AgentExecutionDriver {
         identity: AgentTurnRef,
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
         command: Option<CommandLease>,
-        automation_origin: Option<talos_types::AutomationTurnOrigin>,
         subagent_limit: Option<std::num::NonZeroU32>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
         self.begin_admission(identity.clone()).await?;
@@ -235,7 +234,6 @@ impl AgentExecutionDriver {
         };
         params.subagent_limit = subagent_limit;
         params.command = command.as_ref().map(command_identity);
-        params.automation_origin = automation_origin.clone();
         if params.intent != agent_protocol::AgentRunIntent::Start {
             self.remove_live_execution(&identity);
             return Err(TalosError::internal(

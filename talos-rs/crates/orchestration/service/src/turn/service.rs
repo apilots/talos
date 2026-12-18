@@ -22,19 +22,17 @@ use {tracing::error, uuid::Uuid};
 pub(crate) use message_queue::QueueRoute;
 
 use super::{
-    auto_dispatch_session_from_event, retry_idempotency_key,
-    start_response_from_idempotency_record, start_turn_hash, turn_submission_hash,
-    validate_retry_request, validate_user_input, AgentExecutionDriver, PreparedTurnSubmission,
-    StartTurnReservation, TurnRetryParams,
+    retry_idempotency_key, start_response_from_idempotency_record, start_turn_hash,
+    turn_submission_hash, validate_retry_request, validate_user_input, AgentExecutionDriver,
+    PreparedTurnSubmission, StartTurnReservation, TurnRetryParams,
 };
 
-#[path = "../automation/goal_loop/turn.rs"]
-mod automation_runtime;
+mod automation_route;
+use automation_route::AutomationRoute;
 mod completion;
 mod destruction;
 mod input;
 mod interrupt;
-mod managed_wake;
 mod message_queue;
 mod rebuild;
 
@@ -50,15 +48,12 @@ const TURN_SUBMISSION_LEASE_MS: i64 = 30_000;
 #[derive(Clone)]
 pub(crate) struct TurnService {
     pub(super) execution: AgentExecutionDriver,
-    automation:
-        Arc<std::sync::OnceLock<Arc<crate::automation::goal_loop::SessionAutomationService>>>,
+    pub(crate) automation: Arc<std::sync::OnceLock<AutomationRoute>>,
     profile_store: Arc<dyn ProfileStore>,
     pub(crate) message_queue: QueueRoute,
     base_config: TalosConfig,
     execution_gate: Arc<NodeAdmissionGates>,
     nodes: Option<crate::ProductNodeAccess>,
-    wake_dispatches:
-        Arc<std::sync::Mutex<std::collections::HashSet<(String, managed_wake::WakeCandidate)>>>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
     scan_policy: Arc<std::sync::RwLock<SessionScanPolicy>>,
 }
@@ -78,7 +73,6 @@ impl Default for SessionScanPolicy {
 }
 
 struct TurnSubmission {
-    origin: Option<talos_types::AutomationTurnOrigin>,
     input: AgentUserInput,
     retry_of_message_id: Option<String>,
     git_placement: Option<talos_types::GitPlacement>,
@@ -110,7 +104,6 @@ impl TurnService {
             base_config,
             execution_gate,
             nodes: None,
-            wake_dispatches: Default::default(),
             session_owner: Default::default(),
             scan_policy: Default::default(),
         }
@@ -205,7 +198,7 @@ impl TurnService {
             .await?;
         let session_id = session.id.clone();
         let outcome = self.execution.compact(context).await?;
-        let settlement = self.recover_worker_settlements(&session_id, false).await;
+        let settlement = self.recover_worker_settlements(&session_id).await;
         if let Err(error) = outcome {
             if let Err(settlement_error) = settlement {
                 talos_logging::report_error(&settlement_error);
@@ -318,8 +311,6 @@ impl TurnService {
         self.submit_turn(
             session,
             TurnSubmission {
-                origin: None,
-
                 input: request.input,
                 retry_of_message_id: None,
                 git_placement: request.git_placement,
@@ -349,7 +340,7 @@ impl TurnService {
     async fn submit_turn_owned(
         &self,
         session: SessionRecord,
-        mut submission: TurnSubmission,
+        submission: TurnSubmission,
         idempotency_key: Option<String>,
         mut prepared: Option<PreparedTurnSubmission>,
     ) -> TalosResult<StartTurnResponse> {
@@ -372,36 +363,6 @@ impl TurnService {
                 return Err(error);
             }
         };
-        let automation = self.automation.get().cloned();
-        let _automation_guard = if let Some(automation) = automation.as_ref() {
-            Some(automation.lock(&session.id).await)
-        } else {
-            None
-        };
-        if let Some(automation) = automation.as_ref() {
-            if let Some(origin) = submission.origin.as_ref() {
-                if !self
-                    .can_dispatch_automation(
-                        &session.id,
-                        &crate::automation::goal_loop::automation_object(origin),
-                    )
-                    .await?
-                {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::Conflict,
-                        "Automatic work must wait for an explicit request after cancellation.",
-                    ));
-                }
-            }
-            if submission.origin.is_none() {
-                automation
-                    .validate_user_input(&session.id, &submission.input, None)
-                    .await?;
-                submission.input = automation
-                    .normalize_activation(&session, submission.input)
-                    .await?;
-            }
-        }
         let _admission_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
@@ -516,10 +477,6 @@ impl TurnService {
                 intent: agent_protocol::AgentRunIntent::Start,
             })
         };
-        let automation_object = submission
-            .origin
-            .as_ref()
-            .map(crate::automation::goal_loop::automation_object);
         let subagent_limit = matches!(
             session.tree_identity,
             talos_store::session::SessionTreeIdentity::Subagent { .. }
@@ -531,7 +488,6 @@ impl TurnService {
                 identity.clone(),
                 prepare,
                 command_lease.clone(),
-                submission.origin,
                 subagent_limit,
             )
             .await
@@ -562,12 +518,6 @@ impl TurnService {
                 return Err(error);
             }
         };
-        if let Some(automation) = self.automation.get() {
-            if let Some(object) = automation_object {
-                automation.forget_explicit_dispatch(&session_id, &object);
-            }
-            automation.emit(&session_id);
-        }
         self.spawn_turn_completion(identity, &session.execution_node_id, completion, ownership);
 
         Ok(StartTurnResponse {
@@ -622,8 +572,6 @@ impl TurnService {
         self.submit_turn(
             session,
             TurnSubmission {
-                origin: None,
-
                 input: request.input,
                 retry_of_message_id: Some(request.retry_of_message_id),
                 git_placement: None,

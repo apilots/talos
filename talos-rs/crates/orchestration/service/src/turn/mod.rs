@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 
-use talos_agent_api::{AgentEvent, AgentEventPayload, AgentUserInput};
+use talos_agent_api::AgentUserInput;
 use talos_error::{TalosError, TalosResult};
 use talos_store::session::IdempotencyRecord;
 use talos_types::StartTurnResponse;
@@ -11,7 +11,7 @@ mod types;
 
 pub(crate) use agent_execution::AgentExecutionDriver;
 pub(crate) use agent_protocol::{completed_agent_user_input, completed_user_action_message};
-pub(crate) use service::{QueueRoute, TurnService, WorkerPlacementAccepted};
+pub(crate) use service::{TurnService, WorkerPlacementAccepted};
 pub(crate) use types::{PreparedTurnSubmission, StartTurnReservation, TurnRetryParams};
 
 pub(crate) use agent_protocol::{validate_active_turn_input, validate_user_input};
@@ -56,27 +56,6 @@ fn start_response_from_idempotency_record(
         turn_id: record.turn_id,
         status,
     })
-}
-
-fn auto_dispatch_session_from_event(event: &AgentEvent) -> Option<String> {
-    match &event.payload {
-        AgentEventPayload::TurnCompleted(_) => Some(event.identity.session_id.clone()),
-        AgentEventPayload::TurnFailed(failed)
-            if failed.error.code != talos_error::ErrorCode::Cancelled =>
-        {
-            Some(event.identity.session_id.clone())
-        }
-        AgentEventPayload::TurnFailed(_)
-        | AgentEventPayload::WaitingForInput(_)
-        | AgentEventPayload::TurnStarted(_)
-        | AgentEventPayload::MessageStarted(_)
-        | AgentEventPayload::MessageBlockStarted(_)
-        | AgentEventPayload::MessageBlockDelta(_)
-        | AgentEventPayload::MessageBlockCompleted(_)
-        | AgentEventPayload::MessageSnapshot(_)
-        | AgentEventPayload::MessageCompleted(_)
-        | AgentEventPayload::MetricsUpdated(_) => None,
-    }
 }
 
 #[cfg(test)]

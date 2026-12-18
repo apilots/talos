@@ -62,6 +62,13 @@ impl WorkerExecution {
         identity: &talos_agent_api::AgentTurnRef,
         settlement: &agent_protocol::AgentRunSettlement,
     ) -> TalosResult<()> {
+        if let Some(policy) = self.automation.get() {
+            if let Ok(binding) = self.session_gate.active_binding(&identity.session_id) {
+                if let Err(error) = policy.settle_pending(binding.context()).await {
+                    talos_logging::report_error(&error);
+                }
+            }
+        }
         self.session_gate.cleaned(identity)?;
         let finished = matches!(
             settlement,
@@ -163,6 +170,14 @@ impl WorkerExecution {
             };
             match consumed {
                 Some(Ok(())) => {
+                    if let Some(policy) = host.automation.get() {
+                        if let Ok(Some(origin)) = policy.store.origin(&identity).await {
+                            policy.forget_explicit_dispatch(
+                                &identity.session_id,
+                                &crate::agent::automation::automation_object(&origin),
+                            );
+                        }
+                    }
                     let _ = accepted_tx.send(Ok(()));
                 }
                 Some(Err(error)) => {
@@ -381,7 +396,7 @@ impl WorkerExecution {
     pub(crate) async fn admit_start(
         &self,
         auth: &NodeAuth,
-        params: agent_protocol::AgentRunParams,
+        mut params: agent_protocol::AgentRunParams,
         coordinator: &str,
         binding: Option<&Arc<BoundSession>>,
         bind: impl FnOnce(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
@@ -393,6 +408,10 @@ impl WorkerExecution {
             }
             self.session_gate.ensure_current(binding)?;
         }
+        if params.automation_origin.is_some() && binding.is_none() {
+            return Err(TalosError::authorization_denied());
+        }
+        let activation = self.prepare_automation_input(&mut params).await?;
         if let Some(execution) = self.replay_active(&owned, &params, coordinator).await? {
             return Ok(Ok(execution));
         }
@@ -414,7 +433,31 @@ impl WorkerExecution {
                 self.bind_resolved_session(params.context.clone(), coordinator, &prepared.lease)?
             }
         });
+        let id = &params.context.session.session_id;
+        let _policy_guard = if activation.is_some() || params.automation_origin.is_some() {
+            let policy = self.automation_service()?;
+            let guard = policy.lock(id).await;
+            if let Some(mode) = activation {
+                let own = binding.map(|_| params.input.message_id.as_str());
+                policy.validate_mode(id, mode, None, own).await?;
+                policy.select(id);
+            }
+            Some(guard)
+        } else {
+            None
+        };
         if let Some(origin) = params.automation_origin.as_ref() {
+            let object = crate::agent::automation::automation_object(origin);
+            if !self
+                .automation_service()?
+                .can_dispatch_automation(id, &object)
+                .await?
+            {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Automation awaits an explicit request after cancellation.",
+                ));
+            }
             // Recheck after asynchronous Skill resolution under the same owner gate
             // used by User enqueue. An unadmitted automatic turn never jumps User work.
             let waiting = self
@@ -432,6 +475,13 @@ impl WorkerExecution {
                     talos_error::ErrorCode::Conflict,
                     "Automatic work must wait for queued User messages.",
                 ));
+            }
+        }
+        if params.automation_origin.is_none()
+            && params.intent == agent_protocol::AgentRunIntent::Start
+        {
+            if let Some(current) = &prepared.reservation.execution {
+                self.refresh_automation_context(current).await?;
             }
         }
         let execution = prepared.harness.start(params).await;

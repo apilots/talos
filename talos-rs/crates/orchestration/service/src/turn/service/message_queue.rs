@@ -3,7 +3,7 @@ use super::*;
 use agent_protocol::{QueueCommand, QueueReply};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
-use talos_types::{MessageQueue, MessageQueueChangedNotification};
+use talos_types::MessageQueueChangedNotification;
 use tokio::sync::broadcast;
 
 #[derive(Clone)]
@@ -74,14 +74,6 @@ impl QueueRoute {
             });
         }
     }
-    pub(crate) async fn list(&self, id: &str) -> TalosResult<MessageQueue> {
-        Ok(self.request(id, QueueCommand::List).await?.queue)
-    }
-    pub(crate) async fn remove_loop(&self, id: &str, loop_id: &str) -> TalosResult<()> {
-        self.request(id, QueueCommand::RemoveLoop(loop_id.to_owned()))
-            .await?;
-        Ok(())
-    }
 }
 impl TurnService {
     pub(crate) async fn queue_command(
@@ -146,7 +138,7 @@ impl TurnService {
                 return Ok(());
             }
             if !self.execution.has_live_execution(id) {
-                self.recover_worker_settlements(id, false).await?;
+                self.recover_worker_settlements(id).await?;
             }
             if !reply.active {
                 if !self
@@ -161,33 +153,6 @@ impl TurnService {
                 return Ok(());
             }
         }
-    }
-    pub(crate) async fn try_dispatch_next(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<StartTurnResponse>> {
-        let session = self
-            .execution
-            .sessions
-            .load_record(session_id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::SessionNotFound,
-                    "Session is unavailable.",
-                )
-            })?;
-        let mut command = QueueCommand::Dispatch;
-        if let Some(automation) = self.installed_automation() {
-            if let Some((loop_id, cancelled_turn_id)) = automation.explicit_loop(session_id).await?
-            {
-                command = QueueCommand::ExplicitLoop {
-                    loop_id,
-                    cancelled_turn_id,
-                };
-            }
-        }
-        Ok(self.queue_command(&session, command).await?.started)
     }
     pub(crate) async fn start_queued_message(
         &self,
@@ -228,40 +193,5 @@ impl TurnService {
             .build_agent_session_context(&session)
             .await?;
         self.execution.project_worker(&scope).await
-    }
-    pub(super) async fn can_auto_dispatch(&self, session_id: &str) -> TalosResult<bool> {
-        if self.canonical_active_turn(session_id).await?.is_some() {
-            return Ok(false);
-        }
-        let latest_terminal = self
-            .execution
-            .execution_store
-            .get_latest_agent_terminal_event(session_id)
-            .await?;
-        Ok(!latest_terminal.is_some_and(|event| {
-            matches!(
-                event.event.payload,
-                talos_agent_api::AgentEventPayload::TurnFailed(failed)
-                    if failed.error.code == talos_error::ErrorCode::Cancelled
-            )
-        }))
-    }
-
-    pub(super) async fn can_dispatch_automation(
-        &self,
-        session_id: &str,
-        object: &talos_types::AutomationObjectRef,
-    ) -> TalosResult<bool> {
-        if self.can_auto_dispatch(session_id).await? {
-            return Ok(true);
-        }
-        match self.automation.get() {
-            Some(automation) => {
-                automation
-                    .allows_explicit_dispatch(session_id, object)
-                    .await
-            }
-            None => Ok(false),
-        }
     }
 }

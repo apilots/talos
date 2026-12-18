@@ -24,11 +24,11 @@ impl TalosService {
             .access
             .load_history_session(actor, &request.session_id)
             .await?;
-        if self
+        let worker = self
             .sessions
             .supports_worker_execution(&request.session_id)
-            .await?
-        {
+            .await?;
+        if worker {
             self.prepare_worker_timeline_read(&session).await?;
         }
         let after_event_id = parse_timeline_event_id(request.since_event_id)?;
@@ -45,14 +45,14 @@ impl TalosService {
                 session.tree_identity,
                 talos_types::SessionTreeIdentity::Primary
             ) {
-            let automation = self.turns.installed_automation();
+            let automation = match self.turns.automation.get() {
+                Some(route) if worker => Some(route.watch(session).await),
+                _ => None,
+            };
             self.events
                 .subscribe_with_changes(
                     command,
                     self.turns.message_queue.subscribe_changed(),
-                    automation
-                        .as_ref()
-                        .map(|service| service.subscribe_changed()),
                     automation,
                 )
                 .await?
@@ -68,6 +68,7 @@ impl TalosService {
     ) -> ServiceResult<()> {
         let personal = self.node_type == talos_types::NodeType::Personal
             && session.execution_node_id == "embedded";
+        self.turns.select_automation_session(session).await;
         self.turns.select_session_for_scan(&session.id);
         let _refresh_lease = if let Some(owner) = self.turns.session_owner() {
             // Ordinary personal views read the shared projection directly.
@@ -117,17 +118,6 @@ impl TalosService {
                 // The Worker and its projection may have advanced between reads.
                 self.turns.observe_active_turn(session).await?;
             }
-        }
-        if personal
-            || !matches!(
-                session.tree_identity,
-                talos_types::SessionTreeIdentity::Primary
-            )
-        {
-            return Ok(());
-        }
-        if let Err(error) = self.reconcile_session_goal(&session.id).await {
-            talos_logging::report_error(&error);
         }
         Ok(())
     }

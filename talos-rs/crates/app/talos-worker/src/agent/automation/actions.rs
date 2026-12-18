@@ -4,7 +4,9 @@ mod authorization;
 impl SessionAutomationService {
     pub(crate) async fn execute(
         &self,
-        session: &SessionRecord,
+        worker: &WorkerExecution,
+        auth: &NodeAuth,
+        session: &AgentContext,
         action: AutomationAction,
         source: AutomationCaller<'_>,
     ) -> TalosResult<AutomationControlResult> {
@@ -14,26 +16,28 @@ impl SessionAutomationService {
         };
         if !matches!(
             session.tree_identity,
-            talos_store::session::SessionTreeIdentity::Primary
+            talos_types::SessionTreeIdentity::Primary
         ) {
             return Err(invalid(
                 "Session automation is supported only on primary Sessions.",
             ));
         }
-        let _gate = self.lock(&session.id).await;
+        let _gate = self.lock(&session.session.session_id).await;
         if call_id.is_some_and(|id| id.trim().is_empty()) {
             return Err(invalid("A trusted Tool call identity is required."));
         }
         if let Some(caller) = caller {
-            if caller.session_id != session.id || caller.agent_id != session.agent_id {
+            if caller.session_id != session.session.session_id
+                || caller.agent_id != session.session.agent_id
+            {
                 return Err(conflict());
             }
             let active = self
-                .execution
-                .get_agent_active_turn(&session.id)
+                .store
+                .active_turn(&session.session.session_id)
                 .await?
                 .ok_or_else(conflict)?;
-            if active.identity != caller.turn_ref() || active.state != ActiveTurnState::Running {
+            if active.0 != caller.turn_ref() || active.1 != ActiveTurnState::Running {
                 return Err(conflict());
             }
         }
@@ -84,7 +88,7 @@ impl SessionAutomationService {
                                 }),
                                 created_object: Some(AutomationObjectRef::Goal { goal_id }),
                                 effect: AutomationEffect::Applied,
-                                snapshot: self.store.snapshot(&session.id).await?,
+                                snapshot: self.store.snapshot(&session.session.session_id).await?,
                             });
                         }
                     }
@@ -92,7 +96,7 @@ impl SessionAutomationService {
                         .await?;
                     let goal = SessionGoal {
                         id: format!("goal_{}", uuid::Uuid::now_v7().simple()),
-                        session_id: session.id.clone(),
+                        session_id: session.session.session_id.clone(),
                         objective,
                         objective_revision: 1,
                         status: GoalStatus::Active,
@@ -124,7 +128,9 @@ impl SessionAutomationService {
                     if evidence.trim().is_empty() {
                         return Err(invalid("Goal completion requires evidence."));
                     }
-                    let goal = self.owned_goal(&session.id, &goal_id).await?;
+                    let goal = self
+                        .owned_goal(&session.session.session_id, &goal_id)
+                        .await?;
                     if goal.status != GoalStatus::Active
                         || goal.latest_turn_id.as_deref() != Some(caller.turn_id.as_str())
                         || goal.objective_revision != objective_revision
@@ -154,7 +160,9 @@ impl SessionAutomationService {
                     expected_revision,
                     objective,
                 } => {
-                    let goal = self.owned_goal(&session.id, &goal_id).await?;
+                    let goal = self
+                        .owned_goal(&session.session.session_id, &goal_id)
+                        .await?;
                     if goal.objective_revision != expected_revision {
                         return Err(changed_revision());
                     }
@@ -174,7 +182,9 @@ impl SessionAutomationService {
                     self.store.replace_goal(&goal, &next).await?;
                 }
                 GoalAction::Pause { goal_id } => {
-                    let goal = self.owned_goal(&session.id, &goal_id).await?;
+                    let goal = self
+                        .owned_goal(&session.session.session_id, &goal_id)
+                        .await?;
                     if goal.status != GoalStatus::Active {
                         return Err(conflict());
                     }
@@ -196,24 +206,27 @@ impl SessionAutomationService {
                     .await?;
                 }
                 GoalAction::Resume { goal_id } => {
-                    let goal = self.owned_goal(&session.id, &goal_id).await?;
+                    let goal = self
+                        .owned_goal(&session.session.session_id, &goal_id)
+                        .await?;
                     if goal.status != GoalStatus::Paused {
                         return Err(conflict());
                     }
-                    let snapshot = self.store.snapshot(&session.id).await?;
+                    let snapshot = self.store.snapshot(&session.session.session_id).await?;
                     if !snapshot.loops.is_empty() {
                         return Err(conflict());
                     }
-                    for message in self.queue.list(&session.id).await?.messages {
+                    for message in self.queue.list(&session.session.session_id)?.messages {
                         if explicit_automation_mode(&message.input)? == Some(AutomationMode::Loop) {
                             return Err(conflict());
                         }
                     }
-                    if let Some(active) = self.execution.get_agent_active_turn(&session.id).await? {
-                        if active.state != ActiveTurnState::Running
-                            || explicit_automation_mode(
-                                &self.initial_input(&active.identity).await?,
-                            )? == Some(AutomationMode::Loop)
+                    if let Some(active) =
+                        self.store.active_turn(&session.session.session_id).await?
+                    {
+                        if active.1 != ActiveTurnState::Running
+                            || explicit_automation_mode(&self.initial_input(&active.0).await?)?
+                                == Some(AutomationMode::Loop)
                         {
                             return Err(conflict());
                         }
@@ -226,13 +239,15 @@ impl SessionAutomationService {
                     self.store.replace_goal(&goal, &next).await?;
                 }
                 GoalAction::Clear { goal_id } => {
-                    let goal = self.owned_goal(&session.id, &goal_id).await?;
+                    let goal = self
+                        .owned_goal(&session.session.session_id, &goal_id)
+                        .await?;
                     let mut next = goal.clone();
                     next.status = GoalStatus::Cleared;
                     next.updated_at = now;
                     self.store.replace_goal(&goal, &next).await?;
                     self.forget_explicit_dispatch(
-                        &session.id,
+                        &session.session.session_id,
                         &AutomationObjectRef::Goal { goal_id },
                     );
                 }
@@ -247,7 +262,7 @@ impl SessionAutomationService {
                         .await?;
                     let task = SessionLoop {
                         id: format!("loop_{}", uuid::Uuid::now_v7().simple()),
-                        session_id: session.id.clone(),
+                        session_id: session.session.session_id.clone(),
                         prompt,
                         schedule,
                         config_revision: 1,
@@ -291,7 +306,9 @@ impl SessionAutomationService {
                     let caller = caller.ok_or_else(|| {
                         invalid("Loop decisions require the current model invocation.")
                     })?;
-                    let task = self.owned_loop(&session.id, &loop_id).await?;
+                    let task = self
+                        .owned_loop(&session.session.session_id, &loop_id)
+                        .await?;
                     if task.status != LoopStatus::Active
                         || task.config_revision != config_revision
                         || !matches!(task.schedule, LoopSchedule::ModelDecided {})
@@ -320,7 +337,9 @@ impl SessionAutomationService {
                     schedule,
                 } => {
                     schedule.validate()?;
-                    let task = self.owned_loop(&session.id, &loop_id).await?;
+                    let task = self
+                        .owned_loop(&session.session.session_id, &loop_id)
+                        .await?;
                     if task.config_revision != expected_revision {
                         return Err(changed_revision());
                     }
@@ -335,11 +354,11 @@ impl SessionAutomationService {
                     next.prompt = prompt;
                     next.schedule = schedule;
                     next.updated_at = now;
-                    let queued=self.queue.list(&session.id).await?.messages.iter().any(|m|matches!(&m.source,QueuedMessageSource::Loop{loop_id,..} if loop_id==&task.id));
+                    let queued=self.queue.list(&session.session.session_id)?.messages.iter().any(|m|matches!(&m.source,QueuedMessageSource::Loop{loop_id,..} if loop_id==&task.id));
                     let running = if let Some(active) =
-                        self.execution.get_agent_active_turn(&session.id).await?
+                        self.store.active_turn(&session.session.session_id).await?
                     {
-                        matches!(self.store.origin(&active.identity).await?,Some(AutomationTurnOrigin::Loop{loop_id,..}) if loop_id==task.id)
+                        matches!(self.store.origin(&active.0).await?,Some(AutomationTurnOrigin::Loop{loop_id,..}) if loop_id==task.id)
                     } else {
                         false
                     };
@@ -359,46 +378,53 @@ impl SessionAutomationService {
                         }
                     }
                     self.store.replace_loop(&task, &next).await?;
-                    if self.executes()
-                        && next.config_revision != task.config_revision
+                    if next.config_revision != task.config_revision
                         && matches!(next.schedule, LoopSchedule::ModelDecided {})
                         && next.next_due_at.is_none()
                         && !queued
                         && !running
                     {
-                        self.enqueue_loop(session, &next).await?;
+                        self.enqueue_loop(worker, auth, session, &next).await?;
                     }
                 }
                 LoopAction::Stop { loop_id } => {
-                    let task = self.owned_loop(&session.id, &loop_id).await?;
+                    let task = self
+                        .owned_loop(&session.session.session_id, &loop_id)
+                        .await?;
                     self.stop(&task, LoopStopReason::UserStopped, None, now)
                         .await?;
                 }
                 LoopAction::Clear { loop_id } => {
-                    let task = self.owned_loop(&session.id, &loop_id).await?;
+                    let task = self
+                        .owned_loop(&session.session.session_id, &loop_id)
+                        .await?;
                     self.store.clear_loop(&task).await?;
-                    self.queue.remove_loop(&session.id, &loop_id).await?;
+                    self.queue
+                        .remove_loop(&session.session.session_id, &loop_id)?;
                     self.forget_explicit_dispatch(
-                        &session.id,
+                        &session.session.session_id,
                         &AutomationObjectRef::Loop { loop_id },
                     );
                 }
             },
         }
         if notify {
-            self.emit(&session.id);
+            self.emit(&session.session.session_id);
         }
         let bound_origin = if let Some(caller) = caller {
             self.store.origin(&caller.turn_ref()).await?
         } else {
             None
         };
-        let mut snapshot = self.store.snapshot(&session.id).await?;
+        let mut snapshot = self.store.snapshot(&session.session.session_id).await?;
         if read_goal {
             if let Some(AutomationTurnOrigin::Goal { goal_id, .. }) = &bound_origin {
                 // A bound Turn retains its original authority after the definition is cleared.
                 // General management snapshots still omit cleared Goals.
-                snapshot.goal = Some(self.owned_goal(&session.id, goal_id).await?);
+                snapshot.goal = Some(
+                    self.owned_goal(&session.session.session_id, goal_id)
+                        .await?,
+                );
             }
         }
         Ok(AutomationControlResult {
@@ -471,7 +497,7 @@ impl SessionAutomationService {
         next.next_due_at = None;
         next.updated_at = now;
         self.store.replace_loop(task, &next).await?;
-        self.queue.remove_loop(&task.session_id, &task.id).await?;
+        self.queue.remove_loop(&task.session_id, &task.id)?;
         self.emit(&task.session_id);
         Ok(())
     }

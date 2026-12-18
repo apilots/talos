@@ -52,8 +52,7 @@ impl TurnService {
             if before.is_empty() {
                 return Ok(());
             }
-            self.recover_worker_settlements(session_id, /*dispatch*/ false)
-                .await?;
+            self.recover_worker_settlements(session_id).await?;
             let after = self
                 .execution
                 .execution_store

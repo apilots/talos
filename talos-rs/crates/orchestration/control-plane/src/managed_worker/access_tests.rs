@@ -440,6 +440,10 @@ async fn background_maintenance_cannot_wake_a_manually_stopped_worker() {
         .write_managed_worker(&record, record.generation, Write::Checkpoint)
         .await
         .unwrap();
+    service
+        .wake_for_managed_dispatch("owner", &record.node_id)
+        .await
+        .unwrap();
     let error = service
         .acquire_managed_dispatch("owner", &record.node_id)
         .await

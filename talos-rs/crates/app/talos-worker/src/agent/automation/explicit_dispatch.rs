@@ -30,17 +30,12 @@ impl SessionAutomationService {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<CancelledDispatchBoundary>> {
-        Ok(self
-            .execution
-            .get_latest_agent_terminal_event(session_id)
-            .await?
-            .filter(|event| {
-                matches!(&event.event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled)
-            })
-            .map(|event| CancelledDispatchBoundary {
-                identity: event.event.identity,
-                event_seq: event.event_seq,
-            }))
+        if self.execution.session_scope(session_id).await?.is_none() {
+            return Ok(None);
+        }
+        Ok(self.execution.terminal_events(session_id,None,1).await?.pop()
+            .filter(|(_,event)|matches!(&event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled))
+            .map(|(event_seq,event)| CancelledDispatchBoundary { identity:event.identity,event_seq }))
     }
 
     pub(crate) fn allow_explicit_dispatch(
@@ -61,12 +56,7 @@ impl SessionAutomationService {
         session_id: &str,
         object: &AutomationObjectRef,
     ) -> TalosResult<bool> {
-        if self
-            .execution
-            .get_agent_active_turn(session_id)
-            .await?
-            .is_some()
-        {
+        if self.store.active_turn(session_id).await?.is_some() {
             return Ok(false);
         }
         let boundary = self.cancelled_dispatch_boundary(session_id).await?;
@@ -101,25 +91,5 @@ impl SessionAutomationService {
             .lock()
             .expect("explicit dispatch")
             .remove(session_id);
-    }
-}
-
-impl SessionAutomationService {
-    pub(crate) async fn explicit_loop(&self, id: &str) -> TalosResult<Option<(String, String)>> {
-        let Some(boundary) = self.cancelled_dispatch_boundary(id).await? else {
-            return Ok(None);
-        };
-        let sessions = self.explicit_dispatch.lock().expect("explicit dispatch");
-        Ok(sessions.get(id).into_iter().flatten().find_map(|entry| {
-            if entry.boundary != boundary {
-                return None;
-            }
-            match &entry.object {
-                AutomationObjectRef::Loop { loop_id } => {
-                    Some((loop_id.clone(), boundary.identity.turn_id.clone()))
-                }
-                _ => None,
-            }
-        }))
     }
 }

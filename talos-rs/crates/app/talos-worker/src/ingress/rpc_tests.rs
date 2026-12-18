@@ -1132,3 +1132,6 @@ async fn remote_child_import_retries_and_fences_an_unadmitted_child() {
 
 #[path = "rpc_files_tests.rs"]
 mod files;
+
+#[path = "../agent/automation/owner_tests.rs"]
+mod automation_owner;

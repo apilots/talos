@@ -1,4 +1,4 @@
-//! Bind queued work to the authenticated coordinator without retaining the Worker.
+//! Bind Session commands to the authenticated coordinator without retaining the Worker.
 use super::*;
 
 impl AgentHarnessRpcAdapter {
@@ -8,22 +8,51 @@ impl AgentHarnessRpcAdapter {
     ) -> TalosResult<agent_protocol::QueueReply> {
         let auth = node_pb::decode_auth(request.auth)?;
         self.execution.authorize(&auth)?;
+        let (context, peer, bind) = self.session_command(request.context, request.caller)?;
+        let command = agent_protocol::generated_pb_codecs::decode_queue_command(
+            request.command.ok_or_else(invalid_request)?,
+        )?;
+        self.execution
+            .message_queue(&auth, context, &peer, command, bind)
+            .await
+    }
+
+    pub(super) async fn serve_automation(
+        &self,
+        request: pb::AutomationRequest,
+    ) -> TalosResult<agent_protocol::WorkerAutomationReply> {
+        let auth = node_pb::decode_auth(request.auth)?;
+        let lease = self.execution.authorize(&auth)?;
+        let command = agent_protocol::generated_pb_codecs::decode_worker_automation_command(
+            request.command.ok_or_else(invalid_request)?,
+        )?;
+        if command.owner.is_empty() || lease.account().is_some_and(|owner| owner != command.owner) {
+            return Err(TalosError::authorization_denied());
+        }
+        let (context, peer, bind) = self.session_command(request.context, request.caller)?;
+        self.execution
+            .automation(&auth, context, &peer, bind, command)
+            .await
+    }
+
+    fn session_command(
+        &self,
+        context: Option<pb::AgentContext>,
+        caller: Option<pb::CoordinatorCallContext>,
+    ) -> TalosResult<(agent_protocol::AgentContext, String, QueueResourceBinder)> {
         let context = harness_pb::decode_queue_context(
-            request.context.ok_or_else(invalid_request)?,
+            context.ok_or_else(invalid_request)?,
             &self
                 .execution
                 .config
                 .read()
                 .expect("Worker config lock poisoned"),
         )?;
-        let caller = request.caller.ok_or_else(invalid_request)?;
+        let caller = caller.ok_or_else(invalid_request)?;
         let peer = self.coordinator_id(Some(&caller), &context.session)?;
         if caller.project_id != context.project_id || caller.turn_id.is_some() {
             return Err(invalid_request());
         }
-        let command = agent_protocol::generated_pb_codecs::decode_queue_command(
-            request.command.ok_or_else(invalid_request)?,
-        )?;
         let binder = self.resource_binder.clone();
         let peer = peer.to_owned();
         let bind: QueueResourceBinder = Arc::new(move |auth, session, turn_id| {
@@ -34,8 +63,6 @@ impl AgentHarnessRpcAdapter {
             }
             Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })
         });
-        self.execution
-            .message_queue(&auth, context, &peer, command, bind)
-            .await
+        Ok((context, peer, bind))
     }
 }

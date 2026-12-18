@@ -16,7 +16,7 @@ async fn waiting_continuation_survives_manager_restart_without_reissuing_input()
     .await;
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
-        .recover_active_turn(test_session(), active, /*dispatch*/ true)
+        .recover_active_turn(test_session(), active)
         .await
         .unwrap();
     assert!(execution.stream_requests.lock().unwrap().is_empty());
@@ -38,7 +38,15 @@ async fn manager_restart_observes_running_worker_without_interrupting_or_resubmi
     let (mut service, events, store, queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     queue.add("s1", test_user_input("running")).unwrap();
-    service.try_dispatch_next("s1").await.unwrap().unwrap();
+    service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Start { message_id: None },
+        )
+        .await
+        .unwrap()
+        .started
+        .unwrap();
     service.reconcile_worker_events("s1").await.unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service.execution = AgentExecutionDriver::new(
@@ -48,7 +56,7 @@ async fn manager_restart_observes_running_worker_without_interrupting_or_resubmi
         service.execution.sessions.clone(),
     );
     service
-        .recover_active_turn(test_session(), active.clone(), /*dispatch*/ true)
+        .recover_active_turn(test_session(), active.clone())
         .await
         .unwrap();
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
@@ -92,7 +100,7 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
     service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
     let failure = service
-        .recover_active_turn(test_session(), active.clone(), /*dispatch*/ true)
+        .recover_active_turn(test_session(), active.clone())
         .await
         .unwrap_err();
     assert_eq!(failure.error_code(), ErrorCode::SessionHeld);
@@ -126,11 +134,7 @@ async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
     .unwrap();
     let admitted = commit_test_running_turn(store.as_ref(), identity.clone(), input).await;
     let failure = service
-        .recover_active_turn(
-            test_session(),
-            admitted.active_turn.unwrap(),
-            /*dispatch*/ true,
-        )
+        .recover_active_turn(test_session(), admitted.active_turn.unwrap())
         .await
         .unwrap_err();
     // The Worker rejects a product cursor that has no matching execution facts.
@@ -150,7 +154,15 @@ async fn released_node_type_lock_does_not_terminate_a_running_worker() {
     let (mut service, events, store, queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     queue.add("s1", test_user_input("running")).unwrap();
-    service.try_dispatch_next("s1").await.unwrap().unwrap();
+    service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Start { message_id: None },
+        )
+        .await
+        .unwrap()
+        .started
+        .unwrap();
     service.reconcile_worker_events("s1").await.unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service.execution = AgentExecutionDriver::new(
@@ -165,7 +177,7 @@ async fn released_node_type_lock_does_not_terminate_a_running_worker() {
         talos_error::SessionOwnerKind::Tui,
     ));
     service
-        .recover_active_turn(test_session(), active, /*dispatch*/ true)
+        .recover_active_turn(test_session(), active)
         .await
         .unwrap();
     assert!(store

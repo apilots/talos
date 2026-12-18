@@ -69,6 +69,19 @@ pub trait AgentHarness: Send + Sync {
             ))
         })
     }
+    fn automation(
+        &self,
+        _context: AgentContext,
+        _command: crate::WorkerAutomationCommand,
+    ) -> AgentFuture<'_, AgentResult<crate::WorkerAutomationReply>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker Session automation is unavailable.",
+            ))
+        })
+    }
+
     fn message_queue(
         &self,
         _context: AgentContext,

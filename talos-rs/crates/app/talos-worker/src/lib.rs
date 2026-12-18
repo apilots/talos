@@ -25,7 +25,7 @@ mod rpc_host;
 pub use ingress::WorkerExecution;
 pub use ingress::{
     run_execution_connection, AgentHarnessRpcAdapter, AgentNodeLeaseObserver, AgentNodeLeaseUpdate,
-    AgentNodeRunner, WorkerSessionResources,
+    AgentNodeRunner,
 };
 mod runtime;
 mod session_title;

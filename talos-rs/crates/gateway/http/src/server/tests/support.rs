@@ -164,10 +164,6 @@ pub(crate) async fn test_file_service(
     )
 }
 
-pub(crate) async fn test_agent_execution_store() -> Arc<DatabaseSessionStore> {
-    test_database_stores().await.0
-}
-
 pub(crate) async fn test_database_stores() -> (
     Arc<DatabaseSessionStore>,
     talos_service::AgentNodeService,

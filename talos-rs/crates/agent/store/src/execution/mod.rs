@@ -9,6 +9,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+mod automation;
+pub use automation::WorkerAutomationStore;
 mod dream;
 mod history;
 mod read;

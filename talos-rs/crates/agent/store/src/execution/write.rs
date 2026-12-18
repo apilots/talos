@@ -73,6 +73,9 @@ impl WorkerExecutionStore {
             };
         }
         if let AgentExecutionCommand::Run { params } = command {
+            if let Some(origin) = &params.automation_origin {
+                super::automation::admit(&mut tx, &identity, origin).await?;
+            }
             Self::register_tree_admission(&mut tx, session, &params.context, first.occurred_at)
                 .await?;
             if let (
@@ -100,8 +103,8 @@ impl WorkerExecutionStore {
         write_checkpoint(&mut tx, generation, &identity, checkpoint).await?;
         sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=?")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
-        sqlx::query("INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES (?,?,?,?,?,?,?)")
-            .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).bind(input_id).bind(request).bind(first_offset).bind(last_offset)
+        sqlx::query("INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset,explicit_automation) VALUES (?,?,?,?,?,?,?,?)")
+            .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).bind(input_id).bind(request).bind(first_offset).bind(last_offset).bind(super::automation::explicit(command))
             .execute(&mut *tx).await.map_err(database_error)?;
         sqlx::query("UPDATE sessions SET active_turn_id = ?,log_end=? WHERE session_id = ?")
             .bind(&identity.turn_id)
@@ -412,6 +415,11 @@ impl WorkerExecutionStore {
                 .map_err(database_error)?;
         }
         if retire {
+            sqlx::query("DELETE FROM automation_sessions WHERE session_id=?")
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
             sqlx::query("DELETE FROM child_tree_owners WHERE root_id=?")
                 .bind(&session.session_id)
                 .execute(&mut *tx)
@@ -527,6 +535,9 @@ async fn append(
             .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64)
             .bind(range.offset).bind(range.bytes).bind(metadata.kind).bind(metadata.message_id).bind(metadata.role).bind(metadata.has_title_text)
             .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).fetch_one(&mut **tx).await.map_err(database_error)?;
+        if terminal_metadata.is_some() {
+            super::automation::queue_settlement(tx, offset).await?;
+        }
         if let AgentEventPayload::MessageCompleted(message) = &event.payload {
             for block in &message.blocks {
                 let (call_id, tool_name) = match &block.content {

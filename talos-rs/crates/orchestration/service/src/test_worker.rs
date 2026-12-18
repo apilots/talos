@@ -21,7 +21,11 @@ pub(crate) enum AdmissionFault {
     },
 }
 
+pub(crate) type WorkerSlot =
+    Arc<std::sync::OnceLock<talos_worker::agent::automation::test_support::AutomationWorker>>;
+
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
+    worker: WorkerSlot,
     delegate: Arc<dyn AgentCoordinator>,
     harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
     provider: P,
@@ -97,18 +101,20 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                     }
                     Ok(())
                 });
-                talos_worker::WorkerExecution::new(
+                let (client, runtime) = talos_worker::WorkerExecution::new(
                     "embedded".into(),
                     Arc::new(std::sync::RwLock::new(config)),
                     vec![(agent_id.to_owned(), harness)],
                 )
-                .test_harness(
+                .test_automation_harness(
                     agent_id.to_owned(),
                     queue.clone(),
                     self.store.clone(),
                     delivery,
                 )
-                .unwrap()
+                .unwrap();
+                let _ = self.worker.set(runtime);
+                client
             })
             .clone()
     }
@@ -258,7 +264,14 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
     Arc<dyn AgentCoordinator>,
     Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
-    durable_worker(coordinator, provider, admission_fault, None).await
+    durable_worker(
+        coordinator,
+        provider,
+        admission_fault,
+        None,
+        Default::default(),
+    )
+    .await
 }
 
 pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::AgentProvider>(
@@ -267,6 +280,7 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     admission_fault: Arc<Mutex<AdmissionFault>>,
     queue: SessionMessageQueueService,
     config: talos_config::Config,
+    worker: WorkerSlot,
 ) -> (
     Arc<dyn AgentCoordinator>,
     Arc<talos_agent_store::WorkerExecutionStore>,
@@ -276,6 +290,7 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
         provider,
         admission_fault,
         Some((queue, config)),
+        worker,
     )
     .await
 }
@@ -285,6 +300,7 @@ async fn durable_worker<P: talos_agent::AgentProvider>(
     provider: P,
     admission_fault: Arc<Mutex<AdmissionFault>>,
     queue: Option<(SessionMessageQueueService, talos_config::Config)>,
+    worker: WorkerSlot,
 ) -> (
     Arc<dyn AgentCoordinator>,
     Arc<talos_agent_store::WorkerExecutionStore>,
@@ -297,6 +313,7 @@ async fn durable_worker<P: talos_agent::AgentProvider>(
     );
     (
         Arc::new(DurableCoordinator {
+            worker,
             delegate: coordinator.clone(),
             harnesses: Default::default(),
             provider,
@@ -316,6 +333,17 @@ pub(crate) async fn seed_worker_events(
     journal: &talos_agent_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
+) -> Vec<talos_store::session::AgentEventRecord> {
+    seed_worker_events_with_origin(sessions, product, journal, events, continuation, None).await
+}
+
+pub(crate) async fn seed_worker_events_with_origin(
+    sessions: &crate::session::SessionService,
+    product: &talos_store::session::DatabaseSessionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
+    events: Vec<talos_agent_api::AgentEvent>,
+    continuation: Option<talos_agent_api::AgentContinuationRef>,
+    origin: Option<talos_types::AutomationTurnOrigin>,
 ) -> Vec<talos_store::session::AgentEventRecord> {
     let identity = events
         .first()
@@ -367,7 +395,7 @@ pub(crate) async fn seed_worker_events(
                         context: context.clone(),
                         input,
                         command: None,
-                        automation_origin: None,
+                        automation_origin: origin,
                         intent: agent_protocol::AgentRunIntent::Start,
                     }),
                 },

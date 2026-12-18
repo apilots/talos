@@ -239,6 +239,26 @@ impl AgentHarness for LocalAgentHarness {
                 .await
         })
     }
+    fn automation(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        command: agent_protocol::WorkerAutomationCommand,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::WorkerAutomationReply>> {
+        Box::pin(async move {
+            context.session = self.session(context.session)?;
+            let bind = self.bind.clone();
+            self.host
+                .automation(
+                    &self.auth,
+                    context,
+                    &self.coordinator_id,
+                    Arc::new(move |auth, session, _| bind(auth, session)),
+                    command,
+                )
+                .await
+        })
+    }
+
     fn message_queue(
         &self,
         mut context: agent_protocol::AgentContext,
@@ -252,7 +272,7 @@ impl AgentHarness for LocalAgentHarness {
                 .host
                 .queue_delivery
                 .as_ref()
-                .filter(|_| matches!(command, agent_protocol::QueueCommand::Dispatch));
+                .filter(|_| matches!(command, agent_protocol::QueueCommand::Start { .. }));
             #[cfg(feature = "test-support")]
             if let Some(check) = delivery {
                 check(/*committed*/ false)?;

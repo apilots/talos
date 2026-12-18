@@ -62,6 +62,39 @@ impl AgentHarness for RemoteAgentClient {
             }
         })
     }
+    fn automation(
+        &self,
+        context: agent_protocol::AgentContext,
+        command: agent_protocol::WorkerAutomationCommand,
+    ) -> AgentFuture<'_, AgentResult<agent_protocol::WorkerAutomationReply>> {
+        use agent_protocol::generated_pb_codecs::{
+            decode_worker_automation_reply, encode_worker_automation_command_infallible,
+        };
+        Box::pin(async move {
+            self.check_agent(&context.session.agent_id)?;
+            let caller = self.execution_caller(&context.session, None, context.project_id.clone());
+            let request = pb::AutomationRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(caller),
+                context: Some(harness_pb::encode_context(context)?),
+                command: Some(encode_worker_automation_command_infallible(command)),
+            };
+            let wait = Duration::from_secs(30);
+            let response =
+                rpc_response(self.transport.automation(rpc_request(request, wait)), wait)
+                    .await?
+                    .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::automation_response::Result::Reply(reply) => {
+                    decode_worker_automation_reply(*reply)
+                }
+                pb::automation_response::Result::Failure(error) => {
+                    Err(error_pb::decode_failure(*error)?)
+                }
+            }
+        })
+    }
+
     fn message_queue(
         &self,
         context: agent_protocol::AgentContext,

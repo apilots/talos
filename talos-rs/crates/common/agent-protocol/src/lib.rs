@@ -8,6 +8,8 @@ pub mod generated_pb_codecs {
 }
 include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 
+mod automation;
+pub use automation::*;
 mod queue;
 pub use queue::{QueueCommand, QueueReply};
 mod child_session;

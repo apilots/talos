@@ -104,6 +104,8 @@ pub struct TalosService {
     history: SessionHistoryService,
     #[cfg(test)]
     message_queue: crate::SessionMessageQueueService,
+    #[cfg(test)]
+    test_worker: crate::test_worker::WorkerSlot,
     pub files: Arc<FileGateway>,
     execution_gate: Arc<agent_protocol::NodeAdmissionGates>,
     native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::native_jobs::NativeJobService>>>,
@@ -266,6 +268,8 @@ impl TalosService {
             history,
             #[cfg(test)]
             message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
+            #[cfg(test)]
+            test_worker: Default::default(),
             files,
             execution_gate,
         }

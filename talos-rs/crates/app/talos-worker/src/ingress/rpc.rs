@@ -57,6 +57,17 @@ pub struct AgentHarnessRpcAdapter {
     resource_binder: Option<AgentInvocationResourceBinder>,
 }
 impl AgentHarnessRpcAdapter {
+    pub(crate) fn observe_automation_lease(
+        &self,
+        updates: tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>>,
+    ) {
+        *self
+            .execution
+            .automation_lease
+            .lock()
+            .expect("lease observer") = Some(updates);
+    }
+
     pub fn new(execution: WorkerExecution) -> Self {
         Self {
             execution,

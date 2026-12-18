@@ -11,13 +11,12 @@ use talos_config::AgentNodeControlConfig;
 use talos_coordinator::CoordinatorImpl;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{Actor, AgentNodeRevocationHook, AgentNodeService};
-use talos_tools::AutomationControl;
 use tokio_util::sync::CancellationToken;
 
 use tonic::{Request, Response, Status};
 
 use crate::agent_node_resources_rpc as resources;
-pub use resources::{NodeAutomationControlRpc, NodeSessionDataRpc};
+pub use resources::NodeSessionDataRpc;
 #[path = "agent_node_connect.rs"]
 mod connect;
 #[path = "agent_desktop_rpc.rs"]
@@ -26,7 +25,6 @@ mod desktop;
 /// Existing resource owners shared by TLS ingress and in-process Worker bindings.
 pub struct NodeResourceServices {
     pub session_data: NodeSessionDataRpc,
-    pub automation_control: Arc<dyn AutomationControl>,
 }
 
 pub struct NodeRpcServer {
@@ -35,7 +33,6 @@ pub struct NodeRpcServer {
     nodes: AgentNodeService,
     auth_service: Arc<dyn AuthService>,
     session_data: NodeSessionDataRpc,
-    automation_control: NodeAutomationControlRpc,
     remote_publisher: RemoteNodePublisher,
     worker_adapter: Option<talos_worker::AgentHarnessRpcAdapter>,
 }
@@ -51,10 +48,7 @@ impl NodeRpcServer {
         remote_publisher: RemoteNodePublisher,
         resources: NodeResourceServices,
     ) -> TalosResult<Self> {
-        let NodeResourceServices {
-            session_data,
-            automation_control,
-        } = resources;
+        let NodeResourceServices { session_data } = resources;
         let bind_address = config.bind_address.parse().map_err(|error| {
             TalosError::from_source(
                 ErrorCode::InvalidRequest,
@@ -74,15 +68,12 @@ impl NodeRpcServer {
                 error,
             )
         })?;
-        let automation_control =
-            NodeAutomationControlRpc::new(session_data.clone(), automation_control);
         Ok(Self {
             bind_address,
             identity: (certificate, private_key),
             nodes,
             auth_service,
             session_data,
-            automation_control,
             remote_publisher,
             worker_adapter: None,
         })
@@ -125,15 +116,10 @@ impl NodeRpcServer {
             pb::agent_node_management_server::AgentNodeManagementServer::new(management);
         let session_data =
             pb::agent_session_data_rpc_server::AgentSessionDataRpcServer::new(self.session_data);
-        let automation_control =
-            pb::agent_automation_control_rpc_server::AgentAutomationControlRpcServer::new(
-                self.automation_control,
-            );
         let mut routes = tonic::service::Routes::new(control)
             .add_service(management)
             .add_service(desktop)
-            .add_service(session_data)
-            .add_service(automation_control);
+            .add_service(session_data);
         if let Some(adapter) = self.worker_adapter {
             routes = routes
                 .add_service(
@@ -220,6 +206,7 @@ fn grpc_timeout(headers: &axum_ws::http::HeaderMap) -> Option<std::time::Duratio
 
 #[derive(Clone)]
 pub struct RemoteNodePublisher {
+    wake_hints: talos_store::automation::goal_loop::DatabaseAutomationStore,
     coordinator_id: String,
     coordinator: Arc<CoordinatorImpl>,
     // Live transport handles belong to the existing publication owner; no
@@ -233,7 +220,11 @@ pub struct RemoteNodePublisher {
 
 impl RemoteNodePublisher {
     /// Create the publication owner used by a node control listener.
-    pub fn new(coordinator: Arc<CoordinatorImpl>, coordinator_id: String) -> TalosResult<Self> {
+    pub fn new(
+        coordinator: Arc<CoordinatorImpl>,
+        coordinator_id: String,
+        wake_hints: talos_store::automation::goal_loop::DatabaseAutomationStore,
+    ) -> TalosResult<Self> {
         uuid::Uuid::parse_str(&coordinator_id).map_err(|error| {
             TalosError::from_source(
                 ErrorCode::InvalidRequest,
@@ -245,6 +236,7 @@ impl RemoteNodePublisher {
             coordinator,
             coordinator_id,
             connections: Arc::default(),
+            wake_hints,
         })
     }
 
@@ -319,13 +311,38 @@ impl RemoteNodePublisher {
             let node_id = node_id.clone();
             Box::pin(async move { publisher.unpublish(&node_id).await })
         });
+        let hints = self.wake_hints.clone();
+        let node = auth.node_id.clone();
         if let Err(error) = nodes
             .mark_registration_published(
                 auth,
                 revoke.clone(),
                 Arc::new(move |admission| {
                     let environment = environment.clone();
-                    Box::pin(async move { environment.set_registration_admission(admission).await })
+                    let hints = hints.clone();
+                    let node = node.clone();
+                    Box::pin(async move {
+                        use agent_protocol::RegistrationAdmission;
+                        let hint = environment.set_registration_admission(admission).await?;
+                        if matches!(admission, RegistrationAdmission::SleepManaged { .. }) {
+                            let persisted = hints
+                                .replace_wake_hint(
+                                    &node,
+                                    hint.as_ref().map(|(id, due)| (id.as_str(), *due)),
+                                )
+                                .await;
+                            if let Err(error) = persisted {
+                                if let Err(cleanup) = environment
+                                    .set_registration_admission(RegistrationAdmission::Unblock)
+                                    .await
+                                {
+                                    talos_logging::report_error(&cleanup);
+                                }
+                                return Err(error);
+                            }
+                        }
+                        Ok(())
+                    })
                 }),
             )
             .await

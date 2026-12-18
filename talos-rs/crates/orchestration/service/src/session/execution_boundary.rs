@@ -131,51 +131,6 @@ impl SessionService {
             .map(Option::unwrap_or_default)
     }
 
-    pub(crate) async fn remote_active_target(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<Option<agent_protocol::ActiveSessionTarget>> {
-        let peer = self
-            .ownership
-            .read()
-            .expect("Session ownership lock")
-            .peer_id
-            .clone();
-        let Some(peer) = peer else {
-            return Ok(None);
-        };
-        let session = self.build_agent_session_context(record).await?;
-        let Some(state) = self
-            .coordinator
-            .read_session_execution_state(session)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let Some(identity) = state.active_turn else {
-            return Ok(None);
-        };
-        let Some(coordinator_id) = state.coordinator_id else {
-            return Ok(None);
-        };
-        if coordinator_id == peer {
-            return Ok(None);
-        }
-        let computer_id = self.execution_computer_id(record).await?;
-        Ok(Some(agent_protocol::ActiveSessionTarget {
-            computer_id,
-            coordinator_id,
-            identity,
-        }))
-    }
-
-    pub(crate) async fn execution_computer_id(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<String> {
-        Ok(record.execution_node_id.clone())
-    }
-
     pub(crate) fn set_coordinator_id(&self, peer_id: String) {
         self.ownership
             .write()

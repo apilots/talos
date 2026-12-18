@@ -115,6 +115,24 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
             }),
         }))
     }
+    async fn automation(
+        &self,
+        request: Request<pb::AutomationRequest>,
+    ) -> Result<Response<pb::AutomationResponse>, Status> {
+        use pb::automation_response::Result;
+        let result = match self.serve_automation(request.into_inner()).await {
+            Ok(reply) => Result::Reply(Box::new(
+                agent_protocol::generated_pb_codecs::encode_worker_automation_reply_infallible(
+                    reply,
+                ),
+            )),
+            Err(error) => Result::Failure(Box::new(failure(&error))),
+        };
+        Ok(Response::new(pb::AutomationResponse {
+            result: Some(result),
+        }))
+    }
+
     async fn message_queue(
         &self,
         request: Request<pb::MessageQueueRequest>,
@@ -224,10 +242,16 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     async fn set_registration_admission(
         &self,
         request: Request<pb::SetRegistrationAdmissionRequest>,
-    ) -> Result<Response<pb::EmptyResponse>, Status> {
-        Ok(Response::new(empty_response(
-            self.registration_admission(request.into_inner()).await,
-        )))
+    ) -> Result<Response<pb::SetRegistrationAdmissionResponse>, Status> {
+        use pb::set_registration_admission_response::Result;
+        let result = match self.registration_admission(request.into_inner()).await {
+            Ok(Some(hint)) => Result::Wake(hint),
+            Ok(None) => Result::Completed(pb::Empty {}),
+            Err(error) => Result::Failure(failure(&error)),
+        };
+        Ok(Response::new(pb::SetRegistrationAdmissionResponse {
+            result: Some(result),
+        }))
     }
 
     async fn read_session_execution_state(

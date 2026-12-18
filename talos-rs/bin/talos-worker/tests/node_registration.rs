@@ -12,7 +12,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{Actor, AgentNodeService};
 use talos_storage::SqliteStorage;
 use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore};
-use talos_store::session::{DatabaseSessionStore, SessionStore};
+use talos_store::session::DatabaseSessionStore;
 use tokio_util::sync::CancellationToken;
 
 struct RejectManagement;
@@ -93,7 +93,7 @@ async fn verify_node_lifecycle(configuration: Configuration) {
     .await
     .unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-    let sessions: Arc<dyn SessionStore> =
+    let sessions: Arc<DatabaseSessionStore> =
         Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let coordinator = Arc::new(CoordinatorImpl::new(
         Arc::new(talos_router::RouterImpl::new()),
@@ -320,23 +320,14 @@ impl talos_agent_provider_kernel::KernelMemoryProgressStore for UnexpectedResour
     }
 }
 
-impl talos_tools::AutomationControl for UnexpectedResourceCall {
-    fn execute(
-        &self,
-        _: talos_types::AutomationModelRequest,
-    ) -> talos_tools::AutomationControlFuture<'_> {
-        unreachable!("registration must not execute automation")
-    }
-}
-
 fn control_server(
     config: &AgentNodeControlConfig,
     nodes: AgentNodeService,
     coordinator: Arc<CoordinatorImpl>,
-    sessions: Arc<dyn SessionStore>,
+    sessions: Arc<DatabaseSessionStore>,
 ) -> NodeRpcServer {
     let resources = Arc::new(UnexpectedResourceCall);
-    let session_data = NodeSessionDataRpc::new(nodes.clone(), sessions, resources.clone());
+    let session_data = NodeSessionDataRpc::new(nodes.clone(), sessions.clone(), resources);
     NodeRpcServer::new(
         config,
         nodes.clone(),
@@ -344,12 +335,10 @@ fn control_server(
         RemoteNodePublisher::new(
             coordinator,
             "00000000-0000-4000-8000-000000000001".to_string(),
+            sessions.automation_store(),
         )
         .unwrap(),
-        NodeResourceServices {
-            session_data,
-            automation_control: resources,
-        },
+        NodeResourceServices { session_data },
     )
     .unwrap()
 }

@@ -62,6 +62,7 @@ impl DesktopFixture {
             crate::agent_node_rpc::RemoteNodePublisher::new(
                 coordinator.clone(),
                 uuid::Uuid::new_v4().to_string(),
+                sessions.automation_store(),
             )
             .unwrap(),
             NodeResourceServices {
@@ -70,7 +71,6 @@ impl DesktopFixture {
                     sessions,
                     Arc::new(TestAttachments),
                 ),
-                automation_control: Arc::new(TestAutomationControl),
             },
         )
         .unwrap();

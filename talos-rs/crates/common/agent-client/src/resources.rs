@@ -60,18 +60,6 @@ impl AgentSessionDataClient {
         })
     }
 
-    /// Connect the local mock resource service used by this crate's transport tests.
-    #[cfg(test)]
-    pub(crate) async fn connect_loopback(
-        address: std::net::SocketAddr,
-        auth: NodeAuth,
-    ) -> TalosResult<Self> {
-        Ok(Self {
-            channel: crate::tls::loopback_channel(address).await?,
-            auth: Arc::new(RwLock::new(auth)),
-            caller: None,
-        })
-    }
     /// Read the current private transport credential for invocation binding.
     /// It must not be logged, exported to callers or synchronized as metadata.
     pub fn current_auth(&self) -> NodeAuth {
@@ -227,6 +215,3 @@ fn rpc_request<T>(body: T, timeout: Duration) -> tonic::Request<T> {
     request.set_timeout(timeout);
     request
 }
-
-#[path = "automation_resource.rs"]
-mod automation;

@@ -91,13 +91,7 @@ impl TalosService {
             _ => error,
         })?;
         // Do not time out the durable commit: a timed-out preflight cannot delete data.
-        let deleted = self.sessions.delete_session(session).await?;
-        if deleted {
-            if let Some(automation) = self.turns.installed_automation() {
-                automation.forget_session_dispatch(session_id);
-            }
-        }
-        Ok(deleted)
+        self.sessions.delete_session(session).await
     }
 
     async fn ensure_deletion_idle(&self, session_id: &str) -> ServiceResult<()> {

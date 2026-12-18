@@ -204,6 +204,40 @@ fn desktop_skills_automation_and_node_codecs_round_trip_and_validate() {
         origin
     );
 
+    let command = crate::WorkerAutomationCommand {
+        owner: "owner".into(),
+        action: crate::WorkerAutomationAction::Import(crate::AutomationImport {
+            turns: vec![crate::ImportedOrigin {
+                turn_id: "turn".into(),
+                input: origin,
+                accounted_tokens: u64::MAX,
+                loop_decision: None,
+            }],
+            ..Default::default()
+        }),
+    };
+    let encoded = generated_pb_codecs::encode_worker_automation_command_infallible(command.clone());
+    assert_eq!(
+        generated_pb_codecs::decode_worker_automation_command(encoded).unwrap(),
+        command
+    );
+    let reply = crate::WorkerAutomationReply {
+        snapshot: talos_types::SessionAutomationSnapshot {
+            session_id: "s".into(),
+            goal: None,
+            loops: vec![],
+        },
+        result: None,
+        list: None,
+        revision: 42,
+        notice: Some(talos_types::AutomationMode::Goal),
+    };
+    let receipt = generated_pb_codecs::encode_worker_automation_reply_infallible(reply.clone());
+    assert_eq!(
+        generated_pb_codecs::decode_worker_automation_reply(receipt).unwrap(),
+        reply
+    );
+
     let auth = NodeAuth {
         node_id: "node-1".into(),
         token: "token-1".into(),

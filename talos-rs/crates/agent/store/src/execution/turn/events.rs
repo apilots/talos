@@ -57,6 +57,12 @@ impl<'a> From<&'a AgentEvent> for EventIndex<'a> {
                     )
                 }),
             },
+            AgentEventPayload::MetricsUpdated(_) => Self {
+                kind: Some("metricsUpdated"),
+                message_id: None,
+                role: None,
+                has_title_text: false,
+            },
             AgentEventPayload::TurnCompleted(_) => Self {
                 kind: Some("turnCompleted"),
                 message_id: None,

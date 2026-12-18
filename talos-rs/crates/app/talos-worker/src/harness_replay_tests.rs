@@ -19,7 +19,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         TalosWorkerResources {
             attachment_reader: resources.clone(),
             tool_image_store: resources,
-            automation_control: None,
+            session_owner: None,
         },
     )
     .await

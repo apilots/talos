@@ -22,8 +22,8 @@ async fn concurrent_same_prompt_model_creations_return_exact_loop_references() {
         },
     };
     let (first, second) = tokio::join!(
-        service.execute_automation_model(request.clone()),
-        service.execute_automation_model(AutomationModelRequest {
+        service.automation_worker().model(request.clone()),
+        service.automation_worker().model(AutomationModelRequest {
             call_id: "second-creation".into(),
             ..request
         }),
@@ -90,11 +90,9 @@ async fn retried_model_creation_returns_original_object_not_a_new_same_prompt_lo
     let (service, store) = fixture().await;
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let input = service
-        .turns
-        .automation_service()
-        .unwrap()
+        .automation_worker()
         .skill_input(
-            &session,
+            &session.id,
             AutomationMode::Loop,
             "Explicitly create a Loop".into(),
         )
@@ -116,11 +114,13 @@ async fn retried_model_creation_returns_original_object_not_a_new_same_prompt_lo
         },
     };
     let first = service
-        .execute_automation_model(request.clone())
+        .automation_worker()
+        .model(request.clone())
         .await
         .unwrap();
     let repeated = service
-        .execute_automation_model(request.clone())
+        .automation_worker()
+        .model(request.clone())
         .await
         .unwrap();
     assert!(matches!(
@@ -130,7 +130,8 @@ async fn retried_model_creation_returns_original_object_not_a_new_same_prompt_lo
     assert_eq!(repeated.created_object, first.created_object);
     assert_eq!(repeated.snapshot.loops.len(), 1);
     let second = service
-        .execute_automation_model(AutomationModelRequest {
+        .automation_worker()
+        .model(AutomationModelRequest {
             call_id: "another-creation-call".into(),
             ..request
         })

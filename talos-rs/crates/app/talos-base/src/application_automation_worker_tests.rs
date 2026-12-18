@@ -1,4 +1,4 @@
-//! Real registered Worker/Automation callback acceptance; requires the controlled upstream.
+//! Registered Worker automation with a local model tool; requires the controlled upstream.
 use super::*;
 use std::{
     path::{Path, PathBuf},
@@ -124,7 +124,6 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
                 runtime.session_store.clone(),
                 runtime.service.files.clone(),
             ),
-            automation_control: runtime.automation_control.clone(),
         },
     )
     .unwrap();

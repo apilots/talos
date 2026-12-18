@@ -12,38 +12,58 @@ impl SessionAutomationService {
                     .saturating_add(DEFAULT_GOAL_MAX_RUNTIME_SECONDS)
     }
 
-    pub(crate) async fn settle(
-        &self,
-        session: &SessionRecord,
-        event: &AgentEvent,
-        metrics: Option<&AgentRunMetrics>,
-    ) -> TalosResult<super::AutomationSettlement> {
-        let _gate = self.lock(&session.id).await;
-        self.settle_locked(session, event, metrics).await
+    pub(crate) async fn settle_pending(&self, session: &AgentContext) -> TalosResult<()> {
+        let id = &session.session.session_id;
+        let _guard = self.lock(id).await;
+        for event in self.store.pending_settlements(Some(id)).await? {
+            let metrics = self
+                .execution
+                .settlement(&event.identity)
+                .await?
+                .filter(|(fact, _)| fact.sequence == event.sequence)
+                .map(|(_, s)| match s {
+                    agent_protocol::AgentExecutionSettlement::Finished { metrics, .. }
+                    | agent_protocol::AgentExecutionSettlement::WaitingForInput {
+                        metrics, ..
+                    } => metrics,
+                });
+            let notice = match self
+                .settle_locked(session, &event, metrics.as_ref())
+                .await?
+            {
+                AutomationSettlement::Applied => None,
+                AutomationSettlement::MissingRegistration(mode) => Some(mode),
+            };
+            self.store.mark_settled(&event, notice).await?;
+        }
+        Ok(())
     }
-
-    async fn settle_locked(
+    pub(super) async fn settle_locked(
         &self,
-        session: &SessionRecord,
+        session: &AgentContext,
         event: &AgentEvent,
         metrics: Option<&AgentRunMetrics>,
     ) -> TalosResult<super::AutomationSettlement> {
         let _changed = SettlementChanged {
-            sender: self.changed.clone(),
-            session: session.id.clone(),
+            policy: self,
+            session: &session.session.session_id,
         };
         let now = chrono::Utc::now().timestamp();
-        let observed = if metrics.is_none() {
-            self.store.observed_metrics(&event.identity).await?
-        } else {
-            None
-        };
-        if let Some(metrics) = metrics.or(observed.as_ref()) {
-            self.store
-                .account_usage(&event.identity, metrics.usage.total_tokens.into(), now)
-                .await?;
-        }
         let origin = self.store.origin(&event.identity).await?;
+        // A Skill request can finish without registering a definition. Only
+        // admitted or tool-bound Goal inputs own a token budget.
+        if matches!(origin, Some(AutomationTurnOrigin::Goal { .. })) {
+            let observed = if metrics.is_none() {
+                self.store.observed_metrics(&event.identity).await?
+            } else {
+                None
+            };
+            if let Some(metrics) = metrics.or(observed.as_ref()) {
+                self.store
+                    .account_usage(&event.identity, metrics.usage.total_tokens.into(), now)
+                    .await?;
+            }
+        }
         let declaration = self
             .declarations
             .lock()
@@ -74,9 +94,9 @@ impl SessionAutomationService {
             }
         }
         if let Some(origin) = origin.as_ref() {
-            self.forget_explicit_dispatch(&session.id, &automation_object(origin));
+            self.forget_explicit_dispatch(&session.session.session_id, &automation_object(origin));
         }
-        if let Some(goal) = self.store.snapshot(&session.id).await?.goal {
+        if let Some(goal) = self.store.snapshot(&session.session.session_id).await?.goal {
             let current_work = matches!(
                 origin.as_ref(),
                 Some(AutomationTurnOrigin::Goal { goal_id, objective_revision })
@@ -141,7 +161,7 @@ impl SessionAutomationService {
             Some(AutomationTurnOrigin::Loop {
                 loop_id,
                 config_revision,
-                ..
+                occurrence_id,
             }) => {
                 let task = match self.store.loop_task(&loop_id).await {
                     Ok(task) => task,
@@ -173,9 +193,10 @@ impl SessionAutomationService {
                 }
                 if normal {
                     // A duplicate terminal callback cannot replace a known schedule
-                    // or recreate an occurrence already waiting in the original queue.
-                    if task.next_due_at.is_some() || self.queue.list(&session.id).await?.messages.iter()
-                        .any(|message| matches!(&message.source, QueuedMessageSource::Loop { loop_id, .. } if loop_id == &task.id))
+                    // or recreate a subsequent occurrence. A fast Turn can finish
+                    // before the current occurrence is acknowledged and removed.
+                    if task.next_due_at.is_some() || self.queue.list(&session.session.session_id)?.messages.iter()
+                        .any(|message| matches!(&message.source, QueuedMessageSource::Loop { loop_id, occurrence_id: queued } if loop_id == &task.id && queued != &occurrence_id))
                     {
                         return Ok(super::AutomationSettlement::Applied);
                     }
@@ -191,7 +212,7 @@ impl SessionAutomationService {
                         {
                             next.next_due_at = Some(now);
                             self.store.replace_loop(&task, &next).await?;
-                            self.enqueue_loop(session, &next).await?;
+                            // The owner scan will claim this immediately due occurrence.
                         }
                         LoopSchedule::ModelDecided {} => match self
                             .store
@@ -228,9 +249,9 @@ impl SessionAutomationService {
     /// business progress; ordinary Tool calls retain the original progress policy.
     async fn goal_has_work_tool(&self, terminal: &AgentEvent) -> TalosResult<bool> {
         let mut progressed = false;
-        crate::timeline::scan_turn_events(self.execution.as_ref(), &terminal.identity, |record| {
+        for record in self.execution.turn_events(&terminal.identity).await? {
             if record.sequence > terminal.sequence {
-                return Ok(());
+                continue;
             }
             let work_tool = match record.payload {
                 AgentEventPayload::MessageBlockCompleted(completed) => {
@@ -244,31 +265,31 @@ impl SessionAutomationService {
                 _ => false,
             };
             progressed |= work_tool;
-            Ok(())
-        })
-        .await?;
+        }
         Ok(progressed)
     }
 
     pub(crate) async fn scan(
         &self,
-        session: &SessionRecord,
+        worker: &WorkerExecution,
+        auth: &NodeAuth,
+        session: &AgentContext,
         now: i64,
         ownership: Option<&talos_run_control::SessionLease>,
     ) -> TalosResult<()> {
-        let _gate = self.lock(&session.id).await;
+        let _gate = self.lock(&session.session.session_id).await;
         if ownership.is_some_and(talos_run_control::SessionLease::can_reconcile) {
             self.heal_stuck_loops(session, now).await?;
         }
         for task in self
             .store
-            .loops(&session.id)
+            .loops(&session.session.session_id)
             .await?
             .into_iter()
             .filter(|l| l.status == LoopStatus::Active)
         {
             if task.next_due_at.is_some_and(|due| due <= now) {
-                self.enqueue_loop(session, &task).await?;
+                self.enqueue_loop(worker, auth, session, &task).await?;
             }
         }
         Ok(())
@@ -276,20 +297,23 @@ impl SessionAutomationService {
 
     /// A claimed occurrence that never started is not replayed. The next
     /// interval is written only while this process holds the session lock.
-    async fn heal_stuck_loops(&self, session: &SessionRecord, now: i64) -> TalosResult<()> {
+    async fn heal_stuck_loops(&self, session: &AgentContext, now: i64) -> TalosResult<()> {
         if self
-            .execution
-            .get_agent_active_turn(&session.id)
+            .store
+            .active_turn(&session.session.session_id)
             .await?
             .is_some()
         {
             return Ok(());
         }
-        for task in self.store.loops(&session.id).await? {
+        for task in self.store.loops(&session.session.session_id).await? {
             if task.status != LoopStatus::Active || task.next_due_at.is_some() {
                 continue;
             }
-            if self.loop_is_queued(&session.id, &task.id).await? {
+            if self
+                .loop_is_queued(&session.session.session_id, &task.id)
+                .await?
+            {
                 continue;
             }
             let task = if let Some(terminal) = self.store.pending_loop_terminal(&task.id).await? {
@@ -297,7 +321,9 @@ impl SessionAutomationService {
                 let settled = self.store.loop_task(&task.id).await?;
                 if settled.status != LoopStatus::Active
                     || settled.next_due_at.is_some()
-                    || self.loop_is_queued(&session.id, &task.id).await?
+                    || self
+                        .loop_is_queued(&session.session.session_id, &task.id)
+                        .await?
                 {
                     continue;
                 }
@@ -312,7 +338,7 @@ impl SessionAutomationService {
             let mut next = task.clone();
             next.next_due_at = Some(next_due(now, minutes)?);
             match self.store.replace_loop(&task, &next).await {
-                Ok(()) => self.emit(&session.id),
+                Ok(()) => self.emit(&session.session.session_id),
                 Err(error) if error.is_code(ErrorCode::Conflict) => {}
                 Err(error) => return Err(error),
             }
@@ -321,18 +347,12 @@ impl SessionAutomationService {
     }
 
     async fn loop_is_queued(&self, session_id: &str, loop_id: &str) -> TalosResult<bool> {
-        Ok(self
-            .queue
-            .list(session_id)
-            .await?
-            .messages
-            .iter()
-            .any(|message| {
-                matches!(
-                    &message.source,
-                    QueuedMessageSource::Loop { loop_id: id, .. } if id == loop_id
-                )
-            }))
+        Ok(self.queue.list(session_id)?.messages.iter().any(|message| {
+            matches!(
+                &message.source,
+                QueuedMessageSource::Loop { loop_id: id, .. } if id == loop_id
+            )
+        }))
     }
 }
 
@@ -340,14 +360,12 @@ fn is_business_tool_call(block: &talos_agent_api::AgentMessageBlock) -> bool {
     matches!(&block.content, AgentMessageBlockContent::ToolCall(call) if call.name != "automation")
 }
 
-struct SettlementChanged {
-    sender: tokio::sync::broadcast::Sender<AutomationChangedNotification>,
-    session: String,
+struct SettlementChanged<'a> {
+    policy: &'a SessionAutomationService,
+    session: &'a str,
 }
-impl Drop for SettlementChanged {
+impl Drop for SettlementChanged<'_> {
     fn drop(&mut self) {
-        let _ = self.sender.send(AutomationChangedNotification {
-            session_id: self.session.clone(),
-        });
+        self.policy.emit(self.session);
     }
 }

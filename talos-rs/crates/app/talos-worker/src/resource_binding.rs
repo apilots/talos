@@ -106,10 +106,17 @@ impl ResourceBindings {
                                 .host
                                 .get()
                                 .cloned()
-                                .map(|host| (host, resources.auth)),
+                                .map(|host| (host, resources.auth.clone())),
                         }) as Arc<dyn talos_tools::AgentControl>
                     }),
-                    automation: resources.product.automation_control,
+                    automation: bindings.host.get().map(|host| {
+                        Arc::new(crate::agent::automation::ModelControl {
+                            host: host.clone(),
+                            auth: resources.auth,
+                            session: context.clone(),
+                            owner: resources.product.session_owner,
+                        }) as Arc<dyn talos_tools::AutomationControl>
+                    }),
                 }),
             }))
         })
@@ -155,15 +162,13 @@ impl ResourceBindings {
                 .ok_or_else(|| TalosError::internal("Missing Worker file service"))?;
             let files = crate::manager::files::InvocationFiles::for_session(
                 service.clone(),
-                owner,
-                Some(Arc::new(client.clone())),
+                owner.clone(),
+                Some(Arc::new(client)),
             );
             TalosWorkerResources {
                 attachment_reader: files.clone(),
                 tool_image_store: files,
-                automation_control: Some(Arc::new(crate::ingress::WorkerSessionResources::new(
-                    client,
-                ))),
+                session_owner: Some(owner),
             }
         };
         self.install(auth, context, resources)
@@ -388,7 +393,7 @@ mod tests {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
-                    automation_control: None,
+                    session_owner: None,
                 })
             })
         }));
@@ -586,7 +591,7 @@ mod tests {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
-                    automation_control: None,
+                    session_owner: None,
                 })
             })
         }));

@@ -307,7 +307,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
                 file_service.clone(),
             ),
-            automation_control: None,
+            session_owner: None,
         },
     )
     .await
@@ -328,7 +328,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
                     tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
                         files,
                     ),
-                    automation_control: None,
+                    session_owner: None,
                 })
             })
         }

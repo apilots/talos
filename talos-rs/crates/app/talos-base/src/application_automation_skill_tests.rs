@@ -1,11 +1,9 @@
 //! Internal resolver/ownership coverage. Real direct/outbound RPC is tested separately.
 use super::*;
-use crate::application_automation_control::ApplicationAutomationSkillResolver;
 use agent_protocol::{
     NodeHealth, NodeMode, NodeStatus, WorkerEnvironment, WorkerEnvironmentContext,
 };
 use talos_config::Config;
-use talos_service::automation::goal_loop::AutomationSkillResolver;
 use talos_storage::SqliteStorage;
 use talos_store::node::{
     CreateNodeParams, HeartbeatNodeParams, LeaseCheck, RegisterNodeParams, SetNodeStatusParams,
@@ -20,7 +18,6 @@ struct ResolverFixture {
     storage: Arc<SqliteStorage>,
     coordinator: Arc<CoordinatorImpl>,
     environment: Arc<talos_worker::manager::Manager>,
-    resolver: ApplicationAutomationSkillResolver,
     session: SessionRecord,
 }
 
@@ -138,8 +135,6 @@ impl ResolverFixture {
         let mut session = session_record();
         session.workspace_id = "saved".into();
         sessions.insert_session_record(&session).await.unwrap();
-        let resolver =
-            ApplicationAutomationSkillResolver::new(Arc::downgrade(&coordinator), sessions.clone());
         Self {
             _home: home,
             nodes,
@@ -147,9 +142,34 @@ impl ResolverFixture {
             storage,
             coordinator,
             environment,
-            resolver,
             session,
         }
+    }
+
+    async fn resolve(
+        &self,
+        session: &SessionRecord,
+        mode: AutomationMode,
+    ) -> TalosResult<SkillSelector> {
+        let environment = self
+            .coordinator
+            .worker_environment(&session.execution_node_id, &session.user_id)
+            .await?;
+        let namespace = self
+            .sessions
+            .get_workspace_user_id(&session.id)
+            .await?
+            .unwrap_or_else(|| session.user_id.clone());
+        talos_worker::agent::automation::resolve_system_skill(
+            environment.as_ref(),
+            WorkerEnvironmentContext {
+                user_id: namespace,
+                username: None,
+                workspace_id: Some(session.workspace_id.clone()),
+            },
+            mode,
+        )
+        .await
     }
 
     fn context(&self) -> WorkerEnvironmentContext {
@@ -174,11 +194,7 @@ async fn automation_skill_resolver_uses_authenticated_registered_worker_system_d
         .iter()
         .any(|skill| skill.scope == SkillScope::External && skill.name == "goal"));
     for mode in [AutomationMode::Goal, AutomationMode::Loop] {
-        let actual = fixture
-            .resolver
-            .resolve(&fixture.session, mode)
-            .await
-            .unwrap();
+        let actual = fixture.resolve(&fixture.session, mode).await.unwrap();
         let system = listed
             .data
             .iter()
@@ -217,7 +233,6 @@ async fn automation_skill_resolver_preserves_computer_owner_and_disabled_checks(
         .await
         .unwrap();
     let error = fixture
-        .resolver
         .resolve(&foreign, AutomationMode::Goal)
         .await
         .unwrap_err();
@@ -232,7 +247,6 @@ async fn automation_skill_resolver_preserves_computer_owner_and_disabled_checks(
         .await
         .unwrap();
     let error = fixture
-        .resolver
         .resolve(&fixture.session, AutomationMode::Loop)
         .await
         .unwrap_err();
@@ -249,7 +263,6 @@ async fn automation_skill_resolver_does_not_fallback_to_local_when_worker_enviro
         .await
         .is_ok());
     let error = fixture
-        .resolver
         .resolve(&fixture.session, AutomationMode::Goal)
         .await
         .unwrap_err();
@@ -308,7 +321,6 @@ async fn automation_skill_resolver_accepts_claimed_original_namespace_and_keeps_
     assert!(workspace.user_workspace_dir.contains("anonymous"));
     assert!(workspace.user_workspace_dir.contains("saved-workspace"));
     fixture
-        .resolver
         .resolve(&claimed, AutomationMode::Loop)
         .await
         .unwrap();

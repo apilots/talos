@@ -7455,7 +7455,6 @@ dependencies = [
  "talos-service",
  "talos-storage",
  "talos-store",
- "talos-tools",
  "talos-types",
  "talos-worker",
  "tempfile",

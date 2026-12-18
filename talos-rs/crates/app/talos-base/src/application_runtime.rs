@@ -75,7 +75,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
                 file_service.clone(),
             ),
-            automation_control: None,
+            session_owner: None,
         };
         let host = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
             talos_types::BrowserHostKind::Desktop
@@ -160,8 +160,11 @@ pub(crate) async fn build_application_runtime_with_policy(
         storage.clone(),
     ));
     #[cfg(feature = "server")]
-    let remote_publisher =
-        super::agent_node_rpc::RemoteNodePublisher::new(coordinator.clone(), host_id.clone())?;
+    let remote_publisher = super::agent_node_rpc::RemoteNodePublisher::new(
+        coordinator.clone(),
+        host_id.clone(),
+        session_store_impl.automation_store(),
+    )?;
     #[cfg(feature = "server")]
     let node_service = (node_type == talos_types::NodeType::Managed).then(|| {
         talos_service::AgentNodeService::new(node_store.clone())
@@ -225,30 +228,19 @@ pub(crate) async fn build_application_runtime_with_policy(
     service.set_coordinator_id(host_id.as_str().into());
     let loop_scan_enabled = if let Some(rpc) = &worker_rpc {
         service.set_session_owner(rpc.session_owner());
+        rpc.set_automation_scan_scope(session_ownership.scan_scope);
         service.set_session_scan_scope(session_ownership.scan_scope);
         service.background_scan_enabled()
     } else {
         node_type == talos_types::NodeType::Managed
     };
-    service.install_session_automation(
-        session_store_impl.automation_store(),
-        Arc::new(
-            super::application_automation_control::ApplicationAutomationSkillResolver::new(
-                Arc::downgrade(&coordinator),
-                session_store.clone(),
-            ),
-        ),
-    )?;
+    service.install_session_automation(session_store_impl.automation_store())?;
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
         storage: storage.clone(),
         sessions: session_store_impl.clone(),
         nodes: node_store,
     });
-    #[cfg(feature = "server")]
-    let automation_control: Arc<dyn talos_tools::AutomationControl> = Arc::new(
-        super::application_automation_control::ApplicationAutomationControl::new(service.clone()),
-    );
     if let (Some(worker), Some(files)) = (&worker, file_service.clone()) {
         let local_data = super::agent_node_resources_rpc::NodeSessionDataRpc::local(
             session_store.clone(),
@@ -267,10 +259,12 @@ pub(crate) async fn build_application_runtime_with_policy(
                             "Local application is shutting down",
                         )
                     })?;
+                    let mut session_owner = None;
                     let (attachment_reader, tool_image_store) = match inherited {
                         Some(files) => files,
                         None => {
                             let record = data.authorize_local_session(&session).await?;
+                            session_owner = Some(record.user_id.clone());
                             let files = talos_worker::manager::files::InvocationFiles::for_session(
                                 files.clone(),
                                 record.user_id,
@@ -285,9 +279,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                     Ok(TalosWorkerResources {
                         attachment_reader,
                         tool_image_store,
-                        automation_control: Some(Arc::new(
-                            super::application_automation_control::ApplicationAutomationControl::new(service),
-                        )),
+                        session_owner,
                     })
                 })
             }
@@ -513,8 +505,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         node_service,
         #[cfg(feature = "server")]
         session_store,
-        #[cfg(feature = "server")]
-        automation_control,
         automation,
         _native_job_host: native_job_host,
     })
@@ -652,15 +642,7 @@ pub(crate) async fn build_product_runtime(
             config.talos_paths().talos_home,
         ))?;
     service.set_coordinator_id(stores.host_id);
-    service.install_session_automation_definitions(
-        stores.session_store_impl.automation_store(),
-        Arc::new(
-            super::application_automation_control::ApplicationAutomationSkillResolver::new(
-                Arc::downgrade(&coordinator),
-                stores.session_store_impl,
-            ),
-        ),
-    )?;
+    service.install_session_automation(stores.session_store_impl.automation_store())?;
     let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(service.clone()));
     Ok(super::TalosProductRuntime {
         config,

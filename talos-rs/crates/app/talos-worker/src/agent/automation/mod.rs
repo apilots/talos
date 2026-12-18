@@ -1,5 +1,16 @@
 //! Session automation policy. The original Turn owner performs all execution.
-use crate::turn::QueueRoute;
+use super::message_queue::SessionMessageQueueService;
+use crate::ingress::WorkerExecution;
+use agent_protocol::{AgentContext, NodeAuth};
+mod goal;
+mod management;
+mod user;
+pub(crate) use management::next_due_at;
+mod scheduler;
+mod skills;
+#[cfg(feature = "test-support")]
+pub use skills::resolve_system_skill;
+mod tool;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -7,23 +18,19 @@ use talos_agent_api::{
     ActiveTurnState, AgentEvent, AgentEventPayload, AgentMessageBlockContent, AgentMessageRole,
     AgentRunMetrics, AgentTurnRef,
 };
+use talos_agent_store::{WorkerAutomationStore, WorkerExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{
-    automation::goal_loop::DatabaseAutomationStore,
-    session::{AgentExecutionStore, SessionRecord},
-};
 use talos_types::*;
 mod actions;
 mod explicit_dispatch;
 mod settlement;
 pub(crate) use explicit_dispatch::automation_object;
 
-/// Host composition resolves protected System Skills through the existing
-/// execution-node environment API. Implementations must not retain the host strongly.
+/// Resolve the protected Skill in this Worker workspace.
 pub trait AutomationSkillResolver: Send + Sync {
     fn resolve<'a>(
         &'a self,
-        session: &'a SessionRecord,
+        session: &'a AgentContext,
         mode: AutomationMode,
     ) -> BoxFuture<'a, TalosResult<SkillSelector>>;
 }
@@ -34,26 +41,20 @@ pub(crate) enum AutomationCaller<'a> {
         call_id: &'a str,
     },
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutomationAssembly {
-    Executing,
-    DefinitionsOnly,
-}
-
 /// A completed product decision is distinct from a retryable persistence failure.
 pub(crate) enum AutomationSettlement {
     Applied,
     MissingRegistration(AutomationMode),
 }
 
-#[derive(Clone)]
 pub struct SessionAutomationService {
-    assembly: AutomationAssembly,
-    pub(crate) store: DatabaseAutomationStore,
-    execution: Arc<dyn AgentExecutionStore>,
-    queue: QueueRoute,
+    peer: String,
+    scope: Mutex<(agent_protocol::SessionScanScope, Option<String>)>,
+
+    pub(crate) store: WorkerAutomationStore,
+    execution: Arc<WorkerExecutionStore>,
+    queue: SessionMessageQueueService,
     resolver: Arc<dyn AutomationSkillResolver>,
-    nodes: Option<crate::ProductNodeAccess>,
     changed: tokio::sync::broadcast::Sender<AutomationChangedNotification>,
     gates: Arc<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>>,
     declarations: Arc<Mutex<HashMap<(String, String), Declaration>>>,
@@ -69,34 +70,24 @@ enum Declaration {
 }
 impl SessionAutomationService {
     pub(crate) fn new(
-        store: DatabaseAutomationStore,
-        execution: Arc<dyn AgentExecutionStore>,
-        queue: QueueRoute,
+        store: WorkerAutomationStore,
+        execution: Arc<WorkerExecutionStore>,
+        queue: SessionMessageQueueService,
         resolver: Arc<dyn AutomationSkillResolver>,
     ) -> Self {
         Self {
-            assembly: AutomationAssembly::Executing,
             store,
             execution,
             queue,
             resolver,
-            nodes: None,
+
+            peer: uuid::Uuid::new_v4().to_string(),
+            scope: Mutex::new((agent_protocol::SessionScanScope::All, None)),
             changed: tokio::sync::broadcast::channel(128).0,
             gates: Default::default(),
             declarations: Default::default(),
             explicit_dispatch: Default::default(),
         }
-    }
-    pub(crate) fn with_assembly(mut self, assembly: AutomationAssembly) -> Self {
-        self.assembly = assembly;
-        self
-    }
-    pub(crate) fn executes(&self) -> bool {
-        self.assembly == AutomationAssembly::Executing
-    }
-    pub(crate) fn with_managed_workers(mut self, nodes: Option<crate::ProductNodeAccess>) -> Self {
-        self.nodes = nodes;
-        self
     }
     pub fn subscribe_changed(
         &self,
@@ -129,15 +120,15 @@ impl SessionAutomationService {
     }
     pub(crate) async fn initial_input(&self, turn: &AgentTurnRef) -> TalosResult<AgentUserInput> {
         let active = self
-            .execution
-            .get_agent_active_turn(&turn.session_id)
+            .store
+            .active_turn(&turn.session_id)
             .await?
-            .filter(|a| a.identity == *turn)
+            .filter(|a| a.0 == *turn)
             .ok_or_else(conflict)?;
-        let initial_id = active.initial_message_id.ok_or_else(conflict)?;
-        let events = self.execution.list_agent_turn_events(turn, 10_000).await?;
+        let initial_id = active.2.ok_or_else(conflict)?;
+        let events = self.execution.turn_events(turn).await?;
         for event in events {
-            if let AgentEventPayload::MessageCompleted(message) = event.event.payload {
+            if let AgentEventPayload::MessageCompleted(message) = event.payload {
                 if message.role == AgentMessageRole::User && message.message_id == initial_id {
                     return Ok(AgentUserInput {
                         content: message
@@ -172,11 +163,7 @@ impl SessionAutomationService {
         {
             return Err(conflict());
         }
-        let waiting = self
-            .queue
-            .request(session, agent_protocol::QueueCommand::List)
-            .await?;
-        for message in waiting.queue.messages {
+        for message in self.queue.list(session)?.messages {
             if Some(message.id.as_str()) == own_message {
                 continue;
             }
@@ -184,15 +171,14 @@ impl SessionAutomationService {
                 // Preserve the original queue identity as the canonical initial
                 // User message ID. Equality of prompt text is not an identity.
                 if let Some(turn_id) = own_turn {
-                    if waiting.reserved.contains(&message.id)
+                    if self.queue.is_reserved(&message.id, session)?
                         && self
-                            .execution
-                            .get_agent_active_turn(session)
+                            .store
+                            .active_turn(session)
                             .await?
                             .is_some_and(|active| {
-                                active.identity.turn_id == turn_id
-                                    && active.initial_message_id.as_deref()
-                                        == Some(message.id.as_str())
+                                active.0.turn_id == turn_id
+                                    && active.2.as_deref() == Some(message.id.as_str())
                             })
                     {
                         continue;
@@ -203,16 +189,16 @@ impl SessionAutomationService {
                 }
             }
         }
-        if let Some(active) = self.execution.get_agent_active_turn(session).await? {
-            if Some(active.identity.turn_id.as_str()) != own_turn {
+        if let Some(active) = self.store.active_turn(session).await? {
+            if Some(active.0.turn_id.as_str()) != own_turn {
                 if let Some(pending) =
-                    explicit_automation_mode(&self.initial_input(&active.identity).await?)?
+                    explicit_automation_mode(&self.initial_input(&active.0).await?)?
                 {
                     if mode == AutomationMode::Goal || pending == AutomationMode::Goal {
                         return Err(conflict());
                     }
                 }
-                if let Some(origin) = self.store.origin(&active.identity).await? {
+                if let Some(origin) = self.store.origin(&active.0).await? {
                     if matches!(
                         (mode, origin),
                         (AutomationMode::Goal, AutomationTurnOrigin::Loop { .. })
@@ -238,7 +224,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn skill_input(
         &self,
-        session: &SessionRecord,
+        session: &AgentContext,
         mode: AutomationMode,
         text: String,
     ) -> TalosResult<AgentUserInput> {
@@ -270,7 +256,7 @@ impl SessionAutomationService {
     }
     pub(crate) async fn normalize_activation(
         &self,
-        session: &SessionRecord,
+        session: &AgentContext,
         mut input: AgentUserInput,
     ) -> TalosResult<AgentUserInput> {
         if let Some(mode) = explicit_automation_mode(&input)? {
@@ -287,20 +273,13 @@ impl SessionAutomationService {
     }
     pub(crate) async fn enqueue_loop(
         &self,
-        session: &SessionRecord,
+        worker: &WorkerExecution,
+        auth: &NodeAuth,
+        session: &AgentContext,
         task: &SessionLoop,
     ) -> TalosResult<()> {
-        if let Some(active) = self.execution.get_agent_active_turn(&session.id).await? {
-            if matches!(self.store.origin(&active.identity).await?,Some(AutomationTurnOrigin::Loop{loop_id,..}) if loop_id==task.id)
-            {
-                return Ok(());
-            }
-        }
-        if let Some(nodes) = &self.nodes {
-            if nodes
-                .wake_for_managed_dispatch(&session.user_id, &session.execution_node_id)
-                .await?
-                != crate::agent_node::ManagedDispatch::Proceed
+        if let Some(active) = self.store.active_turn(&session.session.session_id).await? {
+            if matches!(self.store.origin(&active.0).await?,Some(AutomationTurnOrigin::Loop{loop_id,..}) if loop_id==task.id)
             {
                 return Ok(());
             }
@@ -319,31 +298,27 @@ impl SessionAutomationService {
                 Err(error) => return Err(error),
             }
         }
-        self.enqueue_prepared_loop(session, &claimed, input).await?;
-        self.emit(&session.id);
+        self.enqueue_prepared_loop(worker, auth, session, &claimed, input)
+            .await?;
+        self.emit(&session.session.session_id);
         Ok(())
     }
     async fn enqueue_prepared_loop(
         &self,
-        session: &SessionRecord,
+        worker: &WorkerExecution,
+        auth: &NodeAuth,
+        session: &AgentContext,
         task: &SessionLoop,
         input: AgentUserInput,
     ) -> TalosResult<()> {
-        match self
-            .queue
-            .request(
-                &session.id,
-                agent_protocol::QueueCommand::AddLoop {
-                    input,
-                    origin: AutomationTurnOrigin::Loop {
-                        loop_id: task.id.clone(),
-                        occurrence_id: format!("occ_{}", uuid::Uuid::now_v7().simple()),
-                        config_revision: task.config_revision,
-                    },
-                },
+        match worker.with_queue_write(auth, || {
+            self.queue.add_loop(
+                &session.session.session_id,
+                input,
+                task.id.clone(),
+                format!("occ_{}", uuid::Uuid::now_v7().simple()),
             )
-            .await
-        {
+        }) {
             Ok(_) => Ok(()),
             Err(error) if error.is_code(ErrorCode::MessageQueueFull) => {
                 let mut next = task.clone();
@@ -352,7 +327,7 @@ impl SessionAutomationService {
                 next.reason = Some("Session queue is full.".into());
                 next.next_due_at = None;
                 self.store.replace_loop(task, &next).await?;
-                self.emit(&session.id);
+                self.emit(&session.session.session_id);
                 Ok(())
             }
             Err(error) => Err(error),
@@ -362,7 +337,7 @@ impl SessionAutomationService {
     /// checks the same revision/state again inside durable admission.
     pub(crate) async fn prepare_loop(
         &self,
-        session: &SessionRecord,
+        session: &AgentContext,
         loop_id: &str,
         occurrence_id: &str,
     ) -> TalosResult<Option<(AgentUserInput, AutomationTurnOrigin)>> {
@@ -371,7 +346,7 @@ impl SessionAutomationService {
             Err(e) if e.is_code(ErrorCode::ResourceNotFound) => return Ok(None),
             Err(e) => return Err(e),
         };
-        if task.session_id != session.id || task.status != LoopStatus::Active {
+        if task.session_id != session.session.session_id || task.status != LoopStatus::Active {
             return Ok(None);
         }
         Ok(Some((
@@ -427,7 +402,7 @@ impl SessionAutomationService {
             Err(e) => return Err(e),
         };
         if task.status != LoopStatus::Active {
-            self.queue.remove_loop(&task.session_id, &task.id).await?;
+            self.queue.remove_loop(&task.session_id, &task.id)?;
             return Ok(());
         }
         if !error.is_code(ErrorCode::Conflict)
@@ -445,3 +420,95 @@ impl SessionAutomationService {
         Ok(())
     }
 }
+
+pub(crate) use tool::ModelControl;
+
+impl WorkerExecution {
+    pub(crate) fn automation_service(&self) -> TalosResult<&SessionAutomationService> {
+        let store = self.execution_store.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker automation journal unavailable.",
+            )
+        })?;
+        Ok(self.automation.get_or_init(|| {
+            SessionAutomationService::new(
+                WorkerAutomationStore::new(store.clone()),
+                store.clone(),
+                self.message_queue.clone(),
+                Arc::new(skills::LocalSkills(self.environment.clone())),
+            )
+        }))
+    }
+}
+
+impl WorkerExecution {
+    /// A new User admission carries the latest trusted model, permissions and
+    /// project. Persist them only when this Session already owns a definition.
+    pub(crate) async fn refresh_automation_context(
+        &self,
+        binding: &crate::agent::session::BoundSession,
+    ) -> TalosResult<()> {
+        let Some(policy) = self.automation.get() else {
+            return Ok(());
+        };
+        let context = binding.context();
+        let id = &context.session.session_id;
+        let Some((owner, previous, remote)) = policy.store.binding(id).await? else {
+            return Ok(());
+        };
+        if remote != binding.owner.is_some()
+            || binding
+                .owner
+                .as_ref()
+                .is_some_and(|actual| actual != &owner)
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        if &previous != context {
+            policy
+                .store
+                .register_session(&owner, context, remote)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn prepare_automation_input(
+        &self,
+        params: &mut agent_protocol::AgentRunParams,
+    ) -> TalosResult<Option<AutomationMode>> {
+        if params.automation_origin.is_some()
+            || params.intent != agent_protocol::AgentRunIntent::Start
+            || !matches!(params.context.tree_identity, SessionTreeIdentity::Primary)
+        {
+            return Ok(None);
+        }
+        let input = AgentUserInput {
+            content: params
+                .input
+                .blocks
+                .iter()
+                .filter_map(|block| match &block.content {
+                    AgentMessageBlockContent::UserContent(item) => Some(item.clone()),
+                    _ => None,
+                })
+                .collect(),
+        };
+        let Some(mode) = explicit_automation_mode(&input)? else {
+            return Ok(None);
+        };
+        let policy = self.automation_service()?;
+        let input = policy.normalize_activation(&params.context, input).await?;
+        params.input = agent_protocol::completed_agent_user_input(
+            &params.context.turn_id,
+            &params.input.message_id,
+            input,
+            params.input.created_at,
+        )?;
+        Ok(Some(mode))
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub mod test_support;

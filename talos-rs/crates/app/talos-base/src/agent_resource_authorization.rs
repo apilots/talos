@@ -20,30 +20,6 @@ impl NodeSessionDataRpc {
     }
 
     #[cfg(feature = "server")]
-    pub(super) async fn authorize_agent_caller(
-        &self,
-        auth: Option<pb::NodeAuth>,
-        caller: &talos_types::AgentCaller,
-        supplied_scope: Option<&pb::CoordinatorCallContext>,
-    ) -> TalosResult<()> {
-        self.authorize(auth, &caller.session_id).await?;
-        let scope = supplied_scope;
-        if let Some(scope) = scope {
-            let session = scope.session.as_ref().ok_or_else(denied)?;
-            if session.session_id != caller.session_id
-                || session.agent_id != caller.agent_id
-                || scope
-                    .turn_id
-                    .as_deref()
-                    .is_some_and(|turn| turn != caller.turn_id)
-            {
-                return Err(denied());
-            }
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "server")]
     pub(super) async fn authorize(
         &self,
         auth: Option<pb::NodeAuth>,

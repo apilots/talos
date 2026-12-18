@@ -16,9 +16,9 @@ pub(crate) struct WorkerBoundary {
 /// Local and remote entries share one execution owner and its resource ports.
 pub struct WorkerRpcHost {
     pub(crate) execution: WorkerExecution,
-    binder: AgentInvocationResourceBinder,
-    resources: Option<crate::resource_binding::ResourceBindings>,
-    finished: CancellationToken,
+    pub(crate) binder: AgentInvocationResourceBinder,
+    pub(crate) resources: Option<crate::resource_binding::ResourceBindings>,
+    pub(crate) finished: CancellationToken,
 }
 
 impl WorkerRpcHost {
@@ -164,6 +164,7 @@ impl crate::TalosWorker {
             .host
             .set(Arc::downgrade(&host))
             .map_err(|_| TalosError::internal("Worker execution host already installed"))?;
+        host.start_automation(auth.clone());
         *boundary = Some(WorkerBoundary {
             host: host.clone(),
             auth: auth.clone(),
@@ -258,7 +259,7 @@ pub(crate) mod tests {
             crate::TalosWorkerResources {
                 attachment_reader: Arc::new(UnusedFiles),
                 tool_image_store: Arc::new(UnusedFiles),
-                automation_control: None,
+                session_owner: None,
             },
         )
         .await
@@ -299,7 +300,7 @@ pub(crate) mod tests {
                 crate::TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
-                    automation_control: None,
+                    session_owner: None,
                 },
             )
         };

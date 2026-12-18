@@ -6,7 +6,7 @@ impl TalosService {
         &self,
         actor: &Actor,
         id: &str,
-        mut command: QueueCommand,
+        command: QueueCommand,
     ) -> ServiceResult<QueueReply> {
         let session = self.access.load_session(actor, id).await?;
         if !matches!(command, QueueCommand::List) {
@@ -16,22 +16,6 @@ impl TalosService {
             .nodes
             .acquire_managed_worker(actor, &session.execution_node_id)
             .await?;
-        let automation = self.turns.installed_automation();
-        let activation = match &mut command {
-            QueueCommand::Add(input) => Some((input, None)),
-            QueueCommand::Update { input, message_id } => Some((input, Some(message_id.as_str()))),
-            _ => None,
-        };
-        let mut _guard = None;
-        if let (Some(automation), Some((input, own))) = (automation.as_ref(), activation) {
-            if talos_types::explicit_automation_mode(input)?.is_some() {
-                _guard = Some(automation.lock(id).await);
-                automation.validate_user_input(id, input, own).await?;
-                *input = automation
-                    .normalize_activation(&session, input.clone())
-                    .await?;
-            }
-        }
         self.turns.queue_command(&session, command).await
     }
     pub async fn add_queued_message(

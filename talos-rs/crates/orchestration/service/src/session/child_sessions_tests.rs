@@ -42,6 +42,7 @@ async fn test_services() -> TestServices {
         Arc::default(),
         talos_worker::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
         config.clone(),
+        Default::default(),
     )
     .await;
     let projects = Arc::new(StorageProjectStore::new(storage).await.unwrap());

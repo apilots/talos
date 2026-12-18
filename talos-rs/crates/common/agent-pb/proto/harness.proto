@@ -5,16 +5,18 @@ import "common/error.proto";
 import "common/auth.proto";
 import "common/execution_types.proto";
 import "memory.proto";
+import "automation.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
+  rpc Automation(AutomationRequest) returns (AutomationResponse);
   rpc MessageQueue(MessageQueueRequest) returns (MessageQueueResponse);
   rpc ImportSubagents(ImportSubagentsRequest) returns (EmptyResponse);
   rpc SessionSubagents(SessionSubagentsRequest) returns (SessionSubagentsResponse);
   rpc ForkSessionHistory(ForkSessionHistoryRequest) returns (ForkSessionHistoryResponse);
   rpc ReadSessionEvents(ReadSessionEventsRequest) returns (ReadSessionEventsResponse);
   rpc ReadExecutionPayload(ReadExecutionPayloadRequest) returns (ReadExecutionPayloadResponse);
-  rpc SetRegistrationAdmission(SetRegistrationAdmissionRequest) returns (EmptyResponse);
+  rpc SetRegistrationAdmission(SetRegistrationAdmissionRequest) returns (SetRegistrationAdmissionResponse);
   rpc ReadSessionExecutionState(ReadSessionExecutionStateRequest) returns (SessionExecutionStateResponse);
   rpc Start(stream StartRequest) returns (stream RunResponse);
   rpc SubmitInput(stream SubmitInputRequest) returns (stream InputResponse);
@@ -104,6 +106,11 @@ message ReadSessionExecutionStateRequest { NodeAuth auth = 1; SessionContext par
 message SessionExecutionStateResponse { oneof result { SessionExecutionState state = 1; Failure failure = 2; } }
 
 // The control plane excludes renewal while preparing an owned registration deletion.
+// Idle sleep is acknowledged under the same fence as the queue check.
+message ManagedWakeHint { string session_id = 1; int64 due_at = 2; }
+message SetRegistrationAdmissionResponse {
+  oneof result { Empty completed = 1; Failure failure = 2; ManagedWakeHint wake = 3; }
+}
 message SetRegistrationAdmissionRequest {
   NodeAuth auth = 1;
   bool blocked = 2;
@@ -144,6 +151,13 @@ message GenerateSessionTitleResponse {
   oneof result { AgentSessionTitleResult generated = 1; Empty no_input = 2; Failure failure = 3; }
 }
 
+message AutomationRequest {
+  NodeAuth auth = 1;
+  AgentContext context = 2;
+  CoordinatorCallContext caller = 3;
+  WorkerAutomationCommand command = 4;
+}
+message AutomationResponse { oneof result { WorkerAutomationReply reply = 1; Failure failure = 2; } }
 message MessageQueueRequest {
   NodeAuth auth = 1;
   AgentContext context = 2;
@@ -152,6 +166,7 @@ message MessageQueueRequest {
 }
 message MessageQueueResponse { oneof result { QueueReply reply = 1; Failure failure = 2; } }
 message QueueCommand {
+  reserved 8, 9, 10, 12;
   oneof command {
     Empty list = 1;
     QueueInput add = 2;
@@ -160,20 +175,14 @@ message QueueCommand {
     QueueReorder reorder = 5;
     QueueStart start = 6;
     QueueSteer steer = 7;
-    QueueAddLoop add_loop = 8;
-    string remove_loop = 9;
-    Empty dispatch = 10;
     uint64 watch = 11;
-    QueueExplicitLoop explicit_loop = 12;
   }
 }
-message QueueExplicitLoop { string loop_id = 1; string cancelled_turn_id = 2; }
 message QueueInput { repeated UserContent content = 1; }
 message QueueUpdate { string message_id = 1; QueueInput input = 2; }
 message QueueReorder { repeated string message_ids = 1; }
 message QueueStart { optional string message_id = 1; }
 message QueueSteer { string message_id = 1; string turn_id = 2; AgentCommandIdentity command = 3; }
-message QueueAddLoop { QueueInput input = 1; AutomationTurnOrigin origin = 2; }
 message QueueReply {
   MessageQueue queue = 1;
   StartTurnResponse started = 2;

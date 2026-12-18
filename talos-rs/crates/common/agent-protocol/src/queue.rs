@@ -1,5 +1,5 @@
 //! Commands executed by the Session's Worker.
-use talos_types::{AgentUserInput, AutomationTurnOrigin, MessageQueue, StartTurnResponse};
+use talos_types::{AgentUserInput, MessageQueue, StartTurnResponse};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueueCommand {
@@ -20,16 +20,6 @@ pub enum QueueCommand {
         message_id: String,
         turn_id: String,
         command: Option<crate::AgentCommandIdentity>,
-    },
-    AddLoop {
-        input: AgentUserInput,
-        origin: AutomationTurnOrigin,
-    },
-    RemoveLoop(String),
-    Dispatch,
-    ExplicitLoop {
-        loop_id: String,
-        cancelled_turn_id: String,
     },
     Watch(u64),
 }

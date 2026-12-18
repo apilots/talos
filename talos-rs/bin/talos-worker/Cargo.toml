@@ -25,7 +25,6 @@ talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
 talos-llm-provider = { workspace = true }
-talos-tools = { workspace = true }
 talos-types = { workspace = true }
 agent-client = { workspace = true }
 agent-protocol = { workspace = true }

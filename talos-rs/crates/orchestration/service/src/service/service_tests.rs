@@ -534,6 +534,7 @@ async fn test_application_with_worker_storage(
     let queue =
         crate::SessionMessageQueueService::new(config.agent.message_queue.max_messages_per_session)
             .unwrap();
+    let test_worker: crate::test_worker::WorkerSlot = Default::default();
     let (durable, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
         coordinator.clone(),
         agent_execution.as_ref().clone(),
@@ -546,6 +547,7 @@ async fn test_application_with_worker_storage(
         }),
         queue.clone(),
         config.clone(),
+        test_worker.clone(),
     )
     .await;
     let worker_owner = durable.clone();
@@ -592,6 +594,7 @@ async fn test_application_with_worker_storage(
     );
     let mut service = service;
     service.message_queue = queue;
+    service.test_worker = test_worker;
     (service, store, journal)
 }
 

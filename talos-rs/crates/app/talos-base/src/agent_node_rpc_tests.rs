@@ -18,22 +18,6 @@ use super::*;
 
 struct TestAuth;
 
-struct TestAutomationControl;
-
-impl talos_tools::AutomationControl for TestAutomationControl {
-    fn execute(
-        &self,
-        _: talos_types::AutomationModelRequest,
-    ) -> talos_tools::AutomationControlFuture<'_> {
-        Box::pin(async {
-            Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Automation is not installed in this resource-only fixture",
-            ))
-        })
-    }
-}
-
 #[tonic::async_trait]
 impl AuthService for TestAuth {
     async fn logout(&self, _: &RequestIdentity) -> TalosResult<()> {
@@ -77,12 +61,14 @@ async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
     let storage = talos_store::in_memory_storage().await.unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
     let nodes = AgentNodeService::new(store.clone());
+    let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
     let coordinator = Arc::new(CoordinatorImpl::new(
         Arc::new(talos_router::RouterImpl::new()),
-        Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
+        sessions.clone(),
         store,
     ));
     let publisher = RemoteNodePublisher {
+        wake_hints: sessions.automation_store(),
         coordinator_id: uuid::Uuid::new_v4().to_string(),
         connections: Arc::default(),
         coordinator: coordinator.clone(),
@@ -273,12 +259,10 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         crate::agent_node_rpc::RemoteNodePublisher::new(
             coordinator.clone(),
             uuid::Uuid::new_v4().to_string(),
+            sessions.automation_store(),
         )
         .unwrap(),
-        NodeResourceServices {
-            session_data,
-            automation_control: Arc::new(TestAutomationControl),
-        },
+        NodeResourceServices { session_data },
     )
     .unwrap();
     let stop_server = CancellationToken::new();
@@ -409,9 +393,6 @@ mod lifecycle;
 
 #[path = "desktop_registration_tests.rs"]
 mod desktop_registration_tests;
-
-#[path = "agent_resource_automation_tests.rs"]
-mod automation_resources;
 
 #[path = "application_automation_worker_tests.rs"]
 mod automation_worker_business;

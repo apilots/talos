@@ -24,12 +24,6 @@ use tonic::{Request, Response, Status};
 use crate::agent_node_rpc::failure;
 #[path = "agent_resource_authorization.rs"]
 mod authorization;
-#[cfg(feature = "server")]
-#[path = "agent_resource_automation.rs"]
-mod automation;
-#[cfg(feature = "server")]
-pub use automation::NodeAutomationControlRpc;
-
 /// Serves the control-plane-owned dependencies used by a remote Kernel. The
 /// node lease is checked against the persisted Session before any owner runs.
 #[derive(Clone)]

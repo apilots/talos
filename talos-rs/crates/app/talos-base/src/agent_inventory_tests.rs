@@ -28,7 +28,7 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
         talos_worker::TalosWorkerResources {
             attachment_reader: files.clone(),
             tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(files),
-            automation_control: None,
+            session_owner: None,
         },
     )
     .await
