@@ -16,6 +16,7 @@ from e2e_net import JsonFixtureHandler
 MODEL = "automation-controlled"
 PROVIDER = "automation-fixture"
 KEY = "loopback-fixture-key"
+SWARM_MARKER = re.compile(r"SWARM_CASE=([a-f0-9]+):([a-z]+)")
 MARKER = re.compile(r"AUTO_CASE=([a-z]+_[a-f0-9]+)")
 
 
@@ -99,9 +100,9 @@ def serve(directory, address=("127.0.0.1", 0), model=MODEL, key=KEY):
                 self.wfile.flush()
                 time.sleep(0.1)
 
-        def action(self, call, action):
+        def action(self, call, action, tool="automation"):
             self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": call,
-                "type": "function", "function": {"name": "automation", "arguments": json.dumps(action)}}]})
+                "type": "function", "function": {"name": tool, "arguments": json.dumps(action)}}]})
             self.chunk({}, "tool_calls")
 
         def done(self, text):
@@ -127,6 +128,38 @@ def serve(directory, address=("127.0.0.1", 0), model=MODEL, key=KEY):
                         "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
                     return
                 messages = body["messages"]
+                swarm_inputs = [(index, match) for index, message in enumerate(messages)
+                                if message.get("role") == "user"
+                                for match in SWARM_MARKER.findall(json.dumps(message.get("content")))]
+                if swarm_inputs:
+                    index, (case, phase) = swarm_inputs[-1]
+                    call = f"swarm-{case}-{phase}"
+                    names = {tool.get("function", {}).get("name") for tool in body.get("tools", [])}
+                    calls = {message.get("tool_call_id") for message in messages[index:]
+                             if message.get("role") == "tool"}
+                    self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+                    if phase == "seed" or call in calls:
+                        self.done(f"Swarm fixture: {phase} done")
+                    elif phase == "plan":
+                        assert "swarm" in names, names
+                        self.action(call, {"type": "planPreview", "objective": "Verify Worker",
+                                           "successCriteria": ["Verifier posts evidence"]}, "swarm")
+                    elif phase == "dispatch":
+                        assert "swarm" in names, names
+                        self.action(call, {"type": "add", "name": "verifier", "role": "verifier",
+                                           "workspaceMode": "inherit",
+                                           "brief": f"SWARM_CASE={case}:member verify the sandboxed fixture"}, "swarm")
+                    elif phase == "member":
+                        assert "board_post" in names and "swarm" not in names, names
+                        self.action(call, {"kind": "update",
+                                           "body": "Verification ran on the registered Worker"}, "board_post")
+                    elif phase == "finish":
+                        assert "swarm" in names, names
+                        self.action(call, {"type": "complete", "summary": "Registered Worker verified"}, "swarm")
+                    else:
+                        raise AssertionError(f"Unknown Swarm fixture phase: {phase}")
+                    self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
+                    return
                 matches = MARKER.findall(json.dumps(messages))
                 assert matches, "Agent automation marker missing"
                 marker = matches[-1]

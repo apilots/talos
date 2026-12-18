@@ -81,3 +81,25 @@ async fn cancelled_index_publisher_retains_lease_until_commit() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+#[tokio::test]
+async fn turn_lifecycle_observer_only_wakes_for_committed_changes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _released) = leased_store(dir.path()).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    assert!(store.observe_turn_changes({
+        let calls = calls.clone();
+        move || {
+            calls.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    assert!(!store.observe_turn_changes(|| panic!("cannot replace the owner's observer")));
+    let tx = store.pool.begin().await.unwrap();
+    store.commit_index(tx, ()).await.unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let tx = store.pool.begin().await.unwrap();
+    store.commit_turn_index(tx, (), true).await.unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}

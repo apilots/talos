@@ -178,11 +178,12 @@ impl Connected {
         home: tempfile::TempDir,
         harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
     ) -> Self {
-        let adapter = AgentHarnessRpcAdapter::new(crate::ingress::WorkerExecution::new(
-            auth().node_id,
-            config(home.path()),
-            harnesses,
-        ));
+        let config = config(home.path());
+        let environment = Arc::new(crate::manager::Manager::new(config.clone(), None));
+        let adapter = AgentHarnessRpcAdapter::new(
+            crate::ingress::WorkerExecution::new(auth().node_id, config, harnesses)
+                .with_environment(environment),
+        );
         register(&adapter, 90);
         let (accepted, mut ready) = mpsc::channel(1);
         let server = TlsServer::start(home, |builder| {
@@ -552,4 +553,29 @@ fn dream_result() -> agent_protocol::DreamMemoryResult {
             offset: 7,
         },
     }
+}
+
+#[tokio::test]
+async fn registered_worker_swarm_route_requires_workspace_and_mounted_runtime() {
+    use agent_protocol::{WorkerEnvironment, WorkerEnvironmentContext};
+    let fixture = Connected::connect(tempfile::tempdir().unwrap(), Vec::new()).await;
+    let env =
+        agent_client::AgentEnvironmentClient::from_connection(fixture.connection.clone(), auth());
+    let request = talos_types::SwarmListRequest {
+        coordinator_session_id: "session-1".into(),
+    };
+    let mut context = WorkerEnvironmentContext {
+        user_id: "user-1".into(),
+        username: None,
+        workspace_id: None,
+    };
+    let rejected = env
+        .list_swarms(context.clone(), request.clone())
+        .await
+        .unwrap_err();
+    assert!(rejected.is_code(ErrorCode::PermissionDenied));
+    context.workspace_id = Some("default".into());
+    let unavailable = env.list_swarms(context, request).await.unwrap_err();
+    assert!(unavailable.is_code(ErrorCode::ServiceUnavailable));
+    fixture.close().await;
 }

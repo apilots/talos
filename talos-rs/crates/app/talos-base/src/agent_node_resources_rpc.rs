@@ -44,6 +44,18 @@ pub use images::NodeToolImageRpc;
 #[cfg(feature = "server")]
 pub use subagents::NodeSubagentControlRpc;
 
+#[cfg(feature = "server")]
+#[path = "agent_resource_session_effects.rs"]
+mod worker_effects;
+
+#[cfg(feature = "server")]
+fn execution_metadata_unavailable() -> TalosError {
+    TalosError::new(
+        ErrorCode::ServiceUnavailable,
+        "Session metadata admission is unavailable.",
+    )
+}
+
 /// Serves the control-plane-owned dependencies used by a remote Kernel. The
 /// node lease is checked against the persisted Session before any owner runs.
 #[derive(Clone)]
@@ -53,6 +65,8 @@ pub struct NodeSessionDataRpc {
     sessions: Arc<dyn SessionStore>,
     #[cfg(feature = "server")]
     attachments: Arc<dyn AttachmentReader>,
+    #[cfg(feature = "server")]
+    execution_metadata: Option<Arc<talos_service::TalosService>>,
 }
 
 impl NodeSessionDataRpc {
@@ -66,6 +80,8 @@ impl NodeSessionDataRpc {
             sessions,
             #[cfg(feature = "server")]
             attachments: _attachments,
+            #[cfg(feature = "server")]
+            execution_metadata: None,
         }
     }
 
@@ -79,7 +95,17 @@ impl NodeSessionDataRpc {
             nodes: Some(nodes),
             sessions,
             attachments,
+            execution_metadata: None,
         }
+    }
+
+    #[cfg(feature = "server")]
+    pub(crate) fn with_execution_metadata(
+        mut self,
+        service: Arc<talos_service::TalosService>,
+    ) -> Self {
+        self.execution_metadata = Some(service);
+        self
     }
 }
 
@@ -91,6 +117,67 @@ type AttachmentStream =
 #[tonic::async_trait]
 impl pb::agent_session_data_rpc_server::AgentSessionDataRpc for NodeSessionDataRpc {
     type ResolveAttachmentsStream = AttachmentStream;
+
+    async fn read_session_binding(
+        &self,
+        request: Request<pb::ReadWorkerSessionBindingRequest>,
+    ) -> Result<Response<pb::ReadWorkerSessionBindingResponse>, Status> {
+        let request = request.into_inner();
+        let result = self.authorize(request.auth, &request.session_id).await;
+        Ok(Response::new(session_binding_response(result)))
+    }
+
+    async fn apply_session_effect(
+        &self,
+        request: Request<pb::ApplyWorkerSessionEffectRequest>,
+    ) -> Result<Response<pb::ApplyWorkerSessionEffectResponse>, Status> {
+        use pb::apply_worker_session_effect_response::Result as Reply;
+        let request = request.into_inner();
+        let result = async {
+            let record = self.authorize(request.auth, &request.session_id).await?;
+            let owner = self
+                .execution_metadata
+                .as_ref()
+                .ok_or_else(execution_metadata_unavailable)?;
+            let operation = worker_effects::decode(&request.session_id, request.effect)?;
+            worker_effects::encode(owner.apply_worker_session_effect(record, operation).await?)
+        }
+        .await;
+        Ok(Response::new(pb::ApplyWorkerSessionEffectResponse {
+            result: Some(result.unwrap_or_else(|error| Reply::Failure(failure(error)))),
+        }))
+    }
+
+    async fn stage_child_binding(
+        &self,
+        request: Request<pb::StageWorkerChildBindingRequest>,
+    ) -> Result<Response<pb::ReadWorkerSessionBindingResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let turn = agent_protocol::harness_pb::decode_turn_ref(request.parent)?;
+            let parent = self.authorize(request.auth, &turn.session_id).await?;
+            let owner = self
+                .execution_metadata
+                .as_ref()
+                .ok_or_else(execution_metadata_unavailable)?;
+            owner
+                .stage_worker_child_binding(
+                    parent,
+                    turn,
+                    request.child_path.parse()?,
+                    agent_protocol::harness_pb::decode_model_selection(request.parent_model)?,
+                    request
+                        .member_model
+                        .map(|model| {
+                            agent_protocol::harness_pb::decode_model_selection(Some(model))
+                        })
+                        .transpose()?,
+                )
+                .await
+        }
+        .await;
+        Ok(Response::new(session_binding_response(result)))
+    }
 
     async fn resolve_attachments(
         &self,
@@ -190,3 +277,54 @@ fn resource_status() -> Status {
 #[cfg(test)]
 #[path = "agent_resource_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(feature = "server")]
+fn session_binding_response(
+    result: TalosResult<SessionRecord>,
+) -> pb::ReadWorkerSessionBindingResponse {
+    use pb::read_worker_session_binding_response::Result as Reply;
+    pb::ReadWorkerSessionBindingResponse {
+        result: Some(match result.and_then(encode_session_binding) {
+            Ok(binding) => Reply::Binding(binding),
+            Err(error) => Reply::Failure(failure(error)),
+        }),
+    }
+}
+
+#[cfg(feature = "server")]
+fn encode_session_binding(record: SessionRecord) -> TalosResult<pb::WorkerSessionBinding> {
+    let tree_root_session_id = match record.tree_identity {
+        talos_types::SessionTreeIdentity::Subagent {
+            tree_root_session_id,
+            ..
+        } => Some(tree_root_session_id),
+        _ => None,
+    };
+    let current_directory = record
+        .current_directory
+        .map(|path| {
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| invalid_resource_request())
+        })
+        .transpose()?;
+    Ok(pb::WorkerSessionBinding {
+        session_id: record.id,
+        user_id: record.user_id,
+        agent_id: record.agent_id,
+        execution_node_id: record.execution_node_id,
+        workspace_id: record.workspace_id,
+        model_selection: record
+            .conf
+            .model_selection
+            .map(agent_protocol::harness_pb::encode_model_selection),
+        permission_mode: record
+            .conf
+            .user_permission_mode
+            .map(gen::encode_permission_mode),
+        current_directory,
+        total_tokens: record.usage.tokens.total_tokens,
+        latest_turn_seq: record.latest_turn_seq,
+        tree_root_session_id,
+    })
+}

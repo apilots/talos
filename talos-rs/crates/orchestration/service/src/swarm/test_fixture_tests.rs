@@ -528,7 +528,8 @@ impl SwarmTestFixture {
             auth.clone(),
             auth,
         );
-        let swarm_runtime = talos_agent_swarm::SwarmService::new_executing(
+        let swarm_runtime = talos_worker::start_worker_swarm(
+            journal.clone(),
             swarm_store.clone(),
             "embedded".into(),
             service.embedded_swarm_ports(),
@@ -623,6 +624,7 @@ impl SwarmTestFixture {
     {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
+                self._swarm_runtime.reconcile_now().await.unwrap();
                 if predicate().await {
                     return;
                 }

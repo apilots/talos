@@ -55,7 +55,7 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 talos-agent-swarm = { workspace = true, features = ["test-support"] }
 talos-agent.workspace = true
 talos-store = { workspace = true, features = ["test-support"] }
-talos-worker.workspace = true
+talos-worker = { workspace = true, features = ["test-support"] }
 flate2 = "1"
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }

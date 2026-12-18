@@ -60,7 +60,10 @@ pub use native_jobs::{
 #[cfg(feature = "product")]
 pub use profile::{ProfileService, ProfileUsageRetention};
 #[cfg(feature = "product")]
-pub use service::{McpPersonalCallback, ServiceResult, TalosService};
+pub use service::{
+    McpPersonalCallback, ServiceResult, TalosService, WorkerSessionEffect,
+    WorkerSessionEffectResult,
+};
 #[cfg(feature = "product")]
 pub use swarm::{RoleCardinality, SwarmRoleTemplate, SwarmService};
 #[cfg(feature = "product")]

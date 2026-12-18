@@ -86,6 +86,24 @@ impl SwarmService {
         &self.execution_node_id
     }
 
+    /// Verify a control-plane route without granting access to adjacent Sessions.
+    pub async fn ensure_routed_session(
+        &self,
+        actor: &Actor,
+        coordinator_session_id: &str,
+        workspace_id: &str,
+    ) -> TalosResult<()> {
+        let session = self
+            .sessions
+            .load_session(actor, coordinator_session_id)
+            .await?;
+        self.ensure_local_worker(&session)?;
+        if session.workspace_id != workspace_id || session.user_id != actor.user_id {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(())
+    }
+
     /// Validate the membership of a previously authorized Session before the
     /// ordinary Turn owner accepts a user's approval reply. No board/state leak.
     pub async fn ensure_member_binding(

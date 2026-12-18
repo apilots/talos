@@ -9,10 +9,13 @@ use std::{
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+#[macro_use]
+mod swarm;
 mod environment;
 mod history;
 
 pub struct Manager {
+    swarm: std::sync::Weak<crate::swarm::SwarmRuntimeSlot>,
     session_owner: Option<talos_run_control::SessionOwner>,
     history: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
     definitions: Option<crate::definitions::AgentDefinitions>,
@@ -27,6 +30,7 @@ impl Manager {
     /// The Worker passes its live configuration and host home at composition.
     pub fn new(config: Arc<RwLock<Config>>, home: Option<PathBuf>) -> Self {
         Self {
+            swarm: std::sync::Weak::new(),
             session_owner: None,
             history: None,
             definitions: None,
@@ -37,6 +41,14 @@ impl Manager {
             browser: None,
         }
     }
+    pub(crate) fn with_swarm_runtime(
+        mut self,
+        swarm: &Arc<crate::swarm::SwarmRuntimeSlot>,
+    ) -> Self {
+        self.swarm = Arc::downgrade(swarm);
+        self
+    }
+
     pub(crate) fn with_session_owner(
         mut self,
         owner: Option<talos_run_control::SessionOwner>,

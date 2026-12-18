@@ -177,3 +177,9 @@ pub struct SwarmResumeResponse {
     pub resumed_seq: u64,
     pub standing_members: Vec<String>,
 }
+
+/// Internal Worker guard, not a client-facing command.
+pub struct SwarmSessionGuardRequest {
+    pub coordinator_session_id: String,
+    pub member_session_id: Option<String>,
+}

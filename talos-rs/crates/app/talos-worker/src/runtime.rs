@@ -47,7 +47,7 @@ pub struct TalosWorker {
     background_tasks: Arc<talos_guard_task::GuardTasks>,
     pub(crate) execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
-    pub(crate) swarm: Arc<tokio::sync::OnceCell<Arc<talos_agent_swarm::SwarmService>>>,
+    pub(crate) swarm: Arc<crate::swarm::SwarmRuntimeSlot>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
 }
@@ -355,6 +355,7 @@ impl TalosWorker {
             std::env::var_os("HOME").map(std::path::PathBuf::from),
         )
         .with_session_owner(owner)
+        .with_swarm_runtime(&self.swarm)
         .with_execution_history(self.execution_store.clone())
         .with_agent_definitions(self.agent_definitions())
         .with_worktrees(self.worktrees.clone())

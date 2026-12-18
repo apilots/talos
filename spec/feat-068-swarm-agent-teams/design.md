@@ -21,7 +21,7 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 
 ![业务流程：启动确认、Subagent 派生、看板唤醒与集成收口](assets/swarm-product-flow.svg)
 
-**设计边界（#322 修复目标）**：一期限定一个 Worker，不限定部署方式。内嵌和独立 Worker 运行同一个 Swarm 模块；Server 仅鉴权、定位执行节点及转发。下文提到产品层持有 `SwarmService` 的内容是迁移前实现，不是验收目标。本次不迁移既有 TurnService，也不支持同一 Swarm 跨 Worker。
+**设计边界（#322 修复目标）**：一期限定一个 Worker，不限定部署方式。内嵌和独立 Worker 运行同一个 Swarm 模块；Server 仅鉴权、定位执行节点及转发。本次不迁移既有 TurnService，也不支持同一 Swarm 跨 Worker。
 
 一期只保留 **3 个核心概念**（不造刚性 `Task` DAG 状态机，一期暂不建 `TeamPreset` 表）：
 
@@ -59,39 +59,22 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 - **已有产品接口：** 若创建成员时还要登记产品侧 Session，则只复用父子会话登记与普通 Turn 入口，不引入通用的 Worker 到 Server 写接口。绑定从授权的父 Session 派生，拒绝跨用户、跨 Workspace、跨 Worker。不得在持有产品 Session/Turn 锁的情况下等待 Worker 再回调同一把锁。
 - **重试验收：** 命令投递成功不等于 Turn 已被接收。对账时以稳定的成员标识和消息游标确认是否已准入，不能把断连或响应丢失视为未执行；同一启动请求、同一成员唤醒只产生一次执行。看板与执行保存在 Worker，Server 的投影丢失只重试投影，不重跑成员。
 
-### 迁移前布局（供核对现有调用点）
+### 3.1 模块落点
 
-### 3.1 新增独立模块（高内聚、单一职责小文件）
-
-| 模块路径 | 职责边界 |
+| 模块 | 当前职责 |
 | --- | --- |
-| `conf/migrations/sqlite/<ts>_swarm.sql` | 仅新增 `swarms`、`swarm_members`、`swarm_board_posts` 3 张表，不动 `sessions` 表。 |
-| `talos-rs/crates/orchestration/store/src/swarm/` | `mod.rs`、`types.rs`、`store.rs`：纯 SQLite CRUD 与板序号原子分配，无业务决策。 |
-| `talos-rs/crates/orchestration/service/src/swarm/` | 拆分为 `service.rs`（对外操作与校验）、`reconciler.rs`（实现 `GuardTask` 的幂等对账与 Monitor）、`settlement.rs`（Turn 结算/审批回调状态落库）、`facade.rs`（仿 `automation/goal_loop/facade.rs`）。 |
-| `talos-rs/crates/action/tools/src/swarm_control.rs` + `src/tools/swarm.rs` | 仿 `automation_control.rs` + `tools/automation.rs`：定义 `SwarmControl` trait 与 `swarm` / `board_post` / `board_read` 工具。 |
-| `talos-rs/crates/app/talos-base/src/application_swarm_control.rs` | 仿 `application_automation_control.rs`，薄适配器 `ApplicationSwarmControl` 仅转发给 `TalosService`。 |
-| `talos-rs/crates/app/talos-worker/src/workspace/fs/worktree_land.rs` | 独立文件承载 `Land`（前置脏检查 + 归并 + diff 统计）与 `land-before-remove` 校验，不膨胀 `worktree_service.rs`。 |
-| `talos-rs/apps/tui/src/swarm/` | 独立目录承载 `/swarm` 启动确认卡、Swarm 摘要卡及 Roster/Board/Approval 面板。 |
+| `crates/agent/swarm` | Swarm 领域规则、成员生命周期、看板、预算、调度与对账；不依赖 Server 或具体传输。 |
+| `crates/agent/store/src/swarm` | 拥有者 Worker 的独立 SQLite 库。不在 Server 数据库建立 Swarm 表。 |
+| `crates/app/talos-worker` | 装配本地运行时。内嵌与独立 Worker 共用实现；Harness 工具进程内调用，Turn 日志提交后触发合并唤醒，定时运行只补漏。 |
+| `crates/orchestration/service/src/swarm` | 面向客户端的鉴权、按会话绑定路由、内嵌直调适配。没有 Swarm 结算回调或后台运行时。 |
+| `crates/common/agent-pb` / `crates/app/talos-base` | 独立部署沿现有注册连接转发类型化管理指令；反向只提供既有会话元数据、Turn 准入和 Timeline 投影的限定操作。 |
 
-### 3.2 零改动区与 6 处最小 API 接入点
-
-- **零改动区**：`SessionTreeIdentity`、`sessions` 表、`agent-pb` 树编码、`talos-agent`（`Harness` 准入与个人私聊规则）、`tools/subagent.rs`、`SubagentService` 树逻辑。
-- **6 处最小接入点**：
-  1. `talos-service/src/service/facade.rs` & `session_deletion.rs`：引入 `#[path = "../swarm/facade.rs"] mod swarm_api;` 并持有 `swarm: Arc<SwarmService>`；仿 `install_session_automation` 在 `TalosApplicationRuntime` 显式挂载/优雅关闭 `GuardTasks`（纯管理 `build_product_runtime` 不启动后台任务）；`delete_session` 检查存在 `Active` / `PendingConfirmation` Swarm（即使成员处于 `waiting` / `paused_*`）时以 `ErrorCode::Conflict` 阻止误删孤儿现场。
-  2. `talos-service/src/turn/service/completion.rs` & `user_action_resume.rs`：在 `finish_turn` 外层（独立于 `automation` 分支之外）加一行 `swarm.on_turn_settled(...)` 处理终态及 `WaitingForInput`；在 `submit_user_action` 恢复处回调 `swarm.on_user_action_resumed(...)` 将 `paused_approval` 置回 `working`。
-  3. `talos-service/src/access/service.rs`：保持 `load_session` 对普通写操作的严格限制不变；仿 `load_history_session` 新增专用 `load_swarm_member_session` 校验（归属同一 `user_id` 且为 Swarm 成员会话），仅供 `submit_turn_input(UserActionResponse)`、`swarm/message_member` 与 `swarm/member/model` 使用。
-  4. `talos-worker/src/workspace/fs/worktree_service.rs`、`session/worktree.rs` & `provider-kernel/src/execution.rs`：
-     - `prepare_admission`、`provider-kernel` 与 `SessionService::resolve_working_directory` 统一按**“子 `session_id` 有独立 `worktree_bindings` 则优先用，缺失再回退 `tree_root_session_id`”**解析（普通 Subagent 与 `inherit` 成员 100% 向后兼容）；
-     - `WorkerWorktreeService::authorize` 对受权 Swarm `Land` / `Remove` 放行，仅校验目标工作区或对应成员路径无活跃互斥写 Turn；`WorktreeCommand::Remove` 成功删库后同步清理对应 `worktree_bindings` 记录。
-  5. `talos-worker/src/runtime.rs` / `resource_binding.rs` / `resource_tools.rs` & `talos-base/src/application_runtime.rs`：在 `TalosWorkerResources` 与本地资源装配注入 `SwarmControl`；由 `ResourceBindings` / `ResourceTools`（实现 `ToolPromptProvider` 与 `ToolDefinitionProvider`）按当前会话在 Swarm 中的角色过滤工具（非 Swarm 全隐藏；Member 仅见 `board_post` / `board_read`；Coordinator 全可见）。
-  6. `talos-app-protocol` / `talos-gateway` / `talos-app-server` / `talos-sdk` / `talos-tui`：透传窄 RPC（改后 `just gen-app-protocol`），源对话复用 `SystemNoticeContent::SwarmCard`（仿 `GitPlacement`）。
-
-迁移前本机 TUI / Desktop 进程内的 `talos-service` 与 `TalosWorker` 共享进程，但这不等于 Worker 持有 Swarm。此次修复必须把 `SwarmControl` 接到 Worker 本地模块；独立部署的管理请求走现有已注册 Worker 通道。Server 不回调 Swarm 结算逻辑，Worker 按本地执行事件对账；通知投影可失败重试，不把已执行的成员 Turn 重跑。
+既有 TurnService 仍负责普通 Turn 的准入和展示投影，不随本 PR 搬迁。工作区的 Git/文件执行仍留在 Worker。不同 Worker 的会话不会被纳入同一个 Swarm。
 
 ## 4. 事件驱动机制（不造轮子、无复杂逻辑）
 
 ```text
-  写入入口 (board_post / add / finish_turn / submit_user_action / confirm / message_member)
+  写入入口 (board_post / add / Worker Turn 日志提交 / confirm / message_member)
         │
         ├─ 1. 仅做原子写 SQLite (不加跨服务大锁，不在回调里直接套娃发起 Turn)
         └─ 2. 调用 guard_task_handle.wake()   ──(tokio::sync::watch 自动合并并发唤醒)──┐
@@ -142,7 +125,7 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 ### 6.1 三个可独立验收 PR
 
 1. **PR 1 · Worktree 隔离与 Store 底座**：`worktree_service.rs`、`session/worktree.rs` & `provider-kernel` 子 `session_id` 优先解析 + `worktree_land.rs`（`Land` / `land-before-remove` / 删绑定）+ 3 张表 SQLite migration 与 `SwarmStore` 单测。
-2. **PR 2 · `SwarmService` 事件驱动核心 + Kernel 工具**：`swarm/` 独立模块（`service.rs` / `reconciler.rs` / `settlement.rs` / `facade.rs`）、`GuardTasks` 挂载、`finish_turn` / `submit_user_action` 回调、专用成员会话授权、`SwarmControl` 工具与按角色过滤、完整确定性集成测试（并发写、依赖唤醒、Verifier 退回重修、Quota 暂停恢复、Monitor、取消保现场、同机 0 云端请求）。
+2. **PR 2 · `SwarmService` 事件驱动核心 + Kernel 工具**：`swarm/` 独立模块（`service.rs` / `reconciler.rs` / `settlement.rs` / `facade.rs`）、`GuardTasks` 挂载、Worker Turn 日志提交后的本地唤醒、专用成员会话授权、`SwarmControl` 工具与按角色过滤、完整确定性集成测试（并发写、依赖唤醒、Verifier 退回重修、Quota 暂停恢复、Monitor、取消保现场、同机 0 云端请求）。
 3. **PR 3 · 协议、SDK 与 UI 面板**：`talos-app-protocol`（`just gen-app-protocol`）+ SDK + TUI `/swarm` 与 Web 面板（Overview / Board / Members / Graph 前端投影）+ `talos-e2e` 验收。
 
 ### 6.2 对应 `#279` 验收覆盖表

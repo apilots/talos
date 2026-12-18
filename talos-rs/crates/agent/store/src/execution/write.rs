@@ -108,7 +108,7 @@ impl WorkerExecutionStore {
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        self.commit_index(tx, lease).await
+        self.commit_turn_index(tx, lease, true).await
     }
 
     /// Register a Provider-local candidate before its exact waiting fact is committed.
@@ -219,6 +219,7 @@ impl WorkerExecutionStore {
         ) {
             return Err(conflict());
         }
+        let lifecycle_changed = settlement.is_some();
         append(&mut tx, generation, &events, &ranges, settlement, None).await?;
         write_checkpoint(&mut tx, generation, &last.identity, checkpoint).await?;
         if terminal {
@@ -227,7 +228,7 @@ impl WorkerExecutionStore {
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         }
-        self.commit_index(tx, lease).await
+        self.commit_turn_index(tx, lease, lifecycle_changed).await
     }
 
     pub async fn advance_memory_progress(

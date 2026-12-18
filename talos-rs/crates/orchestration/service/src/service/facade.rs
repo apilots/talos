@@ -44,6 +44,10 @@ pub use management_host::ManagementHost;
 mod config;
 #[path = "desktop.rs"]
 mod desktop;
+#[path = "worker_session_effects.rs"]
+mod worker_session_effects;
+pub use worker_session_effects::{WorkerSessionEffect, WorkerSessionEffectResult};
+
 #[path = "environment.rs"]
 mod environment;
 #[path = "interrupt.rs"]
@@ -113,6 +117,22 @@ pub struct TalosService {
 }
 
 impl TalosService {
+    /// Persist an ordinary Agent-tree binding for a lease-authorized Worker.
+    /// This intentionally does not start a Turn or implement any team policy.
+    pub async fn stage_worker_child_binding(
+        &self,
+        parent: SessionRecord,
+        turn: talos_types::AgentTurnRef,
+        path: talos_types::AgentPath,
+        parent_model: talos_types::ModelSelection,
+        member_model: Option<talos_types::ModelSelection>,
+    ) -> talos_error::TalosResult<SessionRecord> {
+        self.turns.validate_subagent_depth(&path)?;
+        self.sessions
+            .stage_child_binding(parent, turn, path, parent_model, member_model)
+            .await
+    }
+
     /// Stop product admission and detach independent remote observations without
     /// cancelling their Worker execution. Local delivery remains joined by drain.
     pub fn begin_execution_drain(&self) {

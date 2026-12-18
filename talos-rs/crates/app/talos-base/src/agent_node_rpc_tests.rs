@@ -328,6 +328,16 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let mut session = session_record();
     session.execution_node_id = node_id.clone();
     sessions.insert_session_record(&session).await.unwrap();
+    for (id, owner, node) in [
+        ("other-owner", "user-2", node_id.as_str()),
+        ("other-node", "user-1", "embedded"),
+    ] {
+        let mut foreign = session.clone();
+        foreign.id = id.into();
+        foreign.user_id = owner.into();
+        foreign.execution_node_id = node.into();
+        sessions.insert_session_record(&foreign).await.unwrap();
+    }
     let session_data =
         NodeSessionDataRpc::new(nodes.clone(), sessions.clone(), Arc::new(TestAttachments));
     let coordinator = Arc::new(CoordinatorImpl::new(
@@ -450,6 +460,15 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     })
     .await
     .unwrap();
+    let binding = resources.read_session_binding(&session.id).await.unwrap();
+    assert_eq!(binding.session_id, session.id);
+    assert_eq!(binding.user_id, session.user_id);
+    assert_eq!(binding.execution_node_id, node_id);
+    assert_eq!(binding.workspace_id, session.workspace_id);
+    for id in ["other-owner", "other-node"] {
+        let error = resources.read_session_binding(id).await.unwrap_err();
+        assert!(error.is_code(ErrorCode::PermissionDenied));
+    }
     let attachments = AttachmentReader::read(
         &resources,
         &TurnFileScope {
@@ -502,6 +521,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
+    assert!(resources.read_session_binding(&session.id).await.is_err());
     stop_server.cancel();
     server_task.await.unwrap().unwrap();
 }

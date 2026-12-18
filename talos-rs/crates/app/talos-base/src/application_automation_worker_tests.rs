@@ -74,7 +74,21 @@ enum Finish {
     OwnerShutdown,
 }
 
-async fn run(transport: AgentNodeTransport, finish: Finish) {
+#[path = "application_swarm_worker_tests.rs"]
+mod swarm_worker_business;
+
+struct RegisteredFixture {
+    _home: tempfile::TempDir,
+    runtime: crate::TalosApplicationRuntime,
+    actor: Actor,
+    node_id: String,
+    execution_path: PathBuf,
+    worker: talos_worker::RegisteredWorker,
+    stop: CancellationToken,
+    serving: tokio::task::JoinHandle<talos_error::TalosResult<()>>,
+}
+
+async fn start_registered(transport: AgentNodeTransport) -> RegisteredFixture {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let home = tempfile::tempdir().unwrap();
     let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
@@ -123,7 +137,8 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
                 runtime.node_service.clone().expect("Server authority"),
                 runtime.session_store.clone(),
                 runtime.attachment_reader.clone(),
-            ),
+            )
+            .with_execution_metadata(runtime.service.clone()),
             agent_control: runtime.agent_control.clone(),
             automation_control: runtime.automation_control.clone(),
             tool_images: NodeToolImageRpc::new(
@@ -196,6 +211,29 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
     let worker = talos_worker::RegisteredWorker::start(worker_config)
         .await
         .unwrap();
+    RegisteredFixture {
+        _home: home,
+        runtime,
+        actor,
+        node_id,
+        execution_path,
+        worker,
+        stop,
+        serving,
+    }
+}
+
+async fn run(transport: AgentNodeTransport, finish: Finish) {
+    let RegisteredFixture {
+        _home,
+        runtime,
+        actor,
+        node_id,
+        execution_path,
+        worker,
+        stop,
+        serving,
+    } = start_registered(transport).await;
     let skill = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             if let Ok(skills) = runtime

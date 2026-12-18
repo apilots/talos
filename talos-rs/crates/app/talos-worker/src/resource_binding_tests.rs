@@ -24,7 +24,7 @@ impl ResourceBindings {
         auth: &NodeAuth,
         context: &AgentSessionContext,
     ) -> TalosResult<Box<dyn Send>> {
-        self.bind(auth, context, None).await
+        self.bind(auth, context, None, None).await
     }
 }
 
@@ -56,6 +56,7 @@ async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history(
                 token: "embedded-boundary".into(),
             },
             &context,
+            None,
             None,
         )
         .await
@@ -111,6 +112,7 @@ async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history(
                 token: "registered-boundary".into(),
             },
             &context,
+            None,
             None,
         )
         .await

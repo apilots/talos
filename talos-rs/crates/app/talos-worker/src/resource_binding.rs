@@ -103,13 +103,14 @@ impl ResourceBindings {
         auth: &NodeAuth,
         context: &AgentSessionContext,
         caller: Option<&agent_pb::CoordinatorCallContext>,
+        swarm: Option<Arc<dyn talos_tools::SwarmControl>>,
     ) -> TalosResult<Box<dyn Send>> {
         let local = self
             .local
             .read()
             .expect("Worker resource lock poisoned")
             .clone();
-        let resources = if let Some(local) = local {
+        let mut resources = if let Some(local) = local {
             local(context.clone()).await?
         } else {
             let remote = self
@@ -126,6 +127,9 @@ impl ResourceBindings {
             let client = remote.for_invocation(auth.clone(), context, caller.cloned())?;
             client_resources(client)
         };
+        if swarm.is_some() {
+            resources.swarm_control = swarm;
+        }
         let swarm_role = match &resources.swarm_control {
             Some(control) => control.session_role(&context.session_id).await?,
             None => talos_tools::SwarmToolRole::Hidden,
@@ -252,12 +256,18 @@ impl TalosWorker {
     pub(crate) fn resource_binder(&self) -> crate::ingress::AgentInvocationResourceBinder {
         let resources = self.resource_bindings.clone();
         let namespace = self.execution_namespace.clone();
+        let swarm = Arc::downgrade(&self.swarm);
         Arc::new(move |auth, session, caller| {
             let resources = resources.clone();
             let namespace = namespace.clone();
+            let swarm = swarm
+                .upgrade()
+                .and_then(|slot| crate::swarm::tool_control(&slot));
             let (auth, session, caller) = (auth.clone(), session.clone(), caller.cloned());
             Box::pin(async move {
-                let resources = resources.bind(&auth, &session, caller.as_ref()).await?;
+                let resources = resources
+                    .bind(&auth, &session, caller.as_ref(), swarm)
+                    .await?;
                 Ok(Box::new((resources, namespace)) as Box<dyn Send>)
             })
         })

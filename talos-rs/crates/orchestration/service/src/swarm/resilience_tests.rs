@@ -728,15 +728,16 @@ async fn approval_waiting_for_input_direct_message_off_board_cancel_and_session_
         .await
         .unwrap();
     let resumed_held = f.driver.wait_for_held_turn(&member_sess).await;
-    assert_eq!(
+    f.wait_until("approver resumed as Working", || async {
         f.swarm_store
             .get_member(&swarm_id, "approver")
             .await
             .unwrap()
             .unwrap()
-            .activity_state,
-        SwarmMemberActivityState::Working
-    );
+            .activity_state
+            == SwarmMemberActivityState::Working
+    })
+    .await;
 
     // Also test direct `message_swarm_member` steering an already-running turn (still 0 board posts!).
     f.service

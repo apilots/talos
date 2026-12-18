@@ -251,7 +251,8 @@ pub(super) async fn start_server_after_startup(
                 nodes.clone(),
                 runtime.session_store.clone(),
                 runtime.attachment_reader.clone(),
-            );
+            )
+            .with_execution_metadata(runtime.service.clone());
             agent_node_rpc::NodeRpcServer::new(
                 node_config,
                 nodes.clone(),

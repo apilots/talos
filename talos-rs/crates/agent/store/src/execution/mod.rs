@@ -1,7 +1,10 @@
 //! Node-owned execution persistence. Product Session aggregates and Timeline
 //! notices remain in their original product Store and database.
 
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use agent_protocol::{AgentSessionContext, AgentSessionEventCursor};
 use serde::{de::DeserializeOwned, Serialize};
@@ -35,6 +38,8 @@ enum OpenMode {
     SharedJoin,
 }
 
+type TurnChangeObserver = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
+
 /// One Worker's durable facts, shared by all of that Worker's ingress adapters.
 /// Opening this Store never opens or initializes the product Session database.
 #[derive(Clone)]
@@ -45,9 +50,16 @@ pub struct WorkerExecutionStore {
     worktree_lock: std::path::PathBuf,
     session_gates: turn::events::SessionGates,
     runtime_lease: Option<std::sync::Arc<dyn Send + Sync>>,
+    turn_change: TurnChangeObserver,
 }
 
 impl WorkerExecutionStore {
+    /// Observe local committed Turn lifecycle changes. No events or Session
+    /// history cross the boundary, and the listener must not block the writer.
+    pub fn observe_turn_changes(&self, observer: impl Fn() + Send + Sync + 'static) -> bool {
+        self.turn_change.set(Box::new(observer)).is_ok()
+    }
+
     /// Retain the runtime's namespace locks across store clones and detached Turn tasks.
     pub fn with_runtime_lease(mut self, lease: std::sync::Arc<dyn Send + Sync>) -> Self {
         // Once published, even the original initializer is a runtime writer;
@@ -65,6 +77,7 @@ impl WorkerExecutionStore {
             worktree_lock: path.with_added_extension("worktrees.lock"),
             session_gates: Default::default(),
             runtime_lease: None,
+            turn_change: Default::default(),
         }
     }
 

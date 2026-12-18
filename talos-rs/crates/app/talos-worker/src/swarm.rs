@@ -13,12 +13,16 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_tools::{SwarmControl, SwarmControlFuture, SwarmToolRole};
 use talos_types::SwarmToolRequest;
 
+#[path = "swarm_turns.rs"]
+mod turns;
 use crate::TalosWorker;
+
+pub(crate) type SwarmRuntimeSlot = tokio::sync::OnceCell<Arc<SwarmService>>;
 
 impl TalosWorker {
     pub async fn initialize_swarm(
         &self,
-        mut ports: SwarmRuntimePorts,
+        ports: SwarmRuntimePorts,
     ) -> TalosResult<Arc<SwarmService>> {
         let node_id = self
             .execution_boundary
@@ -35,11 +39,7 @@ impl TalosWorker {
         self.swarm
             .get_or_try_init(|| async {
                 let store = self.open_swarm_store().await?;
-                ports.timeline = Arc::new(WorkerSwarmTimeline {
-                    execution: self.execution_store.clone(),
-                    projection: ports.timeline,
-                });
-                SwarmService::new_executing(store, node_id, ports)
+                start_worker_swarm(self.execution_store.clone(), store, node_id, ports)
             })
             .await
             .cloned()
@@ -52,10 +52,42 @@ impl TalosWorker {
     }
 
     pub fn swarm_control(&self) -> Option<Arc<dyn SwarmControl>> {
-        self.swarm
-            .get()
-            .map(|swarm| Arc::new(WorkerSwarmControl(Arc::downgrade(swarm))) as _)
+        tool_control(&self.swarm)
     }
+}
+
+// The Worker and port-level integration fixtures share the same local lifecycle wiring.
+pub fn start_worker_swarm(
+    execution: Arc<WorkerExecutionStore>,
+    store: Arc<talos_agent_store::swarm::SwarmStore>,
+    node_id: String,
+    mut ports: SwarmRuntimePorts,
+) -> TalosResult<Arc<SwarmService>> {
+    ports.timeline = Arc::new(WorkerSwarmTimeline {
+        execution: execution.clone(),
+        projection: ports.timeline,
+    });
+    ports.turns = Arc::new(turns::WorkerSwarmTurns {
+        execution: execution.clone(),
+        admission: ports.turns,
+    });
+    let runtime = SwarmService::new_executing(store, node_id, ports)?;
+    let listener = Arc::downgrade(&runtime);
+    if !execution.observe_turn_changes(move || {
+        if let Some(runtime) = listener.upgrade() {
+            runtime.wake();
+        }
+    }) {
+        return Err(TalosError::internal(
+            "Worker Turn observer already registered.",
+        ));
+    }
+    Ok(runtime)
+}
+
+pub(crate) fn tool_control(slot: &SwarmRuntimeSlot) -> Option<Arc<dyn SwarmControl>> {
+    slot.get()
+        .map(|swarm| Arc::new(WorkerSwarmControl(Arc::downgrade(swarm))) as _)
 }
 
 /// Read execution facts from the local journal. The product adapter is only

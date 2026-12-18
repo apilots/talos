@@ -94,10 +94,27 @@ impl WorkerExecutionStore {
         tx: sqlx::Transaction<'static, sqlx::Sqlite>,
         lease: impl Send + 'static,
     ) -> TalosResult<()> {
+        self.commit_turn_index(tx, lease, false).await
+    }
+
+    pub(in crate::execution) async fn commit_turn_index(
+        &self,
+        tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+        lease: impl Send + 'static,
+        lifecycle_changed: bool,
+    ) -> TalosResult<()> {
         let runtime_lease = self.runtime_lease.clone();
+        let observer = lifecycle_changed.then(|| self.turn_change.clone());
         tokio::spawn(async move {
-            let _leases = (runtime_lease, lease);
-            tx.commit().await.map_err(database_error)
+            let _runtime_lease = runtime_lease;
+            let result = tx.commit().await.map_err(database_error);
+            drop(lease);
+            if result.is_ok() {
+                if let Some(callback) = observer.as_ref().and_then(|slot| slot.get()) {
+                    callback();
+                }
+            }
+            result
         })
         .await
         .map_err(|error| TalosError::internal_with_source("Publish Worker Turn index.", error))?

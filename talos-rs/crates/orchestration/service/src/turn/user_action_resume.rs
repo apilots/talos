@@ -84,11 +84,6 @@ impl TurnService {
                 return Err(error);
             }
         };
-        if let Some(swarm) = self.swarm.get().and_then(std::sync::Weak::upgrade) {
-            if let Err(error) = swarm.on_user_action_resumed(&session.id, turn_id).await {
-                talos_logging::report_error(&error);
-            }
-        }
         self.spawn_turn_completion(
             identity,
             &session.execution_node_id,

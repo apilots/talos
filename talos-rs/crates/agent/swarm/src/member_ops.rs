@@ -105,6 +105,8 @@ impl SwarmService {
                 return Err(err);
             }
         };
+        self.record_member_turn(&swarm.swarm_id, &member_name, turn_id.clone())
+            .await?;
         self.resume_pending
             .lock()
             .expect("swarm resume lock")
@@ -117,6 +119,26 @@ impl SwarmService {
             turn_id: Some(turn_id),
             accepted: true,
         })
+    }
+
+    pub(super) async fn record_member_turn(
+        &self,
+        swarm_id: &str,
+        member_name: &str,
+        turn_id: String,
+    ) -> TalosResult<()> {
+        self.store
+            .update_member_state(MemberStateUpdate {
+                swarm_id: swarm_id.to_owned(),
+                member_name: member_name.to_owned(),
+                activity_state: SwarmMemberActivityState::Working,
+                pause_reason: None,
+                pending_turn_id: Some(turn_id),
+                pending_action_id: None,
+                removed_at: None,
+            })
+            .await?;
+        Ok(())
     }
 
     pub async fn switch_member_model(

@@ -152,7 +152,9 @@ impl SwarmService {
                     }
                 }
                 Some(active) => {
-                    if current.activity_state != SwarmMemberActivityState::Working {
+                    if current.activity_state != SwarmMemberActivityState::Working
+                        || current.pending_turn_id.as_deref() != Some(active.turn_id.as_str())
+                    {
                         let _lock = self.settlement_lock.lock().await;
                         self.store
                             .update_member_state(MemberStateUpdate {
@@ -173,11 +175,21 @@ impl SwarmService {
                 ) =>
                 {
                     let _lock = self.settlement_lock.lock().await;
-                    if let Some(term) = self
+                    let terminal = self
                         .timeline
                         .get_latest_terminal_event(&child_session.id)
-                        .await?
-                    {
+                        .await?;
+                    if let Some(expected) = &current.pending_turn_id {
+                        if !terminal
+                            .as_ref()
+                            .is_some_and(|event| &event.identity.turn_id == expected)
+                        {
+                            // Admission/observation may briefly lag. An older failed
+                            // Turn is not evidence that this Turn has settled.
+                            continue;
+                        }
+                    }
+                    if let Some(term) = terminal {
                         if let AgentEventPayload::TurnFailed(failed) = &term.payload {
                             self.apply_member_turn_failure(
                                 &current,
@@ -302,7 +314,9 @@ impl SwarmService {
                 })
                 .await?;
             match self.submit_swarm_session_turn(&child_session, prompt).await {
-                Ok(_started) => {
+                Ok(turn_id) => {
+                    self.record_member_turn(&swarm.swarm_id, &member.member_name, turn_id)
+                        .await?;
                     self.resume_pending
                         .lock()
                         .expect("swarm resume lock")

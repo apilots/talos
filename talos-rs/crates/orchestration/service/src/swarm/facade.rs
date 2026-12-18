@@ -20,6 +20,39 @@ use talos_store::session::SessionRecord;
 #[cfg(test)]
 use talos_types::{SwarmControlResult, SwarmToolRequest, SwarmToolRole};
 
+macro_rules! route_swarm {
+    ($($method:ident: $request:ty => $response:ty = $local:ident / $worker:ident,)*) => {
+        $(
+            pub async fn $method(&self, actor: &Actor, request: $request)
+                -> ServiceResult<$response>
+            {
+                let session = self.access.load_session(actor, &request.coordinator_session_id).await?;
+                self.sessions.ensure_execution_supported(&session.id).await?;
+                self.sessions.ensure_execution_product_binding(&session).await?;
+                if let Some(swarm) = self.installed_swarm().filter(|local| {
+                    local.execution_node_id() == session.execution_node_id
+                }) {
+                    return swarm.$local(actor, request).await;
+                }
+                let (permit, worker) = self.active_worker_environment(
+                    actor, Some(&session.execution_node_id)
+                ).await?;
+                // The Worker may call ordinary Turn admission on this Server;
+                // do not retain a lifecycle read guard across that callback.
+                drop(permit);
+                worker.$worker(
+                    agent_protocol::WorkerEnvironmentContext {
+                        user_id: session.user_id,
+                        username: actor.username.clone(),
+                        workspace_id: Some(session.workspace_id),
+                    },
+                    request
+                ).await
+            }
+        )*
+    };
+}
+
 impl TalosService {
     pub(crate) fn installed_swarm(&self) -> Option<Arc<SwarmService>> {
         self.swarm.get().and_then(std::sync::Weak::upgrade)
@@ -31,36 +64,73 @@ impl TalosService {
         request: &SubmitTurnInputRequest,
     ) -> ServiceResult<SessionRecord> {
         let session_id = &request.identity.session_id;
-        match (&request.input, self.installed_swarm()) {
-            (SubmitTurnInput::UserActionResponse { .. }, Some(swarm)) => {
-                match self.access.load_session(actor, session_id).await {
-                    Ok(primary) => Ok(primary),
-                    Err(err) if err.is_code(ErrorCode::InvalidRequest) => {
-                        let record = self.access.load_history_session(actor, session_id).await?;
-                        let talos_types::SessionTreeIdentity::Subagent {
+        match self.access.load_session(actor, session_id).await {
+            Ok(primary) => Ok(primary),
+            Err(err)
+                if err.is_code(ErrorCode::InvalidRequest)
+                    && matches!(&request.input, SubmitTurnInput::UserActionResponse { .. }) =>
+            {
+                let record = self.access.load_history_session(actor, session_id).await?;
+                let talos_types::SessionTreeIdentity::Subagent {
+                    tree_root_session_id,
+                    ..
+                } = &record.tree_identity
+                else {
+                    return Err(err);
+                };
+                if let Some(swarm) = self
+                    .installed_swarm()
+                    .filter(|swarm| swarm.execution_node_id() == record.execution_node_id)
+                {
+                    swarm
+                        .ensure_member_binding(
+                            &record.id,
+                            &record.execution_node_id,
                             tree_root_session_id,
-                            ..
-                        } = &record.tree_identity
-                        else {
-                            return Err(err);
-                        };
-                        swarm
-                            .ensure_member_binding(
-                                &record.id,
-                                &record.execution_node_id,
-                                tree_root_session_id,
-                                &actor.user_id,
-                            )
-                            .await?;
-                        Ok(record)
-                    }
-                    Err(err) => Err(err),
+                            &actor.user_id,
+                        )
+                        .await?;
+                } else {
+                    self.check_worker_swarm_session(
+                        actor,
+                        &record,
+                        tree_root_session_id,
+                        Some(record.id.clone()),
+                    )
+                    .await?;
                 }
+                Ok(record)
             }
-            _ => self.access.load_session(actor, session_id).await,
+            Err(err) => Err(err),
         }
     }
 
+    pub(crate) async fn check_worker_swarm_session(
+        &self,
+        actor: &Actor,
+        record: &SessionRecord,
+        coordinator: &str,
+        member_id: Option<String>,
+    ) -> ServiceResult<()> {
+        let route = self
+            .worker_environment(actor, Some(&record.execution_node_id))
+            .await?;
+        route
+            .check_swarm_session(
+                agent_protocol::WorkerEnvironmentContext {
+                    user_id: record.user_id.clone(),
+                    username: actor.username.clone(),
+                    workspace_id: Some(record.workspace_id.clone()),
+                },
+                talos_types::SwarmSessionGuardRequest {
+                    coordinator_session_id: coordinator.into(),
+                    member_session_id: member_id,
+                },
+            )
+            .await
+    }
+
+    #[cfg(test)]
     fn swarm_service(&self) -> ServiceResult<Arc<SwarmService>> {
         self.installed_swarm().ok_or_else(|| {
             TalosError::new(
@@ -91,7 +161,6 @@ impl TalosService {
         self.swarm.set(Arc::downgrade(runtime)).map_err(|_| {
             TalosError::new(ErrorCode::Conflict, "Embedded Swarm is already bound.")
         })?;
-        let _ = self.turns.swarm.set(Arc::downgrade(runtime));
         Ok(())
     }
 
@@ -119,87 +188,15 @@ impl TalosService {
         self.swarm_service()?.execute_tool(request).await
     }
 
-    pub async fn start_swarm(
-        &self,
-        actor: &Actor,
-        request: SwarmStartRequest,
-    ) -> ServiceResult<SwarmStartResponse> {
-        self.swarm_service()?.start(actor, request).await
-    }
-
-    pub async fn confirm_swarm(
-        &self,
-        actor: &Actor,
-        request: SwarmConfirmRequest,
-    ) -> ServiceResult<SwarmConfirmResponse> {
-        self.swarm_service()?.confirm(actor, request).await
-    }
-
-    pub async fn list_session_swarms(
-        &self,
-        actor: &Actor,
-        request: SwarmListRequest,
-    ) -> ServiceResult<SwarmListResponse> {
-        let Some(swarm) = self.installed_swarm() else {
-            // Preserve the access check even when this host cannot serve the board.
-            self.access
-                .load_session(actor, &request.coordinator_session_id)
-                .await?;
-            return Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "No Swarm execution owner is connected to this entry.",
-            ));
-        };
-        swarm.list_for_session(actor, request).await
-    }
-
-    pub async fn get_swarm(
-        &self,
-        actor: &Actor,
-        request: SwarmGetRequest,
-    ) -> ServiceResult<SwarmGetResponse> {
-        self.swarm_service()?.get(actor, request).await
-    }
-
-    pub async fn list_swarm_board(
-        &self,
-        actor: &Actor,
-        request: SwarmBoardListRequest,
-    ) -> ServiceResult<SwarmBoardListResponse> {
-        self.swarm_service()?.list_board(actor, request).await
-    }
-
-    pub async fn message_swarm_member(
-        &self,
-        actor: &Actor,
-        request: SwarmMessageMemberRequest,
-    ) -> ServiceResult<SwarmMessageMemberResponse> {
-        self.swarm_service()?.message_member(actor, request).await
-    }
-
-    pub async fn switch_swarm_member_model(
-        &self,
-        actor: &Actor,
-        request: SwarmMemberModelRequest,
-    ) -> ServiceResult<SwarmMemberModelResponse> {
-        self.swarm_service()?
-            .switch_member_model(actor, request)
-            .await
-    }
-
-    pub async fn cancel_swarm(
-        &self,
-        actor: &Actor,
-        request: SwarmCancelRequest,
-    ) -> ServiceResult<SwarmCancelResponse> {
-        self.swarm_service()?.cancel(actor, request).await
-    }
-
-    pub async fn resume_swarm(
-        &self,
-        actor: &Actor,
-        request: SwarmResumeRequest,
-    ) -> ServiceResult<SwarmResumeResponse> {
-        self.swarm_service()?.resume(actor, request).await
-    }
+    route_swarm!(
+        start_swarm: SwarmStartRequest => SwarmStartResponse = start / start_swarm,
+        confirm_swarm: SwarmConfirmRequest => SwarmConfirmResponse = confirm / confirm_swarm,
+        list_session_swarms: SwarmListRequest => SwarmListResponse = list_for_session / list_swarms,
+        get_swarm: SwarmGetRequest => SwarmGetResponse = get / get_swarm,
+        list_swarm_board: SwarmBoardListRequest => SwarmBoardListResponse = list_board / list_swarm_board,
+        message_swarm_member: SwarmMessageMemberRequest => SwarmMessageMemberResponse = message_member / message_swarm_member,
+        switch_swarm_member_model: SwarmMemberModelRequest => SwarmMemberModelResponse = switch_member_model / switch_swarm_member_model,
+        cancel_swarm: SwarmCancelRequest => SwarmCancelResponse = cancel / cancel_swarm,
+        resume_swarm: SwarmResumeRequest => SwarmResumeResponse = resume / resume_swarm,
+    );
 }

@@ -1,7 +1,7 @@
-//! Turn settlement and user-action approval callbacks for Swarm sessions.
+//! Worker-side Swarm member failure and cancellation settlement.
 
 use crate::ports::SwarmSession as SessionRecord;
-use talos_agent_api::{ActiveTurnState, AgentEvent, AgentEventPayload, AgentInterruptOutcome};
+use talos_agent_api::AgentInterruptOutcome;
 use talos_agent_store::swarm::{AppendBoardPostParams, MemberStateUpdate, SwarmMemberRecord};
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
 use talos_types::{
@@ -11,118 +11,7 @@ use talos_types::{
 use super::SwarmService;
 
 impl SwarmService {
-    /// Persist member/coordinator state transitions on turn settlement and wake the reconciler.
-    pub async fn on_turn_settled(&self, event: &AgentEvent) -> TalosResult<()> {
-        let session_id = &event.identity.session_id;
-        let turn_id = &event.identity.turn_id;
-
-        match &event.payload {
-            AgentEventPayload::WaitingForInput(pending) => {
-                let _guard = self.settlement_lock.lock().await;
-                let Some(member) = self.store.get_member_by_session(session_id).await? else {
-                    return Ok(());
-                };
-                if member.activity_state == SwarmMemberActivityState::Removed {
-                    return Ok(());
-                }
-                self.store
-                    .update_member_state(MemberStateUpdate {
-                        swarm_id: member.swarm_id,
-                        member_name: member.member_name,
-                        activity_state: SwarmMemberActivityState::PausedApproval,
-                        pause_reason: None,
-                        pending_turn_id: Some(turn_id.clone()),
-                        pending_action_id: Some(pending.action_id().to_owned()),
-                        removed_at: None,
-                    })
-                    .await?;
-                self.wake();
-            }
-            AgentEventPayload::TurnCompleted(_) => {
-                let _guard = self.settlement_lock.lock().await;
-                if let Some(member) = self.store.get_member_by_session(session_id).await? {
-                    if member.activity_state != SwarmMemberActivityState::Removed {
-                        self.store
-                            .update_member_state(MemberStateUpdate {
-                                swarm_id: member.swarm_id,
-                                member_name: member.member_name,
-                                activity_state: SwarmMemberActivityState::Waiting,
-                                pause_reason: None,
-                                pending_turn_id: None,
-                                pending_action_id: None,
-                                removed_at: None,
-                            })
-                            .await?;
-                    }
-                    self.wake();
-                } else if self
-                    .store
-                    .get_active_or_pending_for_session(session_id)
-                    .await?
-                    .is_some()
-                {
-                    self.wake();
-                }
-            }
-            AgentEventPayload::TurnFailed(failed) => {
-                let _guard = self.settlement_lock.lock().await;
-                if let Some(member) = self.store.get_member_by_session(session_id).await? {
-                    self.apply_member_turn_failure(
-                        &member,
-                        turn_id,
-                        &failed.error,
-                        event.occurred_at,
-                    )
-                    .await?;
-                    self.wake();
-                } else if self
-                    .store
-                    .get_active_or_pending_for_session(session_id)
-                    .await?
-                    .is_some()
-                {
-                    self.wake();
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Transition a `paused_approval` member back to `working` once user action resumes.
-    pub async fn on_user_action_resumed(&self, session_id: &str, turn_id: &str) -> TalosResult<()> {
-        let _guard = self.settlement_lock.lock().await;
-        let Some(member) = self.store.get_member_by_session(session_id).await? else {
-            return Ok(());
-        };
-        if member.activity_state != SwarmMemberActivityState::PausedApproval {
-            return Ok(());
-        }
-        let still_active = self
-            .turns
-            .read_active_turn(session_id)
-            .await?
-            .is_some_and(|active| {
-                active.turn_id == turn_id && active.state != ActiveTurnState::WaitingForInput
-            });
-        if still_active {
-            self.store
-                .update_member_state(MemberStateUpdate {
-                    swarm_id: member.swarm_id,
-                    member_name: member.member_name,
-                    activity_state: SwarmMemberActivityState::Working,
-                    pause_reason: None,
-                    pending_turn_id: Some(turn_id.to_owned()),
-                    pending_action_id: None,
-                    removed_at: None,
-                })
-                .await?;
-            self.wake();
-        }
-        Ok(())
-    }
-
-    /// Shared idempotent failure mapper used by both live settlement and crash-recovery reconciliation.
+    /// Idempotent failure mapper used by the Worker reconciler.
     pub(super) async fn apply_member_turn_failure(
         &self,
         member: &SwarmMemberRecord,

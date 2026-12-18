@@ -39,8 +39,16 @@ pub mod worker_capability {
 
     pub use crate::routed_capabilities::*;
 
+    /// Independent feature bit: older Workers may support the environment carrier
+    /// without supporting the Swarm Session guard.
+    pub const SWARM: &str = "swarm-worker-v1";
+
     pub fn all_worker_capabilities() -> Vec<String> {
-        ALL.iter().map(|cap| (*cap).to_string()).collect()
+        ALL.iter()
+            .copied()
+            .chain([SWARM])
+            .map(str::to_owned)
+            .collect()
     }
 
     pub fn required_capability_for_call(request: &Request) -> &'static str {

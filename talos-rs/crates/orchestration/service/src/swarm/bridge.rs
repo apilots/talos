@@ -9,16 +9,11 @@ use talos_agent_swarm::ports::{SwarmSession, SwarmSessionPort, SwarmTimelinePort
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
 use talos_types::{
-    talos::SessionSource, AgentPath, AgentProviderKind, ModelSelection, SessionConf,
-    SessionConfigOverridePolicy, SessionPatch, SessionTreeIdentity, WorktreeCommand,
-    WorktreeResult,
+    AgentPath, AgentProviderKind, ModelSelection, SessionConfigOverridePolicy, SessionPatch,
+    SessionTreeIdentity, WorktreeCommand, WorktreeResult,
 };
 
-use crate::{
-    access::ResourceAccessService,
-    session::{CreateSessionParams, SessionService},
-    Actor, TimelineEventService,
-};
+use crate::{access::ResourceAccessService, session::SessionService, Actor, TimelineEventService};
 
 pub(crate) struct EmbeddedSwarmSessions {
     pub access: ResourceAccessService,
@@ -152,29 +147,8 @@ impl SwarmSessionPort for EmbeddedSwarmSessions {
         member_model: Option<ModelSelection>,
     ) -> TalosResult<SwarmSession> {
         let parent = load_bound_record(&self.sessions, parent).await?;
-        let mut source = SessionSource::system();
-        source.environment = parent.environment;
         self.sessions
-            .create_subagent_session(
-                CreateSessionParams {
-                    session_id: None,
-                    source,
-                    user_id: parent.user_id,
-                    target_agent: parent.agent_id,
-                    execution_node_id: parent.execution_node_id,
-                    model_selection: Some(parent_model),
-                    conf: Some(SessionConf {
-                        model_selection: member_model,
-                        user_permission_mode: parent.conf.user_permission_mode,
-                    }),
-                    workspace_id: parent.workspace_id,
-                    project_id: parent.project_id,
-                    current_directory: parent.current_directory,
-                },
-                turn,
-                parent.id,
-                path,
-            )
+            .stage_child_binding(parent, turn, path, parent_model, member_model)
             .await
             .map(snapshot)
     }

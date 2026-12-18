@@ -16,7 +16,7 @@ impl TalosService {
             .await?;
         self.access.worker_environment(actor, &node).await
     }
-    pub(super) async fn active_worker_environment(
+    pub(crate) async fn active_worker_environment(
         &self,
         actor: &Actor,
         node_id: Option<&str>,

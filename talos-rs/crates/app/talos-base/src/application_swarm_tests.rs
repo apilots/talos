@@ -166,7 +166,11 @@ async fn server_without_any_worker_does_not_open_swarm_state() {
         )
         .await
         .unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    // The Server must authorize the coordinator before checking Worker availability.
+    assert!(
+        error.is_code(talos_error::ErrorCode::ResourceNotFound),
+        "{error:?}"
+    );
     assert!(!worker_store.exists());
 
     runtime.shutdown().await.unwrap();

@@ -25,6 +25,47 @@ impl WorkerExecutionStore {
         Ok(exists != 0)
     }
 
+    /// Internal Worker observation of its own journal. Returns only the live
+    /// Turn ID and, when waiting, its current action ID. No history is projected.
+    pub async fn local_active_turn(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<(String, Option<String>)>> {
+        let _reader = self.session_gate(session_id)?.read_owned().await;
+        let row: Option<(String, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT s.active_turn_id, s.generation, e.body_offset, e.body_bytes
+             FROM sessions s
+             LEFT JOIN turn_checkpoints c ON c.session_id = s.session_id
+               AND c.generation = s.generation AND c.turn_id = s.active_turn_id
+               AND c.waiting_sequence = c.last_sequence
+             LEFT JOIN agent_events e ON e.session_id = c.session_id
+               AND e.generation = c.generation AND e.turn_id = c.turn_id
+               AND e.sequence = c.waiting_sequence AND e.settlement_json IS NOT NULL
+             WHERE s.session_id = ? AND s.active_turn_id IS NOT NULL AND s.retired = 0",
+        )
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let Some((turn, generation, offset, bytes)) = row else {
+            return Ok(None);
+        };
+        let action = match (offset, bytes) {
+            (Some(offset), Some(bytes)) => {
+                let event = self
+                    .read_turn_event(session_id, generation as u64, RecordRange { offset, bytes })
+                    .await?;
+                let talos_agent_api::AgentEventPayload::WaitingForInput(pending) = event.payload
+                else {
+                    return Err(super::conflict());
+                };
+                Some(pending.action_id().to_owned())
+            }
+            _ => None,
+        };
+        Ok(Some((turn, action)))
+    }
+
     pub async fn execution_state(
         &self,
         session: &AgentSessionContext,

@@ -133,6 +133,11 @@ impl AgentEnvironmentClient {
 mod macros;
 
 impl WorkerEnvironment for AgentEnvironmentClient {
+    fn supports_swarm(&self) -> bool {
+        matches!(&self.transport, HarnessTransport::Outbound(connection)
+            if connection.supports_capability(agent_protocol::worker_capability::SWARM))
+    }
+
     fn read_session_events(
         &self,
         params: agent_protocol::AgentSessionEventsParams,
