@@ -405,6 +405,10 @@ pub enum SessionHistorySort {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionHistoryRequest {
+    /// Opt in to authorized delivery attribution; omitted for strict legacy history readers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub include_delivery_input: bool,
     /// Omitted or null selects ascending order. Keep the same sort across pages.
     #[ts(optional = nullable)]
     pub sort: Option<SessionHistorySort>,

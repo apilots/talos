@@ -157,6 +157,7 @@ fn http_route_spec(
         "session/compact" => ("POST", "/v1/sessions/{sessionId}/compact", "none"),
         "session/clear" => ("POST", "/v1/sessions/{sessionId}/clear", "none"),
         "session/fork" => ("POST", "/v1/sessions/{sessionId}/fork", "json"),
+        "session/send" => ("POST", "/v1/sessions/{sessionId}/send", "json"),
         "session/rebuildView" => ("POST", "/v1/sessions/{sessionId}/rebuild-view", "none"),
         "session/active_turn" => ("GET", "/v1/sessions/{sessionId}/active-turn", "none"),
         "session/subagents" => ("GET", "/v1/sessions/{sessionId}/subagents", "queryRest"),

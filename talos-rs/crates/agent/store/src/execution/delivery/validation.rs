@@ -7,9 +7,9 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::SessionTreeIdentity;
 
 use super::types::{
-    DeliveryDedupKey, DeliveryFingerprint, StoredReceiptRow, ValidatedPrimarySession,
-    WorkerDeliveryCausalOrigin, WorkerDeliveryInput, WorkerDeliveryRequester,
-    WorkerDeliveryReservationRequest,
+    DeliveryDedupKey, DeliveryFingerprint, StoredDeliveryAuthor, StoredReceiptRow,
+    ValidatedPrimarySession, WorkerDeliveryCausalOrigin, WorkerDeliveryInput,
+    WorkerDeliveryRequester, WorkerDeliveryReservationRequest,
 };
 use crate::execution::{conflict, database_error, decode, encode, session_list};
 
@@ -253,6 +253,13 @@ pub(super) async fn revalidate_replay_scope(
     } = &request.input
     {
         let source = validate_primary_session(tx, &source_turn.session_id, user_id).await?;
+        let author: StoredDeliveryAuthor = decode(&existing.author_json)?;
+        if let Some(origin) = author.author_source {
+            let original = validate_primary_session(tx, &origin.turn.session_id, user_id).await?;
+            if pending && original.generation != origin.generation {
+                return Err(conflict());
+            }
+        }
         if !pending {
             return Ok(());
         }

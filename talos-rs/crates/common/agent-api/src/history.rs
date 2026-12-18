@@ -11,6 +11,10 @@ pub struct SessionHistoryTurn {
     /// Exact admitted automation Input; later User Steer messages remain ordinary.
     #[serde(default)]
     pub automation_input: Option<talos_types::AutomationInputOrigin>,
+    /// Authorized Session delivery attribution when this Turn was admitted via delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub delivery_input: Option<talos_types::SessionDeliveryInput>,
     pub identity: AgentTurnRef,
     pub result: AgentRunResult,
     /// Pre-admission notices in Timeline order, including failed earlier submissions.
@@ -35,3 +39,7 @@ pub struct SessionHistoryResponse {
     /// This never advances past unfinished execution; null means no completed Turn.
     pub last_stable_event_id: Option<String>,
 }
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

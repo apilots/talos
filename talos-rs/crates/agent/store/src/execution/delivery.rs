@@ -16,12 +16,12 @@ use types::StoredReceiptRow;
 #[cfg(test)]
 use types::{StoredDeliveryRow, WorkerDeliveryRecord};
 pub use types::{
-    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin,
-    WorkerDeliveryContextResolution, WorkerDeliveryInput, WorkerDeliveryLimits,
-    WorkerDeliveryPreparationOutcome, WorkerDeliveryPreparedContext,
-    WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
-    WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliverySubmissionOutcome,
-    WorkerDeliveryTargetInfo,
+    WorkerDeliveryAttribution, WorkerDeliveryAttributionRequester, WorkerDeliveryAuthor,
+    WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin, WorkerDeliveryContextResolution,
+    WorkerDeliveryInput, WorkerDeliveryLimits, WorkerDeliveryPreparationOutcome,
+    WorkerDeliveryPreparedContext, WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt,
+    WorkerDeliveryReceiptStatus, WorkerDeliveryRequester, WorkerDeliveryReservationRequest,
+    WorkerDeliverySubmissionOutcome, WorkerDeliveryTargetInfo,
 };
 
 use super::{database_error, encode, WorkerExecutionStore};
@@ -33,6 +33,17 @@ impl WorkerExecutionStore {
         &self,
         request: &WorkerDeliveryReservationRequest,
         limits: WorkerDeliveryLimits,
+    ) -> TalosResult<WorkerDeliveryReceipt> {
+        self.reserve_delivery_with_policy(request, limits, None)
+            .await
+    }
+
+    /// Reserve a client send and its trusted configuration in one atomic write.
+    pub async fn reserve_delivery_with_policy(
+        &self,
+        request: &WorkerDeliveryReservationRequest,
+        limits: WorkerDeliveryLimits,
+        context: Option<&agent_protocol::AgentContext>,
     ) -> TalosResult<WorkerDeliveryReceipt> {
         validation::validate_request_shape(request)?;
 
@@ -60,29 +71,12 @@ impl WorkerExecutionStore {
             .await
             .map_err(database_error)?;
 
-        let existing: Option<StoredReceiptRow> = sqlx::query_as(
-            "SELECT fifo_seq, delivery_id, request_fingerprint, caller_generation,
-                    target_session_id, target_generation, authorized_after_event_seq,
-                    chain_root_delivery_id, parent_delivery_id, message_id, author_json,
-                    forward_source_generation, status, admitted_turn_id, rejected_reason
-             FROM session_deliveries
-             WHERE request_key = ?",
-        )
-        .bind(&request_key)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(database_error)?;
-
-        if let Some(existing) = existing {
-            if existing.request_fingerprint != request_fingerprint {
-                return Err(TalosError::new(
-                    ErrorCode::IdempotencyConflict,
-                    "Delivery request key was already reserved with different parameters.",
-                ));
-            }
-            validation::revalidate_replay_scope(&mut tx, request, &existing).await?;
+        if let Some(receipt) =
+            Self::replay_delivery_in_tx(&mut tx, request, &request_key, &request_fingerprint)
+                .await?
+        {
             tx.commit().await.map_err(database_error)?;
-            return existing.into_receipt();
+            return Ok(receipt);
         }
 
         let target =
@@ -171,7 +165,10 @@ impl WorkerExecutionStore {
                 Some(call_id.as_str()),
             ),
         };
-        let author_json = encode(&resolved.author)?;
+        let author_json = encode(&types::StoredDeliveryAuthor {
+            author: resolved.author.clone(),
+            author_source: resolved.author_source,
+        })?;
         let created_at = chrono::Utc::now().timestamp();
 
         let fifo_seq: i64 = sqlx::query_scalar(
@@ -214,6 +211,15 @@ impl WorkerExecutionStore {
         .await
         .map_err(database_error)?;
 
+        if let Some(context) = context {
+            if !matches!(request.requester, WorkerDeliveryRequester::Client { .. })
+                || context.session.session_id != request.target_session_id
+                || context.session.workspace.user_id != user_id
+            {
+                return Err(TalosError::authorization_denied());
+            }
+            Self::write_delivery_policy(&mut tx, context).await?;
+        }
         tx.commit().await.map_err(database_error)?;
 
         Ok(WorkerDeliveryReceipt {
@@ -230,6 +236,50 @@ impl WorkerExecutionStore {
             forward_source_generation: resolved.forward_source_generation,
             authorized_after_event_seq,
         })
+    }
+
+    /// Replay an authorized existing request without publishing settings or requiring admission gates.
+    pub async fn replay_delivery(
+        &self,
+        request: &WorkerDeliveryReservationRequest,
+    ) -> TalosResult<Option<WorkerDeliveryReceipt>> {
+        validation::validate_request_shape(request)?;
+        let request_key = validation::delivery_request_key(&request.requester)?;
+        let request_fingerprint = validation::delivery_request_fingerprint(request)?;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        Self::replay_delivery_in_tx(&mut tx, request, &request_key, &request_fingerprint).await
+    }
+
+    async fn replay_delivery_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        request: &WorkerDeliveryReservationRequest,
+        request_key: &str,
+        request_fingerprint: &str,
+    ) -> TalosResult<Option<WorkerDeliveryReceipt>> {
+        let existing: Option<StoredReceiptRow> = sqlx::query_as(
+            "SELECT fifo_seq, delivery_id, request_fingerprint, caller_generation,
+                    target_session_id, target_generation, authorized_after_event_seq,
+                    chain_root_delivery_id, parent_delivery_id, message_id, author_json,
+                    forward_source_generation, status, admitted_turn_id, rejected_reason
+             FROM session_deliveries
+             WHERE request_key = ?",
+        )
+        .bind(request_key)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(database_error)?;
+
+        if let Some(existing) = existing {
+            if existing.request_fingerprint != request_fingerprint {
+                return Err(TalosError::new(
+                    ErrorCode::IdempotencyConflict,
+                    "Delivery request key was already reserved with different parameters.",
+                ));
+            }
+            validation::revalidate_replay_scope(tx, request, &existing).await?;
+            return existing.into_receipt().map(Some);
+        }
+        Ok(None)
     }
 
     /// Look up one delivery receipt owned by `user_id` without exposing message text.
@@ -294,6 +344,113 @@ impl WorkerExecutionStore {
         rows.into_iter()
             .map(StoredReceiptRow::into_receipt)
             .collect()
+    }
+
+    /// Read authorized attribution metadata for one delivery owned by `user_id`.
+    /// Never exposes private text, fingerprints, or cross-account records.
+    pub async fn delivery_attribution(
+        &self,
+        delivery_id: &str,
+        user_id: &str,
+    ) -> TalosResult<Option<WorkerDeliveryAttribution>> {
+        if user_id.trim().is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
+        if delivery_id.trim().is_empty() {
+            return Ok(None);
+        }
+        #[derive(sqlx::FromRow)]
+        struct AttributionRow {
+            delivery_id: String,
+            target_session_id: String,
+            target_generation: i64,
+            admitted_turn_id: Option<String>,
+            requester_kind: String,
+            user_id: String,
+            caller_agent_id: Option<String>,
+            message_id: String,
+            author_json: String,
+            forward_source_session_id: Option<String>,
+            forward_source_turn_id: Option<String>,
+            forward_source_generation: Option<i64>,
+        }
+        let row: Option<AttributionRow> = sqlx::query_as(
+            "SELECT delivery_id, target_session_id, target_generation, admitted_turn_id,
+                    requester_kind, user_id, caller_agent_id, message_id,
+                    author_json, forward_source_session_id, forward_source_turn_id,
+                    forward_source_generation
+             FROM session_deliveries
+             WHERE delivery_id = ? AND user_id = ?",
+        )
+        .bind(delivery_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let requester = match row.requester_kind.as_str() {
+            "client" => WorkerDeliveryAttributionRequester::User {
+                user_id: row.user_id,
+            },
+            "tool" => WorkerDeliveryAttributionRequester::Agent {
+                agent_id: row.caller_agent_id.ok_or_else(|| {
+                    TalosError::internal("Tool delivery attribution is missing caller_agent_id.")
+                })?,
+            },
+            _ => {
+                return Err(TalosError::internal(
+                    "Worker delivery attribution has an unknown requester kind.",
+                ));
+            }
+        };
+        let stored_author: types::StoredDeliveryAuthor = super::decode(&row.author_json)?;
+        let author_source = stored_author.source(
+            row.forward_source_session_id.as_deref(),
+            row.forward_source_turn_id.as_deref(),
+            row.forward_source_generation,
+        )?;
+        let author = stored_author.author;
+        let forward_source_turn = match (
+            row.forward_source_session_id.as_deref(),
+            row.forward_source_turn_id.as_deref(),
+        ) {
+            (Some(session_id), Some(turn_id)) => {
+                Some(talos_agent_api::AgentTurnRef::new(session_id, turn_id))
+            }
+            (None, None) => None,
+            _ => {
+                return Err(TalosError::internal(
+                    "Worker delivery attribution has an incomplete forward source.",
+                ));
+            }
+        };
+        let forward_source_generation = row
+            .forward_source_generation
+            .map(|value| {
+                u64::try_from(value).map_err(|_| {
+                    TalosError::internal(
+                        "Worker delivery forward source generation cannot be negative.",
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(Some(WorkerDeliveryAttribution {
+            author_source_turn: author_source.as_ref().map(|source| source.turn.clone()),
+            author_source_generation: author_source.map(|source| source.generation),
+            delivery_id: row.delivery_id,
+            target_session_id: row.target_session_id,
+            target_generation: u64::try_from(row.target_generation).map_err(|_| {
+                TalosError::internal("Worker delivery target generation cannot be negative.")
+            })?,
+            admitted_turn_id: row.admitted_turn_id,
+            requester,
+            message_id: row.message_id,
+            author,
+            forward_source_turn,
+            forward_source_generation,
+        }))
     }
 
     #[cfg(test)]

@@ -17,4 +17,9 @@ fn history_query_accepts_sort_and_preserves_legacy_defaults() {
     );
     let Query(query) = Query::<SessionHistoryQuery>::try_from_uri(&"/".parse().unwrap()).unwrap();
     assert_eq!((query.sort, query.cursor, query.limit), (None, None, None));
+    assert!(!query.include_delivery_input);
+    let Query(query) =
+        Query::<SessionHistoryQuery>::try_from_uri(&"/?includeDeliveryInput=true".parse().unwrap())
+            .unwrap();
+    assert!(query.include_delivery_input);
 }

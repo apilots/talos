@@ -743,6 +743,14 @@ impl talos_service::EmbeddedSessionDeliveryPort for EmbeddedWorkerDeliveryPort {
         self.0.try_acquire_session_delivery_gate(session_id)
     }
 
+    fn acquire_session_delivery_gate<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, talos_service::EmbeddedSessionDeliveryGuard>
+    {
+        Box::pin(async move { self.0.acquire_session_delivery_gate(session_id).await })
+    }
+
     fn set_delivery_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
         self.0.set_delivery_scan_scope(scope);
     }
@@ -750,8 +758,66 @@ impl talos_service::EmbeddedSessionDeliveryPort for EmbeddedWorkerDeliveryPort {
     fn select_delivery_scan_session(&self, session_id: &str) {
         self.0.select_delivery_scan_session(session_id);
     }
+
+    fn invalidate_delivery_policy<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
+        Box::pin(async move { self.0.invalidate_delivery_policy(session_id).await })
+    }
+
+    fn publish_delivery_policy<'a>(
+        &'a self,
+        context: &'a agent_protocol::AgentContext,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
+        Box::pin(async move { self.0.publish_delivery_policy(context).await })
+    }
+
+    fn replay_client_delivery<'a>(
+        &'a self,
+        user_id: &'a str,
+        request: talos_types::SessionSendRequest,
+    ) -> talos_service::EmbeddedDeliveryFuture<
+        'a,
+        TalosResult<Option<talos_types::SessionSendResponse>>,
+    > {
+        Box::pin(async move { self.0.replay_client_delivery(user_id, request).await })
+    }
+
+    fn reserve_client_delivery<'a>(
+        &'a self,
+        user_id: &'a str,
+        request: talos_types::SessionSendRequest,
+        context: &'a agent_protocol::AgentContext,
+    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<talos_types::SessionSendResponse>>
+    {
+        Box::pin(async move {
+            self.0
+                .reserve_client_delivery(user_id, request, context)
+                .await
+        })
+    }
+
+    fn read_delivery_attribution<'a>(
+        &'a self,
+        delivery_id: &'a str,
+        user_id: &'a str,
+    ) -> talos_service::EmbeddedDeliveryFuture<
+        'a,
+        TalosResult<Option<talos_service::EmbeddedDeliveryAttribution>>,
+    > {
+        Box::pin(async move { self.0.read_delivery_attribution(delivery_id, user_id).await })
+    }
 }
 
 #[cfg(test)]
 #[path = "application_runtime_queue_tests.rs"]
 mod queue_tests;
+
+#[cfg(test)]
+#[path = "application_session_send_tests.rs"]
+mod session_send_tests;
+
+#[cfg(test)]
+#[path = "application_delivery_policy_tests.rs"]
+mod delivery_policy_tests;

@@ -857,3 +857,48 @@ async fn generated_sdk_http_routes_match_axum_product_router() {
         );
     }
 }
+
+#[tokio::test]
+async fn session_send_rejects_route_mismatch_and_forged_fields() {
+    use tower::ServiceExt;
+    let app = HttpServer::product_routes()
+        .with_state(test_state(true).await)
+        .layer(axum::Extension(RequestIdentity::auth_disabled()));
+    let valid = serde_json::json!({"clientRequestId":"send-1", "sessionId":"other",
+        "input":{"type":"text", "text":"hello"}});
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/sessions/target/send")
+                .header("content-type", "application/json")
+                .body(Body::from(valid.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    for field in ["actor", "triggerSource", "author", "deliveryId"] {
+        let mut forged = valid.clone();
+        forged["sessionId"] = "target".into();
+        forged[field] = "forged".into();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/sessions/target/send")
+                    .header("content-type", "application/json")
+                    .body(Body::from(forged.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}"
+        );
+    }
+}

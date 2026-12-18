@@ -65,6 +65,8 @@ mod project_fs;
 mod queue_priority;
 #[path = "session_deletion.rs"]
 mod session_deletion;
+#[path = "session_send.rs"]
+mod session_send;
 
 #[path = "file_preview.rs"]
 mod file_preview;
@@ -280,14 +282,7 @@ impl TalosService {
                 .session_for_client(actor, self.sessions.session_info(&updated).await?)
                 .await;
         }
-        let _ownership = self.turns.pin_session(session_id)?;
-        let _execution_guard = self
-            .execution_gate
-            .for_node(&session.execution_node_id)
-            .write_owned()
-            .await;
-        self.turns.preflight_projected_turn(&session).await?;
-        let updated = self.access.patch_session(session, patch).await?;
+        let updated = self.patch_execution_settings(session, patch, true).await?;
         self.session_for_client(actor, self.sessions.session_info(&updated).await?)
             .await
     }
@@ -389,25 +384,6 @@ impl TalosService {
     ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
         let root = self.access.load_session(actor, &request.session_id).await?;
         self.subagents.session_page(&root, request).await
-    }
-
-    pub async fn get_session_history(
-        &self,
-        actor: &Actor,
-        request: talos_types::SessionHistoryRequest,
-    ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        let _session = self
-            .access
-            .load_history_session(actor, &request.session_id)
-            .await?;
-        self.history
-            .read_sorted(
-                &request.session_id,
-                request.cursor.as_deref(),
-                request.limit,
-                request.sort.unwrap_or_default(),
-            )
-            .await
     }
 
     pub async fn get_active_turn(
@@ -580,7 +556,7 @@ impl TalosService {
         if self.turns.session_owner().is_some() {
             self.turns.recover_if_orphan(&session).await?;
         }
-        self.access.patch_session(session, patch).await
+        self.patch_execution_settings(session, patch, false).await
     }
 
     fn existing_turn_metadata(
@@ -831,6 +807,9 @@ impl TalosService {
         self.turns.submit_turn_input(session, request).await
     }
 }
+
+#[path = "delivery_policy.rs"]
+mod delivery_policy;
 
 #[cfg(test)]
 #[path = "service_tests.rs"]

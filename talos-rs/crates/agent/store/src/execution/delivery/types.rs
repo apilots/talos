@@ -83,6 +83,66 @@ pub enum WorkerDeliveryAuthor {
     Agent { agent_id: String },
 }
 
+/// Original history boundary for immutable forwarded authorship.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct DeliveryAuthorSource {
+    pub turn: AgentTurnRef,
+    pub generation: u64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct StoredDeliveryAuthor {
+    #[serde(flatten)]
+    pub author: WorkerDeliveryAuthor,
+    #[serde(default)]
+    pub author_source: Option<DeliveryAuthorSource>,
+}
+
+impl StoredDeliveryAuthor {
+    pub(super) fn source(
+        &self,
+        session_id: Option<&str>,
+        turn_id: Option<&str>,
+        generation: Option<i64>,
+    ) -> TalosResult<Option<DeliveryAuthorSource>> {
+        if let Some(source) = &self.author_source {
+            return Ok(Some(source.clone()));
+        }
+        match (session_id, turn_id, generation) {
+            (None, None, None) => Ok(None),
+            (Some(session_id), Some(turn_id), Some(generation)) => Ok(Some(DeliveryAuthorSource {
+                turn: AgentTurnRef::new(session_id, turn_id),
+                generation: u64::try_from(generation)
+                    .map_err(|_| TalosError::authorization_denied())?,
+            })),
+            _ => Err(TalosError::authorization_denied()),
+        }
+    }
+}
+
+/// Verified requester identity for Worker-local delivery attribution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerDeliveryAttributionRequester {
+    User { user_id: String },
+    Agent { agent_id: String },
+}
+
+/// Authorized Worker-local attribution metadata for one delivery ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerDeliveryAttribution {
+    pub delivery_id: String,
+    pub target_session_id: String,
+    pub target_generation: u64,
+    pub admitted_turn_id: Option<String>,
+    pub requester: WorkerDeliveryAttributionRequester,
+    pub message_id: String,
+    pub author: WorkerDeliveryAuthor,
+    pub forward_source_turn: Option<AgentTurnRef>,
+    pub forward_source_generation: Option<u64>,
+    pub author_source_turn: Option<AgentTurnRef>,
+    pub author_source_generation: Option<u64>,
+}
+
 /// Durable admission state of one reserved delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerDeliveryReceiptStatus {
@@ -323,6 +383,7 @@ pub(super) struct ValidatedPrimarySession {
 }
 
 pub(super) struct ResolvedContent {
+    pub author_source: Option<DeliveryAuthorSource>,
     pub input_kind: &'static str,
     pub message_id: String,
     pub author: WorkerDeliveryAuthor,

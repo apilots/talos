@@ -307,3 +307,6 @@ fn low_limits(max_pending_per_target: u32, max_automatic_hops: u32) -> WorkerDel
         max_automatic_hops: NonZeroU32::new(max_automatic_hops).unwrap(),
     }
 }
+
+#[path = "delivery_tests/owner_writer_tests.rs"]
+mod owner_writer_tests;

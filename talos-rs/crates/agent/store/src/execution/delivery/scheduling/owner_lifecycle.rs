@@ -106,6 +106,7 @@ impl WorkerExecutionStore {
 
         let now = chrono::Utc::now().timestamp();
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        reserve_queue_owner_writer(&mut tx).await?;
 
         let owner_row: Option<(i64, i64, i64)> = sqlx::query_as(
             "SELECT owner_epoch, unresolved, last_revision
@@ -289,6 +290,7 @@ impl WorkerExecutionStore {
         let reconcile_rev = validate_positive_u64(reconcile.revision, "revision")?;
         let now = chrono::Utc::now().timestamp();
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        reserve_queue_owner_writer(&mut tx).await?;
 
         let owner_row: Option<(i64, i64)> = sqlx::query_as(
             "SELECT owner_epoch, last_revision
@@ -420,6 +422,7 @@ impl WorkerExecutionStore {
         validate_owner_id(owner_id)?;
         let release_epoch = validate_positive_u64(owner_epoch, "owner_epoch")?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        reserve_queue_owner_writer(&mut tx).await?;
 
         let cur_epoch: Option<i64> =
             sqlx::query_scalar("SELECT owner_epoch FROM session_queue_owners WHERE owner_id = ?")
@@ -465,6 +468,7 @@ impl WorkerExecutionStore {
             return Ok(Vec::new());
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        reserve_queue_owner_writer(&mut tx).await?;
         let mut candidates = BTreeSet::new();
         for owner_id in dead_owner_ids {
             let exists: Option<i64> =
@@ -642,4 +646,14 @@ fn validate_positive_u64(value: u64, field: &str) -> TalosResult<i64> {
             format!("Queue priority {field} is out of range."),
         )
     })
+}
+
+/// Reserve SQLite's writer before reading owner state, avoiding deferred read-to-write
+/// upgrades that return SQLITE_BUSY immediately under concurrent owner or drain writes.
+async fn reserve_queue_owner_writer(tx: &mut Transaction<'_, Sqlite>) -> TalosResult<()> {
+    sqlx::query("UPDATE session_queue_owners SET owner_epoch = owner_epoch WHERE 0")
+        .execute(&mut **tx)
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }

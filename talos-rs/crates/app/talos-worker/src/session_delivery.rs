@@ -18,6 +18,7 @@ use crate::{TalosWorker, WorkerRpcHost};
 #[derive(Clone, Default)]
 pub(crate) struct SessionDeliveryGate {
     in_flight: Arc<Mutex<HashSet<String>>>,
+    changed: Arc<tokio::sync::Notify>,
 }
 
 impl SessionDeliveryGate {
@@ -31,8 +32,21 @@ impl SessionDeliveryGate {
         }
         Some(SessionDeliveryInFlightGuard {
             in_flight: self.in_flight.clone(),
+            changed: self.changed.clone(),
             session_id: session_id.to_owned(),
         })
+    }
+
+    pub(crate) async fn acquire(&self, session_id: &str) -> SessionDeliveryInFlightGuard {
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(guard) = self.try_acquire(session_id) {
+                return guard;
+            }
+            notified.await;
+        }
     }
 
     #[cfg(test)]
@@ -46,6 +60,7 @@ impl SessionDeliveryGate {
 
 pub(crate) struct SessionDeliveryInFlightGuard {
     in_flight: Arc<Mutex<HashSet<String>>>,
+    changed: Arc<tokio::sync::Notify>,
     session_id: String,
 }
 
@@ -55,6 +70,7 @@ impl Drop for SessionDeliveryInFlightGuard {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&self.session_id);
+        self.changed.notify_waiters();
     }
 }
 
@@ -104,6 +120,16 @@ impl TalosWorker {
             .delivery_gate
             .try_acquire(session_id)
             .map(|guard| Box::new(guard) as Box<dyn Send + Sync>)
+    }
+
+    /// Wait for the same local admission gate used by autonomous delivery drains.
+    pub async fn acquire_session_delivery_gate(&self, session_id: &str) -> Box<dyn Send + Sync> {
+        Box::new(
+            self.delivery_admission
+                .delivery_gate
+                .acquire(session_id)
+                .await,
+        )
     }
 
     /// Admit and reconcile exactly one durable reserved input using the Worker's local
@@ -398,10 +424,18 @@ impl DeliveryAdmissionRuntime {
 
         let latest_context = match self
             .execution_store
-            .latest_session_prepared_context(&binding.session_id, target_info.target_generation)
+            .published_delivery_policy(&binding.session_id, target_info.target_generation)
             .await
         {
-            Ok(context) => context,
+            Ok(Some(context)) => Some(context),
+            Ok(None) => match self
+                .execution_store
+                .latest_session_prepared_context(&binding.session_id, target_info.target_generation)
+                .await
+            {
+                Ok(context) => context,
+                Err(error) => return WorkerDeliveryContextResolution::DeferredError(error),
+            },
             Err(error) => return WorkerDeliveryContextResolution::DeferredError(error),
         };
 

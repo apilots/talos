@@ -38,6 +38,7 @@ fn oldest_projection_advances_only_the_retained_message_prefix() {
         turn: SessionHistoryTurn {
             identity: AgentTurnRef::new("session", "turn"),
             automation_input: None,
+            delivery_input: None,
             preceding_notices: Vec::new(),
             notices: vec![],
             completed_at: 1,
@@ -129,6 +130,7 @@ fn exclude_delivery_inputs_omits_delivery_from_memory_window_only() {
             turn: SessionHistoryTurn {
                 identity: AgentTurnRef::new("session", "turn-delivery"),
                 automation_input: None,
+                delivery_input: None,
                 preceding_notices: Vec::new(),
                 notices: Vec::new(),
                 completed_at: 2,
@@ -150,6 +152,7 @@ fn exclude_delivery_inputs_omits_delivery_from_memory_window_only() {
             turn: SessionHistoryTurn {
                 identity: AgentTurnRef::new("session", "turn-user"),
                 automation_input: None,
+                delivery_input: None,
                 preceding_notices: Vec::new(),
                 notices: Vec::new(),
                 completed_at: 3,
@@ -294,6 +297,7 @@ fn oldest_projection_retains_delivery_signal_when_earlier_turn_truncates_before_
             turn: SessionHistoryTurn {
                 identity: AgentTurnRef::new("session", "turn-user"),
                 automation_input: None,
+                delivery_input: None,
                 preceding_notices: Vec::new(),
                 notices: Vec::new(),
                 completed_at: 2,
@@ -318,6 +322,7 @@ fn oldest_projection_retains_delivery_signal_when_earlier_turn_truncates_before_
             turn: SessionHistoryTurn {
                 identity: AgentTurnRef::new("session", "turn-delivery"),
                 automation_input: None,
+                delivery_input: None,
                 preceding_notices: Vec::new(),
                 notices: Vec::new(),
                 completed_at: 4,

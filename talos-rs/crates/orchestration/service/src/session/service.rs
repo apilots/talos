@@ -451,10 +451,8 @@ impl SessionService {
                 })
                 .await;
         }
-        Self::persisted_model_selection(&record)?;
-        SessionConfigOverridePolicy::validate_conf(&record.conf)?;
-        let patch = self.normalize_session_patch(&record, patch).await?;
-        self.apply_session_patch(record, patch).await
+        let (record, pinned) = self.prepare_session_settings(record, patch).await?;
+        self.persist_session_settings(record, pinned).await
     }
 
     pub(crate) async fn clear_session_history(
@@ -654,11 +652,14 @@ impl SessionService {
         Ok(record)
     }
 
-    async fn apply_session_patch(
+    pub(crate) async fn prepare_session_settings(
         &self,
         mut record: SessionRecord,
         patch: SessionPatch,
-    ) -> TalosResult<Option<SessionRecord>> {
+    ) -> TalosResult<(SessionRecord, Option<bool>)> {
+        Self::persisted_model_selection(&record)?;
+        SessionConfigOverridePolicy::validate_conf(&record.conf)?;
+        let patch = self.normalize_session_patch(&record, patch).await?;
         if patch.reset_permission_mode {
             if patch
                 .conf
@@ -710,6 +711,14 @@ impl SessionService {
                 }
             }
         }
+        Ok((record, patch.pinned))
+    }
+
+    pub(crate) async fn persist_session_settings(
+        &self,
+        record: SessionRecord,
+        pinned: Option<bool>,
+    ) -> TalosResult<Option<SessionRecord>> {
         let last_activity = chrono::Utc::now()
             .timestamp_millis()
             .try_into()
@@ -720,7 +729,7 @@ impl SessionService {
                 change: SessionRecordPatch::Settings {
                     conf: record.conf,
                     current_directory: record.current_directory,
-                    pinned: patch.pinned,
+                    pinned,
                 },
                 last_activity,
             })

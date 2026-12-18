@@ -3,6 +3,8 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SessionHistoryQuery {
+    #[serde(default)]
+    include_delivery_input: bool,
     sort: Option<talos_types::SessionHistorySort>,
     cursor: Option<String>,
     limit: Option<usize>,
@@ -33,8 +35,9 @@ gateway_http_handlers! {
     path pub(super) rebuild_session_view_handler => rebuild_session_view [session_id];
     path_request_field pub(super) session_activity_handler => session_activity [session_id, action, talos_types::SessionActivityAction];
     path_query_fields pub(super) session_subagents_handler => get_session_subagents [SubagentsQuery, session_id, cursor, limit];
-    path_query_fields pub(super) get_session_history_handler => get_session_history [SessionHistoryQuery, session_id, sort, cursor, limit];
+    path_query_fields pub(super) get_session_history_handler => get_session_history [SessionHistoryQuery, session_id, sort, cursor, limit, include_delivery_input];
     path_json_match pub(super) fork_session_handler => fork_session [session_id, "Fork Session identity does not match the route."];
+    path_json_match pub(super) send_session_message_handler => send_session_message [session_id, "Send Session identity does not match the route."];
 }
 
 #[cfg(test)]

@@ -9,8 +9,11 @@ use talos_agent_api::{
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::AgentUserContent;
 
+use super::canonical::verify_prepared_run_params;
+use super::reconciliation::SELECT_ADMISSION_ROW;
 use super::types::{
-    ResolvedContent, WorkerDeliveryAuthor, WorkerDeliveryInput, WorkerDeliveryPreparedContext,
+    DeliveryAuthorSource, ResolvedContent, StoredDeliveryAdmissionRow, StoredDeliveryAuthor,
+    WorkerDeliveryAuthor, WorkerDeliveryInput, WorkerDeliveryPreparedContext,
     WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliveryTargetInfo,
 };
 use super::validation::{text_too_large, validate_primary_session};
@@ -105,6 +108,7 @@ impl WorkerExecutionStore {
 }
 
 pub(super) struct LoadedForwardSource {
+    pub author_source: Option<DeliveryAuthorSource>,
     pub message_id: String,
     pub author: WorkerDeliveryAuthor,
     pub text: String,
@@ -149,6 +153,20 @@ impl WorkerExecutionStore {
                 "Forwarded Turn is not completed or does not exist.",
             ));
         }
+        // Rechecks store the original identity, while external references must name
+        // the exact indexed message. Only trusted admission can bridge the two.
+        let delivery = trusted_forward_delivery_in_tx(
+            tx,
+            &source.binding,
+            source.generation,
+            source_turn_id,
+            message_id,
+            expected_generation.map(|_| message_id),
+        )
+        .await?;
+        let reference_id = delivery
+            .as_ref()
+            .map_or(message_id, |delivery| delivery.delivery_id.as_str());
         let range: Option<(i64, i64)> = sqlx::query_as(
             "SELECT body_offset, body_bytes
              FROM agent_events
@@ -159,7 +177,7 @@ impl WorkerExecutionStore {
         .bind(source_session_id)
         .bind(source.generation as i64)
         .bind(source_turn_id)
-        .bind(message_id)
+        .bind(reference_id)
         .fetch_optional(&mut **tx)
         .await
         .map_err(database_error)?;
@@ -187,10 +205,50 @@ impl WorkerExecutionStore {
                 "Worker message index references another record kind.",
             ));
         };
-        let (author, text) =
-            extract_forward_visible_message(&message, &source.binding, source_turn_id, message_id)?;
+        let (mut author, text) = extract_forward_visible_message(
+            &message,
+            &source.binding,
+            source_turn_id,
+            reference_id,
+        )?;
+        let mut original_message_id = message.message_id.clone();
+        let mut author_source = Some(DeliveryAuthorSource {
+            turn: talos_agent_api::AgentTurnRef::new(source_session_id, source_turn_id),
+            generation: source.generation,
+        });
+        if let Some(delivery) = delivery {
+            if message
+                != delivery
+                    .to_prepared_submission(source.binding.clone())?
+                    .ok_or_else(TalosError::authorization_denied)?
+                    .canonical_input_message()
+            {
+                return Err(TalosError::authorization_denied());
+            }
+            let stored_author: StoredDeliveryAuthor = decode(&delivery.author_json)?;
+            author_source = stored_author
+                .source(
+                    delivery.forward_source_session_id.as_deref(),
+                    delivery.forward_source_turn_id.as_deref(),
+                    delivery.forward_source_generation,
+                )?
+                .or(author_source);
+            if let Some(origin) = &author_source {
+                let original =
+                    validate_primary_session(tx, &origin.turn.session_id, user_id).await?;
+                if original.generation != origin.generation {
+                    return Err(TalosError::new(
+                        ErrorCode::EventCursorExpired,
+                        "Original message history generation changed.",
+                    ));
+                }
+            }
+            original_message_id = delivery.message_id;
+            author = stored_author.author;
+        }
         Ok(LoadedForwardSource {
-            message_id: message.message_id,
+            author_source,
+            message_id: original_message_id,
             author,
             text,
             generation: source.generation,
@@ -214,6 +272,7 @@ impl WorkerExecutionStore {
                     },
                 };
                 Ok(ResolvedContent {
+                    author_source: None,
                     input_kind: "text",
                     message_id: uuid::Uuid::new_v4().to_string(),
                     author,
@@ -238,6 +297,7 @@ impl WorkerExecutionStore {
                     )
                     .await?;
                 Ok(ResolvedContent {
+                    author_source: loaded.author_source,
                     input_kind: "forward",
                     message_id: loaded.message_id,
                     author: loaded.author,
@@ -311,4 +371,113 @@ pub(super) fn extract_forward_visible_message(
         ));
     }
     Ok((author, text))
+}
+
+// Only a matching committed admission and receipt can attribute a delivered input.
+// Other visible messages in the same Turn retain their ordinary identity and author.
+async fn trusted_forward_delivery_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    binding: &AgentSessionContext,
+    generation: u64,
+    turn_id: &str,
+    reference_id: &str,
+    original_message_id: Option<&str>,
+) -> TalosResult<Option<StoredDeliveryAdmissionRow>> {
+    let admission: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT input_id, request_json, first_offset FROM turn_admissions
+         WHERE session_id = ? AND generation = ? AND turn_id = ?
+           AND (json_extract(request_json, '$.params.delivery_input') = ?
+                OR EXISTS (
+                    SELECT 1 FROM session_deliveries d
+                    WHERE d.delivery_id = json_extract(request_json, '$.params.delivery_input')
+                      AND d.message_id = ?
+                ))",
+    )
+    .bind(&binding.session_id)
+    .bind(generation as i64)
+    .bind(turn_id)
+    .bind(reference_id)
+    .bind(original_message_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    let Some((input_id, request_json, first_offset)) = admission else {
+        return Ok(None);
+    };
+    let command: AgentExecutionCommand = decode(&request_json)?;
+    let copied = input_id == format!("fork-history:{first_offset}");
+    if !copied && input_id != crate::execution::command_key(&command)? {
+        return Err(TalosError::authorization_denied());
+    }
+    let AgentExecutionCommand::Run { params } = command else {
+        return Err(TalosError::authorization_denied());
+    };
+    let delivery_id = params
+        .delivery_input
+        .as_deref()
+        .ok_or_else(TalosError::authorization_denied)?;
+    let row: StoredDeliveryAdmissionRow = sqlx::query_as(SELECT_ADMISSION_ROW)
+        .bind(delivery_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(TalosError::authorization_denied)?;
+    let admitted_binding = if copied {
+        // A copied receipt is evidence only when this is a direct Fork of its
+        // target and the original committed admission still matches exactly.
+        let parent: Option<String> =
+            sqlx::query_scalar("SELECT forked_from_session_id FROM sessions WHERE session_id = ?")
+                .bind(&binding.session_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(database_error)?;
+        if parent.as_deref() != Some(row.target_session_id.as_str()) {
+            return Err(TalosError::authorization_denied());
+        }
+        let original = validate_primary_session(tx, &row.target_session_id, &row.user_id).await?;
+        if original.generation as i64 != row.target_generation {
+            return Err(TalosError::authorization_denied());
+        }
+        let admission: Option<(String, String)> = sqlx::query_as(
+            "SELECT input_id, request_json FROM turn_admissions
+             WHERE session_id = ? AND generation = ? AND turn_id = ?
+               AND json_extract(request_json, '$.params.delivery_input') = ?",
+        )
+        .bind(&row.target_session_id)
+        .bind(row.target_generation)
+        .bind(turn_id)
+        .bind(&row.delivery_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(database_error)?;
+        let Some((key, json)) = admission else {
+            return Err(TalosError::authorization_denied());
+        };
+        let mut restored = params.clone();
+        restored.context.session = original.binding.clone();
+        let command = AgentExecutionCommand::Run { params: restored };
+        if key != crate::execution::command_key(&command)?
+            || decode::<AgentExecutionCommand>(&json)? != command
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        original.binding
+    } else {
+        if row.target_session_id != binding.session_id || row.target_generation != generation as i64
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        binding.clone()
+    };
+    if row.user_id != binding.workspace.user_id
+        || row.status != "admitted"
+        || row.admitted_turn_id.as_deref() != Some(turn_id)
+    {
+        return Err(TalosError::authorization_denied());
+    }
+    let mut restored = params;
+    restored.context.session = admitted_binding.clone();
+    verify_prepared_run_params(&restored, &row, &admitted_binding)
+        .map_err(|_| TalosError::authorization_denied())?;
+    Ok(Some(row))
 }

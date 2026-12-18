@@ -10,6 +10,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 mod delivery;
+mod delivery_policy;
 mod dream;
 mod history;
 mod read;
@@ -22,12 +23,12 @@ mod turn;
 mod worktree;
 mod write;
 pub use delivery::{
-    WorkerDeliveryAuthor, WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin,
-    WorkerDeliveryContextResolution, WorkerDeliveryInput, WorkerDeliveryLimits,
-    WorkerDeliveryPreparationOutcome, WorkerDeliveryPreparedContext,
-    WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus,
-    WorkerDeliveryRequester, WorkerDeliveryReservationRequest, WorkerDeliverySubmissionOutcome,
-    WorkerDeliveryTargetInfo, WorkerPendingDeliveryHead,
+    WorkerDeliveryAttribution, WorkerDeliveryAttributionRequester, WorkerDeliveryAuthor,
+    WorkerDeliveryBoundary, WorkerDeliveryCausalOrigin, WorkerDeliveryContextResolution,
+    WorkerDeliveryInput, WorkerDeliveryLimits, WorkerDeliveryPreparationOutcome,
+    WorkerDeliveryPreparedContext, WorkerDeliveryPreparedSubmission, WorkerDeliveryReceipt,
+    WorkerDeliveryReceiptStatus, WorkerDeliveryRequester, WorkerDeliveryReservationRequest,
+    WorkerDeliverySubmissionOutcome, WorkerDeliveryTargetInfo, WorkerPendingDeliveryHead,
 };
 pub use history::ExecutionHistoryMessages;
 pub use session_list::{
