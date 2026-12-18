@@ -21,6 +21,7 @@ from automation_model_fixture import assert_selection, prepare
 from e2e_net import allocate_ephemeral_port as free_port, start_http_server, wait_for as _wait_for
 from lifecycle import stop_processes
 from session_pinning import verify_session_pinning
+from automation_observation import definition as worker_definition, events as worker_events, worker_database
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
@@ -36,18 +37,12 @@ def wait_for(probe, description, seconds=40):
 
 
 def definition(database, mode, marker):
-    table, field = ('session_goals', 'objective') if mode == 'goal' else ('session_loops', 'prompt')
-    with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as db:
-        db.row_factory = sqlite3.Row
-        row = db.execute(f'SELECT * FROM {table} WHERE {field} LIKE ?', (f'%{marker}%',)).fetchone()
-        return dict(row) if row else None
+    return worker_definition(worker_database(Path(database).parent.parent), mode, marker)
 
 
 def user_inputs(database, session):
-    with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as db:
-        return [json.loads(row[0])['data'] for row in db.execute(
-            "SELECT payload_json FROM agent_events WHERE session_id=? AND json_extract(payload_json,'$.type')='messageCompleted'",
-            (session,)) if json.loads(row[0])['data']['role'] == 'user']
+    return [row['payload']['data'] for row in worker_events(worker_database(Path(database).parent.parent), session)
+            if row['payload']['type'] == 'messageCompleted' and row['payload']['data']['role'] == 'user']
 
 
 def assert_input(contents, mode, entry, prompt):
@@ -305,9 +300,8 @@ def complete(page, database, fixture, mode, entry):
     wait_for(lambda: (fixture / f'{marker}.work-1').exists(), mode + ' automatic work')
     running = definition(database, mode, marker)
     assert running['latest_turn_id']
-    with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as db:
-        started = db.execute("SELECT occurred_at FROM agent_events WHERE turn_id=? AND json_extract(payload_json,'$.type')='turnStarted'",
-                             (running['latest_turn_id'],)).fetchone()[0]
+    started = next(row['occurred_at'] for row in worker_events(worker_database(Path(database).parent.parent), running['session_id'])
+                   if row['turn_id'] == running['latest_turn_id'] and row['payload']['type'] == 'turnStarted')
     assert started >= task['created_at'] + 10, (task, started)
     expect(row).to_be_visible()
     expect(page.get_by_test_id('automation-input-source').last).to_have_text('Sent as ' + mode)
@@ -409,9 +403,16 @@ def run(home):
         project_directory.mkdir()
         with urllib.request.urlopen(urllib.request.Request(origin + '/v1/projects',
                 data=json.dumps({'name': 'Admission project', 'directory': str(project_directory)}).encode(),
-                headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + AUTH_TOKEN})) as response:
+                headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + AUTH_TOKEN,
+                         'x-talos-computer': computer_id})) as response:
             assert response.status == 200
             project = json.load(response)['data']['project']
+        with urllib.request.urlopen(urllib.request.Request(origin + '/v1/projects?nodeId=' + computer_id,
+                headers={'Authorization': 'Bearer ' + AUTH_TOKEN, 'x-talos-computer': computer_id})) as response:
+            listed = json.load(response)['data']['projects']
+            assert any(item['project_id'] == project['project_id'] for item in listed), (
+                'Created project missing from selected Computer list', project.get('nodeId'),
+                [item.get('nodeId') for item in listed], computer_id)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN',
                 '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True,
