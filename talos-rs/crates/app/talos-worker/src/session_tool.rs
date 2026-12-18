@@ -14,23 +14,46 @@ use talos_tools::{SessionControl, SessionListFuture, ToolOutputPayload};
 use talos_types::{SessionToolListItem, SessionToolListRequest, SessionToolListResult};
 
 mod read;
+pub(crate) mod send;
 
 const DEFAULT_SESSION_LIST_LIMIT: usize = 50;
 const MAX_SESSION_LIST_LIMIT: usize = 100;
 const CURSOR_VERSION: u8 = 1;
 
-pub(crate) struct WorkerSessionToolControl(pub Arc<WorkerExecutionStore>);
+pub(crate) struct WorkerSessionToolControl {
+    pub(crate) store: Arc<WorkerExecutionStore>,
+    pub(crate) config: Arc<std::sync::RwLock<talos_config::Config>>,
+    pub(crate) drain: Arc<crate::session_delivery_drain::SessionDeliveryDrainState>,
+}
+
+#[cfg(test)]
+impl WorkerSessionToolControl {
+    pub(crate) fn for_test(store: Arc<WorkerExecutionStore>) -> Self {
+        Self {
+            store,
+            config: Arc::new(std::sync::RwLock::new(talos_config::Config::default())),
+            drain: Arc::new(crate::session_delivery_drain::SessionDeliveryDrainState::default()),
+        }
+    }
+}
 
 impl SessionControl for WorkerSessionToolControl {
+    fn send<'a>(
+        &'a self,
+        request: talos_types::SessionToolSendRequest,
+    ) -> talos_tools::SessionSendFuture<'a> {
+        Box::pin(self.send_local(request))
+    }
+
     fn read<'a>(
         &'a self,
         request: talos_types::SessionToolReadRequest,
     ) -> talos_tools::SessionReadFuture<'a> {
-        Box::pin(read::read_session(&self.0, request))
+        Box::pin(read::read_session(&self.store, request))
     }
 
     fn list<'a>(&'a self, request: SessionToolListRequest) -> SessionListFuture<'a> {
-        Box::pin(async move { list_sessions(&self.0, request).await })
+        Box::pin(async move { list_sessions(&self.store, request).await })
     }
 }
 

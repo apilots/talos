@@ -1,5 +1,7 @@
-//! Worker-local Session discovery and read types consumed by the Kernel `session` Tool.
-use crate::{AgentCaller, AgentTurnRef};
+//! Worker-local Session operations consumed by the Kernel `session` Tool.
+use crate::{
+    AgentCaller, AgentTurnRef, SandboxApprovalDecision, SessionSendInput, SessionSendResponse,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +30,11 @@ pub enum SessionToolAction {
         cursor: Option<String>,
         #[serde(default)]
         limit: Option<usize>,
+    },
+    Send {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        input: SessionSendInput,
     },
 }
 
@@ -95,4 +102,38 @@ pub struct SessionToolReadResult {
     pub data: Vec<SessionToolReadItem>,
     pub next_cursor: Option<String>,
     pub active_turn: Option<AgentTurnRef>,
+}
+
+/// External execution policy; never deserialized from model arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionToolSendPolicy {
+    Allow,
+    Deny,
+    RequireConfirmation,
+}
+
+/// Typed response carrying the original committed approval scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionToolSendApproval {
+    pub request_fingerprint: String,
+    pub decision: SandboxApprovalDecision,
+}
+
+/// Trusted invocation context for a Worker-local send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionToolSendRequest {
+    pub caller: AgentCaller,
+    pub user_id: String,
+    pub call_id: String,
+    pub session_id: String,
+    pub input: SessionSendInput,
+    pub policy: SessionToolSendPolicy,
+    pub approval: Option<SessionToolSendApproval>,
+}
+
+/// The Worker owns both durable confirmation binding and delivery reservation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionToolSendResult {
+    Sent(SessionSendResponse),
+    RequiresConfirmation { request_fingerprint: String },
 }

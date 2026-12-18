@@ -152,7 +152,7 @@ fn client_request(user_id: &str, request: SessionSendRequest) -> WorkerDeliveryR
     }
 }
 
-fn receipt_to_send_response(receipt: WorkerDeliveryReceipt) -> SessionSendResponse {
+pub(crate) fn receipt_to_send_response(receipt: WorkerDeliveryReceipt) -> SessionSendResponse {
     let status = match receipt.status {
         WorkerDeliveryReceiptStatus::Pending => SessionDeliveryStatus::Pending,
         WorkerDeliveryReceiptStatus::Admitted { turn } => SessionDeliveryStatus::Admitted { turn },

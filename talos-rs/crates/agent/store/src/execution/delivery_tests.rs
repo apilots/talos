@@ -310,3 +310,6 @@ fn low_limits(max_pending_per_target: u32, max_automatic_hops: u32) -> WorkerDel
 
 #[path = "delivery_tests/owner_writer_tests.rs"]
 mod owner_writer_tests;
+
+#[path = "delivery_tests/approval_tests.rs"]
+mod approval_tests;

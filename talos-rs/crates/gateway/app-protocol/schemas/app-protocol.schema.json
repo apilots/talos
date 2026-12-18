@@ -16125,6 +16125,28 @@
       "oneOf": [
         {
           "properties": {
+            "input": {
+              "$ref": "#/definitions/SessionSendInput"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "sessionSend"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "input",
+            "sessionId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "command": {
               "type": "string"
             },
@@ -16200,6 +16222,7 @@
     "SandboxApprovalReason": {
       "description": "Stable reason category for a sandbox approval.",
       "enum": [
+        "sessionCommunication",
         "networkAccess",
         "fileSystemAccessOutsideWorkspace",
         "sandboxBypass",

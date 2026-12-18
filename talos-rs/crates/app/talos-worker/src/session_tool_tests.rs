@@ -220,7 +220,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
 
     let registry = ToolRegistry::new();
     talos_tools::register_core_local_tools(&registry);
-    registry.set_session_control(Arc::new(WorkerSessionToolControl(store.clone())));
+    registry.set_session_control(Arc::new(WorkerSessionToolControl::for_test(store.clone())));
 
     // Live caller session in (alice, ws-1, proj-1).
     let caller = session_ctx("caller-1", "alice", "ws-1");
@@ -649,7 +649,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
     .await;
     let restarted_registry = ToolRegistry::new();
     talos_tools::register_core_local_tools(&restarted_registry);
-    restarted_registry.set_session_control(Arc::new(WorkerSessionToolControl(reopened)));
+    restarted_registry.set_session_control(Arc::new(WorkerSessionToolControl::for_test(reopened)));
 
     // Stale cursor from pre-clear generation must be rejected.
     let restarted_ctx = caller_context(&restarted_registry, "caller-1", "alice", "turn-new");
@@ -689,7 +689,7 @@ async fn budget_stops_page_before_7500_payload_and_10000_serialized_without_skip
     );
     let registry = ToolRegistry::new();
     talos_tools::register_core_local_tools(&registry);
-    registry.set_session_control(Arc::new(WorkerSessionToolControl(store.clone())));
+    registry.set_session_control(Arc::new(WorkerSessionToolControl::for_test(store.clone())));
 
     let mut expected = BTreeSet::new();
     for index in 0..120 {
@@ -798,3 +798,6 @@ async fn isolated_talos_worker_wires_session_tool_without_callbacks() {
     assert_eq!(page.next_cursor, None);
     worker.shutdown().await.unwrap();
 }
+
+#[path = "session_tool/send_tests.rs"]
+mod send_tests;

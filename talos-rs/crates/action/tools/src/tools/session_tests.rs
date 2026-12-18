@@ -62,7 +62,7 @@ impl SessionControl for RecordingSessionControl {
 }
 
 #[test]
-fn schema_exposes_list_and_read_actions_with_strict_validation() {
+fn schema_exposes_session_actions_with_strict_validation() {
     let schema = SessionTool.parameters_schema().unwrap();
     assert_eq!(schema["type"], "object");
     assert_eq!(schema["additionalProperties"], false);
@@ -70,7 +70,7 @@ fn schema_exposes_list_and_read_actions_with_strict_validation() {
     assert_eq!(schema["required"], json!(["action"]));
     assert_eq!(
         schema["properties"]["action"]["enum"],
-        json!(["list", "read"])
+        json!(["list", "read", "send"])
     );
     assert_eq!(schema["properties"]["limit"]["minimum"], 1);
     assert_eq!(

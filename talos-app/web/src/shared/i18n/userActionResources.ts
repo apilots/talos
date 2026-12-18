@@ -63,3 +63,22 @@ export const userActionDockResources = {
     waitingSummary: "等待回复",
   },
 } as const;
+
+export const sessionSendApprovalResources = {
+  en: {
+    target: "Target Session",
+    message: "Message",
+    sourceSession: "Source Session",
+    sourceTurn: "Source Turn",
+    messageId: "Message ID",
+    attribution: "Approval allows this send once. It does not change the sending Agent or the message’s original author.",
+  },
+  zh: {
+    target: "目标会话",
+    message: "消息内容",
+    sourceSession: "来源会话",
+    sourceTurn: "来源轮次",
+    messageId: "消息 ID",
+    attribution: "审批仅允许本次发送，不会改变发送 Agent 或消息的原作者。",
+  },
+} as const;

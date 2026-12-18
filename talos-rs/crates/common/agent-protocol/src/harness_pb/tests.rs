@@ -447,3 +447,47 @@ fn form_user_action_params_and_responses_survive_protobuf_and_reject_non_finite_
     };
     assert!(decode_user_form_value(invalid_value).is_err());
 }
+
+#[test]
+fn session_send_approval_survives_wire_roundtrip_with_exact_payload() {
+    for input in [
+        talos_types::SessionSendInput::Text {
+            text: "Send exactly this text\n\"quoted\"".into(),
+        },
+        talos_types::SessionSendInput::Forward {
+            turn: AgentTurnRef::new("source", "source-turn"),
+            message_id: "original-message".into(),
+        },
+    ] {
+        let event = AgentEvent {
+            identity: AgentTurnRef::new("caller", "caller-turn"),
+            sequence: 6,
+            occurred_at: 3,
+            payload: AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction {
+                action: PendingUserAction {
+                    action_id: "approval-action".into(),
+                    call_id: "session-call".into(),
+                    item_id: None,
+                    state: UserActionState::Pending,
+                    params: UserActionParams::SandboxApproval(SandboxApprovalParams {
+                        tool_name: "session".into(),
+                        reason: SandboxApprovalReason::SessionCommunication,
+                        presentation: SandboxApprovalPresentation::SessionSend {
+                            session_id: "target".into(),
+                            input,
+                        },
+                        available_decisions: vec![
+                            SandboxApprovalDecision::AllowOnce,
+                            SandboxApprovalDecision::Deny,
+                            SandboxApprovalDecision::Cancel,
+                        ],
+                    }),
+                },
+            }),
+        };
+        assert_eq!(
+            decode_event(encode_event(event.clone()).unwrap()).unwrap(),
+            event
+        );
+    }
+}
