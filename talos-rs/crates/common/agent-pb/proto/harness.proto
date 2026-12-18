@@ -9,6 +9,9 @@ import "memory.proto";
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
   rpc MessageQueue(MessageQueueRequest) returns (MessageQueueResponse);
+  rpc ImportSubagents(ImportSubagentsRequest) returns (EmptyResponse);
+  rpc DiscardSubagent(DiscardSubagentRequest) returns (EmptyResponse);
+  rpc SessionSubagents(SessionSubagentsRequest) returns (SessionSubagentsResponse);
   rpc ForkSessionHistory(ForkSessionHistoryRequest) returns (ForkSessionHistoryResponse);
   rpc ReadSessionEvents(ReadSessionEventsRequest) returns (ReadSessionEventsResponse);
   rpc ReadExecutionPayload(ReadExecutionPayloadRequest) returns (ReadExecutionPayloadResponse);
@@ -196,4 +199,25 @@ enum TurnCommandStatus {
   TURN_COMMAND_STATUS_ACCEPTED = 2;
   TURN_COMMAND_STATUS_FAILED = 3;
   TURN_COMMAND_STATUS_FAILED_NO_FIRST_EVENT = 4;
+}
+
+message ImportSubagentsRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; repeated ChildSession children = 4; bool register = 5; }
+
+message DiscardSubagentRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; SubagentRef child = 4; }
+
+message SessionSubagentsRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; SubagentPage page = 4; }
+
+message ChildSession { SubagentRef subagent = 1; string agent_id = 2; ModelSelection model_selection = 3; uint64 last_activity = 4; }
+message SubagentPage { string session_id = 1; optional string cursor = 2; optional uint64 limit = 3; }
+message SessionSubagentsResponse { oneof result { SubagentPageResult page = 1; Failure failure = 2; } }
+message SubagentPageResult { repeated SessionSubagent data = 1; optional string next_cursor = 2; }
+message SessionSubagent { SubagentRef subagent = 1; ModelSelection model_selection = 2; SessionSubagentStatus status = 3; int64 status_at = 4; }
+enum SessionSubagentStatus {
+  SESSION_SUBAGENT_STATUS_UNSPECIFIED = 0;
+  SESSION_SUBAGENT_STATUS_RUNNING = 1;
+  SESSION_SUBAGENT_STATUS_WAITING_USER_ACTION = 2;
+  SESSION_SUBAGENT_STATUS_CANCELLING = 3;
+  SESSION_SUBAGENT_STATUS_COMPLETED = 4;
+  SESSION_SUBAGENT_STATUS_FAILED = 5;
+  SESSION_SUBAGENT_STATUS_INTERRUPTED = 6;
 }

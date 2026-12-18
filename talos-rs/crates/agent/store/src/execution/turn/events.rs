@@ -94,10 +94,22 @@ impl WorkerExecutionStore {
         tx: sqlx::Transaction<'static, sqlx::Sqlite>,
         lease: impl Send + 'static,
     ) -> TalosResult<()> {
+        self.commit_index_then(tx, lease, || {}).await
+    }
+
+    /// Publish local wakeups in the same detached task as the durable commit.
+    pub(in crate::execution) async fn commit_index_then(
+        &self,
+        tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+        lease: impl Send + 'static,
+        published: impl FnOnce() + Send + 'static,
+    ) -> TalosResult<()> {
         let runtime_lease = self.runtime_lease.clone();
         tokio::spawn(async move {
             let _leases = (runtime_lease, lease);
-            tx.commit().await.map_err(database_error)
+            tx.commit().await.map_err(database_error)?;
+            published();
+            Ok(())
         })
         .await
         .map_err(|error| TalosError::internal_with_source("Publish Worker Turn index.", error))?

@@ -45,6 +45,43 @@ pub trait AgentHarness: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    fn import_subagents(
+        &self,
+        _root: AgentSessionContext,
+        _children: Vec<crate::ChildSession>,
+        _register: bool,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker child Sessions are unavailable.",
+            ))
+        })
+    }
+    fn discard_subagent(
+        &self,
+        _root: AgentSessionContext,
+        _child: talos_types::SubagentRef,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker child Sessions are unavailable.",
+            ))
+        })
+    }
+    fn session_subagents(
+        &self,
+        _root: AgentSessionContext,
+        _page: talos_types::SessionSubagentsRequest,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionSubagentsResponse>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker child Sessions are unavailable.",
+            ))
+        })
+    }
     fn message_queue(
         &self,
         _context: AgentContext,

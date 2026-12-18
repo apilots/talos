@@ -88,7 +88,13 @@ impl ResourceBindings {
                 tool_executor: Arc::new(ResourceTools {
                     registry: tools.clone(),
                     images: resources.product.tool_image_store,
-                    control: resources.product.agent_control,
+                    control: resources.product.agent_control.map(|legacy| {
+                        Arc::new(crate::agent::subagent::SubagentService {
+                            store: bindings.history.0.clone(),
+                            session: context.clone(),
+                            legacy,
+                        }) as Arc<dyn talos_tools::AgentControl>
+                    }),
                     automation: resources.product.automation_control,
                 }),
             }))
@@ -452,5 +458,101 @@ mod tests {
         );
         drop(registered_guard);
         assert!(resolve(&context).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn local_tools_list_and_wait_without_reverse_subagent_calls() {
+        use crate::agent::subagent::tests::NoCallbacks;
+        use talos_types::{
+            AgentCaller, AgentTarget, ListSubagentsRequest, SubagentOutcome, SubagentRef,
+            WaitSubagentRequest,
+        };
+        let home = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+                .await
+                .unwrap(),
+        );
+        let root = scope();
+        let child = AgentSessionContext {
+            session_id: "child".into(),
+            ..root.clone()
+        };
+        admit_turn(&store, &root, 0, 16, false).await;
+        let caller = AgentCaller {
+            session_id: root.session_id.clone(),
+            turn_id: "turn-0".into(),
+            agent_id: root.agent_id.clone(),
+        };
+        let subagent = SubagentRef {
+            path: "/root/child".parse().unwrap(),
+            session_id: child.session_id.clone(),
+            parent: caller.turn_ref(),
+        };
+        store
+            .import_subagents(
+                &root,
+                None,
+                vec![agent_protocol::ChildSession {
+                    subagent: subagent.clone(),
+                    agent_id: child.agent_id.clone(),
+                    model_selection: None,
+                    last_activity: 1,
+                }],
+                true,
+            )
+            .await
+            .unwrap();
+        admit_turn(&store, &child, 1, 16, true).await;
+        let bindings = ResourceBindings::new(Arc::new(
+            crate::execution_history::WorkerExecutionHistory(store),
+        ));
+        *bindings.local.write().unwrap() = Some(Arc::new(|_| {
+            Box::pin(async {
+                Ok(TalosWorkerResources {
+                    attachment_reader: Arc::new(UnusedFiles),
+                    tool_image_store: Arc::new(UnusedFiles),
+                    agent_control: Some(Arc::new(NoCallbacks)),
+                    automation_control: None,
+                })
+            })
+        }));
+        let _guard = bindings
+            .bind(
+                &NodeAuth {
+                    node_id: "embedded".into(),
+                    token: "local".into(),
+                },
+                &root,
+                None,
+            )
+            .await
+            .unwrap();
+        let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
+        let tools = resolve(&root).unwrap().unwrap().tool_executor;
+        let control = tools
+            .build_context(root.session_id, root.workspace.user_id, None)
+            .agent_control()
+            .unwrap();
+        let tree = control
+            .list(ListSubagentsRequest {
+                caller: caller.clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(tree.children[0].snapshot.subagent, subagent);
+        let snapshot = control
+            .wait(WaitSubagentRequest {
+                caller,
+                target: AgentTarget::canonical(subagent.path),
+                timeout_ms: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(snapshot, tree.children[0].snapshot);
+        assert!(matches!(
+            snapshot.outcome,
+            SubagentOutcome::Completed { .. }
+        ));
     }
 }

@@ -83,9 +83,12 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
     ));
     let executor = Arc::new(RecordingAgentExecution::default());
     let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingAgentCoordinator);
-    let (coordinator, journal) = crate::test_worker::durable_with_provider(
+    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
         crate::test_support::with_environment(coordinator, config.clone()).await,
         RecordingProvider::subagent(executor.clone()),
+        Arc::default(),
+        talos_worker::agent::message_queue::SessionMessageQueueService::new(10).unwrap(),
+        config.clone(),
     )
     .await;
     let sessions = Arc::new(SessionService::new(

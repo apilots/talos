@@ -1,8 +1,93 @@
 //! Typed Harness delegation over the existing remote transport.
 
 use super::*;
+use agent_protocol::generated_pb_codecs::{
+    decode_subagent_page_result, encode_child_session_infallible, encode_subagent_page,
+    encode_subagent_ref_infallible,
+};
 
 impl AgentHarness for RemoteAgentClient {
+    fn import_subagents(
+        &self,
+        root: AgentSessionContext,
+        children: Vec<agent_protocol::ChildSession>,
+        register: bool,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            self.check_agent(&root.agent_id)?;
+            let request = pb::ImportSubagentsRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(self.execution_caller(&root, None, None)),
+                root: Some(harness_pb::encode_session_context(root)),
+                register,
+                children: children
+                    .into_iter()
+                    .map(encode_child_session_infallible)
+                    .collect(),
+            };
+            let wait = Duration::from_secs(30);
+            let response = rpc_response(
+                self.transport.import_subagents(rpc_request(request, wait)),
+                wait,
+            )
+            .await?
+            .into_inner();
+            decode_empty(response)
+        })
+    }
+    fn discard_subagent(
+        &self,
+        root: AgentSessionContext,
+        child: talos_types::SubagentRef,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            self.check_agent(&root.agent_id)?;
+            let request = pb::DiscardSubagentRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(self.execution_caller(&root, None, None)),
+                root: Some(harness_pb::encode_session_context(root)),
+                child: Some(encode_subagent_ref_infallible(child)),
+            };
+            let wait = Duration::from_secs(30);
+            let response = rpc_response(
+                self.transport.discard_subagent(rpc_request(request, wait)),
+                wait,
+            )
+            .await?
+            .into_inner();
+            decode_empty(response)
+        })
+    }
+    fn session_subagents(
+        &self,
+        root: AgentSessionContext,
+        page: talos_types::SessionSubagentsRequest,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionSubagentsResponse>> {
+        Box::pin(async move {
+            self.check_agent(&root.agent_id)?;
+            let request = pb::SessionSubagentsRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(self.execution_caller(&root, None, None)),
+                root: Some(harness_pb::encode_session_context(root)),
+                page: Some(encode_subagent_page(page)?),
+            };
+            let wait = Duration::from_secs(30);
+            let response = rpc_response(
+                self.transport.session_subagents(rpc_request(request, wait)),
+                wait,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::session_subagents_response::Result::Page(page) => {
+                    decode_subagent_page_result(page)
+                }
+                pb::session_subagents_response::Result::Failure(error) => {
+                    Err(error_pb::decode_failure(error)?)
+                }
+            }
+        })
+    }
     fn message_queue(
         &self,
         context: agent_protocol::AgentContext,

@@ -397,7 +397,7 @@ impl TalosService {
         request: talos_types::SessionSubagentsRequest,
     ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
         let root = self.access.load_session(actor, &request.session_id).await?;
-        self.subagents.session_page(&root, request).await
+        self.sessions.session_subagents(&root, request).await
     }
 
     pub async fn get_session_history(

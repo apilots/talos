@@ -73,6 +73,8 @@ impl WorkerExecutionStore {
             };
         }
         if let AgentExecutionCommand::Run { params } = command {
+            Self::register_tree_admission(&mut tx, session, &params.context, first.occurred_at)
+                .await?;
             if let (
                 Some(limit),
                 talos_types::SessionTreeIdentity::Subagent {
@@ -224,10 +226,36 @@ impl WorkerExecutionStore {
         if terminal {
             sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=?")
                 .bind(&session.session_id).bind(generation as i64).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
+            sqlx::query(
+                "UPDATE child_sessions SET last_activity=MAX(last_activity, ?) WHERE session_id=?",
+            )
+            .bind(last.occurred_at)
+            .bind(&session.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         }
-        self.commit_index(tx, lease).await
+        if !terminal && !matches!(last.payload, AgentEventPayload::WaitingForInput(_)) {
+            return self.commit_index(tx, lease).await;
+        }
+        let signals = self.cancellations.clone();
+        let terminals = self.terminals.clone();
+        let identity = last.identity.clone();
+        self.commit_index_then(tx, lease, move || {
+            let mut signals = signals.lock().expect("Turn cancellation signals");
+            if signals
+                .get(&identity.session_id)
+                .is_some_and(|(turn, _)| turn == &identity.turn_id)
+            {
+                signals.remove(&identity.session_id);
+            }
+            if terminal {
+                let _ = terminals.send(identity);
+            }
+        })
+        .await
     }
 
     pub async fn advance_memory_progress(
@@ -384,6 +412,17 @@ impl WorkerExecutionStore {
                 .map_err(database_error)?;
         }
         if retire {
+            sqlx::query("DELETE FROM child_tree_owners WHERE root_id=?")
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            sqlx::query("DELETE FROM child_sessions WHERE session_id=? OR root_id=?")
+                .bind(&session.session_id)
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
             sqlx::query("DELETE FROM worktree_bindings WHERE session_id=?")
                 .bind(&session.session_id)
                 .execute(&mut *tx)

@@ -6343,6 +6343,7 @@ dependencies = [
  "talos-error",
  "talos-fs",
  "talos-memory",
+ "talos-run-control",
  "talos-storage",
  "talos-types",
  "tempfile",

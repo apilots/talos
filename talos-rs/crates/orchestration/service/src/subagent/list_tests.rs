@@ -136,8 +136,8 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
         limit: Some(1),
     };
     let first = services
-        .subagents
-        .session_page(&root, request(None))
+        .sessions
+        .session_subagents(&root, request(None))
         .await
         .unwrap();
     assert_eq!(first.data.len(), 1);
@@ -146,8 +146,8 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
     assert_eq!(first.data[0].model_selection.model_ref.id, "test-model");
     assert_eq!(first.next_cursor, Some(running.session_id));
     let second = services
-        .subagents
-        .session_page(&root, request(first.next_cursor))
+        .sessions
+        .session_subagents(&root, request(first.next_cursor))
         .await
         .unwrap();
     assert_eq!(second.data.len(), 1);
@@ -162,8 +162,50 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
     assert_eq!(second.data[0].status_at, terminal.event.occurred_at);
     assert!(second.next_cursor.is_none());
     assert!(services
-        .subagents
-        .session_page(&root, request(Some("foreign".into())))
+        .sessions
+        .session_subagents(&root, request(Some("foreign".into())))
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn legacy_directory_import_preserves_children_without_a_turn() {
+    let services = test_services().await;
+    let mut parent = create_parent(&services).await;
+    let mut root = services
+        .sessions
+        .load_record(&parent.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    root.id = "legacy-root".into();
+    parent.session_id = root.id.clone();
+    services.store.insert_session_record(&root).await.unwrap();
+    let child = create_child_session(&services, &parent, "pending-child").await;
+    let scope = services
+        .sessions
+        .build_agent_session_context(&root)
+        .await
+        .unwrap();
+    let page = services
+        .sessions
+        .session_subagents(
+            &root,
+            talos_types::SessionSubagentsRequest {
+                session_id: root.id.clone(),
+                cursor: None,
+                limit: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(page.data.is_empty());
+    let records = services
+        .journal
+        .child_sessions(&scope, &root.id, None, None)
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].0.subagent.session_id, child.id);
+    assert_eq!(records[0].0.subagent.parent, parent.turn_ref());
 }

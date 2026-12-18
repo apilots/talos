@@ -278,6 +278,10 @@ impl<P: AgentProvider> Harness<P> {
                 context,
                 self.inner.services.terminal_observer.clone(),
             )
-            .await
+            .await?;
+        self.inner
+            .execution_store
+            .observe_cancellation(identity, admitted_control.cancellation());
+        Ok(())
     }
 }

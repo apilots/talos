@@ -1,11 +1,31 @@
 //! Network service projection over the shared protected Harness adapter.
 
 use super::*;
+use agent_protocol::generated_pb_codecs::{
+    decode_child_session, decode_subagent_page, decode_subagent_ref,
+    encode_subagent_page_result_infallible,
+};
 
 #[path = "rpc_queue.rs"]
 mod queue;
 
 impl AgentHarnessRpcAdapter {
+    fn child_scope(
+        &self,
+        auth: Option<pb::NodeAuth>,
+        root: Option<pb::SessionContext>,
+        caller: Option<&pb::CoordinatorCallContext>,
+    ) -> TalosResult<(NodeAuth, agent_protocol::AgentSessionContext)> {
+        let auth = node_pb::decode_auth(auth)?;
+        self.execution.authorize(&auth)?;
+        let root = harness_pb::decode_session_context(
+            root,
+            &self.execution.config.read().expect("Worker config lock"),
+        )?;
+        self.coordinator_id(caller, &root)?;
+        Ok((auth, root))
+    }
+
     async fn serve_maintenance(
         &self,
         request: Request<pb::SessionRequest>,
@@ -46,6 +66,75 @@ impl AgentHarnessRpcAdapter {
 
 #[tonic::async_trait]
 impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
+    async fn import_subagents(
+        &self,
+        request: Request<pb::ImportSubagentsRequest>,
+    ) -> Result<Response<pb::EmptyResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let (auth, root) =
+                self.child_scope(request.auth, request.root, request.caller.as_ref())?;
+            self.execution
+                .import_subagents(
+                    &auth,
+                    root,
+                    request
+                        .children
+                        .into_iter()
+                        .map(decode_child_session)
+                        .collect::<TalosResult<Vec<_>>>()?,
+                    request.register,
+                )
+                .await
+        }
+        .await;
+        Ok(Response::new(empty_response(result)))
+    }
+    async fn discard_subagent(
+        &self,
+        request: Request<pb::DiscardSubagentRequest>,
+    ) -> Result<Response<pb::EmptyResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let (auth, root) =
+                self.child_scope(request.auth, request.root, request.caller.as_ref())?;
+            self.execution
+                .discard_subagent(
+                    &auth,
+                    root,
+                    decode_subagent_ref(request.child.ok_or_else(invalid_request)?)?,
+                )
+                .await
+        }
+        .await;
+        Ok(Response::new(empty_response(result)))
+    }
+    async fn session_subagents(
+        &self,
+        request: Request<pb::SessionSubagentsRequest>,
+    ) -> Result<Response<pb::SessionSubagentsResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let (auth, root) =
+                self.child_scope(request.auth, request.root, request.caller.as_ref())?;
+            self.execution
+                .session_subagents(
+                    &auth,
+                    root,
+                    decode_subagent_page(request.page.ok_or_else(invalid_request)?)?,
+                )
+                .await
+        }
+        .await;
+        Ok(Response::new(pb::SessionSubagentsResponse {
+            result: Some(match result {
+                Ok(page) => pb::session_subagents_response::Result::Page(
+                    encode_subagent_page_result_infallible(page),
+                ),
+                Err(error) => pb::session_subagents_response::Result::Failure(failure(&error)),
+            }),
+        }))
+    }
     async fn message_queue(
         &self,
         request: Request<pb::MessageQueueRequest>,

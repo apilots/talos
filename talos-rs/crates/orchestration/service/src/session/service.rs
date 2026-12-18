@@ -22,6 +22,8 @@ mod environment;
 #[path = "worktree.rs"]
 mod worktree;
 
+#[path = "child_sessions.rs"]
+mod child_sessions;
 #[path = "execution_boundary.rs"]
 mod execution_boundary;
 
@@ -34,6 +36,7 @@ pub(crate) struct SessionService {
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     embedded_admin_auth: Option<Arc<dyn talos_auth::AuthService>>,
     managed_nodes: Option<crate::ProductNodeAccess>,
+    imported_trees: child_sessions::ImportedTrees,
 }
 
 impl SessionService {
@@ -65,6 +68,7 @@ impl SessionService {
             ownership: Default::default(),
             embedded_admin_auth: None,
             managed_nodes: None,
+            imported_trees: Default::default(),
         }
     }
 
@@ -358,6 +362,7 @@ impl SessionService {
                 )),
             );
         }
+        self.ensure_child_sessions(prepared).await?;
         let record = prepared;
         let working_directory = match verified_checkout {
             Some(checkout) => Some(checkout),

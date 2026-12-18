@@ -324,6 +324,32 @@ impl SessionGate {
     }
     /// Called with the trusted configuration from Start or a Session operation.
     /// A Session can own queued work before its first journal event.
+    pub(super) fn check_owner(
+        &self,
+        session: &AgentSessionContext,
+        owner: Option<&str>,
+    ) -> TalosResult<()> {
+        let state = self.state.lock().expect("Worker Session gate lock");
+        if let Some(marker) = self.load(&state, &session.session_id)? {
+            binding(&marker, session)?;
+        }
+        if let Some(binding) = state
+            .bindings
+            .get(&session.session_id)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            let saved = &binding.context.session;
+            if binding.owner.as_deref() != owner
+                || saved.agent_id != session.agent_id
+                || saved.workspace.workspace_id != session.workspace.workspace_id
+                || saved.workspace.user_id != session.workspace.user_id
+            {
+                return Err(TalosError::authorization_denied());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn bind_session(
         &self,
         binding_context: super::BoundSession,

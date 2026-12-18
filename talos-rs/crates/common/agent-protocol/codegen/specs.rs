@@ -318,6 +318,16 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
 #[rustfmt::skip]
 pub const STRUCT_SPECS: &[StructSpec] = &[
     // Skills
+    StructSpec::new("ChildSession", "crate::ChildSession", HARNESS_INV, false, true).rules(&[("model_selection", FieldRule::Expr {
+        enc: "value.model_selection.map(crate::harness_pb::encode_model_selection)",
+        dec: "value.model_selection.map(|selection| crate::harness_pb::decode_model_selection(Some(selection))).transpose()?",
+    })]),
+    StructSpec::new("SubagentPage", "talos_types::SessionSubagentsRequest", HARNESS_INV, true, true).rules(&[("limit", FieldRule::OptTryInto)]),
+    StructSpec::new("SubagentPageResult", "talos_types::SessionSubagentsResponse", HARNESS_INV, false, true),
+    StructSpec::new("SessionSubagent", "talos_types::SessionSubagent", HARNESS_INV, false, true).rules(&[("model_selection", FieldRule::Expr {
+        enc: "Some(crate::harness_pb::encode_model_selection(value.model_selection))",
+        dec: "crate::harness_pb::decode_model_selection(value.model_selection)?",
+    })]),
     StructSpec::new("QueueInput", "talos_types::AgentUserInput", HARNESS_INV, false, true),
     StructSpec::new("QueuedMessage", "talos_types::QueuedMessage", HARNESS_INV, false, true),
     StructSpec::new("MessageQueue", "talos_types::MessageQueue", HARNESS_INV, false, true),

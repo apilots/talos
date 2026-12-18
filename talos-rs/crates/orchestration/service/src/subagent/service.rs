@@ -66,6 +66,8 @@ impl SubagentService {
         self.turns
             .validate_subagent_agent(&agent_id, &parent.user_id, &parent.execution_node_id)
             .await?;
+        let root = self.sessions.tree_root(&parent).await?;
+        self.sessions.ensure_child_sessions(&root).await?;
         let parent_info = self.sessions.session_info(&parent).await?;
         let mut child_source = SessionSource::system();
         child_source.environment = parent.environment.clone();
@@ -95,33 +97,40 @@ impl SubagentService {
         let child_id = child.id.clone();
         let child_agent_id = agent_id.clone();
         let cleanup_session = child.clone();
-        let start_result = self
-            .turns
-            .submit_subagent_turn_owned(
-                child,
-                StartTurnRequest {
-                    agent_id: None,
-                    git_placement: None,
-                    node_id: None,
-                    session_id: child_id.clone(),
-                    input: AgentUserInput {
-                        content: vec![AgentUserContent::Text {
-                            text: request.prompt,
-                        }],
+        let start_result = async {
+            self.sessions.register_child(&root, &child).await?;
+            self.turns
+                .submit_subagent_turn_owned(
+                    child,
+                    StartTurnRequest {
+                        agent_id: None,
+                        git_placement: None,
+                        node_id: None,
+                        session_id: child_id.clone(),
+                        input: AgentUserInput {
+                            content: vec![AgentUserContent::Text {
+                                text: request.prompt,
+                            }],
+                        },
+                        model_selection: None,
+                        user_permission_mode: None,
+                        project_id: None,
+                        current_directory: None,
+                        client_request_id: None,
                     },
-                    model_selection: None,
-                    user_permission_mode: None,
-                    project_id: None,
-                    current_directory: None,
-                    client_request_id: None,
-                },
-                agent_id,
-            )
-            .await;
+                    agent_id,
+                )
+                .await
+        }
+        .await;
         let start_result = match start_result {
             Ok(result) => result,
             Err(start_error) => {
-                let cleanup = self.sessions.delete_subagent_session(cleanup_session).await;
+                let cleanup = async {
+                    self.sessions.discard_child(&root, &cleanup_session).await?;
+                    self.sessions.delete_subagent_session(cleanup_session).await
+                }
+                .await;
                 return match cleanup {
                     Ok(true) => Err(start_error),
                     Ok(_) => Err(TalosError::internal("Subagent start failed and child session was not removed; technical details were withheld.").context(format!(

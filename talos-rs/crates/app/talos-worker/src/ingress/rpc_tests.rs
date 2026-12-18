@@ -1046,3 +1046,84 @@ async fn library_and_tls_queue_retain_input_while_a_turn_runs() {
     exercise(&remote, &provider).await;
     server.close().await;
 }
+
+#[tokio::test]
+async fn remote_child_import_retries_and_fences_an_unadmitted_child() {
+    let home = tempfile::tempdir().unwrap();
+    let journal = open_journal(home.path()).await;
+    let harness = create_agent_harness(
+        TEST_AGENT_ID.into(),
+        FakeProvider::new(FakeMode::Release),
+        journal.clone(),
+        Default::default(),
+    );
+    let execution = crate::ingress::WorkerExecution::new(
+        auth().node_id,
+        config(home.path()),
+        vec![(TEST_AGENT_ID.into(), harness)],
+    )
+    .with_execution_store(journal.clone());
+    let adapter = AgentHarnessRpcAdapter::new(execution);
+    register(&adapter, 90);
+    let server = TlsServer::start(home, |builder| {
+        builder.add_service(AgentHarnessRpcServer::new(adapter))
+    })
+    .await;
+    let remote = server.client(auth()).await;
+    let root = session_params();
+    let child = agent_protocol::ChildSession {
+        subagent: talos_types::SubagentRef {
+            session_id: "child".into(),
+            path: "/root/child".parse().unwrap(),
+            parent: AgentTurnRef::new(&root.session_id, "turn"),
+        },
+        agent_id: TEST_AGENT_ID.into(),
+        model_selection: None,
+        last_activity: 1,
+    };
+    for _ in 0..2 {
+        remote
+            .import_subagents(root.clone(), vec![child.clone()], /*register*/ false)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        journal
+            .child_sessions(&root, &root.session_id, None, None)
+            .await
+            .unwrap(),
+        vec![(child.clone(), false)]
+    );
+    let page = talos_types::SessionSubagentsRequest {
+        session_id: root.session_id.clone(),
+        cursor: None,
+        limit: None,
+    };
+    assert!(remote
+        .session_subagents(root.clone(), page.clone())
+        .await
+        .unwrap()
+        .data
+        .is_empty());
+    let mut other = root.clone();
+    other.workspace.user_id = "another-user".into();
+    assert!(remote
+        .session_subagents(other, page)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    remote
+        .discard_subagent(root.clone(), child.subagent.clone())
+        .await
+        .unwrap();
+    remote
+        .import_subagents(root.clone(), vec![child], /*register*/ false)
+        .await
+        .unwrap();
+    assert!(journal
+        .child_sessions(&root, &root.session_id, None, None)
+        .await
+        .unwrap()
+        .is_empty());
+    server.close().await;
+}

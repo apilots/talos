@@ -160,6 +160,33 @@ impl WorkerExecution {
                 .max_active_turns
         })
     }
+    pub(crate) fn subagent_store(
+        &self,
+        auth: &NodeAuth,
+        root: &agent_protocol::AgentSessionContext,
+        children: &[agent_protocol::ChildSession],
+    ) -> TalosResult<(Arc<talos_agent_store::WorkerExecutionStore>, Option<String>)> {
+        let lease = self.authorize(auth)?;
+        self.harness(&root.agent_id)?;
+        self.session_gate.check_owner(root, lease.account())?;
+        for child in children {
+            let session = agent_protocol::AgentSessionContext {
+                session_id: child.subagent.session_id.clone(),
+                agent_id: child.agent_id.clone(),
+                definition: None,
+                workspace: root.workspace.clone(),
+            };
+            self.session_gate.check_owner(&session, lease.account())?;
+        }
+        let store = self.execution_store.clone().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker Session journal is unavailable.",
+            )
+        })?;
+        Ok((store, lease.account().map(str::to_owned)))
+    }
+
     pub(crate) fn authorize_queue(
         &self,
         auth: &NodeAuth,

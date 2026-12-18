@@ -212,6 +212,40 @@ impl LocalAgentHarness {
     }
 }
 impl AgentHarness for LocalAgentHarness {
+    fn import_subagents(
+        &self,
+        root: agent_protocol::AgentSessionContext,
+        children: Vec<agent_protocol::ChildSession>,
+        register: bool,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            self.host
+                .import_subagents(&self.auth, self.session(root)?, children, register)
+                .await
+        })
+    }
+    fn discard_subagent(
+        &self,
+        root: agent_protocol::AgentSessionContext,
+        child: talos_types::SubagentRef,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            self.host
+                .discard_subagent(&self.auth, self.session(root)?, child)
+                .await
+        })
+    }
+    fn session_subagents(
+        &self,
+        root: agent_protocol::AgentSessionContext,
+        page: talos_types::SessionSubagentsRequest,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_types::SessionSubagentsResponse>> {
+        Box::pin(async move {
+            self.host
+                .session_subagents(&self.auth, self.session(root)?, page)
+                .await
+        })
+    }
     fn message_queue(
         &self,
         mut context: agent_protocol::AgentContext,

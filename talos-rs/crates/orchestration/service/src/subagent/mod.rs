@@ -1,7 +1,6 @@
 mod control;
 mod projection;
 mod service;
-mod session_page;
 
 pub(super) const MAX_AGENT_TREE_NODES: usize = 128;
 

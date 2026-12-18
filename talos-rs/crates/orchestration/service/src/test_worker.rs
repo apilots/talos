@@ -250,16 +250,6 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
             .await
     }
 }
-pub(crate) async fn durable_with_provider<P: talos_agent::AgentProvider>(
-    coordinator: Arc<dyn AgentCoordinator>,
-    provider: P,
-) -> (
-    Arc<dyn AgentCoordinator>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
-) {
-    durable_with_provider_and_fault(coordinator, provider, Arc::default()).await
-}
-
 pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvider>(
     coordinator: Arc<dyn AgentCoordinator>,
     provider: P,
@@ -337,10 +327,6 @@ pub(crate) async fn seed_worker_events(
         .await
         .unwrap()
         .unwrap();
-    let context = sessions
-        .build_agent_context(&session, identity.clone())
-        .await
-        .unwrap();
     let existing = journal.checkpoint(&identity).await.unwrap();
     let last_sequence = existing.as_ref().map(|checkpoint| checkpoint.last_sequence);
     let mut reducer = match existing {
@@ -350,7 +336,12 @@ pub(crate) async fn seed_worker_events(
         }
         None => agent_protocol::AgentEventReducer::new(identity.clone()),
     };
-    let split = if last_sequence.is_none() {
+    let (split, scope) = if last_sequence.is_none() {
+        let context = sessions
+            .build_agent_context(&session, identity.clone())
+            .await
+            .unwrap();
+
         let (index, input) = events
             .iter()
             .enumerate()
@@ -385,9 +376,17 @@ pub(crate) async fn seed_worker_events(
             )
             .await
             .unwrap();
-        index
+        (index, context.session)
     } else {
-        0
+        // Append fixture facts to the admitted Worker scope without requesting a handoff.
+        (
+            0,
+            journal
+                .session_scope(&identity.session_id)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
     };
     for event in events
         .into_iter()
@@ -399,7 +398,7 @@ pub(crate) async fn seed_worker_events(
             talos_agent_api::AgentEventPayload::WaitingForInput(_) => {
                 journal
                     .record_waiting_continuation(
-                        &context.session,
+                        &scope,
                         &identity,
                         event.sequence,
                         continuation
@@ -421,12 +420,7 @@ pub(crate) async fn seed_worker_events(
             _ => None,
         };
         journal
-            .append(
-                &context.session,
-                vec![event],
-                &reducer.checkpoint(),
-                settlement,
-            )
+            .append(&scope, vec![event], &reducer.checkpoint(), settlement)
             .await
             .unwrap();
     }
@@ -438,7 +432,7 @@ pub(crate) async fn seed_worker_events(
     loop {
         let page = journal
             .read_events(AgentSessionEventsParams {
-                session: context.session.clone(),
+                session: scope.clone(),
                 after_cursor: after.clone(),
                 limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
             })
