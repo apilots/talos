@@ -4,15 +4,13 @@ use talos_agent_store::swarm::{AppendBoardPostParams, BoardListQuery};
 use talos_error::{ErrorCode, TalosResult};
 use talos_store::session::SessionRecord;
 use talos_types::{
-    StartTurnResponse, SwarmBoardPost, SwarmBoardPostKind, SwarmBoardPostOutcome,
-    SwarmMemberActivityState, SwarmStatus,
+    SwarmBoardPost, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmMemberActivityState,
+    SwarmStatus,
 };
 
-use super::member_ops::build_turn_request;
 use super::prompt_builder::{build_coordinator_wakeup_prompt, select_stall_target};
 use super::templates::should_wake_coordinator;
 use super::SwarmService;
-use crate::turn::await_admission;
 
 impl SwarmService {
     pub(super) async fn reconcile_coordinator_wakeup(&self, swarm_id: &str) -> TalosResult<bool> {
@@ -93,7 +91,7 @@ impl SwarmService {
         }
         if self
             .turns
-            .canonical_active_turn(&swarm.coordinator_session_id)
+            .read_active_turn(&swarm.coordinator_session_id)
             .await?
             .is_some()
         {
@@ -169,17 +167,8 @@ impl SwarmService {
         &self,
         session: &SessionRecord,
         prompt: String,
-    ) -> TalosResult<StartTurnResponse> {
+    ) -> TalosResult<String> {
         Self::ensure_local_worker(session)?;
-        let turns = self.turns.clone();
-        let record = session.clone();
-        let req = build_turn_request(record.id.clone(), prompt);
-        let agent_id = record.agent_id.clone();
-        await_admission(self.turns.track_admission()?, async move {
-            turns
-                .submit_subagent_turn_owned(record, req, agent_id)
-                .await
-        })
-        .await
+        self.turns.start_turn(session, prompt).await
     }
 }

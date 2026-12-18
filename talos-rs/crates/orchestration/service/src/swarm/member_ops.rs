@@ -5,10 +5,9 @@ use talos_agent_store::swarm::{MemberStateUpdate, SwarmMemberRecord, SwarmRecord
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
 use talos_types::{
-    AgentUserContent, AgentUserInput, ModelSelection, SessionConfigOverridePolicy, SessionPatch,
-    StartTurnRequest, SwarmCancelRequest, SwarmCancelResponse, SwarmMemberActivityState,
-    SwarmMemberInfo, SwarmMemberModelRequest, SwarmMemberModelResponse, SwarmMessageMemberRequest,
-    SwarmMessageMemberResponse, SwarmStatus,
+    ModelSelection, SessionConfigOverridePolicy, SessionPatch, SwarmCancelRequest,
+    SwarmCancelResponse, SwarmMemberActivityState, SwarmMemberInfo, SwarmMemberModelRequest,
+    SwarmMemberModelResponse, SwarmMessageMemberRequest, SwarmMessageMemberResponse, SwarmStatus,
 };
 
 use super::templates::lookup_member_name;
@@ -17,23 +16,6 @@ use crate::Actor;
 
 pub(super) fn now_ts() -> i64 {
     chrono::Utc::now().timestamp()
-}
-
-pub(super) fn build_turn_request(session_id: String, prompt: String) -> StartTurnRequest {
-    StartTurnRequest {
-        agent_id: None,
-        git_placement: None,
-        node_id: None,
-        session_id,
-        input: AgentUserInput {
-            content: vec![AgentUserContent::Text { text: prompt }],
-        },
-        model_selection: None,
-        user_permission_mode: None,
-        project_id: None,
-        current_directory: None,
-        client_request_id: None,
-    }
 }
 
 impl SwarmService {
@@ -77,14 +59,9 @@ impl SwarmService {
                     ),
                 ));
             }
-            let turn_id = active.identity.turn_id;
+            let turn_id = active.turn_id;
             self.turns
-                .submit_subagent_message(
-                    child_session.clone(),
-                    turn_id.clone(),
-                    child_session.agent_id,
-                    request.message,
-                )
+                .message_turn(&child_session, &turn_id, request.message)
                 .await?;
             return Ok(SwarmMessageMemberResponse {
                 swarm_id: swarm.swarm_id,
@@ -107,7 +84,7 @@ impl SwarmService {
                 removed_at: None,
             })
             .await?;
-        let started = match self
+        let turn_id = match self
             .submit_swarm_session_turn(&child_session, request.message)
             .await
         {
@@ -137,7 +114,7 @@ impl SwarmService {
             swarm_id: swarm.swarm_id,
             member_name,
             session_id: child_session.id,
-            turn_id: Some(started.turn_id),
+            turn_id: Some(turn_id),
             accepted: true,
         })
     }

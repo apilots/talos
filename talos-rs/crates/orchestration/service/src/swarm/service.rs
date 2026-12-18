@@ -21,9 +21,9 @@ use uuid::Uuid;
 use super::member_ops::now_ts;
 use super::reconciler::SwarmReconciler;
 use super::templates::normalize_recipient_filter;
+use super::turn_port::SwarmTurnPort;
 use crate::access::ResourceAccessService;
 use crate::session::SessionService;
-use crate::turn::TurnService;
 use crate::{Actor, TimelineEventService};
 
 pub(super) const DEFAULT_STALL_TIMEOUT_SECS: i64 = 30;
@@ -34,7 +34,7 @@ pub struct SwarmService {
     pub(super) coordinator: Arc<dyn AgentCoordinator>,
     pub(super) access: ResourceAccessService,
     pub(super) sessions: Arc<SessionService>,
-    pub(super) turns: TurnService,
+    pub(super) turns: Arc<dyn SwarmTurnPort>,
     pub(super) timeline: Arc<TimelineEventService>,
     pub(super) max_active_subagent_turns: std::num::NonZeroU32,
     guard_tasks: GuardTasks,
@@ -51,7 +51,7 @@ impl SwarmService {
         coordinator: Arc<dyn AgentCoordinator>,
         access: ResourceAccessService,
         sessions: Arc<SessionService>,
-        turns: TurnService,
+        turns: Arc<dyn SwarmTurnPort>,
         timeline: Arc<TimelineEventService>,
         max_active_subagent_turns: std::num::NonZeroU32,
     ) -> TalosResult<Arc<Self>> {
@@ -82,7 +82,7 @@ impl SwarmService {
         coordinator: Arc<dyn AgentCoordinator>,
         access: ResourceAccessService,
         sessions: Arc<SessionService>,
-        turns: TurnService,
+        turns: Arc<dyn SwarmTurnPort>,
         timeline: Arc<TimelineEventService>,
         max_active_subagent_turns: std::num::NonZeroU32,
     ) -> Arc<Self> {
@@ -202,21 +202,6 @@ impl SwarmService {
             .await?;
         Self::ensure_local_worker(&session)?;
         self.ensure_kernel_provider(&session, None).await?;
-        if let Some(existing) = self
-            .store
-            .get_active_or_pending_for_session(&session.id)
-            .await?
-        {
-            if existing.client_request_id == request.client_request_id {
-                return Ok(SwarmStartResponse {
-                    swarm: existing.to_summary(),
-                });
-            }
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Session already has an active or pending swarm.",
-            ));
-        }
         let title = request
             .title
             .filter(|t| !t.trim().is_empty())

@@ -106,7 +106,7 @@ impl SwarmService {
         }
         let child_session = self.load_required_session(&member.session_id).await?;
         if let Some(active) = self.turns.refresh_active_turn(&child_session).await? {
-            self.interrupt_turn_checked(&child_session, &active.identity.turn_id)
+            self.interrupt_turn_checked(&child_session, &active.turn_id)
                 .await?;
         }
         self.remove_member_worktree(

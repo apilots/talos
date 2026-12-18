@@ -153,7 +153,7 @@ impl SwarmService {
         let mut targets = Vec::with_capacity(names.len());
         for member_name in &names {
             let path = build_swarm_agent_path(&swarm.swarm_id, member_name)?;
-            self.turns.validate_subagent_depth(&path)?;
+            self.turns.validate_depth(&path)?;
             if existing
                 .iter()
                 .any(|m| &m.member_name == member_name || m.agent_path == path)
@@ -192,13 +192,7 @@ impl SwarmService {
 
         self.ensure_tree_node_capacity(&coord_session.id, targets.len())
             .await?;
-        self.turns
-            .validate_subagent_agent(
-                &coord_session.agent_id,
-                &coord_session.user_id,
-                &coord_session.execution_node_id,
-            )
-            .await?;
+        self.turns.ensure_agent_available(coord_session).await?;
         let parent_info = self.sessions.session_info(coord_session).await?;
 
         let brief = AppendBoardPostParams {

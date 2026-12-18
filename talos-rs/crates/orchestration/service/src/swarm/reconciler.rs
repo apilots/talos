@@ -118,7 +118,7 @@ impl SwarmService {
             if member.activity_state == SwarmMemberActivityState::Working
                 && self
                     .turns
-                    .canonical_active_turn(&child_session.id)
+                    .read_active_turn(&child_session.id)
                     .await?
                     .is_none()
             {
@@ -130,12 +130,11 @@ impl SwarmService {
             if current.activity_state == SwarmMemberActivityState::Removed {
                 continue;
             }
-            match self.turns.canonical_active_turn(&child_session.id).await? {
+            match self.turns.read_active_turn(&child_session.id).await? {
                 Some(active) if active.state == ActiveTurnState::WaitingForInput => {
                     if current.activity_state != SwarmMemberActivityState::PausedApproval
-                        || current.pending_turn_id.as_deref()
-                            != Some(active.identity.turn_id.as_str())
-                        || current.pending_action_id != active.current_action_id
+                        || current.pending_turn_id.as_deref() != Some(active.turn_id.as_str())
+                        || current.pending_action_id != active.action_id
                     {
                         let _lock = self.settlement_lock.lock().await;
                         self.store
@@ -144,8 +143,8 @@ impl SwarmService {
                                 member_name: current.member_name,
                                 activity_state: SwarmMemberActivityState::PausedApproval,
                                 pause_reason: None,
-                                pending_turn_id: Some(active.identity.turn_id),
-                                pending_action_id: active.current_action_id,
+                                pending_turn_id: Some(active.turn_id),
+                                pending_action_id: active.action_id,
                                 removed_at: None,
                             })
                             .await?;
@@ -160,7 +159,7 @@ impl SwarmService {
                                 member_name: current.member_name,
                                 activity_state: SwarmMemberActivityState::Working,
                                 pause_reason: None,
-                                pending_turn_id: Some(active.identity.turn_id),
+                                pending_turn_id: Some(active.turn_id),
                                 pending_action_id: None,
                                 removed_at: None,
                             })

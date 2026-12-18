@@ -189,7 +189,7 @@ impl SwarmService {
                     "Caller session does not have an active turn.",
                 )
             })?;
-        if active.identity.turn_id != caller.turn_id
+        if active.turn_id != caller.turn_id
             || active.state != ActiveTurnState::Running
             || active.cancellation_requested
         {

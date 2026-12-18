@@ -160,12 +160,44 @@ async fn create_swarm_is_idempotent_on_session_and_client_request_id() {
     assert!(!replay.created);
     assert_eq!(replay.swarm, first.swarm);
 
+    store
+        .update_swarm_status("swarm-1", SwarmStatus::Completed, Some(1_700_000_001))
+        .await
+        .unwrap();
     let distinct = store
         .create_swarm(swarm_params("swarm-3", "coord-1", "req-2"))
         .await
         .unwrap();
     assert!(distinct.created);
     assert_eq!(distinct.swarm.swarm_id, "swarm-3");
+
+    let replay = store
+        .create_swarm(swarm_params("swarm-unused", "coord-1", "req-1"))
+        .await
+        .unwrap();
+    assert!(!replay.created);
+    assert_eq!(replay.swarm.swarm_id, "swarm-1");
+    assert_eq!(replay.swarm.status, SwarmStatus::Completed);
+}
+
+#[tokio::test]
+async fn two_worker_store_handles_cannot_start_different_swarms_for_one_session() {
+    let worker = tempfile::tempdir().unwrap();
+    let path = worker.path().join("swarm.sqlite");
+    let first = SwarmStore::open_worker_store(&path).await.unwrap();
+    let second = SwarmStore::open_worker_store(&path).await.unwrap();
+    let (a, b) = tokio::join!(
+        first.create_swarm(swarm_params("swarm-a", "coord-1", "req-a")),
+        second.create_swarm(swarm_params("swarm-b", "coord-1", "req-b")),
+    );
+    let (winner, loser) = match (a, b) {
+        (Ok(winner), Err(loser)) | (Err(loser), Ok(winner)) => (winner, loser),
+        (a, b) => panic!("expected one winner and one conflict: {a:?}, {b:?}"),
+    };
+    assert!(winner.created);
+    assert_eq!(loser.error_code(), ErrorCode::Conflict);
+    let rows = first.list_swarms_for_session("coord-1").await.unwrap();
+    assert_eq!(rows, vec![winner.swarm]);
 }
 
 #[tokio::test]
@@ -373,6 +405,10 @@ async fn list_swarms_for_session_orders_newest_first_and_scopes_to_session() {
     other.created_at = 1_700_000_010;
 
     store.create_swarm(first).await.unwrap();
+    store
+        .update_swarm_status("swarm-1", SwarmStatus::Completed, Some(1_700_000_004))
+        .await
+        .unwrap();
     store.create_swarm(second).await.unwrap();
     store.create_swarm(other).await.unwrap();
 

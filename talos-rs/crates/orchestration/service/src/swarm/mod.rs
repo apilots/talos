@@ -12,6 +12,7 @@ mod settlement;
 mod stall_monitor;
 mod templates;
 mod tool_actions;
+pub(crate) mod turn_port;
 mod worktree_ops;
 
 pub use reconciler::SwarmReconciler;

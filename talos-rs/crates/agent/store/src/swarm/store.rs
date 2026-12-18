@@ -67,7 +67,20 @@ impl SwarmStore {
         let created_at = params.created_at.to_string();
         let baseline = params.coordinator_token_baseline.to_string();
         self.storage.with_write_tx(async |tx| {
-            let ins = "INSERT INTO swarms (swarm_id, user_id, coordinator_session_id, client_request_id, title, objective, plan_confirmed, status, max_concurrency, budget_json, created_at, coordinator_token_baseline) VALUES (?, ?, ?, ?, ?, ?, 0, 'pending_confirmation', ?, NULLIF(?, ''), ?, ?) ON CONFLICT(coordinator_session_id, client_request_id) DO NOTHING";
+            // The write transaction also serializes against reopen on another
+            // connection or process. An existing request is replayed even after
+            // a newer Swarm has taken over the coordinator.
+            let ins = "INSERT INTO swarms (
+                           swarm_id, user_id, coordinator_session_id, client_request_id, title,
+                           objective, plan_confirmed, status, max_concurrency, budget_json,
+                           created_at, coordinator_token_baseline
+                       )
+                       SELECT ?, ?, ?, ?, ?, ?, 0, 'pending_confirmation', ?, NULLIF(?, ''), ?, ?
+                       WHERE NOT EXISTS (
+                           SELECT 1 FROM swarms WHERE coordinator_session_id = ?
+                           AND status IN ('pending_confirmation', 'active')
+                       )
+                       ON CONFLICT(coordinator_session_id, client_request_id) DO NOTHING";
             let changed = tx
                 .execute(
                     ins,
@@ -82,16 +95,17 @@ impl SwarmStore {
                         &budget,
                         &created_at,
                         &baseline,
+                        &params.coordinator_session_id,
                     ],
                 )
                 .await?;
             let row = tx
                 .query_opt(
-                    "SELECT * FROM swarms WHERE coordinator_session_id = ? AND client_request_id = ?",
-                    &[&params.coordinator_session_id, &params.client_request_id],
+                    "SELECT * FROM swarms WHERE coordinator_session_id = ? AND client_request_id = ? AND user_id = ?",
+                    &[&params.coordinator_session_id, &params.client_request_id, &params.user_id],
                 )
                 .await?
-                .ok_or_else(|| TalosError::internal("Created swarm record is missing."))?;
+                .ok_or_else(|| conflict("Session already has an active or pending swarm."))?;
             Ok(CreateSwarmResult {
                 swarm: parse_swarm_row(&row)?,
                 created: changed > 0,

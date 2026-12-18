@@ -104,11 +104,10 @@ impl SwarmService {
         }
         let still_active = self
             .turns
-            .canonical_active_turn(session_id)
+            .read_active_turn(session_id)
             .await?
             .is_some_and(|active| {
-                active.identity.turn_id == turn_id
-                    && active.state != ActiveTurnState::WaitingForInput
+                active.turn_id == turn_id && active.state != ActiveTurnState::WaitingForInput
             });
         if still_active {
             self.store
@@ -204,7 +203,7 @@ impl SwarmService {
             }
             if let Some(child_session) = self.sessions.load_record(&member.session_id).await? {
                 if let Some(active) = self.turns.refresh_active_turn(&child_session).await? {
-                    self.interrupt_turn_checked(&child_session, &active.identity.turn_id)
+                    self.interrupt_turn_checked(&child_session, &active.turn_id)
                         .await?;
                 }
             }
@@ -235,7 +234,7 @@ impl SwarmService {
     ) -> TalosResult<()> {
         let mut attempts = 0u32;
         loop {
-            match self.turns.interrupt_canonical_turn(session, turn_id).await {
+            match self.turns.interrupt_turn(session, turn_id).await {
                 Ok(AgentInterruptOutcome::Cancelled | AgentInterruptOutcome::Completed) => {
                     return Ok(())
                 }
@@ -254,7 +253,7 @@ impl SwarmService {
                     attempts += 1;
                     tokio::time::sleep(INTERRUPT_RETRY_DELAY).await;
                     match self.turns.refresh_active_turn(session).await? {
-                        Some(active) if active.identity.turn_id == turn_id => {}
+                        Some(active) if active.turn_id == turn_id => {}
                         _ => return Ok(()),
                     }
                 }

@@ -62,7 +62,7 @@ impl TalosService {
             self.access.coordinator_arc(),
             self.access.clone(),
             self.sessions.clone(),
-            self.turns.clone(),
+            Arc::new(self.turns.clone()),
             self.events.event_service_arc(),
             self.turns.max_active_subagent_turns(),
         )?;
