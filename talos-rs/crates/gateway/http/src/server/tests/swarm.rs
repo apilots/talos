@@ -1,5 +1,5 @@
 use super::*;
-use talos_store::swarm::SwarmStore;
+use talos_agent_store::swarm::SwarmStore;
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardListResponse, SwarmCancelRequest, SwarmCancelResponse,
     SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse, SwarmResumeRequest,

@@ -244,7 +244,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             ),
         ),
     )?;
-    let swarm_store = Arc::new(talos_store::swarm::SwarmStore::new(
+    let swarm_store = Arc::new(talos_agent_store::swarm::SwarmStore::new(
         storage_connection.clone(),
     ));
     if worker_rpc.is_some() {
@@ -685,9 +685,9 @@ pub(crate) async fn build_product_runtime(
             ),
         ),
     )?;
-    service.install_session_swarm_definitions(Arc::new(talos_store::swarm::SwarmStore::new(
-        stores.storage_connection,
-    )))?;
+    service.install_session_swarm_definitions(Arc::new(
+        talos_agent_store::swarm::SwarmStore::new(stores.storage_connection),
+    ))?;
     let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(service.clone()));
     Ok(super::TalosProductRuntime {
         config,

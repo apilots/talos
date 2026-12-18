@@ -506,7 +506,7 @@ async fn quota_pause_single_error_monitor_non_wake_waiting_model_switch_and_stal
 
     // Even if a Monitor post explicitly addressed `@quota-worker`, verify `PausedQuota` STILL ignores it!
     f.swarm_store
-        .append_board_post(talos_store::swarm::AppendBoardPostParams {
+        .append_board_post(talos_agent_store::swarm::AppendBoardPostParams {
             swarm_id: swarm_id.clone(),
             sender: "monitor".into(),
             recipients: vec!["@quota-worker".into()],

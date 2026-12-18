@@ -17,6 +17,7 @@ use talos_agent_api::{
     AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentPendingInput,
     AgentStopReason,
 };
+use talos_agent_store::swarm::SwarmStore;
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_config::{
     FileStorageConfig, ProviderModelConfig, TalosPaths, WorkspaceDefinition, DEFAULT_WORKSPACE_ID,
@@ -31,7 +32,6 @@ use talos_store::project::StorageProjectStore;
 use talos_store::session::{
     DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity,
 };
-use talos_store::swarm::SwarmStore;
 use talos_types::talos::SessionSource;
 use talos_types::{
     AgentCaller, ModelRef, ModelSelection, PendingUserAction, QuestionParams, SessionConf,

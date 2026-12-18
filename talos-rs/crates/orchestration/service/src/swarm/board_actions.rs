@@ -1,7 +1,7 @@
 //! `Complete`, `BoardPost`, and `BoardRead` tool handlers.
 
+use talos_agent_store::swarm::{AppendBoardPostParams, BoardListQuery, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::swarm::{AppendBoardPostParams, BoardListQuery, SwarmRecord};
 use talos_types::{
     SwarmBoardPostArgs, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmBoardReadArgs,
     SwarmCheckEvidence, SwarmControlResult, SwarmEvidence, SwarmMemberActivityState, SwarmStatus,

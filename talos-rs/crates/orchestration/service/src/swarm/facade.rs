@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use talos_agent_store::swarm::SwarmStore;
 use talos_error::{ErrorCode, TalosError};
-use talos_store::swarm::SwarmStore;
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardListResponse, SwarmCancelRequest, SwarmCancelResponse,
     SwarmConfirmRequest, SwarmConfirmResponse, SwarmControlResult, SwarmGetRequest,

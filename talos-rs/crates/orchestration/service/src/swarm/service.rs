@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
+use talos_agent_store::swarm::{BoardListQuery, CreateSwarmParams, ReopenSwarmParams, SwarmStore};
 use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_guard_task::{GuardTaskHandle, GuardTaskSpec, GuardTasks};
-use talos_store::swarm::{BoardListQuery, CreateSwarmParams, ReopenSwarmParams, SwarmStore};
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardListResponse, SwarmConfirmRequest, SwarmConfirmResponse,
     SwarmGetRequest, SwarmGetResponse, SwarmListRequest, SwarmListResponse,

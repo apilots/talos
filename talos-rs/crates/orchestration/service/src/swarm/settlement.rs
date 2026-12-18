@@ -1,9 +1,9 @@
 //! Turn settlement and user-action approval callbacks for Swarm sessions.
 
 use talos_agent_api::{ActiveTurnState, AgentEvent, AgentEventPayload, AgentInterruptOutcome};
+use talos_agent_store::swarm::{AppendBoardPostParams, MemberStateUpdate, SwarmMemberRecord};
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_store::swarm::{AppendBoardPostParams, MemberStateUpdate, SwarmMemberRecord};
 use talos_types::{
     SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmMemberActivityState, SwarmStatus,
 };

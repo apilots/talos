@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::SessionRecord;
-use talos_store::swarm::{
+use talos_agent_store::swarm::{
     AppendBoardPostParams, MemberStateUpdate, SwarmMemberRecord, SwarmRecord,
 };
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::session::SessionRecord;
 use talos_types::{
     GitPlacement, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmControlResult, SwarmEvidence,
     SwarmLandingEvidence, SwarmMemberActivityState, SwarmWorkspaceMode, WorktreeCommand,

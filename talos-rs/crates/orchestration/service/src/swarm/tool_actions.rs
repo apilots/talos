@@ -1,9 +1,9 @@
 //! Trusted `SwarmToolRequest` authorization and `SwarmAction` dispatch.
 
 use talos_agent_api::ActiveTurnState;
+use talos_agent_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_types::{
     SwarmAction, SwarmControlResult, SwarmManagementAction, SwarmMemberActivityState, SwarmStatus,
     SwarmToolRequest,

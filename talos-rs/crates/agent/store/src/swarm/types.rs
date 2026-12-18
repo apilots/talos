@@ -10,7 +10,7 @@ use talos_types::{
     SwarmPlanPreview, SwarmStatus, SwarmSummary, SwarmWorkspaceMode,
 };
 
-use crate::sqlite_helpers::{non_negative_i64_as, sqlite_str_enum, StorageRowExt};
+use talos_storage::{non_negative_i64_as, sqlite_str_enum, StorageRowExt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwarmRecord {

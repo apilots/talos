@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use sqlx::Row;
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
 use talos_types::{
@@ -11,12 +10,9 @@ use talos_types::{
 };
 
 use super::*;
-use crate::migration::{run_migrations, test_migrations_dir};
-use crate::sqlite_helpers::empty_in_memory_sqlite;
 
 pub(super) async fn setup_store() -> (Arc<SqliteStorage>, SwarmStore) {
-    let storage = crate::in_memory_storage().await.unwrap();
-    (storage.clone(), SwarmStore::new(storage))
+    SwarmStore::isolated_test_store().await
 }
 
 pub(super) fn swarm_params(swarm_id: &str, session_id: &str, req_id: &str) -> CreateSwarmParams {
@@ -94,31 +90,15 @@ fn state_update(
 }
 
 #[tokio::test]
-async fn migration_creates_swarm_tables_without_modifying_sessions() {
-    let before = crate::sqlite_helpers::sqlite_before_migration(202612150001).await;
-    let sessions_before: BTreeSet<String> = sqlx::query("PRAGMA table_info(sessions)")
-        .fetch_all(before.pool())
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|r| r.get::<String, _>("name"))
-        .collect();
-    run_migrations(before.pool(), &test_migrations_dir())
-        .await
-        .unwrap();
-    let sessions_after: BTreeSet<String> = sqlx::query("PRAGMA table_info(sessions)")
-        .fetch_all(before.pool())
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|r| r.get::<String, _>("name"))
-        .collect();
-    assert_eq!(sessions_before, sessions_after);
-
-    let empty = empty_in_memory_sqlite().await.unwrap();
-    run_migrations(empty.pool(), &test_migrations_dir())
-        .await
-        .unwrap();
+async fn worker_migrations_do_not_create_product_sessions() {
+    let (empty, _) = setup_store().await;
+    let session_table: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions')",
+    )
+    .fetch_one(empty.pool())
+    .await
+    .unwrap();
+    assert!(!session_table);
     let tables: BTreeSet<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'swarm%'",
     )
@@ -143,6 +123,23 @@ async fn migration_creates_swarm_tables_without_modifying_sessions() {
     .execute(empty.pool())
     .await;
     assert!(invalid_active.is_err());
+}
+
+#[tokio::test]
+async fn reopening_worker_store_keeps_state_local_to_the_owning_worker() {
+    let workers = tempfile::tempdir().unwrap();
+    let owner_path = workers.path().join("owner/swarm.sqlite");
+    let other_path = workers.path().join("other/swarm.sqlite");
+    let owner = SwarmStore::open_worker_store(&owner_path).await.unwrap();
+    owner
+        .create_swarm(swarm_params("swarm-1", "coord-1", "req-1"))
+        .await
+        .unwrap();
+    drop(owner);
+    let owner = SwarmStore::open_worker_store(&owner_path).await.unwrap();
+    let other = SwarmStore::open_worker_store(&other_path).await.unwrap();
+    assert!(owner.get_swarm("swarm-1").await.unwrap().is_some());
+    assert!(other.get_swarm("swarm-1").await.unwrap().is_none());
 }
 
 #[tokio::test]

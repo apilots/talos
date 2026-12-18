@@ -1,8 +1,8 @@
 //! Cross-turn Swarm resume, standing team reuse, and anti-spurious-wakeup tests.
 
 use talos_agent_api::{SystemNoticeContent, TimelineEventPayload};
+use talos_agent_store::swarm::AppendBoardPostParams;
 use talos_error::ErrorCode;
-use talos_store::swarm::AppendBoardPostParams;
 use talos_types::{
     SwarmBoardListRequest, SwarmBoardPostArgs, SwarmBoardPostKind, SwarmBudget, SwarmCancelRequest,
     SwarmConfirmRequest, SwarmControlResult, SwarmGetRequest, SwarmManagementAction,

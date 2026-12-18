@@ -9,9 +9,7 @@ use super::types::{
     not_found, parse_board_post_row, post_kind_str, post_outcome_str, AppendBoardPostParams,
     BoardListQuery,
 };
-use crate::sqlite_helpers::{
-    encode_json, non_negative_i64_as, opt_encode_json, with_write_tx, StorageTxQueryExt,
-};
+use talos_storage::{encode_json, non_negative_i64_as, opt_encode_json, StorageTxQueryExt};
 
 impl SwarmStore {
     /// Appends one immutable board post with an atomically allocated monotonic `seq`.
@@ -29,7 +27,7 @@ impl SwarmStore {
             .unwrap_or_default();
         let created = params.created_at.to_string();
         let wake = if params.wake_coordinator { "1" } else { "0" };
-        with_write_tx(&self.storage, async |tx| {
+        self.storage.with_write_tx(async |tx| {
             let bump = "UPDATE swarms SET latest_seq = latest_seq + 1, last_board_at = CAST(? AS INTEGER), coordinator_wakeup_pending = CASE WHEN ? = '1' THEN 1 ELSE coordinator_wakeup_pending END WHERE swarm_id = ? RETURNING latest_seq";
             let head_row = tx
                 .query_opt(bump, &[&created, wake, &params.swarm_id])

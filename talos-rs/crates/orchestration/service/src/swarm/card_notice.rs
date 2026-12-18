@@ -1,9 +1,9 @@
 //! Provider/admission guards, roster projection, and `SwarmCard` timeline notices.
 
 use talos_agent_api::{AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineSystemNotice};
+use talos_agent_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_types::{
     ModelSelection, SwarmCardNotice, SwarmMemberActivityState, SwarmMemberInfo, SwarmStatus,
     TalosTimelineNoticeLevel,

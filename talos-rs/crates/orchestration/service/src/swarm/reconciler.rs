@@ -3,9 +3,9 @@
 use std::sync::Weak;
 
 use talos_agent_api::{ActiveTurnState, AgentEventPayload};
+use talos_agent_store::swarm::{MemberStateUpdate, SwarmMemberRecord, SwarmRecord};
 use talos_error::{ErrorCode, TalosResult};
 use talos_guard_task::{GuardTask, GuardTaskContext};
-use talos_store::swarm::{MemberStateUpdate, SwarmMemberRecord, SwarmRecord};
 use talos_types::{SwarmBoardPost, SwarmBoardPostKind, SwarmMemberActivityState, SwarmStatus};
 
 use super::member_ops::now_ts;

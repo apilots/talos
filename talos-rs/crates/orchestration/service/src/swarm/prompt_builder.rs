@@ -1,6 +1,6 @@
 //! Bounded (`<= 10K` tokens) incremental Swarm board injection and stall target selection.
 
-use talos_store::swarm::{SwarmMemberRecord, SwarmRecord};
+use talos_agent_store::swarm::{SwarmMemberRecord, SwarmRecord};
 use talos_types::{
     SwarmBoardPost, SwarmBoardPostKind, SwarmBoardPostOutcome, SwarmMemberActivityState,
 };

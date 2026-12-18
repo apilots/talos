@@ -347,7 +347,7 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         session_id: &str,
-        swarm_store: &talos_store::swarm::SwarmStore,
+        swarm_store: &talos_agent_store::swarm::SwarmStore,
     ) -> TalosResult<SessionRecord> {
         let record = self.load_history_session(actor, session_id).await?;
         let SessionTreeIdentity::Subagent {

@@ -21,7 +21,7 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 
 ![业务流程：启动确认、Subagent 派生、看板唤醒与集成收口](assets/swarm-product-flow.svg)
 
-**执行边界**：一期只有与产品同进程的本机 Worker 执行 Swarm。它持有协调与恢复循环，复用现有 TurnService；没有内嵌 Worker 的 Server 只安装查询接口，不启动循环。指向其他 Worker 的会话暂不能启动或恢复 Swarm。此处不迁移既有 TurnService。
+**设计边界（#322 修复目标）**：一期限定一个 Worker，不限定部署方式。内嵌和独立 Worker 运行同一个 Swarm 模块；Server 仅鉴权、定位执行节点及转发。下文提到产品层持有 `SwarmService` 的内容是迁移前实现，不是验收目标。本次不迁移既有 TurnService，也不支持同一 Swarm 跨 Worker。
 
 一期只保留 **3 个核心概念**（不造刚性 `Task` DAG 状态机，一期暂不建 `TeamPreset` 表）：
 
@@ -38,9 +38,21 @@ Swarm 聚焦**同一任务内的横向并行吞吐与可审计协同**，与普�
 3. **双通道干预与面板观测**：主对话向 Coordinator 下达范围调整、停止或查看状态，源对话只显示紧凑的 Swarm 卡片（复用 `SystemNoticeContent`）；用户也可通过面板向单个成员直发消息（仅达目标 Subagent Session，**不进看板**）。Roster 显示状态/末帖/模型；Board 支持分页（`after_seq` / `before_seq`）、跳首尾、原地展开、按作者/接收人过滤与 Follow；待审批在面板聚合计数并支持直接跳转解决（`RespondUserAction`）。
 4. **证据化收口**：最终报告严格区分已验证完成、失败检查、跳过检查与未决阻塞，并引用实跑检查名称、计数与实测消耗。
 
-## 3. 模块化布局与最小侵入清单
+## 3. 执行所有权与接线（#322）
 
-![架构拓扑：独立 Swarm 模块与现有基础设施复用](assets/swarm-worker-topology.svg)
+| 层 | 持有与负责 | 不负责 |
+| --- | --- | --- |
+| Server / Gateway | 用户鉴权、Session 所属 Worker 解析、已注册 Worker 路由、对客户端返回 DTO / Timeline 投影 | 编排、预算、看板写入、唤醒、重试或取消决策 |
+| 执行 Worker | 同一个 Swarm 模块、Worker 本地持久状态、成员 Turn、看板、事件驱动恢复、取消确认 | 改变 Session 绑定、跨机拉起成员、依赖完整主会话历史 |
+| Harness | 现有 Turn 执行与 Tools 入口；Tools 调用本 Worker 模块 | Provider 自己实现 Swarm 协议、向 Server 发 Swarm 工具调用 |
+
+1. **入口走两种传输，执行只走一份代码。** 内嵌走进程内直调；独立 Worker 走既有经过授权的 Worker 控制通道。没连上或不支持即显式失败，不降级到 Server 或另一 Worker。按 `swarm_id` 的已有 API 仍须确定唯一归属：若需要 Server 索引，只保存可授权查找的 Swarm → Coordinator Session 路由引用，不放状态或消息正文；重试必须能找到同一个归属。
+2. **复用普通 Session / Turn 能力。** 把建成员 Session、Turn 提交与停止、原有用户审批、工作区隔离和 Timeline 写入收为窄接口。临时由现有 Session / Turn 组件提供基础操作，不能把拆任务、消息唤醒或结算再回调给 Server；独立 Worker 的普通元数据访问必须绑定该 Session 的所有权。
+3. **验收部署形态，不只验收调用成功。** 内嵌退出云端依赖后仍能执行；独立 Worker 测试应启动无内嵌 Worker 的 Server 并走真实的注册/转发链路。两种形态均校验开始与确认、成员事件唤醒、看板、审批或取消、重连后不重复启动，且状态落在拥有该 Swarm 的 Worker。拿另一个 Worker 或其他用户请求同一 Swarm 时拒绝，不隐式切换。
+
+![架构拓扑：内嵌与独立 Worker 的 Swarm 执行边界](assets/swarm-worker-topology.svg)
+
+### 迁移前布局（供核对现有调用点）
 
 ### 3.1 新增独立模块（高内聚、单一职责小文件）
 

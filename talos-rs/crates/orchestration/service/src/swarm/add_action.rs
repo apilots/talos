@@ -1,8 +1,8 @@
 //! `PlanPreview` and `Add` member spawning actions.
 
+use talos_agent_store::swarm::{AppendBoardPostParams, SwarmRecord};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_store::swarm::{AppendBoardPostParams, SwarmRecord};
 use talos_types::{
     AgentCaller, ModelSelection, SwarmBoardPostKind, SwarmBudget, SwarmControlResult,
     SwarmMemberActivityState, SwarmMemberRole, SwarmPlanMemberSpec, SwarmPlanPreview, SwarmStatus,

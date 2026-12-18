@@ -7,9 +7,9 @@
 
 use std::path::PathBuf;
 
+use talos_agent_store::swarm::{AddMemberParams, AppendBoardPostParams};
 use talos_error::TalosResult;
 use talos_store::session::SessionRecord;
-use talos_store::swarm::{AddMemberParams, AppendBoardPostParams};
 use talos_types::talos::SessionSource;
 use talos_types::{
     AgentPath, AgentTurnRef, ModelSelection, SessionConf, SwarmBoardPost, SwarmMemberActivityState,

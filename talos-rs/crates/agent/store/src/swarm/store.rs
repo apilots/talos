@@ -1,6 +1,8 @@
 //! Pure SQLite persistence for Swarms and Swarm members.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use sqlx::migrate::{Migration, MigrationType, Migrator};
 
 use talos_error::{TalosError, TalosResult};
 use talos_storage::{SqliteStorage, Storage, StorageTransaction};
@@ -12,16 +14,68 @@ use super::types::{
     AddMemberParams, CreateSwarmParams, CreateSwarmResult, MemberStateUpdate, ReopenSwarmParams,
     SwarmMemberRecord, SwarmRecord,
 };
-use crate::sqlite_helpers::{
-    encode_json, opt_encode_json, with_write_tx, StorageQueryExt, StorageTxQueryExt,
-};
+use talos_storage::{encode_json, opt_encode_json, StorageQueryExt, StorageTxQueryExt};
 
 #[derive(Clone)]
 pub struct SwarmStore {
     pub(super) storage: Arc<SqliteStorage>,
 }
 
+// Until the runtime cutover the product composition still uses these migrations.
+// Embed only the Swarm schema here, not the product migration set.
+static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| Migrator {
+    migrations: vec![
+        swarm_migration(
+            202612150001,
+            "swarm",
+            include_str!("../../../../../../conf/migrations/sqlite/202612150001_swarm.sql"),
+        ),
+        swarm_migration(
+            202612180001,
+            "swarm lifecycle",
+            include_str!(
+                "../../../../../../conf/migrations/sqlite/202612180001_swarm_lifecycle.sql"
+            ),
+        ),
+    ]
+    .into(),
+    ..Migrator::DEFAULT
+});
+
+fn swarm_migration(version: i64, description: &'static str, sql: &'static str) -> Migration {
+    Migration::new(
+        version,
+        description.into(),
+        MigrationType::Simple,
+        sql.into(),
+    )
+}
+
 impl SwarmStore {
+    /// Opens a database in the owning Worker's local namespace, never the Server's database.
+    /// The caller is responsible for resolving the namespace under the Worker runtime lease.
+    pub async fn open_worker_store(path: &std::path::Path) -> TalosResult<Self> {
+        let path = path
+            .to_str()
+            .ok_or_else(|| TalosError::internal("Invalid Swarm database path."))?;
+        let storage = Arc::new(SqliteStorage::new_with_max_connections(path, 4).await?);
+        MIGRATOR.run(storage.pool()).await.map_err(|error| {
+            TalosError::internal_with_source("Initialize Worker Swarm storage.", error)
+        })?;
+        Ok(Self::new(storage))
+    }
+
+    #[cfg(test)]
+    pub(super) async fn isolated_test_store() -> (Arc<SqliteStorage>, Self) {
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
+        MIGRATOR.run(storage.pool()).await.unwrap();
+        (storage.clone(), Self::new(storage))
+    }
+
     pub fn new(storage: Arc<SqliteStorage>) -> Self {
         Self { storage }
     }
@@ -31,7 +85,7 @@ impl SwarmStore {
         let max_conc = params.max_concurrency.max(1).to_string();
         let created_at = params.created_at.to_string();
         let baseline = params.coordinator_token_baseline.to_string();
-        with_write_tx(&self.storage, async |tx| {
+        self.storage.with_write_tx(async |tx| {
             let ins = "INSERT INTO swarms (swarm_id, user_id, coordinator_session_id, client_request_id, title, objective, plan_confirmed, status, max_concurrency, budget_json, created_at, coordinator_token_baseline) VALUES (?, ?, ?, ?, ?, ?, 0, 'pending_confirmation', ?, NULLIF(?, ''), ?, ?) ON CONFLICT(coordinator_session_id, client_request_id) DO NOTHING";
             let changed = tx
                 .execute(
@@ -134,7 +188,7 @@ impl SwarmStore {
 
     pub async fn confirm_plan(&self, swarm_id: &str) -> TalosResult<SwarmRecord> {
         let swarm_id = swarm_id.to_owned();
-        with_write_tx(&self.storage, async |tx| {
+        self.storage.with_write_tx(async |tx| {
                 tx.execute(
                     "UPDATE swarms SET plan_confirmed = 1, status = 'active' WHERE swarm_id = ? AND status = 'pending_confirmation' AND cancel_reason IS NULL AND plan_preview_json IS NOT NULL",
                     &[&swarm_id],
@@ -181,7 +235,7 @@ impl SwarmStore {
 
     pub async fn finish_cancel(&self, swarm_id: &str, now: i64) -> TalosResult<SwarmRecord> {
         let now = now.to_string();
-        with_write_tx(&self.storage, async |tx| {
+        self.storage.with_write_tx(async |tx| {
             tx.execute(
                 "INSERT INTO swarm_board_posts (swarm_id, seq, sender, recipients_json, kind, body, created_at)
                  SELECT swarm_id, latest_seq + 1, 'coordinator', ?, 'cancel', cancel_reason, ?
@@ -219,7 +273,7 @@ impl SwarmStore {
         params: ReopenSwarmParams,
         divider_body: Option<String>,
     ) -> TalosResult<(SwarmRecord, Option<SwarmBoardPost>)> {
-        with_write_tx(&self.storage, async |tx| {
+        self.storage.with_write_tx(async |tx| {
                 let row = tx
                     .query_opt("SELECT * FROM swarms WHERE swarm_id = ?", &[&params.swarm_id])
                     .await?
@@ -369,7 +423,7 @@ impl SwarmStore {
         let root = params.worktree_checkout_root.unwrap_or_default();
         let base = params.worktree_base_rev.unwrap_or_default();
         let created = params.created_at.to_string();
-        with_write_tx(&self.storage, async |tx| {
+        self.storage.with_write_tx(async |tx| {
                 let ins = "INSERT INTO swarm_members (swarm_id, member_name, session_id, agent_path, role, workspace_mode, worktree_checkout_root, worktree_base_rev, owned_paths_json, exclusions_json, activity_state, created_at) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?) ON CONFLICT DO NOTHING";
                 let changed = tx
                     .execute(

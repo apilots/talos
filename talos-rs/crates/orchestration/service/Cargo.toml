@@ -13,6 +13,7 @@ control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime
 [dependencies]
 talos-run-control.workspace = true
 talos-agent-api.workspace = true
+talos-agent-store.workspace = true
 talos-file-preview.workspace = true
 talos-logging = { workspace = true }
 async-trait = { workspace = true }
@@ -50,7 +51,6 @@ url = "2"
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
-talos-agent-store.workspace = true
 talos-agent.workspace = true
 talos-store = { workspace = true, features = ["test-support"] }
 talos-worker.workspace = true

@@ -1,8 +1,8 @@
 //! 0-token Stall Monitor and reconciler turn/board dispatch helpers.
 
+use talos_agent_store::swarm::{AppendBoardPostParams, BoardListQuery};
 use talos_error::{ErrorCode, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_store::swarm::{AppendBoardPostParams, BoardListQuery};
 use talos_types::{
     StartTurnResponse, SwarmBoardPost, SwarmBoardPostKind, SwarmBoardPostOutcome,
     SwarmMemberActivityState, SwarmStatus,
