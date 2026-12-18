@@ -277,7 +277,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 .file_resources(&params.context.session)
                 .is_err_and(|error| error.is_code(ErrorCode::PermissionDenied)));
             let note = if index == 1 { "initial" } else { "additional" };
-            worker.use_local_resources(move |_, _| {
+            worker.use_local_resources(move |_| {
                 Box::pin(async move {
                     Ok(crate::TalosWorkerResources {
                         attachment_reader: Arc::new(InvocationFile(note)),

@@ -141,11 +141,6 @@ impl WorkerAutomationStore {
         }
         Ok(())
     }
-
-    pub async fn has_loop_activation(&self, turn: &AgentTurnRef) -> TalosResult<bool> {
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM automation_definitions WHERE session_id=? AND activation_turn_id=?)")
-            .bind(&turn.session_id).bind(&turn.turn_id).fetch_one(&self.history.pool).await.map_err(database_error)
-    }
 }
 
 pub(super) async fn ensure_mode(

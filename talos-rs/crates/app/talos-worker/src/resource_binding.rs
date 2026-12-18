@@ -43,14 +43,9 @@ impl talos_agent::SessionHistoryReader for InvocationHistory {
     }
 }
 
-type LocalFiles = (
-    Arc<dyn agent_protocol::AttachmentReader>,
-    Arc<dyn talos_tools::ToolImageStore>,
-);
 type LocalResolver = Arc<
     dyn Fn(
             AgentSessionContext,
-            Option<LocalFiles>,
         ) -> talos_agent::AgentFuture<'static, TalosResult<TalosWorkerResources>>
         + Send
         + Sync,
@@ -143,11 +138,11 @@ impl ResourceBindings {
             .host
             .get()
             .and_then(std::sync::Weak::upgrade)
-            .map(|host| host.execution.file_owner(auth))
+            .map(|host| host.execution.authorized_account(auth))
             .transpose()?
             .flatten();
         let resources = if let Some(local) = local.filter(|_| owner.is_none()) {
-            local(context.clone(), None).await?
+            local(context.clone()).await?
         } else {
             let remote = self
                 .remote
@@ -180,7 +175,7 @@ impl ResourceBindings {
         self.install(auth, context, resources)
     }
 
-    pub(crate) async fn inherit(
+    pub(crate) fn inherit(
         &self,
         parent: &AgentSessionContext,
         auth: &NodeAuth,
@@ -194,25 +189,16 @@ impl ResourceBindings {
         {
             return Err(TalosError::authorization_denied());
         }
-        if let Some(owner) = lease_owner {
-            if bound.product.session_owner.as_deref() != Some(owner) {
-                return Err(TalosError::authorization_denied());
-            }
-            // A child can run before directory projection. Retain only the authorized
-            // file scope and account, while installing a distinct child invocation.
-            return self.install(auth, child, bound.product);
+        if lease_owner.is_some_and(|owner| bound.product.session_owner.as_deref() != Some(owner)) {
+            return Err(TalosError::authorization_denied());
         }
-        let local = self
-            .local
-            .read()
-            .expect("Worker resource lock poisoned")
-            .clone()
-            .ok_or_else(TalosError::authorization_denied)?;
-        let files = (
-            bound.product.attachment_reader,
-            bound.product.tool_image_store,
-        );
-        let product = local(child.clone(), Some(files)).await?;
+        // Children can run before directory projection. Keep the authorized
+        // file handles while installing a distinct child invocation.
+        let mut product = bound.product;
+        // Embedded children do not inherit the parent’s automation authority.
+        if lease_owner.is_none() {
+            product.session_owner = None;
+        }
         self.install(auth, child, product)
     }
 
@@ -353,7 +339,6 @@ impl TalosWorker {
         &self,
         resolver: impl Fn(
                 AgentSessionContext,
-                Option<LocalFiles>,
             ) -> talos_agent::AgentFuture<'static, TalosResult<TalosWorkerResources>>
             + Send
             + Sync
@@ -409,20 +394,16 @@ mod tests {
         let root = bindings.install(&auth, &parent, files.clone()).unwrap();
         assert!(bindings
             .inherit(&parent, &auth, &child, Some("other"))
-            .await
             .is_err());
         let _child = bindings
             .inherit(&parent, &auth, &child, Some("owner"))
-            .await
             .unwrap();
         drop(root);
         assert!(bindings
             .inherit(&parent, &auth, &grandchild, Some("owner"))
-            .await
             .is_err());
         let _grandchild = bindings
             .inherit(&child, &auth, &grandchild, Some("owner"))
-            .await
             .unwrap();
         let bound = bindings.bound(&grandchild).unwrap().product;
         assert!(Arc::ptr_eq(
@@ -448,7 +429,7 @@ mod tests {
         let bindings = ResourceBindings::new(Arc::new(
             crate::execution_history::WorkerExecutionHistory(store.clone()),
         ));
-        *bindings.local.write().unwrap() = Some(Arc::new(|_, _| {
+        *bindings.local.write().unwrap() = Some(Arc::new(|_| {
             Box::pin(async {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
@@ -644,13 +625,8 @@ mod tests {
             crate::execution_history::WorkerExecutionHistory(store),
         ));
         let expected = root.clone();
-        let expected_child = child.clone();
-        *bindings.local.write().unwrap() = Some(Arc::new(move |scope, files| {
-            if files.is_some() {
-                assert_eq!(scope, expected_child);
-            } else {
-                assert_eq!(scope, expected);
-            }
+        *bindings.local.write().unwrap() = Some(Arc::new(move |scope| {
+            assert_eq!(scope, expected);
             Box::pin(async {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
@@ -680,7 +656,6 @@ mod tests {
                 &child,
                 None,
             )
-            .await
             .unwrap();
         let resolve = bindings.resolver(Arc::new(talos_tools::ToolRegistry::default()));
         let tools = resolve(&root).unwrap().tool_executor;

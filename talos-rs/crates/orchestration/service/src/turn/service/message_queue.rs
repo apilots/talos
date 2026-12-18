@@ -8,15 +8,13 @@ use tokio::sync::broadcast;
 
 #[derive(Clone)]
 pub(crate) struct QueueRoute {
-    execution: AgentExecutionDriver,
     changed: broadcast::Sender<MessageQueueChangedNotification>,
     watching: Arc<Mutex<HashMap<String, bool>>>,
     revisions: Arc<Mutex<HashMap<String, u64>>>,
 }
 impl QueueRoute {
-    pub(super) fn new(execution: AgentExecutionDriver) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            execution,
             changed: broadcast::channel(128).0,
             watching: Default::default(),
             revisions: Default::default(),
@@ -24,26 +22,6 @@ impl QueueRoute {
     }
     pub(crate) fn subscribe_changed(&self) -> broadcast::Receiver<MessageQueueChangedNotification> {
         self.changed.subscribe()
-    }
-    async fn call(
-        &self,
-        session: &SessionRecord,
-        command: QueueCommand,
-    ) -> TalosResult<QueueReply> {
-        let id = &session.id;
-        let context = self
-            .execution
-            .sessions
-            .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
-            .await?;
-        let harness = self
-            .execution
-            .coordinator
-            .session_harness(&context.session)
-            .await?;
-        let reply = harness.message_queue(context, command).await?;
-        self.publish(id, reply.queue.revision);
-        Ok(reply)
     }
     fn publish(&self, id: &str, revision: u64) {
         let mut revisions = self.revisions.lock().expect("queue projection");
@@ -64,18 +42,33 @@ impl TurnService {
         if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
             self.import_before_admission(session).await?;
         }
-        let reply = self.message_queue.call(session, command).await?;
-        if reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty()) {
-            let scope = self
-                .execution
-                .sessions
-                .build_agent_session_context(session)
-                .await?;
-            if let Err(error) = self.execution.project_worker(&scope).await {
-                // A projection outage cannot undo acceptance or authorize a second enqueue.
+        let steer = matches!(command, QueueCommand::Steer { .. });
+        let id = &session.id;
+        let context = self
+            .execution
+            .sessions
+            .build_prepared_agent_context(session, AgentTurnRef::new(id, ""), None)
+            .await?;
+        let harness = self
+            .execution
+            .coordinator
+            .session_harness(&context.session)
+            .await?;
+        let scope = context.session.clone();
+        let reply = harness.message_queue(context, command).await?;
+        self.message_queue.publish(id, reply.queue.revision);
+        let observe = reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty());
+        if steer || observe {
+            let projection = self.execution.project_worker(&scope).await;
+            if observe {
+                self.observe_worker(session, reply.revision);
+            }
+            // A projection outage cannot undo acceptance or authorize a second enqueue.
+            if steer {
+                projection.map_err(agent_protocol::AgentAdmissionUnconfirmed::wrap)?;
+            } else if let Err(error) = projection {
                 talos_logging::report_error(&error);
             }
-            self.observe_worker(session, reply.revision);
         }
         Ok(reply)
     }
@@ -203,21 +196,6 @@ impl TurnService {
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     }
-    pub(crate) async fn start_queued_message(
-        &self,
-        session: SessionRecord,
-        message_id: Option<&str>,
-    ) -> TalosResult<StartTurnResponse> {
-        self.queue_command(
-            &session,
-            QueueCommand::Start {
-                message_id: message_id.map(str::to_owned),
-            },
-        )
-        .await?
-        .started
-        .ok_or_else(|| TalosError::internal("Missing queue admission receipt"))
-    }
     pub(crate) async fn steer_queued_message(
         &self,
         session: SessionRecord,
@@ -235,13 +213,8 @@ impl TurnService {
                     .map(super::super::agent_execution::command_identity),
             },
         )
-        .await?;
-        let scope = self
-            .execution
-            .sessions
-            .build_agent_session_context(&session)
-            .await?;
-        self.execution.project_worker(&scope).await
+        .await
+        .map(|_| ())
     }
 }
 

@@ -22,11 +22,6 @@ mod connect;
 #[path = "agent_desktop_rpc.rs"]
 mod desktop;
 
-/// Existing resource owners shared by TLS ingress and in-process Worker bindings.
-pub struct NodeResourceServices {
-    pub session_data: NodeSessionDataRpc,
-}
-
 pub struct NodeRpcServer {
     bind_address: SocketAddr,
     identity: (Vec<u8>, Vec<u8>),
@@ -46,9 +41,8 @@ impl NodeRpcServer {
         nodes: AgentNodeService,
         auth_service: Arc<dyn AuthService>,
         remote_publisher: RemoteNodePublisher,
-        resources: NodeResourceServices,
+        session_data: NodeSessionDataRpc,
     ) -> TalosResult<Self> {
-        let NodeResourceServices { session_data } = resources;
         let bind_address = config.bind_address.parse().map_err(|error| {
             TalosError::from_source(
                 ErrorCode::InvalidRequest,

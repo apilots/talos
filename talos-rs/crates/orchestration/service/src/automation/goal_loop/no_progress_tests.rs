@@ -58,18 +58,6 @@ async fn append_tool_call(
     }
     commit
 }
-async fn caller(store: &AutomationStore, identity: &AgentTurnRef) -> AgentCaller {
-    AgentCaller {
-        session_id: identity.session_id.clone(),
-        turn_id: identity.turn_id.clone(),
-        agent_id: store
-            .get_session_record(&identity.session_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .agent_id,
-    }
-}
 async fn settle_with_tools(
     service: &TalosService,
     store: &AutomationStore,

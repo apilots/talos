@@ -44,16 +44,6 @@ impl WorkerAutomationStore {
         Ok(())
     }
 
-    pub async fn bind_origin(
-        &self,
-        turn: &AgentTurnRef,
-        origin: &AutomationTurnOrigin,
-    ) -> TalosResult<()> {
-        let mut tx = self.writer(&turn.session_id).await?;
-        self.bind(&mut tx, turn, origin).await?;
-        tx.commit().await.map_err(database_error)
-    }
-
     pub async fn input_origin(
         &self,
         turn: &AgentTurnRef,

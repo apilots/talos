@@ -12,7 +12,7 @@ impl TalosService {
 
 pub(super) struct AutomationStore {
     product: Arc<DatabaseSessionStore>,
-    journal: Arc<talos_agent_store::WorkerExecutionStore>,
+    pub(super) journal: Arc<talos_agent_store::WorkerExecutionStore>,
     service: TalosService,
 }
 impl std::ops::Deref for AutomationStore {
@@ -25,12 +25,13 @@ impl AutomationStore {
     pub(super) fn automation_store(&self) -> talos_agent_store::WorkerAutomationStore {
         self.service.automation_worker().store()
     }
-    pub(super) async fn get_agent_active_turn(
-        &self,
-        id: &str,
-    ) -> TalosResult<Option<talos_store::session::AgentActiveTurnRecord>> {
-        self.service.turns.reconcile_worker_events(id).await?;
-        self.product.get_agent_active_turn(id).await
+    pub(super) async fn active_turn(&self) -> Option<talos_store::session::AgentActiveTurnRecord> {
+        self.service
+            .turns
+            .reconcile_worker_events("alice")
+            .await
+            .unwrap();
+        self.product.get_agent_active_turn("alice").await.unwrap()
     }
     pub(super) async fn project_test_events(
         &self,
@@ -56,11 +57,7 @@ impl AutomationStore {
 
 pub(super) async fn fixture_with_skills(
     skills: impl FnOnce(&TalosService) -> Arc<dyn AutomationSkillResolver>,
-) -> (
-    TalosService,
-    Arc<AutomationStore>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
-) {
+) -> (TalosService, Arc<AutomationStore>) {
     let (service, product, journal) = test_application_with_worker(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
@@ -108,8 +105,8 @@ pub(super) async fn fixture_with_skills(
     }
     let store = Arc::new(AutomationStore {
         product,
-        journal: journal.clone(),
+        journal,
         service: service.clone(),
     });
-    (service, store, journal)
+    (service, store)
 }

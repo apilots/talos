@@ -10,7 +10,7 @@ use talos_agent_api::{
 };
 use talos_error::ErrorCode;
 
-fn completed_message_events(
+pub(crate) fn completed_message_events(
     identity: &AgentTurnRef,
     message: &AgentMessage,
     after_sequence: u64,
@@ -167,6 +167,7 @@ pub(crate) async fn admit_turn_with_input(
                 }],
                 &checkpoint,
                 Some(AgentExecutionSettlement::Finished {
+                    missing_registration: None,
                     memory_usage: Vec::new(),
                     metrics: AgentRunMetrics::default(),
                 }),
@@ -360,6 +361,7 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
             events,
             &checkpoint,
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: Vec::new(),
                 metrics: checkpoint.metrics.clone(),
             }),

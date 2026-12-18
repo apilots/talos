@@ -154,7 +154,8 @@ impl WorkerAutomationStore {
             .bind(id).bind(kind).fetch_all(&self.history.pool).await.map_err(database_error)?;
         rows.iter().map(|body| decode(body)).collect()
     }
-    pub async fn goals(&self, id: &str) -> TalosResult<Vec<SessionGoal>> {
+    #[cfg(test)]
+    async fn goals(&self, id: &str) -> TalosResult<Vec<SessionGoal>> {
         self.definitions(id, "goal").await
     }
     pub async fn loops(&self, id: &str) -> TalosResult<Vec<SessionLoop>> {
@@ -222,4 +223,4 @@ pub(super) use definitions::admit;
 mod receipts;
 #[cfg(test)]
 mod tests;
-pub(super) use receipts::{explicit, queue_settlement};
+pub(super) use receipts::missing_registration;

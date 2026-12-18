@@ -6,17 +6,9 @@ use talos_types::{FileScope, FileUpdateRequest, FileUploadRequest};
 async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
     let home = tempfile::tempdir().unwrap();
     let config = config(home.path());
-    let catalog = talos_store::in_memory_storage_with_max_connections(3)
-        .await
-        .unwrap();
-    let projects = Arc::new(
-        talos_store::project::StorageProjectStore::new(catalog.clone())
-            .await
-            .unwrap(),
-    );
     let mut settings = config.read().unwrap().clone();
     settings.apply_derived_paths();
-    let files = crate::manager::files::FileService::open(&settings, &catalog, projects)
+    let files = crate::manager::files::FileService::open_standalone(&settings)
         .await
         .unwrap();
     let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))

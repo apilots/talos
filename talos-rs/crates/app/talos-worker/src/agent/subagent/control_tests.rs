@@ -175,10 +175,26 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     .unwrap()
     .outcome;
     assert!(matches!(outcome,SubagentOutcome::Interrupted{turn_id} if turn_id=="next"));
+    stop_parent(client, &caller).await;
+}
+
+async fn stop_parent(client: Arc<dyn agent_protocol::AgentHarness>, caller: &AgentCaller) {
     client
         .interrupt(interrupt_params(caller.turn_ref()))
         .await
         .unwrap();
+}
+
+async fn child_scope(
+    service: &SubagentService,
+    child: &SubagentRef,
+) -> agent_protocol::AgentSessionContext {
+    service
+        .store
+        .session_scope(&child.session_id)
+        .await
+        .unwrap()
+        .unwrap()
 }
 
 fn spawn_request(caller: &AgentCaller, name: &str) -> SpawnSubagentRequest {
@@ -270,12 +286,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
     .await
     .unwrap();
     assert_eq!(sent.turn, first.turn);
-    let scope = service
-        .store
-        .session_scope(&first.subagent.session_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let scope = child_scope(&service, &first.subagent).await;
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while !_host
             .execution
@@ -300,10 +311,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
         matches!(next.outcome,SubagentOutcome::Running{turn_id} if turn_id!=first.turn.turn_id)
     );
     interrupt_child(&service, &caller, &first.subagent).await;
-    client
-        .interrupt(interrupt_params(caller.turn_ref()))
-        .await
-        .unwrap();
+    stop_parent(client, &caller).await;
     assert!(
         AgentControl::spawn(&service, spawn_request(&caller, "stale"))
             .await
@@ -342,10 +350,7 @@ async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
         .await
         .unwrap();
     interrupt_child(&service, &caller, &second.subagent).await;
-    client
-        .interrupt(interrupt_params(caller.turn_ref()))
-        .await
-        .unwrap();
+    stop_parent(client, &caller).await;
 }
 
 #[tokio::test]
@@ -363,27 +368,13 @@ async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
         session: scope,
         ..service.clone()
     };
-    let review = nested_service(
-        service
-            .store
-            .session_scope(&first.subagent.session_id)
-            .await
-            .unwrap()
-            .unwrap(),
-    );
+    let review = nested_service(child_scope(&service, &first.subagent).await);
     let second = AgentControl::spawn(&review, spawn_request(&nested(&first), "analysis"))
         .await
         .unwrap();
     assert_eq!(second.subagent.parent, first.turn);
     assert_eq!(second.subagent.path.as_str(), "/root/review/analysis");
-    let analysis = nested_service(
-        service
-            .store
-            .session_scope(&second.subagent.session_id)
-            .await
-            .unwrap()
-            .unwrap(),
-    );
+    let analysis = nested_service(child_scope(&service, &second.subagent).await);
     assert!(
         AgentControl::spawn(&analysis, spawn_request(&nested(&second), "too_deep"))
             .await
@@ -392,10 +383,7 @@ async fn child_spawn_supports_recursive_child_parent_and_enforces_depth() {
     );
     interrupt_child(&service, &caller, &second.subagent).await;
     interrupt_child(&service, &caller, &first.subagent).await;
-    client
-        .interrupt(interrupt_params(caller.turn_ref()))
-        .await
-        .unwrap();
+    stop_parent(client, &caller).await;
 }
 
 #[tokio::test]
@@ -429,10 +417,7 @@ async fn child_input_admission_survives_provider_rejection() {
     assert!(
         matches!(snapshot.outcome,SubagentOutcome::Failed{error,..} if error=="fake Provider rejected input")
     );
-    client
-        .interrupt(interrupt_params(caller.turn_ref()))
-        .await
-        .unwrap();
+    stop_parent(client, &caller).await;
 }
 
 #[tokio::test]
@@ -474,8 +459,5 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         .await
         .unwrap()
         .is_none());
-    client
-        .interrupt(interrupt_params(caller.turn_ref()))
-        .await
-        .unwrap();
+    stop_parent(client, &caller).await;
 }

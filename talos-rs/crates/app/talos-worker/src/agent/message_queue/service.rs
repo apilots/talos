@@ -2,11 +2,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, RwLock};
 
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{AgentUserInput, MessageQueue, MessageQueueChangedNotification, QueuedMessage};
-use tokio::sync::broadcast;
+use talos_types::{AgentUserInput, MessageQueue, QueuedMessage};
 use uuid::Uuid;
-
-const CHANGED_CHANNEL_CAPACITY: usize = 128;
 
 #[derive(Default)]
 struct SessionMessageQueue {
@@ -18,14 +15,13 @@ struct SessionMessageQueue {
 struct SessionMessageQueueInner {
     queues: RwLock<HashMap<String, Arc<Mutex<SessionMessageQueue>>>>,
     max_messages: u32,
-    changed_tx: broadcast::Sender<MessageQueueChangedNotification>,
 }
 
 /// Owns bounded, process-local message queues isolated by session.
 ///
 /// Callers validate session access and user input before mutation. This service
-/// owns FIFO order, capacity, revisions, mutation conflicts, and live change
-/// signals. It does not start turns, persist messages, or manage connections.
+/// owns FIFO order, capacity, revisions and mutation conflicts.
+/// It does not start turns, persist messages, or manage connections.
 #[derive(Clone)]
 pub struct SessionMessageQueueService {
     inner: Arc<SessionMessageQueueInner>,
@@ -39,9 +35,6 @@ pub(crate) struct MessageQueueReservation {
 }
 
 impl MessageQueueReservation {
-    pub(crate) fn session_id(&self) -> &str {
-        &self.session_id
-    }
     pub(crate) fn source(&self) -> &talos_types::QueuedMessageSource {
         &self.source
     }
@@ -66,7 +59,6 @@ impl SessionMessageQueueService {
             inner: Arc::new(SessionMessageQueueInner {
                 queues: RwLock::new(HashMap::new()),
                 max_messages,
-                changed_tx: broadcast::channel(CHANGED_CHANNEL_CAPACITY).0,
             }),
         })
     }
@@ -77,10 +69,6 @@ impl SessionMessageQueueService {
                 .values()
                 .any(|queue| queue.lock().map_or(true, |q| !q.messages.is_empty()))
         })
-    }
-
-    pub fn subscribe_changed(&self) -> broadcast::Receiver<MessageQueueChangedNotification> {
-        self.inner.changed_tx.subscribe()
     }
 
     pub fn add(&self, session_id: &str, input: AgentUserInput) -> TalosResult<MessageQueue> {
@@ -132,7 +120,6 @@ impl SessionMessageQueueService {
                 queue.messages.insert(index,message);
             } else { queue.messages.push_back(message); }
             queue.revision = revision;
-            self.publish_changed(session_id, revision);
             Ok(self.snapshot(queue))
         })?
         .ok_or_else(|| TalosError::internal("create queue access returned no session queue"))
@@ -163,7 +150,6 @@ impl SessionMessageQueueService {
             let revision = next_revision(queue.revision)?;
             queue.messages[index].input = input;
             queue.revision = revision;
-            self.publish_changed(session_id, revision);
             Ok(self.snapshot(queue))
         })
     }
@@ -175,7 +161,6 @@ impl SessionMessageQueueService {
             let revision = next_revision(queue.revision)?;
             queue.messages.remove(index);
             queue.revision = revision;
-            self.publish_changed(session_id, revision);
             Ok(self.snapshot(queue))
         })
     }
@@ -262,7 +247,6 @@ impl SessionMessageQueueService {
                 })
                 .collect();
             queue.revision = revision;
-            self.publish_changed(session_id, revision);
             Ok(self.snapshot(queue))
         })?
         .ok_or_else(|| message_not_found(session_id, "queue"))
@@ -285,16 +269,24 @@ impl SessionMessageQueueService {
         })
     }
 
-    pub(crate) fn reserve_front(
+    /// Automatic dispatch yields to a busy or replaced front. Explicit starts report conflicts.
+    pub(super) fn reserve_front(
         &self,
         session_id: &str,
+        automatic_source: Option<&talos_types::QueuedMessageSource>,
     ) -> TalosResult<Option<MessageQueueReservation>> {
         Ok(self
             .with_queue(session_id, QueueAccess::Existing, |queue| {
                 let Some(message) = queue.messages.front() else {
                     return Ok(None);
                 };
-                ensure_not_busy(queue, &message.id)?;
+                if let Some(source) = automatic_source {
+                    if &message.source != source || queue.busy_message_ids.contains(&message.id) {
+                        return Ok(None);
+                    }
+                } else {
+                    ensure_not_busy(queue, &message.id)?;
+                }
                 let reservation = MessageQueueReservation {
                     session_id: session_id.to_string(),
                     message_id: message.id.clone(),
@@ -317,6 +309,18 @@ impl SessionMessageQueueService {
         Ok(())
     }
 
+    pub(super) fn finish_dispatch(
+        &self,
+        reservation: MessageQueueReservation,
+        result: &TalosResult<talos_types::StartTurnResponse>,
+    ) -> TalosResult<()> {
+        if result.is_ok() {
+            self.acknowledge_admission(&reservation.session_id, &reservation.message_id)
+        } else {
+            self.release(reservation)
+        }
+    }
+
     pub(crate) fn commit(&self, reservation: MessageQueueReservation) -> TalosResult<MessageQueue> {
         let session_id = reservation.session_id;
         let message_id = reservation.message_id;
@@ -336,7 +340,6 @@ impl SessionMessageQueueService {
             queue.busy_message_ids.remove(&message_id);
             queue.messages.remove(index);
             queue.revision = revision;
-            self.publish_changed(&session_id, revision);
             Ok(self.snapshot(queue))
         })
     }
@@ -353,7 +356,6 @@ impl SessionMessageQueueService {
                 queue.messages.remove(index);
                 queue.busy_message_ids.remove(message_id);
                 queue.revision = revision;
-                self.publish_changed(session, revision);
             }
             Ok(())
         })?;
@@ -371,7 +373,7 @@ impl SessionMessageQueueService {
         self.with_queue(session_id,QueueAccess::Existing,|queue| {
             let before=queue.messages.len();
             queue.messages.retain(|m|!matches!(&m.source,talos_types::QueuedMessageSource::Loop{loop_id:id,..} if id==loop_id) || queue.busy_message_ids.contains(&m.id));
-            if queue.messages.len()!=before { queue.revision=next_revision(queue.revision)?; self.publish_changed(session_id,queue.revision); }
+            if queue.messages.len()!=before { queue.revision=next_revision(queue.revision)?; }
             Ok(())
         })?;
         Ok(())
@@ -456,13 +458,6 @@ impl SessionMessageQueueService {
             max_messages: self.inner.max_messages,
             messages: Vec::new(),
         }
-    }
-
-    fn publish_changed(&self, session_id: &str, revision: u64) {
-        let _ = self.inner.changed_tx.send(MessageQueueChangedNotification {
-            session_id: session_id.to_string(),
-            revision,
-        });
     }
 }
 

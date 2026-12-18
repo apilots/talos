@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use agent_protocol::CreateNodeRequest;
 use talos_auth::{AuthService, RequestIdentity};
-use talos_base::{NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher};
+use talos_base::{NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher};
 use talos_config::AgentNodeControlConfig;
 use talos_coordinator::{AgentCoordinator, CoordinatorImpl};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -338,7 +338,7 @@ fn control_server(
             sessions.automation_store(),
         )
         .unwrap(),
-        NodeResourceServices { session_data },
+        session_data,
     )
     .unwrap()
 }

@@ -82,6 +82,7 @@ async fn finish(
             vec![event],
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 metrics: reducer.checkpoint().metrics.clone(),
                 memory_usage: vec![],
             }),

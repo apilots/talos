@@ -225,24 +225,7 @@ impl TurnService {
                 (self.base_config.agent.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
             )),
         };
-        let mut reservation = self.execution.reserve_command(params.clone()).await?;
-        if matches!(reservation, IdempotencyReservation::InProgress) {
-            if let Some(session) = self
-                .execution
-                .sessions
-                .load_record(&request.identity.session_id)
-                .await?
-            {
-                let scope = self
-                    .execution
-                    .sessions
-                    .build_agent_session_context(&session)
-                    .await?;
-                self.execution.project_worker(&scope).await?;
-                reservation = self.execution.reserve_command(params).await?;
-            }
-        }
-        match reservation {
+        match self.execution.reserve_command(params).await? {
             IdempotencyReservation::Reserved(lease) => Ok(TurnInputReservation::Ready {
                 request_id: lease.request_id.clone(),
                 message_id: lease.message_id.clone(),
@@ -259,19 +242,6 @@ impl TurnService {
     }
 
     async fn require_running_turn(&self, identity: &AgentTurnRef) -> TalosResult<()> {
-        if let Some(record) = self
-            .execution
-            .sessions
-            .load_record(&identity.session_id)
-            .await?
-        {
-            let scope = self
-                .execution
-                .sessions
-                .build_agent_session_context(&record)
-                .await?;
-            self.execution.project_worker(&scope).await?;
-        }
         let active = self.canonical_active_turn(&identity.session_id).await?;
         if matches!(
             active,

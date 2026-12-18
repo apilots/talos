@@ -257,7 +257,7 @@ pub(super) async fn start_server_after_startup(
                 nodes.clone(),
                 runtime.auth_service.clone(),
                 runtime.remote_publisher.clone(),
-                agent_node_rpc::NodeResourceServices { session_data },
+                session_data,
             )
             .and_then(|server| {
                 let server = match &runtime.worker_rpc {

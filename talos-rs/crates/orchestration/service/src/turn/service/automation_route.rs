@@ -100,26 +100,6 @@ impl TurnService {
         }
         Ok(())
     }
-
-    pub(crate) async fn automation_notice(
-        &self,
-        session: &SessionRecord,
-        turn: &AgentTurnRef,
-    ) -> TalosResult<Option<talos_types::AutomationMode>> {
-        if !matches!(
-            session.tree_identity,
-            talos_types::SessionTreeIdentity::Primary
-        ) {
-            return Ok(None);
-        }
-        let Some(route) = self.automation.get() else {
-            return Ok(None);
-        };
-        Ok(route
-            .request(session, Action::Notice(turn.clone()))
-            .await?
-            .notice)
-    }
 }
 
 impl AutomationRoute {

@@ -54,7 +54,7 @@ impl AutomationWorker {
     pub fn store(&self) -> WorkerAutomationStore {
         self.policy().store.clone()
     }
-    pub async fn context(&self, id: &str) -> TalosResult<AgentContext> {
+    async fn context(&self, id: &str) -> TalosResult<AgentContext> {
         self.store()
             .binding(id)
             .await?
@@ -101,16 +101,22 @@ impl AutomationWorker {
     ) -> TalosResult<Option<AutomationMode>> {
         let id = &event.identity.session_id;
         let _gate = self.policy().lock(id).await;
-        let notice = match self
-            .policy()
+        self.policy()
             .settle_locked(&self.context(id).await?, event, metrics)
-            .await?
-        {
-            AutomationSettlement::Applied => None,
-            AutomationSettlement::MissingRegistration(mode) => Some(mode),
-        };
-        self.store().mark_settled(event, notice).await?;
-        Ok(notice)
+            .await?;
+        self.store().mark_settled(event).await?;
+        Ok(
+            match self.policy().execution.settlement(&event.identity).await? {
+                Some((
+                    saved,
+                    agent_protocol::AgentExecutionSettlement::Finished {
+                        missing_registration,
+                        ..
+                    },
+                )) if saved.sequence == event.sequence => missing_registration,
+                _ => None,
+            },
+        )
     }
     pub async fn scan(
         &self,

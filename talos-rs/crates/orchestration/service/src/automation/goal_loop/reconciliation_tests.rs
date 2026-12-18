@@ -98,28 +98,21 @@ async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
 async fn concurrent_reads_leave_idle_goal_to_one_worker_admission() {
     for entry in ENTRIES {
         let (service, store) = fixture().await;
-        store
-            .automation_store()
-            .create_goal(&goal("g", "alice", GoalStatus::Active), None)
-            .await
-            .unwrap();
+        let db = store.automation_store();
+        let definition = goal("g", "alice", GoalStatus::Active);
+        let due = definition.created_at + AUTOMATION_INITIAL_DELAY_SECONDS;
+        db.create_goal(&definition, None).await.unwrap();
+        let worker = service.automation_worker();
+        worker.scan_all(due - 1).await.unwrap();
+        assert!(store.active_turn().await.is_none());
         // Two reconnect requests can observe the same idle boundary; original
         // admission still owns the single durable Turn.
         tokio::join!(read_goal(&service, entry), read_goal(&service, entry));
-        assert!(store
-            .get_agent_active_turn("alice")
-            .await
-            .unwrap()
-            .is_none());
-        service
-            .automation_worker()
-            .scan_all(chrono::Utc::now().timestamp())
-            .await
-            .unwrap();
+        assert!(store.active_turn().await.is_none());
+        worker.scan_all(due).await.unwrap();
         let first = store
-            .get_agent_active_turn("alice")
+            .active_turn()
             .await
-            .unwrap()
             .expect("known idle Goal should resume work");
         assert_eq!(
             store
@@ -132,22 +125,15 @@ async fn concurrent_reads_leave_idle_goal_to_one_worker_admission() {
                 objective_revision: 1,
             })
         );
+        worker.scan_all(due + 1).await.unwrap();
+        assert_eq!(store.active_turn().await.unwrap().identity, first.identity);
         for again in ENTRIES {
             read_goal(&service, again).await;
-            assert_eq!(
-                store
-                    .get_agent_active_turn("alice")
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .identity,
-                first.identity
-            );
+            assert_eq!(store.active_turn().await.unwrap().identity, first.identity);
         }
         assert_eq!(started_turns(&store).await, 1);
-        assert_eq!(
-            store.automation_store().goal("g").await.unwrap().status,
-            GoalStatus::Active
-        );
+        let active = db.goal("g").await.unwrap();
+        assert_eq!(active.status, GoalStatus::Active);
+        assert_eq!(active.latest_turn_id, Some(first.identity.turn_id));
     }
 }

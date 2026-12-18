@@ -1,8 +1,7 @@
 //! Commands for a bound Session's durable Goal and Loop owner.
 use talos_types::{
-    AgentTurnRef, AutomationAction, AutomationControlResult, AutomationInputOrigin,
-    AutomationListRequest, AutomationListResponse, AutomationMode, LoopWakeDecision,
-    SessionAutomationSnapshot, SessionGoal, SessionLoop,
+    AutomationAction, AutomationControlResult, AutomationInputOrigin, AutomationListRequest,
+    AutomationListResponse, LoopWakeDecision, SessionAutomationSnapshot, SessionGoal, SessionLoop,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,7 +37,6 @@ pub enum WorkerAutomationAction {
     List(AutomationListRequest),
     Import(AutomationImport),
     Watch(u64),
-    Notice(AgentTurnRef),
     Select,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,5 +45,4 @@ pub struct WorkerAutomationReply {
     pub result: Option<AutomationControlResult>,
     pub list: Option<AutomationListResponse>,
     pub revision: u64,
-    pub notice: Option<AutomationMode>,
 }

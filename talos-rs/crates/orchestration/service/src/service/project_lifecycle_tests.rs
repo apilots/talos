@@ -21,41 +21,42 @@ async fn project_delete_is_blocked_until_owned_files_are_removed() {
         .files
         .upload(
             &actor,
-            talos_types::FileUploadRequest {
-                filename: "image.png".to_string(),
-                scope: talos_types::FileScope::Project {
-                    project_id: project.project_id.clone(),
-                },
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
-            Box::pin(stream::iter([Ok(Bytes::from_static(
-                b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
-            ))])),
+            project_upload(&project.project_id),
+            Box::pin(stream::iter([Ok(Bytes::from_static(b"# report"))])),
         )
         .await
         .unwrap();
+    assert_project_deletion(&service, &actor, &project.project_id, uploaded.file.file_id).await;
+}
 
-    let conflict = service
-        .delete_project(&actor, &project.project_id)
+fn project_upload(id: &str) -> talos_types::FileUploadRequest {
+    talos_types::FileUploadRequest {
+        filename: "report.md".into(),
+        scope: talos_types::FileScope::Project {
+            project_id: id.into(),
+        },
+        tags: vec![],
+        metadata: Default::default(),
+    }
+}
+
+async fn assert_project_deletion(
+    service: &TalosService,
+    actor: &Actor,
+    project_id: &str,
+    file_id: String,
+) {
+    assert!(service
+        .delete_project(actor, project_id)
         .await
-        .unwrap_err();
-    assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
-
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
     service
         .files
-        .delete(
-            &actor,
-            talos_types::FileDeleteRequest {
-                file_id: uploaded.file.file_id,
-            },
-        )
+        .delete(actor, talos_types::FileDeleteRequest { file_id })
         .await
         .unwrap();
-    service
-        .delete_project(&actor, &project.project_id)
-        .await
-        .unwrap();
+    service.delete_project(actor, project_id).await.unwrap();
 }
 
 async fn registered_node(service: &TalosService, actor: &Actor) -> String {
@@ -229,7 +230,7 @@ async fn remote_files() -> (
     )
     .await;
     let routes = Arc::new(talos_store::file::FileRoutes::new(&storage));
-    let service = service.with_file_routes(routes.clone());
+    let service = service.with_file_routes(routes);
     let actor = Actor::regular("member-user");
     let remote = registered_node(&service, &actor).await;
 
@@ -245,19 +246,12 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         .create_project_on_node("remote", home.path(), &actor.user_id, &remote)
         .await
         .unwrap();
-    let scope = talos_types::FileScope::Project {
-        project_id: project.project_id.clone(),
-    };
+    let request = project_upload(&project.project_id);
+    let scope = request.scope.clone();
     let data = Bytes::from(vec![
         b'x';
         agent_protocol::managed_files::FILE_CHUNK_BYTES + 1
     ]);
-    let request = talos_types::FileUploadRequest {
-        filename: "report.md".into(),
-        scope: scope.clone(),
-        tags: vec![],
-        metadata: Default::default(),
-    };
     let mut elsewhere = actor.clone();
     elsewhere.selected_computer = Some("embedded".into());
     assert!(service
@@ -302,25 +296,7 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         .await
         .unwrap();
     assert_eq!(content.bytes, data);
-    assert!(service
-        .delete_project(&actor, &project.project_id)
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::Conflict));
-    service
-        .files
-        .delete(
-            &actor,
-            talos_types::FileDeleteRequest {
-                file_id: uploaded.file_id,
-            },
-        )
-        .await
-        .unwrap();
-    service
-        .delete_project(&actor, &project.project_id)
-        .await
-        .unwrap();
+    assert_project_deletion(&service, &actor, &project.project_id, uploaded.file_id).await;
 }
 
 #[tokio::test]

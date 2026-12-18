@@ -313,16 +313,17 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     .await
     .unwrap();
     worker.use_local_resources({
-        let data = crate::agent_node_resources_rpc::NodeSessionDataRpc::local(
-            sessions.clone(),
-            file_service.clone(),
-        );
+        let sessions = sessions.clone();
         let files = file_service.clone();
-        move |context, _| {
-            let data = data.clone();
+        move |context| {
+            let sessions = sessions.clone();
             let files = files.clone();
             Box::pin(async move {
-                data.authorize_local_session(&context).await?;
+                crate::agent_node_resources_rpc::authorize_local_session(
+                    sessions.as_ref(),
+                    &context,
+                )
+                .await?;
                 Ok(talos_worker::TalosWorkerResources {
                     attachment_reader: files.clone(),
                     tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
@@ -829,6 +830,7 @@ async fn seed_worker_turn(
                 metrics: Default::default(),
             },
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

@@ -3,17 +3,23 @@ use super::*;
 use crate::execution::turn::RecordRange;
 use talos_types::AutomationMode;
 
-pub(in crate::execution) fn explicit(command: &agent_protocol::AgentExecutionCommand) -> bool {
+pub(in crate::execution) fn missing_registration(
+    command: agent_protocol::AgentExecutionCommand,
+    loop_created: bool,
+) -> Option<AutomationMode> {
     let agent_protocol::AgentExecutionCommand::Run { params } = command else {
-        return false;
+        return None;
     };
+    if !matches!(params.context.tree_identity, SessionTreeIdentity::Primary) {
+        return None;
+    }
     let input = AgentUserInput {
         content: params
             .input
             .blocks
-            .iter()
-            .filter_map(|block| match &block.content {
-                AgentMessageBlockContent::UserContent(content) => Some(content.clone()),
+            .into_iter()
+            .filter_map(|block| match block.content {
+                AgentMessageBlockContent::UserContent(content) => Some(content),
                 _ => None,
             })
             .collect(),
@@ -21,19 +27,7 @@ pub(in crate::execution) fn explicit(command: &agent_protocol::AgentExecutionCom
     talos_types::explicit_automation_mode(&input)
         .ok()
         .flatten()
-        .is_some()
-}
-
-pub(in crate::execution) async fn queue_settlement(
-    tx: &mut Transaction<'_, Sqlite>,
-    offset: i64,
-) -> TalosResult<()> {
-    sqlx::query("UPDATE agent_events AS e SET automation_pending=1 WHERE event_offset=?
-        AND (EXISTS (SELECT 1 FROM turn_admissions a WHERE a.session_id=e.session_id AND a.generation=e.generation AND a.turn_id=e.turn_id
-            AND (a.activated_goal_json IS NOT NULL OR a.explicit_automation=1 OR json_extract(a.request_json,'$.params.automation_origin') IS NOT NULL))
-          OR EXISTS (SELECT 1 FROM automation_definitions d WHERE d.session_id=e.session_id AND d.activation_turn_id=e.turn_id))")
-        .bind(offset).execute(&mut **tx).await.map_err(database_error)?;
-    Ok(())
+        .filter(|mode| *mode != AutomationMode::Loop || !loop_created)
 }
 
 impl WorkerAutomationStore {
@@ -55,20 +49,10 @@ impl WorkerAutomationStore {
         Ok(events)
     }
 
-    pub async fn mark_settled(
-        &self,
-        event: &AgentEvent,
-        notice: Option<AutomationMode>,
-    ) -> TalosResult<()> {
-        sqlx::query("UPDATE agent_events SET automation_pending=0,automation_notice=? WHERE session_id=? AND turn_id=? AND sequence=? AND automation_pending=1")
-            .bind(notice.as_ref().map(encode).transpose()?).bind(&event.identity.session_id).bind(&event.identity.turn_id)
+    pub async fn mark_settled(&self, event: &AgentEvent) -> TalosResult<()> {
+        sqlx::query("UPDATE agent_events SET automation_pending=0 WHERE session_id=? AND turn_id=? AND sequence=? AND automation_pending=1")
+            .bind(&event.identity.session_id).bind(&event.identity.turn_id)
             .bind(event.sequence as i64).execute(&self.history.pool).await.map_err(database_error)?;
         Ok(())
-    }
-
-    pub async fn notice(&self, turn: &AgentTurnRef) -> TalosResult<Option<AutomationMode>> {
-        let raw:Option<String>=sqlx::query_scalar("SELECT automation_notice FROM agent_events WHERE session_id=? AND turn_id=? AND automation_notice IS NOT NULL ORDER BY sequence DESC LIMIT 1")
-            .bind(&turn.session_id).bind(&turn.turn_id).fetch_optional(&self.history.pool).await.map_err(database_error)?;
-        raw.as_deref().map(decode).transpose()
     }
 }

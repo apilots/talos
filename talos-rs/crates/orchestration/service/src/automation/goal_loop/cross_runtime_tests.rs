@@ -19,74 +19,45 @@ impl AutomationSkillResolver for ConcurrentSkills {
 #[tokio::test]
 async fn independent_runtime_queues_share_one_durable_deadline_claim() {
     let (service, store) = fixture().await;
-    let session = store.get_session_record("alice").await.unwrap().unwrap();
+    let db = store.automation_store();
     let now = chrono::Utc::now().timestamp();
-    let task = SessionLoop {
-        id: "shared-deadline".into(),
-        session_id: session.id.clone(),
-        prompt: "Check the build".into(),
-        schedule: LoopSchedule::FixedInterval { minutes: 1 },
-        config_revision: 1,
-        status: LoopStatus::Active,
-        stop_reason: None,
-        reason: None,
-        next_due_at: Some(now - 1),
-        latest_turn_id: None,
-        created_at: now - AUTOMATION_INITIAL_DELAY_SECONDS - 1,
-        updated_at: now - AUTOMATION_INITIAL_DELAY_SECONDS - 1,
-    };
-    store.automation_store().create_loop(&task).await.unwrap();
+    let task = due_loop("shared-deadline", Some(now - 1), now);
+    db.create_loop(&task).await.unwrap();
     let skills = Arc::new(ConcurrentSkills(tokio::sync::Barrier::new(2)));
     let owner = |queue| service.automation_worker().sibling(queue, skills.clone());
-    let first_queue = fixture().await.0.message_queue.clone();
-    let second_queue = fixture().await.0.message_queue.clone();
+    let first_queue = crate::SessionMessageQueueService::new(10).unwrap();
+    let second_queue = crate::SessionMessageQueueService::new(10).unwrap();
     let first = owner(first_queue.clone());
     let second = owner(second_queue.clone());
     let (left, right) = tokio::join!(
-        first.scan(&session.id, now, None),
-        second.scan(&session.id, now, None)
+        first.scan("alice", now, None),
+        second.scan("alice", now, None)
     );
     left.unwrap();
     right.unwrap();
-    let queued = first_queue.list(&session.id).unwrap().messages.len()
-        + second_queue.list(&session.id).unwrap().messages.len();
+    let queued = first_queue.list("alice").unwrap().messages.len()
+        + second_queue.list("alice").unwrap().messages.len();
     assert_eq!(queued, 1);
-    assert_eq!(
-        store
-            .automation_store()
-            .loop_task(&task.id)
-            .await
-            .unwrap()
-            .next_due_at,
-        None
-    );
+    assert_eq!(db.loop_task(&task.id).await.unwrap().next_due_at, None);
 }
 
-fn due_loop(id: &str, session: &str, next_due_at: Option<i64>, now: i64) -> SessionLoop {
+fn due_loop(id: &str, next_due_at: Option<i64>, now: i64) -> SessionLoop {
+    let created_at = now - AUTOMATION_INITIAL_DELAY_SECONDS - 1;
     SessionLoop {
-        id: id.into(),
-        session_id: session.into(),
-        prompt: "Check the build".into(),
-        schedule: LoopSchedule::FixedInterval { minutes: 2 },
-        config_revision: 1,
-        status: LoopStatus::Active,
-        stop_reason: None,
-        reason: None,
         next_due_at,
-        latest_turn_id: None,
-        created_at: now - AUTOMATION_INITIAL_DELAY_SECONDS - 1,
-        updated_at: now - AUTOMATION_INITIAL_DELAY_SECONDS - 1,
+        created_at,
+        updated_at: created_at,
+        ..task(id, LoopSchedule::FixedInterval { minutes: 2 })
     }
 }
 
 #[tokio::test]
 async fn scan_scope_limits_due_loop_dispatch_to_the_selected_session() {
     let (service, store) = fixture().await;
+    let db = store.automation_store();
     let now = chrono::Utc::now().timestamp();
     let due = now - 1;
-    store
-        .automation_store()
-        .create_loop(&due_loop("owned", "alice", Some(due), now))
+    db.create_loop(&due_loop("owned", Some(due), now))
         .await
         .unwrap();
     let locks = tempfile::tempdir().unwrap();
@@ -99,48 +70,23 @@ async fn scan_scope_limits_due_loop_dispatch_to_the_selected_session() {
     ] {
         service.automation_worker().scope(scope);
         worker.scan_all(now).await.unwrap();
-        assert_eq!(
-            store
-                .automation_store()
-                .loop_task("owned")
-                .await
-                .unwrap()
-                .next_due_at,
-            Some(due)
-        );
+        assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, Some(due));
     }
     service.automation_worker().select("bob");
     worker.scan_all(now).await.unwrap();
-    assert_eq!(
-        store
-            .automation_store()
-            .loop_task("owned")
-            .await
-            .unwrap()
-            .next_due_at,
-        Some(due)
-    );
+    assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, Some(due));
     service.automation_worker().select("alice");
     worker.scan_all(now).await.unwrap();
-    assert_eq!(
-        store
-            .automation_store()
-            .loop_task("owned")
-            .await
-            .unwrap()
-            .next_due_at,
-        None
-    );
+    assert_eq!(db.loop_task("owned").await.unwrap().next_due_at, None);
 }
 
 #[tokio::test]
 async fn a_turn_scan_skips_a_due_loop_held_by_another_process() {
     let (service, store) = fixture().await;
+    let db = store.automation_store();
     let now = chrono::Utc::now().timestamp();
     let due = now - 1;
-    store
-        .automation_store()
-        .create_loop(&due_loop("held", "alice", Some(due), now))
+    db.create_loop(&due_loop("held", Some(due), now))
         .await
         .unwrap();
     let locks = tempfile::tempdir().unwrap();
@@ -155,50 +101,26 @@ async fn a_turn_scan_skips_a_due_loop_held_by_another_process() {
                 talos_error::SessionOwnerKind::Server,
             ));
     worker.scan_all(now).await.unwrap();
-    assert_eq!(
-        store
-            .automation_store()
-            .loop_task("held")
-            .await
-            .unwrap()
-            .next_due_at,
-        Some(due)
-    );
+    assert_eq!(db.loop_task("held").await.unwrap().next_due_at, Some(due));
 }
 
 #[tokio::test]
 async fn a_held_stuck_loop_is_rescheduled_without_replaying() {
     let (service, store) = fixture().await;
+    let db = store.automation_store();
     let now = chrono::Utc::now().timestamp();
-    store
-        .automation_store()
-        .create_loop(&due_loop("stuck", "alice", None, now))
-        .await
-        .unwrap();
+    db.create_loop(&due_loop("stuck", None, now)).await.unwrap();
     let locks = tempfile::tempdir().unwrap();
     let owner =
         talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Server);
     let admission = owner.pin("alice").unwrap();
     let worker = service.automation_worker().with_session_owner(owner);
     worker.scan_all(now).await.unwrap();
-    assert_eq!(
-        store
-            .automation_store()
-            .loop_task("stuck")
-            .await
-            .unwrap()
-            .next_due_at,
-        None
-    );
+    assert_eq!(db.loop_task("stuck").await.unwrap().next_due_at, None);
     drop(admission);
     worker.scan_all(now).await.unwrap();
     assert_eq!(
-        store
-            .automation_store()
-            .loop_task("stuck")
-            .await
-            .unwrap()
-            .next_due_at,
+        db.loop_task("stuck").await.unwrap().next_due_at,
         Some(now + 120)
     );
 }

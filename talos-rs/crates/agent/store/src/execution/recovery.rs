@@ -134,6 +134,7 @@ impl WorkerExecutionStore {
             events,
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: Vec::new(),
                 metrics: reducer.checkpoint().metrics.clone(),
             }),

@@ -90,16 +90,15 @@ impl TalosService {
         actor: &Actor,
         request: MessageQueueStartRequest,
     ) -> ServiceResult<StartTurnResponse> {
-        let session = self.access.load_session(actor, &request.session_id).await?;
-        self.sessions
-            .ensure_execution_supported(&session.id)
-            .await?;
-        let _admission = self
-            .nodes
-            .acquire_managed_worker(actor, &session.execution_node_id)
-            .await?;
-        self.turns
-            .start_queued_message(session, request.message_id.as_deref())
-            .await
+        self.queue_operation(
+            actor,
+            &request.session_id,
+            QueueCommand::Start {
+                message_id: request.message_id,
+            },
+        )
+        .await?
+        .started
+        .ok_or_else(|| TalosError::internal("Missing queue admission receipt"))
     }
 }

@@ -115,7 +115,7 @@ impl FileGateway {
         let single = targets.len() == 1;
         let mut data = Vec::new();
         let mut more = false;
-        let limit = request.limit.unwrap_or(50) as usize;
+        let limit = FileService::list_limit(&request)?;
         for (node, references) in targets {
             let page = if node == "embedded" {
                 let ids = (!references.is_empty()).then(|| references.into_iter().collect());
@@ -322,7 +322,7 @@ impl FileGateway {
     ) -> TalosResult<FileContent> {
         let limit = u64::from(FILE_PREVIEW_MAX_READ_BYTES);
         let first = Self::range(worker, scope.clone(), id, 0..limit, true).await?;
-        let file = first.file;
+        let file = &first.file;
         if file.size_bytes
             > self
                 .limits
@@ -331,17 +331,20 @@ impl FileGateway {
         {
             return Err(attachments::limit_error());
         }
+        if first.bytes.len() as u64 == file.size_bytes {
+            return Ok(first);
+        }
         let mut bytes = bytes::BytesMut::from(first.bytes.as_ref());
         while (bytes.len() as u64) < file.size_bytes {
             let offset = bytes.len() as u64;
             let part = Self::range(worker, scope.clone(), id, offset..offset + limit, true).await?;
-            if part.file != file {
+            if &part.file != file {
                 return Err(unavailable());
             }
             bytes.extend_from_slice(&part.bytes);
         }
         Ok(FileContent {
-            file,
+            file: first.file,
             bytes: bytes.freeze(),
         })
     }

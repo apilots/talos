@@ -6,25 +6,6 @@ use talos_agent_api::{
 };
 use talos_error::ErrorCode;
 
-async fn fixture() -> (tempfile::TempDir, SubagentService, AgentSessionContext) {
-    let home = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        WorkerExecutionStore::open(&home.path().join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let session = admit(&store, "root", SessionTreeIdentity::Primary).await;
-    let review = admit(&store, "review", child("root", "/root/review")).await;
-    (
-        home,
-        SubagentService {
-            store,
-            session,
-            execution: None,
-        },
-        review,
-    )
-}
 fn request() -> WaitSubagentRequest {
     WaitSubagentRequest {
         caller: caller("root"),
@@ -39,7 +20,7 @@ fn completed() -> AgentEventPayload {
         stop_reason: AgentStopReason::EndTurn,
     })
 }
-async fn append(
+pub(super) async fn append(
     service: &SubagentService,
     session: &AgentSessionContext,
     mut payloads: Vec<AgentEventPayload>,
@@ -62,33 +43,13 @@ async fn append(
             created_at: 2,
             completed_at: Some(2),
         };
-        let mut opening = message.clone();
-        opening.status = AgentMessageStatus::InProgress;
-        opening.blocks.clear();
-        opening.completed_at = None;
-        let block = message.blocks[0].clone();
-        let mut running = block.clone();
-        running.status = AgentMessageBlockStatus::Running;
-        running.completed_at = None;
-        payloads.splice(
-            ..0,
-            [
-                AgentEventPayload::MessageStarted(talos_agent_api::AgentMessageStarted {
-                    message: opening,
-                }),
-                AgentEventPayload::MessageBlockStarted(talos_agent_api::AgentMessageBlockStarted {
-                    message_id: message.message_id.clone(),
-                    block: running,
-                }),
-                AgentEventPayload::MessageBlockCompleted(
-                    talos_agent_api::AgentMessageBlockCompleted {
-                        message_id: message.message_id.clone(),
-                        block,
-                    },
-                ),
-                AgentEventPayload::MessageCompleted(message.clone()),
-            ],
+        let identity = AgentTurnRef::new(&session.session_id, &message.turn_id);
+        let events = crate::execution_history::tests::completed_message_events(
+            &identity,
+            &message,
+            state.last_sequence,
         );
+        payloads.splice(..0, events.into_iter().map(|event| event.payload));
         state.messages.push(message);
     }
     let settlement =
@@ -97,6 +58,7 @@ async fn append(
             .unwrap()
             .is_terminal()
             .then(|| AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             });

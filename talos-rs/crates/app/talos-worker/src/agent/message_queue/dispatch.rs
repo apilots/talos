@@ -31,16 +31,12 @@ impl WorkerExecution {
         {
             return Ok(None);
         }
-        let reservation = match self.message_queue.reserve_front(session_id) {
-            Ok(Some(reservation)) => reservation,
-            Ok(None) => return Ok(None),
-            Err(error) if error.is_code(ErrorCode::MessageQueueBusy) => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        if reservation.source() != &QueuedMessageSource::User {
-            self.message_queue.release(reservation)?;
+        let Some(reservation) = self
+            .message_queue
+            .reserve_front(session_id, Some(&QueuedMessageSource::User))?
+        else {
             return Ok(None);
-        }
+        };
         match self
             .submit_queue_reservation(auth, pending, reservation)
             .await
@@ -74,7 +70,7 @@ impl WorkerExecution {
             Some(id) => self.message_queue.reserve(session_id, id)?,
             None => self
                 .message_queue
-                .reserve_front(session_id)?
+                .reserve_front(session_id, None)?
                 .ok_or_else(|| {
                     TalosError::new(
                         ErrorCode::InvalidRequest,
@@ -100,8 +96,6 @@ impl WorkerExecution {
         reservation: MessageQueueReservation,
     ) -> TalosResult<StartTurnResponse> {
         let (binding, bind) = pending.source.as_ref().expect("bound queue");
-        let session_id = reservation.session_id().to_owned();
-        let message_id = reservation.message_id().to_owned();
         let result = self
             .submit_local_input(
                 auth,
@@ -109,20 +103,11 @@ impl WorkerExecution {
                 bind,
                 reservation.input().clone(),
                 None,
-                Some(&message_id),
+                Some(reservation.message_id()),
             )
             .await;
-        match result {
-            Ok(response) => {
-                self.message_queue
-                    .acknowledge_admission(&session_id, &message_id)?;
-                Ok(response)
-            }
-            Err(error) => {
-                self.message_queue.release(reservation)?;
-                Err(error)
-            }
-        }
+        self.message_queue.finish_dispatch(reservation, &result)?;
+        result
     }
 
     pub(crate) async fn submit_local_input(

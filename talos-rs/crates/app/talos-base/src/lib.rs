@@ -40,9 +40,7 @@ mod agent_node_rpc;
 mod application_native_jobs;
 mod desktop_relay;
 #[cfg(feature = "server")]
-pub use agent_node_rpc::{
-    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher,
-};
+pub use agent_node_rpc::{NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher};
 mod application_account_refresh;
 mod application_automation;
 mod application_computer_directory;

@@ -67,8 +67,13 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
     assert!(reply.started.is_none());
     let queue = reply.queue;
     service
-        .turns
-        .start_queued_message(session, Some(&queue.messages[0].id))
+        .start_queued_message(
+            &actor,
+            MessageQueueStartRequest {
+                session_id: session.id,
+                message_id: Some(queue.messages[0].id.clone()),
+            },
+        )
         .await
         .expect("explicit start should resume queue execution");
 

@@ -248,14 +248,11 @@ pub(crate) async fn build_application_runtime_with_policy(
         nodes: node_store,
     });
     if let (Some(worker), Some(files)) = (&worker, file_service.clone()) {
-        let local_data = super::agent_node_resources_rpc::NodeSessionDataRpc::local(
-            session_store.clone(),
-            files.clone(),
-        );
         worker.use_local_resources({
             let service = Arc::downgrade(&service);
-            move |session, inherited| {
-                let data = local_data.clone();
+            let sessions = session_store.clone();
+            move |session| {
+                let sessions = sessions.clone();
                 let service = service.clone();
                 let files = files.clone();
                 Box::pin(async move {
@@ -265,27 +262,20 @@ pub(crate) async fn build_application_runtime_with_policy(
                             "Local application is shutting down",
                         )
                     })?;
-                    let mut session_owner = None;
-                    let (attachment_reader, tool_image_store) = match inherited {
-                        Some(files) => files,
-                        None => {
-                            let record = data.authorize_local_session(&session).await?;
-                            session_owner = Some(record.user_id.clone());
-                            let files = talos_worker::manager::files::InvocationFiles::for_session(
-                                files.clone(),
-                                record.user_id,
-                                Some(service.files.clone()),
-                            );
-                            (
-                                files.clone() as Arc<dyn agent_protocol::AttachmentReader>,
-                                files as Arc<dyn talos_tools::ToolImageStore>,
-                            )
-                        }
-                    };
+                    let record = super::agent_node_resources_rpc::authorize_local_session(
+                        sessions.as_ref(),
+                        &session,
+                    )
+                    .await?;
+                    let files = talos_worker::manager::files::InvocationFiles::for_session(
+                        files,
+                        record.user_id.clone(),
+                        Some(service.files.clone()),
+                    );
                     Ok(TalosWorkerResources {
-                        attachment_reader,
-                        tool_image_store,
-                        session_owner,
+                        attachment_reader: files.clone(),
+                        tool_image_store: files,
+                        session_owner: Some(record.user_id),
                     })
                 })
             }

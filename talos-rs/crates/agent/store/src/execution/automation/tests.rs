@@ -429,6 +429,7 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
             vec![terminal.clone()],
             &checkpoint(3),
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),
@@ -448,11 +449,8 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
         .await
         .unwrap()
         .is_empty());
-    automation
-        .mark_settled(&terminal, Some(talos_types::AutomationMode::Goal))
-        .await
-        .unwrap();
-    automation.mark_settled(&terminal, None).await.unwrap();
+    automation.mark_settled(&terminal).await.unwrap();
+    automation.mark_settled(&terminal).await.unwrap();
     drop(automation);
     let automation =
         WorkerAutomationStore::new(Arc::new(WorkerExecutionStore::open(&path).await.unwrap()));
@@ -461,8 +459,14 @@ async fn pending_settlement_and_receipt_survive_restart_without_replaying_ordina
         .await
         .unwrap()
         .is_empty());
-    assert_eq!(
-        automation.notice(&turn).await.unwrap(),
-        Some(talos_types::AutomationMode::Goal)
-    );
+    assert!(matches!(
+        automation.history.settlement(&turn).await.unwrap(),
+        Some((
+            _,
+            AgentExecutionSettlement::Finished {
+                missing_registration: None,
+                ..
+            }
+        ))
+    ));
 }

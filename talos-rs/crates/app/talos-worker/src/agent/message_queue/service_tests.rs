@@ -2,9 +2,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Barrier};
 
 use talos_error::ErrorCode;
-use talos_types::{
-    AgentUserContent, AgentUserInput, MessageQueue, MessageQueueChangedNotification,
-};
+use talos_types::{AgentUserContent, AgentUserInput, MessageQueue};
 
 use super::*;
 
@@ -110,45 +108,29 @@ fn reorder_rejects_incomplete_duplicate_or_unknown_ids() {
 }
 
 #[test]
-fn visible_mutations_publish_once_and_no_ops_do_not_publish() {
+fn no_op_updates_and_reorders_preserve_the_revision() {
     let service = SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let mut changed = service.subscribe_changed();
 
     let added = service
         .add("session-1", text_input("first"))
         .expect("message should be added");
-    assert_eq!(
-        changed.try_recv().expect("add should notify"),
-        MessageQueueChangedNotification {
-            session_id: "session-1".to_string(),
-            revision: 1,
-        }
-    );
 
+    assert_eq!(added.revision, 1);
     let message_id = added.messages[0].id.clone();
     let unchanged = service
         .update("session-1", &message_id, text_input("first"))
         .expect("same input should be accepted");
     assert_eq!(unchanged, added);
-    assert!(changed.try_recv().is_err());
 
     let unchanged = service
         .reorder("session-1", std::slice::from_ref(&message_id))
         .expect("same order should be accepted");
     assert_eq!(unchanged, added);
-    assert!(changed.try_recv().is_err());
 
     let deleted = service
         .delete("session-1", &message_id)
         .expect("message should delete");
     assert_eq!(deleted.revision, 2);
-    assert_eq!(
-        changed.try_recv().expect("delete should notify"),
-        MessageQueueChangedNotification {
-            session_id: "session-1".to_string(),
-            revision: 2,
-        }
-    );
 }
 
 #[test]
@@ -159,7 +141,7 @@ fn reserved_message_rejects_competing_mutations_until_released() {
         .expect("message should be added");
     let message_id = queue.messages[0].id.clone();
     let reservation = service
-        .reserve_front("session-1")
+        .reserve_front("session-1", None)
         .expect("queue front should reserve")
         .expect("queue front should exist");
     assert_eq!(reservation.input(), &text_input("first"));
@@ -191,30 +173,20 @@ fn reserved_message_rejects_competing_mutations_until_released() {
 #[test]
 fn committing_a_reservation_removes_the_message_once() {
     let service = SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let mut changed = service.subscribe_changed();
     let queue = service
         .add("session-1", text_input("first"))
         .expect("message should be added");
     let message_id = queue.messages[0].id.clone();
-    changed.try_recv().expect("add should notify");
 
     let reservation = service
         .reserve("session-1", &message_id)
         .expect("message should reserve");
-    assert!(changed.try_recv().is_err());
 
     let committed = service
         .commit(reservation)
         .expect("reserved message should commit");
     assert_eq!(committed.revision, 2);
     assert!(committed.messages.is_empty());
-    assert_eq!(
-        changed.try_recv().expect("commit should notify"),
-        MessageQueueChangedNotification {
-            session_id: "session-1".to_string(),
-            revision: 2,
-        }
-    );
 }
 
 #[test]
@@ -366,7 +338,7 @@ fn stopping_loop_does_not_remove_a_reserved_admission_under_its_owner() {
     queue
         .add_loop("s", text_input("Task"), "loop".into(), "occ".into())
         .unwrap();
-    let reservation = queue.reserve_front("s").unwrap().unwrap();
+    let reservation = queue.reserve_front("s", None).unwrap().unwrap();
     queue.remove_loop("s", "loop").unwrap();
     assert_eq!(queue.list("s").unwrap().messages.len(), 1);
     queue.discard(reservation).unwrap();

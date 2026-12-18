@@ -31,30 +31,32 @@ async fn waiting_continuation_survives_manager_restart_without_reissuing_input()
     );
 }
 
-#[tokio::test]
-async fn manager_restart_observes_running_worker_without_interrupting_or_resubmitting() {
+async fn restarted_manager() -> (
+    TurnService,
+    Arc<RecordingAgentExecution>,
+    Arc<DatabaseSessionStore>,
+    talos_store::session::AgentActiveTurnRecord,
+) {
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.hold_running_turn.lock().unwrap() = true;
     let (mut service, events, store, queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     queue.add("s1", test_user_input("running")).unwrap();
-    service
-        .queue_command(
-            &test_session(),
-            agent_protocol::QueueCommand::Start { message_id: None },
-        )
-        .await
-        .unwrap()
-        .started
-        .unwrap();
+    start_next_queued(&service).await.unwrap();
     service.reconcile_worker_events("s1").await.unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service.execution = AgentExecutionDriver::new(
         service.execution.coordinator.clone(),
         store.clone(),
-        events.clone(),
+        events,
         service.execution.sessions.clone(),
     );
+    (service, execution, store, active)
+}
+
+#[tokio::test]
+async fn manager_restart_observes_running_worker_without_interrupting_or_resubmitting() {
+    let (service, execution, store, active) = restarted_manager().await;
     service
         .recover_active_turn(test_session(), active.clone())
         .await
@@ -149,28 +151,7 @@ async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
 
 #[tokio::test]
 async fn released_node_type_lock_does_not_terminate_a_running_worker() {
-    let execution = Arc::new(RecordingAgentExecution::default());
-    *execution.hold_running_turn.lock().unwrap() = true;
-    let (mut service, events, store, queue) = test_service(execution.clone()).await;
-    create_test_session_record(store.clone()).await;
-    queue.add("s1", test_user_input("running")).unwrap();
-    service
-        .queue_command(
-            &test_session(),
-            agent_protocol::QueueCommand::Start { message_id: None },
-        )
-        .await
-        .unwrap()
-        .started
-        .unwrap();
-    service.reconcile_worker_events("s1").await.unwrap();
-    let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
-    service.execution = AgentExecutionDriver::new(
-        service.execution.coordinator.clone(),
-        store.clone(),
-        events.clone(),
-        service.execution.sessions.clone(),
-    );
+    let (service, _, store, active) = restarted_manager().await;
     let directory = tempfile::tempdir().unwrap();
     service.set_session_owner(talos_run_control::SessionOwner::new(
         directory.path(),

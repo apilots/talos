@@ -146,6 +146,7 @@ impl AgentEventPipeline {
                 (
                     event,
                     agent_protocol::AgentExecutionSettlement::Finished {
+                        missing_registration: None,
                         metrics: metrics.clone(),
                         memory_usage,
                     },

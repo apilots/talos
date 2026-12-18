@@ -28,19 +28,11 @@ impl FileService {
         actor: &talos_auth::Actor,
         request: talos_types::FileReadRequest,
     ) -> TalosResult<super::FileContent> {
-        let file = self.read(actor, request).await?.file;
-        let scope = TurnFileScope {
-            owner_user_id: actor.user_id.clone(),
-            project_id: match &file.scope {
-                talos_types::FileScope::Personal => None,
-                talos_types::FileScope::Project { project_id } => Some(project_id.clone()),
-            },
-        };
-        let resolved = self
-            .read_routed(&scope, std::slice::from_ref(&file.file_id), None)
-            .await?
-            .pop()
-            .ok_or_else(|| TalosError::internal("File content reader returned no result."))?;
+        let record = self.ready_file(actor, &request.file_id).await?;
+        let file = super::service::file_info(record.clone())?;
+        Self::validate_attachment_ids(&self.limits, std::slice::from_ref(&file.file_id))?;
+        let size = self.check_attachment_size(&record, &mut 0).await?;
+        let resolved = self.read_attachment(record, size).await?;
         Ok(super::FileContent {
             file,
             bytes: resolved.bytes,
@@ -120,7 +112,7 @@ impl FileService {
         file_ids: &[String],
         remote: Option<&dyn AttachmentReader>,
     ) -> TalosResult<Vec<ResolvedAttachment>> {
-        self.validate_attachment_ids(file_ids)?;
+        Self::validate_attachment_ids(&self.limits, file_ids)?;
         if file_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -143,25 +135,9 @@ impl FileService {
             if !authorized_ready_record(&record, scope) {
                 return Err(file_not_found(file_id));
             }
-            let expected_size = record.size_bytes.ok_or_else(|| file_not_found(file_id))?;
-            let actual_size = match &record.location {
-                talos_store::file::FileLocation::Local {
-                    storage_id,
-                    object_key,
-                } => self
-                    .operator(storage_id)?
-                    .stat(object_key)
-                    .await
-                    .map_err(|error| opendal_error("stat file object", error))?
-                    .content_length(),
-                talos_store::file::FileLocation::Peer { .. } => expected_size,
-            };
-            self.count_bytes(file_id, actual_size, &mut total_bytes)?;
-            if actual_size != expected_size {
-                return Err(TalosError::internal(
-                    "stored file size does not match file metadata",
-                ));
-            }
+            let actual_size = self
+                .check_attachment_size(&record, &mut total_bytes)
+                .await?;
             authorized.push((record, actual_size));
         }
         let mut resolved = Vec::with_capacity(file_ids.len());
@@ -189,6 +165,34 @@ impl FileService {
         Ok(resolved)
     }
 
+    async fn check_attachment_size(
+        &self,
+        record: &FileRecord,
+        total_bytes: &mut u64,
+    ) -> TalosResult<u64> {
+        let file_id = &record.file_id;
+        let expected_size = record.size_bytes.ok_or_else(|| file_not_found(file_id))?;
+        let actual_size = match &record.location {
+            talos_store::file::FileLocation::Local {
+                storage_id,
+                object_key,
+            } => self
+                .operator(storage_id)?
+                .stat(object_key)
+                .await
+                .map_err(|error| opendal_error("stat file object", error))?
+                .content_length(),
+            talos_store::file::FileLocation::Peer { .. } => expected_size,
+        };
+        self.count_bytes(file_id, actual_size, total_bytes)?;
+        if actual_size != expected_size {
+            return Err(TalosError::internal(
+                "stored file size does not match file metadata",
+            ));
+        }
+        Ok(actual_size)
+    }
+
     fn count_bytes(
         &self,
         file_id: &str,
@@ -212,11 +216,14 @@ impl FileService {
         Ok(())
     }
 
-    fn validate_attachment_ids(&self, file_ids: &[String]) -> TalosResult<()> {
-        if file_ids.len() > self.limits.max_files_per_turn {
+    pub fn validate_attachment_ids(
+        limits: &talos_config::FileStorageLimits,
+        file_ids: &[String],
+    ) -> TalosResult<()> {
+        if file_ids.len() > limits.max_files_per_turn {
             return Err(TalosError::localized(
                 talos_error::ErrorLocalization::AttachmentCountExceeded {
-                    limit: self.limits.max_files_per_turn as u64,
+                    limit: limits.max_files_per_turn as u64,
                     actual: file_ids.len() as u64,
                 },
             ));

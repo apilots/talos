@@ -3,22 +3,23 @@ use super::*;
 #[cfg(feature = "server")]
 use agent_protocol::NodeAuth;
 
-impl NodeSessionDataRpc {
-    pub(crate) async fn authorize_local_session(
-        &self,
-        context: &agent_protocol::AgentSessionContext,
-    ) -> TalosResult<SessionRecord> {
-        self.authorize_scope(
-            "embedded",
-            &context.session_id,
-            &context.agent_id,
-            &context.workspace.workspace_id,
-            &context.workspace.user_id,
-        )
-        .await
-    }
+pub(crate) async fn authorize_local_session(
+    sessions: &dyn SessionStore,
+    context: &agent_protocol::AgentSessionContext,
+) -> TalosResult<SessionRecord> {
+    authorize_scope(
+        sessions,
+        "embedded",
+        &context.session_id,
+        &context.agent_id,
+        &context.workspace.workspace_id,
+        &context.workspace.user_id,
+    )
+    .await
+}
 
-    #[cfg(feature = "server")]
+#[cfg(feature = "server")]
+impl NodeSessionDataRpc {
     pub(super) async fn authorize_attachments(
         &self,
         auth: &NodeAuth,
@@ -26,17 +27,17 @@ impl NodeSessionDataRpc {
         project_id: Option<&str>,
     ) -> TalosResult<SessionRecord> {
         let scope = caller.session.ok_or_else(denied)?;
-        let nodes = self.nodes.as_ref().ok_or_else(denied)?;
+        let nodes = &self.nodes;
         nodes.authenticate_lease(auth).await?;
-        let record = self
-            .authorize_scope(
-                &auth.node_id,
-                &scope.session_id,
-                &scope.agent_id,
-                &scope.workspace_id,
-                &scope.user_id,
-            )
-            .await?;
+        let record = authorize_scope(
+            self.sessions.as_ref(),
+            &auth.node_id,
+            &scope.session_id,
+            &scope.agent_id,
+            &scope.workspace_id,
+            &scope.user_id,
+        )
+        .await?;
         nodes
             .authorize_session_lease(
                 auth,
@@ -54,36 +55,31 @@ impl NodeSessionDataRpc {
         }
         Ok(record)
     }
-
-    async fn session(&self, session_id: &str) -> TalosResult<SessionRecord> {
-        self.sessions
-            .get_session_record(session_id)
-            .await?
-            .ok_or_else(|| TalosError::new(ErrorCode::SessionNotFound, "Session was not found"))
+}
+async fn authorize_scope(
+    sessions: &dyn SessionStore,
+    computer_id: &str,
+    session_id: &str,
+    agent_id: &str,
+    workspace_id: &str,
+    user_id: &str,
+) -> TalosResult<SessionRecord> {
+    let session = sessions
+        .get_session_record(session_id)
+        .await?
+        .ok_or_else(|| TalosError::new(ErrorCode::SessionNotFound, "Session was not found"))?;
+    let namespace = sessions
+        .get_workspace_user_id(session_id)
+        .await?
+        .unwrap_or_else(|| session.user_id.clone());
+    if agent_id != session.agent_id
+        || user_id != namespace
+        || workspace_id != session.workspace_id
+        || computer_id != session.execution_node_id
+    {
+        return Err(denied());
     }
-    async fn authorize_scope(
-        &self,
-        computer_id: &str,
-        session_id: &str,
-        agent_id: &str,
-        workspace_id: &str,
-        user_id: &str,
-    ) -> TalosResult<SessionRecord> {
-        let session = self.session(session_id).await?;
-        let namespace = self
-            .sessions
-            .get_workspace_user_id(session_id)
-            .await?
-            .unwrap_or_else(|| session.user_id.clone());
-        if agent_id != session.agent_id
-            || user_id != namespace
-            || workspace_id != session.workspace_id
-            || computer_id != session.execution_node_id
-        {
-            return Err(denied());
-        }
-        Ok(session)
-    }
+    Ok(session)
 }
 fn denied() -> TalosError {
     TalosError::new(

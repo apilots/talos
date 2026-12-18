@@ -108,7 +108,7 @@ impl TurnService {
         execution_gate: Arc<NodeAdmissionGates>,
     ) -> Self {
         Self {
-            message_queue: QueueRoute::new(execution.clone()),
+            message_queue: QueueRoute::new(),
             execution,
             automation: Default::default(),
             profile_store,

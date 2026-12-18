@@ -2,6 +2,7 @@
 
 #[cfg(feature = "server")]
 use std::pin::Pin;
+#[cfg(feature = "server")]
 use std::sync::Arc;
 
 #[cfg(feature = "server")]
@@ -24,39 +25,25 @@ use tonic::{Request, Response, Status};
 use crate::agent_node_rpc::failure;
 #[path = "agent_resource_authorization.rs"]
 mod authorization;
-/// Serves the control-plane-owned dependencies used by a remote Kernel. The
-/// node lease is checked against the persisted Session before any owner runs.
+pub(crate) use authorization::authorize_local_session;
+
+#[cfg(feature = "server")]
 #[derive(Clone)]
 pub struct NodeSessionDataRpc {
-    #[cfg(feature = "server")]
-    nodes: Option<AgentNodeService>,
+    nodes: AgentNodeService,
     sessions: Arc<dyn SessionStore>,
-    #[cfg(feature = "server")]
     attachments: Arc<dyn AttachmentReader>,
 }
 
+#[cfg(feature = "server")]
 impl NodeSessionDataRpc {
-    pub(crate) fn local(
-        sessions: Arc<dyn SessionStore>,
-        _attachments: Arc<dyn agent_protocol::AttachmentReader>,
-    ) -> Self {
-        Self {
-            #[cfg(feature = "server")]
-            nodes: None,
-            sessions,
-            #[cfg(feature = "server")]
-            attachments: _attachments,
-        }
-    }
-
-    #[cfg(feature = "server")]
     pub fn new(
         nodes: AgentNodeService,
         sessions: Arc<dyn SessionStore>,
         attachments: Arc<dyn AttachmentReader>,
     ) -> Self {
         Self {
-            nodes: Some(nodes),
+            nodes,
             sessions,
             attachments,
         }

@@ -23,6 +23,20 @@ const MAX_LIST_LIMIT: usize = 100;
 const RECOVERY_BATCH_SIZE: usize = 100;
 
 impl FileService {
+    pub fn list_limit(request: &FileListRequest) -> TalosResult<usize> {
+        let limit = request
+            .limit
+            .map(|limit| limit as usize)
+            .unwrap_or(DEFAULT_LIST_LIMIT);
+        if limit == 0 || limit > MAX_LIST_LIMIT {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                format!("file list limit must be between 1 and {MAX_LIST_LIMIT}"),
+            ));
+        }
+        Ok(limit)
+    }
+
     pub fn list_cursor(file: &FileInfo) -> TalosResult<String> {
         cursor::encode(&FileListCursor {
             created_at: file.created_at,
@@ -96,16 +110,7 @@ impl FileService {
         request: FileListRequest,
         references: Option<std::collections::BTreeSet<String>>,
     ) -> TalosResult<FileListResponse> {
-        let limit = request
-            .limit
-            .map(|limit| limit as usize)
-            .unwrap_or(DEFAULT_LIST_LIMIT);
-        if limit == 0 || limit > MAX_LIST_LIMIT {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("file list limit must be between 1 and {MAX_LIST_LIMIT}"),
-            ));
-        }
+        let limit = Self::list_limit(&request)?;
         if let Some(scope) = request.scope.as_ref() {
             self.ensure_scope_access(actor, scope).await?;
         }

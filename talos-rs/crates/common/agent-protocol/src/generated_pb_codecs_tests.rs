@@ -230,7 +230,6 @@ fn desktop_skills_automation_and_node_codecs_round_trip_and_validate() {
         result: None,
         list: None,
         revision: 42,
-        notice: Some(talos_types::AutomationMode::Goal),
     };
     let receipt = generated_pb_codecs::encode_worker_automation_reply_infallible(reply.clone());
     assert_eq!(

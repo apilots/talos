@@ -35,6 +35,7 @@ fn compaction_fact(execution_model: Option<ModelRef>) -> WorkerSettlementRecord 
             },
         },
         settlement: AgentExecutionSettlement::Finished {
+            missing_registration: None,
             metrics: AgentRunMetrics {
                 usage: TokenUsage {
                     input_tokens: 4,

@@ -233,7 +233,7 @@ impl TurnService {
                     .record_worker_memory_usage(&session, &fact.settlement)
                     .await;
                 let title_result = self.generate_worker_title(&session, &fact).await;
-                let finish_result = self.finish_turn(&fact).await;
+                let finish_result = self.finish_turn(&session, &fact).await;
                 let failed = profile_result.is_err()
                     || memory_result.is_err()
                     || title_result.is_err()
@@ -425,75 +425,39 @@ impl TurnService {
     /// Apply product effects to a committed normal or recovered terminal fact.
     async fn finish_turn(
         &self,
+        session: &SessionRecord,
         fact: &talos_store::session::WorkerSettlementRecord,
     ) -> TalosResult<Option<TalosError>> {
-        let event = &fact.record.event;
-        let mut completion_notice = None;
-        let mut automation_result = Ok(());
-        if self.automation.get().is_some()
-            || self
-                .nodes
-                .as_ref()
-                .is_some_and(crate::ProductNodeAccess::managed_worker_enabled)
-        {
-            let result: TalosResult<()> = async {
-                if let Some(session) = self
-                    .execution
-                    .sessions
-                    .load_record(&event.identity.session_id)
-                    .await?
-                {
-                    if let Some(nodes) = &self.nodes {
-                        if let Err(error) = nodes
-                            .record_managed_activity(&session.execution_node_id)
-                            .await
-                        {
-                            self.execution
-                                .report_settlement_warning(fact, error)
-                                .await?;
-                        }
-                    }
-                    if self.automation.get().is_some() {
-                        if let Some(mode) =
-                            self.automation_notice(&session, &event.identity).await?
-                        {
-                            completion_notice = Some(TalosError::new(
-                                talos_error::ErrorCode::ToolExecutionFailed,
-                                match mode {
-                                    talos_types::AutomationMode::Goal => {
-                                        "No Goal was created in this Turn."
-                                    }
-                                    talos_types::AutomationMode::Loop => {
-                                        "No Loop was created in this Turn."
-                                    }
-                                },
-                            ));
-                        }
-                    }
-                }
-                Ok(())
+        if let Some(nodes) = &self.nodes {
+            if let Err(error) = nodes
+                .record_managed_activity(&session.execution_node_id)
+                .await
+            {
+                self.execution
+                    .report_settlement_warning(fact, error)
+                    .await?;
             }
-            .await;
-            automation_result = result;
         }
-        let profile_result = if matches!(event.payload, CanonicalAgentEventPayload::TurnFailed(_)) {
+        let event = &fact.record.event;
+        if matches!(event.payload, CanonicalAgentEventPayload::TurnFailed(_)) {
             self.profile_store
                 .discard_turn_usage(&event.identity.session_id, &event.identity.turn_id)
-                .await
-        } else {
-            Ok(())
+                .await?;
+        }
+        let agent_protocol::AgentExecutionSettlement::Finished {
+            missing_registration: Some(mode),
+            ..
+        } = &fact.settlement
+        else {
+            return Ok(None);
         };
-        let profile_result = match (profile_result, automation_result) {
-            (Err(profile), Err(automation)) => {
-                self.execution
-                    .report_settlement_warning(fact, automation)
-                    .await?;
-                Err(profile)
-            }
-            (Err(error), _) | (_, Err(error)) => Err(error),
-            _ => Ok(()),
-        };
-        profile_result.map(|()| completion_notice)
+        Ok(Some(TalosError::new(
+            talos_error::ErrorCode::ToolExecutionFailed,
+            match mode {
+                talos_types::AutomationMode::Goal => "No Goal was created in this Turn.",
+                talos_types::AutomationMode::Loop => "No Loop was created in this Turn.",
+            },
+        )))
     }
 }
 

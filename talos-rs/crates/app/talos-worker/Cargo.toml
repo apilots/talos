@@ -77,7 +77,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 talos-store = { workspace = true, features = ["test-support"] }
-opendal = { workspace = true, features = ["services-memory"] }
 talos-agent = { workspace = true, features = ["test-support"] }
 talos-agent-provider-acp.workspace = true
 flate2 = "1"

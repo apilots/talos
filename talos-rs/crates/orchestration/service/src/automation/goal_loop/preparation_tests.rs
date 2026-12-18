@@ -17,21 +17,17 @@ impl AutomationSkillResolver for EnqueueUserSkills {
                 &session.session.session_id,
                 crate::test_support::test_user_input("New User work"),
             )?;
-            Ok(SkillSelector::selection(
-                mode.skill_name(),
-                format!("/verified-system/{}/SKILL.md", mode.skill_name()),
-            ))
+            TestSkills.resolve(session, mode).await
         })
     }
 }
 async fn enqueue_during_resolution_fixture() -> (TalosService, Arc<AutomationStore>) {
-    let (service, store, _) = fixture_with_skills(|service| {
+    fixture_with_skills(|service| {
         Arc::new(EnqueueUserSkills {
             queue: service.message_queue.clone(),
         })
     })
-    .await;
-    (service, store)
+    .await
 }
 #[tokio::test]
 async fn goal_continuation_does_not_jump_user_queued_during_skill_resolution() {
@@ -47,18 +43,14 @@ async fn goal_continuation_does_not_jump_user_queued_during_skill_resolution() {
         .await
         .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(store
-        .get_agent_active_turn("alice")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(store.active_turn().await.is_none());
     assert_eq!(db.goal("g").await.unwrap().status, GoalStatus::Active);
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),
         1
     );
     service.automation_worker().dispatch("alice").await.unwrap();
-    let active = store.get_agent_active_turn("alice").await.unwrap().unwrap();
+    let active = store.active_turn().await.unwrap();
     assert_eq!(db.origin(&active.identity).await.unwrap(), None);
 }
 #[tokio::test]
@@ -83,17 +75,13 @@ async fn loop_reservation_yields_to_user_queued_during_skill_resolution() {
         .await
         .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(store
-        .get_agent_active_turn("alice")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(store.active_turn().await.is_none());
     let queue = service.message_queue.list("alice").unwrap();
     assert_eq!(queue.messages.len(), 2);
     assert_eq!(queue.messages[0].source, QueuedMessageSource::User);
     assert_eq!(db.loop_task("l").await.unwrap().status, LoopStatus::Active);
     service.automation_worker().dispatch("alice").await.unwrap();
-    let active = store.get_agent_active_turn("alice").await.unwrap().unwrap();
+    let active = store.active_turn().await.unwrap();
     assert_eq!(db.origin(&active.identity).await.unwrap(), None);
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),

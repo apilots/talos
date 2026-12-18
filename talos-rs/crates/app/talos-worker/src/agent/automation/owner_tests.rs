@@ -2,11 +2,14 @@
 use super::*;
 use crate::manager::{plugins::PluginManagerService, Manager};
 use crate::WorkerRpcHost;
-use agent_protocol::{WorkerAutomationAction, WorkerAutomationCommand};
+use agent_protocol::{WorkerAutomationAction as Action, WorkerAutomationCommand};
 use talos_types::{AutomationAction, AutomationTurnOrigin, GoalAction};
 
-async fn exercise(remote: bool) {
-    let home = tempfile::tempdir().unwrap();
+fn worker(
+    home: &tempfile::TempDir,
+    store: Arc<talos_agent_store::WorkerExecutionStore>,
+    agent: &str,
+) -> (Arc<WorkerRpcHost>, FakeProvider) {
     let settings = config(home.path());
     let plugins =
         PluginManagerService::with_manager(talos_plugin::PluginManager::with_state_store(
@@ -15,7 +18,6 @@ async fn exercise(remote: bool) {
         ));
     let manager =
         Manager::new(settings.clone(), Some(home.path().into())).with_plugin_manager(plugins);
-    let store = open_journal(home.path()).await;
     let manager = manager.with_execution_history(store.clone());
     let provider = FakeProvider::new(FakeMode::Release);
     let provider = provider
@@ -25,7 +27,7 @@ async fn exercise(remote: bool) {
             ..talos_agent::AgentProvider::capabilities(&provider).clone()
         });
     let harness = create_agent_harness(
-        TEST_AGENT_ID.into(),
+        agent.into(),
         provider.clone(),
         store.clone(),
         Default::default(),
@@ -33,9 +35,9 @@ async fn exercise(remote: bool) {
     let execution = crate::ingress::WorkerExecution::new(
         embedded_auth().node_id,
         settings,
-        vec![(TEST_AGENT_ID.into(), harness)],
+        vec![(agent.into(), harness)],
     )
-    .with_execution_store(store.clone())
+    .with_execution_store(store)
     .with_environment(Arc::new(manager));
     execution.install_local_auth(&embedded_auth()).unwrap();
     let host = Arc::new(WorkerRpcHost {
@@ -44,6 +46,29 @@ async fn exercise(remote: bool) {
         binder: Arc::new(|_, _, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         finished: CancellationToken::new(),
     });
+    (host, provider)
+}
+
+fn command(action: Action) -> WorkerAutomationCommand {
+    WorkerAutomationCommand {
+        owner: "user-1".into(),
+        action,
+    }
+}
+
+fn create_goal() -> WorkerAutomationCommand {
+    command(Action::Execute(AutomationAction::Goal {
+        action: GoalAction::Create {
+            objective: "inspect".into(),
+            token_budget: None,
+        },
+    }))
+}
+
+async fn exercise(remote: bool) {
+    let home = tempfile::tempdir().unwrap();
+    let store = open_journal(home.path()).await;
+    let (host, provider) = worker(&home, store.clone(), TEST_AGENT_ID);
     let adapter = host.adapter();
     let (lease_tx, lease_rx) = tokio::sync::watch::channel(None);
     adapter.observe_automation_lease(lease_rx);
@@ -90,21 +115,7 @@ async fn exercise(remote: bool) {
             .unwrap()
     };
     let initial = context(AgentTurnRef::new("autonomous", ""));
-    let reply = client
-        .automation(
-            initial,
-            WorkerAutomationCommand {
-                owner: "user-1".into(),
-                action: WorkerAutomationAction::Execute(AutomationAction::Goal {
-                    action: GoalAction::Create {
-                        objective: "inspect".into(),
-                        token_budget: None,
-                    },
-                }),
-            },
-        )
-        .await
-        .unwrap();
+    let reply = client.automation(initial, create_goal()).await.unwrap();
     let goal = reply.snapshot.goal.as_ref().unwrap();
     assert_eq!(
         crate::agent::automation::next_due_at(&reply.snapshot),
@@ -142,20 +153,6 @@ async fn exercise(remote: bool) {
             .is_none());
     }
     drop(client);
-    assert_eq!(
-        service.store.active_goal_sessions().await.unwrap(),
-        ["autonomous"]
-    );
-    assert_eq!(
-        service
-            .store
-            .binding("autonomous")
-            .await
-            .unwrap()
-            .unwrap()
-            .2,
-        remote
-    );
     host.start_automation(embedded_auth());
     let identity = tokio::time::timeout(Duration::from_secs(18), async {
         loop {
@@ -167,16 +164,15 @@ async fn exercise(remote: bool) {
     })
     .await
     .expect("Worker should schedule without any further request");
-    assert!(
-        matches!(store.turn_automation_origin(&identity).await.unwrap().unwrap().origin,AutomationTurnOrigin::Goal{goal_id,..} if goal_id==goal.id)
-    );
-    let peer = service
-        .store
-        .binding("autonomous")
+    let origin = store
+        .turn_automation_origin(&identity)
         .await
         .unwrap()
         .unwrap()
-        .3;
+        .origin;
+    assert!(matches!(origin, AutomationTurnOrigin::Goal { goal_id, .. } if goal_id == goal.id));
+    let (_, _, registered, peer) = service.store.binding("autonomous").await.unwrap().unwrap();
+    assert_eq!(registered, remote);
     assert_eq!(
         host.execution
             .durable_state(&context(identity.clone()).session)
@@ -189,9 +185,7 @@ async fn exercise(remote: bool) {
     provider.release.notify_one();
     wait_until(|| async { store.settlement(&identity).await.unwrap().is_some() }).await;
     wait_until(|| async {
-        host.execution
-            .automation_service()
-            .unwrap()
+        service
             .store
             .pending_settlements(Some("autonomous"))
             .await
@@ -214,7 +208,7 @@ async fn registered_worker_advances_a_goal_without_management_requests() {
 
 #[tokio::test]
 async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
-    use agent_protocol::{QueueCommand, WorkerAutomationAction as Action};
+    use agent_protocol::QueueCommand;
     use talos_types::{GoalStatus, LoopAction, LoopStatus};
     let home = tempfile::tempdir().unwrap();
     let settings = config(home.path()).read().unwrap().clone();
@@ -225,77 +219,54 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
         .initialize()
         .await
         .unwrap();
-    let store = talos_agent_store::WorkerAutomationStore::new(journal.clone());
-    let executor = crate::ingress::WorkerExecution::new(
-        "embedded".into(),
-        Arc::new(RwLock::new(settings.clone())),
-        vec![],
-    );
+    let (host, _) = worker(&home, journal, "default");
+    let executor = &host.execution;
+    let store = &executor.automation_service().unwrap().store;
+    let live = executor
+        .local_harness(
+            "default".into(),
+            embedded_auth(),
+            peer.clone(),
+            host.local_resources(),
+        )
+        .unwrap();
     let entry = crate::WorkerManagement::open(&settings, peer.clone())
         .await
         .unwrap()
         .unwrap();
     let client = entry.harness("default").unwrap();
-    let command = |action| WorkerAutomationCommand {
-        owner: "user-1".into(),
-        action,
-    };
     let mut goal = context(AgentTurnRef::new("goal", ""));
     goal.session.agent_id = "default".into();
-    let mut task = context(AgentTurnRef::new("loop", ""));
-    task.session.agent_id = "default".into();
-    for c in [&goal, &task] {
-        store
-            .register_session("user-1", c, false, &peer)
-            .await
-            .unwrap();
-    }
-    store
-        .create_goal(
-            &talos_types::SessionGoal {
-                id: "g".into(),
-                session_id: "goal".into(),
-                objective: "review".into(),
-                objective_revision: 1,
-                status: GoalStatus::Active,
-                pause_reason: None,
-                reason: None,
-                token_budget: None,
-                tokens_used: 0,
-                latest_turn_id: None,
-                completion_evidence: None,
-                created_at: 1,
-                updated_at: 1,
-            },
-            None,
-        )
+    let mut task = goal.clone();
+    task.session.session_id = "loop".into();
+    let goal_id = live
+        .automation(goal.clone(), create_goal())
         .await
-        .unwrap();
-    store
-        .create_loop(&talos_types::SessionLoop {
-            id: "l".into(),
-            session_id: "loop".into(),
+        .unwrap()
+        .snapshot
+        .goal
+        .unwrap()
+        .id;
+    let create_loop = command(Action::Execute(AutomationAction::Loop {
+        action: LoopAction::Create {
             prompt: "review".into(),
             schedule: talos_types::LoopSchedule::ModelDecided {},
-            config_revision: 1,
-            status: LoopStatus::Active,
-            stop_reason: None,
-            reason: None,
-            next_due_at: Some(1),
-            latest_turn_id: None,
-            created_at: 1,
-            updated_at: 1,
-        })
+        },
+    }));
+    let loop_id = live
+        .automation(task.clone(), create_loop)
         .await
-        .unwrap();
+        .unwrap()
+        .snapshot
+        .loops
+        .remove(0)
+        .id;
     let held = executor.session_owner().pin("goal").unwrap();
     let paused = client
         .automation(
             goal.clone(),
             command(Action::Execute(AutomationAction::Goal {
-                action: GoalAction::Pause {
-                    goal_id: "g".into(),
-                },
+                action: GoalAction::Pause { goal_id },
             })),
         )
         .await
@@ -328,24 +299,20 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
             task,
             command(Action::Execute(AutomationAction::Loop {
                 action: LoopAction::Stop {
-                    loop_id: "l".into(),
+                    loop_id: loop_id.clone(),
                 },
             })),
         )
         .await
         .unwrap();
     assert_eq!(
-        store.loop_task("l").await.unwrap().status,
+        store.loop_task(&loop_id).await.unwrap().status,
         LoopStatus::Stopped
     );
-    assert!(client
-        .start(run_params(
-            AgentTurnRef::new("goal", "forbidden"),
-            "message"
-        ))
-        .await
-        .is_err());
-    drop((held, client, entry, store, journal, lease, executor));
+    let mut forbidden = run_params(AgentTurnRef::new("goal", "forbidden"), "message");
+    forbidden.context.session = goal.session.clone();
+    assert!(client.start(forbidden).await.is_err());
+    drop((held, client, entry, live, host, lease));
     let reopened = crate::WorkerManagement::open(&settings, peer)
         .await
         .unwrap()

@@ -12,15 +12,7 @@ async fn model_request(
     service
         .automation_worker()
         .model(AutomationModelRequest {
-            caller: AgentCaller {
-                session_id: turn.session_id.clone(),
-                turn_id: turn.turn_id.clone(),
-                agent_id: store
-                    .get_session_record(&turn.session_id)
-                    .await?
-                    .unwrap()
-                    .agent_id,
-            },
+            caller: caller(store, turn).await,
             call_id: uuid::Uuid::new_v4().to_string(),
             action,
         })
@@ -198,20 +190,15 @@ async fn fixed_loop_keeps_scheduling_after_old_age_and_rejects_automatic_stop() 
     assert_eq!(scheduled.status, LoopStatus::Active);
     assert_eq!(scheduled.next_due_at, Some(event.occurred_at + 120));
     assert_eq!(scheduled.stop_reason, None);
-    service
-        .execute_automation(
-            &Actor::regular("alice"),
-            AutomationRequest {
-                session_id: "alice".into(),
-                action: AutomationAction::Loop {
-                    action: LoopAction::Stop {
-                        loop_id: old.id.clone(),
-                    },
-                },
+    execute_as_alice(
+        &service,
+        AutomationAction::Loop {
+            action: LoopAction::Stop {
+                loop_id: old.id.clone(),
             },
-        )
-        .await
-        .unwrap();
+        },
+    )
+    .await;
     assert_eq!(
         db.loop_task(&old.id).await.unwrap().stop_reason,
         Some(LoopStopReason::UserStopped)
@@ -313,11 +300,7 @@ async fn goal_runtime_budget_pauses_continuation_without_resetting_its_start() {
     assert_eq!(resumed.status, GoalStatus::Paused);
     assert_eq!(resumed.pause_reason, Some(GoalPauseReason::BudgetExhausted));
     assert_eq!(resumed.created_at, original.created_at);
-    assert!(store
-        .get_agent_active_turn("alice")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(store.active_turn().await.is_none());
 }
 
 #[tokio::test]
@@ -406,7 +389,7 @@ async fn restarted_scanner_reconciles_durable_loop_decisions_without_replaying_a
 
         let session = store.get_session_record("alice").await.unwrap().unwrap();
         let scanner = service.automation_worker().sibling(
-            fixture().await.0.message_queue.clone(),
+            crate::SessionMessageQueueService::new(10).unwrap(),
             Arc::new(TestSkills),
         );
         let locks = tempfile::tempdir().unwrap();

@@ -106,6 +106,18 @@ async fn assert_input_replay(
     assert_eq!(replay, first);
 }
 
+async fn start_next_queued(
+    service: &TurnService,
+) -> talos_error::TalosResult<talos_types::StartTurnResponse> {
+    let reply = service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Start { message_id: None },
+        )
+        .await?;
+    Ok(reply.started.expect("queue admission receipt"))
+}
+
 async fn test_service(
     agent_execution: Arc<RecordingAgentExecution>,
 ) -> (
@@ -422,6 +434,7 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
             events,
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 metrics: reducer.checkpoint().metrics.clone(),
                 memory_usage: Vec::new(),
             }),

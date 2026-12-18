@@ -1,7 +1,6 @@
 //! Cross-machine requests must never bounce back to the requesting Worker.
 use super::*;
 use agent_protocol::{AgentFuture, AttachmentReader, ResolvedAttachment, TurnFileScope};
-use std::collections::HashSet;
 
 pub(super) fn limit_error() -> TalosError {
     TalosError::new(
@@ -17,24 +16,7 @@ impl FileGateway {
         scope: &TurnFileScope,
         ids: &[String],
     ) -> TalosResult<Vec<ResolvedAttachment>> {
-        if ids.len() > self.limits.max_files_per_turn {
-            return Err(TalosError::localized(
-                talos_error::ErrorLocalization::AttachmentCountExceeded {
-                    limit: self.limits.max_files_per_turn as u64,
-                    actual: ids.len() as u64,
-                },
-            ));
-        }
-        let mut unique = HashSet::new();
-        if ids
-            .iter()
-            .any(|id| id.trim().is_empty() || !unique.insert(id))
-        {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "File IDs must be non-empty and unique.",
-            ));
-        }
+        FileService::validate_attachment_ids(&self.limits, ids)?;
         let owner = &scope.owner_user_id;
         let context = agent_protocol::WorkerEnvironmentContext {
             user_id: owner.clone(),
@@ -68,25 +50,25 @@ impl FileGateway {
             }
             // A Worker lease authenticates an account, not an HTTP role. Dispatch
             // rechecks verified Cloud eligibility and retains the lifecycle guard.
-            if !workers.contains_key(&node) {
-                self.nodes
-                    .ensure_execution_node_type(&node, owner, NodeType::Managed)
-                    .await?;
-                let admission = self.nodes.acquire_managed_dispatch(owner, &node).await?;
-                let worker = self
-                    .access
-                    .coordinator()
-                    .worker_environment(&node, owner)
-                    .await?;
-                workers.insert(
-                    node.clone(),
-                    RemoteFiles {
+            let worker = match workers.entry(node) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let node = entry.key();
+                    self.nodes
+                        .ensure_execution_node_type(node, owner, NodeType::Managed)
+                        .await?;
+                    let admission = self.nodes.acquire_managed_dispatch(owner, node).await?;
+                    let worker = self
+                        .access
+                        .coordinator()
+                        .worker_environment(node, owner)
+                        .await?;
+                    entry.insert(RemoteFiles {
                         worker,
                         _admission: admission,
-                    },
-                );
-            }
-            let worker = workers.get(&node).ok_or_else(unavailable)?;
+                    })
+                }
+            };
             let file = worker
                 .read_file(
                     context.clone(),

@@ -8,8 +8,6 @@ mod user;
 pub(crate) use management::next_due_at;
 mod scheduler;
 mod skills;
-#[cfg(feature = "test-support")]
-pub use skills::resolve_system_skill;
 mod tool;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
@@ -41,13 +39,7 @@ pub(crate) enum AutomationCaller<'a> {
         call_id: &'a str,
     },
 }
-/// A completed product decision is distinct from a retryable persistence failure.
-pub(crate) enum AutomationSettlement {
-    Applied,
-    MissingRegistration(AutomationMode),
-}
-
-pub struct SessionAutomationService {
+pub(crate) struct SessionAutomationService {
     scope: Mutex<(agent_protocol::SessionScanScope, Option<String>)>,
 
     pub(crate) store: WorkerAutomationStore,
@@ -77,9 +69,7 @@ impl SessionAutomationService {
             explicit_dispatch: Default::default(),
         }
     }
-    pub fn subscribe_changed(
-        &self,
-    ) -> tokio::sync::broadcast::Receiver<AutomationChangedNotification> {
+    fn subscribe_changed(&self) -> tokio::sync::broadcast::Receiver<AutomationChangedNotification> {
         self.changed.subscribe()
     }
     pub(crate) fn emit(&self, session: &str) {

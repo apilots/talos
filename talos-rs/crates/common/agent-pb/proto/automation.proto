@@ -73,13 +73,13 @@ message AutomationLoop {
 }
 message WorkerAutomationCommand { string owner = 1; WorkerAutomationAction action = 2; }
 message WorkerAutomationAction {
+  reserved 6;
   oneof action {
     Empty snapshot = 1;
     AutomationAction execute = 2;
     AutomationListRequest list = 3;
     AutomationImport import = 4;
     uint64 watch = 5;
-    TurnRef notice = 6;
     Empty select = 7;
   }
 }
@@ -88,7 +88,7 @@ message WorkerAutomationReply {
   AutomationControlResult result = 2;
   AutomationListResponse list = 3;
   uint64 revision = 4;
-  optional AutomationMode notice = 5;
+  reserved 5;
 }
 enum AutomationMode { AUTOMATION_MODE_UNSPECIFIED = 0; AUTOMATION_MODE_GOAL = 1; AUTOMATION_MODE_LOOP = 2; }
 enum AutomationListScope { AUTOMATION_LIST_SCOPE_UNSPECIFIED = 0; AUTOMATION_LIST_SCOPE_UNFINISHED = 1; AUTOMATION_LIST_SCOPE_ENDED = 2; }

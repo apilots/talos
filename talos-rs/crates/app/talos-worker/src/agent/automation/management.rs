@@ -15,17 +15,13 @@ impl WorkerExecution {
         let WorkerAutomationCommand { owner, action } = command;
         // Sleep takes the exclusive guard while collecting a wake deadline.
         // Watches and snapshots cannot delay it.
-        let _mutation = if matches!(
-            action,
-            Action::Execute(_) | Action::Import(_) | Action::Notice(_)
-        ) {
+        let _mutation = if matches!(action, Action::Execute(_) | Action::Import(_)) {
             Some(self.automation_mutations.read().await)
         } else {
             None
         };
         let id = &context.session.session_id;
-        self.authorize_queue(auth, &context.session)?;
-        let account = self.file_owner(auth)?;
+        let account = self.authorize_queue(auth, &context.session)?;
         if owner.is_empty()
             || account.as_ref().is_some_and(|user| user != &owner)
             || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
@@ -52,7 +48,6 @@ impl WorkerExecution {
         }
         let mut result = None;
         let mut list = None;
-        let mut notice = None;
         match action {
             Action::Snapshot => {}
             Action::Watch(seen) => {
@@ -69,13 +64,6 @@ impl WorkerExecution {
                     .await;
                 }
                 self.authorize_queue(auth, &context.session)?;
-            }
-            Action::Notice(turn) => {
-                if turn.session_id != *id {
-                    return Err(TalosError::authorization_denied());
-                }
-                policy.settle_pending(&context).await?;
-                notice = policy.store.notice(&turn).await?;
             }
             Action::List(request) => {
                 if request.session_id.as_ref().is_some_and(|key| key != id) {
@@ -143,7 +131,6 @@ impl WorkerExecution {
             result,
             list,
             revision,
-            notice,
         })
     }
 }

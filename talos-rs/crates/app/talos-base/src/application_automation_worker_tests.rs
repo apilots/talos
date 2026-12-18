@@ -118,13 +118,11 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         runtime.node_service.clone().expect("Server authority"),
         Arc::new(TestAuth),
         runtime.remote_publisher.clone(),
-        NodeResourceServices {
-            session_data: NodeSessionDataRpc::new(
-                runtime.node_service.clone().expect("Server authority"),
-                runtime.session_store.clone(),
-                runtime.service.files.clone(),
-            ),
-        },
+        NodeSessionDataRpc::new(
+            runtime.node_service.clone().expect("Server authority"),
+            runtime.session_store.clone(),
+            runtime.service.files.clone(),
+        ),
     )
     .unwrap();
     let stop = CancellationToken::new();

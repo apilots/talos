@@ -383,6 +383,54 @@ pub(crate) async fn seed_worker_events_with_origin(
         .await
         .unwrap()
         .unwrap();
+    let context = async {
+        sessions
+            .build_agent_context(&session, identity.clone())
+            .await
+            .unwrap()
+    };
+    let scope = seed_journal(journal, context, events, continuation, origin).await;
+    let mut projected = Vec::new();
+    let mut after = product
+        .worker_event_cursor(&identity.session_id)
+        .await
+        .unwrap();
+    loop {
+        let page = journal
+            .read_events(AgentSessionEventsParams {
+                session: scope.clone(),
+                after_cursor: after.clone(),
+                limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+            })
+            .await
+            .unwrap();
+        let more = page.has_more;
+        let commit = product
+            .project_worker_events(talos_store::session::WorkerProjectionParams {
+                execution_node_id: session.execution_node_id.clone(),
+                session_id: identity.session_id.clone(),
+                after_cursor: after,
+                page,
+            })
+            .await
+            .unwrap();
+        projected.extend(commit.events);
+        after = Some(commit.cursor);
+        if !more {
+            break;
+        }
+    }
+    projected
+}
+
+pub(crate) async fn seed_journal(
+    journal: &talos_agent_store::WorkerExecutionStore,
+    context: impl std::future::Future<Output = AgentContext>,
+    events: Vec<talos_agent_api::AgentEvent>,
+    continuation: Option<talos_agent_api::AgentContinuationRef>,
+    origin: Option<talos_types::AutomationTurnOrigin>,
+) -> AgentSessionContext {
+    let identity = events[0].identity.clone();
     let existing = journal.checkpoint(&identity).await.unwrap();
     let last_sequence = existing.as_ref().map(|checkpoint| checkpoint.last_sequence);
     let mut reducer = match existing {
@@ -393,11 +441,7 @@ pub(crate) async fn seed_worker_events_with_origin(
         None => agent_protocol::AgentEventReducer::new(identity.clone()),
     };
     let (split, scope) = if last_sequence.is_none() {
-        let context = sessions
-            .build_agent_context(&session, identity.clone())
-            .await
-            .unwrap();
-
+        let context = context.await;
         let (index, input) = events
             .iter()
             .enumerate()
@@ -469,6 +513,7 @@ pub(crate) async fn seed_worker_events_with_origin(
             }
             payload if payload.is_terminal() => {
                 Some(agent_protocol::AgentExecutionSettlement::Finished {
+                    missing_registration: None,
                     memory_usage: vec![],
                     metrics: reducer.checkpoint().metrics.clone(),
                 })
@@ -480,37 +525,7 @@ pub(crate) async fn seed_worker_events_with_origin(
             .await
             .unwrap();
     }
-    let mut projected = Vec::new();
-    let mut after = product
-        .worker_event_cursor(&identity.session_id)
-        .await
-        .unwrap();
-    loop {
-        let page = journal
-            .read_events(AgentSessionEventsParams {
-                session: scope.clone(),
-                after_cursor: after.clone(),
-                limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
-            })
-            .await
-            .unwrap();
-        let more = page.has_more;
-        let commit = product
-            .project_worker_events(talos_store::session::WorkerProjectionParams {
-                execution_node_id: session.execution_node_id.clone(),
-                session_id: identity.session_id.clone(),
-                after_cursor: after,
-                page,
-            })
-            .await
-            .unwrap();
-        projected.extend(commit.events);
-        after = Some(commit.cursor);
-        if !more {
-            break;
-        }
-    }
-    projected
+    scope
 }
 
 pub(crate) async fn seed_running_worker(

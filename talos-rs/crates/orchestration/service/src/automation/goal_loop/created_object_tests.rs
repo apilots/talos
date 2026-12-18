@@ -3,16 +3,11 @@ use super::*;
 #[tokio::test]
 async fn concurrent_same_prompt_model_creations_return_exact_loop_references() {
     let (service, store) = fixture().await;
-    let session = store.get_session_record("alice").await.unwrap().unwrap();
     let input =
         crate::test_support::test_user_input("Set up repeated follow-ups for both deployments");
     let (identity, _) = admitted(&service, &store, None, input).await;
     let request = AutomationModelRequest {
-        caller: AgentCaller {
-            session_id: session.id,
-            agent_id: session.agent_id,
-            turn_id: identity.turn_id,
-        },
+        caller: caller(&store, &identity).await,
         call_id: "first-creation".into(),
         action: AutomationAction::Loop {
             action: LoopAction::Create {
@@ -43,18 +38,13 @@ async fn concurrent_same_prompt_model_creations_return_exact_loop_references() {
         .loops
         .iter()
         .any(|task| task.id == second_id));
-    let listed = service
-        .execute_automation(
-            &Actor::regular("alice"),
-            AutomationRequest {
-                session_id: "alice".into(),
-                action: AutomationAction::Loop {
-                    action: LoopAction::List {},
-                },
-            },
-        )
-        .await
-        .unwrap();
+    let listed = execute_as_alice(
+        &service,
+        AutomationAction::Loop {
+            action: LoopAction::List {},
+        },
+    )
+    .await;
     assert!(listed.created_object.is_none());
     assert_eq!(listed.snapshot.loops.len(), 2);
 }
@@ -62,21 +52,16 @@ async fn concurrent_same_prompt_model_creations_return_exact_loop_references() {
 #[tokio::test]
 async fn user_goal_creation_returns_exact_reference_even_when_progress_refreshes_snapshot() {
     let (service, _) = fixture().await;
-    let result = service
-        .execute_automation(
-            &Actor::regular("alice"),
-            AutomationRequest {
-                session_id: "alice".into(),
-                action: AutomationAction::Goal {
-                    action: GoalAction::Create {
-                        objective: "Complete the requested work".into(),
-                        token_budget: None,
-                    },
-                },
+    let result = execute_as_alice(
+        &service,
+        AutomationAction::Goal {
+            action: GoalAction::Create {
+                objective: "Complete the requested work".into(),
+                token_budget: None,
             },
-        )
-        .await
-        .unwrap();
+        },
+    )
+    .await;
     assert_eq!(
         result.created_object,
         Some(AutomationObjectRef::Goal {
@@ -88,11 +73,10 @@ async fn user_goal_creation_returns_exact_reference_even_when_progress_refreshes
 #[tokio::test]
 async fn retried_model_creation_returns_original_object_not_a_new_same_prompt_loop() {
     let (service, store) = fixture().await;
-    let session = store.get_session_record("alice").await.unwrap().unwrap();
     let input = service
         .automation_worker()
         .skill_input(
-            &session.id,
+            "alice",
             AutomationMode::Loop,
             "Explicitly create a Loop".into(),
         )
@@ -100,11 +84,7 @@ async fn retried_model_creation_returns_original_object_not_a_new_same_prompt_lo
         .unwrap();
     let (identity, _) = admitted(&service, &store, None, input).await;
     let request = AutomationModelRequest {
-        caller: AgentCaller {
-            session_id: session.id,
-            agent_id: session.agent_id,
-            turn_id: identity.turn_id,
-        },
+        caller: caller(&store, &identity).await,
         call_id: "one-creation-call".into(),
         action: AutomationAction::Loop {
             action: LoopAction::Create {

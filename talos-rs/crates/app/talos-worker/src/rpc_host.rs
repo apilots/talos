@@ -34,37 +34,16 @@ impl WorkerRpcHost {
     pub(crate) fn child_resources(
         &self,
         parent: agent_protocol::AgentSessionContext,
-        peer: String,
-        turn_id: String,
-        project_id: Option<String>,
     ) -> crate::ingress::LocalResourceBinder {
-        let bind = self.binder.clone();
-        let resources = self.resources.clone();
+        let Some(resources) = self.resources.clone() else {
+            return self.local_resources();
+        };
         let execution = self.execution.clone();
         Arc::new(move |auth, session| {
-            if let Some(resources) = &resources {
-                let (resources, parent, auth, session) = (
-                    resources.clone(),
-                    parent.clone(),
-                    auth.clone(),
-                    session.clone(),
-                );
-                let owner = execution.file_owner(&auth);
-                return Box::pin(async move {
-                    resources
-                        .inherit(&parent, &auth, &session, owner?.as_deref())
-                        .await
-                });
-            }
-            let caller = agent_pb::CoordinatorCallContext {
-                coordinator_id: peer.clone(),
-                session: Some(agent_protocol::harness_pb::encode_session_context(
-                    session.clone(),
-                )),
-                turn_id: Some(turn_id.clone()),
-                project_id: project_id.clone(),
-            };
-            bind(auth, session, Some(&caller))
+            let result = execution
+                .authorized_account(auth)
+                .and_then(|owner| resources.inherit(&parent, auth, session, owner.as_deref()));
+            Box::pin(std::future::ready(result))
         })
     }
 

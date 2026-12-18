@@ -215,11 +215,11 @@ impl WorkerExecution {
         &self,
         auth: &NodeAuth,
         session: &agent_protocol::AgentSessionContext,
-    ) -> TalosResult<()> {
-        self.authorize(auth)?;
+    ) -> TalosResult<Option<String>> {
+        let account = self.authorized_account(auth)?;
         self.check_management_agent(&session.agent_id)?;
         self.session_gate.read(session)?;
-        Ok(())
+        Ok(account)
     }
 
     pub(crate) fn current_queue_binding(&self, binding: &Arc<BoundSession>) -> bool {
@@ -470,8 +470,11 @@ impl WorkerExecution {
         self.session_owner.clone()
     }
 
-    pub(crate) fn file_owner(&self, auth: &NodeAuth) -> TalosResult<Option<String>> {
-        Ok(self.authorize(auth)?.account().map(str::to_owned))
+    pub(crate) fn authorized_account(&self, auth: &NodeAuth) -> TalosResult<Option<String>> {
+        Ok(match self.authorize(auth)?.owner {
+            AuthorizationOwner::Host => None,
+            AuthorizationOwner::User(user) => Some(user),
+        })
     }
 
     fn authorize(&self, auth: &NodeAuth) -> TalosResult<Lease> {

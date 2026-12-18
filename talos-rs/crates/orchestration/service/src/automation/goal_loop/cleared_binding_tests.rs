@@ -34,34 +34,20 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
         if !admitted_work {
             db.create_goal(&definition, Some(&identity)).await.unwrap();
         }
-        service
-            .execute_automation(
-                &Actor::regular("alice"),
-                AutomationRequest {
-                    session_id: "alice".into(),
-                    action: AutomationAction::Goal {
-                        action: GoalAction::Clear {
-                            goal_id: definition.id.clone(),
-                        },
-                    },
+        execute_as_alice(
+            &service,
+            AutomationAction::Goal {
+                action: GoalAction::Clear {
+                    goal_id: definition.id.clone(),
                 },
-            )
-            .await
-            .unwrap();
+            },
+        )
+        .await;
         assert!(db.snapshot("alice").await.unwrap().goal.is_none());
         let result = service
             .automation_worker()
             .model(AutomationModelRequest {
-                caller: AgentCaller {
-                    session_id: "alice".into(),
-                    turn_id: identity.turn_id.clone(),
-                    agent_id: store
-                        .get_session_record("alice")
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .agent_id,
-                },
+                caller: caller(&store, &identity).await,
                 call_id: "resumed-binding-read".into(),
                 action: AutomationAction::Goal {
                     action: GoalAction::Read {},
@@ -93,7 +79,7 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
 
 #[tokio::test]
 async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registration() {
-    let (service, store, journal) = fixture_with_worker().await;
+    let (service, store) = fixture().await;
     let input = AgentUserInput {
         content: vec![
             AgentUserContent::Text {
@@ -119,7 +105,7 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
         (service.access.coordinator(), &service.test_worker),
         service.sessions.as_ref(),
         &store,
-        &journal,
+        &store.journal,
         vec![waiting.clone()],
         Some(talos_agent_api::AgentContinuationRef {
             opaque_id: "clarification".into(),
@@ -175,18 +161,13 @@ async fn successful_loop_registration_is_not_missing_after_completion_or_clear()
             .unwrap()
             .is_none());
         if clear_before_completion {
-            service
-                .execute_automation(
-                    &Actor::regular("alice"),
-                    AutomationRequest {
-                        session_id: session.id.clone(),
-                        action: AutomationAction::Loop {
-                            action: LoopAction::Clear { loop_id },
-                        },
-                    },
-                )
-                .await
-                .unwrap();
+            execute_as_alice(
+                &service,
+                AutomationAction::Loop {
+                    action: LoopAction::Clear { loop_id },
+                },
+            )
+            .await;
             assert!(store
                 .automation_store()
                 .snapshot(&session.id)

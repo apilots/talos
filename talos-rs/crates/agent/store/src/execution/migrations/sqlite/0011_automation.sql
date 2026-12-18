@@ -37,7 +37,5 @@ ALTER TABLE turn_admissions ADD COLUMN accounted_tokens INTEGER NOT NULL DEFAULT
 
 -- Only new, relevant settlement facts enter the scan. A retry reads the same
 -- sequence and receipt as the original waiter or terminal event.
-ALTER TABLE turn_admissions ADD COLUMN explicit_automation INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agent_events ADD COLUMN automation_pending INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE agent_events ADD COLUMN automation_notice TEXT;
 CREATE INDEX pending_automation ON agent_events(event_offset) WHERE automation_pending=1;

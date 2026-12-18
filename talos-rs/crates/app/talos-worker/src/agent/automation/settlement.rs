@@ -27,14 +27,9 @@ impl SessionAutomationService {
                         metrics, ..
                     } => metrics,
                 });
-            let notice = match self
-                .settle_locked(session, &event, metrics.as_ref())
-                .await?
-            {
-                AutomationSettlement::Applied => None,
-                AutomationSettlement::MissingRegistration(mode) => Some(mode),
-            };
-            self.store.mark_settled(&event, notice).await?;
+            self.settle_locked(session, &event, metrics.as_ref())
+                .await?;
+            self.store.mark_settled(&event).await?;
         }
         Ok(())
     }
@@ -43,7 +38,7 @@ impl SessionAutomationService {
         session: &AgentContext,
         event: &AgentEvent,
         metrics: Option<&AgentRunMetrics>,
-    ) -> TalosResult<super::AutomationSettlement> {
+    ) -> TalosResult<()> {
         let _changed = SettlementChanged {
             policy: self,
             session: &session.session.session_id,
@@ -71,22 +66,7 @@ impl SessionAutomationService {
         };
         let normal = matches!(event.payload, AgentEventPayload::TurnCompleted(_));
         if !waiting && !normal && failed.is_none() {
-            return Ok(super::AutomationSettlement::Applied);
-        }
-        if normal && origin.is_none() {
-            if let Some(input) = self.store.initial_user_input(&event.identity).await? {
-                if let Some(mode) = explicit_automation_mode(&input)? {
-                    if mode == AutomationMode::Loop
-                        && self.store.has_loop_activation(&event.identity).await?
-                    {
-                        return Ok(super::AutomationSettlement::Applied);
-                    }
-                    // The execution outcome is already committed. The original
-                    // completion owner commits this notice with its receipt
-                    // without rewriting the Turn or creating a task.
-                    return Ok(super::AutomationSettlement::MissingRegistration(mode));
-                }
-            }
+            return Ok(());
         }
         if let Some(origin) = origin.as_ref() {
             self.forget_explicit_dispatch(&session.session.session_id, &automation_object(origin));
@@ -123,7 +103,7 @@ impl SessionAutomationService {
                 if goal.status != GoalStatus::Active
                     || goal.objective_revision != objective_revision
                 {
-                    return Ok(super::AutomationSettlement::Applied);
+                    return Ok(());
                 }
                 // Registration is bound to the Input but has admitted no work yet.
                 let registered = goal.latest_turn_id.is_none();
@@ -133,7 +113,7 @@ impl SessionAutomationService {
                     next.completion_evidence = Some(evidence);
                     next.updated_at = now;
                     self.store.replace_goal(&goal, &next).await?;
-                    return Ok(super::AutomationSettlement::Applied);
+                    return Ok(());
                 }
                 if Self::goal_budget_exhausted(&goal, now) {
                     self.pause(&goal, GoalPauseReason::BudgetExhausted, now)
@@ -153,15 +133,13 @@ impl SessionAutomationService {
             }) => {
                 let task = match self.store.loop_task(&loop_id).await {
                     Ok(task) => task,
-                    Err(e) if e.is_code(ErrorCode::ResourceNotFound) => {
-                        return Ok(super::AutomationSettlement::Applied)
-                    }
+                    Err(e) if e.is_code(ErrorCode::ResourceNotFound) => return Ok(()),
                     Err(e) => return Err(e),
                 };
                 if task.status != LoopStatus::Active
                     || task.latest_turn_id.as_deref() != Some(event.identity.turn_id.as_str())
                 {
-                    return Ok(super::AutomationSettlement::Applied);
+                    return Ok(());
                 }
                 if waiting || failed.is_some() {
                     self.stop(
@@ -177,7 +155,7 @@ impl SessionAutomationService {
                         now,
                     )
                     .await?;
-                    return Ok(super::AutomationSettlement::Applied);
+                    return Ok(());
                 }
                 if normal {
                     // A duplicate terminal callback cannot replace a known schedule
@@ -186,7 +164,7 @@ impl SessionAutomationService {
                     if task.next_due_at.is_some() || self.queue.list(&session.session.session_id)?.messages.iter()
                         .any(|message| matches!(&message.source, QueuedMessageSource::Loop { loop_id, occurrence_id: queued } if loop_id == &task.id && queued != &occurrence_id))
                     {
-                        return Ok(super::AutomationSettlement::Applied);
+                        return Ok(());
                     }
                     let mut next = task.clone();
                     next.updated_at = now;
@@ -231,7 +209,7 @@ impl SessionAutomationService {
             }
             _ => {}
         }
-        Ok(super::AutomationSettlement::Applied)
+        Ok(())
     }
     /// Inspect existing committed facts only. Control reads/decisions are not
     /// business progress; ordinary Tool calls retain the original progress policy.

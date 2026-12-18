@@ -50,7 +50,7 @@ fn provider_model(id: &str) -> talos_config::ProviderModelConfig {
     }
 }
 
-fn config_with_model(provider: &str, model: &str) -> talos_types::TalosConfig {
+pub(super) fn config_with_model(provider: &str, model: &str) -> talos_types::TalosConfig {
     let mut config = talos_types::TalosConfig::default();
     config.llm.provider = provider.to_string();
     config.llm.model = model.to_string();
@@ -73,7 +73,7 @@ fn source() -> SessionSource {
     }
 }
 
-fn create_session_params(
+pub(super) fn create_session_params(
     source: SessionSource,
     target_agent: &str,
     model_selection: Option<ModelSelection>,

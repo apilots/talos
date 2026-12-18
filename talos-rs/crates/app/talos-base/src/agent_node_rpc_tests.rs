@@ -1,17 +1,17 @@
-use crate::agent_node_resources_rpc::tests::{session_record, TestAttachments};
+use crate::agent_node_resources_rpc::tests::session_record;
 
 use agent_client::{AgentNodeClient, AgentSessionDataClient};
 use agent_pb as pb;
 use agent_pb::agent_node_control_server::AgentNodeControl;
 use agent_pb::agent_node_management_server::AgentNodeManagement;
-use agent_protocol::{AttachmentReader, TurnFileScope};
+use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use talos_worker::AgentNodeRunner;
 
 use talos_auth::{RequestIdentity, UserRole};
 use talos_coordinator::AgentCoordinator;
 use talos_error::TalosResult;
 use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore};
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::session::{DatabaseSessionStore, SessionStore};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
@@ -53,6 +53,31 @@ fn management_request<T>(token: &str, body: T) -> Request<T> {
         .metadata_mut()
         .insert("authorization", format!("Bearer {token}").parse().unwrap());
     request
+}
+
+struct TestAttachments;
+
+impl AttachmentReader for TestAttachments {
+    fn read<'a>(
+        &'a self,
+        scope: &'a TurnFileScope,
+        file_ids: &'a [String],
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            assert_eq!(scope.owner_user_id, "user-1");
+            assert!(scope.project_id.is_none());
+            assert_eq!(file_ids, ["file-1"]);
+            Ok(vec![ResolvedAttachment {
+                file_id: "file-1".into(),
+                filename: "input.txt".into(),
+                media_type: "text/plain".into(),
+                size_bytes: 7,
+                bytes: bytes::Bytes::from_static(b"content"),
+            }])
+        })
+    }
 }
 
 #[tokio::test]
@@ -262,7 +287,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
             sessions.automation_store(),
         )
         .unwrap(),
-        NodeResourceServices { session_data },
+        session_data,
     )
     .unwrap();
     let stop_server = CancellationToken::new();
@@ -429,6 +454,3 @@ mod desktop_registration_tests;
 
 #[path = "application_automation_worker_tests.rs"]
 mod automation_worker_business;
-
-#[path = "application_automation_skill_tests.rs"]
-mod automation_skill_resolution;

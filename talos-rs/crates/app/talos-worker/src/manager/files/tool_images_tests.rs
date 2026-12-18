@@ -1,28 +1,17 @@
 use super::*;
-use std::collections::BTreeMap;
-use talos_store::{file::DatabaseFileStore, project::StorageProjectStore};
+fn file_config(home: &std::path::Path) -> talos_config::Config {
+    let mut config = talos_config::Config::default()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.to_owned()));
+    config.apply_derived_paths();
+    config
+}
 
 #[tokio::test]
 async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_failure() {
-    let storage = talos_store::in_memory_storage_with_max_connections(5)
+    let home = tempfile::tempdir().unwrap();
+    let service = FileService::open_standalone(&file_config(home.path()))
         .await
         .unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let operator = opendal::Operator::new(
-        opendal::services::Fs::default().root(root.path().to_str().unwrap()),
-    )
-    .unwrap()
-    .finish();
-    let service = Arc::new(
-        FileService::new(
-            Arc::new(DatabaseFileStore::new(&storage)),
-            Arc::new(StorageProjectStore::new(storage).await.unwrap()),
-            BTreeMap::from([("local".into(), operator)]),
-            Default::default(),
-            std::env::temp_dir().join("talos-test-uploads"),
-        )
-        .unwrap(),
-    );
     let images: Arc<dyn ToolImageStore> = InvocationFiles::for_worker(service.clone());
     let png = Attachment::new(
         AttachmentKind::Image,
@@ -98,14 +87,7 @@ impl AttachmentReader for ForeignFiles {
 #[tokio::test]
 async fn registered_worker_keeps_tool_outputs_local_and_routes_only_foreign_ids_in_order() {
     let home = tempfile::tempdir().unwrap();
-    let mut config = talos_config::Config::default()
-        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
-    config.storage.files.backends = BTreeMap::from([(
-        config.storage.files.default.clone(),
-        talos_config::FileStorageBackendConfig::Fs(talos_config::FsFileStorageConfig {
-            root: home.path().join("objects"),
-        }),
-    )]);
+    let config = file_config(home.path());
     let service = FileService::open_standalone(&config).await.unwrap();
     let scoped = InvocationFiles::for_session(
         service.clone(),
@@ -161,9 +143,7 @@ async fn library_filters_by_worker_session_before_pagination() {
     use crate::execution_history::tests::{admit_turn_with_input, scope};
     use talos_types::FileListRequest;
     let home = tempfile::tempdir().unwrap();
-    let mut config = talos_config::Config::default()
-        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
-    config.apply_derived_paths();
+    let config = file_config(home.path());
     let files = FileService::open_standalone(&config).await.unwrap();
     let images = InvocationFiles::for_worker(files.clone());
     let actor = Actor::regular("user-1");

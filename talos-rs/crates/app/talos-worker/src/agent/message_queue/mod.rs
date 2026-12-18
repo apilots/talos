@@ -374,16 +374,12 @@ impl WorkerExecution {
         {
             return Ok(());
         }
-        let reserved = match self.message_queue.reserve_front(id) {
-            Ok(Some(r)) => r,
-            Ok(None) => return Ok(()),
-            Err(e) if e.is_code(ErrorCode::MessageQueueBusy) => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        if reserved.source() != &queue.messages[0].source {
-            self.message_queue.release(reserved)?;
+        let Some(reserved) = self
+            .message_queue
+            .reserve_front(id, Some(&queue.messages[0].source))?
+        else {
             return Ok(());
-        }
+        };
         // Skill lookup cannot block a User enqueue or a newer cancellation.
         drop(pending);
         let prepared = policy.prepare_loop(session, loop_id, occurrence_id).await;
@@ -410,22 +406,16 @@ impl WorkerExecution {
             }
             Err(error) => Err(error),
         };
-        match result {
-            Ok(_) => {
-                self.message_queue
-                    .acknowledge_admission(id, reserved.message_id())?;
-                if self.message_queue.list(id)?.messages.is_empty() {
-                    pending.source = None;
-                }
+        self.message_queue.finish_dispatch(reserved, &result)?;
+        if let Err(error) = result {
+            if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
+                policy.failed_loop_admission(loop_id, &error).await?;
             }
-            Err(error) => {
-                self.message_queue.release(reserved)?;
-                if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
-                    policy.failed_loop_admission(loop_id, &error).await?;
-                }
-                state.notify();
-                return Err(error);
-            }
+            state.notify();
+            return Err(error);
+        }
+        if self.message_queue.list(id)?.messages.is_empty() {
+            pending.source = None;
         }
         state.notify();
         Ok(())

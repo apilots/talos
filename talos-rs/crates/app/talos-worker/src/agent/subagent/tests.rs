@@ -127,21 +127,25 @@ async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
     assert!(service.wait(request).await.is_err());
 }
 
-#[tokio::test]
-async fn concurrent_waiters_observe_live_completion() {
+async fn fixture() -> (tempfile::TempDir, SubagentService, AgentSessionContext) {
     let home = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        WorkerExecutionStore::open(&home.path().join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
+    let store = talos_agent::test_support::open_journal(home.path()).await;
     let session = admit(&store, "root", SessionTreeIdentity::Primary).await;
     let review = admit(&store, "review", child("root", "/root/review")).await;
-    let service = SubagentService {
-        session,
-        store: store.clone(),
-        execution: None,
-    };
+    (
+        home,
+        SubagentService {
+            store,
+            session,
+            execution: None,
+        },
+        review,
+    )
+}
+
+#[tokio::test]
+async fn concurrent_waiters_observe_live_completion() {
+    let (_home, service, review) = fixture().await;
     let request = WaitSubagentRequest {
         caller: caller("root"),
         target: AgentTarget::canonical("/root/review".parse().unwrap()),
@@ -164,28 +168,15 @@ async fn concurrent_waiters_observe_live_completion() {
         .await
         .unwrap();
     assert!(matches!(timed_out.outcome, SubagentOutcome::Running { .. }));
-    let complete = async {
-        store
-            .append(
-                &review,
-                vec![event(
-                    "review",
-                    2,
-                    AgentEventPayload::TurnFailed(AgentTurnFailed {
-                        error: TalosError::new(talos_error::ErrorCode::Cancelled, "Cancelled.")
-                            .to_api_error(),
-                        retryable: false,
-                    }),
-                )],
-                &checkpoint(2),
-                Some(AgentExecutionSettlement::Finished {
-                    memory_usage: vec![],
-                    metrics: Default::default(),
-                }),
-            )
-            .await
-            .unwrap();
-    };
+    let complete = snapshot_tests::append(
+        &service,
+        &review,
+        vec![AgentEventPayload::TurnFailed(AgentTurnFailed {
+            error: TalosError::new(talos_error::ErrorCode::Cancelled, "Cancelled.").to_api_error(),
+            retryable: false,
+        })],
+        None,
+    );
     let (first, second, ()) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(
             AgentControl::wait(&service, request.clone()),
@@ -196,7 +187,7 @@ async fn concurrent_waiters_observe_live_completion() {
     .await
     .unwrap();
     // The lagged waiter must return the original terminal result even after replacement.
-    crate::execution_history::tests::admit_turn(&store, &review, 2, 16, false).await;
+    crate::execution_history::tests::admit_turn(&service.store, &review, 2, 16, false).await;
     let lagged = service
         .wait_for_turn(&child, "turn-1", deadline, other)
         .await;
@@ -340,21 +331,12 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
 #[tokio::test]
 async fn caller_authorization_rejects_live_cancellation_before_terminal_commit() {
     use talos_run_control::{ActiveRunControl, CancellationPolicy, RunTermination};
-    let home = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        WorkerExecutionStore::open(&home.path().join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let session = admit(&store, "root", SessionTreeIdentity::Primary).await;
+    let (_home, service, _) = fixture().await;
     let identity = caller("root").turn_ref();
     let control = Arc::new(ActiveRunControl::new(identity.clone()));
-    store.observe_cancellation(identity, control.cancellation());
-    let service = SubagentService {
-        session,
-        store,
-        execution: None,
-    };
+    service
+        .store
+        .observe_cancellation(identity, control.cancellation());
     service.authorize_caller(&caller("root")).await.unwrap();
     control
         .settle(RunTermination::Cancelled {
