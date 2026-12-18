@@ -1,0 +1,155 @@
+use super::*;
+use agent_protocol::{managed_files::*, WorkerEnvironment, WorkerEnvironmentContext};
+use talos_types::{FileScope, FileUpdateRequest, FileUploadRequest};
+
+#[tokio::test]
+async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
+    let home = tempfile::tempdir().unwrap();
+    let config = config(home.path());
+    let catalog = talos_store::in_memory_storage_with_max_connections(3)
+        .await
+        .unwrap();
+    let projects = Arc::new(
+        talos_store::project::StorageProjectStore::new(catalog.clone())
+            .await
+            .unwrap(),
+    );
+    let mut settings = config.read().unwrap().clone();
+    settings.apply_derived_paths();
+    let files = crate::manager::files::FileService::open(&settings, &catalog, projects)
+        .await
+        .unwrap();
+    let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
+        .with_files(Some(files));
+    let execution = crate::ingress::WorkerExecution::new(auth().node_id, config, vec![])
+        .with_environment(Arc::new(manager));
+    let adapter = AgentHarnessRpcAdapter::new(execution);
+    register(&adapter, 90);
+    let server = TlsServer::start(home, |builder| {
+        builder.add_service(
+            agent_pb::talos_server_service_server::TalosServerServiceServer::new(adapter),
+        )
+    })
+    .await;
+    let client = AgentEnvironmentClient::connect(&server.endpoint, server.trust(), auth())
+        .await
+        .unwrap();
+    let actor = WorkerEnvironmentContext {
+        user_id: "user-1".into(),
+        ..Default::default()
+    };
+    let mut other = actor.clone();
+    other.user_id = "foreign".into();
+    assert!(client
+        .list_files(other, Default::default())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    let request = FileUploadRequest {
+        filename: "report.md".into(),
+        scope: FileScope::Personal,
+        tags: vec!["work".into()],
+        metadata: Default::default(),
+    };
+    let first = client
+        .begin_file_upload(actor.clone(), request.clone())
+        .await
+        .unwrap();
+    let chunk = ManagedFileChunk {
+        upload_id: first.upload_id.clone(),
+        offset: 0,
+        data: bytes::Bytes::from_static(b"# report"),
+    };
+    client
+        .write_file_chunk(actor.clone(), chunk.clone())
+        .await
+        .unwrap();
+    assert!(client
+        .write_file_chunk(actor.clone(), chunk.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
+    client
+        .finish_file_upload(
+            actor.clone(),
+            ManagedFileFinish {
+                upload_id: first.upload_id,
+                size: 8,
+                abort: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(client
+        .list_files(actor.clone(), ManagedFileQuery::default())
+        .await
+        .unwrap()
+        .data
+        .is_empty());
+    let id = client
+        .begin_file_upload(actor.clone(), request)
+        .await
+        .unwrap()
+        .upload_id;
+    client
+        .write_file_chunk(
+            actor.clone(),
+            ManagedFileChunk {
+                upload_id: id.clone(),
+                ..chunk
+            },
+        )
+        .await
+        .unwrap();
+    client
+        .write_file_chunk(
+            actor.clone(),
+            ManagedFileChunk {
+                upload_id: id.clone(),
+                offset: 8,
+                data: bytes::Bytes::from_static(b" body"),
+            },
+        )
+        .await
+        .unwrap();
+    let file = client
+        .finish_file_upload(
+            actor.clone(),
+            ManagedFileFinish {
+                upload_id: id,
+                size: 13,
+                abort: false,
+            },
+        )
+        .await
+        .unwrap()
+        .file
+        .unwrap();
+    let updated = client
+        .update_file(
+            actor.clone(),
+            FileUpdateRequest {
+                file_id: file.file_id.clone(),
+                tags: Some(vec![]),
+                metadata: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(updated.tags.is_empty());
+    let part = client
+        .read_file_range(
+            actor.clone(),
+            ManagedFileRange {
+                file_id: file.file_id,
+                offset: 9,
+                limit: 32,
+                attachment: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(&part.data[..], b"body");
+    assert_eq!(part.file, updated);
+    server.close().await;
+}

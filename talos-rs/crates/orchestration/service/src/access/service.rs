@@ -536,12 +536,14 @@ impl ResourceAccessService {
     fn filter_projects(&self, actor: &Actor, projects: Vec<ProjectRecord>) -> Vec<ProjectRecord> {
         projects
             .into_iter()
-            .filter(|project| project.user_id == actor.user_id)
+            .filter(|project| self.ensure_project_visibility(actor, project).is_ok())
             .collect()
     }
 
     fn ensure_session_visibility(&self, actor: &Actor, session: &SessionRecord) -> TalosResult<()> {
-        if session.user_id == actor.user_id {
+        if session.user_id == actor.user_id
+            && actor.matches_selected_computer(&session.execution_node_id)
+        {
             return Ok(());
         }
         Err(TalosError::new(
@@ -551,7 +553,9 @@ impl ResourceAccessService {
     }
 
     fn ensure_project_visibility(&self, actor: &Actor, project: &ProjectRecord) -> TalosResult<()> {
-        if project.user_id == actor.user_id {
+        if project.user_id == actor.user_id
+            && actor.matches_selected_computer(&project.execution_node_id)
+        {
             return Ok(());
         }
         Err(TalosError::new(

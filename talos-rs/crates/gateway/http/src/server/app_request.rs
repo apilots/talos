@@ -1,6 +1,6 @@
 //! Typed product dispatch for native clients, sharing the existing application adapter.
 use super::{
-    access::shared_actor,
+    access::selected_actor,
     errors::{api_success, ApiError},
     state::HttpApiState,
 };
@@ -19,7 +19,7 @@ pub(super) async fn dispatch(
     Json(mut params): Json<ClientRequestParams>,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
-    if let Some(Extension(scope)) = scope {
+    if let Some(Extension(scope)) = &scope {
         params
             .bind_computer_target_from_alias(&scope.computer_id, scope.requested_alias.as_deref())
             .map_err(ApiError::from_talos_error)?;
@@ -44,7 +44,7 @@ pub(super) async fn dispatch(
     );
     let response = adapter
         .dispatch(
-            &shared_actor(&identity),
+            &selected_actor(&identity, scope.as_deref()),
             ClientRequest {
                 computer_id: None,
                 method,

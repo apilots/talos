@@ -17,7 +17,7 @@ impl AttachmentReader for FileService {
         scope: &'a TurnFileScope,
         file_ids: &'a [String],
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
-        Box::pin(self.read_attachments(scope, file_ids))
+        Box::pin(self.read_routed(scope, file_ids, None))
     }
 }
 
@@ -25,7 +25,7 @@ impl FileService {
     /// Reads one ready actor-owned file using the same byte limits as Turn input.
     pub async fn read_content(
         &self,
-        actor: &crate::Actor,
+        actor: &talos_auth::Actor,
         request: talos_types::FileReadRequest,
     ) -> TalosResult<super::FileContent> {
         let file = self.read(actor, request).await?.file;
@@ -37,7 +37,7 @@ impl FileService {
             },
         };
         let resolved = self
-            .read_attachments(&scope, std::slice::from_ref(&file.file_id))
+            .read_routed(&scope, std::slice::from_ref(&file.file_id), None)
             .await?
             .pop()
             .ok_or_else(|| TalosError::internal("File content reader returned no result."))?;
@@ -50,7 +50,7 @@ impl FileService {
     /// Range reads for the unified preview transport; authorization stays here.
     pub async fn read_preview_range(
         &self,
-        actor: &crate::Actor,
+        actor: &talos_auth::Actor,
         file_id: &str,
         range: std::ops::Range<u64>,
     ) -> TalosResult<super::FileContent> {
@@ -114,10 +114,11 @@ impl FileService {
         Ok(super::FileContent { file: info, bytes })
     }
 
-    async fn read_attachments(
+    pub async fn read_routed(
         &self,
         scope: &TurnFileScope,
         file_ids: &[String],
+        remote: Option<&dyn AttachmentReader>,
     ) -> TalosResult<Vec<ResolvedAttachment>> {
         self.validate_attachment_ids(file_ids)?;
         if file_ids.is_empty() {
@@ -132,12 +133,16 @@ impl FileService {
             .map(|record| (record.file_id.clone(), record))
             .collect::<HashMap<_, _>>();
         let mut total_bytes = 0_u64;
+        let mut foreign = Vec::new();
         let mut authorized = Vec::with_capacity(file_ids.len());
         for file_id in file_ids {
-            let record = records
-                .remove(file_id)
-                .filter(|record| authorized_ready_record(record, scope))
-                .ok_or_else(|| file_not_found(file_id))?;
+            let Some(record) = records.remove(file_id) else {
+                foreign.push(file_id.clone());
+                continue;
+            };
+            if !authorized_ready_record(&record, scope) {
+                return Err(file_not_found(file_id));
+            }
             let expected_size = record.size_bytes.ok_or_else(|| file_not_found(file_id))?;
             let actual_size = match &record.location {
                 talos_store::file::FileLocation::Local {
@@ -151,20 +156,7 @@ impl FileService {
                     .content_length(),
                 talos_store::file::FileLocation::Peer { .. } => expected_size,
             };
-            if actual_size > self.limits.max_upload_bytes {
-                return Err(attachment_limit_error(format!(
-                    "file {file_id} exceeds the per-file byte limit"
-                )));
-            }
-            total_bytes = total_bytes
-                .checked_add(actual_size)
-                .ok_or_else(|| attachment_limit_error("file byte count overflow".to_string()))?;
-            if total_bytes > self.limits.max_turn_file_bytes {
-                return Err(attachment_limit_error(format!(
-                    "turn files exceed {} bytes",
-                    self.limits.max_turn_file_bytes
-                )));
-            }
+            self.count_bytes(file_id, actual_size, &mut total_bytes)?;
             if actual_size != expected_size {
                 return Err(TalosError::internal(
                     "stored file size does not match file metadata",
@@ -172,11 +164,52 @@ impl FileService {
             }
             authorized.push((record, actual_size));
         }
-        let mut resolved = Vec::with_capacity(authorized.len());
+        let mut resolved = Vec::with_capacity(file_ids.len());
+        if let Some(first) = foreign.first() {
+            let remote = remote.ok_or_else(|| file_not_found(first))?;
+            resolved = remote.read(scope, &foreign).await?;
+            if resolved.len() != foreign.len() {
+                return Err(file_not_found(first));
+            }
+            for (attachment, id) in resolved.iter().zip(&foreign) {
+                if attachment.file_id != *id
+                    || attachment.size_bytes != attachment.bytes.len() as u64
+                {
+                    return Err(file_not_found(id));
+                }
+                self.count_bytes(id, attachment.size_bytes, &mut total_bytes)?;
+            }
+        }
         for (record, size_bytes) in authorized {
             resolved.push(self.read_attachment(record, size_bytes).await?);
         }
+        if !foreign.is_empty() {
+            resolved.sort_by_key(|file| file_ids.iter().position(|id| *id == file.file_id));
+        }
         Ok(resolved)
+    }
+
+    fn count_bytes(
+        &self,
+        file_id: &str,
+        actual_size: u64,
+        total_bytes: &mut u64,
+    ) -> TalosResult<()> {
+        if actual_size > self.limits.max_upload_bytes {
+            return Err(attachment_limit_error(format!(
+                "file {file_id} exceeds the per-file byte limit"
+            )));
+        }
+        *total_bytes = total_bytes
+            .checked_add(actual_size)
+            .ok_or_else(|| attachment_limit_error("file byte count overflow".to_string()))?;
+        if *total_bytes > self.limits.max_turn_file_bytes {
+            return Err(attachment_limit_error(format!(
+                "turn files exceed {} bytes",
+                self.limits.max_turn_file_bytes
+            )));
+        }
+        Ok(())
     }
 
     fn validate_attachment_ids(&self, file_ids: &[String]) -> TalosResult<()> {

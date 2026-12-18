@@ -122,14 +122,9 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
             session_data: NodeSessionDataRpc::new(
                 runtime.node_service.clone().expect("Server authority"),
                 runtime.session_store.clone(),
-                runtime.attachment_reader.clone(),
+                runtime.service.files.clone(),
             ),
             automation_control: runtime.automation_control.clone(),
-            tool_images: NodeToolImageRpc::new(
-                runtime.node_service.clone().expect("Server authority"),
-                runtime.tool_image_store.clone(),
-                1024 * 1024,
-            ),
         },
     )
     .unwrap();

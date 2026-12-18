@@ -304,7 +304,9 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             )),
         talos_worker::TalosWorkerResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: Arc::new(crate::tool_images::ToolImages(file_service.clone())),
+            tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
+                file_service.clone(),
+            ),
             automation_control: None,
         },
     )
@@ -316,14 +318,16 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             file_service.clone(),
         );
         let files = file_service.clone();
-        move |context| {
+        move |context, _| {
             let data = data.clone();
             let files = files.clone();
             Box::pin(async move {
                 data.authorize_local_session(&context).await?;
                 Ok(talos_worker::TalosWorkerResources {
                     attachment_reader: files.clone(),
-                    tool_image_store: Arc::new(crate::tool_images::ToolImages(files)),
+                    tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
+                        files,
+                    ),
                     automation_control: None,
                 })
             })

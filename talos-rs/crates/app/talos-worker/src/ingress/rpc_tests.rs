@@ -1129,3 +1129,6 @@ async fn remote_child_import_retries_and_fences_an_unadmitted_child() {
         .is_empty());
     server.close().await;
 }
+
+#[path = "rpc_files_tests.rs"]
+mod files;

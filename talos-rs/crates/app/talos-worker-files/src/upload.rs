@@ -4,7 +4,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::file::{FileReadyUpdate, FileRecord, FileStatus};
 use talos_types::{FileUploadRequest, FileUploadResponse};
 
-use crate::Actor;
+use talos_auth::Actor;
 
 use super::{
     service::{file_info, opendal_error},

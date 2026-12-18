@@ -10,11 +10,8 @@ use talos_worker::AgentNodeRunner;
 use talos_auth::{RequestIdentity, UserRole};
 use talos_coordinator::AgentCoordinator;
 use talos_error::TalosResult;
-use talos_llm_provider::{Attachment, AttachmentKind};
 use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore};
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
-use talos_tools::ToolImageStore;
-use talos_types::{FileInfo, FileScope};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
@@ -34,41 +31,6 @@ impl talos_tools::AutomationControl for TestAutomationControl {
                 "Automation is not installed in this resource-only fixture",
             ))
         })
-    }
-}
-
-struct TestToolImages;
-
-impl ToolImageStore for TestToolImages {
-    fn save<'a>(
-        &'a self,
-        user_id: &'a str,
-        images: Vec<Attachment>,
-    ) -> futures_util::future::BoxFuture<'a, TalosResult<Vec<FileInfo>>> {
-        Box::pin(async move {
-            assert_eq!(user_id, "user-1");
-            assert_eq!(images.len(), 1);
-            assert_eq!(images[0].bytes, bytes::Bytes::from_static(b"image"));
-            Ok(vec![FileInfo {
-                file_id: "image-1".into(),
-                scope: FileScope::Personal,
-                original_filename: images[0].filename.clone(),
-                mime_type: images[0].media_type.clone(),
-                size_bytes: images[0].bytes.len() as u64,
-                tags: vec!["mcp".into()],
-                metadata: Default::default(),
-                created_at: 1,
-                updated_at: 1,
-            }])
-        })
-    }
-
-    fn read<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a [String],
-    ) -> futures_util::future::BoxFuture<'a, TalosResult<Vec<Attachment>>> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
     }
 }
 
@@ -316,7 +278,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         NodeResourceServices {
             session_data,
             automation_control: Arc::new(TestAutomationControl),
-            tool_images: NodeToolImageRpc::new(nodes.clone(), Arc::new(TestToolImages), 1024),
         },
     )
     .unwrap();
@@ -425,19 +386,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     .await
     .unwrap();
     assert_eq!(attachments[0].bytes, bytes::Bytes::from_static(b"content"));
-    let files = ToolImageStore::save(
-        &talos_worker::WorkerSessionResources::new(resources.clone()),
-        "ignored-by-wire",
-        vec![Attachment::new(
-            AttachmentKind::Image,
-            "image.png",
-            "image/png",
-            bytes::Bytes::from_static(b"image"),
-        )],
-    )
-    .await
-    .unwrap();
-    assert_eq!(files[0].file_id, "image-1");
     stop_node.cancel();
     node_task.await.unwrap().unwrap();
     assert_eq!(*lease_events.lock().unwrap(), vec![true, false]);

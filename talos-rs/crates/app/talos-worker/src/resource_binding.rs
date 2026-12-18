@@ -43,9 +43,14 @@ impl talos_agent::SessionHistoryReader for InvocationHistory {
     }
 }
 
+type LocalFiles = (
+    Arc<dyn agent_protocol::AttachmentReader>,
+    Arc<dyn talos_tools::ToolImageStore>,
+);
 type LocalResolver = Arc<
     dyn Fn(
             AgentSessionContext,
+            Option<LocalFiles>,
         ) -> talos_agent::AgentFuture<'static, TalosResult<TalosWorkerResources>>
         + Send
         + Sync,
@@ -53,6 +58,7 @@ type LocalResolver = Arc<
 #[derive(Clone)]
 pub(crate) struct ResourceBindings {
     pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<crate::WorkerRpcHost>>>,
+    pub(crate) files: Arc<std::sync::OnceLock<Arc<crate::manager::files::FileService>>>,
     history: Arc<crate::execution_history::WorkerExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
@@ -62,6 +68,7 @@ impl ResourceBindings {
     pub(crate) fn new(history: Arc<crate::execution_history::WorkerExecutionHistory>) -> Self {
         Self {
             host: Arc::default(),
+            files: Arc::default(),
             history,
             active: Arc::default(),
             local: Arc::default(),
@@ -119,31 +126,15 @@ impl ResourceBindings {
             .read()
             .expect("Worker resource lock poisoned")
             .clone();
-        let resources = if let Some(local) = local {
-            // H7 removes this embedded file owner lookup. A newly spawned child
-            // inherits its parent's project and file owner before directory projection.
-            // The child keeps its own invocation and Turn file scope.
-            let scope = match self.history.0.tree_identity(&context.session_id).await? {
-                talos_types::SessionTreeIdentity::Primary => context.clone(),
-                talos_types::SessionTreeIdentity::Subagent {
-                    tree_root_session_id,
-                    ..
-                } => {
-                    let root = self
-                        .history
-                        .0
-                        .session_scope(&tree_root_session_id)
-                        .await?
-                        .ok_or_else(TalosError::authorization_denied)?;
-                    if root.workspace.user_id != context.workspace.user_id
-                        || root.workspace.workspace_id != context.workspace.workspace_id
-                    {
-                        return Err(TalosError::authorization_denied());
-                    }
-                    root
-                }
-            };
-            local(scope).await?
+        let owner = self
+            .host
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .map(|host| host.execution.file_owner(auth))
+            .transpose()?
+            .flatten();
+        let resources = if let Some(local) = local.filter(|_| owner.is_none()) {
+            local(context.clone(), None).await?
         } else {
             let remote = self
                 .remote
@@ -157,8 +148,62 @@ impl ResourceBindings {
                     )
                 })?;
             let client = remote.for_invocation(auth.clone(), context, caller.cloned())?;
-            client_resources(client)
+            let owner = owner.ok_or_else(TalosError::authorization_denied)?;
+            let service = self
+                .files
+                .get()
+                .ok_or_else(|| TalosError::internal("Missing Worker file service"))?;
+            let files = crate::manager::files::InvocationFiles::for_session(
+                service.clone(),
+                owner,
+                Some(Arc::new(client.clone())),
+            );
+            TalosWorkerResources {
+                attachment_reader: files.clone(),
+                tool_image_store: files,
+                automation_control: Some(Arc::new(crate::ingress::WorkerSessionResources::new(
+                    client,
+                ))),
+            }
         };
+        self.install(auth, context, resources)
+    }
+
+    pub(crate) async fn inherit(
+        &self,
+        parent: &AgentSessionContext,
+        auth: &NodeAuth,
+        child: &AgentSessionContext,
+    ) -> TalosResult<Box<dyn Send>> {
+        let bound = self
+            .bound(parent)
+            .ok_or_else(TalosError::authorization_denied)?;
+        if bound.node_id != auth.node_id
+            || parent.workspace.user_id != child.workspace.user_id
+            || parent.workspace.workspace_id != child.workspace.workspace_id
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let local = self
+            .local
+            .read()
+            .expect("Worker resource lock poisoned")
+            .clone()
+            .ok_or_else(TalosError::authorization_denied)?;
+        let files = (
+            bound.product.attachment_reader,
+            bound.product.tool_image_store,
+        );
+        let product = local(child.clone(), Some(files)).await?;
+        self.install(auth, child, product)
+    }
+
+    fn install(
+        &self,
+        auth: &NodeAuth,
+        context: &AgentSessionContext,
+        resources: TalosWorkerResources,
+    ) -> TalosResult<Box<dyn Send>> {
         let key = (context.agent_id.clone(), context.session_id.clone());
         let id = uuid::Uuid::new_v4().to_string();
         let mut active = self.active.write().expect("Worker resource lock poisoned");
@@ -297,6 +342,7 @@ impl TalosWorker {
         &self,
         resolver: impl Fn(
                 AgentSessionContext,
+                Option<LocalFiles>,
             ) -> talos_agent::AgentFuture<'static, TalosResult<TalosWorkerResources>>
             + Send
             + Sync
@@ -314,14 +360,6 @@ impl TalosWorker {
             .remote
             .write()
             .expect("Worker resource lock poisoned") = Some(client);
-    }
-}
-fn client_resources(client: AgentSessionDataClient) -> TalosWorkerResources {
-    let shared = Arc::new(crate::ingress::WorkerSessionResources::new(client));
-    TalosWorkerResources {
-        attachment_reader: shared.clone(),
-        tool_image_store: shared.clone(),
-        automation_control: Some(shared),
     }
 }
 
@@ -345,7 +383,7 @@ mod tests {
         let bindings = ResourceBindings::new(Arc::new(
             crate::execution_history::WorkerExecutionHistory(store.clone()),
         ));
-        *bindings.local.write().unwrap() = Some(Arc::new(|_| {
+        *bindings.local.write().unwrap() = Some(Arc::new(|_, _| {
             Box::pin(async {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
@@ -537,8 +575,13 @@ mod tests {
             crate::execution_history::WorkerExecutionHistory(store),
         ));
         let expected = root.clone();
-        *bindings.local.write().unwrap() = Some(Arc::new(move |scope| {
-            assert_eq!(scope, expected);
+        let expected_child = child.clone();
+        *bindings.local.write().unwrap() = Some(Arc::new(move |scope, files| {
+            if files.is_some() {
+                assert_eq!(scope, expected_child);
+            } else {
+                assert_eq!(scope, expected);
+            }
             Box::pin(async {
                 Ok(TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
@@ -547,17 +590,6 @@ mod tests {
                 })
             })
         }));
-        let _child_guard = bindings
-            .bind(
-                &NodeAuth {
-                    node_id: "embedded".into(),
-                    token: "local".into(),
-                },
-                &child,
-                None,
-            )
-            .await
-            .unwrap();
         let _guard = bindings
             .bind(
                 &NodeAuth {
@@ -566,6 +598,17 @@ mod tests {
                 },
                 &root,
                 None,
+            )
+            .await
+            .unwrap();
+        let _child_guard = bindings
+            .inherit(
+                &root,
+                &NodeAuth {
+                    node_id: "embedded".into(),
+                    token: "local".into(),
+                },
+                &child,
             )
             .await
             .unwrap();

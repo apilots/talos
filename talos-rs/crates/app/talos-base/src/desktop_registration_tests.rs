@@ -71,7 +71,6 @@ impl DesktopFixture {
                     Arc::new(TestAttachments),
                 ),
                 automation_control: Arc::new(TestAutomationControl),
-                tool_images: NodeToolImageRpc::new(nodes.clone(), Arc::new(TestToolImages), 1024),
             },
         )
         .unwrap();

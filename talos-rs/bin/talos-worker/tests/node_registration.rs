@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use agent_protocol::CreateNodeRequest;
 use talos_auth::{AuthService, RequestIdentity};
-use talos_base::{
-    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc, RemoteNodePublisher,
-};
+use talos_base::{NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher};
 use talos_config::AgentNodeControlConfig;
 use talos_coordinator::{AgentCoordinator, CoordinatorImpl};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -322,68 +320,12 @@ impl talos_agent_provider_kernel::KernelMemoryProgressStore for UnexpectedResour
     }
 }
 
-impl talos_tools::ToolImageStore for UnexpectedResourceCall {
-    fn read<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a [String],
-    ) -> talos_tools::AgentControlFuture<'a, Vec<talos_llm_provider::Attachment>> {
-        unreachable!("registration must not read tool images")
-    }
-    fn save<'a>(
-        &'a self,
-        _: &'a str,
-        _: Vec<talos_llm_provider::Attachment>,
-    ) -> talos_tools::AgentControlFuture<'a, Vec<talos_types::FileInfo>> {
-        unreachable!("registration must not save tool images")
-    }
-}
-
 impl talos_tools::AutomationControl for UnexpectedResourceCall {
     fn execute(
         &self,
         _: talos_types::AutomationModelRequest,
     ) -> talos_tools::AutomationControlFuture<'_> {
         unreachable!("registration must not execute automation")
-    }
-}
-
-impl talos_tools::AgentControl for UnexpectedResourceCall {
-    fn spawn(
-        &self,
-        _: talos_types::SpawnSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSpawnResult> {
-        unreachable!("registration must not spawn a subagent")
-    }
-    fn send_message(
-        &self,
-        _: talos_types::SendSubagentMessageRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SendMessageResult> {
-        unreachable!("registration must not send a subagent message")
-    }
-    fn wait(
-        &self,
-        _: talos_types::WaitSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSnapshot> {
-        unreachable!("registration must not wait for a subagent")
-    }
-    fn interrupt(
-        &self,
-        _: talos_types::InterruptSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSnapshot> {
-        unreachable!("registration must not interrupt a subagent")
-    }
-    fn follow_up(
-        &self,
-        _: talos_types::FollowUpSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSnapshot> {
-        unreachable!("registration must not follow up with a subagent")
-    }
-    fn list(
-        &self,
-        _: talos_types::ListSubagentsRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::AgentTreeSnapshot> {
-        unreachable!("registration must not list subagents")
     }
 }
 
@@ -406,9 +348,7 @@ fn control_server(
         .unwrap(),
         NodeResourceServices {
             session_data,
-            agent_control: resources.clone(),
-            automation_control: resources.clone(),
-            tool_images: NodeToolImageRpc::new(nodes, resources, 1024),
+            automation_control: resources,
         },
     )
     .unwrap()

@@ -374,6 +374,10 @@ impl WorkerExecution {
         self.session_owner.clone()
     }
 
+    pub(crate) fn file_owner(&self, auth: &NodeAuth) -> TalosResult<Option<String>> {
+        Ok(self.authorize(auth)?.account().map(str::to_owned))
+    }
+
     fn authorize(&self, auth: &NodeAuth) -> TalosResult<Lease> {
         let lease = self.authorize_transport(auth)?;
         self.authorize_admission(&lease)?;

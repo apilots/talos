@@ -18,6 +18,8 @@ use talos_types::{
 use super::types::ServiceResult;
 use crate::access::{CreateSessionRequest, ResourceAccessService};
 use crate::file::FileService;
+#[path = "file_gateway/mod.rs"]
+mod file_gateway;
 use crate::project::ProjectService;
 use crate::session::SessionService;
 use crate::turn::{StartTurnReservation, TurnRetryParams, TurnService};
@@ -25,6 +27,7 @@ use crate::{
     AccountService, Actor, ProfileService, SessionHistoryService, TimelineEventService,
     TimelineSubscriptionService,
 };
+pub use file_gateway::FileGateway;
 
 #[path = "../automation/goal_loop/facade.rs"]
 mod automation_api;
@@ -101,12 +104,17 @@ pub struct TalosService {
     history: SessionHistoryService,
     #[cfg(test)]
     message_queue: crate::SessionMessageQueueService,
-    pub files: Arc<FileService>,
+    pub files: Arc<FileGateway>,
     execution_gate: Arc<agent_protocol::NodeAdmissionGates>,
     native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::native_jobs::NativeJobService>>>,
 }
 
 impl TalosService {
+    pub fn with_file_routes(mut self, routes: Arc<talos_store::file::FileRoutes>) -> Self {
+        Arc::make_mut(&mut self.files).routes = Some(routes);
+        self
+    }
+
     /// Stop product admission and detach independent remote observations without
     /// cancelling their Worker execution. Local delivery remains joined by drain.
     pub fn begin_execution_drain(&self) {
@@ -145,7 +153,7 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: Arc<FileService>,
+        files: impl Into<Option<Arc<FileService>>>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -174,7 +182,7 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: Arc<FileService>,
+        files: impl Into<Option<Arc<FileService>>>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -209,6 +217,20 @@ impl TalosService {
         )
         .with_managed_workers(nodes.clone());
         let history = SessionHistoryService::new(event_service.clone());
+        let access = ResourceAccessService::with_services(
+            coordinator.clone(),
+            sessions.clone(),
+            projects,
+            restrict_embedded,
+            Some(nodes.clone()),
+        );
+        let files = Arc::new(FileGateway {
+            local: files.into(),
+            limits: base_config.storage.files.limits.clone(),
+            access: access.clone(),
+            nodes: nodes.clone(),
+            routes: None,
+        });
         Self {
             product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
                 base_config.source_path(),
@@ -226,13 +248,7 @@ impl TalosService {
             desktop_ingress: Default::default(),
             desktop_routes: Default::default(),
             nodes: nodes.clone(),
-            access: ResourceAccessService::with_services(
-                coordinator.clone(),
-                sessions.clone(),
-                projects,
-                restrict_embedded,
-                Some(nodes),
-            ),
+            access,
             sessions,
             account: AccountService::new(
                 auth_service,
@@ -261,6 +277,7 @@ impl TalosService {
         self.events
             .set_shared_home(owner == talos_types::NodeType::Personal);
         self.access.set_node_type(owner);
+        Arc::make_mut(&mut self.files).access.set_node_type(owner);
         self.sessions.set_node_type(owner);
         self
     }

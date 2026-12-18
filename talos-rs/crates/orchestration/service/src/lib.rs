@@ -7,7 +7,7 @@ mod agent_node;
 pub mod automation;
 #[cfg(feature = "product")]
 mod desktop;
-pub mod file;
+pub use talos_worker_files as file;
 #[cfg(feature = "product")]
 mod history;
 
@@ -53,7 +53,7 @@ pub use native_jobs::{
 #[cfg(feature = "product")]
 pub use profile::{ProfileService, ProfileUsageRetention};
 #[cfg(feature = "product")]
-pub use service::{McpPersonalCallback, ServiceResult, TalosService};
+pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
 #[cfg(all(feature = "product", test))]
 pub(crate) use talos_worker::agent::message_queue::SessionMessageQueueService;
 #[cfg(feature = "product")]

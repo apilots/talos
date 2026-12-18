@@ -17,6 +17,7 @@ pub(crate) struct WorkerBoundary {
 pub struct WorkerRpcHost {
     pub(crate) execution: WorkerExecution,
     binder: AgentInvocationResourceBinder,
+    resources: Option<crate::resource_binding::ResourceBindings>,
     finished: CancellationToken,
 }
 
@@ -32,12 +33,28 @@ impl WorkerRpcHost {
 
     pub(crate) fn child_resources(
         &self,
+        parent: agent_protocol::AgentSessionContext,
         peer: String,
         turn_id: String,
         project_id: Option<String>,
     ) -> crate::ingress::LocalResourceBinder {
         let bind = self.binder.clone();
+        let resources = self.resources.clone();
+        let execution = self.execution.clone();
         Arc::new(move |auth, session| {
+            if let Some(resources) = &resources {
+                if matches!(execution.file_owner(auth), Ok(None)) {
+                    let (resources, parent, auth, session) = (
+                        resources.clone(),
+                        parent.clone(),
+                        auth.clone(),
+                        session.clone(),
+                    );
+                    return Box::pin(
+                        async move { resources.inherit(&parent, &auth, &session).await },
+                    );
+                }
+            }
             let caller = agent_pb::CoordinatorCallContext {
                 coordinator_id: peer.clone(),
                 session: Some(agent_protocol::harness_pb::encode_session_context(
@@ -140,6 +157,7 @@ impl crate::TalosWorker {
         let host = Arc::new(WorkerRpcHost {
             execution,
             binder: self.resource_binder(),
+            resources: Some(self.resource_bindings.clone()),
             finished: CancellationToken::new(),
         });
         self.resource_bindings

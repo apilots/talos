@@ -112,13 +112,20 @@ pub(super) async fn route_product_request(
     } else {
         selected
     };
-    if central_route(request.uri().path()) || target == "embedded" {
+    if central_route(request.uri().path()) {
         return next.run(request).await;
     }
     let Some(identity) = request.extensions().get::<RequestIdentity>() else {
         return ApiError::new(ErrorCode::Unauthenticated).into_response();
     };
     let actor = shared_actor(identity);
+    request.extensions_mut().insert(SelectedComputer {
+        computer_id: target.clone(),
+        requested_alias: None,
+    });
+    if target == "embedded" {
+        return next.run(request).await;
+    }
     let Some(router) = &state.product_router else {
         return ApiError::from_talos_error(TalosError::new(
             ErrorCode::ServiceUnavailable,
@@ -126,10 +133,6 @@ pub(super) async fn route_product_request(
         ))
         .into_response();
     };
-    request.extensions_mut().insert(SelectedComputer {
-        computer_id: target.clone(),
-        requested_alias: None,
-    });
     match router.route(actor, target, request).await {
         Ok(ProductRoute::Local(request)) => next.run(request).await,
         Ok(ProductRoute::Remote(response)) => response,

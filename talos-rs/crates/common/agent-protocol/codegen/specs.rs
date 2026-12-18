@@ -2,7 +2,6 @@
 pub fn enum_domain(name: &str) -> Option<String> {
     let path = match name {
         // Resource transfers use this prost enum directly.
-        "ToolFilePurpose" => return None,
         "AutomationGoalStatus" => "talos_types::GoalStatus",
         "AutomationGoalPauseReason" => "talos_types::GoalPauseReason",
         "AutomationLoopStatus" => "talos_types::LoopStatus",
@@ -497,6 +496,22 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("WorktreeResult", "talos_types::WorktreeResult", ENV_INV, true, true).rules(&[("binding", FieldRule::Opt)]),
     // Resources (resources_pb.rs)
     StructSpec::new("AgentCaller", "talos_types::AgentCaller", "crate::resources_pb::invalid", false, true).checks(None, Some("crate::resources_pb::validate_caller")),
+    // Managed files
+    StructSpec::new("ManagedFileQuery", "crate::managed_files::ManagedFileQuery", ENV_INV, true, true),
+    StructSpec::new("ManagedFileList", "talos_types::FileListRequest", ENV_INV, true, true).rules(&[("tags", FieldRule::Expr { enc: "value.tags.map(|values| pb::ManagedFileTags { values })", dec: "value.tags.map(|tags| tags.values)" }), ("scope", FieldRule::Opt)]),
+    StructSpec::new("ManagedFilePage", "talos_types::FileListResponse", ENV_INV, true, true),
+    StructSpec::new("ManagedFileRead", "talos_types::FileReadRequest", ENV_INV, true, true),
+    StructSpec::new("ManagedFileUpdate", "talos_types::FileUpdateRequest", ENV_INV, true, true).rules(&[("tags", FieldRule::Expr { enc: "value.tags.map(|values| pb::ManagedFileTags { values })", dec: "value.tags.map(|tags| tags.values)" }), ("metadata", FieldRule::Expr { enc: "value.metadata.map(|values| pb::ManagedFileMetadata { values: values.into_iter().collect() })", dec: "value.metadata.map(|metadata| metadata.values.into_iter().collect())" })]),
+    StructSpec::new("ManagedFileDelete", "talos_types::FileDeleteRequest", ENV_INV, true, true),
+    StructSpec::new("ManagedFileDeleted", "talos_types::FileDeleteResponse", ENV_INV, true, true),
+    StructSpec::new("ManagedFileUpload", "talos_types::FileUploadRequest", ENV_INV, true, true),
+    StructSpec::new("ManagedFileRange", "crate::managed_files::ManagedFileRange", ENV_INV, true, true),
+    StructSpec::new("ManagedFileBytes", "crate::managed_files::ManagedFileBytes", ENV_INV, true, true).rules(&[("data", FieldRule::Bytes)]),
+    StructSpec::new("ManagedFileTicket", "crate::managed_files::ManagedFileTicket", ENV_INV, true, true),
+    StructSpec::new("ManagedFileChunk", "crate::managed_files::ManagedFileChunk", ENV_INV, true, true).rules(&[("data", FieldRule::Bytes)]),
+    StructSpec::new("ManagedFileFinish", "crate::managed_files::ManagedFileFinish", ENV_INV, true, true),
+    StructSpec::new("ManagedFileFinished", "crate::managed_files::ManagedFileFinished", ENV_INV, true, true).rules(&[("file", FieldRule::Opt)]),
+    StructSpec::new("ManagedFileProject", "crate::managed_files::ManagedFileProject", ENV_INV, true, true),
     StructSpec::new("ToolFileInfo", "talos_types::FileInfo", "crate::resources_pb::invalid", true, true).checks(None, Some("crate::resources_pb::validate_tool_file")),
     // Dream & ExecutionState & Memory
     StructSpec::new("AgentSessionEventsPage", "crate::AgentSessionEventsResult", REPLAY_INV, true, true).rules(&[("active_turn", FieldRule::Opt)]).checks(None, Some("crate::execution_events_pb::validate_page")),

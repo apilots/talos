@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use serde::Deserialize;
 
-use talos_auth::RequestIdentity;
+use super::access::SelectedActor;
 use talos_error::TalosError;
 use talos_types::{MemoryKind, MemorySearchRequest, MemorySearchResponse};
 
@@ -50,7 +50,7 @@ impl super::product_scope::ScopedRequest for MemorySearchHttpQuery {
 
 pub(super) async fn search_memory_files_handler(
     State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
+    auth: SelectedActor,
     ProductQuery(query): ProductQuery<MemorySearchHttpQuery>,
 ) -> Result<JsonResponse<MemorySearchResponse>, ApiError> {
     let request = MemorySearchRequest {

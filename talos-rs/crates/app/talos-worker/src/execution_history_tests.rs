@@ -57,6 +57,27 @@ pub(crate) async fn admit_turn(
     bytes: usize,
     terminal: bool,
 ) {
+    admit_turn_with_input(
+        store,
+        scope,
+        index,
+        bytes,
+        terminal,
+        AgentUserContent::Text {
+            text: "inspect local results".into(),
+        },
+    )
+    .await;
+}
+
+pub(crate) async fn admit_turn_with_input(
+    store: &WorkerExecutionStore,
+    scope: &AgentSessionContext,
+    index: usize,
+    bytes: usize,
+    terminal: bool,
+    input: AgentUserContent,
+) {
     let identity = AgentTurnRef::new(&scope.session_id, format!("turn-{index}"));
     let message = AgentMessage {
         message_id: format!("message-{index}"),
@@ -66,9 +87,7 @@ pub(crate) async fn admit_turn(
         blocks: vec![AgentMessageBlock {
             block_id: format!("block-{index}"),
             status: AgentMessageBlockStatus::Completed,
-            content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                text: "inspect local results".into(),
-            }),
+            content: AgentMessageBlockContent::UserContent(input),
             started_at: 1,
             completed_at: Some(1),
         }],

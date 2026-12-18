@@ -1,6 +1,6 @@
 //! HTTP adapts the common preview API; resource origins carry only a scoped lease.
 use super::{
-    access::shared_actor,
+    access::SelectedActor,
     errors::{api_success, ApiError},
     state::HttpApiState,
 };
@@ -13,19 +13,18 @@ use axum::{
     Extension, Json,
 };
 use std::sync::Arc;
-use talos_auth::RequestIdentity;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::*;
 
 pub(super) async fn prepare(
     State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
+    SelectedActor(actor): SelectedActor,
     origin: Option<Extension<talos_app_protocol::relay::RelayCallbackOrigin>>,
     Json(request): Json<FilePreviewPrepareRequest>,
 ) -> Result<Response, ApiError> {
     let descriptor = state
         .gateway
-        .prepare_file_preview(&shared_actor(&identity), request)
+        .prepare_file_preview(&actor, request)
         .await
         .map_err(ApiError::from_talos_error)?;
     let mut response = api_success(descriptor).into_response();

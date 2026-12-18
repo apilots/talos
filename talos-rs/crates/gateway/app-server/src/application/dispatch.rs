@@ -102,16 +102,8 @@ macro_rules! impl_dispatch_request {
                 actor: &Actor,
                 request: ClientRequest,
             ) -> ApplicationResult<ApplicationResponse> {
-                if request
-                    .computer_id
-                    .as_deref()
-                    .is_some_and(|target| target != "embedded")
-                {
-                    return Err(talos_error_to_api_error(talos_error::TalosError::new(
-                        talos_error::ErrorCode::ServiceUnavailable,
-                        "Remote product routing is not assembled in this application adapter.",
-                    )));
-                }
+                let scope=local_actor(actor,request.computer_id.as_deref())?;
+                let actor=scope.as_ref();
                 match request.params {
                     $(
                         ClientRequestParams::$variant(params) => {

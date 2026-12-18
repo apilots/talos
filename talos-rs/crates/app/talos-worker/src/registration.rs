@@ -251,17 +251,19 @@ async fn prepare_registered_worker(
         },
     )
     .await?;
+    let files = crate::manager::files::FileService::open_standalone(&config).await?;
     let shared_resources = Arc::new(crate::WorkerSessionResources::new(resources.clone()));
     let worker = TalosWorker::build_with_browser_host(
         config.clone(),
         TalosWorkerResources {
-            attachment_reader: shared_resources.clone(),
-            tool_image_store: shared_resources.clone(),
+            attachment_reader: files.clone(),
+            tool_image_store: crate::manager::files::InvocationFiles::for_worker(files.clone()),
             automation_control: Some(shared_resources),
         },
         talos_types::BrowserHostKind::Native,
     )
-    .await?;
+    .await?
+    .with_files(files)?;
     worker.use_remote_resource_rpc(resources.clone());
     worker
         .browser()

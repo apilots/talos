@@ -4,14 +4,10 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use agent_pb as pb;
-use agent_protocol::{error_pb, generated_pb_codecs as gen, node_pb, NodeAuth};
+use agent_protocol::{error_pb, node_pb, NodeAuth};
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use bytes::Bytes;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_llm_provider::{Attachment, AttachmentKind};
-use talos_types::FileInfo;
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 
 use crate::AgentTlsTrust;
@@ -191,76 +187,6 @@ impl AgentSessionDataClient {
         }
         Err(invalid_response())
     }
-
-    pub async fn save_tool_image(&self, image: Attachment) -> TalosResult<FileInfo> {
-        self.save_tool_file(image, pb::ToolFilePurpose::Image).await
-    }
-
-    pub async fn save_tool_file(
-        &self,
-        image: Attachment,
-        purpose: pb::ToolFilePurpose,
-    ) -> TalosResult<FileInfo> {
-        const CHUNK_BYTES: usize = 64 * 1024;
-        if purpose == pb::ToolFilePurpose::Image && image.kind != AttachmentKind::Image {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Tool image upload requires an image attachment",
-            ));
-        }
-        let (sender, receiver) = mpsc::channel(4);
-        let auth = self.auth();
-        let filename = image.filename;
-        let media_type = image.media_type;
-        let size_bytes = image.bytes.len() as u64;
-        let bytes = image.bytes;
-        let caller = self.caller.clone();
-        let upload = tokio::spawn(async move {
-            sender
-                .send(pb::SaveToolImageRequest {
-                    caller: caller.clone(),
-                    auth: Some(node_pb::encode_auth(auth.clone())),
-                    body: Some(pb::save_tool_image_request::Body::Metadata(
-                        pb::SaveToolImageMetadata {
-                            purpose: purpose as i32,
-                            filename,
-                            media_type,
-                            size_bytes,
-                        },
-                    )),
-                })
-                .await
-                .map_err(|_| transport_closed())?;
-            for chunk in bytes.chunks(CHUNK_BYTES) {
-                sender
-                    .send(pb::SaveToolImageRequest {
-                        caller: caller.clone(),
-                        auth: Some(node_pb::encode_auth(auth.clone())),
-                        body: Some(pb::save_tool_image_request::Body::Chunk(chunk.to_vec())),
-                    })
-                    .await
-                    .map_err(|_| transport_closed())?;
-            }
-            Ok::<(), TalosError>(())
-        });
-        let response =
-            pb::agent_tool_image_rpc_client::AgentToolImageRpcClient::new(self.channel.clone())
-                .save_tool_image(rpc_request(
-                    ReceiverStream::new(receiver),
-                    Duration::from_secs(10),
-                ))
-                .await
-                .map_err(crate::decode_rpc_status);
-        let upload = upload.await.map_err(|_| transport_closed())?;
-        let response = response?.into_inner();
-        upload?;
-        match response.result.ok_or_else(invalid_response)? {
-            pb::save_tool_image_response::Result::File(value) => gen::decode_tool_file_info(value),
-            pb::save_tool_image_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
 }
 
 impl AttachmentReader for AgentSessionDataClient {
@@ -294,13 +220,6 @@ fn finish_attachment(
 
 fn invalid_response() -> TalosError {
     TalosError::internal("Agent Session data RPC response is malformed")
-}
-
-fn transport_closed() -> TalosError {
-    TalosError::new(
-        ErrorCode::ServiceUnavailable,
-        "Agent Session data upload closed before completion",
-    )
 }
 
 fn rpc_request<T>(body: T, timeout: Duration) -> tonic::Request<T> {

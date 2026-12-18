@@ -3,26 +3,25 @@ use std::sync::Arc;
 use agent_protocol::{AttachmentReader, TurnFileScope};
 use futures_util::future::BoxFuture;
 
+use super::FileService;
+use talos_auth::Actor;
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::{Attachment, AttachmentKind};
-use talos_service::{Actor, FileService};
 use talos_tools::ToolImageStore;
 use talos_types::{FileInfo, FileScope, FileUploadRequest};
 
-pub(crate) struct ToolImages(pub Arc<FileService>);
-
-impl ToolImageStore for ToolImages {
+impl ToolImageStore for InvocationFiles {
     fn save_files<'a>(
         &'a self,
         user_id: &'a str,
         files: Vec<talos_types::ToolOutputFile>,
     ) -> BoxFuture<'a, TalosResult<Vec<FileInfo>>> {
         Box::pin(async move {
-            let actor = Actor::regular(user_id);
+            let actor = Actor::regular(self.owner_user_id.as_deref().unwrap_or(user_id));
             let mut saved = Vec::new();
             for file in files {
                 saved.push(
-                    self.0
+                    self.files
                         .upload(
                             &actor,
                             FileUploadRequest {
@@ -47,12 +46,12 @@ impl ToolImageStore for ToolImages {
         images: Vec<Attachment>,
     ) -> BoxFuture<'a, TalosResult<Vec<FileInfo>>> {
         Box::pin(async move {
-            let actor = Actor::regular(user_id);
+            let actor = Actor::regular(self.owner_user_id.as_deref().unwrap_or(user_id));
             let mut files = Vec::<FileInfo>::new();
             for image in images {
                 let expected_mime_type = image.media_type;
                 let response = self
-                    .0
+                    .files
                     .upload(
                         &actor,
                         FileUploadRequest {
@@ -83,7 +82,7 @@ impl ToolImageStore for ToolImages {
     ) -> BoxFuture<'a, TalosResult<Vec<Attachment>>> {
         Box::pin(async move {
             AttachmentReader::read(
-                self.0.as_ref(),
+                self,
                 &TurnFileScope {
                     owner_user_id: user_id.into(),
                     project_id: None,
@@ -113,10 +112,31 @@ impl ToolImageStore for ToolImages {
 
 /// Preserve the original callback authority: file access uses the persisted
 /// Session owner, not a caller-supplied identity or workspace namespace.
-pub(crate) struct InvocationFiles {
-    pub owner_user_id: String,
-    pub attachments: Arc<dyn AttachmentReader>,
-    pub images: Arc<dyn ToolImageStore>,
+pub struct InvocationFiles {
+    owner_user_id: Option<String>,
+    files: Arc<FileService>,
+    remote: Option<Arc<dyn AttachmentReader>>,
+}
+impl InvocationFiles {
+    pub fn for_worker(files: Arc<FileService>) -> Arc<Self> {
+        Arc::new(Self {
+            files,
+            owner_user_id: None,
+            remote: None,
+        })
+    }
+
+    pub fn for_session(
+        files: Arc<FileService>,
+        owner_user_id: String,
+        remote: Option<Arc<dyn AttachmentReader>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            files,
+            owner_user_id: Some(owner_user_id),
+            remote,
+        })
+    }
 }
 impl AttachmentReader for InvocationFiles {
     fn read<'a>(
@@ -125,42 +145,22 @@ impl AttachmentReader for InvocationFiles {
         file_ids: &'a [String],
     ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>> {
         Box::pin(async move {
-            self.attachments
-                .read(
+            self.files
+                .read_routed(
                     &TurnFileScope {
-                        owner_user_id: self.owner_user_id.clone(),
+                        owner_user_id: self
+                            .owner_user_id
+                            .clone()
+                            .unwrap_or_else(|| scope.owner_user_id.clone()),
                         project_id: scope.project_id.clone(),
                     },
                     file_ids,
+                    self.remote.as_deref(),
                 )
                 .await
         })
     }
 }
-impl ToolImageStore for InvocationFiles {
-    fn save<'a>(
-        &'a self,
-        _: &'a str,
-        images: Vec<Attachment>,
-    ) -> BoxFuture<'a, TalosResult<Vec<FileInfo>>> {
-        self.images.save(&self.owner_user_id, images)
-    }
-    fn save_files<'a>(
-        &'a self,
-        _: &'a str,
-        files: Vec<talos_types::ToolOutputFile>,
-    ) -> BoxFuture<'a, TalosResult<Vec<FileInfo>>> {
-        self.images.save_files(&self.owner_user_id, files)
-    }
-    fn read<'a>(
-        &'a self,
-        _: &'a str,
-        file_ids: &'a [String],
-    ) -> BoxFuture<'a, TalosResult<Vec<Attachment>>> {
-        self.images.read(&self.owner_user_id, file_ids)
-    }
-}
-
 #[cfg(test)]
 #[path = "tool_images_tests.rs"]
 mod tests;

@@ -346,6 +346,7 @@ impl TalosWorker {
             self.config.clone(),
             std::env::var_os("HOME").map(std::path::PathBuf::from),
         )
+        .with_files(self.resource_bindings.files.get().cloned())
         .with_session_owner(owner)
         .with_execution_history(self.execution_store.clone())
         .with_agent_definitions(self.agent_definitions())
@@ -355,6 +356,15 @@ impl TalosWorker {
         .with_plugin_manager(self.plugin_manager.clone())
         .with_config_service(self.config_service.clone())
         .with_browser(self.browser.clone())
+    }
+
+    pub fn with_files(self, files: Arc<crate::manager::files::FileService>) -> TalosResult<Self> {
+        files.set_history(self.execution_store.clone());
+        self.resource_bindings
+            .files
+            .set(files)
+            .map_err(|_| TalosError::internal("Worker files already installed"))?;
+        Ok(self)
     }
 
     pub fn browser(&self) -> Arc<talos_browser::BrowserRuntime> {

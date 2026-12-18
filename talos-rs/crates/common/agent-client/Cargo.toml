@@ -19,7 +19,6 @@ agent-pb = { workspace = true, features = ["grpc"] }
 agent-protocol = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-error = { workspace = true }
-talos-llm-provider = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }

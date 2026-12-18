@@ -195,8 +195,12 @@ impl SubagentService {
             input,
             chrono::Utc::now().timestamp(),
         )?;
-        let binder =
-            host.child_resources(peer, context.turn_id.clone(), context.project_id.clone());
+        let binder = host.child_resources(
+            self.session.clone(),
+            peer,
+            context.turn_id.clone(),
+            context.project_id.clone(),
+        );
         let run = binding
             .start(
                 worker,

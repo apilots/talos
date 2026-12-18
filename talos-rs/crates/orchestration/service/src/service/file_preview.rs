@@ -69,7 +69,10 @@ impl TalosService {
                     && metadata.size_bytes <= self.files.limits().max_upload_bytes
                 {
                     let (admission, environment) = self
-                        .active_worker_environment(actor, node_id.as_deref())
+                        .active_worker_environment(
+                            actor,
+                            actor.selected_computer.as_deref().or(node_id.as_deref()),
+                        )
                         .await?;
                     _admission = admission;
                     let context = crate::access::worker_environment_context(actor);
@@ -274,7 +277,9 @@ impl TalosService {
         if grant.actor.user_id != actor.user_id {
             return Err(preview_not_found());
         }
-        self.read_preview_grant(&grant, actor, request).await
+        let mut actor = actor.clone();
+        actor.selected_computer = grant.actor.selected_computer.clone();
+        self.read_preview_grant(&grant, &actor, request).await
     }
 
     /// Only resource-origin transports use the scoped opaque capability directly.

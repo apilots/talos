@@ -26,7 +26,7 @@ async fn automation_http_uses_shared_commands_and_original_error_contract() {
     let state = test_state(false).await;
     let resolved = resolve_automation_command_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::AutomationCommandResolveRequest {
             text: "/loop 5m check CI".into(),
         }),
@@ -39,7 +39,7 @@ async fn automation_http_uses_shared_commands_and_original_error_contract() {
     );
     let raw_prompt = resolve_automation_command_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::AutomationCommandResolveRequest {
             text: "/loop 0m check CI".into(),
         }),
@@ -55,7 +55,7 @@ async fn automation_http_uses_shared_commands_and_original_error_contract() {
     );
     let invalid = resolve_automation_command_handler(
         State(state),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::AutomationCommandResolveRequest {
             text: "/loop stop".into(),
         }),
@@ -97,7 +97,7 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
     ] {
         let response = execute_automation_handler(
             State(state.clone()),
-            axum::extract::Extension(test_auth()),
+            test_actor(),
             Json(AutomationRequest {
                 session_id: "mock-session".into(),
                 action,
@@ -111,7 +111,7 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
     }
     let snapshot = session_automation_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::SessionAutomationReadRequest {
             session_id: "mock-session".into(),
         }),
@@ -121,7 +121,7 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
     assert!(expect_success(snapshot.0).goal.is_none());
     let missing = session_automation_handler(
         State(state),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::SessionAutomationReadRequest {
             session_id: "not-owned".into(),
         }),

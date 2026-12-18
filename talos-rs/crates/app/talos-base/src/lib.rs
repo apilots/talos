@@ -42,7 +42,7 @@ mod application_native_jobs;
 mod desktop_relay;
 #[cfg(feature = "server")]
 pub use agent_node_rpc::{
-    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc, RemoteNodePublisher,
+    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher,
 };
 mod application_account_refresh;
 mod application_automation;
@@ -69,7 +69,6 @@ mod relay_host;
 #[path = "application_server_registration_tests.rs"]
 mod server_registration_tests;
 mod startup;
-mod tool_images;
 
 #[cfg(test)]
 pub(crate) use application_runtime::build_application_runtime_with_migration_dir;
@@ -157,11 +156,7 @@ pub struct TalosApplicationRuntime {
     #[cfg(feature = "server")]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     #[cfg(feature = "server")]
-    pub(crate) attachment_reader: Arc<dyn agent_protocol::AttachmentReader>,
-    #[cfg(feature = "server")]
     pub(crate) automation_control: Arc<dyn talos_tools::AutomationControl>,
-    #[cfg(feature = "server")]
-    pub(crate) tool_image_store: Arc<dyn talos_tools::ToolImageStore>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
 }

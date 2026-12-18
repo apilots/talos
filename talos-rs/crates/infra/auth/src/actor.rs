@@ -10,6 +10,8 @@ pub enum ProductRequestOrigin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Actor {
+    /// Resolved product routing scope. This never grants access to a Computer.
+    pub selected_computer: Option<String>,
     pub request_origin: ProductRequestOrigin,
     pub user_id: String,
     pub username: Option<String>,
@@ -22,6 +24,7 @@ pub struct Actor {
 impl Actor {
     pub fn new(user_id: impl Into<String>) -> Self {
         Self {
+            selected_computer: None,
             request_origin: ProductRequestOrigin::LocalProduct,
             user_id: user_id.into(),
             username: None,
@@ -59,6 +62,12 @@ impl Actor {
     pub fn with_user_type(mut self, user_type: UserType) -> Self {
         self.user_type = user_type;
         self
+    }
+
+    pub fn matches_selected_computer(&self, node: &str) -> bool {
+        self.selected_computer
+            .as_deref()
+            .is_none_or(|selected| selected == node)
     }
 
     pub fn can_use_managed_worker(&self) -> bool {

@@ -11,6 +11,7 @@ include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 mod queue;
 pub use queue::{QueueCommand, QueueReply};
 mod child_session;
+pub mod managed_files;
 pub use child_session::{ChildPage, ChildSession};
 mod agent_message;
 pub use agent_message::{

@@ -1,16 +1,16 @@
 //! Server-coordinated Agent management preserves authoritative public identities.
+use super::access::SelectedActor;
 use super::{
     errors::{ApiError, JsonResponse},
     state::HttpApiState,
 };
 use axum::{
-    extract::{Extension, Path, Query, State},
+    extract::{Path, Query, State},
     routing::get,
     Json,
 };
 use serde::Deserialize;
 use std::sync::Arc;
-use talos_auth::RequestIdentity;
 use talos_types::*;
 
 gateway_http_handlers! {
@@ -33,7 +33,7 @@ struct ReadQuery {
 }
 async fn read(
     State(state): State<Arc<HttpApiState>>,
-    actor: Extension<RequestIdentity>,
+    actor: SelectedActor,
     Path(agent_id): Path<String>,
     Query(query): Query<ReadQuery>,
 ) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
@@ -49,7 +49,7 @@ macro_rules! agent_path_json {
     ($name:ident => $gw:ident) => {
         async fn $name(
             State(state): State<Arc<HttpApiState>>,
-            actor: Extension<RequestIdentity>,
+            actor: SelectedActor,
             Path(agent_id): Path<String>,
             Json(request): Json<http_request_type!($gw)>,
         ) -> Result<JsonResponse<http_response_type!($gw)>, ApiError> {

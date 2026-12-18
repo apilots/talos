@@ -53,6 +53,7 @@ async fn running_parent(
     execution.install_local_auth(&auth).unwrap();
     let host = Arc::new(WorkerRpcHost {
         execution,
+        resources: None,
         binder: Arc::new(|_, _, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         finished: CancellationToken::new(),
     });

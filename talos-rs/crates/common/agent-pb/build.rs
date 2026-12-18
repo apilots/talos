@@ -15,6 +15,8 @@ const BOXED_PATHS: &[&str] = &[
     ".talos.agent.v1.ConfigCommand.command",
     ".talos.agent.v1.ConfigReply.reply",
     ".talos.agent.v1.DesktopCommand.command",
+    ".talos.agent.v1.ManagedFileCommand.command",
+    ".talos.agent.v1.ManagedFileReply.reply",
     ".talos.agent.v1.MemoryCommand.command",
     ".talos.agent.v1.MemoryReply.reply",
     ".talos.agent.v1.TalosResponse.result",

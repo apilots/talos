@@ -497,6 +497,10 @@ fn test_auth_services() -> (Arc<dyn AuthService>, Arc<dyn UserService>) {
     (auth_service, user_service)
 }
 
+fn test_actor() -> super::access::SelectedActor {
+    super::access::SelectedActor(super::access::shared_actor(&test_auth()))
+}
+
 fn test_auth() -> RequestIdentity {
     RequestIdentity {
         user_id: "static-token".to_string(),

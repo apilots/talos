@@ -93,14 +93,16 @@ fn malformed_targets_and_oversized_frames_fail_at_the_transport_boundary() {
 
 #[test]
 fn delegated_identity_excludes_credentials_and_always_restores_remote_provenance() {
-    let actor = talos_auth::Actor::regular("owner")
+    let mut actor = talos_auth::Actor::regular("owner")
         .with_access_token("never-forward-token")
         .with_auth_disabled(true);
+    actor.selected_computer = Some("not-forwarded".into());
     let encoded = serde_json::to_string(&RelayRequestIdentity(actor)).unwrap();
     assert!(!encoded.contains("never-forward-token"));
     assert!(!encoded.contains("auth_disabled"));
     assert!(!encoded.contains("request_origin"));
     let decoded: RelayRequestIdentity = serde_json::from_str(&encoded).unwrap();
+    assert!(decoded.0.selected_computer.is_none());
     assert!(decoded.0.access_token.is_none());
     assert!(!decoded.0.auth_disabled);
     assert_eq!(

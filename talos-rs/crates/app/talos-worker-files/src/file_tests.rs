@@ -18,7 +18,7 @@ use talos_types::{
 };
 use tempfile::TempDir;
 
-use crate::Actor;
+use talos_auth::Actor;
 
 use super::{FileByteStream, FileService};
 
@@ -971,4 +971,80 @@ async fn configured_generated_files_round_trip_through_owned_file_storage() {
         assert_eq!(stored.file, uploaded);
         assert_eq!(stored.bytes.as_ref(), content);
     }
+}
+
+#[tokio::test]
+async fn embedded_manager_reopens_existing_project_files_in_place() {
+    use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
+    use talos_store::file::FileOwnerKey;
+
+    let files = TestFiles::new(|_| {}).await;
+    let actor = Actor::regular("owner");
+    let project = files
+        .project_store
+        .create_project_for_owner("Project", files.root.path(), &actor.user_id)
+        .await
+        .unwrap();
+    let scope = FileScope::Project {
+        project_id: project.project_id,
+    };
+    let original = files.upload(&actor, scope.clone()).await;
+    let key = FileOwnerKey {
+        owner_user_id: actor.user_id.clone(),
+        file_id: original.file_id.clone(),
+    };
+    let before = files.store.get_file_for_owner(&key).await.unwrap().unwrap();
+    let object = files.root.path().join(before.local_location().unwrap().1);
+    drop(files.service);
+
+    // An old record must still use its original storage ID after a default change.
+    let home = tempfile::tempdir().unwrap();
+    let next = home.path().join("new-default");
+    std::fs::create_dir_all(&next).unwrap();
+    let mut config = talos_config::Config::default()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
+    let backend = |root| FileStorageBackendConfig::Fs(FsFileStorageConfig { root });
+    config.storage.files.default = "next".into();
+    config.storage.files.backends = BTreeMap::from([
+        ("local".into(), backend(files.root.path().to_owned())),
+        ("next".into(), backend(next.clone())),
+    ]);
+    let reopened = FileService::open(&config, &files.storage, files.project_store)
+        .await
+        .unwrap();
+    let request = FileListRequest {
+        scope: Some(scope),
+        ..Default::default()
+    };
+    assert!(reopened
+        .list(&Actor::regular("other"), request.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    assert_eq!(
+        reopened.list(&actor, request).await.unwrap().data,
+        std::slice::from_ref(&original)
+    );
+    let content = reopened
+        .read_content(
+            &actor,
+            FileReadRequest {
+                file_id: key.file_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(content.file, original);
+    assert_eq!(content.bytes.as_ref(), PNG);
+    assert_eq!(
+        files.store.get_file_for_owner(&key).await.unwrap(),
+        Some(before)
+    );
+    assert_eq!(std::fs::read(object).unwrap(), PNG);
+    assert!(std::fs::read_dir(next).unwrap().next().is_none());
+    assert!(!config
+        .talos_paths()
+        .data_dir
+        .join("worker-files.sqlite")
+        .exists());
 }

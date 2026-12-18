@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use crate::agent_node_resources_rpc as resources;
-pub use resources::{NodeAutomationControlRpc, NodeSessionDataRpc, NodeToolImageRpc};
+pub use resources::{NodeAutomationControlRpc, NodeSessionDataRpc};
 #[path = "agent_node_connect.rs"]
 mod connect;
 #[path = "agent_desktop_rpc.rs"]
@@ -27,7 +27,6 @@ mod desktop;
 pub struct NodeResourceServices {
     pub session_data: NodeSessionDataRpc,
     pub automation_control: Arc<dyn AutomationControl>,
-    pub tool_images: NodeToolImageRpc,
 }
 
 pub struct NodeRpcServer {
@@ -37,7 +36,6 @@ pub struct NodeRpcServer {
     auth_service: Arc<dyn AuthService>,
     session_data: NodeSessionDataRpc,
     automation_control: NodeAutomationControlRpc,
-    tool_images: NodeToolImageRpc,
     remote_publisher: RemoteNodePublisher,
     worker_adapter: Option<talos_worker::AgentHarnessRpcAdapter>,
 }
@@ -56,7 +54,6 @@ impl NodeRpcServer {
         let NodeResourceServices {
             session_data,
             automation_control,
-            tool_images,
         } = resources;
         let bind_address = config.bind_address.parse().map_err(|error| {
             TalosError::from_source(
@@ -86,7 +83,6 @@ impl NodeRpcServer {
             auth_service,
             session_data,
             automation_control,
-            tool_images,
             remote_publisher,
             worker_adapter: None,
         })
@@ -129,8 +125,6 @@ impl NodeRpcServer {
             pb::agent_node_management_server::AgentNodeManagementServer::new(management);
         let session_data =
             pb::agent_session_data_rpc_server::AgentSessionDataRpcServer::new(self.session_data);
-        let tool_images =
-            pb::agent_tool_image_rpc_server::AgentToolImageRpcServer::new(self.tool_images);
         let automation_control =
             pb::agent_automation_control_rpc_server::AgentAutomationControlRpcServer::new(
                 self.automation_control,
@@ -139,8 +133,7 @@ impl NodeRpcServer {
             .add_service(management)
             .add_service(desktop)
             .add_service(session_data)
-            .add_service(automation_control)
-            .add_service(tool_images);
+            .add_service(automation_control);
         if let Some(adapter) = self.worker_adapter {
             routes = routes
                 .add_service(

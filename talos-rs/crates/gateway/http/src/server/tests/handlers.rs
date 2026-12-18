@@ -358,13 +358,10 @@ async fn test_compact_session_handler_maps_active_turn_to_conflict() {
     })
     .await;
 
-    let error = compact_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
-    )
-    .await
-    .expect_err("active session compaction should be rejected");
+    let error =
+        compact_session_handler(State(state), test_actor(), Path("mock-session".to_string()))
+            .await
+            .expect_err("active session compaction should be rejected");
 
     assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
 }
@@ -416,7 +413,7 @@ async fn test_put_and_get_memory_file_handlers_roundtrip() {
 
     let put_response = put_memory_file_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Path("2026-04-04".to_string()),
         super::super::product_scope::ProductJson(talos_types::MemoryFileWriteRequest {
             node_id: None,
@@ -550,7 +547,7 @@ Use this skill for protocol contract verification.
 
     let added = add_plugin_source_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         super::super::product_scope::ProductJson(PluginSourceAddRequest {
             node_id: None,
             source: MarketplaceSourceInput::LocalFolder {
@@ -691,7 +688,7 @@ Use this skill for protocol contract verification.
     let first = expect_success(
         list_mcp_servers_handler(
             State(state.clone()),
-            axum::extract::Extension(test_auth()),
+            test_actor(),
             super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
                 node_id: None,
                 cursor: None,
@@ -724,7 +721,7 @@ Use this skill for protocol contract verification.
     assert!(!second.to_string().contains("private-mcp"));
     assert!(list_mcp_servers_handler(
         State(state),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
             node_id: None,
             cursor: None,
