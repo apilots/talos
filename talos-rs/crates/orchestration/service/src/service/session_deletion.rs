@@ -23,6 +23,17 @@ impl TalosService {
                 .write_owned()
                 .await;
             self.sessions.ensure_execution_supported(session_id).await?;
+            let removed = self
+                .sessions
+                .execution_node_permanently_removed(&session)
+                .await?;
+            if !removed {
+                self.connect_selected_computer(actor, &session.execution_node_id)
+                    .await?;
+                self.sessions
+                    .refresh_child_directory(&session, None)
+                    .await?;
+            }
             let mut tree = self
                 .sessions
                 .list_subagent_tree_records(session_id.into(), None)
@@ -40,10 +51,6 @@ impl TalosService {
                 leases.extend(self.turns.pin_session(&child.id)?);
             }
             tree.push(session.clone());
-            let removed = self
-                .sessions
-                .execution_node_permanently_removed(&session)
-                .await?;
             if !removed && ownership.is_some() {
                 for record in &tree {
                     self.turns.preflight_projected_turn(record).await?;
@@ -61,16 +68,15 @@ impl TalosService {
                 }
                 return Ok((session, (guard, leases)));
             }
-            self.connect_selected_computer(actor, &session.execution_node_id)
-                .await?;
-            self.subagents.ensure_tree_inactive(session_id).await?;
-            // Complete every receipt before retiring any source. A later retirement
-            // failure leaves the product identities available for an idempotent retry.
+            // Settle the entire tree before retiring any source. Retire exactly
+            // the history we settled, even if another peer has since run a Turn.
+            let mut prepared = Vec::with_capacity(tree.len());
             for record in &tree {
-                self.turns.prepare_session_destruction(record).await?;
+                let cursor = self.turns.prepare_session_destruction(record).await?;
+                prepared.push((record, cursor));
             }
-            for record in tree {
-                self.access.prepare_session_deletion(record).await?;
+            for (record, cursor) in prepared {
+                self.access.retire_session(record, cursor).await?;
             }
             Ok::<_, TalosError>((session, (guard, leases)))
         })
@@ -85,14 +91,7 @@ impl TalosService {
             _ => error,
         })?;
         // Do not time out the durable commit: a timed-out preflight cannot delete data.
-        let deleted = self.sessions.delete_session(session).await?;
-        if deleted {
-            self.message_queue.clear_session(session_id)?;
-            if let Some(automation) = self.turns.installed_automation() {
-                automation.forget_session_dispatch(session_id);
-            }
-        }
-        Ok(deleted)
+        self.sessions.delete_session(session).await
     }
 
     async fn ensure_deletion_idle(&self, session_id: &str) -> ServiceResult<()> {
@@ -102,8 +101,12 @@ impl TalosService {
                 "Session has a nonterminal Turn and cannot be deleted.",
             ));
         }
-        self.subagents
-            .ensure_tree_locally_inactive(session_id)
-            .await
+        if self.sessions.has_active_subagent_turn(session_id).await? {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ActiveTurnRunning,
+                format!("session tree '{session_id}' has an active subagent turn"),
+            ));
+        }
+        Ok(())
     }
 }

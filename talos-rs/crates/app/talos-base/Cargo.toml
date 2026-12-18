@@ -38,7 +38,6 @@ talos-app-protocol = { workspace = true, features = ["relay"] }
 talos-sdk.workspace = true
 futures-util = { workspace = true }
 async-trait = { workspace = true }
-opendal = { workspace = true, features = ["reqwest-rustls-tls", "services-fs", "services-s3"] }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tokio-stream = { workspace = true }
@@ -63,7 +62,6 @@ talos-fs = { workspace = true }
 talos-app-server = { workspace = true }
 talos-gateway = { path = "../../gateway/core" }
 talos-gateway-http = { path = "../../gateway/http" }
-talos-llm-provider = { workspace = true }
 talos-logging = { workspace = true }
 talos-memory = { workspace = true }
 talos-router = { path = "../../orchestration/router" }
@@ -76,6 +74,7 @@ talos-upgrade = { workspace = true }
 talos-worker = { workspace = true }
 
 [dev-dependencies]
+opendal = { workspace = true, features = ["services-memory"] }
 talos-agent-store.workspace = true
 talos-worker = { workspace = true, features = ["test-support"] }
 tower = { version = "0.4", features = ["util"] }

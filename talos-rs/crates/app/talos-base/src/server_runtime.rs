@@ -250,23 +250,14 @@ pub(super) async fn start_server_after_startup(
             let session_data = agent_node_rpc::NodeSessionDataRpc::new(
                 nodes.clone(),
                 runtime.session_store.clone(),
-                runtime.attachment_reader.clone(),
+                runtime.service.files.clone(),
             );
             agent_node_rpc::NodeRpcServer::new(
                 node_config,
                 nodes.clone(),
                 runtime.auth_service.clone(),
                 runtime.remote_publisher.clone(),
-                agent_node_rpc::NodeResourceServices {
-                    session_data,
-                    agent_control: runtime.agent_control.clone(),
-                    automation_control: runtime.automation_control.clone(),
-                    tool_images: agent_node_rpc::NodeToolImageRpc::new(
-                        nodes.clone(),
-                        runtime.tool_image_store.clone(),
-                        runtime.config.storage.files.limits.max_upload_bytes,
-                    ),
-                },
+                session_data,
             )
             .and_then(|server| {
                 let server = match &runtime.worker_rpc {

@@ -1,12 +1,7 @@
-use super::initial_delay_tests::create;
 use super::*;
 use talos_error::ErrorCode;
 
-async fn cancel_user_turn(
-    service: &TalosService,
-    store: &DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
-) {
+async fn cancel_user_turn(service: &TalosService, store: &AutomationStore) {
     let identity = AgentTurnRef::new("alice", format!("cancelled-{}", uuid::Uuid::new_v4()));
     let input = crate::turn::completed_agent_user_input(
         &identity.turn_id,
@@ -26,8 +21,15 @@ async fn cancel_user_turn(
             retryable: false,
         }),
     });
-    crate::test_worker::seed_worker_events(service.sessions.as_ref(), store, journal, events, None)
-        .await;
+    crate::test_worker::seed_worker_events(
+        (service.access.coordinator(), &service.test_worker),
+        service.sessions.as_ref(),
+        store,
+        &store.journal,
+        events,
+        None,
+    )
+    .await;
     service
         .turns
         .reconcile_worker_events("alice")
@@ -35,7 +37,7 @@ async fn cancel_user_turn(
         .unwrap();
 }
 
-async fn make_due(store: &DatabaseSessionStore, result: &AutomationControlResult) -> i64 {
+async fn make_due(store: &AutomationStore, result: &AutomationControlResult) -> i64 {
     let deadline = chrono::Utc::now().timestamp();
     let db = store.automation_store();
     if let Some(goal) = result.snapshot.goal.as_ref() {
@@ -68,17 +70,17 @@ async fn direct_creation_after_old_cancel_starts_only_its_due_work() {
             },
         },
     ] {
-        let (service, store, journal) = fixture_with_worker().await;
-        cancel_user_turn(&service, &store, journal.as_ref()).await;
-        let result = create(&service, action).await;
-        assert!(store
-            .get_agent_active_turn("alice")
-            .await
-            .unwrap()
-            .is_none());
+        let (service, store) = fixture().await;
+        cancel_user_turn(&service, &store).await;
+        let result = execute_as_alice(&service, action).await;
+        assert!(store.active_turn().await.is_none());
         let deadline = make_due(&store, &result).await;
-        service.scan_session_loops(deadline).await.unwrap();
-        let active = store.get_agent_active_turn("alice").await.unwrap().unwrap();
+        service
+            .automation_worker()
+            .scan_all(deadline)
+            .await
+            .unwrap();
+        let active = store.active_turn().await.unwrap();
         let origin = store
             .automation_store()
             .origin(&active.identity)
@@ -105,25 +107,10 @@ async fn direct_creation_after_old_cancel_starts_only_its_due_work() {
 
 #[tokio::test]
 async fn deferred_creation_does_not_resume_user_queue_or_override_a_new_cancel() {
-    let (service, store, journal) = test_application_with_worker(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
-        configured_test_config(),
-    )
-    .await;
     let skills = Arc::new(DispatchSkills::default());
-    service
-        .install_session_automation(store.automation_store(), skills.clone())
-        .unwrap();
-    service
-        .create_session(
-            &Actor::regular("alice"),
-            create_session_params("alice", request_source(), None),
-        )
-        .await
-        .unwrap();
-    cancel_user_turn(&service, &store, journal.as_ref()).await;
-    let result = create(
+    let (service, store) = fixture_with_skills(|_| skills.clone()).await;
+    cancel_user_turn(&service, &store).await;
+    let result = execute_as_alice(
         &service,
         AutomationAction::Loop {
             action: LoopAction::Create {
@@ -142,12 +129,12 @@ async fn deferred_creation_does_not_resume_user_queue_or_override_a_new_cancel()
         )
         .unwrap();
     let user_message = queue.messages[0].id.clone();
-    service.scan_session_loops(deadline).await.unwrap();
-    assert!(store
-        .get_agent_active_turn("alice")
+    service
+        .automation_worker()
+        .scan_all(deadline)
         .await
-        .unwrap()
-        .is_none());
+        .unwrap();
+    assert!(store.active_turn().await.is_none());
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),
         2
@@ -163,20 +150,16 @@ async fn deferred_creation_does_not_resume_user_queue_or_override_a_new_cancel()
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let dispatch = tokio::spawn({
         let service = service.clone();
-        async move { service.turns.try_dispatch_next("alice").await }
+        async move { service.automation_worker().dispatch("alice").await }
     });
     tokio::time::timeout(std::time::Duration::from_secs(2), skills.entered.notified())
         .await
         .unwrap();
-    cancel_user_turn(&service, &store, journal.as_ref()).await;
+    cancel_user_turn(&service, &store).await;
     skills.release.notify_one();
     let error = dispatch.await.unwrap().unwrap_err();
     assert!(error.is_code(ErrorCode::Conflict));
-    assert!(store
-        .get_agent_active_turn("alice")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(store.active_turn().await.is_none());
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),
         1
@@ -192,7 +175,7 @@ struct DispatchSkills {
 impl AutomationSkillResolver for DispatchSkills {
     fn resolve<'a>(
         &'a self,
-        session: &'a talos_store::session::SessionRecord,
+        session: &'a agent_protocol::AgentContext,
         mode: AutomationMode,
     ) -> futures_util::future::BoxFuture<'a, TalosResult<SkillSelector>> {
         Box::pin(async move {

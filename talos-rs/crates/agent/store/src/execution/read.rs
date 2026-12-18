@@ -240,7 +240,7 @@ impl WorkerExecutionStore {
         &self,
         identity: &AgentTurnRef,
     ) -> TalosResult<Option<talos_types::AutomationInputOrigin>> {
-        let row: Option<(Option<String>, Option<String>, i64)> = sqlx::query_as("SELECT CASE WHEN length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB))<=? THEN json_extract(request_json,'$.params.automation_origin') END, CASE WHEN length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB))<=? THEN json_extract(request_json,'$.params.input.messageId') END, COALESCE(length(CAST(json_extract(request_json,'$.params.automation_origin') AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB)),0) FROM turn_admissions WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?) ORDER BY first_offset LIMIT 1")
+        let row: Option<(Option<String>, Option<String>, i64)> = sqlx::query_as("SELECT CASE WHEN length(CAST(COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) AS BLOB))<=? THEN COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) END, CASE WHEN length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB))<=? THEN json_extract(request_json,'$.params.input.messageId') END, COALESCE(length(CAST(COALESCE(activated_goal_json,json_extract(request_json,'$.params.automation_origin')) AS BLOB)),0)+COALESCE(length(CAST(json_extract(request_json,'$.params.input.messageId') AS BLOB)),0) FROM turn_admissions WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?) ORDER BY first_offset LIMIT 1")
             .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         match row {
             Some((_, _, bytes)) if bytes as usize > agent_protocol::MAX_EXECUTION_EVENT_BYTES => {
@@ -346,6 +346,47 @@ impl WorkerExecutionStore {
             return Err(super::conflict());
         }
         Ok(reference)
+    }
+
+    /// An accepted steer is also a completed User message, but cannot identify
+    /// the Turn for retry. Read just the matching terminal body from this generation.
+    pub async fn terminal_by_initial_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> TalosResult<Option<AgentEvent>> {
+        let _reader = self.session_gate(session_id)?.read_owned().await;
+        let generation = self.current_generation(session_id).await?;
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT terminal.body_offset, terminal.body_bytes
+             FROM agent_events AS input
+             JOIN agent_events AS terminal USING (session_id,generation,turn_id)
+             WHERE input.session_id=? AND input.generation=? AND input.message_id=?
+               AND input.event_kind='messageCompleted' AND input.message_role='user'
+               AND NOT EXISTS (
+                 SELECT 1 FROM agent_events AS earlier
+                 WHERE earlier.session_id=input.session_id AND earlier.generation=input.generation
+                   AND earlier.turn_id=input.turn_id AND earlier.sequence<input.sequence
+                   AND earlier.event_kind='messageCompleted' AND earlier.message_role='user')
+               AND json_extract(terminal.settlement_json,'$.type')='finished'
+             LIMIT 2",
+        )
+        .bind(session_id)
+        .bind(generation as i64)
+        .bind(message_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
+        match rows.as_slice() {
+            [] => Ok(None),
+            &[(offset, bytes)] => self
+                .read_turn_event(session_id, generation, RecordRange { offset, bytes })
+                .await
+                .map(Some),
+            _ => Err(TalosError::internal(
+                "initial Agent message resolves to multiple terminal Turns",
+            )),
+        }
     }
 
     pub async fn settlement(

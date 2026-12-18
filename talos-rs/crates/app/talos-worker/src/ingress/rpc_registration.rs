@@ -60,7 +60,7 @@ impl AgentHarnessRpcAdapter {
     pub(super) async fn registration_admission(
         &self,
         request: pb::SetRegistrationAdmissionRequest,
-    ) -> TalosResult<()> {
+    ) -> TalosResult<Option<pb::ManagedWakeHint>> {
         // Carrier authorization remains valid for acknowledgements and rollback,
         // while normal remote product calls use authorize_admission as well.
         let lease = self
@@ -73,7 +73,7 @@ impl AgentHarnessRpcAdapter {
             Some(
                 self.execution
                     .session_gate
-                    .reserve_configuration()
+                    .reserve_exclusive(false)
                     .map_err(|error| {
                         if error.is_code(ErrorCode::ActiveTurnRunning) {
                             TalosError::localized(
@@ -90,11 +90,32 @@ impl AgentHarnessRpcAdapter {
         };
         use agent_protocol::RegistrationAdmission;
         use pb::set_registration_admission_request::ManagedDesktop;
+        let mut hint = None;
+        let _automation_fence;
         let desktop = match (request.blocked, request.managed_desktop) {
             (true, Some(ManagedDesktop::RejectController(true))) => {
                 Some(RegistrationAdmission::StopManaged)
             }
             (true, Some(ManagedDesktop::IdleBeforeUnixSeconds(idle_before))) => {
+                // The registration fence holds admission while the Worker checks
+                // its own queues. Explicit stops keep their normal precedence.
+                _automation_fence =
+                    self.execution
+                        .automation_mutations
+                        .try_write()
+                        .map_err(|_| {
+                            TalosError::new(ErrorCode::Conflict, "Worker automation is busy.")
+                        })?;
+                if self.execution.has_queued_messages() {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Talo has queued messages.",
+                    ));
+                }
+                let AuthorizationOwner::User(owner) = &lease.owner else {
+                    return Err(invalid_request());
+                };
+                hint = self.sleep_wake_hint(owner).await?;
                 Some(RegistrationAdmission::SleepManaged { idle_before })
             }
             (false, None) => Some(RegistrationAdmission::Unblock),
@@ -121,7 +142,65 @@ impl AgentHarnessRpcAdapter {
             .blocked_registration
             .lock()
             .expect("Registration admission lock") = request.blocked.then_some(lease.token_hash);
-        Ok(())
+        Ok(hint)
+    }
+
+    async fn sleep_wake_hint(&self, owner: &str) -> TalosResult<Option<pb::ManagedWakeHint>> {
+        let automation = self.execution.automation_service()?;
+        for event in automation.store.pending_settlements(None).await? {
+            if matches!(automation.store.binding(&event.identity.session_id).await?,
+                Some((user, _, true, _)) if user == owner)
+            {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Talo automation settlement is pending.",
+                ));
+            }
+        }
+        let goals = automation.store.active_goal_sessions().await?;
+        let loops = automation.store.active_loop_sessions().await?;
+        let mut earliest: Option<pb::ManagedWakeHint> = None;
+        for session_id in goals
+            .into_iter()
+            .chain(loops)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let Some((user, _, true, _)) = automation.store.binding(&session_id).await? else {
+                continue;
+            };
+            if user != owner {
+                continue;
+            }
+            let mut snapshot = automation.snapshot(&session_id).await?;
+            if let Some(goal) = &snapshot.goal {
+                if !automation
+                    .can_dispatch_automation(
+                        &session_id,
+                        &talos_types::AutomationObjectRef::Goal {
+                            goal_id: goal.id.clone(),
+                        },
+                    )
+                    .await?
+                {
+                    snapshot.goal = None;
+                }
+            }
+            if let Some(due_at) = crate::agent::automation::next_due_at(&snapshot) {
+                if due_at <= chrono::Utc::now().timestamp() {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Talo automation is due.",
+                    ));
+                }
+                if earliest
+                    .as_ref()
+                    .is_none_or(|previous| due_at < previous.due_at)
+                {
+                    earliest = Some(pb::ManagedWakeHint { session_id, due_at });
+                }
+            }
+        }
+        Ok(earliest)
     }
 }
 

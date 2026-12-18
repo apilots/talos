@@ -62,6 +62,13 @@ impl WorkerExecution {
         identity: &talos_agent_api::AgentTurnRef,
         settlement: &agent_protocol::AgentRunSettlement,
     ) -> TalosResult<()> {
+        if let Some(policy) = self.automation.get() {
+            if let Ok(binding) = self.session_gate.active_binding(&identity.session_id) {
+                if let Err(error) = policy.settle_pending(binding.context()).await {
+                    talos_logging::report_error(&error);
+                }
+            }
+        }
         self.session_gate.cleaned(identity)?;
         let finished = matches!(
             settlement,
@@ -105,6 +112,7 @@ impl WorkerExecution {
             talos_run_control::SessionLease,
             Box<dyn Send>,
             super::session_gate::Reservation,
+            NodeAuth,
         ),
     ) -> AgentRunExecution {
         use agent_protocol::{
@@ -125,7 +133,7 @@ impl WorkerExecution {
             settlement,
         } = execution;
         tokio::spawn(async move {
-            let (ownership, _resource_guard, mut reservation) = resources;
+            let (ownership, _resource_guard, mut reservation, auth) = resources;
             tokio::select! {
                 biased;
                 _ = lease.ended() => return,
@@ -162,6 +170,14 @@ impl WorkerExecution {
             };
             match consumed {
                 Some(Ok(())) => {
+                    if let Some(policy) = host.automation.get() {
+                        if let Ok(Some(origin)) = policy.store.origin(&identity).await {
+                            policy.forget_explicit_dispatch(
+                                &identity.session_id,
+                                &crate::agent::automation::automation_object(&origin),
+                            );
+                        }
+                    }
                     let _ = accepted_tx.send(Ok(()));
                 }
                 Some(Err(error)) => {
@@ -222,6 +238,7 @@ impl WorkerExecution {
                     _ = lease.ended() => break,
                     event = events.recv(), if events_open => match event {
                         Some(event) => {
+                            host.notify_queue(&session.session_id);
                             if delivery_open {
                                 tokio::select! {
                                     biased;
@@ -240,7 +257,12 @@ impl WorkerExecution {
                             result => result,
                         };
                         host.active.lock().expect("Agent active lock poisoned").remove(&(agent_id, identity.session_id, identity.turn_id));
+                        let completed_binding = reservation.execution.take();
                         drop(reservation);
+                        if matches!(&result, Ok(agent_protocol::AgentRunSettlement::Finished { .. })) {
+                            host.advance_queue(auth, session.session_id.clone(), completed_binding);
+                        }
+                        host.notify_queue(&session.session_id);
                         if let Err(Err(error) | Ok(agent_protocol::AgentRunSettlement::Finished { result:Err(error),.. })) = settlement_tx.send(result) {
                             talos_logging::report_error(&error);
                         }
@@ -338,17 +360,30 @@ impl WorkerExecution {
             execution,
             prepared.session,
             prepared.identity,
-            (prepared.ownership, resource_guard, prepared.reservation),
+            (
+                prepared.ownership,
+                resource_guard,
+                prepared.reservation,
+                prepared.auth,
+            ),
         )))
     }
 
-    async fn replay_active(
+    async fn replay_admitted(
         &self,
         _owned: &OwnedRun,
         params: &agent_protocol::AgentRunParams,
         coordinator: &str,
     ) -> TalosResult<Option<AgentRunExecution>> {
         let marker = self.session_gate.read(&params.context.session)?;
+        // Replaying a finished command must never reserve its old Turn again.
+        // A newer terminal cursor cannot settle that stale reservation.
+        if marker.active_turn.is_none() && marker.history_cursor.completed_turn_id.is_some() {
+            return self
+                .harness(&params.context.session.agent_id)?
+                .replay_admitted_run(params.clone())
+                .await;
+        }
         if marker.active_turn.as_ref() != Some(&params.context.identity())
             || marker.coordinator_id.as_deref() != Some(coordinator)
         {
@@ -368,15 +403,26 @@ impl WorkerExecution {
         harness.replay_admitted_run(params.clone()).await
     }
 
-    pub(super) async fn admit_start(
+    pub(crate) async fn admit_start(
         &self,
         auth: &NodeAuth,
-        params: agent_protocol::AgentRunParams,
+        mut params: agent_protocol::AgentRunParams,
         coordinator: &str,
+        binding: Option<&Arc<BoundSession>>,
         bind: impl FnOnce(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
     ) -> Preflight<AgentRunExecution> {
         let owned = self.own_run(auth, &params.context)?;
-        if let Some(execution) = self.replay_active(&owned, &params, coordinator).await? {
+        if let Some(binding) = binding {
+            if binding.owner.as_deref() != owned.lease.account() {
+                return Err(unauthenticated());
+            }
+            self.session_gate.ensure_current(binding)?;
+        }
+        if params.automation_origin.is_some() && binding.is_none() {
+            return Err(TalosError::authorization_denied());
+        }
+        let activation = self.prepare_automation_input(&mut params).await?;
+        if let Some(execution) = self.replay_admitted(&owned, &params, coordinator).await? {
             return Ok(Ok(execution));
         }
         let admission = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
@@ -384,9 +430,77 @@ impl WorkerExecution {
         } else {
             super::session_gate::RunAdmission::NewTurn
         };
-        let prepared = self
+        let mut prepared = self
             .prepare_run(owned, auth, &params.context, admission, coordinator)
             .await?;
+        if let agent_protocol::AgentRunIntent::Retry {
+            retry_of_message_id,
+        } = &params.intent
+        {
+            self.validate_retry_attempt(&params.context.session.session_id, retry_of_message_id)
+                .await?;
+        }
+        // Configuration may have changed while we waited for the journal.
+        prepared.reservation.execution = Some(match binding {
+            Some(binding) => {
+                self.session_gate.ensure_current(binding)?;
+                binding.clone()
+            }
+            None => {
+                self.bind_resolved_session(params.context.clone(), coordinator, &prepared.lease)?
+            }
+        });
+        let id = &params.context.session.session_id;
+        let _policy_guard = if activation.is_some() || params.automation_origin.is_some() {
+            let policy = self.automation_service()?;
+            let guard = policy.lock(id).await;
+            if let Some(mode) = activation {
+                let own = binding.map(|_| params.input.message_id.as_str());
+                policy.validate_mode(id, mode, None, own).await?;
+                policy.select(id);
+            }
+            Some(guard)
+        } else {
+            None
+        };
+        if let Some(origin) = params.automation_origin.as_ref() {
+            let object = crate::agent::automation::automation_object(origin);
+            if !self
+                .automation_service()?
+                .can_dispatch_automation(id, &object)
+                .await?
+            {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Automation awaits an explicit request after cancellation.",
+                ));
+            }
+            // Recheck after asynchronous Skill resolution under the same owner gate
+            // used by User enqueue. An unadmitted automatic turn never jumps User work.
+            let waiting = self
+                .message_queue
+                .list(&params.context.session.session_id)?
+                .messages;
+            let human_waiting = waiting
+                .iter()
+                .any(|message| message.source == talos_types::QueuedMessageSource::User);
+            if human_waiting
+                || (matches!(origin, talos_types::AutomationTurnOrigin::Goal { .. })
+                    && !waiting.is_empty())
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "Automatic work must wait for queued User messages.",
+                ));
+            }
+        }
+        if params.automation_origin.is_none()
+            && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
+        {
+            if let Some(current) = &prepared.reservation.execution {
+                self.refresh_automation_context(current).await?;
+            }
+        }
         let execution = prepared.harness.start(params).await;
         self.finish_admission(prepared, execution, bind).await
     }
@@ -411,7 +525,7 @@ impl WorkerExecution {
         self.finish_admission(prepared, execution, bind).await
     }
 
-    pub(super) async fn admit_input(
+    pub(crate) async fn admit_input(
         &self,
         auth: &NodeAuth,
         params: agent_protocol::AgentInputParams,

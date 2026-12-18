@@ -24,11 +24,11 @@ impl TalosService {
             .access
             .load_history_session(actor, &request.session_id)
             .await?;
-        if self
+        let worker = self
             .sessions
             .supports_worker_execution(&request.session_id)
-            .await?
-        {
+            .await?;
+        if worker {
             self.prepare_worker_timeline_read(&session).await?;
         }
         let after_event_id = parse_timeline_event_id(request.since_event_id)?;
@@ -45,14 +45,14 @@ impl TalosService {
                 session.tree_identity,
                 talos_types::SessionTreeIdentity::Primary
             ) {
-            let automation = self.turns.installed_automation();
+            let automation = match self.turns.automation.get() {
+                Some(route) if worker => Some(route.watch(session, self.turns.clone()).await),
+                _ => None,
+            };
             self.events
                 .subscribe_with_changes(
                     command,
-                    self.message_queue.subscribe_changed(),
-                    automation
-                        .as_ref()
-                        .map(|service| service.subscribe_changed()),
+                    self.turns.message_queue.subscribe_changed(),
                     automation,
                 )
                 .await?
@@ -62,24 +62,13 @@ impl TalosService {
         Ok(subscription)
     }
 
-    async fn prepare_worker_timeline_read(
+    pub(super) async fn prepare_worker_timeline_read(
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> ServiceResult<()> {
-        let personal = self.node_type == talos_types::NodeType::Personal
-            && session.execution_node_id == "embedded";
+        self.turns.select_automation_session(session).await;
         self.turns.select_session_for_scan(&session.id);
         let _refresh_lease = if let Some(owner) = self.turns.session_owner() {
-            // Ordinary personal views read the shared projection directly.
-            if personal
-                && self
-                    .turns
-                    .canonical_active_turn(&session.id)
-                    .await?
-                    .is_none()
-            {
-                return Ok(());
-            }
             match owner.pin(&session.id) {
                 Ok(lease) => Some(lease),
                 Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => return Ok(()),
@@ -106,6 +95,16 @@ impl TalosService {
             }
             Err(error) => return Err(error),
         };
+        if !self.turns.has_local_delivery(&session.id) {
+            if state
+                .as_ref()
+                .is_some_and(|state| state.active_turn.is_some())
+            {
+                self.turns.observe_worker(session, u64::MAX);
+            } else if state.is_some() {
+                self.turns.settle_projected(&session.id);
+            }
+        }
         if let Some(active) = self.turns.canonical_active_turn(&session.id).await? {
             if state.as_ref().and_then(|s| s.active_turn.as_ref()) != Some(&active.identity)
                 && !self.turns.is_turn_execution_active(&active.identity)
@@ -113,17 +112,6 @@ impl TalosService {
                 // The Worker and its projection may have advanced between reads.
                 self.turns.observe_active_turn(session).await?;
             }
-        }
-        if personal
-            || !matches!(
-                session.tree_identity,
-                talos_types::SessionTreeIdentity::Primary
-            )
-        {
-            return Ok(());
-        }
-        if let Err(error) = self.reconcile_session_goal(&session.id).await {
-            talos_logging::report_error(&error);
         }
         Ok(())
     }

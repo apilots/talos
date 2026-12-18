@@ -307,3 +307,179 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
         .is_code(ErrorCode::Conflict));
     server.close().await;
 }
+
+#[tokio::test]
+async fn bound_turn_finishes_without_a_projection_and_replays_from_the_worker() {
+    let (_home, provider, adapter, client) = library_client(FakeMode::Release).await;
+    let worker = adapter.execution();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let auth = embedded_auth();
+    let identity = AgentTurnRef::new("session-1", "bound-turn");
+    let params = run_params(identity.clone(), "bound-input");
+    let initial = worker
+        .bind_session(&auth, params.context.clone(), &peer)
+        .unwrap();
+    assert!(initial.context().turn_id.is_empty());
+    let mut updated = params.context.clone();
+    updated.permission_mode = None;
+    let current = worker.bind_session(&auth, updated, &peer).unwrap();
+    let bind: crate::ingress::LocalResourceBinder =
+        Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }));
+    assert!(matches!(
+        initial.start(worker, &auth, params.clone(), bind.clone()).await,
+        Err(error) if error.is_code(ErrorCode::Conflict)
+    ));
+    assert!(!provider.started.load(Ordering::Acquire));
+    let run = current.start(worker, &auth, params, bind).await.unwrap();
+    run.admission.permit.consume().await.unwrap();
+    drop((run.events, run.settlement, current));
+    provider.wait_started().await;
+    provider.release.notify_one();
+    wait_until(|| async {
+        let state = execution_state(client.as_ref()).await;
+        state.handoff_ready
+            && state.history_cursor.completed_turn_id.as_ref() == Some(&identity.turn_id)
+    })
+    .await;
+    let page = client
+        .read_session_events(agent_protocol::AgentSessionEventsParams {
+            session: session_params(),
+            after_cursor: None,
+            limit: 32,
+        })
+        .await
+        .unwrap();
+    let terminal = page.events.last().unwrap();
+    assert_eq!(terminal.event.identity, identity);
+    assert!(terminal.settlement.is_some());
+}
+
+#[tokio::test]
+async fn replaced_session_policy_invalidates_a_paused_worker_admission() {
+    let (_home, provider, adapter, _client) = library_client(FakeMode::Release).await;
+    let worker = adapter.execution();
+    let peer = uuid::Uuid::new_v4().to_string();
+    let auth = embedded_auth();
+    let params = run_params(AgentTurnRef::new("session-1", "paused"), "user");
+    let mut settings = params.context.clone();
+    let binding = worker.bind_session(&auth, settings.clone(), &peer).unwrap();
+    let run = binding
+        .start(
+            worker,
+            &auth,
+            params,
+            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        )
+        .await
+        .unwrap();
+    settings.permission_mode = None;
+    let _replacement = worker.bind_session(&auth, settings, &peer).unwrap();
+    assert!(run
+        .admission
+        .permit
+        .consume()
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(!provider.started.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn tls_retry_checks_only_the_initial_message_of_the_current_generation() {
+    let home = tempfile::tempdir().unwrap();
+    let journal = open_journal(home.path()).await;
+    let provider = FakeProvider::new(FakeMode::Input);
+    let harness = create_agent_harness(
+        TEST_AGENT_ID.into(),
+        provider.clone(),
+        journal.clone(),
+        Default::default(),
+    );
+    let execution = crate::ingress::WorkerExecution::new(
+        auth().node_id,
+        config(home.path()),
+        vec![(TEST_AGENT_ID.into(), harness)],
+    )
+    .with_execution_store(journal);
+    let adapter = AgentHarnessRpcAdapter::new(execution);
+    register(&adapter, 90);
+    let server = TlsServer::start(home, |builder| {
+        builder.add_service(AgentHarnessRpcServer::new(adapter))
+    })
+    .await;
+    let client = server.client(auth()).await;
+    let retry = |source: &str| {
+        let mut params = run_params(AgentTurnRef::new("session-1", "retry"), "retry-message");
+        params.command = Some(agent_protocol::AgentCommandIdentity {
+            command: talos_types::IdempotentCommand::TurnSubmission,
+            idempotency_key: "opaque".into(),
+            request_id: "request".into(),
+        });
+        params.intent = agent_protocol::AgentRunIntent::Retry {
+            retry_of_message_id: source.into(),
+        };
+        params
+    };
+    expect_start_error(
+        &client,
+        retry("initial"),
+        ErrorCode::RetrySourceMismatch,
+        "empty journal",
+    )
+    .await;
+    assert!(!provider.started.load(Ordering::Acquire));
+    let identity = AgentTurnRef::new("session-1", "original");
+    let (events, settlement) =
+        start_live(&client, &provider, run_params(identity.clone(), "initial")).await;
+    deliver_input(&client, &provider, input_params(&identity, "steer")).await;
+    drain_finished(events, settlement).await.unwrap();
+    expect_start_error(
+        &client,
+        retry("steer"),
+        ErrorCode::RetrySourceMismatch,
+        "steer",
+    )
+    .await;
+    expect_start_error(
+        &client,
+        retry("initial"),
+        ErrorCode::RetrySourceCompleted,
+        "completed",
+    )
+    .await;
+    let cursor = execution_state(&client).await.history_cursor;
+    client
+        .clear_session(session_params(), cursor)
+        .await
+        .unwrap();
+    expect_start_error(
+        &client,
+        retry("initial"),
+        ErrorCode::RetrySourceMismatch,
+        "cleared source",
+    )
+    .await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn stale_completed_replay_does_not_retain_the_old_turn() {
+    let (_home, _, _adapter, client) = library_client(FakeMode::LargeHistory).await;
+    let first = run_params(AgentTurnRef::new("session-1", "first"), "first");
+    let second = run_params(AgentTurnRef::new("session-1", "second"), "second");
+    for params in [first.clone(), second, first] {
+        let run = client.start(params).await.unwrap();
+        run.admission.permit.consume().await.unwrap();
+        drain_finished(run.events, run.settlement).await.unwrap();
+    }
+    let state = execution_state(client.as_ref()).await;
+    assert!(state.active_turn.is_none() && state.handoff_ready);
+    assert_eq!(
+        state.history_cursor.completed_turn_id.as_deref(),
+        Some("second")
+    );
+    client
+        .clear_session(session_params(), state.history_cursor)
+        .await
+        .unwrap();
+}

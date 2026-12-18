@@ -99,6 +99,10 @@ pub fn decode_context(
     if value.turn_id.is_empty() {
         return Err(invalid());
     }
+    decode_queue_context(value, config)
+}
+
+pub fn decode_queue_context(value: pb::AgentContext, config: &Config) -> TalosResult<AgentContext> {
     Ok(AgentContext {
         tree_identity: decode_tree_identity(value.tree_identity)?,
         history_cursor: value
@@ -355,8 +359,13 @@ mod tests {
             permission_mode: Some(UserPermissionMode::AskForApproval),
         };
 
-        let decoded =
-            decode_context(Some(encode_context(context.clone()).unwrap()), &config).unwrap();
+        let mut wire = encode_context(context.clone()).unwrap();
+        let decoded = decode_context(Some(wire.clone()), &config).unwrap();
+        wire.turn_id.clear();
+        assert!(decode_context(Some(wire.clone()), &config).is_err());
+        let queued = decode_queue_context(wire, &config).unwrap();
+        assert!(queued.turn_id.is_empty());
+        assert_eq!(queued.session, decoded.session);
         assert_eq!(
             decoded.session.workspace.root,
             node_home.join("workspace-talos/user-1")

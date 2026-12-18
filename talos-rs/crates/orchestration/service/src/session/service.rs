@@ -22,6 +22,8 @@ mod environment;
 #[path = "worktree.rs"]
 mod worktree;
 
+#[path = "child_sessions.rs"]
+mod child_sessions;
 #[path = "execution_boundary.rs"]
 mod execution_boundary;
 
@@ -208,6 +210,7 @@ impl SessionService {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn create_subagent_session(
         &self,
         params: CreateSessionParams,
@@ -358,6 +361,7 @@ impl SessionService {
                 )),
             );
         }
+        self.ensure_child_sessions(prepared).await?;
         let record = prepared;
         let working_directory = match verified_checkout {
             Some(checkout) => Some(checkout),
@@ -397,16 +401,6 @@ impl SessionService {
 
     pub(crate) async fn load_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
         self.session_store.get_session_record(session_id).await
-    }
-
-    pub(crate) async fn get_subagent_record(
-        &self,
-        tree_root_session_id: &str,
-        agent_path: &talos_types::AgentPath,
-    ) -> TalosResult<Option<SessionRecord>> {
-        self.session_store
-            .get_subagent_record(tree_root_session_id, agent_path)
-            .await
     }
 
     pub(crate) async fn list_subagent_tree_records(
@@ -512,6 +506,7 @@ impl SessionService {
         self.session_store.delete_session_tree(session_id).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn delete_subagent_session(&self, record: SessionRecord) -> TalosResult<bool> {
         let session_id = &record.id;
         if !matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
@@ -610,20 +605,11 @@ impl SessionService {
         SessionConfigOverridePolicy::validate_conf(&conf)?;
         Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
         let selection = conf.model_selection.get_or_insert(effective_selection);
-        let model = Self::resolve_catalog_selection(&params.target_agent, catalog, selection)?;
-        // An explicit child override inherits the selected Kernel model's default.
-        // Native Agents own their reasoning options.
-        if matches!(tree_identity, SessionTreeIdentity::Subagent { .. })
-            && params
-                .conf
-                .is_some_and(|patch| patch.model_selection.is_some())
-            && selection.reasoning_effort.is_none()
-        {
-            if let Some(model) = model {
-                selection.reasoning_effort = model.selection_capabilities.default_reasoning_effort;
-                selection.resolve_reasoning(&model)?;
-            }
-        }
+        talos_types::ModelListResponse::resolve_catalog_selection(
+            &params.target_agent,
+            catalog,
+            selection,
+        )?;
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {
@@ -659,6 +645,7 @@ impl SessionService {
         mut record: SessionRecord,
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
+        let previous = record.clone();
         if patch.reset_permission_mode {
             if patch
                 .conf
@@ -695,7 +682,11 @@ impl SessionService {
                     .await?;
                 Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
                 if let Some(selection) = &conf.model_selection {
-                    Self::resolve_catalog_selection(&record.agent_id, catalog, selection)?;
+                    talos_types::ModelListResponse::resolve_catalog_selection(
+                        &record.agent_id,
+                        catalog,
+                        selection,
+                    )?;
                 }
             }
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
@@ -710,11 +701,17 @@ impl SessionService {
                 }
             }
         }
+        let changed =
+            previous.conf != record.conf || previous.current_directory != record.current_directory;
+        if changed {
+            self.refresh_worker_binding(&record).await?;
+        }
         let last_activity = chrono::Utc::now()
             .timestamp_millis()
             .try_into()
             .unwrap_or_default();
-        self.session_store
+        let result = self
+            .session_store
             .patch_session(PatchSessionParams {
                 session_id: record.id,
                 change: SessionRecordPatch::Settings {
@@ -724,7 +721,27 @@ impl SessionService {
                 },
                 last_activity,
             })
-            .await
+            .await;
+        if changed && !matches!(result, Ok(Some(_))) {
+            if let Err(error) = self.refresh_worker_binding(&previous).await {
+                talos_logging::report_error(&error);
+            }
+        }
+        result
+    }
+
+    async fn refresh_worker_binding(&self, record: &SessionRecord) -> TalosResult<()> {
+        // Worker checks the actual idle boundary before changing the policy
+        // retained by queued messages and autonomous Turns.
+        let context = self
+            .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
+            .await?;
+        self.coordinator
+            .session_harness(&context.session)
+            .await?
+            .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
+            .await?;
+        Ok(())
     }
 }
 

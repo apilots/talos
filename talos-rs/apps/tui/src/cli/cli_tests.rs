@@ -487,6 +487,17 @@ fn definition_commands_do_not_start_a_second_executor() {
     ] {
         let command = Cli::try_parse_from(args).unwrap().command.unwrap();
         assert!(product_only(&command));
+        assert_eq!(
+            needs_worker_management(&command),
+            !matches!(
+                command,
+                Commands::Status
+                    | Commands::Models(_)
+                    | Commands::Session(
+                        types::SessionCommands::Info { .. } | types::SessionCommands::List { .. }
+                    )
+            )
+        );
     }
     for args in [
         vec!["talos", "exec", "task"],

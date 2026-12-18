@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::response::Json;
 
-use talos_auth::RequestIdentity;
+use super::access::SelectedActor;
 use talos_types::{
     DocUpdateRequest, ExpectedFileVersion, WorkspaceDocKind, WorkspaceDocListRequest,
     WorkspaceDocReadRequest, WorkspaceDocWriteRequest,
@@ -23,7 +23,7 @@ macro_rules! workspace_doc_handler {
         pub(super) async fn $name(
             ProductQuery($target): ProductQuery<WorkspaceDocListRequest>,
             State(state): State<Arc<HttpApiState>>,
-            auth: axum::extract::Extension<RequestIdentity>,
+            auth: SelectedActor,
             Path($kind): Path<String>,
             $(Json($arg): Json<$ty>,)?
         ) -> Result<JsonResponse<http_response_type!($gw)>, ApiError> {

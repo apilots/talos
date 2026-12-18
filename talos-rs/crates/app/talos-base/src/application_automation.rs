@@ -141,7 +141,7 @@ pub(super) async fn start_maintenance(
     ];
     if let Some(service) = loop_service {
         jobs.push(AutomationJob::cron(
-            "session-loop-scan",
+            "managed-automation-wake",
             "*/1 * * * * *",
             timezone,
             move || {
@@ -149,7 +149,7 @@ pub(super) async fn start_maintenance(
                 async move {
                     if let Some(service) = service.upgrade() {
                         service
-                            .scan_session_loops(chrono::Utc::now().timestamp())
+                            .wake_managed_automation(chrono::Utc::now().timestamp())
                             .await?;
                     }
                     Ok(())

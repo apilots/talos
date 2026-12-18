@@ -20,6 +20,7 @@ fn fact(offset: i64, sequence: u64, payload: AgentEventPayload) -> AgentCommitte
     let settlement = payload
         .is_terminal()
         .then(|| AgentExecutionSettlement::Finished {
+            missing_registration: None,
             memory_usage: vec![],
             metrics: AgentRunMetrics::default(),
         });
@@ -591,6 +592,7 @@ async fn overlap_rejects_changed_business_metadata_and_optional_provenance() {
                 let Some(AgentExecutionSettlement::Finished {
                     metrics,
                     memory_usage,
+                    ..
                 }) = &mut changed[2].settlement
                 else {
                     unreachable!()

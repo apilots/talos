@@ -11,8 +11,8 @@ use talos_config::{AgentKernelConfig, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{LlmProviderRouter, ModelRef, ReloadableLlmProviderRouter};
 use talos_tools::{
-    register_core_local_tools, register_network_tools, register_subagent_tools, AgentControl,
-    ToolImageStore, ToolRegistry, WorkerToolEnvironment,
+    register_core_local_tools, register_network_tools, register_subagent_tools, ToolImageStore,
+    ToolRegistry, WorkerToolEnvironment,
 };
 use talos_tools_sandbox::{SandboxRuntimePaths, ToolSandbox};
 
@@ -22,8 +22,7 @@ use crate::{create_llm_provider, mcp::prepare as prepare_mcp};
 pub struct TalosWorkerResources {
     pub attachment_reader: Arc<dyn AttachmentReader>,
     pub tool_image_store: Arc<dyn ToolImageStore>,
-    pub agent_control: Option<Arc<dyn AgentControl>>,
-    pub automation_control: Option<Arc<dyn talos_tools::AutomationControl>>,
+    pub session_owner: Option<String>,
 }
 
 /// One Agent execution runtime shared by embedded and standalone hosts.
@@ -148,17 +147,11 @@ impl TalosWorker {
             worktrees.clone(),
         )));
         tool_registry.set_image_store(resources.tool_image_store);
-        if let Some(automation) = resources.automation_control {
-            tool_registry.set_automation_control(automation);
-        }
         register_core_local_tools(tool_registry.as_ref());
         register_network_tools(tool_registry.as_ref());
         let collaboration_tools_enabled = config.agent.kernel.tools.enable_collaboration_tools;
         if collaboration_tools_enabled {
             register_subagent_tools(tool_registry.as_ref());
-            if let Some(agent_control) = resources.agent_control {
-                tool_registry.set_agent_control(agent_control);
-            }
         }
 
         let manager = talos_plugin::PluginManager::with_state_store(
@@ -350,6 +343,7 @@ impl TalosWorker {
             self.config.clone(),
             std::env::var_os("HOME").map(std::path::PathBuf::from),
         )
+        .with_files(self.resource_bindings.files.get().cloned())
         .with_session_owner(owner)
         .with_execution_history(self.execution_store.clone())
         .with_agent_definitions(self.agent_definitions())
@@ -359,6 +353,15 @@ impl TalosWorker {
         .with_plugin_manager(self.plugin_manager.clone())
         .with_config_service(self.config_service.clone())
         .with_browser(self.browser.clone())
+    }
+
+    pub fn with_files(self, files: Arc<crate::manager::files::FileService>) -> TalosResult<Self> {
+        files.set_history(self.execution_store.clone());
+        self.resource_bindings
+            .files
+            .set(files)
+            .map_err(|_| TalosError::internal("Worker files already installed"))?;
+        Ok(self)
     }
 
     pub fn browser(&self) -> Arc<talos_browser::BrowserRuntime> {

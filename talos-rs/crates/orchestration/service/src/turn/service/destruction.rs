@@ -8,7 +8,11 @@ impl TurnService {
     pub(crate) async fn prepare_session_destruction(
         &self,
         session: &SessionRecord,
-    ) -> TalosResult<()> {
+    ) -> TalosResult<talos_types::SessionHistoryCursor> {
+        self.execution
+            .sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
         let source = self.execution.sessions.ensure_worker_idle(session).await?;
         let generation = self
             .execution
@@ -22,10 +26,7 @@ impl TurnService {
                 .build_agent_session_context(session)
                 .await?;
             self.execution.project_worker(&context).await?;
-        } else if generation.checked_add(1) != Some(source.history_generation)
-            || source.completed_turn_id.is_some()
-            || source.completed_event_sequence != 0
-        {
+        } else if !source.is_cleared_successor_of(generation) {
             return Err(TalosError::new(
                 ErrorCode::EventCursorExpired,
                 "Worker history changed before Session cleanup could be confirmed.",
@@ -33,7 +34,8 @@ impl TurnService {
         }
         // A next-generation empty source is the existing clear/retire retry contract:
         // a previous preflight finished before its product transaction committed.
-        self.settle_product_before_destruction(&session.id).await
+        self.settle_product_before_destruction(&session.id).await?;
+        Ok(source)
     }
 
     /// Also used after permanent node removal, when only retained product receipts exist.
@@ -50,8 +52,7 @@ impl TurnService {
             if before.is_empty() {
                 return Ok(());
             }
-            self.recover_worker_settlements(session_id, /*dispatch*/ false)
-                .await?;
+            self.recover_worker_settlements(session_id).await?;
             let after = self
                 .execution
                 .execution_store

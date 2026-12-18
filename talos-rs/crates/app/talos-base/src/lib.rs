@@ -27,12 +27,7 @@ use talos_logging::LogGuard;
 #[cfg(feature = "server")]
 use talos_service::AgentNodeService;
 use talos_service::{TalosService, TimelineEventService};
-use talos_tools::{AgentControl, AgentControlFuture};
-use talos_types::{
-    AgentTreeSnapshot, FollowUpSubagentRequest, InterruptSubagentRequest, ListSubagentsRequest,
-    SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest, SubagentSnapshot,
-    SubagentSpawnResult, WaitSubagentRequest,
-};
+
 pub use talos_upgrade::{ClientAccess, LocalProduct};
 use tracing::info;
 
@@ -42,13 +37,10 @@ const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
 mod agent_node_resources_rpc;
 #[cfg(feature = "server")]
 mod agent_node_rpc;
-mod application_automation_control;
 mod application_native_jobs;
 mod desktop_relay;
 #[cfg(feature = "server")]
-pub use agent_node_rpc::{
-    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc, RemoteNodePublisher,
-};
+pub use agent_node_rpc::{NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher};
 mod application_account_refresh;
 mod application_automation;
 mod application_computer_directory;
@@ -74,7 +66,6 @@ mod relay_host;
 #[path = "application_server_registration_tests.rs"]
 mod server_registration_tests;
 mod startup;
-mod tool_images;
 
 #[cfg(test)]
 pub(crate) use application_runtime::build_application_runtime_with_migration_dir;
@@ -161,14 +152,6 @@ pub struct TalosApplicationRuntime {
     pub node_service: Option<AgentNodeService>,
     #[cfg(feature = "server")]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
-    #[cfg(feature = "server")]
-    pub(crate) attachment_reader: Arc<dyn agent_protocol::AttachmentReader>,
-    #[cfg(feature = "server")]
-    pub(crate) agent_control: Arc<dyn talos_tools::AgentControl>,
-    #[cfg(feature = "server")]
-    pub(crate) automation_control: Arc<dyn talos_tools::AutomationControl>,
-    #[cfg(feature = "server")]
-    pub(crate) tool_image_store: Arc<dyn talos_tools::ToolImageStore>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,
 }
@@ -177,51 +160,6 @@ impl TalosApplicationRuntime {
     /// Stable management identity for authenticated Connect and Relay.
     pub fn host_id(&self) -> &str {
         &self.host_id
-    }
-}
-
-struct ApplicationAgentControl {
-    service: Arc<TalosService>,
-}
-
-impl ApplicationAgentControl {
-    fn new(service: Arc<TalosService>) -> Self {
-        Self { service }
-    }
-}
-
-impl AgentControl for ApplicationAgentControl {
-    fn spawn(&self, request: SpawnSubagentRequest) -> AgentControlFuture<'_, SubagentSpawnResult> {
-        Box::pin(async move { self.service.spawn_subagent(request).await })
-    }
-
-    fn send_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> AgentControlFuture<'_, SendMessageResult> {
-        Box::pin(async move { self.service.send_subagent_message(request).await })
-    }
-
-    fn wait(&self, request: WaitSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async move { self.service.wait_subagent(request).await })
-    }
-
-    fn interrupt(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async move { self.service.interrupt_subagent(request).await })
-    }
-
-    fn follow_up(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async move { self.service.follow_up_subagent(request).await })
-    }
-
-    fn list(&self, request: ListSubagentsRequest) -> AgentControlFuture<'_, AgentTreeSnapshot> {
-        Box::pin(async move { self.service.list_subagents(request).await })
     }
 }
 
@@ -279,10 +217,11 @@ pub async fn run_embedded_app_server(
 /// Open existing product definitions without starting Worker, Sync, registration or schedulers.
 pub async fn run_embedded_product_server(
     options: Option<&TalosServerOptions>,
+    manage_worker: bool,
 ) -> TalosResult<EmbeddedProductServer> {
     let log_guard = startup::prepare_startup(options)?;
     let config = load_runtime_config()?;
-    let runtime = application_runtime::build_product_runtime(config, None).await?;
+    let runtime = application_runtime::build_product_runtime(config, None, manage_worker).await?;
     Ok(EmbeddedProductServer { log_guard, runtime })
 }
 

@@ -282,8 +282,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                     Ok(crate::TalosWorkerResources {
                         attachment_reader: Arc::new(InvocationFile(note)),
                         tool_image_store: Arc::new(UnusedFiles),
-                        agent_control: None,
-                        automation_control: None,
+                        session_owner: None,
                     })
                 })
             });

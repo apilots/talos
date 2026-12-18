@@ -240,7 +240,31 @@ async fn state_with_store(
         seed_worker_fixture(&worker_store, store.as_ref(), &config.base_config, fixture).await;
     }
     let harness = http_fixture_harness(worker_store.clone(), config.held_turn);
+    let worker_config =
+        config
+            .base_config
+            .clone()
+            .with_runtime_paths(talos_config::TalosPaths::from_home(
+                execution_directory.path().to_owned(),
+            ));
+    let queue = talos_worker::agent::message_queue::SessionMessageQueueService::new(
+        worker_config.agent.message_queue.max_messages_per_session,
+    )
+    .unwrap();
+    let queue_harness = talos_worker::WorkerExecution::new(
+        "embedded".into(),
+        Arc::new(std::sync::RwLock::new(worker_config)),
+        vec![("default".into(), harness.clone())],
+    )
+    .test_harness(
+        "default".into(),
+        queue,
+        worker_store.clone(),
+        Arc::new(|_| Ok(())),
+    )
+    .unwrap();
     let coordinator = Arc::new(TestAgentCoordinator {
+        queue_harness,
         worktrees: Arc::new(talos_worker::workspace::WorkerWorktreeService::new(
             worker_store.clone(),
             execution_directory.path().to_owned(),
@@ -307,6 +331,7 @@ async fn test_state_with_config(
 }
 
 struct TestAgentCoordinator {
+    queue_harness: Arc<dyn talos_agent::AgentHarness>,
     worktrees: Arc<talos_worker::workspace::WorkerWorktreeService>,
     config: talos_types::TalosConfig,
     memory: talos_worker::workspace::MemoryService,
@@ -318,6 +343,13 @@ struct TestAgentCoordinator {
 
 #[async_trait::async_trait]
 impl AgentCoordinator for TestAgentCoordinator {
+    async fn session_harness(
+        &self,
+        _context: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
+        Ok(self.queue_harness.clone())
+    }
+
     async fn worker_environment(
         &self,
         _node_id: &str,
@@ -350,7 +382,13 @@ impl AgentCoordinator for TestAgentCoordinator {
     }
 
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        talos_agent::AgentHarness::start(self.harness.as_ref(), params).await
+        // Pre-seeded UserAction continuations have a Harness checkpoint but
+        // no live Worker reservation. New Turns enter through the Worker.
+        let harness = match params.intent {
+            agent_protocol::AgentRunIntent::RespondUserAction => &self.harness,
+            _ => &self.queue_harness,
+        };
+        harness.start(params).await
     }
 
     async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
@@ -463,6 +501,10 @@ fn test_auth_services() -> (Arc<dyn AuthService>, Arc<dyn UserService>) {
     let auth_service: Arc<dyn AuthService> = service.clone();
     let user_service: Arc<dyn UserService> = service;
     (auth_service, user_service)
+}
+
+fn test_actor() -> super::access::SelectedActor {
+    super::access::SelectedActor(super::access::shared_actor(&test_auth()))
 }
 
 fn test_auth() -> RequestIdentity {

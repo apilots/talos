@@ -90,6 +90,7 @@ pub struct FileIncompleteCursor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileListQuery {
     pub session_id: Option<String>,
+    pub session_file_ids: Option<std::collections::BTreeSet<String>>,
     pub owner_user_id: String,
     pub scope: Option<FileScope>,
     pub tags: Vec<String>,

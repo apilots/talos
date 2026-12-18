@@ -50,16 +50,13 @@ impl TalosService {
         let mut _admission = None;
         let (source, entry_path, metadata, worker) = match request.source {
             FilePreviewSource::File { file_id, node_id } => {
-                let file = self
-                    .files
-                    .read(
-                        actor,
-                        FileReadRequest {
-                            file_id: file_id.clone(),
-                        },
-                    )
-                    .await?
-                    .file;
+                let mut target = actor.clone();
+                if target.selected_computer.is_none() {
+                    target.selected_computer = node_id;
+                }
+                let owner = self.files.owner(&target, &file_id).await?;
+                let file = self.files.read_at(actor, &owner, &file_id).await?;
+                self.files.record(actor, &file_id, &owner).await?;
                 let metadata = FilePreviewMetadata {
                     name: file.original_filename,
                     mime_type: file.mime_type,
@@ -68,9 +65,8 @@ impl TalosService {
                 let conversion = if talos_file_preview::needs_document(&metadata)
                     && metadata.size_bytes <= self.files.limits().max_upload_bytes
                 {
-                    let (admission, environment) = self
-                        .active_worker_environment(actor, node_id.as_deref())
-                        .await?;
+                    let (admission, environment) =
+                        self.active_worker_environment(actor, Some(&owner)).await?;
                     _admission = admission;
                     let context = crate::access::worker_environment_context(actor);
                     let result = environment
@@ -274,7 +270,9 @@ impl TalosService {
         if grant.actor.user_id != actor.user_id {
             return Err(preview_not_found());
         }
-        self.read_preview_grant(&grant, actor, request).await
+        let mut actor = actor.clone();
+        actor.selected_computer = grant.actor.selected_computer.clone();
+        self.read_preview_grant(&grant, &actor, request).await
     }
 
     /// Only resource-origin transports use the scoped opaque capability directly.

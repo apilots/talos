@@ -18,7 +18,8 @@
       "chrome"
     ],
     "binaries": [
-      "server"
+      "server",
+      "worker"
     ]
   },
   "cases": {

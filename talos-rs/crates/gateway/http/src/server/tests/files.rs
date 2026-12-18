@@ -12,6 +12,20 @@ fn file_router(state: Arc<HttpApiState>) -> Router {
 }
 
 #[tokio::test]
+async fn file_upload_never_falls_back_to_local_for_a_selected_machine() {
+    let app =
+        file_router(test_state(false).await).layer(axum::Extension(crate::SelectedComputer {
+            computer_id: "unknown-worker".into(),
+            requested_alias: Some("talo".into()),
+        }));
+    let response = app
+        .oneshot(multipart_request(upload_metadata(), b"data", false))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn file_routes_share_one_metadata_lifecycle() {
     let app = file_router(test_state(false).await);
     let response = app

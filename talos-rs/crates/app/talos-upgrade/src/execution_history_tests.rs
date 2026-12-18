@@ -365,6 +365,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             )],
             &saved_checkpoint,
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

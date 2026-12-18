@@ -15,13 +15,15 @@ const BOXED_PATHS: &[&str] = &[
     ".talos.agent.v1.ConfigCommand.command",
     ".talos.agent.v1.ConfigReply.reply",
     ".talos.agent.v1.DesktopCommand.command",
+    ".talos.agent.v1.ManagedFileCommand.command",
+    ".talos.agent.v1.ManagedFileReply.reply",
     ".talos.agent.v1.MemoryCommand.command",
     ".talos.agent.v1.MemoryReply.reply",
     ".talos.agent.v1.TalosResponse.result",
     ".talos.agent.v1.WorkerRpcCall.request",
     ".talos.agent.v1.WorkerRpcResult.response",
     // Keep the typed automation receipt from inflating its result enum.
-    ".talos.agent.v1.ExecuteAutomationResponse.result",
+    ".talos.agent.v1.AutomationResponse.result",
     // Keep protocol oneof carriers small without changing their wire representation.
     ".talos.agent.v1.CompactSessionParams.body",
     ".talos.agent.v1.ConfigRead.value.llm",

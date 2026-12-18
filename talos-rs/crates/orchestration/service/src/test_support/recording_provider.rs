@@ -1,4 +1,4 @@
-//! Scripted Provider shared by Turn and Subagent tests. The real Harness owns admission and settlement.
+//! Scripted Provider for Turn tests. The real Harness owns admission and settlement.
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,8 +7,7 @@ use talos_agent::{
     AgentOperationControl, AgentProvider, AgentSession, SessionTurnParams, SessionTurnResult,
 };
 use talos_agent_api::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentMessageBlockContent, AgentMessageRole,
-    AgentStopReason, AgentToolResult,
+    AgentMessageBlockContent, AgentMessageRole, AgentStopReason, AgentToolResult,
 };
 use talos_error::TalosError;
 use talos_types::talos::StopReason;
@@ -17,6 +16,8 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub(crate) struct RecordingAgentExecution {
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
+    // The Worker owns this provider. A strong link back would leak the fixture.
+    pub(crate) worker: Mutex<std::sync::Weak<crate::test_worker::WorkerHandle>>,
     pub(crate) worker_store: Mutex<Option<Arc<talos_agent_store::WorkerExecutionStore>>>,
     pub(crate) stream_requests: Mutex<Vec<AgentRunParams>>,
     pub(crate) stream_request_received: Notify,
@@ -60,30 +61,6 @@ pub(crate) async fn wait_for_stream_requests(execution: &RecordingAgentExecution
         Duration::from_secs(10),
     )
     .await;
-}
-
-impl RecordingAgentExecution {
-    pub(crate) async fn recorded_turns(&self, count: usize) -> Vec<AgentRunParams> {
-        wait_for_records(
-            &self.stream_requests,
-            &self.stream_request_received,
-            count,
-            Duration::from_secs(5),
-        )
-        .await;
-        self.stream_requests.lock().unwrap().clone()
-    }
-
-    pub(crate) async fn recorded_inputs(&self, count: usize) -> Vec<AgentInputParams> {
-        wait_for_records(
-            &self.submitted_inputs,
-            &self.input_delivery_started,
-            count,
-            Duration::from_secs(5),
-        )
-        .await;
-        self.submitted_inputs.lock().unwrap().clone()
-    }
 }
 
 pub(crate) struct RecordingAgentCoordinator;
@@ -133,7 +110,6 @@ impl AgentCoordinator for RecordingAgentCoordinator {
 pub(crate) struct RecordingProvider {
     execution: Arc<RecordingAgentExecution>,
     capabilities: agent_protocol::AgentCapabilities,
-    subagent: bool,
 }
 impl RecordingProvider {
     pub(crate) fn new(execution: Arc<RecordingAgentExecution>) -> Self {
@@ -141,7 +117,6 @@ impl RecordingProvider {
         rich_input.extend_from_slice(&execution.extra_rich_input);
         Self {
             execution,
-            subagent: false,
             capabilities: agent_protocol::AgentCapabilities {
                 rich_input,
                 dynamic_input: true,
@@ -154,17 +129,6 @@ impl RecordingProvider {
                 ],
                 context_compaction: false,
                 native_sessions: false,
-            },
-        }
-    }
-    pub(crate) fn subagent(execution: Arc<RecordingAgentExecution>) -> Self {
-        Self {
-            execution,
-            subagent: true,
-            capabilities: agent_protocol::AgentCapabilities {
-                dynamic_input: true,
-                durable_continuation: true,
-                ..Default::default()
             },
         }
     }
@@ -195,31 +159,8 @@ impl AgentSession for RecordingProvider {
                 agent_protocol::AgentRunIntent::Start
             },
         };
-        // The next child may be released as soon as this admission is observed.
-        let held = self
-            .subagent
-            .then(|| *self.execution.hold_running_turn.lock().unwrap());
         self.execution.stream_requests.lock().unwrap().push(request);
         self.execution.stream_request_received.notify_one();
-        if self.subagent {
-            let message = turn.events.start_message(AgentMessageRole::Agent).await?;
-            let block = turn
-                .events
-                .start_block(
-                    &message,
-                    AgentMessageBlockContent::AssistantText(AgentAssistantText {
-                        phase: AgentAssistantTextPhase::FinalAnswer,
-                        text: "AGENT_CHILD_OK".to_string(),
-                    }),
-                )
-                .await?;
-            turn.events
-                .complete_block(&block, AgentMessageBlockStatus::Completed)
-                .await?;
-            turn.events
-                .complete_message(&message, AgentMessageStatus::Completed)
-                .await?;
-        }
         if self.execution.hold_provider.load(Ordering::SeqCst) {
             self.execution.provider_reached.notify_one();
             self.execution.provider_release.notified().await;
@@ -293,13 +234,12 @@ impl AgentSession for RecordingProvider {
                 "injected cancellation",
             ));
         }
-        if held.unwrap_or_else(|| *self.execution.hold_running_turn.lock().unwrap()) {
+        if *self.execution.hold_running_turn.lock().unwrap() {
             let cancellation = turn.control.cancellation();
             loop {
                 tokio::select! {
                     _ = self.execution.finish_turn.notified() => break,
                     _ = cancellation.requested() => {
-                        if self.subagent { break; }
                         return Err(TalosError::new(talos_error::ErrorCode::Cancelled, "Fixture execution cancelled."));
                     }
                     delivery = turn.input.receive() => {

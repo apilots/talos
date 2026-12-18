@@ -46,6 +46,7 @@ async fn seal_and_read_capture(
             )],
             &checkpoint(2),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),
@@ -120,6 +121,7 @@ async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence()
             )],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),
@@ -612,6 +614,7 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
 
 fn finished_settlement() -> AgentExecutionSettlement {
     AgentExecutionSettlement::Finished {
+        missing_registration: None,
         memory_usage: vec![],
         metrics: Default::default(),
     }

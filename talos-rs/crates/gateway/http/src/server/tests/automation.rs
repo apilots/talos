@@ -1,32 +1,13 @@
 use super::*;
 use crate::server::automation::*;
-use talos_service::automation::goal_loop::AutomationSkillResolver;
 use talos_types::{AutomationAction, AutomationRequest, GoalAction, LoopAction, LoopWakeDecision};
-
-struct TestAutomationSkills;
-impl AutomationSkillResolver for TestAutomationSkills {
-    fn resolve<'a>(
-        &'a self,
-        _session: &'a talos_store::session::SessionRecord,
-        mode: talos_types::AutomationMode,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = TalosResult<talos_types::SkillSelector>> + Send + 'a>,
-    > {
-        Box::pin(async move {
-            Ok(talos_types::SkillSelector::selection(
-                mode.skill_name(),
-                format!("/system/{}/SKILL.md", mode.skill_name()),
-            ))
-        })
-    }
-}
 
 #[tokio::test]
 async fn automation_http_uses_shared_commands_and_original_error_contract() {
     let state = test_state(false).await;
     let resolved = resolve_automation_command_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::AutomationCommandResolveRequest {
             text: "/loop 5m check CI".into(),
         }),
@@ -39,7 +20,7 @@ async fn automation_http_uses_shared_commands_and_original_error_contract() {
     );
     let raw_prompt = resolve_automation_command_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::AutomationCommandResolveRequest {
             text: "/loop 0m check CI".into(),
         }),
@@ -55,7 +36,7 @@ async fn automation_http_uses_shared_commands_and_original_error_contract() {
     );
     let invalid = resolve_automation_command_handler(
         State(state),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::AutomationCommandResolveRequest {
             text: "/loop stop".into(),
         }),
@@ -70,11 +51,10 @@ async fn automation_http_uses_shared_commands_and_original_error_contract() {
 
 #[tokio::test]
 async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
-    let state = test_state(false).await;
-    let store = test_agent_execution_store().await;
+    let (state, store) = state_with_store(Default::default()).await;
     state
         .app
-        .install_session_automation(store.automation_store(), Arc::new(TestAutomationSkills))
+        .install_session_automation(store.automation_store())
         .unwrap();
     for action in [
         AutomationAction::Goal {
@@ -97,7 +77,7 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
     ] {
         let response = execute_automation_handler(
             State(state.clone()),
-            axum::extract::Extension(test_auth()),
+            test_actor(),
             Json(AutomationRequest {
                 session_id: "mock-session".into(),
                 action,
@@ -111,7 +91,7 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
     }
     let snapshot = session_automation_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::SessionAutomationReadRequest {
             session_id: "mock-session".into(),
         }),
@@ -121,7 +101,7 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
     assert!(expect_success(snapshot.0).goal.is_none());
     let missing = session_automation_handler(
         State(state),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::SessionAutomationReadRequest {
             session_id: "not-owned".into(),
         }),
@@ -130,4 +110,39 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
     .unwrap_err()
     .into_response();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn automation_rest_app_request_and_watch_respect_the_routed_computer() {
+    let (state, store) = state_with_store(Default::default()).await;
+    state
+        .app
+        .install_session_automation(store.automation_store())
+        .unwrap();
+    let router = test_router(state).layer(axum::Extension(crate::SelectedComputer {
+        computer_id: "unrelated".into(),
+        requested_alias: None,
+    }));
+    let params = serde_json::json!({"sessionId": "mock-session"});
+    for (path, body) in [
+        ("/v1/automation/read", params.clone()),
+        (
+            "/v1/app/request",
+            serde_json::json!({"method":"automation/read","params":params}),
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::post(path)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    let watch = get_response(router, "/v1/sessions/mock-session/events").await;
+    assert_eq!(watch.status(), StatusCode::NOT_FOUND);
 }

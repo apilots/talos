@@ -210,7 +210,8 @@ impl AppServerApplication for DesktopApplication {
                 started_turn: None,
             });
         }
-        request.computer_id = None;
+        // CloudCall has already resolved the host's public alias here.
+        request.computer_id = request.computer_id.map(|_| "embedded".into());
         if let ClientRequestParams::Browser(params) = &request.params {
             if matches!(params.operation, talos_types::BrowserOperation::OpenLocal) {
                 let local_node = self.host.local_computer_id().await.map_err(project_error)?;
@@ -362,11 +363,16 @@ impl AppServerApplication for DesktopApplication {
         params: SubscribeTimelineRequest,
         computer_id: Option<String>,
     ) -> ApplicationResult<TimelineSubscription> {
-        let Some(target) = computer_id.filter(|target| target != "embedded") else {
+        let Some(target) = computer_id else {
             return self.local.subscribe_timeline_events(actor, params).await;
         };
-        if target == self.host.local_computer_id().await.map_err(project_error)? {
-            return self.local.subscribe_timeline_events(actor, params).await;
+        if target == "embedded"
+            || target == self.host.local_computer_id().await.map_err(project_error)?
+        {
+            return self
+                .local
+                .subscribe_scoped_timeline_events(actor, params, Some("embedded".into()))
+                .await;
         }
         use talos_sdk::GatewayClient;
         let token = actor.access_token.clone().ok_or_else(|| {

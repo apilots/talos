@@ -1,6 +1,6 @@
 //! One Worker boundary shared by every Harness and transport. Only a small
 //! causal marker fences ingress; complete execution facts stay in the Worker journal.
-//! Product queues and other business records remain with the product owner.
+//! Local work holds only its trusted execution context, never a transport credential.
 use agent_protocol::{AgentSessionContext, SessionExecutionState, SessionHistoryCursor};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -43,6 +43,7 @@ impl From<&AgentSessionContext> for Binding {
 struct State {
     reservations: HashMap<String, Marker>,
     configuration_reserved: bool,
+    bindings: HashMap<String, std::sync::Weak<super::BoundSession>>,
 }
 #[derive(Debug, Clone)]
 pub(super) struct SessionGate {
@@ -65,6 +66,7 @@ pub(super) struct Reservation {
     session_id: Option<String>,
     consumed: bool,
     previous_marker: Option<Marker>,
+    pub(super) execution: Option<Arc<super::BoundSession>>,
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
@@ -96,15 +98,31 @@ impl Reservation {
     }
 
     pub(super) fn consuming(&mut self, identity: &AgentTurnRef) -> TalosResult<()> {
-        self.gate.consuming(identity)?;
+        self.gate.consuming(identity, self.execution.as_ref())?;
         self.consumed = true;
         Ok(())
     }
 }
 impl SessionGate {
+    /// Serialize capacity changes with the final idle-sleep check.
+    pub(super) fn with_queue_write<T>(
+        &self,
+        operation: impl FnOnce() -> TalosResult<T>,
+    ) -> TalosResult<T> {
+        let state = self.state.lock().expect("Worker Session gate lock");
+        if state.configuration_reserved {
+            return Err(busy());
+        }
+        operation()
+    }
+
     /// Configuration changes exclude every unfinished Session, including waiting
     /// continuations and recovery markers loaded after a Worker restart.
     pub(super) fn reserve_configuration(&self) -> TalosResult<Reservation> {
+        self.reserve_exclusive(true)
+    }
+
+    pub(super) fn reserve_exclusive(&self, invalidate_bindings: bool) -> TalosResult<Reservation> {
         let mut state = self.state.lock().expect("Worker Session gate lock");
         if state.configuration_reserved || !state.reservations.is_empty() {
             return Err(busy());
@@ -134,8 +152,12 @@ impl SessionGate {
             Err(error) => return Err(io_error(error)),
         }
         state.configuration_reserved = true;
+        if invalidate_bindings {
+            state.bindings.clear();
+        }
         Ok(Reservation {
             gate: self.clone(),
+            execution: None,
             session_id: None,
             consumed: true,
             previous_marker: None,
@@ -195,6 +217,7 @@ impl SessionGate {
             .insert(context.session_id.clone(), marker);
         Ok(Some(Reservation {
             gate: self.clone(),
+            execution: None,
             session_id: Some(context.session_id.clone()),
             consumed: true,
             previous_marker: None,
@@ -299,6 +322,100 @@ impl SessionGate {
             }),
         }
     }
+    /// Called with the trusted configuration from Start or a Session operation.
+    /// A Session can own queued work before its first journal event.
+    pub(super) fn check_owner(
+        &self,
+        session: &AgentSessionContext,
+        owner: Option<&str>,
+    ) -> TalosResult<()> {
+        let state = self.state.lock().expect("Worker Session gate lock");
+        if let Some(marker) = self.load(&state, &session.session_id)? {
+            binding(&marker, session)?;
+        }
+        if let Some(binding) = state
+            .bindings
+            .get(&session.session_id)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            let saved = &binding.context.session;
+            if binding.owner.as_deref() != owner
+                || saved.agent_id != session.agent_id
+                || saved.workspace.workspace_id != session.workspace.workspace_id
+                || saved.workspace.user_id != session.workspace.user_id
+            {
+                return Err(TalosError::authorization_denied());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_session(
+        &self,
+        binding_context: super::BoundSession,
+    ) -> TalosResult<Arc<super::BoundSession>> {
+        let context = &binding_context.context.session;
+        let mut state = self.state.lock().expect("Worker Session gate lock");
+        if state.configuration_reserved {
+            return Err(busy());
+        }
+        if let Some(marker) = self.load(&state, &context.session_id)? {
+            binding(&marker, context)?;
+            if marker.active.is_some() && marker.coordinator_id != binding_context.peer {
+                return Err(conflict());
+            }
+        }
+        if let Some(current) = state
+            .bindings
+            .get(&context.session_id)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            if Binding::from(&current.context.session) != Binding::from(context)
+                || current.owner != binding_context.owner
+            {
+                return Err(conflict());
+            }
+            if current.context == binding_context.context && current.peer == binding_context.peer {
+                return Ok(current);
+            }
+        }
+        let binding = Arc::new(binding_context);
+        state
+            .bindings
+            .retain(|_, previously_bound| previously_bound.strong_count() != 0);
+        state.bindings.insert(
+            binding.context.session.session_id.clone(),
+            Arc::downgrade(&binding),
+        );
+        Ok(binding)
+    }
+
+    pub(super) fn active_binding(&self, session_id: &str) -> TalosResult<Arc<super::BoundSession>> {
+        let state = self.state.lock().expect("Worker Session gate lock");
+        state
+            .bindings
+            .get(session_id)
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(TalosError::authorization_denied)
+    }
+
+    pub(super) fn ensure_current(&self, binding: &Arc<super::BoundSession>) -> TalosResult<()> {
+        let state = self.state.lock().expect("Worker Session gate lock");
+        Self::check_binding(&state, binding)
+    }
+
+    fn check_binding(state: &State, binding: &Arc<super::BoundSession>) -> TalosResult<()> {
+        if state
+            .bindings
+            .get(&binding.context.session.session_id)
+            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(binding)))
+        {
+            Ok(())
+        } else {
+            Err(conflict())
+        }
+    }
+
     pub(super) fn reserve(
         &self,
         context: &AgentSessionContext,
@@ -352,13 +469,21 @@ impl SessionGate {
             .insert(context.session_id.clone(), marker);
         Ok(Reservation {
             gate: self.clone(),
+            execution: None,
             session_id: Some(context.session_id.clone()),
             consumed: false,
             previous_marker,
         })
     }
-    pub(super) fn consuming(&self, identity: &AgentTurnRef) -> TalosResult<()> {
+    fn consuming(
+        &self,
+        identity: &AgentTurnRef,
+        binding: Option<&Arc<super::BoundSession>>,
+    ) -> TalosResult<()> {
         let mut state = self.state.lock().expect("Worker Session gate lock");
+        if let Some(binding) = binding {
+            Self::check_binding(&state, binding)?;
+        }
         let cached = state
             .reservations
             .get_mut(&identity.session_id)
@@ -581,6 +706,9 @@ impl SessionGate {
         {
             return Err(busy());
         }
+        if !matches!(operation, Maintenance::Reflection) {
+            state.bindings.remove(&context.session_id);
+        }
         // A rejected fork must not create a durable binding for a fresh target.
         if !matches!(operation, Maintenance::ForkTarget) {
             marker.coordinator_id = peer.into();
@@ -591,6 +719,7 @@ impl SessionGate {
             .insert(context.session_id.clone(), marker);
         Ok(Reservation {
             gate: self.clone(),
+            execution: None,
             session_id: Some(context.session_id.clone()),
             consumed: true,
             previous_marker: None,

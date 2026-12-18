@@ -18,26 +18,12 @@ impl AgentHarnessRpcAdapter {
         }
         Ok(&caller.coordinator_id)
     }
-    pub(super) fn state_context(
-        &self,
-        auth: Option<pb::NodeAuth>,
-        session: Option<pb::SessionContext>,
-    ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        let auth = node_pb::decode_auth(auth)?;
-        self.execution.authorize(&auth)?;
-        let session = harness_pb::decode_session_context(
-            session,
-            &self.execution.config.read().expect("Worker config lock"),
-        )?;
-        self.execution.harness(&session.agent_id)?;
-        Ok(session)
-    }
     pub(super) async fn read_execution_state(
         &self,
         request: pb::ReadSessionExecutionStateRequest,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
-        let session = self.history_context(request.auth, request.params)?;
-        self.coordinator_id(request.caller.as_ref(), &session)?;
+        let session =
+            self.history_context(request.auth, request.params, request.caller.as_ref())?;
         self.execution.durable_state(&session).await
     }
 }

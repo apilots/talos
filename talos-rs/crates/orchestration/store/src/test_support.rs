@@ -105,6 +105,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                         Some(AgentExecutionSettlement::WaitingForInput { metrics })
                     }
                     payload if payload.is_terminal() => Some(AgentExecutionSettlement::Finished {
+                        missing_registration: None,
                         metrics,
                         memory_usage: vec![],
                     }),

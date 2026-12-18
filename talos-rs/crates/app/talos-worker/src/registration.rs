@@ -251,18 +251,18 @@ async fn prepare_registered_worker(
         },
     )
     .await?;
-    let shared_resources = Arc::new(crate::WorkerSessionResources::new(resources.clone()));
+    let files = crate::manager::files::FileService::open_standalone(&config).await?;
     let worker = TalosWorker::build_with_browser_host(
         config.clone(),
         TalosWorkerResources {
-            attachment_reader: shared_resources.clone(),
-            tool_image_store: shared_resources.clone(),
-            agent_control: Some(shared_resources.clone()),
-            automation_control: Some(shared_resources),
+            attachment_reader: files.clone(),
+            tool_image_store: crate::manager::files::InvocationFiles::for_worker(files.clone()),
+            session_owner: None,
         },
         talos_types::BrowserHostKind::Native,
     )
-    .await?;
+    .await?
+    .with_files(files)?;
     worker.use_remote_resource_rpc(resources.clone());
     worker
         .browser()
@@ -381,6 +381,7 @@ fn lease_observer(
     let store = (config.source_path() == paths.config_file)
         .then(|| YamlConfigStore::with_env_path(config.source_path(), paths.env_file));
     let (lease_tx, lease_rx) = tokio::sync::watch::channel(None);
+    adapter.observe_automation_lease(lease_rx.clone());
     let observer: crate::ingress::AgentNodeLeaseObserver = Arc::new(move |update| {
         let Some(update) = update else {
             adapter.clear_registration();

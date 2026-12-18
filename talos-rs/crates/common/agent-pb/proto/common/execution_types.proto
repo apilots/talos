@@ -194,7 +194,11 @@ message RunParams {
   AgentContext context = 1; AgentMessage input = 2;
   AgentCommandIdentity command = 5; AutomationTurnOrigin automation_origin = 6;
   optional uint32 subagent_limit = 7;
-  AgentRunIntent intent = 8;
+  // Older Workers see an unspecified intent for retry and reject it.
+  oneof admission {
+    AgentRunIntent intent = 8;
+    string retry_of_message_id = 9;
+  }
 }
 message InputParams { string agent_id = 1; TurnRef identity = 2; AgentMessage input = 3; AgentCommandIdentity command = 4; }
 message MediaSource { oneof source { string url = 1; string inline_base64 = 2; } }

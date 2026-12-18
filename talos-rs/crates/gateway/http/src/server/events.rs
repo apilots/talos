@@ -13,13 +13,12 @@ use tokio_stream::StreamExt;
 use talos_agent_api::{RecoverTimelineResponse, TimelineEvent};
 use talos_app_protocol::events::timeline_event_method;
 use talos_app_protocol::events::{SubscriptionTerminatedEvent, SubscriptionTerminatedReason};
-use talos_auth::RequestIdentity;
 use talos_service::{
     TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,
 };
 use talos_types::{RecoverTimelineRequest, SubscribeTimelineRequest};
 
-use super::access::shared_actor;
+use super::access::SelectedActor;
 use super::errors::{ApiError, JsonResponse};
 use super::state::HttpApiState;
 
@@ -39,7 +38,7 @@ pub(super) struct TimelineRecoveryQuery {
 
 pub(super) async fn subscribe_timeline_events_handler(
     State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
+    SelectedActor(actor): SelectedActor,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Query(query): Query<TimelineEventsQuery>,
@@ -55,7 +54,7 @@ pub(super) async fn subscribe_timeline_events_handler(
     let subscription = state
         .app
         .open_timeline_subscription(
-            &shared_actor(&actor.0),
+            &actor,
             SubscribeTimelineRequest {
                 session_id: session_id.clone(),
                 turn_id: query.turn_id,
@@ -118,7 +117,7 @@ fn timeline_sse_event(record: TimelineEvent) -> Result<Event, serde_json::Error>
 
 pub(super) async fn recover_timeline_handler(
     State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
+    actor: SelectedActor,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Query(query): Query<TimelineRecoveryQuery>,

@@ -4,18 +4,10 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use agent_pb as pb;
-use agent_protocol::{error_pb, generated_pb_codecs as gen, node_pb, NodeAuth};
+use agent_protocol::{error_pb, node_pb, NodeAuth};
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use bytes::Bytes;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_llm_provider::{Attachment, AttachmentKind};
-use talos_types::{
-    AgentTreeSnapshot, FileInfo, FollowUpSubagentRequest, InterruptSubagentRequest,
-    ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest,
-    SubagentSnapshot, SubagentSpawnResult, WaitSubagentRequest,
-};
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 
 use crate::AgentTlsTrust;
@@ -68,18 +60,6 @@ impl AgentSessionDataClient {
         })
     }
 
-    /// Connect the local mock resource service used by this crate's transport tests.
-    #[cfg(test)]
-    pub(crate) async fn connect_loopback(
-        address: std::net::SocketAddr,
-        auth: NodeAuth,
-    ) -> TalosResult<Self> {
-        Ok(Self {
-            channel: crate::tls::loopback_channel(address).await?,
-            auth: Arc::new(RwLock::new(auth)),
-            caller: None,
-        })
-    }
     /// Read the current private transport credential for invocation binding.
     /// It must not be logged, exported to callers or synchronized as metadata.
     pub fn current_auth(&self) -> NodeAuth {
@@ -195,223 +175,6 @@ impl AgentSessionDataClient {
         }
         Err(invalid_response())
     }
-
-    pub async fn spawn_subagent(
-        &self,
-        request: SpawnSubagentRequest,
-    ) -> TalosResult<SubagentSpawnResult> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .spawn_subagent(rpc_request(
-            pb::SpawnSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_spawn_subagent_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        match response.result.ok_or_else(invalid_response)? {
-            pb::spawn_subagent_response::Result::Spawned(value) => {
-                gen::decode_subagent_spawn_result(value)
-            }
-            pb::spawn_subagent_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
-
-    pub async fn send_subagent_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> TalosResult<SendMessageResult> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .send_subagent_message(rpc_request(
-            pb::SendSubagentMessageRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_send_subagent_message_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        match response.result.ok_or_else(invalid_response)? {
-            pb::send_subagent_message_response::Result::Sent(value) => {
-                gen::decode_send_message_result(value)
-            }
-            pb::send_subagent_message_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
-
-    pub async fn wait_subagent(
-        &self,
-        request: WaitSubagentRequest,
-    ) -> TalosResult<SubagentSnapshot> {
-        let deadline =
-            Duration::from_millis(request.timeout_ms).saturating_add(Duration::from_secs(10));
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .wait_subagent(rpc_request(
-            pb::WaitSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_wait_subagent_params_infallible(request)),
-            },
-            deadline,
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        decode_snapshot_response(response)
-    }
-
-    pub async fn interrupt_subagent(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> TalosResult<SubagentSnapshot> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .interrupt_subagent(rpc_request(
-            pb::InterruptSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_interrupt_subagent_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        decode_snapshot_response(response)
-    }
-
-    pub async fn follow_up_subagent(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> TalosResult<SubagentSnapshot> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .follow_up_subagent(rpc_request(
-            pb::FollowUpSubagentRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_follow_up_subagent_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        decode_snapshot_response(response)
-    }
-
-    pub async fn list_subagents(
-        &self,
-        request: ListSubagentsRequest,
-    ) -> TalosResult<AgentTreeSnapshot> {
-        let response = pb::agent_subagent_control_rpc_client::AgentSubagentControlRpcClient::new(
-            self.channel.clone(),
-        )
-        .list_subagents(rpc_request(
-            pb::ListSubagentsRequest {
-                caller: self.caller.clone(),
-                auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(gen::encode_list_subagents_params_infallible(request)),
-            },
-            Duration::from_secs(10),
-        ))
-        .await
-        .map_err(crate::decode_rpc_status)?
-        .into_inner();
-        match response.result.ok_or_else(invalid_response)? {
-            pb::list_subagents_response::Result::Tree(value) => gen::decode_agent_tree(value),
-            pb::list_subagents_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
-
-    pub async fn save_tool_image(&self, image: Attachment) -> TalosResult<FileInfo> {
-        self.save_tool_file(image, pb::ToolFilePurpose::Image).await
-    }
-
-    pub async fn save_tool_file(
-        &self,
-        image: Attachment,
-        purpose: pb::ToolFilePurpose,
-    ) -> TalosResult<FileInfo> {
-        const CHUNK_BYTES: usize = 64 * 1024;
-        if purpose == pb::ToolFilePurpose::Image && image.kind != AttachmentKind::Image {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Tool image upload requires an image attachment",
-            ));
-        }
-        let (sender, receiver) = mpsc::channel(4);
-        let auth = self.auth();
-        let filename = image.filename;
-        let media_type = image.media_type;
-        let size_bytes = image.bytes.len() as u64;
-        let bytes = image.bytes;
-        let caller = self.caller.clone();
-        let upload = tokio::spawn(async move {
-            sender
-                .send(pb::SaveToolImageRequest {
-                    caller: caller.clone(),
-                    auth: Some(node_pb::encode_auth(auth.clone())),
-                    body: Some(pb::save_tool_image_request::Body::Metadata(
-                        pb::SaveToolImageMetadata {
-                            purpose: purpose as i32,
-                            filename,
-                            media_type,
-                            size_bytes,
-                        },
-                    )),
-                })
-                .await
-                .map_err(|_| transport_closed())?;
-            for chunk in bytes.chunks(CHUNK_BYTES) {
-                sender
-                    .send(pb::SaveToolImageRequest {
-                        caller: caller.clone(),
-                        auth: Some(node_pb::encode_auth(auth.clone())),
-                        body: Some(pb::save_tool_image_request::Body::Chunk(chunk.to_vec())),
-                    })
-                    .await
-                    .map_err(|_| transport_closed())?;
-            }
-            Ok::<(), TalosError>(())
-        });
-        let response =
-            pb::agent_tool_image_rpc_client::AgentToolImageRpcClient::new(self.channel.clone())
-                .save_tool_image(rpc_request(
-                    ReceiverStream::new(receiver),
-                    Duration::from_secs(10),
-                ))
-                .await
-                .map_err(crate::decode_rpc_status);
-        let upload = upload.await.map_err(|_| transport_closed())?;
-        let response = response?.into_inner();
-        upload?;
-        match response.result.ok_or_else(invalid_response)? {
-            pb::save_tool_image_response::Result::File(value) => gen::decode_tool_file_info(value),
-            pb::save_tool_image_response::Result::Failure(value) => {
-                Err(error_pb::decode_failure(value)?)
-            }
-        }
-    }
 }
 
 impl AttachmentReader for AgentSessionDataClient {
@@ -421,19 +184,6 @@ impl AttachmentReader for AgentSessionDataClient {
         file_ids: &'a [String],
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
         Box::pin(self.resolve_attachments(scope, file_ids))
-    }
-}
-
-fn decode_snapshot_response(
-    response: pb::SubagentSnapshotResponse,
-) -> TalosResult<SubagentSnapshot> {
-    match response.result.ok_or_else(invalid_response)? {
-        pb::subagent_snapshot_response::Result::Snapshot(value) => {
-            gen::decode_subagent_snapshot(value)
-        }
-        pb::subagent_snapshot_response::Result::Failure(value) => {
-            Err(error_pb::decode_failure(value)?)
-        }
     }
 }
 
@@ -460,18 +210,8 @@ fn invalid_response() -> TalosError {
     TalosError::internal("Agent Session data RPC response is malformed")
 }
 
-fn transport_closed() -> TalosError {
-    TalosError::new(
-        ErrorCode::ServiceUnavailable,
-        "Agent Session data upload closed before completion",
-    )
-}
-
 fn rpc_request<T>(body: T, timeout: Duration) -> tonic::Request<T> {
     let mut request = tonic::Request::new(body);
     request.set_timeout(timeout);
     request
 }
-
-#[path = "automation_resource.rs"]
-mod automation;

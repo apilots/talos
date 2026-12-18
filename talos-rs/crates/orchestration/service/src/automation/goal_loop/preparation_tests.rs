@@ -7,45 +7,27 @@ struct EnqueueUserSkills {
 impl AutomationSkillResolver for EnqueueUserSkills {
     fn resolve<'a>(
         &'a self,
-        session: &'a talos_store::session::SessionRecord,
+        session: &'a agent_protocol::AgentContext,
         mode: AutomationMode,
     ) -> futures_util::future::BoxFuture<'a, TalosResult<SkillSelector>> {
         Box::pin(async move {
             // Reproduce User enqueue after the preliminary idle check but before
             // automatic admission, while the Worker Skill request is in flight.
             self.queue.add(
-                &session.id,
+                &session.session.session_id,
                 crate::test_support::test_user_input("New User work"),
             )?;
-            Ok(SkillSelector::selection(
-                mode.skill_name(),
-                format!("/verified-system/{}/SKILL.md", mode.skill_name()),
-            ))
+            TestSkills.resolve(session, mode).await
         })
     }
 }
-async fn enqueue_during_resolution_fixture() -> (TalosService, Arc<DatabaseSessionStore>) {
-    let (service, store) = test_application(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        configured_test_config(),
-    )
-    .await;
-    service
-        .install_session_automation(
-            store.automation_store(),
-            Arc::new(EnqueueUserSkills {
-                queue: service.message_queue.clone(),
-            }),
-        )
-        .unwrap();
-    service
-        .create_session(
-            &Actor::regular("alice"),
-            create_session_params("alice", request_source(), None),
-        )
-        .await
-        .unwrap();
-    (service, store)
+async fn enqueue_during_resolution_fixture() -> (TalosService, Arc<AutomationStore>) {
+    fixture_with_skills(|service| {
+        Arc::new(EnqueueUserSkills {
+            queue: service.message_queue.clone(),
+        })
+    })
+    .await
 }
 #[tokio::test]
 async fn goal_continuation_does_not_jump_user_queued_during_skill_resolution() {
@@ -56,28 +38,19 @@ async fn goal_continuation_does_not_jump_user_queued_during_skill_resolution() {
         .unwrap();
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     let error = service
-        .turns
-        .continue_goal(session, false)
+        .automation_worker()
+        .continue_goal(&session.id, false)
         .await
         .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(store
-        .get_agent_active_turn("alice")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(store.active_turn().await.is_none());
     assert_eq!(db.goal("g").await.unwrap().status, GoalStatus::Active);
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),
         1
     );
-    service
-        .turns
-        .try_dispatch_next("alice")
-        .await
-        .unwrap()
-        .unwrap();
-    let active = store.get_agent_active_turn("alice").await.unwrap().unwrap();
+    service.automation_worker().dispatch("alice").await.unwrap();
+    let active = store.active_turn().await.unwrap();
     assert_eq!(db.origin(&active.identity).await.unwrap(), None);
 }
 #[tokio::test]
@@ -96,24 +69,19 @@ async fn loop_reservation_yields_to_user_queued_during_skill_resolution() {
             "o".into(),
         )
         .unwrap();
-    let error = service.turns.try_dispatch_next("alice").await.unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(store
-        .get_agent_active_turn("alice")
+    let error = service
+        .automation_worker()
+        .dispatch("alice")
         .await
-        .unwrap()
-        .is_none());
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::Conflict));
+    assert!(store.active_turn().await.is_none());
     let queue = service.message_queue.list("alice").unwrap();
     assert_eq!(queue.messages.len(), 2);
     assert_eq!(queue.messages[0].source, QueuedMessageSource::User);
     assert_eq!(db.loop_task("l").await.unwrap().status, LoopStatus::Active);
-    service
-        .turns
-        .try_dispatch_next("alice")
-        .await
-        .unwrap()
-        .unwrap();
-    let active = store.get_agent_active_turn("alice").await.unwrap().unwrap();
+    service.automation_worker().dispatch("alice").await.unwrap();
+    let active = store.active_turn().await.unwrap();
     assert_eq!(db.origin(&active.identity).await.unwrap(), None);
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),

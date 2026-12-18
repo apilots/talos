@@ -1,12 +1,12 @@
 use super::*;
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents, WorkerProjectionCommit};
+use crate::test_support::{TestWorkerEvents, WorkerProjectionCommit};
 use talos_agent_api::{
     AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentToolCall, AgentToolCallArguments,
 };
 
 async fn append_tool_call(
-    store: &DatabaseSessionStore,
+    store: &AutomationStore,
     identity: &AgentTurnRef,
     mut commit: WorkerProjectionCommit,
     name: &str,
@@ -31,7 +31,13 @@ async fn append_tool_call(
                 .into(),
                 name: name.into(),
                 arguments: AgentToolCallArguments::Complete {
-                    value: serde_json::json!({}).into(),
+                    // Completed blocks and messages together exceed a replay page,
+                    // while each individual event remains valid.
+                    value: if name == "Read" {
+                        serde_json::json!({"path":"x".repeat(agent_protocol::MAX_EXECUTION_PAGE_BYTES / 2)}).into()
+                    } else {
+                        serde_json::json!({}).into()
+                    },
                 },
                 progress: vec![],
             }),
@@ -52,33 +58,17 @@ async fn append_tool_call(
     }
     commit
 }
-async fn caller(store: &DatabaseSessionStore, identity: &AgentTurnRef) -> AgentCaller {
-    AgentCaller {
-        session_id: identity.session_id.clone(),
-        turn_id: identity.turn_id.clone(),
-        agent_id: store
-            .get_session_record(&identity.session_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .agent_id,
-    }
-}
 async fn settle_with_tools(
     service: &TalosService,
-    store: &DatabaseSessionStore,
+    store: &AutomationStore,
     identity: AgentTurnRef,
     commit: WorkerProjectionCommit,
     tool_calls: u32,
 ) {
     let event = normal_end(store, identity, commit).await;
-    let session = store.get_session_record("alice").await.unwrap().unwrap();
     service
-        .turns
-        .automation_service()
-        .unwrap()
+        .automation_worker()
         .settle(
-            &session,
             &event,
             Some(&AgentRunMetrics {
                 tool_calls,
@@ -90,7 +80,7 @@ async fn settle_with_tools(
 }
 async fn active_goal_turn(
     service: &TalosService,
-    store: &DatabaseSessionStore,
+    store: &AutomationStore,
 ) -> (AgentTurnRef, WorkerProjectionCommit) {
     store
         .automation_store()
@@ -114,7 +104,8 @@ async fn control_only_goal_read_is_no_progress() {
     let (identity, commit) = active_goal_turn(&service, &store).await;
     let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .execute_automation_model(AutomationModelRequest {
+        .automation_worker()
+        .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),
             action: AutomationAction::Goal {
@@ -146,7 +137,8 @@ async fn completion_declaration_wins_over_control_only_no_progress() {
     let (identity, commit) = active_goal_turn(&service, &store).await;
     let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .execute_automation_model(AutomationModelRequest {
+        .automation_worker()
+        .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),
             action: AutomationAction::Goal {

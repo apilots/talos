@@ -16,8 +16,9 @@ pub(crate) struct WorkerBoundary {
 /// Local and remote entries share one execution owner and its resource ports.
 pub struct WorkerRpcHost {
     pub(crate) execution: WorkerExecution,
-    binder: AgentInvocationResourceBinder,
-    finished: CancellationToken,
+    pub(crate) binder: AgentInvocationResourceBinder,
+    pub(crate) resources: Option<crate::resource_binding::ResourceBindings>,
+    pub(crate) finished: CancellationToken,
 }
 
 impl WorkerRpcHost {
@@ -28,6 +29,22 @@ impl WorkerRpcHost {
     pub(crate) fn local_resources(&self) -> crate::ingress::LocalResourceBinder {
         let bind = self.binder.clone();
         Arc::new(move |auth, session| bind(auth, session, None))
+    }
+
+    pub(crate) fn child_resources(
+        &self,
+        parent: agent_protocol::AgentSessionContext,
+    ) -> crate::ingress::LocalResourceBinder {
+        let Some(resources) = self.resources.clone() else {
+            return self.local_resources();
+        };
+        let execution = self.execution.clone();
+        Arc::new(move |auth, session| {
+            let result = execution
+                .authorized_account(auth)
+                .and_then(|owner| resources.inherit(&parent, auth, session, owner.as_deref()));
+            Box::pin(std::future::ready(result))
+        })
     }
 
     pub fn adapter(&self) -> AgentHarnessRpcAdapter {
@@ -120,8 +137,14 @@ impl crate::TalosWorker {
         let host = Arc::new(WorkerRpcHost {
             execution,
             binder: self.resource_binder(),
+            resources: Some(self.resource_bindings.clone()),
             finished: CancellationToken::new(),
         });
+        self.resource_bindings
+            .host
+            .set(Arc::downgrade(&host))
+            .map_err(|_| TalosError::internal("Worker execution host already installed"))?;
+        host.start_automation(auth.clone());
         *boundary = Some(WorkerBoundary {
             host: host.clone(),
             auth: auth.clone(),
@@ -216,8 +239,7 @@ pub(crate) mod tests {
             crate::TalosWorkerResources {
                 attachment_reader: Arc::new(UnusedFiles),
                 tool_image_store: Arc::new(UnusedFiles),
-                agent_control: None,
-                automation_control: None,
+                session_owner: None,
             },
         )
         .await
@@ -258,8 +280,7 @@ pub(crate) mod tests {
                 crate::TalosWorkerResources {
                     attachment_reader: Arc::new(UnusedFiles),
                     tool_image_store: Arc::new(UnusedFiles),
-                    agent_control: None,
-                    automation_control: None,
+                    session_owner: None,
                 },
             )
         };
@@ -270,3 +291,7 @@ pub(crate) mod tests {
         drop(reopened);
     }
 }
+
+#[cfg(test)]
+#[path = "agent/subagent/control_tests.rs"]
+mod control_tests;

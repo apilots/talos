@@ -57,6 +57,25 @@ impl<'a> From<&'a AgentEvent> for EventIndex<'a> {
                     )
                 }),
             },
+            AgentEventPayload::MessageBlockCompleted(completed)
+                if matches!(
+                    completed.block.content,
+                    AgentMessageBlockContent::ToolCall(_)
+                ) =>
+            {
+                Self {
+                    kind: Some("messageBlockCompleted"),
+                    message_id: None,
+                    role: None,
+                    has_title_text: false,
+                }
+            }
+            AgentEventPayload::MetricsUpdated(_) => Self {
+                kind: Some("metricsUpdated"),
+                message_id: None,
+                role: None,
+                has_title_text: false,
+            },
             AgentEventPayload::TurnCompleted(_) => Self {
                 kind: Some("turnCompleted"),
                 message_id: None,
@@ -94,10 +113,22 @@ impl WorkerExecutionStore {
         tx: sqlx::Transaction<'static, sqlx::Sqlite>,
         lease: impl Send + 'static,
     ) -> TalosResult<()> {
+        self.commit_index_then(tx, lease, || {}).await
+    }
+
+    /// Publish local wakeups in the same detached task as the durable commit.
+    pub(in crate::execution) async fn commit_index_then(
+        &self,
+        tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+        lease: impl Send + 'static,
+        published: impl FnOnce() + Send + 'static,
+    ) -> TalosResult<()> {
         let runtime_lease = self.runtime_lease.clone();
         tokio::spawn(async move {
             let _leases = (runtime_lease, lease);
-            tx.commit().await.map_err(database_error)
+            tx.commit().await.map_err(database_error)?;
+            published();
+            Ok(())
         })
         .await
         .map_err(|error| TalosError::internal_with_source("Publish Worker Turn index.", error))?

@@ -1,6 +1,6 @@
 use std::{ops::ControlFlow, sync::Arc, time::Duration};
 
-use crate::{automation::goal_loop::SessionAutomationService, TimelineEventService};
+use crate::TimelineEventService;
 use talos_agent_api::{SystemNoticeContent, TimelineEvent, TimelineEventPayload, TimelineReplay};
 use talos_error::{ApiError, ErrorCode, TalosResult};
 use talos_types::{AutomationChangedNotification, MessageQueueChangedNotification};
@@ -34,7 +34,7 @@ impl TimelineSubscriptionService {
         &self,
         params: TimelineSubscribeCommand,
     ) -> TalosResult<TimelineSubscription> {
-        self.subscribe_inner(params, None, None, None).await
+        self.subscribe_inner(params, None, None).await
     }
 
     /// Merge metadata invalidations into the existing authorized Session stream.
@@ -44,9 +44,8 @@ impl TimelineSubscriptionService {
         params: TimelineSubscribeCommand,
         queue_changes: broadcast::Receiver<MessageQueueChangedNotification>,
         automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
-        automation: Option<Arc<SessionAutomationService>>,
     ) -> TalosResult<TimelineSubscription> {
-        self.subscribe_inner(params, Some(queue_changes), automation_changes, automation)
+        self.subscribe_inner(params, Some(queue_changes), automation_changes)
             .await
     }
 
@@ -55,7 +54,6 @@ impl TimelineSubscriptionService {
         params: TimelineSubscribeCommand,
         queue_changes: Option<broadcast::Receiver<MessageQueueChangedNotification>>,
         automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
-        automation: Option<Arc<SessionAutomationService>>,
     ) -> TalosResult<TimelineSubscription> {
         let live_events = self.subscribe_live_events();
         let active_changes = self.inner.active_tx.subscribe();
@@ -90,11 +88,6 @@ impl TimelineSubscriptionService {
                 .events
                 .retain(|record| record.event.identity().turn_id == turn_id);
         }
-        let automation = automation.filter(|_| self.shared_home);
-        let automation_snapshot = match &automation {
-            Some(service) => Some(service.snapshot(&params.session_id).await?),
-            None => None,
-        };
         let events = spawn_subscription_stream(SubscriptionStreamParams {
             subscriptions: self.clone(),
             command: params.clone(),
@@ -105,8 +98,6 @@ impl TimelineSubscriptionService {
             has_live_turn,
             queue_changes,
             automation_changes,
-            automation,
-            automation_snapshot,
         });
         Ok(TimelineSubscription {
             subscription_id: format!("sub_{}", uuid::Uuid::new_v4().simple()),
@@ -175,8 +166,6 @@ struct SubscriptionStreamParams {
     has_live_turn: bool,
     queue_changes: Option<broadcast::Receiver<MessageQueueChangedNotification>>,
     automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
-    automation: Option<Arc<SessionAutomationService>>,
-    automation_snapshot: Option<talos_types::SessionAutomationSnapshot>,
 }
 
 fn spawn_subscription_stream(
@@ -194,8 +183,6 @@ fn spawn_subscription_stream(
             has_live_turn,
             mut queue_changes,
             mut automation_changes,
-            automation,
-            mut automation_snapshot,
         } = params;
         let mut last_sent_seq = last_consumed_seq;
         let session_id = command.session_id.as_str();
@@ -239,17 +226,6 @@ fn spawn_subscription_stream(
             tokio::select! {
             _ = tx.closed() => return,
             _ = peer_commits.tick(), if subscriptions.shared_home => {
-                if let Some(service) = &automation {
-                    match service.snapshot(session_id).await {
-                        Ok(snapshot) if Some(&snapshot) != automation_snapshot.as_ref() => {
-                            automation_snapshot = Some(snapshot);
-                            let change = AutomationChangedNotification { session_id: session_id.to_owned() };
-                            if tx.send(TimelineSubscriptionMessage::AutomationChanged(change)).await.is_err() { return; }
-                        }
-                        Ok(_) => {}
-                        Err(error) => talos_logging::report_error(&error),
-                    }
-                }
                 const PAGE: usize = 128;
                 let records = match subscriptions.inner.committed_events_after(session_id, last_sent_seq, PAGE).await {
                     Ok(records) if records.is_empty() => continue,

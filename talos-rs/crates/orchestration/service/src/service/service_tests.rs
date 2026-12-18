@@ -531,7 +531,11 @@ async fn test_application_with_worker_storage(
         Some(environment) => crate::test_support::with_worker_environment(coordinator, environment),
         None => crate::test_support::with_environment(coordinator, config.clone()).await,
     };
-    let (durable, journal) = crate::test_worker::durable_with_provider_and_fault(
+    let queue =
+        crate::SessionMessageQueueService::new(config.agent.message_queue.max_messages_per_session)
+            .unwrap();
+    let test_worker: crate::test_worker::WorkerSlot = Default::default();
+    let (durable, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
         coordinator.clone(),
         agent_execution.as_ref().clone(),
         delivery_fault.unwrap_or_else(|| {
@@ -541,6 +545,9 @@ async fn test_application_with_worker_storage(
                 crate::test_worker::AdmissionFault::None
             }))
         }),
+        queue.clone(),
+        config.clone(),
+        test_worker.clone(),
     )
     .await;
     let worker_owner = durable.clone();
@@ -585,6 +592,9 @@ async fn test_application_with_worker_storage(
         auth_service,
         user_service,
     );
+    let mut service = service;
+    service.message_queue = queue;
+    service.test_worker = test_worker;
     (service, store, journal)
 }
 
@@ -948,6 +958,7 @@ async fn seed_worker_fixture(
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {
     crate::test_worker::seed_worker_events(
+        (service.access.coordinator(), &service.test_worker),
         service.sessions.as_ref(),
         product,
         journal,

@@ -1,6 +1,7 @@
 """Secretless Talo acceptance against a disposable Server, registry and Worker."""
 import argparse
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -407,16 +408,27 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
     print("PASS accepted Turn replays and invalid commands are rejected without waking Talo", flush=True)
     http(faults + "/fault/drop")
     history = base + f"/v1/sessions/{session}/history"
-    queue = data(http(base + "/v1/message-queue/add", {
+    add_payload = {
         "sessionId": session,
         "input": {"content": [{"type": "text", "text": "Talo queued Turn after delayed registration"}]},
-    }))
-    assert len(queue["messages"]) == 1
-    wait(lambda: phase(base, "waitingForRegistration"), "queued Turn starts Wake")
-    # Outlast an interactive request without reaching the lifecycle deadline.
-    time.sleep(46)
-    assert len(data(http(history))["data"]) == 1
-    http(faults + "/fault/restore")
+    }
+
+    def add_message():
+        request = urllib.request.Request(base + "/v1/message-queue/add", data=json.dumps(add_payload).encode(),
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return data(json.load(response))
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(add_message)
+        try:
+            wait(lambda: phase(base, "waitingForRegistration"), "queued Turn starts Wake")
+            time.sleep(5)
+            assert not pending.done(), "Add succeeded before Worker acknowledgement"
+            assert len(data(http(history))["data"]) == 1
+        finally:
+            http(faults + "/fault/restore")
+        pending.result(timeout=60)
 
     def queued_turn_completed():
         turns = data(http(history))["data"]
@@ -424,8 +436,8 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
 
     wait(queued_turn_completed, "queued Turn dispatches after delayed registration", seconds=45)
     assert not data(http(base + "/v1/message-queue/list", {"sessionId": session}))["messages"]
-    evidence.append({"case": "queued-wake", "registrationHeldSeconds": 46, "completedTurns": 1})
-    print("PASS queued User Turn survives the interactive timeout and dispatches once after registration", flush=True)
+    evidence.append({"case": "queued-wake", "workerAcknowledged": True, "completedTurns": 1})
+    print("PASS queued User Turn waits for Worker acknowledgement and dispatches once after registration", flush=True)
 
     sleeping = wait(lambda: phase(base, "sleeping"), "idle sleep before Wake timeout", seconds=65)
     http(faults + "/fault/drop")
@@ -434,14 +446,33 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
         "sessionId": missed_session, "nodeId": node,
         "input": {"content": [{"type": "text", "text": "This must not be dispatched"}]},
     }).encode(), headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+
+    def add_without_registration():
+        request = urllib.request.Request(base + "/v1/message-queue/add", data=json.dumps({
+            "sessionId": session,
+            "input": {"content": [{"type": "text", "text": "This queued message must not be dispatched"}]},
+        }).encode(), headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+        started = time.monotonic()
+        try:
+            urllib.request.urlopen(request, timeout=120).close()
+            raise AssertionError("Queue Add succeeded without a registered Worker")
+        except urllib.error.HTTPError as error:
+            assert error.code == 504 and json.load(error)["error"]["code"] == "timeout"
+        return time.monotonic() - started
+
+    executor = ThreadPoolExecutor(max_workers=1)
+    pending_add = executor.submit(add_without_registration)
     started = time.monotonic()
     try:
-        urllib.request.urlopen(request, timeout=65).close()
+        urllib.request.urlopen(request, timeout=120).close()
         raise AssertionError("Wake admitted a Turn without a registered Worker")
     except urllib.error.HTTPError as error:
         assert error.code == 504 and json.load(error)["error"]["code"] == "timeout", error
     elapsed = round(time.monotonic() - started, 2)
     assert 44 <= elapsed < 65
+    add_elapsed = pending_add.result(timeout=120)
+    executor.shutdown()
+    assert 44 <= add_elapsed < 65
     assert http(base + f"/v1/sessions/{missed_session}")["status"] != "success"
     assert observed.running(instance)
 
@@ -452,7 +483,7 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
     failed = wait(operation_timeout, "overall Wake timeout", seconds=92)
     assert failed["error"]["code"] == "timeout" and failed["generation"] == sleeping["generation"] + 1
     assert observed.running(instance)
-    evidence.append({"case": "wake-timeout", "requestSeconds": elapsed,
+    evidence.append({"case": "wake-timeout", "requestSeconds": elapsed, "addSeconds": round(add_elapsed, 2),
                      "operationSeconds": round(time.monotonic() - started, 2),
                      "computeRunning": True, "turnCreated": False})
     print("PASS Wake request and operation time out with no Turn and leave the started compute running", flush=True)
@@ -463,6 +494,8 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
 
     ready = wait(late_registration, "late registration", seconds=45)
     assert ready["generation"] == failed["generation"] and http(base + f"/v1/sessions/{missed_session}")["status"] != "success"
+    assert len(data(http(history))["data"]) == 2
+    assert not data(http(base + "/v1/message-queue/list", {"sessionId": session}))["messages"]
     evidence.append({"case": "late-registration", "generation": ready["generation"], "turnReplayed": False})
 
     previous_id = observed.identity(observed.compute(instance))

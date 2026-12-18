@@ -7,9 +7,9 @@ pub(crate) mod run;
 mod tests;
 
 pub use context::{
-    decode_context, decode_metrics, decode_model, decode_model_selection, decode_session_context,
-    decode_turn_ref, encode_context, encode_metrics, encode_model, encode_model_selection,
-    encode_session_context, encode_turn_ref,
+    decode_context, decode_metrics, decode_model, decode_model_selection, decode_queue_context,
+    decode_session_context, decode_turn_ref, encode_context, encode_metrics, encode_model,
+    encode_model_selection, encode_session_context, encode_turn_ref,
 };
 pub use run::{
     decode_admission_events, decode_command, decode_input_params, decode_interrupt_outcome,

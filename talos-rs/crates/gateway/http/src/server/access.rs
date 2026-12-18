@@ -14,6 +14,32 @@ pub(super) fn shared_actor(actor: &RequestIdentity) -> Actor {
     }
 }
 
+pub(super) fn selected_actor(
+    identity: &RequestIdentity,
+    scope: Option<&super::product_routing::SelectedComputer>,
+) -> Actor {
+    let mut actor = shared_actor(identity);
+    actor.selected_computer = scope.map(|scope| scope.computer_id.clone());
+    actor
+}
+
+pub(super) struct SelectedActor(pub Actor);
+
+#[axum::async_trait]
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for SelectedActor {
+    type Rejection = super::errors::ApiError;
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let identity = parts
+            .extensions
+            .get::<RequestIdentity>()
+            .ok_or_else(|| super::errors::ApiError::new(talos_error::ErrorCode::Unauthenticated))?;
+        Ok(Self(selected_actor(identity, parts.extensions.get())))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

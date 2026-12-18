@@ -114,3 +114,15 @@ pub fn history_supplement() -> (
         .insert("payload".into(), payload.clone());
     (supplement, payload)
 }
+
+/// Exercise retry after an interrupted automation receipt transaction.
+pub async fn reject_automation_receipts(store: &super::WorkerExecutionStore, reject: bool) {
+    let sql = if reject {
+        "CREATE TRIGGER reject_automation_receipt BEFORE UPDATE OF automation_pending ON agent_events
+         WHEN OLD.automation_pending = 1 AND NEW.automation_pending = 0
+         BEGIN SELECT RAISE(FAIL,'automation-receipt-unavailable'); END"
+    } else {
+        "DROP TRIGGER reject_automation_receipt"
+    };
+    sqlx::query(sql).execute(&store.pool).await.unwrap();
+}

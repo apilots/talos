@@ -29,6 +29,16 @@ pub struct ResolvedAttachment {
 /// implementations consume only ordered content and must not depend on Service,
 /// Store records, or storage coordinates.
 pub trait AttachmentReader: Send + Sync {
+    /// Cross-machine ingress supplies the authenticated source to prevent a routing loop.
+    fn read_from<'a>(
+        &'a self,
+        _source_node_id: &'a str,
+        scope: &'a TurnFileScope,
+        file_ids: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
+        self.read(scope, file_ids)
+    }
+
     fn read<'a>(
         &'a self,
         scope: &'a TurnFileScope,

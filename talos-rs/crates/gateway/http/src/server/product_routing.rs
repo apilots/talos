@@ -16,6 +16,17 @@ pub struct SelectedComputer {
     pub requested_alias: Option<String>,
 }
 
+impl SelectedComputer {
+    /// Local records use the embedded binding. Only this caller's authorized
+    /// Computer identity may also be used in a typed request.
+    pub(super) fn bind_local_alias(&mut self, local: Option<&str>) {
+        if local == Some(self.computer_id.as_str()) && self.computer_id != "embedded" {
+            self.requested_alias =
+                Some(std::mem::replace(&mut self.computer_id, "embedded".into()));
+        }
+    }
+}
+
 pub enum ProductRoute {
     Local(Request),
     Remote(Response),
@@ -112,13 +123,20 @@ pub(super) async fn route_product_request(
     } else {
         selected
     };
-    if central_route(request.uri().path()) || target == "embedded" {
+    if central_route(request.uri().path()) {
         return next.run(request).await;
     }
     let Some(identity) = request.extensions().get::<RequestIdentity>() else {
         return ApiError::new(ErrorCode::Unauthenticated).into_response();
     };
     let actor = shared_actor(identity);
+    request.extensions_mut().insert(SelectedComputer {
+        computer_id: target.clone(),
+        requested_alias: None,
+    });
+    if target == "embedded" {
+        return next.run(request).await;
+    }
     let Some(router) = &state.product_router else {
         return ApiError::from_talos_error(TalosError::new(
             ErrorCode::ServiceUnavailable,
@@ -126,12 +144,17 @@ pub(super) async fn route_product_request(
         ))
         .into_response();
     };
-    request.extensions_mut().insert(SelectedComputer {
-        computer_id: target.clone(),
-        requested_alias: None,
-    });
-    match router.route(actor, target, request).await {
-        Ok(ProductRoute::Local(request)) => next.run(request).await,
+    match router.route(actor.clone(), target, request).await {
+        Ok(ProductRoute::Local(mut request)) => {
+            if let Some(scope) = request.extensions_mut().get_mut::<SelectedComputer>() {
+                let local = match state.app.local_computer(&actor).await {
+                    Ok(local) => local,
+                    Err(error) => return ApiError::from_talos_error(error).into_response(),
+                };
+                scope.bind_local_alias(local.node_id.as_deref());
+            }
+            next.run(request).await
+        }
         Ok(ProductRoute::Remote(response)) => response,
         Err(error) => ApiError::from_talos_error(error).into_response(),
     }

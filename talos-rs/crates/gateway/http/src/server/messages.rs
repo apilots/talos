@@ -4,16 +4,15 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use talos_auth::RequestIdentity;
 use talos_types::StartTurnRequest;
 
-use super::access::shared_actor;
+use super::access::SelectedActor;
 use super::errors::{api_success_with_status, ApiError};
 use super::state::HttpApiState;
 
 pub(super) async fn start_turn_handler(
     State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
+    SelectedActor(actor): SelectedActor,
     headers: HeaderMap,
     ProductJson(request): ProductJson<StartTurnRequest>,
 ) -> Result<Response, ApiError> {
@@ -21,7 +20,7 @@ pub(super) async fn start_turn_handler(
     let ack = state
         .gateway
         .start_turn(
-            &shared_actor(&actor.0),
+            &actor,
             talos_types::talos::SessionSource::http(),
             request,
             idempotency_key,

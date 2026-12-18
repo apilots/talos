@@ -5,7 +5,7 @@ impl AgentEnvironmentClient {
     pub async fn set_registration_admission(
         &self,
         admission: agent_protocol::RegistrationAdmission,
-    ) -> TalosResult<()> {
+    ) -> TalosResult<Option<(String, i64)>> {
         use agent_protocol::RegistrationAdmission;
         use pb::set_registration_admission_request::ManagedDesktop;
         let managed_desktop = match admission {
@@ -29,8 +29,13 @@ impl AgentEnvironmentClient {
             .map_err(crate::decode_rpc_status)?
             .into_inner();
         match response.result.ok_or_else(wire::invalid)? {
-            pb::empty_response::Result::Completed(_) => Ok(()),
-            pb::empty_response::Result::Failure(error) => Err(error_pb::decode_failure(error)?),
+            pb::set_registration_admission_response::Result::Completed(_) => Ok(None),
+            pb::set_registration_admission_response::Result::Wake(hint) => {
+                Ok(Some((hint.session_id, hint.due_at)))
+            }
+            pb::set_registration_admission_response::Result::Failure(error) => {
+                Err(error_pb::decode_failure(error)?)
+            }
         }
     }
 }

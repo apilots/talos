@@ -147,12 +147,14 @@ impl ApplicationHost {
         Ok(())
     }
 
-    pub(crate) fn install_peer_access(&self) {
+    pub(crate) fn install_peer_access(&self, files: Option<&talos_service::FileService>) {
         let peer = Arc::new(super::application_remote_resources::GatewayPeerAccess {
             host: self.self_weak.clone(),
             config: self.config.clone(),
         });
-        self.service.files.set_peer_access(peer.clone());
+        if let Some(files) = files {
+            files.set_peer_access(peer.clone());
+        }
         if self.node_type == talos_types::NodeType::Personal {
             self.service.nodes.set_remote_management(peer.clone());
         }

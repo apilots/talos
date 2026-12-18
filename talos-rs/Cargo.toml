@@ -72,6 +72,7 @@ members = [
     "crates/app/talos-upgrade",
     "crates/app/talos-base",
     "crates/app/talos-worker",
+    "crates/app/talos-worker-files",
     # Apps
     "apps/sdk-embedded",
     "apps/app-server-test-client",
@@ -217,6 +218,7 @@ talos-channel = { path = "crates/perception/channels" }
 talos-sdk = { path = "crates/gateway/sdk" }
 talos-sdk-embedded = { path = "apps/sdk-embedded" }
 talos-base = { path = "crates/app/talos-base", default-features = false }
+talos-worker-files = { path = "crates/app/talos-worker-files" }
 talos-worker = { path = "crates/app/talos-worker" }
 talos-upgrade = { path = "crates/app/talos-upgrade" }
 

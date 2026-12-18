@@ -30,7 +30,7 @@ macro_rules! gateway_http_handler {
     (@respond $state:ident, $actor:ident, $gw:ident $(, $request:expr)?) => {
         $state
             .gateway
-            .$gw(&super::access::shared_actor(&$actor.0) $(, $request)?)
+            .$gw(&$actor.0 $(, $request)?)
             .await
             .map(super::errors::api_success)
             .map_err(super::errors::ApiError::from_talos_error)
@@ -39,6 +39,7 @@ macro_rules! gateway_http_handler {
         let $actor = $actor.unwrap_or_else(|| {
             axum::extract::Extension(talos_auth::RequestIdentity::auth_disabled())
         });
+        let $actor = super::access::SelectedActor(super::access::shared_actor(&$actor.0));
         gateway_http_handler!(@respond $state, $actor, $gw $(, $request)?)
     }};
     (@fn $vis:vis $name:ident ($state:ident, $($args:tt)*) -> $res:ty { $($body:tt)* }) => {
@@ -51,7 +52,7 @@ macro_rules! gateway_http_handler {
     };
     (@extract $vis:vis $name:ident, $gw:ident, [$($ext:ident)::+]) => {
         gateway_http_handler!(@fn $vis $name (state,
-            actor: axum::extract::Extension<talos_auth::RequestIdentity>,
+            actor: super::access::SelectedActor,
             $($ext)::+(request): $($ext)::+<http_request_type!($gw)>,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {
             gateway_http_handler!(@respond state, actor, $gw, request)
@@ -59,7 +60,7 @@ macro_rules! gateway_http_handler {
     };
     (@path_extract $vis:vis $name:ident, $gw:ident, [$($ext:ident)::+], ($($arg:tt)+), $ty:ty, $id:ident, $req:expr) => {
         gateway_http_handler!(@fn $vis $name (state,
-            actor: axum::extract::Extension<talos_auth::RequestIdentity>,
+            actor: super::access::SelectedActor,
             axum::extract::Path($id): axum::extract::Path<String>,
             $($ext)::+($($arg)+): $($ext)::+<$ty>,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {
@@ -90,12 +91,12 @@ macro_rules! gateway_http_handler {
     };
     (json_status, $vis:vis $name:ident, $gw:ident, $status:expr) => {
         gateway_http_handler!(@fn $vis $name (state,
-            actor: axum::extract::Extension<talos_auth::RequestIdentity>,
+            actor: super::access::SelectedActor,
             axum::Json(request): axum::Json<http_request_type!($gw)>,
         ) -> axum::response::Response {
             state
                 .gateway
-                .$gw(&super::access::shared_actor(&actor.0), request)
+                .$gw(&actor.0, request)
                 .await
                 .map(|response| super::errors::api_success_with_status($status, response))
                 .map_err(super::errors::ApiError::from_talos_error)
@@ -111,7 +112,7 @@ macro_rules! gateway_http_handler {
     };
     (empty, $vis:vis $name:ident, $gw:ident) => {
         gateway_http_handler!(@fn $vis $name (state,
-            actor: axum::extract::Extension<talos_auth::RequestIdentity>,
+            actor: super::access::SelectedActor,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {
             type Request = http_request_type!($gw);
             gateway_http_handler!(@respond state, actor, $gw, Request {})
@@ -119,14 +120,14 @@ macro_rules! gateway_http_handler {
     };
     (no_arg, $vis:vis $name:ident, $gw:ident) => {
         gateway_http_handler!(@fn $vis $name (state,
-            actor: axum::extract::Extension<talos_auth::RequestIdentity>,
+            actor: super::access::SelectedActor,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {
             gateway_http_handler!(@respond state, actor, $gw)
         });
     };
     (path, $vis:vis $name:ident, $gw:ident, $field:ident) => {
         gateway_http_handler!(@fn $vis $name (state,
-            actor: axum::extract::Extension<talos_auth::RequestIdentity>,
+            actor: super::access::SelectedActor,
             axum::extract::Path(id): axum::extract::Path<String>,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {
             type Request = http_request_type!($gw);
@@ -150,7 +151,7 @@ macro_rules! gateway_http_handler {
     };
     (path_product_query, $vis:vis $name:ident, $gw:ident, $id:ident) => {
         gateway_http_handler!(@fn $vis $name (state,
-            actor: axum::extract::Extension<talos_auth::RequestIdentity>,
+            actor: super::access::SelectedActor,
             super::product_scope::ProductQuery(target): super::product_scope::ProductQuery<talos_types::WorkspaceInfoRequest>,
             axum::extract::Path($id): axum::extract::Path<String>,
         ) -> super::errors::JsonResponse<http_response_type!($gw)> {

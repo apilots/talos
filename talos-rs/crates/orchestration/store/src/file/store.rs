@@ -72,12 +72,29 @@ pub trait FileStore: Send + Sync {
 /// SQLite-backed file repository.
 pub struct DatabaseFileStore {
     storage: talos_storage::SqliteStorage,
+    standalone: bool,
 }
 
 impl DatabaseFileStore {
+    /// Standalone Workers have no product database. Project grants arrive via
+    /// the authenticated gateway; the catalog still enforces actor and scope.
+    pub async fn standalone(storage: talos_storage::SqliteStorage) -> TalosResult<Self> {
+        sqlx::migrate!("./src/file/migrations/sqlite")
+            .run(storage.pool())
+            .await
+            .map_err(|error| {
+                TalosError::internal_with_source("Migrate Worker file catalog", error)
+            })?;
+        Ok(Self {
+            storage,
+            standalone: true,
+        })
+    }
+
     pub fn new(storage: &talos_storage::SqliteStorage) -> Self {
         Self {
             storage: storage.clone(),
+            standalone: false,
         }
     }
 
@@ -152,7 +169,8 @@ impl FileStore for DatabaseFileStore {
         let metadata_json = encode_json(&record.metadata, "file metadata")?;
         let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;
         with_write_tx(&self.storage, async |transaction| {
-            let query = if record.project_id.is_some() {
+            let project = record.project_id.as_ref().filter(|_| !self.standalone);
+            let query = if project.is_some() {
                 sqlx::query(
                     r#"
                     INSERT INTO files (
@@ -190,7 +208,7 @@ impl FileStore for DatabaseFileStore {
                 .bind(&metadata_json)
                 .bind(record.created_at)
                 .bind(record.updated_at);
-            let query = match record.project_id.as_ref() {
+            let query = match project {
                 Some(project_id) => query.bind(project_id),
                 None => query,
             };
@@ -251,7 +269,18 @@ impl FileStore for DatabaseFileStore {
         ));
         builder.push_bind(&query.owner_user_id);
         builder.push(" AND status = 'ready'");
-        if let Some(session_id) = &query.session_id {
+        if let Some(ids) = &query.session_file_ids {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            builder
+                .push(" AND file_id IN (SELECT value FROM json_each(")
+                .push_bind(encode_json(ids, "Session file references")?)
+                .push("))");
+        } else if let Some(session_id) = &query.session_id {
+            if self.standalone {
+                return Ok(Vec::new());
+            }
             builder.push(" AND EXISTS (SELECT 1 FROM agent_events e JOIN sessions s ON s.session_key=e.session_id JOIN json_tree(e.payload_json) j WHERE e.session_id=");
             builder.push_bind(session_id);
             builder.push(
