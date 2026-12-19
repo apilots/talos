@@ -6272,7 +6272,6 @@ dependencies = [
  "serde_json",
  "talos-agent",
  "talos-agent-provider-acp",
- "talos-config",
  "talos-error",
  "talos-types",
  "tokio",

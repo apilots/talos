@@ -1,27 +1,22 @@
-//! Antigravity CLI fallback inspector for `agy usage --json` and `agy models`.
+//! Antigravity CLI fallback inspector for `agy usage --json`.
 //!
-//! Invokes only the official `agy` CLI read-only subcommands when ACP does not
-//! advertise account/quota or per-model `thought_level` metadata. Never reads
-//! credential files or emits account identifiers.
+//! Invokes only the official `agy` CLI read-only subcommand when ACP does not
+//! advertise quota metadata. Model thought discovery uses the shared ACP probe.
+//! Never reads credential files or emits account identifiers.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde::Deserialize;
 use talos_agent::AgentResult;
-use talos_agent_provider_acp::{
-    AcpInspectContext, AcpProviderInspector, InspectFuture, ModelThoughtCapability,
-};
-use talos_config::ReasoningEffort;
+use talos_agent_provider_acp::{AcpInspectContext, AcpProviderInspector, InspectFuture};
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{
     AgentAccountStatus, AgentAuthenticationState, AgentBillingMode, AgentQuotaMeter,
-    AgentQuotaPool, AgentQuotaPoolState, ReasoningReset,
+    AgentQuotaPool, AgentQuotaPoolState,
 };
 use tokio::process::Command;
 
 const USAGE_TIMEOUT: Duration = Duration::from_secs(10);
-const MODELS_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) struct AntigravityInspector;
 
@@ -42,28 +37,6 @@ impl AcpProviderInspector for AntigravityInspector {
                 .ok()
                 .and_then(|output| parse_usage_json(&output));
             Ok(merge_account_status(acp, cli))
-        })
-    }
-
-    fn discover_model_thoughts<'a>(
-        &'a self,
-        ctx: &'a AcpInspectContext<'a>,
-    ) -> InspectFuture<'a, AgentResult<BTreeMap<String, ModelThoughtCapability>>> {
-        Box::pin(async move {
-            let mut map = match run_cli(ctx, &["models"], MODELS_TIMEOUT).await {
-                Ok(output) => parse_models_output(&output),
-                Err(_) => BTreeMap::new(),
-            };
-            if ctx.refresh {
-                if let Ok(probed) = ctx.probe_model_thoughts().await {
-                    for (key, cap) in probed {
-                        if !cap.efforts.is_empty() || !map.contains_key(&key) {
-                            map.insert(key, cap);
-                        }
-                    }
-                }
-            }
-            Ok(map)
         })
     }
 }
@@ -220,99 +193,6 @@ pub(crate) fn parse_usage_json(raw: &str) -> Option<AgentAccountStatus> {
     })
 }
 
-fn effort_rank(effort: ReasoningEffort) -> u8 {
-    match effort {
-        ReasoningEffort::Light => 0,
-        ReasoningEffort::Medium => 1,
-        ReasoningEffort::High => 2,
-        ReasoningEffort::XHigh => 3,
-        ReasoningEffort::Max => 4,
-    }
-}
-
-fn split_effort_id(id: &str) -> Option<(&str, ReasoningEffort)> {
-    const SUFFIXES: [(&str, ReasoningEffort); 7] = [
-        ("-xhigh", ReasoningEffort::XHigh),
-        ("-extra_high", ReasoningEffort::XHigh),
-        ("-high", ReasoningEffort::High),
-        ("-medium", ReasoningEffort::Medium),
-        ("-low", ReasoningEffort::Light),
-        ("-light", ReasoningEffort::Light),
-        ("-max", ReasoningEffort::Max),
-    ];
-    for (suffix, effort) in SUFFIXES {
-        if let Some(base) = id.strip_suffix(suffix) {
-            if !base.is_empty() {
-                return Some((base, effort));
-            }
-        }
-    }
-    None
-}
-
-fn strip_effort_name(name: &str) -> &str {
-    const TAGS: [&str; 6] = [
-        " (Low)",
-        " (Light)",
-        " (Medium)",
-        " (High)",
-        " (XHigh)",
-        " (Max)",
-    ];
-    for tag in TAGS {
-        if let Some(base) = name.strip_suffix(tag) {
-            return base.trim();
-        }
-    }
-    name.trim()
-}
-
-pub(crate) fn parse_models_output(raw: &str) -> BTreeMap<String, ModelThoughtCapability> {
-    let mut by_key: BTreeMap<String, BTreeSet<u8>> = BTreeMap::new();
-    let mut lookup: BTreeMap<u8, ReasoningEffort> = BTreeMap::new();
-    for line in raw.lines() {
-        let Some((id, name)) = line.split_once('\t') else {
-            continue;
-        };
-        let id = id.trim();
-        let name = name.trim();
-        if id.is_empty() {
-            continue;
-        }
-        if let Some((base_id, effort)) = split_effort_id(id) {
-            let rank = effort_rank(effort);
-            lookup.insert(rank, effort);
-            by_key.entry(base_id.to_owned()).or_default().insert(rank);
-            let base_name = strip_effort_name(name);
-            if !base_name.is_empty() {
-                by_key.entry(base_name.to_owned()).or_default().insert(rank);
-            }
-        } else {
-            by_key.entry(id.to_owned()).or_default();
-            if !name.is_empty() {
-                by_key.entry(name.to_owned()).or_default();
-            }
-        }
-    }
-    by_key
-        .into_iter()
-        .map(|(key, ranks)| {
-            let efforts: Vec<ReasoningEffort> = ranks
-                .into_iter()
-                .filter_map(|rank| lookup.get(&rank).copied())
-                .collect();
-            (
-                key,
-                ModelThoughtCapability {
-                    efforts,
-                    current: None,
-                    reset: Some(ReasoningReset::Inherit),
-                },
-            )
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,40 +223,6 @@ mod tests {
         assert_eq!(pools[1].name.as_deref(), Some("Claude and GPT models"));
         assert_eq!(pools[1].state, Some(AgentQuotaPoolState::Exhausted));
         assert_eq!(pools[1].meters[1].disabled, Some(true));
-    }
-
-    #[test]
-    fn parses_agy_models_efforts_per_model() {
-        let sample = "\
-Fetching available models...
-gemini-4-neon-high\tGemini Neon (High)
-gemini-4-neon-xhigh\tGemini Neon (XHigh)
-gemini-4-neon-medium\tGemini Neon (Medium)
-gemini-4-neon-low\tGemini Neon (Low)
-gemini-4-carbon-medium\tGemini Carbon (Medium)
-gemini-4-carbon-high\tGemini Carbon (High)
-gemini-4-carbon-low\tGemini Carbon (Low)
-gemini-pro-orchestrator-neon\tOrchestrator (Neon)
-";
-        let map = parse_models_output(sample);
-        assert_eq!(
-            map["Gemini Neon"].efforts,
-            vec![
-                ReasoningEffort::Light,
-                ReasoningEffort::Medium,
-                ReasoningEffort::High,
-                ReasoningEffort::XHigh,
-            ]
-        );
-        assert_eq!(
-            map["Gemini Carbon"].efforts,
-            vec![
-                ReasoningEffort::Light,
-                ReasoningEffort::Medium,
-                ReasoningEffort::High,
-            ]
-        );
-        assert!(map["Orchestrator (Neon)"].efforts.is_empty());
     }
 
     #[test]
