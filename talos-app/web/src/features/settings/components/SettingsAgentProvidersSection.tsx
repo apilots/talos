@@ -1,46 +1,79 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Monitor, TriangleAlert } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Monitor, RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentProviderDefaults, ModelListResponse } from "@talos/sdk-browser";
 import { useComputers } from "@/features/computers";
 import { AgentProviderSelect, useAgentProviders, type AgentProviderBrand } from "@/features/agents";
 import { chatKeys, useModelsQuery } from "@/features/chat";
+import { listModels } from "@/features/chat/api";
 import { ComposerModelPicker } from "@/features/chat/components/ComposerModelPicker";
 import { ComposerPermissionModeSelect } from "@/features/chat/components/ComposerPermissionModeSelect";
 import { hasPermissionChoice, modelPickerOptions, modelRefForKey, modelRefKey, modelSelectionForRef, reasoningLevelForEffort } from "@/features/chat/model-selection";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Button } from "@/shared/ui/Button";
 import { getAgentProvidersConfig, updateAgentProviderDefaults, type AgentProvidersConfigResponse } from "../api";
+import { AgentProviderDetailsPanel } from "./AgentProviderDetailsPanel";
 import { useServerConfigEditor } from "./provider-config/SettingsProviderConfigPrimitives";
 
 export function SettingsAgentProvidersSection() {
   const { t } = useTranslation("agents");
+  const cache = useQueryClient();
   const { selected, selectedId, scope } = useComputers();
   const [kind, setKind] = useState<AgentProviderBrand>("kernel");
   const providers = useAgentProviders(selectedId, Boolean(selected?.available));
   const provider = providers.data?.data.find(p => p.providerKind === kind);
   const available = selected?.available && provider?.available;
   const cli = { kernel: "Talos", codex: "codex", claude: "claude", antigravity: "agy", pi: "pi" }[kind];
-  const catalog = useModelsQuery(available ? selectedId : "", undefined, kind === "kernel" ? undefined : kind);
+  const providerKind = kind === "kernel" ? undefined : kind;
+  const catalog = useModelsQuery(available ? selectedId : "", undefined, providerKind);
   const queryKey = ["talos", scope, "agent-providers-config", selectedId];
   const config = useQuery({
     queryKey,
     queryFn: () => getAgentProvidersConfig(selectedId),
     enabled: Boolean(selectedId && selected?.available),
   });
-  const error = config.error ?? providers.error ?? (available ? catalog.error : null);
+  const refreshMutation = useMutation({
+    mutationFn: () => listModels(selectedId, undefined, providerKind, true),
+    onSuccess: data => {
+      cache.setQueryData(
+        [...chatKeys.models(JSON.stringify([scope, selectedId])), { agentId: undefined, providerKind }],
+        data,
+      );
+      void cache.invalidateQueries({ queryKey: chatKeys.models(JSON.stringify([scope, selectedId])) });
+    },
+  });
+  const error = refreshMutation.error ?? config.error ?? providers.error ?? (available ? catalog.error : null);
   const reason = provider?.unavailableReason ?? "unknown";
+  const refreshedTime = catalog.data?.refreshedAt
+    ? new Date(Number(catalog.data.refreshedAt)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
   return <section className="max-w-2xl space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <span className="flex min-w-0 items-center gap-2 text-sm text-muted">
         <Monitor aria-hidden className="size-4 shrink-0" />
         <span className="truncate" title={selected?.displayName}>{t("settings:providerDefaultsScope", { computer: selected?.displayName })}</span>
       </span>
-      <div className="w-48 max-w-full">
-        <AgentProviderSelect allowUnavailable value={kind} onChange={setKind} disabled={!selected?.available} />
+      <div className="flex items-center gap-2">
+        <div className="w-48 max-w-full">
+          <AgentProviderSelect allowUnavailable value={kind} onChange={next => { refreshMutation.reset(); setKind(next); }} disabled={!selected?.available} />
+        </div>
+        {available && (
+          <Button
+            variant="ghost"
+            disabled={refreshMutation.isPending}
+            onClick={() => refreshMutation.mutate()}
+            title={refreshedTime ? t("lastRefreshed", { time: refreshedTime }) : undefined}
+          >
+            <RefreshCw aria-hidden className={`size-4 ${refreshMutation.isPending ? "animate-spin" : ""}`} />
+            <span>{t(refreshMutation.isPending ? "refreshingProvider" : "refreshProvider")}</span>
+          </Button>
+        )}
       </div>
     </div>
+    {refreshedTime && available && (
+      <p className="text-xs text-muted">{t("lastRefreshed", { time: refreshedTime })}</p>
+    )}
     {selected?.available && error && <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(error, t("providersFailed"))}</p>}
     {!selected?.available ? <p className="text-sm text-muted">{t("offline")}</p>
       : providers.error ? null
@@ -55,6 +88,9 @@ export function SettingsAgentProvidersSection() {
     {selectedId && selected?.available && config.data && !config.error && (available || config.data.config[kind]) &&
       <Defaults key={JSON.stringify([queryKey, kind, config.data.config])} scope={scope} queryKey={queryKey}
         nodeId={selectedId} kind={kind} config={config.data.config} catalog={available && !catalog.error ? catalog.data : undefined} />}
+    {available && catalog.data && !catalog.error && kind !== "kernel" && (
+      <AgentProviderDetailsPanel accountStatus={catalog.data.accountStatus} models={catalog.data.models} />
+    )}
   </section>;
 }
 

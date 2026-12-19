@@ -83,6 +83,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
                     ModelListParams {
                         agent_id,
                         provider_kind,
+                        refresh: false,
                     },
                 )
                 .await
@@ -227,6 +228,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 agent_protocol::ModelListParams {
                     agent_id: Some(id.to_owned()),
                     provider_kind: None,
+                    refresh: false,
                 },
             )
             .await
@@ -423,6 +425,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 agent_protocol::ModelListParams {
                     agent_id: Some(id.to_owned()),
                     provider_kind: None,
+                    refresh: false,
                 },
             )
             .await
@@ -541,6 +544,7 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
                 ModelListParams {
                     agent_id: Some("agy".into()),
                     provider_kind: None,
+                    refresh: false,
                 },
             )
             .await

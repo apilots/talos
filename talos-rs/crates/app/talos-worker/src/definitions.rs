@@ -156,6 +156,7 @@ impl AgentDefinitions {
         &self,
         context: &WorkerEnvironmentContext,
         kind: AgentProviderKind,
+        refresh: bool,
     ) -> TalosResult<talos_types::ModelListResponse> {
         self.require_default_provider(kind)?;
         let config = self
@@ -186,7 +187,7 @@ impl AgentDefinitions {
             .prepare(definition, &config)?
             .harness
             .ok_or_else(not_found)?;
-        let result = harness.model_catalog(workspace).await;
+        let result = harness.model_catalog(workspace, refresh).await;
         harness.shutdown(std::time::Duration::from_secs(5)).await?;
         result?.ok_or_else(not_found)
     }

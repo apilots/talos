@@ -6268,16 +6268,24 @@ dependencies = [
 name = "talos-agent-provider-antigravity"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
+ "serde",
+ "serde_json",
+ "talos-agent",
  "talos-agent-provider-acp",
+ "talos-config",
  "talos-error",
+ "talos-types",
+ "tokio",
 ]
 
 [[package]]
 name = "talos-agent-provider-claude"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
+ "talos-agent",
  "talos-agent-provider-acp",
  "talos-error",
+ "talos-types",
 ]
 
 [[package]]

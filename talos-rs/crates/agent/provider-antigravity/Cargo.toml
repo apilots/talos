@@ -8,8 +8,14 @@ repository.workspace = true
 description = "Antigravity ACP launch profile for Talos"
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+talos-agent.workspace = true
 talos-agent-provider-acp.workspace = true
+talos-config.workspace = true
 talos-error.workspace = true
+talos-types.workspace = true
+tokio = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true

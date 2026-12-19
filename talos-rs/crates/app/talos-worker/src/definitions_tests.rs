@@ -99,6 +99,7 @@ async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation(
             ModelListParams {
                 agent_id,
                 provider_kind,
+                refresh: false,
             },
         )
     };

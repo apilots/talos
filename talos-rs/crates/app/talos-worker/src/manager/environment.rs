@@ -454,6 +454,7 @@ impl WorkerEnvironment for Manager {
                         agent_protocol::ModelListParams {
                             agent_id: None,
                             provider_kind: Some(*provider_kind),
+                            refresh: false,
                         },
                     )
                     .await?;
@@ -628,14 +629,14 @@ impl WorkerEnvironment for Manager {
                                 "Agent definitions unavailable",
                             )
                         })?
-                        .provider_models(&context, kind)
+                        .provider_models(&context, kind, params.refresh)
                         .await;
                 }
             }
             if let (Some(id), Some(agents)) = (params.agent_id, &self.definitions) {
                 let harness = agents.catalog_harness(&id)?;
                 if let Some(catalog) = harness
-                    .model_catalog(agents.workspace(&context, &id)?)
+                    .model_catalog(agents.workspace(&context, &id)?, params.refresh)
                     .await?
                 {
                     return Ok(catalog);

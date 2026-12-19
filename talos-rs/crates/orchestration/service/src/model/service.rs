@@ -19,6 +19,7 @@ impl TalosService {
                 agent_protocol::ModelListParams {
                     agent_id: request.agent_id,
                     provider_kind: request.provider_kind,
+                    refresh: request.refresh,
                 },
             )
             .await

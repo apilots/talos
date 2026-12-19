@@ -292,7 +292,7 @@ async fn v1_concurrent_steering_settles_only_after_all_in_flight_prompts_end() {
     let fixture = capability_fixture("agy.py", &[], true, true).await;
     let harness = fixture.harness.as_ref();
     let catalog = harness
-        .model_catalog(fixture.session.workspace.clone())
+        .model_catalog(fixture.session.workspace.clone(), false)
         .await
         .unwrap()
         .unwrap();
@@ -678,7 +678,7 @@ async fn model_catalog_isolates_and_caches_per_model_reasoning_across_set_option
     let harness = fixture.harness.as_ref();
 
     let initial = harness
-        .model_catalog(fixture.session.workspace.clone())
+        .model_catalog(fixture.session.workspace.clone(), false)
         .await
         .unwrap()
         .unwrap();
@@ -704,7 +704,7 @@ async fn model_catalog_isolates_and_caches_per_model_reasoning_across_set_option
     finished(invoke(harness, switch).await.1);
 
     let updated = harness
-        .model_catalog(fixture.session.workspace.clone())
+        .model_catalog(fixture.session.workspace.clone(), false)
         .await
         .unwrap()
         .unwrap();

@@ -80,6 +80,7 @@ pub use run::{
 pub struct ModelListParams {
     pub agent_id: Option<String>,
     pub provider_kind: Option<talos_types::AgentProviderKind>,
+    pub refresh: bool,
 }
 
 pub use environment::{valid_environment_context, WorkerEnvironment, WorkerEnvironmentContext};
