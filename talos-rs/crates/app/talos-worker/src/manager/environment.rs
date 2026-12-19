@@ -52,17 +52,9 @@ impl WorkerEnvironment for Manager {
         max_bytes: u64,
     ) -> AgentFuture<'_, TalosResult<FileContent>> {
         Box::pin(async move {
-            let content = self
-                .files()?
-                .read_content(&actor(&context)?, request)
-                .await?;
-            if content.file.size_bytes > max_bytes {
-                return Err(TalosError::new(
-                    ErrorCode::AttachmentLimitExceeded,
-                    "File exceeds the attachment byte limit.",
-                ));
-            }
-            Ok(content)
+            self.files()?
+                .read_content(&actor(&context)?, request, max_bytes)
+                .await
         })
     }
 

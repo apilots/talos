@@ -71,7 +71,10 @@ async fn legacy_peer_file_is_invisible_and_preserved() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::ResourceNotFound));
-    assert!(service.read_content(&actor, request.clone()).await.is_err());
+    assert!(service
+        .read_content(&actor, request.clone(), u64::MAX)
+        .await
+        .is_err());
     assert!(service
         .read_preview_range(&actor, &file.file_id, 1..4)
         .await

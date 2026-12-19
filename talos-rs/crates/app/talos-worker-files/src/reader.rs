@@ -27,10 +27,16 @@ impl FileService {
         &self,
         actor: &talos_auth::Actor,
         request: talos_types::FileReadRequest,
+        max_bytes: u64,
     ) -> TalosResult<super::FileContent> {
         let record = self.ready_file(actor, &request.file_id).await?;
         let file = super::service::file_info(record.clone())?;
         Self::validate_attachment_ids(&self.limits, std::slice::from_ref(&file.file_id))?;
+        if file.size_bytes > max_bytes {
+            return Err(attachment_limit_error(
+                "File exceeds the attachment byte limit.".into(),
+            ));
+        }
         let size = self.check_attachment_size(&record, &mut 0).await?;
         let resolved = self.read_attachment(record, size).await?;
         Ok(super::FileContent {

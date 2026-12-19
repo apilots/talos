@@ -205,6 +205,7 @@ async fn local_files_complete_the_public_lifecycle_without_exposing_storage_deta
             FileReadRequest {
                 file_id: uploaded.file_id.clone(),
             },
+            u64::MAX,
         )
         .await
         .unwrap();
@@ -435,6 +436,7 @@ async fn file_scope_and_owner_are_enforced_as_not_found() {
             FileReadRequest {
                 file_id: uploaded.file_id.clone(),
             },
+            u64::MAX,
         )
         .await;
     assert!(denied.err().unwrap().is_code(ErrorCode::ResourceNotFound));
@@ -616,6 +618,19 @@ async fn attachment_reader_rejects_an_oversized_object_before_loading_it() {
         .await
         .unwrap()
         .unwrap();
+    // The caller's lower limit must reject the catalog size before any object I/O.
+    std::fs::remove_file(files.root.path().join(&record.object_key)).unwrap();
+    assert!(files
+        .service
+        .read_content(
+            &owner,
+            FileReadRequest {
+                file_id: uploaded.file_id.clone()
+            },
+            uploaded.size_bytes - 1,
+        )
+        .await
+        .is_err_and(|error| error.is_code(ErrorCode::AttachmentLimitExceeded)));
     std::fs::write(
         files.root.path().join(&record.object_key),
         vec![0_u8; PNG.len() + 1],
@@ -879,13 +894,13 @@ async fn markdown_upload_reads_original_bytes_and_keeps_owner_and_allowlist_chec
     };
     let read = files
         .service
-        .read_content(&owner, request.clone())
+        .read_content(&owner, request.clone(), u64::MAX)
         .await
         .unwrap();
     assert_eq!(read.bytes.as_ref(), content.as_bytes());
     let error = files
         .service
-        .read_content(&Actor::regular("other-user"), request)
+        .read_content(&Actor::regular("other-user"), request, u64::MAX)
         .await
         .err()
         .unwrap();
@@ -954,6 +969,7 @@ async fn configured_generated_files_round_trip_through_owned_file_storage() {
                 FileReadRequest {
                     file_id: uploaded.file_id.clone(),
                 },
+                u64::MAX,
             )
             .await
             .unwrap();
@@ -1020,6 +1036,7 @@ async fn embedded_manager_reopens_existing_project_files_in_place() {
             FileReadRequest {
                 file_id: key.file_id.clone(),
             },
+            u64::MAX,
         )
         .await
         .unwrap();

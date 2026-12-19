@@ -13,8 +13,9 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
         .unwrap();
     let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
         .with_files(Some(files));
+    let manager = Arc::new(manager);
     let execution = crate::ingress::WorkerExecution::new(auth().node_id, config, vec![])
-        .with_environment(Arc::new(manager));
+        .with_environment(manager.clone());
     let adapter = AgentHarnessRpcAdapter::new(execution);
     register(&adapter, 90);
     let server = TlsServer::start(home, |builder| {
@@ -159,6 +160,10 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
     let read = talos_types::FileReadRequest {
         file_id: uploaded.file.file_id,
     };
+    assert!(manager
+        .read_file_content(actor.clone(), read.clone(), 1)
+        .await
+        .is_err_and(|error| error.is_code(ErrorCode::AttachmentLimitExceeded)));
     assert!(client
         .read_file_content(actor.clone(), read.clone(), 1)
         .await
