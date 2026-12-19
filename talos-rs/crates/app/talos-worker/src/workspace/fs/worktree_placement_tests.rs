@@ -38,28 +38,32 @@ async fn new_worktree_has_a_named_branch_under_worker_home_and_reuses_operation(
     tokio::fs::write(repo.join("source"), "uncommitted")
         .await
         .unwrap();
-    let operation_id = uuid::Uuid::new_v4();
+    let operation_id = format!("{}:fix-login", uuid::Uuid::new_v4());
+    let checkout = target::checkout(&home, &repo, &operation_id).await.unwrap();
     let placement = GitPlacement::CreateWorktree {
+        task_input: None,
+        branch_name: Some("fix-login".into()),
         base_ref: Some("refs/heads/feature/base".into()),
     };
-    let first = place(&home, &repo, None, operation_id, placement.clone())
+    let first = place(&checkout, &repo, None, &operation_id, placement.clone())
         .await
         .unwrap();
-    let retry = place(&home, &repo, None, operation_id, placement)
+    let retry = place(&checkout, &repo, None, &operation_id, placement.clone())
         .await
         .unwrap();
     assert_eq!(first, retry);
-    assert_eq!(
-        first.checkout_root,
-        home.join("worktrees")
-            .join(operation_id.simple().to_string())
-    );
+    let other = format!("{}:fix-login", uuid::Uuid::new_v4());
+    assert!(place(&checkout, &repo, None, &other, placement)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert_eq!(first.checkout_root, home.join("worktrees/repo/fix-login"));
     assert_eq!(
         git(&first.checkout_root, &["branch", "--show-current"])
             .await
             .unwrap()
             .trim_end(),
-        format!("talos/{}", operation_id.simple())
+        "talos/fix-login"
     );
     assert_eq!(
         git(&repo, &["branch", "--show-current"])
@@ -83,6 +87,43 @@ async fn new_worktree_has_a_named_branch_under_worker_home_and_reuses_operation(
 }
 
 #[tokio::test]
+async fn pending_legacy_operation_recovers_flat_checkout_without_marker() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let repo = home.join("repo");
+    repository(&repo).await;
+    let id = uuid::Uuid::new_v4();
+    let checkout = target::checkout(&home, &repo, &id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        checkout,
+        home.join("worktrees").join(id.simple().to_string())
+    );
+    let branch = format!("talos/{}", id.simple());
+    git(
+        &repo,
+        &["worktree", "add", "-b", &branch, checkout.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    let binding = place(
+        &checkout,
+        &repo,
+        None,
+        &id.to_string(),
+        GitPlacement::CreateWorktree {
+            task_input: None,
+            branch_name: None,
+            base_ref: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(binding.checkout_root, checkout);
+}
+
+#[tokio::test]
 async fn branch_checkout_refuses_occupied_branches_without_switching_directory() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -92,7 +133,7 @@ async fn branch_checkout_refuses_occupied_branches_without_switching_directory()
         &root,
         &repo,
         None,
-        uuid::Uuid::new_v4(),
+        &uuid::Uuid::new_v4().to_string(),
         GitPlacement::CreateBranch {
             name: "feature/task".into(),
             base_ref: None,
@@ -111,7 +152,7 @@ async fn branch_checkout_refuses_occupied_branches_without_switching_directory()
         &root,
         &repo,
         None,
-        uuid::Uuid::new_v4(),
+        &uuid::Uuid::new_v4().to_string(),
         GitPlacement::CheckoutBranch {
             name: "main".into(),
         },

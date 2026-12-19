@@ -15,9 +15,15 @@ pub fn encode_worktree_placement(
         GitPlacement::CreateBranch { name, base_ref } => {
             Placement::CreateBranch(pb::GitCreateBranch { name, base_ref })
         }
-        GitPlacement::CreateWorktree { base_ref } => {
-            Placement::CreateWorktree(pb::GitCreateWorktree { base_ref })
-        }
+        GitPlacement::CreateWorktree {
+            base_ref,
+            branch_name,
+            task_input,
+        } => Placement::CreateWorktree(pb::GitCreateWorktree {
+            base_ref,
+            branch_name,
+            task_input,
+        }),
         GitPlacement::BindWorktree { checkout } => Placement::BindWorktree(path(checkout)?),
     };
     Ok(pb::PlaceGitCheckoutParams {
@@ -37,6 +43,8 @@ pub fn decode_worktree_placement(
             base_ref: value.base_ref,
         },
         Placement::CreateWorktree(value) => GitPlacement::CreateWorktree {
+            branch_name: value.branch_name,
+            task_input: value.task_input,
             base_ref: value.base_ref,
         },
         Placement::BindWorktree(checkout) => GitPlacement::BindWorktree {

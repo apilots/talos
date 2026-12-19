@@ -461,7 +461,20 @@ impl TurnService {
                     "The Session no longer exists.",
                 )
             })?;
-            let git_placement = submission.git_placement;
+            let mut git_placement = submission.git_placement;
+            if let Some(talos_types::GitPlacement::CreateWorktree {
+                branch_name: None,
+                task_input,
+                ..
+            }) = &mut git_placement
+            {
+                *task_input = submission.input.content.iter().find_map(|part| match part {
+                    talos_types::AgentUserContent::Text { text } if !text.trim().is_empty() => {
+                        Some(text.trim().chars().take(512).collect())
+                    }
+                    _ => None,
+                });
+            }
             let input = super::completed_agent_user_input(
                 &turn_id,
                 &message_id,

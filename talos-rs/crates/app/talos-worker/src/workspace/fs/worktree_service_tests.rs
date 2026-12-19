@@ -53,9 +53,143 @@ async fn execute(
     panic!("Worker must return a result or an error");
 }
 fn create() -> WorktreeCommand {
+    named(None)
+}
+
+fn named(branch_name: Option<&str>) -> WorktreeCommand {
     WorktreeCommand::Place {
-        placement: GitPlacement::CreateWorktree { base_ref: None },
+        placement: GitPlacement::CreateWorktree {
+            task_input: None,
+            branch_name: branch_name.map(str::to_owned),
+            base_ref: None,
+        },
     }
+}
+
+#[tokio::test]
+async fn linked_source_uses_main_project_and_skips_branch_and_directory_conflicts() {
+    let f = Fixture::new().await;
+    let parent = f.home.join("worktrees/repo");
+    let (first, _) = execute(&f.owner, f.request("first", create()))
+        .await
+        .unwrap();
+    assert_eq!(
+        first.binding.unwrap().checkout_root,
+        parent.join("worktree")
+    );
+    git(&f.repository, &["branch", "talos/fix-login"])
+        .await
+        .unwrap();
+    tokio::fs::create_dir(parent.join("fix-login-2"))
+        .await
+        .unwrap();
+    let request = f.request("first", named(Some("fix-login")));
+    let (result, _) = execute(&f.owner, request.clone()).await.unwrap();
+    let checkout = result.binding.unwrap().checkout_root;
+    assert_eq!(checkout, parent.join("fix-login-3"));
+    assert_eq!(
+        git(&checkout, &["branch", "--show-current"])
+            .await
+            .unwrap()
+            .trim(),
+        "talos/fix-login-3"
+    );
+    assert!(parent
+        .join("fix-login-2")
+        .read_dir()
+        .unwrap()
+        .next()
+        .is_none());
+    let mut changed = request;
+    changed.command = named(Some("other"));
+    assert!(execute(&f.owner, changed)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::IdempotencyConflict));
+}
+
+#[tokio::test]
+async fn creation_retries_the_recorded_suffix_after_a_failed_receipt() {
+    let f = Fixture::new().await;
+    let parent = f.home.join("worktrees/repo");
+    tokio::fs::create_dir_all(parent.join("worktree"))
+        .await
+        .unwrap();
+    let db = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(f._directory.path().join("worker.sqlite")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("CREATE TRIGGER reject_creation BEFORE UPDATE ON worktree_operations WHEN NEW.result_json IS NOT NULL BEGIN SELECT RAISE(FAIL, 'unavailable receipt'); END").execute(&db).await.unwrap();
+    let request = f.request("first", create());
+    execute(&f.owner, request.clone()).await.unwrap_err();
+    assert!(parent.join("worktree-2/.git").is_file());
+    tokio::fs::remove_dir(parent.join("worktree"))
+        .await
+        .unwrap();
+    sqlx::query("DROP TRIGGER reject_creation")
+        .execute(&db)
+        .await
+        .unwrap();
+    let (result, _) = execute(&f.owner, request).await.unwrap();
+    assert_eq!(
+        result.binding.unwrap().checkout_root,
+        parent.join("worktree-2")
+    );
+    assert!(!parent.join("worktree").exists());
+}
+
+#[tokio::test]
+async fn rejects_invalid_branch_names_before_creating_directories() {
+    let f = Fixture::new().await;
+    for name in [
+        "",
+        "../escape",
+        "/tmp/task",
+        "a\\b",
+        "a--b",
+        "-a",
+        "a-",
+        "a_b",
+        "A",
+        "任务",
+    ] {
+        let error = execute(&f.owner, f.request("first", named(Some(name))))
+            .await
+            .unwrap_err();
+        assert!(error.is_code(ErrorCode::InvalidRequest), "{name}");
+    }
+    assert!(!f.home.join("worktrees").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn managed_parents_never_follow_links_and_dangling_leaf_is_taken() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new().await;
+    let root = f.home.join("worktrees");
+    let project = root.join("repo");
+    let outside = f.home.join("outside");
+    tokio::fs::create_dir_all(&outside).await.unwrap();
+    for path in [&root, &project] {
+        symlink(&outside, path).unwrap();
+        execute(&f.owner, f.request("first", create()))
+            .await
+            .unwrap_err();
+        assert!(outside.read_dir().unwrap().next().is_none());
+        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::create_dir(path).await.unwrap();
+    }
+    symlink(outside.join("missing"), project.join("worktree")).unwrap();
+    let (result, _) = execute(&f.owner, f.request("first", create()))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.binding.unwrap().checkout_root,
+        project.join("worktree-2")
+    );
+    assert!(!outside.join("missing").exists());
 }
 
 #[tokio::test]
@@ -300,7 +434,7 @@ async fn snapshot_and_list_reads_do_not_wait_for_the_mutation_guard() {
 }
 
 #[tokio::test]
-async fn snapshots_do_not_revalidate_git_registration_but_open_boundaries_do() {
+async fn temporary_loss_of_registration_preserves_the_snapshot_and_recovers_without_rebinding() {
     let f = Fixture::new().await;
     let (created, _) = execute(&f.owner, f.request("first", create()))
         .await
@@ -317,15 +451,103 @@ async fn snapshots_do_not_revalidate_git_registration_but_open_boundaries_do() {
         .await
         .unwrap();
     assert_eq!(snapshot.binding, Some(binding.clone()));
+    assert!(snapshot.unavailable);
+    let root = binding.checkout_root;
     assert_eq!(
         f.owner.current_checkout("alice", "first").await.unwrap(),
-        Some(binding.checkout_root)
+        Some(root.clone())
     );
+    let error = f
+        .owner
+        .checked_checkout("alice", "first")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("rebind or unbind"));
     assert!(
         execute(&f.owner, f.request("first", WorktreeCommand::Verify))
             .await
             .is_err()
     );
+    tokio::fs::rename(root.join("saved-git"), root.join(".git"))
+        .await
+        .unwrap();
+    assert!(
+        !execute(&f.owner, f.request("first", WorktreeCommand::Read))
+            .await
+            .unwrap()
+            .0
+            .unavailable
+    );
+    assert_eq!(
+        f.owner.checked_checkout("alice", "first").await.unwrap(),
+        Some(root)
+    );
+}
+
+#[tokio::test]
+async fn removed_after_merge_can_unbind_without_a_source_directory() {
+    let f = Fixture::new().await;
+    let root = execute(&f.owner, f.request("first", create()))
+        .await
+        .unwrap()
+        .0
+        .binding
+        .unwrap()
+        .checkout_root;
+    let branch = git(&root, &["branch", "--show-current"]).await.unwrap();
+    git(&f.repository, &["merge", "--ff-only", branch.trim()])
+        .await
+        .unwrap();
+    git(
+        &f.repository,
+        &["worktree", "remove", root.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    let mut request = f.request("first", WorktreeCommand::Read);
+    request.directory = None;
+    assert!(
+        execute(&f.owner, request.clone())
+            .await
+            .unwrap()
+            .0
+            .unavailable
+    );
+    request.command = WorktreeCommand::List;
+    assert!(execute(&f.owner, request.clone())
+        .await
+        .unwrap()
+        .0
+        .worktrees
+        .is_empty());
+    request.command = WorktreeCommand::Unbind;
+    assert!(f
+        .owner
+        .execute("bob".into(), request.clone())
+        .next()
+        .await
+        .unwrap()
+        .is_err());
+    assert_eq!(
+        f.owner.current_checkout("alice", "first").await.unwrap(),
+        Some(root.clone())
+    );
+    let result = execute(&f.owner, request).await.unwrap().0;
+    assert!(!result.unavailable && result.binding.is_none());
+    assert!(f
+        .owner
+        .checked_checkout("alice", "first")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(f
+        .owner
+        .store
+        .worktree_owner(root.to_str().unwrap())
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[cfg(unix)]

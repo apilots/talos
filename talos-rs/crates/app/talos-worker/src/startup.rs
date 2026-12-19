@@ -127,11 +127,17 @@ impl WorkerManagement {
                 .await?
                 .with_runtime_lease(startup.namespace.clone()),
         );
-        let worktrees = Arc::new(crate::workspace::WorkerWorktreeService::new(
-            store.clone(),
-            config.talos_paths().talos_home.clone(),
-        ));
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
+        let worktrees = Arc::new(
+            crate::workspace::WorkerWorktreeService::new(
+                store.clone(),
+                config.talos_paths().talos_home.clone(),
+            )
+            .with_naming_model(
+                settings.clone(),
+                crate::runtime::model_router(settings.clone()),
+            ),
+        );
         let mut execution =
             crate::ingress::WorkerExecution::new("embedded".into(), settings.clone(), vec![])
                 .with_session_policy(talos_error::SessionOwnerKind::Cli)

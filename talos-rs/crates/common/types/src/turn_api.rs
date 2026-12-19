@@ -29,6 +29,14 @@ pub enum GitPlacement {
         base_ref: Option<String>,
     },
     CreateWorktree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        branch_name: Option<String>,
+        // Derived from the admitted Turn, only sent on the private Worker transport.
+        #[serde(skip)]
+        #[schemars(skip)]
+        #[ts(skip)]
+        task_input: Option<String>,
         #[serde(default)]
         #[ts(optional)]
         base_ref: Option<String>,

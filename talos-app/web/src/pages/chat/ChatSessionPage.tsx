@@ -35,6 +35,7 @@ import { ChatSessionTimeline } from "./ChatSessionTimeline";
 import { ChatTurnNavigation } from "./ChatTurnNavigation";
 import { useChatSessionAutoScroll } from "./useChatSessionAutoScroll";
 import { useChatSessionComposer } from "./useChatSessionComposer";
+import { useSessionWorktree } from "./useSessionWorktree";
 import { sessionRouteComputer } from "@/shared/api/session-route";
 
 export function ChatSessionPage() {
@@ -151,6 +152,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     isLoadingOlderHistory: sessionHistoryQuery.isFetchingNextPage,
   });
 
+  const worktreeRecovery = useSessionWorktree(scope, sessionId, Boolean(ready && session));
   const sessionComposer = useChatSessionComposer({
     chat,
     modelCatalog,
@@ -285,6 +287,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}
+            worktreeRecovery={worktreeRecovery}
             submitDisabled={waitingForModel}
             modelSetupRequired={modelSetupRequired}
             placeholder={composerPlaceholder}

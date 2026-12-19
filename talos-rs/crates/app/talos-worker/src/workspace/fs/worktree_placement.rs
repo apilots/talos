@@ -4,15 +4,14 @@ use std::path::Path;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{GitPlacement, SessionWorktreeBinding};
 
-pub(crate) fn managed_branch_name(operation_id: uuid::Uuid) -> String {
-    format!("talos/{}", operation_id.simple())
-}
+#[path = "worktree_target.rs"]
+pub(in crate::workspace::fs) mod target;
 
 pub(crate) async fn place(
-    home: &Path,
+    target: &Path,
     directory: &Path,
     expected_common_directory: Option<&Path>,
-    operation_id: uuid::Uuid,
+    operation_id: &str,
     placement: GitPlacement,
 ) -> TalosResult<SessionWorktreeBinding> {
     let source = git_identity(directory).await?;
@@ -33,25 +32,15 @@ pub(crate) async fn place(
             mutate(root, &["switch", "-c", &name, "--", &commit]).await?;
             Ok(source)
         }
-        GitPlacement::CreateWorktree { base_ref } => {
-            let branch = managed_branch_name(operation_id);
-            let directory = home.join("worktrees");
-            tokio::fs::create_dir_all(&directory)
-                .await
-                .map_err(path_error)?;
-            if !tokio::fs::symlink_metadata(&directory)
-                .await
-                .map_err(path_error)?
-                .is_dir()
-            {
-                return Err(TalosError::authorization_denied());
-            }
-            let directory = tokio::fs::canonicalize(&directory)
-                .await
-                .map_err(path_error)?;
-            let checkout = directory.join(operation_id.simple().to_string());
-            let binding = match tokio::fs::symlink_metadata(&checkout).await {
-                Ok(entry) if entry.is_dir() => linked_checkout(&checkout).await?,
+        GitPlacement::CreateWorktree { base_ref, .. } => {
+            let checkout = target;
+            let name = checkout
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(TalosError::authorization_denied)?;
+            let branch = format!("talos/{name}");
+            let (binding, created) = match tokio::fs::symlink_metadata(checkout).await {
+                Ok(entry) if entry.is_dir() => (linked_checkout(checkout).await?, false),
                 Ok(_) => return Err(TalosError::authorization_denied()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     let commit = commit_for(root, base_ref.as_deref()).await?;
@@ -61,24 +50,50 @@ pub(crate) async fn place(
                             "The worktree path must be valid UTF-8.",
                         )
                     })?;
+                    let parent = checkout
+                        .parent()
+                        .ok_or_else(TalosError::authorization_denied)?;
+                    if tokio::fs::canonicalize(parent).await.map_err(path_error)? != parent {
+                        return Err(TalosError::authorization_denied());
+                    }
                     mutate(
                         root,
                         &["worktree", "add", "-b", &branch, "--", path, &commit],
                     )
                     .await?;
-                    linked_checkout(&checkout).await?
+                    (linked_checkout(checkout).await?, true)
                 }
                 Err(error) => return Err(path_error(error)),
             };
-            let actual_branch =
-                git(&binding.checkout_root, &["symbolic-ref", "--short", "HEAD"]).await?;
-            if binding.checkout_root != checkout || actual_branch.trim_end() != branch {
+            let binding = same_repository(&source, binding)?;
+            let actual_branch = git(&binding.checkout_root, &["symbolic-ref", "HEAD"]).await?;
+            if binding.checkout_root != checkout
+                || actual_branch.trim_end() != format!("refs/heads/{branch}")
+            {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
                     "The worktree no longer matches the requested checkout.",
                 ));
             }
-            same_repository(&source, binding)
+            // A different operation can reuse the same name after an interruption.
+            // Keep proof in Git's per-checkout metadata, never in tracked files.
+            if let Some((id, _)) = operation_id.split_once(':') {
+                let marker = binding.git_directory.join(format!("talos-{id}"));
+                if created {
+                    tokio::fs::File::create_new(marker)
+                        .await
+                        .map_err(path_error)?;
+                } else if !tokio::fs::symlink_metadata(marker)
+                    .await
+                    .is_ok_and(|m| m.is_file())
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "The checkout belongs to another worktree operation.",
+                    ));
+                }
+            }
+            Ok(binding)
         }
         GitPlacement::BindWorktree { checkout } => {
             same_repository(&source, linked_checkout(&checkout).await?)

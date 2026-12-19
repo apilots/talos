@@ -588,9 +588,15 @@ async fn runtime_carries_session_workspace_and_project_into_sandbox_environment(
         ..Default::default()
     });
     execution_context.project_root = Some(project.clone());
-    let context = build_tool_context(&execution_context, &ToolRegistry::new(), "call-1", None)
-        .await
-        .expect("tool context should be built");
+    let context = build_tool_context(
+        &execution_context,
+        &ToolRegistry::new(),
+        "call-1",
+        "Read",
+        None,
+    )
+    .await
+    .expect("tool context should be built");
     let environment = context.sandbox_environment().expect("sandbox env");
     let expected_workspace_roots: std::collections::BTreeSet<_> =
         [abs_canonical(&session_workspace), abs_canonical(&project)]
@@ -838,6 +844,22 @@ async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
         ) -> talos_tools::CheckoutFuture<'a> {
             Box::pin(async move { Ok(Some(self.0.read().unwrap().clone())) })
         }
+        fn checked_checkout<'a>(
+            &'a self,
+            user: &'a str,
+            session: &'a str,
+        ) -> talos_tools::CheckoutFuture<'a> {
+            Box::pin(async move {
+                let path = self.current_checkout(user, session).await?;
+                if path.as_ref().is_some_and(|root| !root.is_dir()) {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        "Rebind or unbind the worktree.",
+                    ));
+                }
+                Ok(path)
+            })
+        }
     }
     let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&directory).unwrap();
@@ -859,12 +881,26 @@ async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
     let checkout = Arc::new(Checkout(std::sync::RwLock::new(original.clone())));
     let registry = ToolRegistry::new();
     registry.set_worktree_control(checkout.clone());
-    let before = build_tool_context(&execution, &registry, "before", None)
+    let before = build_tool_context(&execution, &registry, "before", "Read", None)
         .await
         .unwrap();
     assert_eq!(before.project_root(), Some(original.clone()));
+    std::fs::remove_dir(&original).unwrap();
+    for name in ["ToolSearch", "worktree", "WebSearch"] {
+        let recovery = build_tool_context(&execution, &registry, "recover", name, None)
+            .await
+            .unwrap();
+        assert_eq!(recovery.project_root(), Some(original.clone()));
+        let roots = &recovery.sandbox_environment().unwrap().workspace_roots;
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].as_path(), workspace);
+    }
+    for name in ["Read", "Bash", "unknown"] {
+        let result = build_tool_context(&execution, &registry, "blocked", name, None).await;
+        assert!(result.is_err_and(|error| error.to_string().contains("Rebind")));
+    }
     *checkout.0.write().unwrap() = linked.clone();
-    let after = build_tool_context(&execution, &registry, "after", None)
+    let after = build_tool_context(&execution, &registry, "after", "Read", None)
         .await
         .unwrap();
     assert_eq!(after.project_root(), Some(linked.clone()));
