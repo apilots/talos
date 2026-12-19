@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolvePreviewResourcePath, TalosApiError, type FilePreviewDescriptor, type FilePreviewSource } from "@talos/sdk-core";
+import { useAppStore } from "@/shared/store/app-store";
 import { FilePreview } from "./FilePreview";
 
 const api = vi.hoisted(() => ({ prepare: vi.fn(), content: vi.fn(), readBytes: vi.fn(), close: vi.fn(), resourceUrl: vi.fn(), openResource: vi.fn(), download: vi.fn() }));
@@ -32,7 +33,7 @@ beforeEach(() => {
   api.close.mockResolvedValue({ closed: true });
   api.resourceUrl.mockImplementation((preview: FilePreviewDescriptor, path = preview.entryPath) => `talos-preview://${preview.previewId}/${path}`);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); clients.splice(0).forEach(client => client.clear()); });
+afterEach(() => { cleanup(); useAppStore.setState(useAppStore.getInitialState()); vi.restoreAllMocks(); vi.unstubAllGlobals(); clients.splice(0).forEach(client => client.clear()); });
 
 it("renders through one prepared resource and releases its grant when the tab closes", async () => {
   api.content.mockResolvedValueOnce(new TextEncoder().encode("# Product\n\nSee `src/local.ts`.\n\n| Feature | Evidence |\n| --- | --- |\n| Browser | Real task |\n\n<script>unsafe()</script>"));
@@ -67,10 +68,19 @@ it("uses the same resource contract for a session path", async () => {
   expect(screen.getByRole("textbox", { name: "File location" })).toHaveValue("output/report.md");
   expect(api.prepare).toHaveBeenCalledWith({ source: session });
 });
-it("passes the selected conversion Worker for a registered File", async () => {
-  setup({ kind: "file", fileId: "notes", nodeId: "worker-b" });
-  await screen.findByRole("heading", { name: "Product" });
+it.each(["worker-b", undefined])("keeps nested files on the original Computer for source node %s", async nodeId => {
+  useAppStore.getState().selectComputer("alice", nodeId ? "worker-a" : "worker-b");
+  api.content.mockResolvedValue(new TextEncoder().encode("![Chart](talos-file://chart)\n\n[Report](talos-file://report)"));
+  setup({ kind: "file", fileId: "notes", nodeId });
+  useAppStore.getState().selectComputer("alice", "worker-c");
+  fireEvent.click(await screen.findByRole("link", { name: "Report" }));
   expect(api.prepare).toHaveBeenCalledWith({ source: { kind: "file", fileId: "notes", nodeId: "worker-b" } });
+  await waitFor(() => expect(api.prepare).toHaveBeenCalledWith({ source: { kind: "file", fileId: "chart", nodeId: "worker-b" } }));
+  expect(useAppStore.getState().workspaceWindows).toContainEqual({ kind: "file", fileId: "report", nodeId: "worker-b" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh webpage" }));
+  await waitFor(() => expect(api.prepare).toHaveBeenCalledTimes(4));
+  expect(api.prepare).toHaveBeenNthCalledWith(3, { source: { kind: "file", fileId: "notes", nodeId: "worker-b" } });
+  expect(api.prepare).toHaveBeenLastCalledWith({ source: { kind: "file", fileId: "chart", nodeId: "worker-b" } });
 });
 it("uses the SDK URL for native HTML assets without eagerly copying their bytes", async () => {
   api.prepare.mockResolvedValue({ ...descriptor, metadata: { name: "report.html", mimeType: "text/html", sizeBytes: 12 * 1024 * 1024 } });

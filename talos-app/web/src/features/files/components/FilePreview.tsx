@@ -33,7 +33,7 @@ function DocumentScroll({ resourcePath, position, onPositionChange, children }: 
 export function FilePreview({ source, owner = {}, connectionKey, instanceKey, checkoutKey, resolvingCheckout, position, onPositionChange }: { source: FilePreviewSource; owner?: { sessionId?: string; nodeId?: string }; connectionKey: string; instanceKey: string; checkoutKey?: string; resolvingCheckout?: boolean; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition | undefined) => void }) {
   const { t } = useTranslation("files");
   const preview = useFilePreview(source, connectionKey, instanceKey, owner, checkoutKey, resolvingCheckout);
-  const { grant } = preview;
+  const { grant, nodeId } = preview;
   const descriptor = grant?.descriptor;
   const document = descriptor?.document;
   const resourcePath = document?.kind === "pdf" ? document.resourcePath : descriptor?.entryPath;
@@ -48,7 +48,7 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, ch
   let text: string | null = "";
   if (content.data) { try { text = new TextDecoder("utf-8", { fatal: true }).decode(content.data); } catch { text = null; } }
   const location = source.kind === "sessionPath" ? source.path : descriptor?.metadata.name ?? source.fileId;
-  const resource = source.kind === "file" ? source : { kind: "sessionFile" as const, sessionId: source.sessionId, path: source.path };
+  const resource = source.kind === "file" ? { ...source, nodeId } : { kind: "sessionFile" as const, sessionId: source.sessionId, path: source.path };
   const download = async () => {
     if (!grant || !descriptor) return;
     setDownloadError(undefined); setDownloading(true);
@@ -69,16 +69,16 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, ch
   const sessionId = source.kind === "sessionPath" ? source.sessionId : null;
   const sourcePath = source.kind === "sessionPath" ? source.path : undefined;
   const openLink = useCallback(async (reference: string) => {
-    if (!isLocalFileReference(reference) || /^file:\/\//i.test(reference)) { await openResourceLink(reference, owner.nodeId); return; }
+    if (!isLocalFileReference(reference) || /^file:\/\//i.test(reference)) { await openResourceLink(reference, nodeId); return; }
     const citation = parseFilePreviewReference(reference, { fromPath: sourcePath });
     const path = resourcePath ? citation.path : undefined;
     if (path !== undefined) {
       if (sessionId !== null) await openResource({ kind: "sessionFile", sessionId, path, ...(citation.line ? { position: { kind: "text", resourcePath: null, line: citation.line, encoding: "utf-8" } as const } : {}) });
       else throw new Error("This registered file has no adjacent file source.");
-    } else await openResourceLink(reference, owner.nodeId);
-  }, [resourcePath, sessionId, sourcePath, owner.nodeId]);
+    } else await openResourceLink(reference, nodeId);
+  }, [resourcePath, sessionId, sourcePath, nodeId]);
   const imageSessionId = sessionId ?? owner.sessionId;
-  const renderFileImage = useCallback((id: string, label: string) => <DocumentImage fileId={id} label={label} scope={connectionKey} instanceKey={instanceKey} sessionId={imageSessionId} nodeId={owner.nodeId} />, [connectionKey, instanceKey, imageSessionId, owner.nodeId]);
+  const renderFileImage = useCallback((id: string, label: string) => <DocumentImage fileId={id} label={label} scope={connectionKey} instanceKey={instanceKey} sessionId={imageSessionId} nodeId={nodeId} />, [connectionKey, instanceKey, imageSessionId, nodeId]);
   const loading = <p role="status" className="px-6 py-8 text-sm text-muted">{t("preview.loading")}</p>;
   return <section aria-label={t("preview.title")} className="flex h-full min-h-0 flex-col bg-background">
     <BrowserToolbar surface={browserUrl ? surface : undefined} source={{ kind: "file", label: source.kind === "file" ? `${t("pageLabel")} / ${location}` : location, resource, preview: descriptor }} onRefresh={preview.refresh} refreshDisabled={preview.pending || content.isFetching}>

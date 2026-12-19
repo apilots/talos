@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import type { FilePreviewDescriptor, FilePreviewSource } from "@talos/sdk-core";
 import { getTalosClient, type TalosWebClient } from "@/shared/api/client";
+import { fileResourceNode } from "@/shared/lib/open-resource";
 
-export type PreviewGrant = { descriptor: FilePreviewDescriptor; api: TalosWebClient["files"]["preview"]; key: string };
+export type PreviewGrant = { nodeId?: string; descriptor: FilePreviewDescriptor; api: TalosWebClient["files"]["preview"]; key: string };
 
 export function isRelativePreviewPath(path: string) {
   return !/^(?:[\\/]|[a-z]:[\\/]|file:)/i.test(path);
@@ -15,29 +16,35 @@ export function useFilePreview(source: FilePreviewSource, scope: string, instanc
   const [revision, setRevision] = useState(0);
   const fileId = source.kind === "file" ? source.fileId : null;
   const sessionId = source.kind === "sessionPath" ? source.sessionId : owner.sessionId;
-  const nodeId = source.kind === "file" ? source.nodeId ?? owner.nodeId : undefined;
+  const explicitNode = (source.kind === "file" ? source.nodeId : undefined) ?? owner.nodeId;
   const path = source.kind === "sessionPath" ? source.path : null;
   const checkout = path !== null && isRelativePreviewPath(path) ? checkoutKey : undefined;
-  const key = JSON.stringify([scope, instanceKey, fileId, sessionId, path, nodeId, revision, checkout]);
+  const resourceKey = JSON.stringify([scope, instanceKey, fileId, sessionId, path, explicitNode]);
+  const target = useRef<{ resourceKey: string; nodeId?: string } | null>(null);
+  const key = JSON.stringify([resourceKey, revision, checkout]);
   const [state, setState] = useState<{ key: string; grant?: PreviewGrant; error?: unknown }>();
   useEffect(() => {
+    if (target.current?.resourceKey !== resourceKey) {
+      target.current = { resourceKey, nodeId: explicitNode ?? fileResourceNode(scope, sessionId) };
+    }
+    const { nodeId } = target.current;
     if (resolvingCheckout) return;
     let disposed = false;
     let release: (() => void) | undefined;
     const prepare = async () => {
-      const { files } = await getTalosClient({ service: "files", sessionId, nodeId });
+      const { files } = await getTalosClient({ service: "files", nodeId });
       if (disposed) return;
       const source: FilePreviewSource = fileId !== null ? { kind: "file", fileId, ...(nodeId ? { nodeId } : {}) } : { kind: "sessionPath", sessionId: sessionId!, path: path! };
       const descriptor = await files.preview.prepare({ source });
       release = () => void files.preview.close({ previewId: descriptor.previewId }).catch(error => console.warn("Preview release failed", error));
       if (disposed) release();
-      else setState({ key, grant: { key, descriptor, api: files.preview } });
+      else setState({ key, grant: { key, nodeId, descriptor, api: files.preview } });
     };
     void prepare().catch(error => { if (!disposed) setState({ key, error }); });
     return () => { disposed = true; release?.(); };
-  }, [key, fileId, sessionId, path, nodeId, resolvingCheckout]);
+  }, [key, resourceKey, scope, fileId, sessionId, path, explicitNode, resolvingCheckout]);
   const current = state?.key === key ? state : undefined;
-  return { grant: current?.grant, error: current?.error, pending: !current, refresh: () => setRevision(value => value + 1) };
+  return { nodeId: current?.grant?.nodeId ?? explicitNode, grant: current?.grant, error: current?.error, pending: !current, refresh: () => setRevision(value => value + 1) };
 }
 
 export function usePreviewContent(grant: PreviewGrant | undefined, enabled: boolean, resourcePath = grant?.descriptor.entryPath) {
