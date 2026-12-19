@@ -10,14 +10,7 @@ use talos_types::{
 #[tokio::test]
 async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_routes() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (mut service, _) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        Arc::new(TestAgentCoordinator {}),
-        configured_test_config(),
-        None,
-        storage.clone(),
-    )
-    .await;
+    let (mut service, _) = test_application_with_remote_worker(storage.clone()).await;
     let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
     let nodes = crate::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
