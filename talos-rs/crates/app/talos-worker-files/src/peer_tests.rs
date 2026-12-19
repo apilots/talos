@@ -1,64 +1,9 @@
-use super::super::{FileContent, FilePeerAccess};
 use super::*;
-use agent_protocol::AgentFuture;
-use talos_error::TalosResult;
 use talos_storage::Storage;
-use talos_types::{FileDeleteResponse, FileUpdateResponse};
-
-struct SourceFiles(Arc<TestFiles>);
-impl FilePeerAccess for SourceFiles {
-    fn read<'a>(
-        &'a self,
-        owner: &'a str,
-        _: &'a str,
-        request: FileReadRequest,
-        max_bytes: u64,
-    ) -> AgentFuture<'a, TalosResult<FileContent>> {
-        Box::pin(async move {
-            let content = self
-                .0
-                .service
-                .read_content(&Actor::regular(owner), request)
-                .await?;
-            assert!(content.bytes.len() as u64 <= max_bytes);
-            Ok(content)
-        })
-    }
-    fn read_range<'a>(
-        &'a self,
-        owner: &'a str,
-        _: &'a str,
-        request: FileReadRequest,
-        range: std::ops::Range<u64>,
-    ) -> AgentFuture<'a, TalosResult<FileContent>> {
-        Box::pin(async move {
-            self.0
-                .service
-                .read_preview_range(&Actor::regular(owner), &request.file_id, range)
-                .await
-        })
-    }
-    fn update<'a>(
-        &'a self,
-        owner: &'a str,
-        _: &'a str,
-        request: FileUpdateRequest,
-    ) -> AgentFuture<'a, TalosResult<FileUpdateResponse>> {
-        Box::pin(async move { self.0.service.update(&Actor::regular(owner), request).await })
-    }
-    fn delete<'a>(
-        &'a self,
-        owner: &'a str,
-        _: &'a str,
-        request: FileDeleteRequest,
-    ) -> AgentFuture<'a, TalosResult<FileDeleteResponse>> {
-        Box::pin(async move { self.0.service.delete(&Actor::regular(owner), request).await })
-    }
-}
 
 #[tokio::test]
-async fn retained_remote_attachment_uses_source_fileservice_and_never_deletes_a_local_object() {
-    let source = Arc::new(TestFiles::new(|_| {}).await);
+async fn legacy_peer_file_is_invisible_and_preserved() {
+    let source = TestFiles::new(|_| {}).await;
     let target = TestFiles::new(|_| {}).await;
     let actor = Actor::regular("file-owner");
     let file = source.upload(&actor, FileScope::Personal).await;
@@ -100,97 +45,74 @@ async fn retained_remote_attachment_uses_source_fileservice_and_never_deletes_a_
     let request = FileReadRequest {
         file_id: file.file_id.clone(),
     };
-    assert_eq!(
-        target
-            .service
-            .read_content(&actor, request.clone())
-            .await
-            .err()
-            .unwrap()
-            .error_code(),
-        ErrorCode::ServiceUnavailable
-    );
+    let service = &target.service;
+    let local = target.upload(&actor, FileScope::Personal).await;
     target
-        .service
-        .set_peer_access(Arc::new(SourceFiles(source.clone())));
-    assert_eq!(
-        target
-            .service
-            .read_content(&actor, request.clone())
-            .await
-            .unwrap()
-            .bytes
-            .as_ref(),
-        PNG
-    );
-    assert!(target
-        .service
-        .read_content(&Actor::regular("another-owner"), request.clone())
+        .storage
+        .execute(
+            "UPDATE files SET created_at = 9999999999 WHERE storage_peer_id IS NOT NULL",
+            &[],
+        )
+        .await
+        .unwrap();
+    let page = service
+        .list(
+            &actor,
+            FileListRequest {
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.data, [local]);
+    assert!(page.next_cursor.is_none());
+    assert!(service
+        .read(&actor, request.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    assert!(service.read_content(&actor, request.clone()).await.is_err());
+    assert!(service
+        .read_preview_range(&actor, &file.file_id, 1..4)
         .await
         .is_err());
-    let range = target
-        .service
-        .read_preview_range(&actor, &request.file_id, 1..4)
-        .await
-        .unwrap();
-    let whole = source
-        .service
-        .read_content(&actor, request.clone())
-        .await
-        .unwrap();
-    assert_eq!(range.bytes, whole.bytes.slice(1..4));
-    assert!(target
-        .service
-        .read_preview_range(&actor, &request.file_id, 0..0)
-        .await
-        .unwrap()
-        .bytes
-        .is_empty());
-    let update = target
-        .service
+    assert!(AttachmentReader::read(
+        service,
+        &TurnFileScope {
+            owner_user_id: actor.user_id.clone(),
+            project_id: None
+        },
+        std::slice::from_ref(&file.file_id)
+    )
+    .await
+    .is_err());
+    assert!(service
         .update(
             &actor,
             FileUpdateRequest {
                 file_id: file.file_id.clone(),
-                tags: Some(vec!["source-update".into()]),
-                metadata: None,
-            },
+                tags: Some(vec!["changed".into()]),
+                metadata: None
+            }
         )
         .await
-        .unwrap();
-    assert_eq!(update.file.tags, ["source-update"]);
-    assert_eq!(
-        source
-            .service
-            .read(&actor, request.clone())
-            .await
-            .unwrap()
-            .file
-            .tags,
-        ["source-update"]
-    );
-    assert_eq!(
-        target
-            .service
-            .read(&actor, request.clone())
-            .await
-            .unwrap()
-            .file
-            .tags,
-        file.tags
-    );
-    target
-        .service
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    assert!(service
         .delete(
             &actor,
             FileDeleteRequest {
-                file_id: file.file_id.clone(),
-            },
+                file_id: file.file_id.clone()
+            }
         )
         .await
-        .unwrap();
-    assert!(source.service.read(&actor, request.clone()).await.is_err());
-    assert!(target.service.read_content(&actor, request).await.is_err());
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    assert_eq!(
+        source.service.read(&actor, request).await.unwrap().file,
+        file
+    );
     assert_eq!(
         target
             .operator
@@ -201,10 +123,24 @@ async fn retained_remote_attachment_uses_source_fileservice_and_never_deletes_a_
             .as_ref(),
         b"target-owned-object"
     );
-    assert!(target
-        .store
-        .get_file_for_owner(&key)
+    target
+        .storage
+        .execute(
+            "UPDATE files SET project_id = 'legacy-project' WHERE storage_peer_id IS NOT NULL",
+            &[],
+        )
         .await
-        .unwrap()
-        .is_some());
+        .unwrap();
+    service
+        .ensure_project_has_no_files("legacy-project")
+        .await
+        .unwrap();
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM files WHERE file_id = ? AND storage_peer_id = 'source-host'",
+    )
+    .bind(&file.file_id)
+    .fetch_one(target.storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(status, "ready");
 }

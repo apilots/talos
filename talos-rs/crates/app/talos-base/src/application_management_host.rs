@@ -21,6 +21,7 @@ pub(crate) struct AccountCredential {
 }
 
 impl ApplicationHost {
+    #[cfg(test)]
     pub(crate) fn token_for_owner(&self, owner: &str) -> TalosResult<String> {
         let credential = self
             .tokens

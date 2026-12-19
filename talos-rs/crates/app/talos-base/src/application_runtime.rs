@@ -434,7 +434,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         }));
     }
     if registration_policy == crate::ComputerRegistration::Enabled {
-        host.install_peer_access(file_service.as_deref());
+        host.install_remote_management();
         #[cfg(feature = "relay-client")]
         host.refresh_product_relay().await?;
     }

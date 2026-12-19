@@ -81,7 +81,6 @@ impl FileService {
         Ok(Self {
             upload_dir,
             history: Default::default(),
-            peer_access: std::sync::RwLock::new(None),
             store,
             projects,
             operators,
@@ -176,19 +175,6 @@ impl FileService {
                 "file update must include tags or metadata".to_string(),
             ));
         }
-        let existing = self.ready_file(actor, &request.file_id).await?;
-        if let talos_store::file::FileLocation::Peer { peer_id } = &existing.location {
-            if let Some(tags) = &request.tags {
-                validation::tags(tags.clone(), &self.limits)?;
-            }
-            if let Some(metadata) = &request.metadata {
-                validation::metadata(metadata, &self.limits)?;
-            }
-            return self
-                .peer_access()?
-                .update(&existing.owner_user_id, peer_id, request)
-                .await;
-        }
         let tags = request
             .tags
             .map(|tags| validation::tags(tags, &self.limits))
@@ -219,13 +205,6 @@ impl FileService {
         actor: &Actor,
         request: FileDeleteRequest,
     ) -> TalosResult<FileDeleteResponse> {
-        let existing = self.ready_file(actor, &request.file_id).await?;
-        if let talos_store::file::FileLocation::Peer { peer_id } = &existing.location {
-            return self
-                .peer_access()?
-                .delete(&existing.owner_user_id, peer_id, request)
-                .await;
-        }
         let key = owner_key(actor, &request.file_id);
         let record = self
             .store

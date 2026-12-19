@@ -1,10 +1,8 @@
 //! Durable file resources owned by Worker Manager.
 mod catalog;
 mod cursor;
-mod peer;
 
 mod reader;
-pub use peer::FilePeerAccess;
 mod service;
 mod upload;
 mod validation;
@@ -35,7 +33,6 @@ pub struct FileContent {
 /// service does not expose database records, OpenDAL operators, or object keys.
 pub struct FileService {
     upload_dir: std::path::PathBuf,
-    peer_access: std::sync::RwLock<Option<Arc<dyn FilePeerAccess>>>,
     store: Arc<dyn FileStore>,
     projects: Option<Arc<dyn ProjectStore>>,
     history: std::sync::OnceLock<Arc<talos_agent_store::WorkerExecutionStore>>,

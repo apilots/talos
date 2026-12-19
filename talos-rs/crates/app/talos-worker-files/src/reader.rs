@@ -58,50 +58,16 @@ impl FileService {
         let info = super::service::file_info(record.clone())?;
         let end = range.end.min(info.size_bytes);
         let start = range.start.min(end);
-        let bytes = match &record.location {
-            talos_store::file::FileLocation::Local {
-                storage_id,
-                object_key,
-            } => {
-                if start == end {
-                    bytes::Bytes::new()
-                } else {
-                    self.operator(storage_id)?
-                        .read_with(object_key)
-                        .range(start..end)
-                        .await
-                        .map_err(|error| opendal_error("read preview range", error))?
-                        .to_bytes()
-                }
-            }
-            talos_store::file::FileLocation::Peer { peer_id } => {
-                if start == end {
-                    bytes::Bytes::new()
-                } else {
-                    let content = self
-                        .peer_access()?
-                        .read_range(
-                            &record.owner_user_id,
-                            peer_id,
-                            talos_types::FileReadRequest {
-                                file_id: file_id.to_owned(),
-                            },
-                            start..end,
-                        )
-                        .await?;
-                    if content.file.file_id != info.file_id
-                        || content.file.scope != info.scope
-                        || content.file.size_bytes != info.size_bytes
-                        || content.bytes.len() as u64 != end - start
-                    {
-                        return Err(TalosError::new(
-                            ErrorCode::Conflict,
-                            "Source file does not match the authorized metadata",
-                        ));
-                    }
-                    content.bytes
-                }
-            }
+        let (storage_id, object_key) = record.local_location()?;
+        let bytes = if start == end {
+            bytes::Bytes::new()
+        } else {
+            self.operator(storage_id)?
+                .read_with(object_key)
+                .range(start..end)
+                .await
+                .map_err(|error| opendal_error("read preview range", error))?
+                .to_bytes()
         };
         Ok(super::FileContent { file: info, bytes })
     }
@@ -172,18 +138,13 @@ impl FileService {
     ) -> TalosResult<u64> {
         let file_id = &record.file_id;
         let expected_size = record.size_bytes.ok_or_else(|| file_not_found(file_id))?;
-        let actual_size = match &record.location {
-            talos_store::file::FileLocation::Local {
-                storage_id,
-                object_key,
-            } => self
-                .operator(storage_id)?
-                .stat(object_key)
-                .await
-                .map_err(|error| opendal_error("stat file object", error))?
-                .content_length(),
-            talos_store::file::FileLocation::Peer { .. } => expected_size,
-        };
+        let (storage_id, object_key) = record.local_location()?;
+        let actual_size = self
+            .operator(storage_id)?
+            .stat(object_key)
+            .await
+            .map_err(|error| opendal_error("stat file object", error))?
+            .content_length();
         self.count_bytes(file_id, actual_size, total_bytes)?;
         if actual_size != expected_size {
             return Err(TalosError::internal(
@@ -250,48 +211,13 @@ impl FileService {
             .mime_type
             .clone()
             .ok_or_else(|| file_not_found(&record.file_id))?;
-        let bytes = match &record.location {
-            talos_store::file::FileLocation::Local {
-                storage_id,
-                object_key,
-            } => self
-                .operator(storage_id)?
-                .read(object_key)
-                .await
-                .map_err(|error| opendal_error("read file object", error))?
-                .to_bytes(),
-            talos_store::file::FileLocation::Peer { peer_id } => {
-                let content = self
-                    .peer_access()?
-                    .read(
-                        &record.owner_user_id,
-                        peer_id,
-                        talos_types::FileReadRequest {
-                            file_id: record.file_id.clone(),
-                        },
-                        self.limits
-                            .max_upload_bytes
-                            .min(self.limits.max_turn_file_bytes),
-                    )
-                    .await?;
-                if content.file.file_id != record.file_id
-                    || content.file.scope
-                        != match &record.project_id {
-                            Some(project_id) => talos_types::FileScope::Project {
-                                project_id: project_id.clone(),
-                            },
-                            None => talos_types::FileScope::Personal,
-                        }
-                    || content.file.size_bytes != expected_size
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Source file does not match the authorized metadata",
-                    ));
-                }
-                content.bytes
-            }
-        };
+        let (storage_id, object_key) = record.local_location()?;
+        let bytes = self
+            .operator(storage_id)?
+            .read(object_key)
+            .await
+            .map_err(|error| opendal_error("read file object", error))?
+            .to_bytes();
         let actual_size = u64::try_from(bytes.len())
             .map_err(|_| attachment_limit_error("file byte count overflow".to_string()))?;
         if actual_size != expected_size {

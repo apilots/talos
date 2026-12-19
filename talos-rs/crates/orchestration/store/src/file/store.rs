@@ -230,7 +230,7 @@ impl FileStore for DatabaseFileStore {
 
     async fn get_file_for_owner(&self, key: &FileOwnerKey) -> TalosResult<Option<FileRecord>> {
         let sql =
-            format!("SELECT {FILE_COLUMNS} FROM files WHERE file_id = ? AND owner_user_id = ?");
+            format!("SELECT {FILE_COLUMNS} FROM files WHERE storage_peer_id IS NULL AND file_id = ? AND owner_user_id = ?");
         Ok(self
             .load_records(
                 sqlx::query(&sql)
@@ -251,7 +251,7 @@ impl FileStore for DatabaseFileStore {
             return Ok(Vec::new());
         }
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE storage_peer_id IS NULL AND owner_user_id = "
         ));
         builder.push_bind(owner_user_id).push(" AND file_id IN (");
         let mut separated = builder.separated(", ");
@@ -265,7 +265,7 @@ impl FileStore for DatabaseFileStore {
     async fn list_files_for_owner(&self, query: FileListQuery) -> TalosResult<Vec<FileRecord>> {
         let limit = validate_positive_limit(query.limit, "file query limit")?;
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE storage_peer_id IS NULL AND owner_user_id = "
         ));
         builder.push_bind(&query.owner_user_id);
         builder.push(" AND status = 'ready'");
@@ -350,7 +350,7 @@ impl FileStore for DatabaseFileStore {
             let result = match metadata_json {
                 Some(metadata_json) => {
                     sqlx::query(
-                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE storage_peer_id IS NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(metadata_json)
                     .bind(update.updated_at)
@@ -361,7 +361,7 @@ impl FileStore for DatabaseFileStore {
                 }
                 None => {
                     sqlx::query(
-                        "UPDATE files SET updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET updated_at = ? WHERE storage_peer_id IS NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(update.updated_at)
                     .bind(&key.file_id)
@@ -399,7 +399,7 @@ impl FileStore for DatabaseFileStore {
     ) -> TalosResult<Option<FileRecord>> {
         with_write_tx(&self.storage, async |transaction| {
             sqlx::query(
-                "UPDATE files SET status = 'deleting', updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                "UPDATE files SET status = 'deleting', updated_at = ? WHERE storage_peer_id IS NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
             )
             .bind(updated_at)
             .bind(&key.file_id)
@@ -456,11 +456,13 @@ impl FileStore for DatabaseFileStore {
     }
 
     async fn count_by_project(&self, project_id: &str) -> TalosResult<u64> {
-        let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM files WHERE project_id = ?")
-            .bind(project_id)
-            .fetch_one(self.storage.pool())
-            .await
-            .map_err(storage_error("count project files"))?;
+        let count = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM files WHERE storage_peer_id IS NULL AND project_id = ?",
+        )
+        .bind(project_id)
+        .fetch_one(self.storage.pool())
+        .await
+        .map_err(storage_error("count project files"))?;
         u64::try_from(count).map_err(|_| TalosError::internal("project file count is negative"))
     }
 
