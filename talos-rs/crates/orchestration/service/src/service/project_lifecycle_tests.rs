@@ -206,7 +206,6 @@ async fn remote_files() -> (
     tempfile::TempDir,
     TalosService,
     Arc<SqliteStorage>,
-    Arc<crate::FileService>,
     Actor,
     String,
 ) {
@@ -219,7 +218,7 @@ async fn remote_files() -> (
         Arc::new(std::sync::RwLock::new(config.clone())),
         Some(home.path().into()),
     )
-    .with_files(Some(catalog.clone()));
+    .with_files(Some(catalog));
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
@@ -229,18 +228,20 @@ async fn remote_files() -> (
         storage.clone(),
     )
     .await;
-    let routes = Arc::new(talos_store::file::FileRoutes::new(&storage));
-    let service = service.with_file_routes(routes);
     let actor = Actor::regular("member-user");
     let remote = registered_node(&service, &actor).await;
 
-    (home, service, storage, catalog, actor, remote)
+    (home, service, storage, actor, remote)
 }
 
 #[tokio::test]
 async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty() {
-    let (home, service, storage, _, actor, remote) = remote_files().await;
-    let routes = talos_store::file::FileRoutes::new(&storage);
+    let (home, service, storage, mut actor, remote) = remote_files().await;
+    actor.selected_computer = Some(remote.clone());
+    sqlx::query("DROP TABLE file_routes")
+        .execute(storage.pool())
+        .await
+        .unwrap();
     let projects = StorageProjectStore::new(storage).await.unwrap();
     let project = projects
         .create_project_on_node("remote", home.path(), &actor.user_id, &remote)
@@ -266,13 +267,6 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         .await
         .unwrap()
         .file;
-    assert_eq!(
-        routes
-            .owner(&actor.user_id, &uploaded.file_id)
-            .await
-            .unwrap(),
-        Some(remote)
-    );
     let page = service
         .files
         .list(
@@ -300,8 +294,9 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
 }
 
 #[tokio::test]
-async fn session_library_merges_only_referenced_files_across_managers_before_paging() {
-    let (home, service, storage, catalog, actor, remote) = remote_files().await;
+async fn session_library_and_file_operations_ignore_foreign_routes() {
+    use talos_types::*;
+    let (home, service, storage, actor, remote) = remote_files().await;
     let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     let mut row = crate::test_support::test_session_record("library");
     row.user_id = actor.user_id.clone();
@@ -330,31 +325,13 @@ async fn session_library_merges_only_referenced_files_across_managers_before_pag
         .await
         .unwrap()
         .file;
-    let scope = agent_protocol::TurnFileScope {
-        owner_user_id: actor.user_id.clone(),
-        project_id: None,
-    };
-    for (source, target) in [("embedded", &foreign), (remote.as_str(), &local)] {
-        let ids = std::slice::from_ref(&target.file_id);
-        let items = service
-            .files
-            .read_attachments_from(source, &scope, ids)
-            .await
-            .unwrap();
-        assert_eq!(items[0].bytes, Bytes::from_static(b"# hello"));
-        assert!(service
-            .files
-            .read_attachments_from(
-                source,
-                &agent_protocol::TurnFileScope {
-                    owner_user_id: "other".into(),
-                    project_id: None,
-                },
-                ids
-            )
-            .await
-            .is_err());
-    }
+    sqlx::query("INSERT INTO file_routes(file_id,owner_user_id,node_id) VALUES (?,?,?)")
+        .bind(&foreign.file_id)
+        .bind(&actor.user_id)
+        .bind(&remote)
+        .execute(storage.pool())
+        .await
+        .unwrap();
     let history = talos_agent_store::WorkerExecutionStore::open(&home.path().join("empty.sqlite"))
         .await
         .unwrap();
@@ -378,27 +355,82 @@ async fn session_library_merges_only_referenced_files_across_managers_before_pag
         service.files.list(&actor, personal).await.unwrap().data,
         vec![local.clone()]
     );
+    let id = foreign.file_id.clone();
+    let mut embedded = actor.clone();
+    embedded.selected_computer = Some("embedded".into());
+    for (target, file) in [(&embedded, &foreign), (&selected, &local)] {
+        let read = FileReadRequest {
+            file_id: file.file_id.clone(),
+        };
+        assert!(service.files.read(target, read.clone()).await.is_err());
+        assert!(service.files.read_content(target, read).await.is_err());
+        assert!(service
+            .files
+            .read_preview_range(target, &file.file_id, 0..2)
+            .await
+            .is_err());
+    }
+    assert!(service
+        .files
+        .update(
+            &embedded,
+            FileUpdateRequest {
+                file_id: id.clone(),
+                tags: Some(vec!["changed".into()]),
+                metadata: None
+            }
+        )
+        .await
+        .is_err());
+    assert!(service
+        .files
+        .delete(
+            &embedded,
+            FileDeleteRequest {
+                file_id: id.clone()
+            }
+        )
+        .await
+        .is_err());
+    let preview = |node_id| FilePreviewPrepareRequest {
+        source: FilePreviewSource::File {
+            file_id: id.clone(),
+            node_id,
+        },
+    };
+    assert!(service
+        .prepare_file_preview(&embedded, preview(None))
+        .await
+        .is_err());
+    assert!(service
+        .prepare_file_preview(&embedded, preview(Some(remote.clone())))
+        .await
+        .is_err());
+    let grant = service
+        .prepare_file_preview(&actor, preview(Some(remote)))
+        .await
+        .unwrap();
+    let part = service
+        .read_file_preview(
+            &embedded,
+            FilePreviewReadRequest {
+                preview_id: grant.preview_id,
+                resource_path: grant.entry_path,
+                offset: 2,
+                limit: 3,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(part.data.as_ref(), b"hel");
     assert_eq!(
         service
             .files
-            .read(
-                &selected,
-                talos_types::FileReadRequest {
-                    file_id: local.file_id.clone()
-                }
-            )
+            .read(&selected, FileReadRequest { file_id: id })
             .await
             .unwrap()
             .file,
-        local
-    );
-    catalog.upload(&actor, request, body()).await.unwrap();
-    assert_eq!(
-        talos_store::file::FileRoutes::new(&storage)
-            .owner(&actor.user_id, &foreign.file_id)
-            .await
-            .unwrap(),
-        Some(remote)
+        foreign
     );
     let payload = serde_json::json!({"type":"messageBlockCompleted","data":{"block":{"content":{"type":"userContent","data":[{"fileId":foreign.file_id},{"fileId":local.file_id}]}}}});
     sqlx::query("INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES ('library','turn',1,1,1,?)")
@@ -416,15 +448,6 @@ async fn session_library_merges_only_referenced_files_across_managers_before_pag
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
     let first = service.files.list(&actor, page(None)).await.unwrap();
-    assert!(first.next_cursor.is_some());
-    let second = service
-        .files
-        .list(&actor, page(first.next_cursor))
-        .await
-        .unwrap();
-    assert!(second.next_cursor.is_none());
-    let mut expected = [foreign, local];
-    expected.sort_by(|a, b| (b.created_at, &b.file_id).cmp(&(a.created_at, &a.file_id)));
-    assert_eq!(first.data, expected[..1]);
-    assert_eq!(second.data, expected[1..]);
+    assert_eq!(first.data, vec![local]);
+    assert!(first.next_cursor.is_none());
 }

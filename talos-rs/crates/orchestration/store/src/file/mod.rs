@@ -1,5 +1,3 @@
-mod routes;
-pub use routes::FileRoutes;
 mod store;
 mod types;
 

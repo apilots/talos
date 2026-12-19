@@ -47,16 +47,20 @@ impl TalosService {
         actor: &Actor,
         request: FilePreviewPrepareRequest,
     ) -> TalosResult<FilePreviewDescriptor> {
+        let mut target = actor.clone();
         let mut _admission = None;
         let (source, entry_path, metadata, worker) = match request.source {
             FilePreviewSource::File { file_id, node_id } => {
-                let mut target = actor.clone();
-                if target.selected_computer.is_none() {
-                    target.selected_computer = node_id;
+                if let Some(node) = node_id {
+                    if !actor.matches_selected_computer(&node) {
+                        return Err(preview_not_found());
+                    }
+                    target.selected_computer = Some(node);
                 }
-                let owner = self.files.owner(&target, &file_id).await?;
+                let owner = self.files.selected(&target).await?;
+                target.selected_computer = Some(owner.clone());
+                let actor = &target;
                 let file = self.files.read_at(actor, &owner, &file_id).await?;
-                self.files.record(actor, &file_id, &owner).await?;
                 let metadata = FilePreviewMetadata {
                     name: file.original_filename,
                     mime_type: file.mime_type,
@@ -110,6 +114,7 @@ impl TalosService {
             }
             FilePreviewSource::SessionPath { session_id, path } => {
                 let session = self.access.load_session(actor, &session_id).await?;
+                target.selected_computer = Some(session.execution_node_id.clone());
                 let (admission, environment) = self
                     .active_worker_environment(actor, Some(&session.execution_node_id))
                     .await?;
@@ -203,7 +208,7 @@ impl TalosService {
             expires_at: chrono::Utc::now().timestamp() + PREVIEW_LIFETIME_SECONDS,
         };
         let mut grant = PreviewGrant {
-            actor: actor.clone(),
+            actor: target,
             descriptor: descriptor.clone(),
             source,
             worker,

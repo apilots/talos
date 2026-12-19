@@ -16,13 +16,19 @@ pub struct FileGateway {
     pub(super) limits: talos_config::FileStorageLimits,
     pub(super) access: ResourceAccessService,
     pub(super) nodes: crate::ProductNodeAccess,
-    pub(super) routes: Option<Arc<talos_store::file::FileRoutes>>,
 }
 
 fn unavailable() -> TalosError {
     TalosError::new(
         ErrorCode::ServiceUnavailable,
         "The file's Computer is unavailable.",
+    )
+}
+
+fn limit_error() -> TalosError {
+    TalosError::new(
+        ErrorCode::AttachmentLimitExceeded,
+        "Turn files exceed the byte limit.",
     )
 }
 
@@ -60,7 +66,7 @@ impl FileGateway {
         request: FileUploadRequest,
         mut body: FileByteStream,
     ) -> TalosResult<FileUploadResponse> {
-        let node = self.destination(actor, &request.scope).await?;
+        let node = self.destination(actor, Some(&request.scope), None).await?;
         if node == "embedded" {
             return self.embedded()?.upload(actor, request, body).await;
         }
@@ -102,7 +108,6 @@ impl FileGateway {
             .await;
         transfer?;
         let file = finish?.file.ok_or_else(unavailable)?;
-        self.record(actor, &file.file_id, &node).await?;
         Ok(FileUploadResponse { file })
     }
 
@@ -111,51 +116,22 @@ impl FileGateway {
         actor: &Actor,
         request: FileListRequest,
     ) -> TalosResult<FileListResponse> {
-        let targets = self.list_targets(actor, &request).await?;
-        let single = targets.len() == 1;
-        let mut data = Vec::new();
-        let mut more = false;
-        let limit = FileService::list_limit(&request)?;
-        for (node, references) in targets {
-            let page = if node == "embedded" {
-                let ids = (!references.is_empty()).then(|| references.into_iter().collect());
-                self.embedded()?
-                    .list_with_references(actor, request.clone(), ids)
-                    .await?
-            } else {
-                self.remote(actor, &node)
-                    .await?
-                    .list_files(
-                        context(actor),
-                        ManagedFileQuery {
-                            request: request.clone(),
-                            references,
-                        },
-                    )
-                    .await?
-            };
-            if node != "embedded" {
-                self.routes
-                    .as_ref()
-                    .ok_or_else(unavailable)?
-                    .record_page(&actor.user_id, &page.data, &node)
-                    .await?;
-            }
-            if single {
-                return Ok(page);
-            }
-            more |= page.next_cursor.is_some();
-            data.extend(page.data);
-            data.sort_by(|a, b| (b.created_at, &b.file_id).cmp(&(a.created_at, &a.file_id)));
-            more |= data.len() > limit;
-            data.truncate(limit);
+        let node = self
+            .destination(actor, request.scope.as_ref(), request.session_id.as_deref())
+            .await?;
+        if node == "embedded" {
+            return self.embedded()?.list(actor, request).await;
         }
-        let next_cursor = if more {
-            data.last().map(FileService::list_cursor).transpose()?
-        } else {
-            None
-        };
-        Ok(FileListResponse { data, next_cursor })
+        self.remote(actor, &node)
+            .await?
+            .list_files(
+                context(actor),
+                ManagedFileQuery {
+                    request,
+                    references: Vec::new(),
+                },
+            )
+            .await
     }
 
     pub(super) async fn read_at(
@@ -186,7 +162,7 @@ impl FileGateway {
         actor: &Actor,
         request: FileReadRequest,
     ) -> TalosResult<FileReadResponse> {
-        let node = self.owner(actor, &request.file_id).await?;
+        let node = self.selected(actor).await?;
         Ok(FileReadResponse {
             file: self.read_at(actor, &node, &request.file_id).await?,
         })
@@ -197,7 +173,7 @@ impl FileGateway {
         actor: &Actor,
         request: FileUpdateRequest,
     ) -> TalosResult<FileUpdateResponse> {
-        let node = self.owner(actor, &request.file_id).await?;
+        let node = self.selected(actor).await?;
         if node == "embedded" {
             return self.embedded()?.update(actor, request).await;
         }
@@ -215,20 +191,14 @@ impl FileGateway {
         actor: &Actor,
         request: FileDeleteRequest,
     ) -> TalosResult<FileDeleteResponse> {
-        let node = self.owner(actor, &request.file_id).await?;
+        let node = self.selected(actor).await?;
         if node == "embedded" {
             return self.embedded()?.delete(actor, request).await;
         }
-        let id = request.file_id.clone();
-        let result = self
-            .remote(actor, &node)
+        self.remote(actor, &node)
             .await?
             .delete_file(context(actor), request)
-            .await?;
-        if let Some(routes) = &self.routes {
-            routes.remove(&actor.user_id, &id, &node).await?;
-        }
-        Ok(result)
+            .await
     }
 
     pub async fn ensure_project_has_no_files(
@@ -237,12 +207,12 @@ impl FileGateway {
         project_id: &str,
     ) -> TalosResult<()> {
         let project = self.access.get_project(actor, project_id).await?;
-        let node = self.catalog(actor, project.execution_node_id).await?;
-        if let Some(local) = &self.local {
-            local.ensure_project_has_no_files(project_id).await?;
-        }
+        let node = self.authorized(actor, project.execution_node_id).await?;
         if node == "embedded" {
-            return Ok(());
+            return self
+                .embedded()?
+                .ensure_project_has_no_files(project_id)
+                .await;
         }
         self.remote(actor, &node)
             .await?
@@ -261,7 +231,7 @@ impl FileGateway {
         id: &str,
         range: Range<u64>,
     ) -> TalosResult<FileContent> {
-        let node = self.owner(actor, id).await?;
+        let node = self.selected(actor).await?;
         if node == "embedded" {
             return self.embedded()?.read_preview_range(actor, id, range).await;
         }
@@ -304,7 +274,7 @@ impl FileGateway {
         actor: &Actor,
         request: FileReadRequest,
     ) -> TalosResult<FileContent> {
-        let node = self.owner(actor, &request.file_id).await?;
+        let node = self.selected(actor).await?;
 
         if node == "embedded" {
             return self.embedded()?.read_content(actor, request).await;
@@ -329,7 +299,7 @@ impl FileGateway {
                 .max_turn_file_bytes
                 .min(self.limits.max_upload_bytes)
         {
-            return Err(attachments::limit_error());
+            return Err(limit_error());
         }
         if first.bytes.len() as u64 == file.size_bytes {
             return Ok(first);

@@ -20,6 +20,12 @@ macro_rules! read_target {
     ($req:expr, opt_node_id) => {
         $req.node_id.as_deref()
     };
+    ($req:expr, preview_source) => {
+        match &$req.source {
+            talos_types::FilePreviewSource::File { node_id, .. } => node_id.as_deref(),
+            talos_types::FilePreviewSource::SessionPath { .. } => None,
+        }
+    };
     ($req:expr, none) => {{
         let _ = $req;
         None
@@ -35,6 +41,14 @@ macro_rules! bind_target {
     };
     ($req:expr, $target_val:expr, $alias:expr, opt_node_id) => {
         bind_optional_target(&mut $req.node_id, $target_val, $alias)
+    };
+    ($req:expr, $target_val:expr, $alias:expr, preview_source) => {
+        match &mut $req.source {
+            talos_types::FilePreviewSource::File { node_id, .. } => {
+                bind_optional_target(node_id, $target_val, $alias)
+            }
+            talos_types::FilePreviewSource::SessionPath { .. } => Ok(()),
+        }
     };
     ($req:expr, $target_val:expr, $alias:expr, none) => {{
         let _ = $req;

@@ -98,7 +98,6 @@ impl TalosService {
         self.project_metadata_for_client(actor, project).await
     }
     pub async fn delete_project(&self, actor: &Actor, project_id: &str) -> ServiceResult<()> {
-        self.access.get_project(actor, project_id).await?;
         self.files
             .ensure_project_has_no_files(actor, project_id)
             .await?;

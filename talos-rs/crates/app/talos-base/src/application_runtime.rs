@@ -216,9 +216,6 @@ pub(crate) async fn build_application_runtime_with_policy(
             auth_service.clone(),
             user_service,
         )
-        .with_file_routes(Arc::new(talos_store::file::FileRoutes::new(
-            &storage_connection,
-        )))
         .with_node_type(node_type)
         .with_agent_management(agent_catalog),
     );

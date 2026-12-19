@@ -112,11 +112,6 @@ pub struct TalosService {
 }
 
 impl TalosService {
-    pub fn with_file_routes(mut self, routes: Arc<talos_store::file::FileRoutes>) -> Self {
-        Arc::make_mut(&mut self.files).routes = Some(routes);
-        self
-    }
-
     /// Stop product admission and detach independent remote observations without
     /// cancelling their Worker execution. Local delivery remains joined by drain.
     pub fn begin_execution_drain(&self) {
@@ -232,7 +227,6 @@ impl TalosService {
             limits: base_config.storage.files.limits.clone(),
             access: access.clone(),
             nodes: nodes.clone(),
-            routes: None,
         });
         Self {
             product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
