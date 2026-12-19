@@ -1,3 +1,4 @@
+mod account;
 pub(crate) mod configuration;
 mod handle;
 pub(crate) mod prompt;

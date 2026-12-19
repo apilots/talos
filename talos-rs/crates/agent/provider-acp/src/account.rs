@@ -2,10 +2,12 @@
 //! provider-defined strings and diagnostic data stay out of the public response.
 
 use agent_client_protocol::v2::schema;
-use agent_client_protocol::Error;
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{AgentAccountStatus, AgentQuotaMeter, AgentQuotaPool, AgentQuotaPoolState};
+use talos_types::{
+    AgentAccountStatus, AgentAuthenticationState, AgentQuotaMeter, AgentQuotaPool,
+    AgentQuotaPoolState,
+};
 
 use crate::connection::Handle;
 
@@ -17,14 +19,22 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
         ));
     }
     Ok(AgentAccountStatus {
-        authentication: handle.authentication().await.map_err(status_error)?,
+        authentication: handle.authentication().await?.map(project_authentication),
         billing_mode: None,
         quota: handle
             .quota()
-            .await
-            .map_err(status_error)?
+            .await?
             .map(|pools| pools.into_iter().map(project_pool).collect()),
     })
+}
+
+fn project_authentication(state: schema::AuthState) -> AgentAuthenticationState {
+    match state {
+        schema::AuthState::Authenticated => AgentAuthenticationState::Authenticated,
+        schema::AuthState::Unauthenticated => AgentAuthenticationState::Unauthenticated,
+        schema::AuthState::NotRequired => AgentAuthenticationState::NotRequired,
+        _ => AgentAuthenticationState::Unknown,
+    }
 }
 
 fn project_pool(pool: schema::QuotaPool) -> AgentQuotaPool {
@@ -51,8 +61,4 @@ fn project_pool(pool: schema::QuotaPool) -> AgentQuotaPool {
             })
             .collect(),
     }
-}
-
-fn status_error(error: Error) -> TalosError {
-    crate::sdk_error(Error::new(error.code, "Account status request failed"))
 }

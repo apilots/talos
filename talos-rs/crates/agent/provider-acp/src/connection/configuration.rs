@@ -4,7 +4,6 @@ use std::path::Path;
 use agent_client_protocol::v2::schema;
 use agent_client_protocol::{Agent, Error};
 use talos_agent::AgentResult;
-use talos_types::AgentAuthenticationState;
 use tokio::sync::oneshot;
 
 use super::{await_ready, Handle, NativeSession, Peer, Session};
@@ -17,57 +16,6 @@ pub(crate) enum OptionDiscovery<F> {
 }
 
 impl Handle {
-    pub(crate) async fn authentication(&self) -> Result<Option<AgentAuthenticationState>, Error> {
-        macro_rules! state {
-            ($value:expr, $ns:ident) => {
-                match $value {
-                    $ns::AuthState::Authenticated => AgentAuthenticationState::Authenticated,
-                    $ns::AuthState::Unauthenticated => AgentAuthenticationState::Unauthenticated,
-                    $ns::AuthState::NotRequired => AgentAuthenticationState::NotRequired,
-                    _ => AgentAuthenticationState::Unknown,
-                }
-            };
-        }
-        match &self.peer {
-            Peer::V1(peer) if peer.capabilities.auth.status.is_some() => {
-                use agent_client_protocol::v1::schema as api;
-                let response = peer
-                    .connection
-                    .send_request(api::AuthStatusRequest::new())
-                    .block_task()
-                    .await?;
-                Ok(Some(state!(response.state, api)))
-            }
-            Peer::V2(connection, init)
-                if init
-                    .capabilities
-                    .auth
-                    .as_ref()
-                    .is_some_and(|a| a.status.is_some()) =>
-            {
-                let response = connection
-                    .send_request_to(Agent, schema::AuthStatusRequest::new())
-                    .block_task()
-                    .await?;
-                Ok(Some(state!(response.state, schema)))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    pub(crate) async fn quota(&self) -> Result<Option<Vec<schema::QuotaPool>>, Error> {
-        match &self.peer {
-            Peer::V2(connection, init) if init.capabilities.quota.is_some() => {
-                let response = connection
-                    .send_request_to(Agent, schema::QuotaStatusRequest::new())
-                    .block_task()
-                    .await?;
-                Ok(Some(response.pools))
-            }
-            _ => Ok(None),
-        }
-    }
-
     pub(crate) async fn discover_options<'a>(
         &'a self,
         cwd: &'a Path,
