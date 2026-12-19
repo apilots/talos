@@ -89,18 +89,21 @@ impl TalosService {
         }
         Ok(())
     }
-    async fn validate_agent_avatar(&self, actor: &Actor, avatar: &AgentAvatar) -> TalosResult<()> {
+    async fn validate_agent_avatar(
+        environment: &dyn agent_protocol::WorkerEnvironment,
+        actor: &Actor,
+        avatar: &AgentAvatar,
+    ) -> TalosResult<()> {
         if let AgentAvatar::Image { file_id } = avatar {
-            let file = self
-                .files
-                .read(
-                    actor,
+            let file = environment
+                .read_file(
+                    crate::access::worker_environment_context(actor),
                     FileReadRequest {
                         file_id: file_id.clone(),
                     },
                 )
                 .await?;
-            if !file.file.mime_type.starts_with("image/") {
+            if file.file_id != *file_id || !file.mime_type.starts_with("image/") {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
                     "Agent avatar must reference an authorized image file.",
@@ -147,9 +150,9 @@ impl TalosService {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
-        self.validate_agent_avatar(actor, &request.avatar).await?;
         let (_admission, _inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
+        Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         let catalog = self.agent_metadata_store()?;
         if let Some(record) = catalog.read(&actor.user_id, &local).await? {
             let definition = environment
@@ -215,9 +218,9 @@ impl TalosService {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
-        self.validate_agent_avatar(actor, &request.avatar).await?;
         let (_admission, _inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
+        Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         let catalog = self.agent_metadata_store()?;
         let previous = catalog.read(&actor.user_id, &local).await?;
         if previous

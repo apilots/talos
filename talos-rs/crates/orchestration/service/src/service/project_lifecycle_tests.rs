@@ -59,7 +59,11 @@ async fn assert_project_deletion(
     service.delete_project(actor, project_id).await.unwrap();
 }
 
-async fn registered_node(service: &TalosService, actor: &Actor) -> String {
+pub(super) async fn registered_node(
+    service: &TalosService,
+    actor: &Actor,
+    node_type: talos_types::NodeType,
+) -> String {
     let registered = service
         .nodes
         .create_node(
@@ -90,7 +94,7 @@ async fn registered_node(service: &TalosService, actor: &Actor) -> String {
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                node_type: talos_types::NodeType::Managed,
+                node_type,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),
@@ -116,7 +120,7 @@ async fn offline_project_keeps_metadata_until_worker_confirms_no_files() {
     let projects = StorageProjectStore::new(storage).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
-    let remote = registered_node(&service, &actor).await;
+    let remote = registered_node(&service, &actor, talos_types::NodeType::Managed).await;
     for node in ["embedded", remote.as_str()] {
         // Ownership is registered, while no execution transport or directory is available.
         let project = projects
@@ -234,7 +238,7 @@ async fn remote_files() -> (
     )
     .await;
     let actor = Actor::regular("member-user");
-    let remote = registered_node(&service, &actor).await;
+    let remote = registered_node(&service, &actor, talos_types::NodeType::Managed).await;
 
     (home, service, storage, actor, remote)
 }

@@ -178,3 +178,122 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         }
     }
 }
+
+#[tokio::test]
+async fn agent_avatar_create_and_update_use_the_definition_worker() {
+    use talos_types::{AgentCreateRequest, AgentUpdateRequest, FileScope, FileUploadRequest};
+    use talos_worker::{
+        manager::files::{FileService, InvocationFiles},
+        TalosWorker, TalosWorkerResources,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let mut config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
+    config.apply_derived_paths();
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    let mut value = serde_json::to_value(&config).unwrap();
+    value["logging"].as_object_mut().unwrap().remove("file");
+    value["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
+    let files = FileService::open_standalone(&config).await.unwrap();
+    let worker = TalosWorker::build(
+        config.clone(),
+        TalosWorkerResources {
+            attachment_reader: files.clone(),
+            tool_image_store: InvocationFiles::for_worker(files.clone()),
+            session_owner: None,
+        },
+    )
+    .await
+    .unwrap()
+    .with_files(files.clone())
+    .unwrap();
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        crate::test_support::with_worker_environment(
+            Arc::new(TestAgentCoordinator {}),
+            worker.environment(),
+        ),
+        config,
+        None,
+        storage.clone(),
+    )
+    .await;
+    let service = service.with_agent_management(Arc::new(StorageAgentMetadataStore::new(storage)));
+    let actor = Actor::regular("member-user");
+    let image = || FileUploadRequest {
+        filename: "avatar.png".into(),
+        scope: FileScope::Personal,
+        tags: vec![],
+        metadata: Default::default(),
+    };
+    let body = || -> crate::FileByteStream {
+        Box::pin(stream::iter([Ok(Bytes::from_static(
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+        ))]))
+    };
+    let embedded = service
+        .files
+        .upload(&actor, image(), body())
+        .await
+        .unwrap()
+        .file;
+    let remote = files.upload(&actor, image(), body()).await.unwrap().file;
+    for (kind, id) in [
+        (NodeType::Personal, "designer"),
+        (NodeType::Managed, "reviewer"),
+    ] {
+        let node_id = super::project_lifecycle_tests::registered_node(&service, &actor, kind).await;
+        let local_avatar = AgentAvatar::Image {
+            file_id: embedded.file_id.clone(),
+        };
+        let remote_avatar = AgentAvatar::Image {
+            file_id: remote.file_id.clone(),
+        };
+        let mut create = AgentCreateRequest {
+            agent_ref: AgentRef {
+                node_id,
+                agent_id: id.into(),
+            },
+            name: id.into(),
+            enabled: true,
+            description: String::new(),
+            provider_kind: AgentProviderKind::Kernel,
+            avatar: local_avatar.clone(),
+            model_selection: None,
+        };
+        assert!(service
+            .create_agent(&actor, create.clone())
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ResourceNotFound));
+        create.avatar = remote_avatar.clone();
+        let created = service.create_agent(&actor, create).await.unwrap();
+        let metadata = created.summary.metadata.unwrap();
+        assert_eq!(metadata.avatar, remote_avatar);
+        let mut update = AgentUpdateRequest {
+            agent_ref: created.summary.agent_ref,
+            expected_definition_revision: created.definition.definition_revision,
+            expected_metadata_revision: Some(metadata.metadata_revision),
+            name: format!("{id} updated"),
+            enabled: true,
+            description: String::new(),
+            avatar: local_avatar,
+            model_selection: None,
+        };
+        assert!(service
+            .update_agent(&actor, update.clone())
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ResourceNotFound));
+        update.avatar = remote_avatar.clone();
+        let updated = service.update_agent(&actor, update).await.unwrap();
+        assert_eq!(updated.summary.metadata.unwrap().avatar, remote_avatar);
+    }
+    worker.shutdown().await.unwrap();
+}
