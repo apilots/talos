@@ -19,7 +19,8 @@ pub(super) type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption
 #[derive(Clone)]
 pub(super) struct Route {
     pub(super) work: Option<SessionWork>,
-    pub(super) sender: mpsc::Sender<Incoming>,
+    // Serialize admission across route clones; sending a reserved reply costs no new slot.
+    sender: Arc<Mutex<mpsc::Sender<Incoming>>>,
     pub(super) title: Option<watch::Sender<Option<String>>>,
     pub(super) title_checked: bool,
     pub(super) fallback_title: Option<String>,
@@ -154,7 +155,7 @@ pub(super) fn register(
         id.0.to_string(),
         Route {
             work,
-            sender,
+            sender: Arc::new(Mutex::new(sender)),
             title: None,
             title_checked: false,
             fallback_title: None,
@@ -177,16 +178,24 @@ pub(super) fn reserve_reply(
     id: &schema::SessionId,
 ) -> Result<mpsc::OwnedPermit<Incoming>, Error> {
     let entries = routes.lock().unwrap();
-    let sender = &entries
+    let route = entries
         .get(id.0.as_ref())
-        .ok_or_else(|| Error::invalid_request().data("ACP Session is detached"))?
-        .sender;
-    sender
+        .ok_or_else(|| Error::invalid_request().data("ACP Session is detached"))?;
+    let sender = route.sender.lock().unwrap();
+    let full = || Error::internal_error().data("ACP Session event queue full");
+    let permit = sender
         .clone()
         .try_reserve_owned()
-        .ok()
-        .filter(|_| sender.capacity() >= CONTROL_SLOTS)
-        .ok_or_else(|| Error::internal_error().data("ACP Session event queue full"))
+        .map_err(|err| match err {
+            mpsc::error::TrySendError::Full(_) => full(),
+            mpsc::error::TrySendError::Closed(_) => {
+                Error::invalid_request().data("ACP Session event queue closed")
+            }
+        })?;
+    if sender.capacity() < CONTROL_SLOTS {
+        return Err(full());
+    }
+    Ok(permit)
 }
 
 pub(super) async fn route(
@@ -226,13 +235,14 @@ pub(super) async fn route(
     }
     // Ordered SDK callbacks share one reader. Fail a slow consumer without
     // losing its native attachment or the acknowledgement of cancellation.
-    let sender = route.sender;
-    if sender.capacity() <= CONTROL_SLOTS {
+    let crowded = route.sender.lock().unwrap().capacity() <= CONTROL_SLOTS;
+    if crowded {
         tokio::task::yield_now().await;
     }
     let terminal = matches!(&incoming, Incoming::V1End(_))
         || matches!(&incoming, Incoming::Update(update)
             if matches!(update.as_ref(), schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_))));
+    let sender = route.sender.lock().unwrap();
     let capacity = sender.capacity();
     let dropped = if capacity <= CONTROL_SLOTS && !terminal {
         if capacity == CONTROL_SLOTS {
@@ -245,8 +255,13 @@ pub(super) async fn route(
             .err()
             .map(|error| error.into_inner())
     };
+    drop(sender);
     if let Some(Incoming::Interaction(interaction)) = dropped {
         interaction.cancel()?;
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "routing_tests.rs"]
+mod tests;
