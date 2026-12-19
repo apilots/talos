@@ -61,10 +61,8 @@ impl FileService {
                 talos_types::FileScope::Personal => None,
                 talos_types::FileScope::Project { project_id } => Some(project_id),
             },
-            location: talos_store::file::FileLocation::Local {
-                storage_id: self.default_storage_id.clone(),
-                object_key,
-            },
+            storage_id: self.default_storage_id.clone(),
+            object_key,
             original_filename,
             mime_type: None,
             size_bytes: None,
@@ -79,8 +77,8 @@ impl FileService {
             .ok_or_else(|| TalosError::internal("New file ID is already in use."))?;
         self.store.create_file(record.clone()).await?;
 
-        let operator = self.operator(record.local_location()?.0)?;
-        let mut writer = match operator.writer(record.local_location()?.1).await {
+        let operator = self.operator(&record.storage_id)?;
+        let mut writer = match operator.writer(&record.object_key).await {
             Ok(writer) => writer,
             Err(error) => {
                 return self
@@ -234,8 +232,8 @@ impl FileService {
             }
         }
         if let Err(error) = self
-            .operator(record.local_location()?.0)?
-            .delete(record.local_location()?.1)
+            .operator(&record.storage_id)?
+            .delete(&record.object_key)
             .await
         {
             if cleanup_error.is_none() {

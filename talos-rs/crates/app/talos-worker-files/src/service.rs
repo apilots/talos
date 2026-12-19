@@ -324,8 +324,8 @@ impl FileService {
     }
 
     async fn delete_object_and_record(&self, record: &FileRecord) -> TalosResult<()> {
-        self.operator(record.local_location()?.0)?
-            .delete(record.local_location()?.1)
+        self.operator(&record.storage_id)?
+            .delete(&record.object_key)
             .await
             .map_err(|error| opendal_error("delete file object", error))?;
         self.store.delete_file_record(&record.file_id).await?;

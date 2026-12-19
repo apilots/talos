@@ -234,7 +234,7 @@ async fn pending_legacy_artifact_repair_uses_canonical_waiting_action_after_priv
 #[tokio::test]
 async fn desktop_upgrade_preserves_local_files_for_embedded_worker() {
     use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
-    use talos_store::file::{DatabaseFileStore, FileLocation, FileOwnerKey, FileStore};
+    use talos_store::file::{DatabaseFileStore, FileOwnerKey, FileStore};
 
     let temp = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(temp.path().to_path_buf());
@@ -292,17 +292,14 @@ async fn desktop_upgrade_preserves_local_files_for_embedded_worker() {
         .await
         .unwrap()
         .unwrap();
-    let FileLocation::Local {
-        storage_id,
-        object_key,
-    } = record.location
+    assert_eq!(record.storage_id, "local");
+    assert_eq!(record.object_key, "legacy.txt");
+    let FileStorageBackendConfig::Fs(backend) = &config.storage.files.backends[&record.storage_id]
     else {
-        panic!("legacy Desktop file lost local ownership");
-    };
-    assert_eq!(storage_id, "local");
-    assert_eq!(object_key, "legacy.txt");
-    let FileStorageBackendConfig::Fs(backend) = &config.storage.files.backends[&storage_id] else {
         panic!("expected filesystem backend");
     };
-    assert_eq!(fs::read(backend.root.join(object_key)).unwrap(), b"history");
+    assert_eq!(
+        fs::read(backend.root.join(record.object_key)).unwrap(),
+        b"history"
+    );
 }

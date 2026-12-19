@@ -216,7 +216,7 @@ impl ProjectStore for StorageProjectStore {
             .execute(
                 "DELETE FROM projects WHERE project_id = ?
                   AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)
-                  AND NOT EXISTS (SELECT 1 FROM files WHERE files.project_id = projects.project_id AND files.storage_peer_id IS NULL)",
+                  AND NOT EXISTS (SELECT 1 FROM files WHERE files.project_id = projects.project_id AND files.storage_id IS NOT NULL)",
                 &[project_id],
             )
             .await?;

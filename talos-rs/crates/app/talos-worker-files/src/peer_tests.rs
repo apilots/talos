@@ -17,8 +17,7 @@ async fn legacy_peer_file_is_invisible_and_preserved() {
         .await
         .unwrap()
         .unwrap();
-    let (_, source_key) = record.local_location().unwrap();
-    let source_key = source_key.to_owned();
+    let source_key = record.object_key;
     // Seed the shape persisted by deployed versions for a remote File reference.
     target.storage.execute(
         "INSERT INTO files (file_id, owner_user_id, storage_peer_id, original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at) VALUES (?, ?, 'source-host', ?, ?, ?, 'ready', ?, ?, ?)",

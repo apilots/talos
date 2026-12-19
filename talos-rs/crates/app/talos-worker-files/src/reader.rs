@@ -58,12 +58,11 @@ impl FileService {
         let info = super::service::file_info(record.clone())?;
         let end = range.end.min(info.size_bytes);
         let start = range.start.min(end);
-        let (storage_id, object_key) = record.local_location()?;
         let bytes = if start == end {
             bytes::Bytes::new()
         } else {
-            self.operator(storage_id)?
-                .read_with(object_key)
+            self.operator(&record.storage_id)?
+                .read_with(&record.object_key)
                 .range(start..end)
                 .await
                 .map_err(|error| opendal_error("read preview range", error))?
@@ -117,10 +116,9 @@ impl FileService {
     ) -> TalosResult<u64> {
         let file_id = &record.file_id;
         let expected_size = record.size_bytes.ok_or_else(|| file_not_found(file_id))?;
-        let (storage_id, object_key) = record.local_location()?;
         let actual_size = self
-            .operator(storage_id)?
-            .stat(object_key)
+            .operator(&record.storage_id)?
+            .stat(&record.object_key)
             .await
             .map_err(|error| opendal_error("stat file object", error))?
             .content_length();
@@ -190,10 +188,9 @@ impl FileService {
             .mime_type
             .clone()
             .ok_or_else(|| file_not_found(&record.file_id))?;
-        let (storage_id, object_key) = record.local_location()?;
         let bytes = self
-            .operator(storage_id)?
-            .read(object_key)
+            .operator(&record.storage_id)?
+            .read(&record.object_key)
             .await
             .map_err(|error| opendal_error("read file object", error))?
             .to_bytes();

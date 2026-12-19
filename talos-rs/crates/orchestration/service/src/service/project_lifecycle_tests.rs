@@ -238,10 +238,6 @@ async fn remote_files() -> (
 async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty() {
     let (home, service, storage, mut actor, remote) = remote_files().await;
     actor.selected_computer = Some(remote.clone());
-    sqlx::query("DROP TABLE file_routes")
-        .execute(storage.pool())
-        .await
-        .unwrap();
     let projects = StorageProjectStore::new(storage).await.unwrap();
     let project = projects
         .create_project_on_node("remote", home.path(), &actor.user_id, &remote)
@@ -325,13 +321,6 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
         .await
         .unwrap()
         .file;
-    sqlx::query("INSERT INTO file_routes(file_id,owner_user_id,node_id) VALUES (?,?,?)")
-        .bind(&foreign.file_id)
-        .bind(&actor.user_id)
-        .bind(&remote)
-        .execute(storage.pool())
-        .await
-        .unwrap();
     let history = talos_agent_store::WorkerExecutionStore::open(&home.path().join("empty.sqlite"))
         .await
         .unwrap();

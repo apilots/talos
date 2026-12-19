@@ -93,9 +93,7 @@ async fn personal_startup_preserves_live_upload_and_recovers_interrupted_upload(
             panic!("expected one upload")
         };
         assert_eq!(record.original_filename, name);
-        let path = home
-            .join("objects")
-            .join(record.local_location().unwrap().1);
+        let path = home.join("objects").join(&record.object_key);
         assert!(fs::read(&path).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
         path
     };

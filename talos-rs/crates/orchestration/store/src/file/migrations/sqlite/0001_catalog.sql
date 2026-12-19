@@ -1,13 +1,11 @@
 -- Standalone Worker catalog; project visibility is authorized by the gateway.
 CREATE TABLE files (
     file_id TEXT PRIMARY KEY NOT NULL, owner_user_id TEXT NOT NULL, project_id TEXT,
-    storage_id TEXT, object_key TEXT, storage_peer_id TEXT,
+    storage_id TEXT NOT NULL, object_key TEXT NOT NULL,
     original_filename TEXT NOT NULL, mime_type TEXT, size_bytes INTEGER,
     status TEXT NOT NULL CHECK(status IN ('uploading', 'ready', 'deleting')),
     metadata_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
     UNIQUE(storage_id, object_key),
-    CHECK((storage_peer_id IS NULL AND storage_id IS NOT NULL AND object_key IS NOT NULL)
-       OR (length(storage_peer_id) > 0 AND storage_id IS NULL AND object_key IS NULL AND status = 'ready')),
     CHECK((status = 'uploading' AND mime_type IS NULL AND size_bytes IS NULL)
        OR (status IN ('ready', 'deleting') AND mime_type IS NOT NULL AND size_bytes IS NOT NULL))
 );
