@@ -1,6 +1,6 @@
 //! Project prompt events and settle Talos input deliveries.
 use super::*;
-use crate::connection::prompt::{permission_update, Event, Submission};
+use crate::connection::prompt::{permission_update, settled, Event, Submission};
 use crate::interaction;
 use talos_agent_api::AgentPendingInput;
 use talos_run_control::Cancellation;
@@ -182,35 +182,70 @@ impl AcpSession {
                 }
                 delivery = turn.input.receive(), if accept_input => {
                     let Some(delivery) = delivery else { input_open = false; continue };
-                    if !live.connection.capabilities().dynamic_input {
-                        delivery.reject(TalosError::new(ErrorCode::InvalidRequest, "This ACP Agent does not support mid-Turn input"));
-                        continue;
-                    }
-                    if let Err(error) = live.prompt.check_steering() { delivery.reject(error); continue; }
-                    let blocks = prompt::user_input(delivery.input(), &turn.context, &self.provider.attachment_reader, &live.connection.prompt_capabilities()).await;
-                    let blocks = match blocks {
-                        Ok(blocks) => blocks,
-                        Err(error) => { delivery.reject(error); continue; }
-                    };
-                    // Attachment reads may have allowed the last response to queue.
-                    // Observe it in order before deciding whether another submit is legal.
-                    while let Some(event) = live.prompt.try_next(&mut live.native) {
-                        match self.receive(live, foreground, turn, event).await {
-                            Ok(None) => (),
-                            Ok(Some(result)) => { delivery.reject(busy()); return Ok(result); }
-                            Err(error) => { delivery.reject(error.clone()); return Err(error); }
-                        }
-                    }
-                    if cancel_sent || self.is_cancelled(&turn.control) { delivery.reject(crate::cancelled()); continue; }
-                    if let Err(error) = live.prompt.check_steering() { delivery.reject(error); continue; }
-                    match live.submit(blocks) {
-                        Ok(Submission::Accepted) => delivery.accept(),
-                        Ok(Submission::AwaitingAck) => foreground.delivery = Some(delivery),
-                        Err(error) => { delivery.reject(error.clone()); return Err(error); }
+                    if let Some(result) = self.handle_dynamic_input(live, foreground, turn, delivery).await? {
+                        return Ok(result);
                     }
                 }
             }
         }
+    }
+
+    async fn handle_dynamic_input(
+        &self,
+        live: &mut LiveSession,
+        foreground: &mut Foreground,
+        turn: &SessionTurnParams,
+        delivery: SessionTurnInputDelivery,
+    ) -> AgentResult<Option<SessionTurnResult>> {
+        if !live.connection.capabilities().dynamic_input {
+            delivery.reject(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "This ACP Agent does not support mid-Turn input",
+            ));
+            return Ok(None);
+        }
+        let blocks = match prompt::user_input(
+            delivery.input(),
+            &turn.context,
+            &self.provider.attachment_reader,
+            &live.connection.prompt_capabilities(),
+        )
+        .await
+        {
+            Ok(blocks) => blocks,
+            Err(error) => {
+                delivery.reject(error);
+                return Ok(None);
+            }
+        };
+        // Attachment reads may have allowed the last response to queue.
+        while let Some(event) = live.prompt.try_next(&mut live.native) {
+            match self.receive(live, foreground, turn, event).await {
+                Ok(None) => (),
+                Ok(Some(result)) => {
+                    delivery.reject(settled());
+                    return Ok(Some(result));
+                }
+                Err(error) => {
+                    delivery.reject(error.clone());
+                    return Err(error);
+                }
+            }
+        }
+        // A failure before admission belongs to this delivery, not to earlier work.
+        let submission = if self.is_cancelled(&turn.control) {
+            Err(crate::cancelled())
+        } else {
+            live.prompt
+                .check_steering()
+                .and_then(|()| live.submit(blocks))
+        };
+        match submission {
+            Ok(Submission::Accepted) => delivery.accept(),
+            Ok(Submission::AwaitingAck) => foreground.delivery = Some(delivery),
+            Err(error) => delivery.reject(error),
+        }
+        Ok(None)
     }
 
     async fn receive(
