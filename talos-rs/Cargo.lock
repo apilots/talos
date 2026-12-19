@@ -6291,8 +6291,10 @@ dependencies = [
 name = "talos-agent-provider-codex"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
+ "talos-agent",
  "talos-agent-provider-acp",
  "talos-error",
+ "talos-types",
 ]
 
 [[package]]

@@ -9,35 +9,14 @@ use sha2::{Digest, Sha256};
 use talos_config::ReasoningEffort;
 use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ReasoningReset};
 
-use crate::inspect::ModelThoughtCapability;
-
 const THOUGHT_CACHE_CAPACITY: u64 = 512;
 
+/// Per-model reasoning capabilities observed from ACP `thought_level` options.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ObservedThought {
-    pub(crate) efforts: Vec<ReasoningEffort>,
-    pub(crate) current: Option<ReasoningEffort>,
-    pub(crate) reset: Option<ReasoningReset>,
-}
-
-impl From<ObservedThought> for ModelThoughtCapability {
-    fn from(value: ObservedThought) -> Self {
-        Self {
-            efforts: value.efforts,
-            current: value.current,
-            reset: value.reset,
-        }
-    }
-}
-
-impl From<ModelThoughtCapability> for ObservedThought {
-    fn from(value: ModelThoughtCapability) -> Self {
-        Self {
-            efforts: value.efforts,
-            current: value.current,
-            reset: value.reset,
-        }
-    }
+pub struct ObservedThought {
+    pub efforts: Vec<ReasoningEffort>,
+    pub current: Option<ReasoningEffort>,
+    pub reset: Option<ReasoningReset>,
 }
 
 static THOUGHT_CACHE: LazyLock<Cache<([u8; 32], String), ObservedThought>> = LazyLock::new(|| {
@@ -65,7 +44,7 @@ pub(super) fn reset_choice(option: &AgentConfigOption) -> Option<&AgentConfigCho
         .find(|c| matches!(c.value.as_str(), "off" | "none" | "default"))
 }
 
-fn active_model_id(options: &[AgentConfigOption]) -> Option<&str> {
+pub(crate) fn active_model_id(options: &[AgentConfigOption]) -> Option<&str> {
     let mut models = options
         .iter()
         .filter(|o| o.category.as_deref() == Some("model"));
@@ -129,11 +108,11 @@ fn record_observed_with_scope(scope: [u8; 32], options: &[AgentConfigOption]) {
 
 pub(crate) fn record_discovered_thoughts(
     scope: [u8; 32],
-    thoughts: BTreeMap<String, ModelThoughtCapability>,
+    thoughts: BTreeMap<String, ObservedThought>,
 ) {
-    for (key, capability) in thoughts {
-        if !key.is_empty() {
-            THOUGHT_CACHE.insert((scope, key), capability.into());
+    for (model_id, capability) in thoughts {
+        if !model_id.is_empty() {
+            THOUGHT_CACHE.insert((scope, model_id), capability);
         }
     }
 }
@@ -160,32 +139,47 @@ pub(crate) fn hydrate_from_catalog(scope: [u8; 32], models: &[talos_types::Model
     }
 }
 
+fn project_model_thought(
+    provider_id: &str,
+    mut model: talos_config::ProviderModelConfig,
+    observed: Option<ObservedThought>,
+) -> talos_types::ModelInfo {
+    let (reset, default_effort) = match observed {
+        Some(obs) => {
+            model.reasoning = !obs.efforts.is_empty();
+            model.reasoning_efforts = Some(obs.efforts);
+            model.reasoning_effort = obs.current.unwrap_or_default();
+            let default_effort = if !model.reasoning
+                || matches!(
+                    obs.reset,
+                    Some(ReasoningReset::Inherit | ReasoningReset::Off)
+                ) {
+                None
+            } else {
+                obs.current
+            };
+            (obs.reset, default_effort)
+        }
+        None => {
+            model.reasoning = false;
+            model.reasoning_efforts = Some(Vec::new());
+            (Some(ReasoningReset::Inherit), None)
+        }
+    };
+    let mut info = talos_types::ModelInfo::from_provider_model(provider_id, model);
+    info.reasoning_reset = reset;
+    info.selection_capabilities.default_reasoning_effort = default_effort;
+    info
+}
+
 pub(crate) fn apply_cached_thoughts(scope: [u8; 32], models: &mut [talos_types::ModelInfo]) {
     for info in models {
-        let observed = THOUGHT_CACHE
-            .get(&(scope, info.model.id.clone()))
-            .or_else(|| THOUGHT_CACHE.get(&(scope, info.model.name.clone())));
-        let Some(obs) = observed else {
+        let Some(obs) = THOUGHT_CACHE.get(&(scope, info.model.id.clone())) else {
             continue;
         };
-        let mut model = info.model.clone();
-        model.reasoning = !obs.efforts.is_empty();
-        model.reasoning_efforts = Some(obs.efforts);
-        model.reasoning_effort = obs.current.unwrap_or_default();
-        let default_effort = if !model.reasoning
-            || matches!(
-                obs.reset,
-                Some(ReasoningReset::Inherit | ReasoningReset::Off)
-            ) {
-            None
-        } else {
-            obs.current
-        };
         let provider_name = info.provider_name.clone();
-        let mut rebuilt = talos_types::ModelInfo::from_provider_model(&info.provider, model);
+        let mut rebuilt = project_model_thought(&info.provider, info.model.clone(), Some(obs));
         rebuilt.provider_name = provider_name;
-        rebuilt.reasoning_reset = obs.reset;
-        rebuilt.selection_capabilities.default_reasoning_effort = default_effort;
         *info = rebuilt;
     }
 }
@@ -239,53 +233,16 @@ pub(crate) fn models_for(
             } else if choice.value.is_empty() {
                 None
             } else {
-                scope.and_then(|hash| {
-                    THOUGHT_CACHE
-                        .get(&(hash, choice.value.clone()))
-                        .or_else(|| THOUGHT_CACHE.get(&(hash, choice.name.clone())))
-                        .or_else(|| {
-                            source.and_then(|prefix| {
-                                choice
-                                    .name
-                                    .strip_prefix(&format!("{prefix}/"))
-                                    .and_then(|short| THOUGHT_CACHE.get(&(hash, short.to_owned())))
-                            })
-                        })
-                })
+                scope.and_then(|hash| THOUGHT_CACHE.get(&(hash, choice.value.clone())))
             };
             let mut model = talos_config::ProviderModelConfig::new(&choice.value);
             model.name = choice.name.clone();
             model.input = input.to_vec();
-            let (reset, default_effort) = match observed {
-                Some(obs) => {
-                    model.reasoning = !obs.efforts.is_empty();
-                    model.reasoning_efforts = Some(obs.efforts);
-                    model.reasoning_effort = obs.current.unwrap_or_default();
-                    let default_effort = if !model.reasoning
-                        || matches!(
-                            obs.reset,
-                            Some(ReasoningReset::Inherit | ReasoningReset::Off)
-                        ) {
-                        None
-                    } else {
-                        obs.current
-                    };
-                    (obs.reset, default_effort)
-                }
-                None => {
-                    model.reasoning = false;
-                    model.reasoning_efforts = Some(Vec::new());
-                    (Some(ReasoningReset::Inherit), None)
-                }
-            };
-            let mut info =
-                talos_types::ModelInfo::from_provider_model(&provider.provider_id, model);
+            let mut info = project_model_thought(&provider.provider_id, model, observed);
             if let Some(name) = source {
                 info.provider_name = Some(name.to_owned());
                 info.model.name = choice.name[name.len() + 1..].to_owned();
             }
-            info.reasoning_reset = reset;
-            info.selection_capabilities.default_reasoning_effort = default_effort;
             info
         })
         .collect();

@@ -59,6 +59,32 @@ impl Session {
         }
     }
 
+    pub(crate) fn close_detached(&self) {
+        match self {
+            Self::V2(session) => session.close().detach(),
+            Self::V1(session) => {
+                if let Some(request) = session.close_request() {
+                    request.detach();
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn set_config_option(
+        &self,
+        request: schema::SetSessionConfigOptionRequest,
+    ) -> Result<Vec<schema::SessionConfigOption>, Error> {
+        match self {
+            Self::V2(session) => session
+                .connection()
+                .send_request_to(Agent, request)
+                .block_task()
+                .await
+                .map(|response| response.config_options),
+            Self::V1(session) => session.set_option(request).await,
+        }
+    }
+
     pub(crate) fn cancel_active_work(&self) -> Result<(), Error> {
         match self {
             Self::V2(session) => session.cancel_active_work(),

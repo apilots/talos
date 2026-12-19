@@ -1,36 +1,51 @@
 import { useTranslation } from "react-i18next";
 import type { AppProtocol } from "@talos/sdk-core";
+import { quotaWindowLabel } from "@/features/agents/quotaFormat";
 
 type AgentAccountStatus = AppProtocol.AgentAccountStatus;
 type AgentQuotaMeter = AppProtocol.AgentQuotaMeter;
 type ModelInfo = AppProtocol.ModelInfo;
 
-function formatResetCountdown(iso: string | null | undefined, zh: boolean): string | null {
+function formatUnit(value: number, unit: "day" | "hour" | "minute", locale: string): string {
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(value);
+}
+
+function formatResetLabel(
+  iso: string | null | undefined,
+  locale: string,
+  t: (k: string, opts?: Record<string, string>) => string,
+): string | null {
   if (!iso) return null;
   const target = Date.parse(iso);
-  if (Number.isNaN(target)) return iso;
+  if (Number.isNaN(target)) return t("resetsIn", { duration: iso });
   const diffMs = target - Date.now();
-  if (diffMs <= 60_000) return zh ? "即将重置" : "soon";
+  if (diffMs <= 0) return null;
+  if (diffMs <= 60_000) return t("resetsSoon");
   const totalMinutes = Math.floor(diffMs / 60_000);
   const days = Math.floor(totalMinutes / (60 * 24));
   const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
   const minutes = totalMinutes % 60;
-  if (days > 0) return zh ? `${days} 天 ${hours} 小时` : `${days}d ${hours}h`;
-  if (hours > 0) return zh ? `${hours} 小时 ${minutes} 分钟` : `${hours}h ${minutes}m`;
-  return zh ? `${minutes} 分钟` : `${minutes}m`;
+  const duration = days > 0
+    ? `${formatUnit(days, "day", locale)} ${formatUnit(hours, "hour", locale)}`
+    : hours > 0
+      ? `${formatUnit(hours, "hour", locale)} ${formatUnit(minutes, "minute", locale)}`
+      : formatUnit(minutes, "minute", locale);
+  return t("resetsIn", { duration });
 }
 
-function formatWindowLabel(raw: string | null | undefined, t: (k: string) => string, zh: boolean): string {
+function formatWindowLabel(
+  raw: string | null | undefined,
+  locale: string,
+  t: (k: string, opts?: Record<string, string>) => string,
+): string {
   const key = (raw ?? "").trim();
   const upper = key.toUpperCase();
   if (key === "weekly" || upper === "P7D" || upper === "P1W") return t("quotaWindow.weekly");
   if (key === "5h" || upper === "PT5H") return t("quotaWindow.5h");
   if (key === "daily" || upper === "P1D") return t("quotaWindow.daily");
   if (key === "monthly" || upper === "P30D" || upper === "P1M") return t("quotaWindow.monthly");
-  const hoursMatch = /^PT(\d+)H$/.exec(upper);
-  if (hoursMatch) return zh ? `${hoursMatch[1]} 小时限额` : `${hoursMatch[1]}-hour limit`;
-  const daysMatch = /^P(\d+)D$/.exec(upper);
-  if (daysMatch) return zh ? `${daysMatch[1]} 天限额` : `${daysMatch[1]}-day limit`;
+  const period = quotaWindowLabel(key, locale);
+  if (period && period !== key) return t("quotaWindow.periodLimit", { period });
   return key;
 }
 
@@ -69,7 +84,7 @@ export function AgentProviderDetailsPanel({
   models: ModelInfo[];
 }) {
   const { t, i18n } = useTranslation("agents");
-  const zh = i18n.language.startsWith("zh");
+  const locale = i18n.language;
   const auth = accountStatus?.authentication ?? null;
   const billing = accountStatus?.billingMode ?? null;
   const rawPools = accountStatus?.quota ?? null;
@@ -115,9 +130,9 @@ export function AgentProviderDetailsPanel({
               )}
               <div className="space-y-2.5">
                 {pool.meters.map((meter, meterIdx) => {
-                  const windowLabel = formatWindowLabel(meter.window, t, zh);
+                  const windowLabel = formatWindowLabel(meter.window, locale, t);
                   const remainingPct = meterRemainingPercent(meter);
-                  const countdown = formatResetCountdown(meter.resetsAt, zh);
+                  const resetLabel = formatResetLabel(meter.resetsAt, locale, t);
                   const barColor = remainingPct === 0
                     ? "bg-danger"
                     : remainingPct !== null && remainingPct < 15
@@ -140,8 +155,8 @@ export function AgentProviderDetailsPanel({
                           <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${remainingPct}%` }} />
                         </div>
                       )}
-                      {countdown && !meter.disabled && (
-                        <p className="text-[11px] text-muted">{t("resetsIn", { duration: countdown })}</p>
+                      {resetLabel && !meter.disabled && (
+                        <p className="text-[11px] text-muted">{resetLabel}</p>
                       )}
                     </div>
                   );

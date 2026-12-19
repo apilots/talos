@@ -443,7 +443,7 @@ impl Peer {
         })
     }
 
-    pub(crate) async fn close(&self, id: &str) -> Result<(), Error> {
+    async fn close(&self, id: &str) -> Result<(), Error> {
         if let Some(request) = self.close_request(id) {
             request.block_task().await?;
         }
@@ -500,12 +500,6 @@ impl Session {
             .await?;
         options(response.config_options)
     }
-}
-
-pub(crate) fn convert_options(
-    raw: Vec<api::SessionConfigOption>,
-) -> Result<Vec<schema::SessionConfigOption>, agent_client_protocol::Error> {
-    options(raw)
 }
 
 fn options(

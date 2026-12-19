@@ -10,26 +10,48 @@ use std::path::Path;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
-use agent_client_protocol::v1::schema as v1;
 use agent_client_protocol::v2::schema as v2;
-use agent_client_protocol::Agent;
 use talos_agent::AgentResult;
-use talos_config::ReasoningEffort;
-use talos_types::{AgentAccountStatus, AgentConfigOption, AgentConfigValue, ReasoningReset};
+use talos_types::{AgentAccountStatus, AgentConfigOption};
 
-use crate::connection::{Handle, Peer};
+use crate::configuration::ObservedThought;
+use crate::connection::{Handle, NativeSession, Session};
 
 const PER_MODEL_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 const TOTAL_PROBE_BUDGET: Duration = Duration::from_secs(25);
 
 pub type InspectFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Per-model reasoning capabilities observed from ACP or an official Provider CLI.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelThoughtCapability {
-    pub efforts: Vec<ReasoningEffort>,
-    pub current: Option<ReasoningEffort>,
-    pub reset: Option<ReasoningReset>,
+struct ProbeSessionGuard(Option<NativeSession>);
+
+impl ProbeSessionGuard {
+    fn session(&self) -> &Session {
+        &self.0.as_ref().expect("active probe session").session
+    }
+
+    async fn close(mut self) {
+        if let Some(native) = self.0.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), native.session.close()).await;
+        }
+    }
+}
+
+impl Drop for ProbeSessionGuard {
+    fn drop(&mut self) {
+        if let Some(native) = self.0.take() {
+            native.session.close_detached();
+        }
+    }
+}
+
+fn verified_thought(
+    projected: &[AgentConfigOption],
+    expected_model_id: &str,
+) -> Option<ObservedThought> {
+    if crate::configuration::active_model_id(projected) != Some(expected_model_id) {
+        return None;
+    }
+    Some(crate::configuration::extract_thought(projected))
 }
 
 /// Read-only context supplied to [`AcpProviderInspector`] implementations.
@@ -79,9 +101,10 @@ impl<'a> AcpInspectContext<'a> {
 
     /// Probe per-model `thought_level` options by opening one short-lived ACP
     /// session, cycling `set_config_option` across candidate models, and closing it.
-    pub async fn probe_model_thoughts(
-        &self,
-    ) -> AgentResult<BTreeMap<String, ModelThoughtCapability>> {
+    pub async fn probe_model_thoughts(&self) -> AgentResult<BTreeMap<String, ObservedThought>> {
+        if !self.handle.can_close_session() {
+            return Ok(BTreeMap::new());
+        }
         let Some(model_option) = self
             .options
             .iter()
@@ -89,10 +112,7 @@ impl<'a> AcpInspectContext<'a> {
         else {
             return Ok(BTreeMap::new());
         };
-        let active_id = match &model_option.current {
-            AgentConfigValue::Id(id) => Some(id.as_str()),
-            _ => None,
-        };
+        let active_id = crate::configuration::active_model_id(self.options);
         let targets: Vec<&str> = model_option
             .choices
             .iter()
@@ -104,96 +124,42 @@ impl<'a> AcpInspectContext<'a> {
         }
 
         let deadline = Instant::now() + TOTAL_PROBE_BUDGET;
+        let Ok(Ok(native)) = tokio::time::timeout(
+            PER_MODEL_PROBE_TIMEOUT,
+            self.handle
+                .create(self.workspace_root, Default::default(), None),
+        )
+        .await
+        else {
+            return Ok(BTreeMap::new());
+        };
+        let guard = ProbeSessionGuard(Some(native));
+        let session = guard.session();
+        let session_id = session.session_id().clone();
         let mut results = BTreeMap::new();
-        match &self.handle.peer {
-            Peer::V1(peer) => {
-                if !peer.can_close() {
-                    return Ok(results);
-                }
-                let opened = tokio::time::timeout(
-                    PER_MODEL_PROBE_TIMEOUT,
-                    peer.connection
-                        .send_request(v1::NewSessionRequest::new(self.workspace_root.to_owned()))
-                        .block_task(),
-                )
-                .await;
-                let Ok(Ok(session)) = opened else {
-                    return Ok(results);
-                };
-                let session_id = session.session_id.0.clone();
-                for model_id in targets {
-                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                        break;
-                    };
-                    let req = v1::SetSessionConfigOptionRequest::new(
-                        session_id.clone(),
-                        model_option.id.clone(),
-                        model_id,
-                    );
-                    let step = tokio::time::timeout(
-                        remaining.min(PER_MODEL_PROBE_TIMEOUT),
-                        peer.connection.send_request(req).block_task(),
-                    )
-                    .await;
-                    if let Ok(Ok(resp)) = step {
-                        if let Ok(v2_opts) = crate::v1::convert_options(resp.config_options) {
-                            if let Ok(projected) = crate::configuration::project(&v2_opts) {
-                                let thought = crate::configuration::extract_thought(&projected);
-                                results.insert(model_id.to_owned(), thought.into());
-                            }
-                        }
+        for model_id in targets {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let req = v2::SetSessionConfigOptionRequest::new(
+                session_id.clone(),
+                model_option.id.clone(),
+                model_id,
+            );
+            let step = tokio::time::timeout(
+                remaining.min(PER_MODEL_PROBE_TIMEOUT),
+                session.set_config_option(req),
+            )
+            .await;
+            if let Ok(Ok(options)) = step {
+                if let Ok(projected) = crate::configuration::project(&options) {
+                    if let Some(thought) = verified_thought(&projected, model_id) {
+                        results.insert(model_id.to_owned(), thought);
                     }
                 }
-                if peer.can_close() {
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(2), peer.close(&session_id)).await;
-                }
-            }
-            Peer::V2(connection, _) => {
-                let opened = tokio::time::timeout(
-                    PER_MODEL_PROBE_TIMEOUT,
-                    connection
-                        .send_request_to(
-                            Agent,
-                            v2::NewSessionRequest::new(self.workspace_root.to_owned()),
-                        )
-                        .block_task(),
-                )
-                .await;
-                let Ok(Ok(session)) = opened else {
-                    return Ok(results);
-                };
-                let session_id = session.session_id.clone();
-                for model_id in targets {
-                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                        break;
-                    };
-                    let req = v2::SetSessionConfigOptionRequest::new(
-                        session_id.clone(),
-                        model_option.id.clone(),
-                        model_id,
-                    );
-                    let step = tokio::time::timeout(
-                        remaining.min(PER_MODEL_PROBE_TIMEOUT),
-                        connection.send_request_to(Agent, req).block_task(),
-                    )
-                    .await;
-                    if let Ok(Ok(resp)) = step {
-                        if let Ok(projected) = crate::configuration::project(&resp.config_options) {
-                            let thought = crate::configuration::extract_thought(&projected);
-                            results.insert(model_id.to_owned(), thought.into());
-                        }
-                    }
-                }
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    connection
-                        .send_request_to(Agent, v2::CloseSessionRequest::new(session_id))
-                        .block_task(),
-                )
-                .await;
             }
         }
+        guard.close().await;
         Ok(results)
     }
 }
@@ -209,11 +175,11 @@ pub trait AcpProviderInspector: Send + Sync + 'static {
     }
 
     /// Discover per-model reasoning efforts for models not active in the initial ACP snapshot.
-    /// Keys may match either the raw ACP model ID or the normalized model display name.
+    /// Keys must match the raw ACP model ID returned by the adapter.
     fn discover_model_thoughts<'a>(
         &'a self,
         ctx: &'a AcpInspectContext<'a>,
-    ) -> InspectFuture<'a, AgentResult<BTreeMap<String, ModelThoughtCapability>>> {
+    ) -> InspectFuture<'a, AgentResult<BTreeMap<String, ObservedThought>>> {
         Box::pin(async move {
             if ctx.refresh {
                 ctx.probe_model_thoughts().await
@@ -228,3 +194,74 @@ pub trait AcpProviderInspector: Send + Sync + 'static {
 pub struct DefaultAcpInspector;
 
 impl AcpProviderInspector for DefaultAcpInspector {}
+
+#[cfg(test)]
+mod tests {
+    use super::verified_thought;
+    use talos_config::ReasoningEffort;
+    use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue};
+
+    fn projected_options(active_model: &str, efforts: &[&str]) -> Vec<AgentConfigOption> {
+        vec![
+            AgentConfigOption {
+                id: "model".into(),
+                name: "Model".into(),
+                description: None,
+                category: Some("model".into()),
+                current: AgentConfigValue::Id(active_model.into()),
+                choices: vec![
+                    AgentConfigChoice {
+                        value: "model-a".into(),
+                        name: "Model A".into(),
+                        description: None,
+                        group_id: None,
+                        group: None,
+                        permission_mode: None,
+                    },
+                    AgentConfigChoice {
+                        value: "model-b".into(),
+                        name: "Model B".into(),
+                        description: None,
+                        group_id: None,
+                        group: None,
+                        permission_mode: None,
+                    },
+                ],
+            },
+            AgentConfigOption {
+                id: "thought_level".into(),
+                name: "Thought".into(),
+                description: None,
+                category: Some("thought_level".into()),
+                current: AgentConfigValue::Id(efforts.first().copied().unwrap_or("medium").into()),
+                choices: efforts
+                    .iter()
+                    .map(|e| AgentConfigChoice {
+                        value: (*e).into(),
+                        name: (*e).into(),
+                        description: None,
+                        group_id: None,
+                        group: None,
+                        permission_mode: None,
+                    })
+                    .collect(),
+            },
+        ]
+    }
+
+    #[test]
+    fn verified_thought_rejects_mismatched_active_model() {
+        let projected = projected_options("model-a", &["low", "high"]);
+        assert!(verified_thought(&projected, "model-b").is_none());
+    }
+
+    #[test]
+    fn verified_thought_accepts_matching_active_model() {
+        let projected = projected_options("model-b", &["low", "high"]);
+        let thought = verified_thought(&projected, "model-b").expect("matching model thought");
+        assert_eq!(
+            thought.efforts,
+            vec![ReasoningEffort::Light, ReasoningEffort::High]
+        );
+    }
+}

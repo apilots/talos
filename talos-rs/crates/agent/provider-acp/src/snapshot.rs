@@ -1,14 +1,18 @@
 //! Worker-local persisted catalog snapshot for ACP Providers.
 //!
 //! Stores only sanitized [`talos_types::ModelListResponse`] observations
-//! (model capabilities, permission modes, and redacted account/quota status).
+//! (model capabilities, permission modes, and redacted account/quota status)
+//! via [`talos_fs::write_json_pretty_with`].
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use talos_fs::{FilePermissions, WriteOptions};
 use talos_types::ModelListResponse;
 
-static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(0);
+/// Matches the existing V1 discovery probe TTL so non-refresh reads do not
+/// serve indefinitely stale models, permissions, or account status across upgrades.
+pub(crate) const SNAPSHOT_TTL: Duration = Duration::from_secs(600);
 
 fn snapshot_path(state_root: &Path, provider_id: &str, scope: [u8; 32]) -> PathBuf {
     let mut hex = String::with_capacity(16);
@@ -30,6 +34,21 @@ fn snapshot_path(state_root: &Path, provider_id: &str, scope: [u8; 32]) -> PathB
         .join("acp")
         .join(safe_provider)
         .join(format!("catalog-{hex}.json"))
+}
+
+pub(crate) fn now_millis() -> Option<i64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+}
+
+pub(crate) fn is_fresh(catalog: &ModelListResponse, now_ms: i64, ttl: Duration) -> bool {
+    let Some(refreshed_at) = catalog.refreshed_at else {
+        return false;
+    };
+    let ttl_ms = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
+    now_ms >= refreshed_at && now_ms.saturating_sub(refreshed_at) <= ttl_ms
 }
 
 pub(crate) fn load(
@@ -55,39 +74,9 @@ pub(crate) fn save(
     catalog: &ModelListResponse,
 ) {
     let path = snapshot_path(state_root, provider_id, scope);
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    if let Err(error) = std::fs::create_dir_all(parent) {
-        tracing::warn!(path = %parent.display(), %error, "Could not create ACP snapshot directory");
-        return;
-    }
-    let Ok(bytes) = serde_json::to_vec(catalog) else {
-        return;
-    };
-    let pid = std::process::id();
-    let seq = NEXT_TMP_ID.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".catalog-{pid}-{seq}.tmp"));
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        open.mode(0o600);
-    }
-    let write_result = open.open(&tmp).and_then(|mut file| {
-        use std::io::Write as _;
-        file.write_all(&bytes)?;
-        file.sync_all()
-    });
-    if let Err(error) = write_result {
-        tracing::warn!(path = %tmp.display(), %error, "Could not write ACP catalog snapshot");
-        let _ = std::fs::remove_file(&tmp);
-        return;
-    }
-    if let Err(error) = std::fs::rename(&tmp, &path) {
-        tracing::warn!(path = %path.display(), %error, "Could not commit ACP catalog snapshot");
-        let _ = std::fs::remove_file(&tmp);
+    let options = WriteOptions::default().with_permissions(FilePermissions::unix(0o600));
+    if let Err(error) = talos_fs::write_json_pretty_with(&path, catalog, options) {
+        tracing::warn!(path = %path.display(), %error, "Could not persist ACP catalog snapshot");
     }
 }
 
@@ -97,7 +86,7 @@ mod tests {
     use std::sync::Arc;
     use talos_types::{ModelInfo, ModelRef, ModelSelection, ProviderModelConfig};
 
-    fn catalog_with_models(count: usize) -> ModelListResponse {
+    fn catalog_with_models(count: usize, refreshed_at: Option<i64>) -> ModelListResponse {
         let models = (0..count)
             .map(|i| {
                 let mut m = ProviderModelConfig::new(format!("model-{i}"));
@@ -121,7 +110,7 @@ mod tests {
             },
             agent_options: Vec::new(),
             account_status: None,
-            refreshed_at: Some(count as i64),
+            refreshed_at,
         }
     }
 
@@ -130,16 +119,29 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = Arc::new(dir.path().to_path_buf());
         let scope = [7u8; 32];
+        let small = catalog_with_models(2, Some(1000));
+        let large = catalog_with_models(40, Some(2000));
+        save(&root, "codex", scope, &small);
+
         let handles: Vec<_> = (0..8)
             .map(|i| {
                 let root = Arc::clone(&root);
-                let catalog = catalog_with_models(if i % 2 == 0 { 2 } else { 40 });
+                let expected_small = small.clone();
+                let expected_large = large.clone();
+                let to_write = if i % 2 == 0 {
+                    small.clone()
+                } else {
+                    large.clone()
+                };
                 std::thread::spawn(move || {
                     for _ in 0..10 {
-                        save(&root, "codex", scope, &catalog);
-                        if let Some(loaded) = load(&root, "codex", scope) {
-                            assert!(loaded.models.len() == 2 || loaded.models.len() == 40);
-                        }
+                        save(&root, "codex", scope, &to_write);
+                        let loaded = load(&root, "codex", scope)
+                            .expect("seeded snapshot must remain readable");
+                        assert!(
+                            loaded == expected_small || loaded == expected_large,
+                            "loaded snapshot must match one complete fixture"
+                        );
                     }
                 })
             })
@@ -148,6 +150,17 @@ mod tests {
             handle.join().expect("writer thread");
         }
         let final_loaded = load(&root, "codex", scope).expect("published snapshot");
-        assert!(final_loaded.models.len() == 2 || final_loaded.models.len() == 40);
+        assert!(final_loaded == small || final_loaded == large);
+    }
+
+    #[test]
+    fn snapshot_freshness_respects_ttl() {
+        let now = 1_000_000;
+        let fresh = catalog_with_models(1, Some(now - 60_000));
+        let expired = catalog_with_models(1, Some(now - 700_000));
+        let unstamped = catalog_with_models(1, None);
+        assert!(is_fresh(&fresh, now, SNAPSHOT_TTL));
+        assert!(!is_fresh(&expired, now, SNAPSHOT_TTL));
+        assert!(!is_fresh(&unstamped, now, SNAPSHOT_TTL));
     }
 }

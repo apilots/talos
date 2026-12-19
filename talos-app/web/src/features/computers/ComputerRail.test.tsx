@@ -63,14 +63,12 @@ it.for(["en", "zh-CN"])("shows a red network warning and retries the directory f
   mocks.computers.mockReturnValue({ quickNodes: quickNodes.slice(0, 1), total: 1, localId: quickNodes[0].nodeId, select: vi.fn(), list: { error: new TypeError("Failed to fetch"), refetch: retry } });
   const { container } = await show(locale);
   const message = computerResources[locale as keyof typeof computerResources].networkError;
-  const retryLabel = locale === "en" ? "Retry" : "立即重试";
   expect(screen.getByRole("alert")).toHaveClass("text-danger");
   expect(screen.getByRole("alert")).toHaveTextContent(message);
-  expect(screen.getByRole("alert")).toHaveTextContent(retryLabel);
-  fireEvent.click(screen.getByRole("button", { name: `${message} ${retryLabel}` }));
+  fireEvent.click(screen.getByRole("button", { name: `${message} ${locale === "en" ? "Retry" : "立即重试"}` }));
   expect(retry).toHaveBeenCalledOnce();
   expect(screen.queryByText("Third Computer")).not.toBeInTheDocument();
-  expect(container.querySelector('[role="alert"] button')?.getAttribute("title")).toBe(message);
+  expect(container.querySelector('[role="alert"]')?.outerHTML).toBe(`<div role="alert" class="text-danger"><span class="sr-only">${message}</span><button type="button" title="${message}" aria-label="${message} ${locale === "en" ? "Retry" : "立即重试"}" class="flex size-10 items-center justify-center rounded-xl hover:bg-hover focus-visible:outline focus-visible:outline-2"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-alert" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" x2="12" y1="8" y2="12"></line><line x1="12" x2="12.01" y1="16" y2="16"></line></svg></button></div>`);
 });
 
 it.each([true, false])("uses Desktop-only runtime authority consistently in rail and overflow (Desktop=%s)", async (desktop) => {

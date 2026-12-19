@@ -73,13 +73,9 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
     } else {
         None
     };
-    let billing_mode = quota
-        .as_ref()
-        .filter(|pools| !pools.is_empty())
-        .map(|_| talos_types::AgentBillingMode::Subscription);
     Ok(AgentAccountStatus {
         authentication,
-        billing_mode,
+        billing_mode: None,
         quota,
     })
 }

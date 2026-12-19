@@ -18,8 +18,9 @@ use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelS
 use tokio::sync::oneshot;
 
 use crate::connection::{Handle, NativeSession, Peer, Session};
+pub use reasoning::ObservedThought;
 pub(crate) use reasoning::{
-    apply_cached_thoughts, extract_thought, hydrate_from_catalog, models_for,
+    active_model_id, apply_cached_thoughts, extract_thought, hydrate_from_catalog, models_for,
     record_discovered_thoughts, record_native_options, scope_hash,
 };
 use reasoning::{reasoning, reset_choice};

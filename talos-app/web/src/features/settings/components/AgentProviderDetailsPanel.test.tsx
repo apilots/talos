@@ -93,4 +93,32 @@ describe("AgentProviderDetailsPanel", () => {
     expect(screen.getByText("5-hour limit")).toBeInTheDocument();
     expect(screen.getByText("Does not currently apply")).toBeInTheDocument();
   });
+
+  it("omits reset countdown when resetsAt is already in the past", () => {
+    const status: AppProtocol.AgentAccountStatus = {
+      authentication: "authenticated",
+      billingMode: "subscription",
+      quota: [
+        {
+          state: "available",
+          meters: [
+            {
+              window: "P7D",
+              resetsAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+              used: 10,
+              limit: 100,
+              remaining: 90,
+              unit: "percent",
+              usedPercent: 10,
+            },
+          ],
+        },
+      ],
+    };
+
+    render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+
+    expect(screen.getByText("90% left")).toBeInTheDocument();
+    expect(screen.queryByText(/Resets in/i)).not.toBeInTheDocument();
+  });
 });

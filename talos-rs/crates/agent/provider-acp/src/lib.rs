@@ -30,10 +30,8 @@ use talos_error::{ErrorCode, TalosError};
 use talos_memory::UserWorkspaceMemoryReader;
 use tokio::sync::Mutex;
 
-pub use inspect::{
-    AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture,
-    ModelThoughtCapability,
-};
+pub use configuration::ObservedThought;
+pub use inspect::{AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture};
 pub use permissions::PermissionMapping;
 pub use session::AcpSession;
 pub use talos_types::UserPermissionMode;
@@ -293,7 +291,10 @@ impl AgentProvider for AcpProvider {
                     snapshot::load(&self.inner.state_root, &self.inner.provider_id, hash)
                 {
                     configuration::hydrate_from_catalog(hash, &cached.models);
-                    if session_id.is_none() {
+                    let fresh = snapshot::now_millis().is_some_and(|now| {
+                        snapshot::is_fresh(&cached, now, snapshot::SNAPSHOT_TTL)
+                    });
+                    if session_id.is_none() && fresh {
                         configuration::apply_cached_thoughts(hash, &mut cached.models);
                         return Ok(Some(cached));
                     }
@@ -377,21 +378,22 @@ impl AgentProvider for AcpProvider {
         }
         let (models, reasoning_effort) =
             configuration::models_for(&self.inner, workspace, &agent_options, &agent_input);
-        let account_status = match self.inspector.account_status(&inspect_ctx).await {
-            Ok(status) => status,
-            Err(error) => {
-                tracing::warn!(
-                    provider = %self.inner.provider_id,
-                    %error,
-                    "ACP account status inspection failed"
-                );
-                None
+        let account_status = if session_id.is_none() {
+            match self.inspector.account_status(&inspect_ctx).await {
+                Ok(status) => status,
+                Err(error) => {
+                    tracing::warn!(
+                        provider = %self.inner.provider_id,
+                        %error,
+                        "ACP account status inspection failed"
+                    );
+                    None
+                }
             }
+        } else {
+            None
         };
-        let refreshed_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_millis()).ok());
+        let refreshed_at = snapshot::now_millis();
         let response = talos_types::ModelListResponse {
             permission_modes,
             default_permission_mode,
