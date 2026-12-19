@@ -73,6 +73,13 @@ impl Handle {
         }
     }
 
+    pub(crate) fn can_close_session(&self) -> bool {
+        match &self.peer {
+            Peer::V2(..) => true,
+            Peer::V1(peer) => peer.can_close(),
+        }
+    }
+
     pub(crate) fn can_fork(&self) -> bool {
         match &self.peer {
             Peer::V1(peer) => {

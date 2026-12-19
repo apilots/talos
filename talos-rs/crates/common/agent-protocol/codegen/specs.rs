@@ -472,7 +472,16 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("WorkspaceInfo", "talos_types::WorkspaceInfoResponse", ENV_INV, true, true).checks(None, Some("crate::environment_pb::validate_workspace")),
     StructSpec::new("AgentConfigChoice", "talos_types::AgentConfigChoice", ENV_INV, false, true),
     StructSpec::new("AgentConfigOption", "talos_types::AgentConfigOption", ENV_INV, false, true),
-    StructSpec::new("ModelCatalog", "talos_types::ModelListResponse", ENV_INV, true, true).rules(&[("agent_capabilities", FieldRule::Opt)]),
+    StructSpec::new("ModelCatalog", "talos_types::ModelListResponse", ENV_INV, true, true).rules(&[
+        ("agent_capabilities", FieldRule::Opt),
+        ("account_status", FieldRule::OptExt {
+            enc: "encode_agent_account_status_infallible",
+            dec: "decode_agent_account_status",
+            enc_fallible: false,
+            dec_fallible: true,
+            dec_takes_option: false,
+        }),
+    ]),
     StructSpec::new("DirectoryReadParams", "talos_types::FsDirectoryReadRequest", ENV_INV, true, true).extra(&[("wake_if_sleeping", "None"), ("node_id", "None")]).rules(&[("path", FieldRule::OptPath)]),
     StructSpec::new("DirectoryCreateParams", "talos_types::FsDirectoryCreateRequest", ENV_INV, true, true).extra(&[("node_id", "None")]).rules(&[("parent", FieldRule::Path)]),
     StructSpec::new("DirectoryEntry", "talos_types::FsDirectoryEntry", ENV_INV, true, true).rules(&[("path", FieldRule::Path)]),

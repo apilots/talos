@@ -589,6 +589,7 @@ impl SessionService {
                 agent_protocol::ModelListParams {
                     agent_id: Some(params.target_agent.clone()),
                     provider_kind: None,
+                    refresh: false,
                 },
             )
             .await?;
@@ -677,6 +678,7 @@ impl SessionService {
                         agent_protocol::ModelListParams {
                             agent_id: Some(record.agent_id.clone()),
                             provider_kind: None,
+                            refresh: false,
                         },
                     )
                     .await?;

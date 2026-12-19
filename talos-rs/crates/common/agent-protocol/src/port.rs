@@ -41,6 +41,7 @@ pub trait AgentHarness: Send + Sync {
     fn model_catalog(
         &self,
         _workspace: talos_config::EffectiveWorkspace,
+        _refresh: bool,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
         Box::pin(async { Ok(None) })
     }

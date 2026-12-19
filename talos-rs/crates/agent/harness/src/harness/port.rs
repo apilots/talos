@@ -36,6 +36,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     fn model_catalog(
         &self,
         workspace: talos_config::EffectiveWorkspace,
+        refresh: bool,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
         Box::pin(async move {
             let _permit = self.execution_permit().await?;
@@ -57,7 +58,12 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
             let mut catalog = self
                 .inner
                 .provider
-                .model_catalog(&workspace, &self.inner.agent_id, session_id.as_deref())
+                .model_catalog(
+                    &workspace,
+                    &self.inner.agent_id,
+                    session_id.as_deref(),
+                    refresh,
+                )
                 .await?;
             if let (Some(catalog), Some(defaults)) = (&mut catalog, self.provider_defaults()) {
                 if let Some(mut selection) =

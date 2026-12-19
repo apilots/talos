@@ -308,6 +308,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             agent_protocol::ModelListParams {
                 agent_id: None,
                 provider_kind: None,
+                refresh: false,
             },
         )
         .await
@@ -319,7 +320,8 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
                 context.clone(),
                 agent_protocol::ModelListParams {
                     agent_id: None,
-                    provider_kind: None
+                    provider_kind: None,
+                    refresh: false,
                 }
             )
             .await
@@ -332,7 +334,8 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
                 context.clone(),
                 agent_protocol::ModelListParams {
                     agent_id: None,
-                    provider_kind: None
+                    provider_kind: None,
+                    refresh: false,
                 }
             )
             .await

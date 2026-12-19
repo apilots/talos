@@ -92,7 +92,7 @@ impl SubagentService {
         let agent_id = &parent.session.agent_id;
         let Some(catalog) = worker
             .harness(agent_id)?
-            .model_catalog(parent.session.workspace.clone())
+            .model_catalog(parent.session.workspace.clone(), false)
             .await?
         else {
             if selection != parent.model_selection {

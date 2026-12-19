@@ -1,5 +1,9 @@
 //! Antigravity launch defaults for the shared ACP Provider.
 
+mod inspect;
+
+use std::sync::Arc;
+
 use talos_agent_provider_acp::{
     AcpProvider, AcpProviderParams, PermissionMapping, UserPermissionMode::*,
 };
@@ -32,5 +36,6 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
             .discover_on_new()
             .supports_compaction()
             .with_v1_concurrent_prompt()
+            .with_inspector(Arc::new(inspect::AntigravityInspector))
     })
 }

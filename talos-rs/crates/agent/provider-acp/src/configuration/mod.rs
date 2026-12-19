@@ -18,21 +18,27 @@ use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelS
 use tokio::sync::oneshot;
 
 use crate::connection::{Handle, NativeSession, Peer, Session};
-pub(crate) use reasoning::{models_for, record_native_options};
+pub use reasoning::ObservedThought;
+pub(crate) use reasoning::{
+    active_model_id, apply_cached_thoughts, extract_thought, hydrate_from_catalog, models_for,
+    record_discovered_thoughts, record_native_options, scope_hash,
+};
 use reasoning::{reasoning, reset_choice};
 
 pub(crate) async fn discover(
     handle: &Handle,
     workspace: &talos_config::EffectiveWorkspace,
     provider: &crate::AcpProvider,
+    refresh: bool,
 ) -> AgentResult<Vec<AgentConfigOption>> {
-    discover_raw(handle, workspace, provider).await
+    discover_raw(handle, workspace, provider, refresh).await
 }
 
 async fn discover_raw(
     handle: &Handle,
     workspace: &talos_config::EffectiveWorkspace,
     provider: &crate::AcpProvider,
+    refresh: bool,
 ) -> AgentResult<Vec<AgentConfigOption>> {
     let cwd = &workspace.root;
     let (connection, init) = match &handle.peer {
@@ -61,10 +67,12 @@ async fn discover_raw(
                 cwd,
             ))
             .map_err(|err| TalosError::internal_with_source("Invalid ACP probe scope", err))?;
+            let key: [u8; 32] = Sha256::digest(scope).into();
+            if refresh {
+                PROBES.invalidate(&key).await;
+            }
             return PROBES
-                .try_get_with(Sha256::digest(scope).into(), async {
-                    project(&peer.probe(cwd).await?)
-                })
+                .try_get_with(key, async { project(&peer.probe(cwd).await?) })
                 .await
                 .map_err(|err| (*err).clone());
         }

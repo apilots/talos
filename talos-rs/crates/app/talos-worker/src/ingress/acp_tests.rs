@@ -1096,7 +1096,7 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
     let fixture = Fixture::with_fixture("agy.py").await;
     let catalog = fixture
         .harness
-        .model_catalog(fixture.session.workspace.clone())
+        .model_catalog(fixture.session.workspace.clone(), false)
         .await
         .unwrap()
         .unwrap();

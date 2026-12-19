@@ -42,6 +42,7 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
                 .map_err(status_error)?;
             return Ok(AgentAccountStatus {
                 authentication: Some(map_auth_state!(response.state, v1)),
+                billing_mode: None,
                 quota: None,
             });
         }
@@ -62,7 +63,7 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
     } else {
         None
     };
-    let quota = if capabilities.quota.is_some() {
+    let quota: Option<Vec<AgentQuotaPool>> = if capabilities.quota.is_some() {
         let response = connection
             .send_request_to(Agent, schema::QuotaStatusRequest::new())
             .block_task()
@@ -74,12 +75,14 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
     };
     Ok(AgentAccountStatus {
         authentication,
+        billing_mode: None,
         quota,
     })
 }
 
 fn project_pool(pool: schema::QuotaPool) -> AgentQuotaPool {
     AgentQuotaPool {
+        name: None,
         state: pool.state.map(|state| match state {
             schema::QuotaPoolState::Available => AgentQuotaPoolState::Available,
             schema::QuotaPoolState::Exhausted => AgentQuotaPoolState::Exhausted,
@@ -97,6 +100,7 @@ fn project_pool(pool: schema::QuotaPool) -> AgentQuotaPool {
                 remaining: meter.remaining,
                 unit: meter.unit,
                 used_percent: meter.used_percent,
+                disabled: None,
             })
             .collect(),
     }

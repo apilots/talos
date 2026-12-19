@@ -729,8 +729,20 @@ mod compatibility_tests;
 pub struct AgentAccountStatus {
     /// None when the Provider does not support authentication status.
     pub authentication: Option<AgentAuthenticationState>,
+    /// Whether the Provider is using a subscription plan or direct API credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub billing_mode: Option<AgentBillingMode>,
     /// None when unsupported. An empty list means the Provider reported no pools.
     pub quota: Option<Vec<AgentQuotaPool>>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentBillingMode {
+    Subscription,
+    ApiKey,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
@@ -746,6 +758,9 @@ pub enum AgentAuthenticationState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuotaPool {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
     pub state: Option<AgentQuotaPoolState>,
     pub meters: Vec<AgentQuotaMeter>,
 }
@@ -770,4 +785,8 @@ pub struct AgentQuotaMeter {
     pub unit: Option<String>,
     /// Directly reported percentage, which may exceed 100.
     pub used_percent: Option<f64>,
+    /// True when this window does not currently apply (e.g., overridden by an exhausted weekly limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub disabled: Option<bool>,
 }

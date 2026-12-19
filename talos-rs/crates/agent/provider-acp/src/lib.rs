@@ -5,6 +5,7 @@ mod binding;
 mod configuration;
 mod connection;
 mod files;
+mod inspect;
 mod interaction;
 mod native;
 mod output;
@@ -12,6 +13,7 @@ mod permissions;
 mod prompt;
 pub mod provisioning;
 mod session;
+mod snapshot;
 mod v1;
 mod work;
 
@@ -28,6 +30,8 @@ use talos_error::{ErrorCode, TalosError};
 use talos_memory::UserWorkspaceMemoryReader;
 use tokio::sync::Mutex;
 
+pub use configuration::ObservedThought;
+pub use inspect::{AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture};
 pub use permissions::PermissionMapping;
 pub use session::AcpSession;
 pub use talos_types::UserPermissionMode;
@@ -53,11 +57,15 @@ pub struct AcpProvider {
     terminal_stop_grace: Option<std::time::Duration>,
     v1_concurrent_prompt: bool,
     capabilities: AgentCapabilities,
+    inspector: Arc<dyn AcpProviderInspector>,
     inner: Arc<ProviderInner>,
 }
 
 struct ProviderInner {
     provider_id: String,
+    command: PathBuf,
+    args: Vec<String>,
+    env: BTreeMap<String, String>,
     launch: AcpAgentConfig,
     allow_v1: bool,
     permissions: PermissionMapping,
@@ -153,6 +161,12 @@ impl AcpProvider {
         self
     }
 
+    /// Attach a Provider-specific inspector for CLI fallbacks when ACP omits account/model metadata.
+    pub fn with_inspector(mut self, inspector: Arc<dyn AcpProviderInspector>) -> Self {
+        self.inspector = inspector;
+        self
+    }
+
     /// Supply the existing Harness title hook without invoking a Worker model.
     pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
         let provider = self.clone();
@@ -213,8 +227,12 @@ impl AcpProvider {
                 ],
                 ..AgentCapabilities::default()
             },
+            inspector: Arc::new(DefaultAcpInspector),
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
+                command: params.command.clone(),
+                args: params.args.clone(),
+                env: params.env.clone(),
                 allow_v1,
                 permissions,
                 launch: AcpAgentConfig::new(params.command)
@@ -264,7 +282,25 @@ impl AgentProvider for AcpProvider {
         workspace: &talos_config::EffectiveWorkspace,
         agent_id: &str,
         session_id: Option<&str>,
+        refresh: bool,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
+        let scope = configuration::scope_hash(&self.inner, workspace);
+        if !refresh {
+            if let Some(hash) = scope {
+                if let Some(mut cached) =
+                    snapshot::load(&self.inner.state_root, &self.inner.provider_id, hash)
+                {
+                    configuration::hydrate_from_catalog(hash, &cached.models);
+                    let fresh = snapshot::now_millis().is_some_and(|now| {
+                        snapshot::is_fresh(&cached, now, snapshot::SNAPSHOT_TTL)
+                    });
+                    if session_id.is_none() && fresh {
+                        configuration::apply_cached_thoughts(hash, &mut cached.models);
+                        return Ok(Some(cached));
+                    }
+                }
+            }
+        }
         let connection = self.inner.handle(self.v1_concurrent_prompt).await?;
         let binding = if let Some(session_id) = session_id {
             let path = binding::path(
@@ -285,10 +321,10 @@ impl AgentProvider for AcpProvider {
             .as_ref()
             .and_then(|b| connection.options(&b.session_id));
         let mut agent_options = match live {
-            Some(options) => configuration::project(&options)?,
-            None => {
+            Some(options) if !refresh => configuration::project(&options)?,
+            _ => {
                 talos_fs::create_directory(&workspace.root, true)?;
-                configuration::discover(&connection, workspace, self).await?
+                configuration::discover(&connection, workspace, self, refresh).await?
             }
         };
         let (permission_modes, default_permission_mode) = self.inner.permissions.catalog(
@@ -318,9 +354,47 @@ impl AgentProvider for AcpProvider {
         if prompt.embedded_context.is_some() {
             agent_input.push(ModelInputKind::File);
         }
+        let inspect_ctx = AcpInspectContext::new(
+            &self.inner,
+            &workspace.root,
+            &agent_options,
+            refresh,
+            &connection,
+        );
+        if let Some(hash) = scope {
+            match self.inspector.discover_model_thoughts(&inspect_ctx).await {
+                Ok(thoughts) if !thoughts.is_empty() => {
+                    configuration::record_discovered_thoughts(hash, thoughts);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        provider = %self.inner.provider_id,
+                        %error,
+                        "ACP model thought discovery failed"
+                    );
+                }
+            }
+        }
         let (models, reasoning_effort) =
             configuration::models_for(&self.inner, workspace, &agent_options, &agent_input);
-        Ok(Some(talos_types::ModelListResponse {
+        let account_status = if session_id.is_none() {
+            match self.inspector.account_status(&inspect_ctx).await {
+                Ok(status) => status,
+                Err(error) => {
+                    tracing::warn!(
+                        provider = %self.inner.provider_id,
+                        %error,
+                        "ACP account status inspection failed"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let refreshed_at = snapshot::now_millis();
+        let response = talos_types::ModelListResponse {
             permission_modes,
             default_permission_mode,
             agent_capabilities: Some(connection.capabilities()),
@@ -335,7 +409,20 @@ impl AgentProvider for AcpProvider {
                 agent_options: Some(BTreeMap::new()),
             },
             agent_options,
-        }))
+            account_status,
+            refreshed_at,
+        };
+        if session_id.is_none() {
+            if let Some(hash) = scope {
+                snapshot::save(
+                    &self.inner.state_root,
+                    &self.inner.provider_id,
+                    hash,
+                    &response,
+                );
+            }
+        }
+        Ok(Some(response))
     }
 
     async fn session(

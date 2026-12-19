@@ -33,36 +33,6 @@ message AgentWorkItem {
   repeated ToolContent output = 6;
 }
 message BackgroundWork { repeated AgentWorkItem items = 1; }
-enum AgentAuthenticationState {
-  AGENT_AUTHENTICATION_STATE_UNKNOWN = 0;
-  AGENT_AUTHENTICATION_STATE_AUTHENTICATED = 1;
-  AGENT_AUTHENTICATION_STATE_UNAUTHENTICATED = 2;
-  AGENT_AUTHENTICATION_STATE_NOT_REQUIRED = 3;
-}
-message AgentAccountStatus {
-  optional AgentAuthenticationState authentication = 1;
-  AgentQuota quota = 2;
-}
-message AgentQuota { repeated AgentQuotaPool pools = 1; }
-enum AgentQuotaPoolState {
-  AGENT_QUOTA_POOL_STATE_UNKNOWN = 0;
-  AGENT_QUOTA_POOL_STATE_AVAILABLE = 1;
-  AGENT_QUOTA_POOL_STATE_EXHAUSTED = 2;
-  AGENT_QUOTA_POOL_STATE_UNAVAILABLE = 3;
-}
-message AgentQuotaPool {
-  optional AgentQuotaPoolState state = 1;
-  repeated AgentQuotaMeter meters = 2;
-}
-message AgentQuotaMeter {
-  optional double used_percent = 1;
-  optional string window = 2;
-  optional string resets_at = 3;
-  optional double used = 4;
-  optional double limit = 5;
-  optional double remaining = 6;
-  optional string unit = 7;
-}
 message SessionActivityResult {
   oneof activity {
     NativeHistory native_history = 1;

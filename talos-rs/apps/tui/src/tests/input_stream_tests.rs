@@ -118,6 +118,8 @@ fn test_model_catalog_uses_explicit_default_instead_of_first_entry() {
         agent_capabilities: None,
         agent_input: vec![],
         agent_options: vec![],
+        account_status: None,
+        refreshed_at: None,
         models: vec![first, default],
         default_model_selection: talos_sdk::ModelSelection::without_reasoning(
             talos_sdk::ModelRef {
@@ -376,6 +378,7 @@ async fn resumed_session_reads_permissions_from_its_worker() {
             agent_id: Some("reviewer".into()),
             node_id: Some("other".into()),
             provider_kind: None,
+            refresh: false,
         })
     );
 }

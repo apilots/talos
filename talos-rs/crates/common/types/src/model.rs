@@ -27,6 +27,10 @@ pub struct ModelListRequest {
     )]
     #[ts(rename = "providerKind", optional)]
     pub provider_kind: Option<crate::AgentProviderKind>,
+    /// Force a fresh Provider probe and rewrite the persisted observation snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
@@ -52,6 +56,14 @@ pub struct ModelListResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
     pub agent_options: Vec<AgentConfigOption>,
+    /// Provider-reported authentication, billing mode, and subscription quota pools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account_status: Option<crate::AgentAccountStatus>,
+    /// Epoch milliseconds when this Provider observation snapshot was last refreshed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refreshed_at: Option<i64>,
 }
 
 impl ModelListResponse {
@@ -140,6 +152,8 @@ impl ModelListResponse {
             agent_capabilities: None,
             agent_input: Vec::new(),
             agent_options: Vec::new(),
+            account_status: None,
+            refreshed_at: None,
             models: resolve_model_catalog(&config.llm),
             default_model_selection,
         })
