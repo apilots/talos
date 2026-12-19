@@ -235,7 +235,7 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
     OneofSpec {
         fn_stem: "worktree_command", pb_msg: "WorkerWorktreeOperation", domain_ty: "talos_types::WorktreeCommand",
         invalid_fn: ENV_INV, enc_fallible: true, dec_fallible: true, post_decode: None,
-        variants: &[("read", VariantShape::TrueOnly), ("list", VariantShape::TrueOnly), ("verify", VariantShape::TrueOnly),
+        variants: &[("read", VariantShape::TrueOnly), ("list", VariantShape::TrueOnly), ("verify", VariantShape::TrueOnly), ("unbind", VariantShape::TrueOnly),
             ("place", VariantShape::Named("placement")), ("remove", VariantShape::Struct { rename: None, rules: &[("checkout", FieldRule::Path)] })],
     },
     OneofSpec::harness("event_payload", "AgentEvent", "talos_agent_api::AgentEventPayload", &[

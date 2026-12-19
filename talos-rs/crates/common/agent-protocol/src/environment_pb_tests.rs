@@ -54,6 +54,20 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
 }
 
 #[test]
+fn worktree_creation_needs_no_name_and_rejects_external_naming_context() {
+    use serde_json::json;
+    use talos_types::{GitPlacement, WorktreeAction};
+    let placement = json!({"kind": "createWorktree"});
+    assert!(serde_json::from_value::<GitPlacement>(placement.clone()).is_ok());
+    assert!(serde_json::from_value::<WorktreeAction>(json!({"action":"create"})).is_ok());
+    for key in ["taskName", "taskInput", "checkout", "projectName"] {
+        let mut input = placement.clone();
+        input[key] = json!("external");
+        assert!(serde_json::from_value::<GitPlacement>(input).is_err());
+    }
+}
+
+#[test]
 fn git_placement_retains_identity_and_full_base_through_worker_wire() {
     use crate::environment_worktree_operation_pb::*;
     use prost::Message;
@@ -69,6 +83,8 @@ fn git_placement_retains_identity_and_full_base_through_worker_wire() {
         }),
         command: WorktreeCommand::Place {
             placement: GitPlacement::CreateWorktree {
+                task_input: Some("修复超时".into()),
+                branch_name: Some("fix-session-timeout".into()),
                 base_ref: Some("refs/remotes/origin/feature".into()),
             },
         },
@@ -97,6 +113,7 @@ fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
     let encoded = pb::WorkerWorktreeOperation::decode(encoded.encode_to_vec().as_slice()).unwrap();
     assert_eq!(decode_worktree_request(encoded).unwrap(), request);
     let result = WorktreeUpdate::Completed(WorktreeResult {
+        unavailable: true,
         binding: Some(SessionWorktreeBinding {
             checkout_root: "/linked".into(),
             git_common_directory: "/repo/.git".into(),

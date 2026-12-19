@@ -49,6 +49,20 @@ pub struct TalosWorker {
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
 }
 
+pub(crate) fn model_router(config: Arc<RwLock<Config>>) -> Arc<ReloadableLlmProviderRouter> {
+    Arc::new(ReloadableLlmProviderRouter::new(Arc::new(
+        move |model_ref: &ModelRef| {
+            let mut config = config
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            config.llm.provider = model_ref.provider.trim().to_ascii_lowercase();
+            config.llm.model = model_ref.id.clone();
+            create_llm_provider(&config)
+        },
+    )))
+}
+
 impl TalosWorker {
     pub async fn build(config: Config, resources: TalosWorkerResources) -> TalosResult<Self> {
         Self::build_with_browser_host(config, resources, talos_types::BrowserHostKind::Native).await
@@ -88,29 +102,21 @@ impl TalosWorker {
         startup: crate::WorkerStartup,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
-        let worktrees = Arc::new(crate::workspace::WorkerWorktreeService::new(
-            execution_store.clone(),
-            config.talos_paths().talos_home.clone(),
-        ));
         let local_history = Arc::new(crate::execution_history::WorkerExecutionHistory(
             execution_store.clone(),
         ));
         let resource_dir = std::env::var_os("TALOS_RESOURCE_DIR").map(std::path::PathBuf::from);
         let host = crate::browser_host::select_host(host, resource_dir.as_deref());
         let active_config = Arc::new(RwLock::new(config.clone()));
-        let provider_config = active_config.clone();
-        let provider_router = Arc::new(ReloadableLlmProviderRouter::new(Arc::new(
-            move |model_ref: &ModelRef| {
-                let mut config = provider_config
-                    .read()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .clone();
-                config.llm.provider = model_ref.provider.trim().to_ascii_lowercase();
-                config.llm.model = model_ref.id.clone();
-                create_llm_provider(&config)
-            },
-        )));
+        let provider_router = model_router(active_config.clone());
         let llm_provider_router: Arc<dyn LlmProviderRouter> = provider_router.clone();
+        let worktrees = Arc::new(
+            crate::workspace::WorkerWorktreeService::new(
+                execution_store.clone(),
+                config.talos_paths().talos_home.clone(),
+            )
+            .with_naming_model(active_config.clone(), llm_provider_router.clone()),
+        );
 
         let system_info = talos_system_info::collect().await?;
         let sandbox = ToolSandbox::with_runtime_paths(sandbox_runtime_paths(&config));

@@ -24,6 +24,7 @@ import type * as Composer from "./ChatComposer.types";
 import { useChatComposerAttachmentDraft } from "./useChatComposerAttachmentDraft";
 import { TaloModelSetup } from "./TaloModelSetup";
 import { WaitingMessages } from "./WaitingMessages";
+import { WorktreeWarning } from "./WorktreeWarning";
 import { ComposerCommandResponse } from "./command-response";
 
 export function ChatComposer({
@@ -38,13 +39,10 @@ export function ChatComposer({
   isStreaming, isCancelling = false,
   contextUsage, sessionTotalTokens,
   agentProviderPicker, models, selectedModel, onModelChange, permissionModes,
-  projects,
-  activeProjectId,
-  onProjectChange,
-  onCreateProject, reasoningLevel: configuredReasoningLevel,
-  onReasoningLevelChange,
+  projects, activeProjectId, onProjectChange, onCreateProject,
+  reasoningLevel: configuredReasoningLevel, onReasoningLevelChange,
   showProjectSelector = true,
-  computerPicker, gitReadError, gitSettings,
+  computerPicker, gitReadError, gitSettings, worktreeRecovery,
   compact = false,
   supportedAttachmentKinds = EMPTY_ATTACHMENT_KINDS,
   messageQueue, automation,
@@ -143,7 +141,8 @@ export function ChatComposer({
       {nodeId && modelSetupRequired !== undefined && (
         <TaloModelSetup key={nodeId} nodeId={nodeId} required={modelSetupRequired} editorRef={editorRef} />
       )}
-      <Panel className="overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none">
+      {worktreeRecovery ? <WorktreeWarning key={worktreeRecovery.path} {...worktreeRecovery} /> : null}
+      <Panel className={cn("overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none", worktreeRecovery && "rounded-t-none")}>
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
         {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}

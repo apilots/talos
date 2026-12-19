@@ -42,13 +42,13 @@ pub struct ToolExecutionContext {
 }
 
 impl ToolExecutionContext {
-    fn workspace_roots(&self) -> impl Iterator<Item = &Path> {
+    fn workspace_roots(&self, include_project: bool) -> impl Iterator<Item = &Path> {
         std::iter::once(Path::new(&self.kernel_config.workspace_dir))
-            .chain(self.project_root.as_deref())
+            .chain(self.project_root.as_deref().filter(|_| include_project))
     }
 
     fn call_allows_parallel(&self, registry: &dyn ToolExecutorPort, tool_name: &str) -> bool {
-        let roots: Vec<_> = self.workspace_roots().collect();
+        let roots: Vec<_> = self.workspace_roots(true).collect();
         registry.tool_supports_parallel(tool_name, &roots) && !registry.tool_is_mutating(tool_name)
     }
 }
@@ -125,6 +125,7 @@ async fn build_tool_context(
     execution_context: &ToolExecutionContext,
     registry: &dyn ToolExecutorPort,
     call_id: &str,
+    tool_name: &str,
     progress_emitter: Option<ToolProgressEmitter>,
 ) -> TalosResult<talos_tools::ToolContext> {
     let mut execution_context = execution_context.clone();
@@ -133,14 +134,41 @@ async fn build_tool_context(
         execution_context.user_id.clone(),
         Some(execution_context.kernel_config.clone()),
     );
+    // Only checkout-independent builtins may run without a validated project root.
+    // Keep the stored path as metadata for worktree management, never as a sandbox grant.
+    let independent = matches!(
+        tool_name,
+        "worktree"
+            | "ToolSearch"
+            | "tool_search"
+            | "WebSearch"
+            | "web_search"
+            | "WebFetch"
+            | "web_fetch"
+            | "MemorySearch"
+            | "memory_search"
+            | "MemoryGet"
+            | "memory_get"
+            | "TodoWrite"
+            | "todo_write"
+            | "AskUserQuestion"
+            | "ask_user_question"
+            | "AskUserForm"
+            | "ask_user_form"
+            | "UserWorkspaceMemoryUpdate"
+    );
     if let Some(control) = initial.worktree_control() {
-        let checkout = control
-            .current_checkout(&execution_context.user_id, &execution_context.session_id)
-            .await?;
+        let user = &execution_context.user_id;
+        let session = &execution_context.session_id;
+        let checkout = if independent {
+            control.current_checkout(user, session).await?
+        } else {
+            control.checked_checkout(user, session).await?
+        };
         execution_context.project_root = checkout.or(execution_context.project_root);
     }
     let workspace_roots = execution_context
-        .workspace_roots()
+        .workspace_roots(!independent)
         .map(|root| {
             let root = std::fs::canonicalize(root).map_err(|error| {
                 let diagnostic = format!("resolve sandbox root {}: {error}", root.display());
@@ -265,6 +293,7 @@ async fn execute_single_tool_call(
         execution_context,
         registry.as_ref(),
         &call.call_id,
+        &call.tool_name,
         progress_emitter,
     )
     .await;

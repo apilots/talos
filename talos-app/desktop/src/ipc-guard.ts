@@ -222,6 +222,13 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "fs/directory/create": fsDirectoryCreateParams,
   "fs/directory/read": fsDirectoryReadParams,
   "git/checkout/read": gitCheckoutParams,
+  "git/worktree/manage": (params) => {
+    if (!isRecord(params) || typeof params.sessionId !== "string" || !params.sessionId.trim()) return false;
+    if (params.action === "rebind") {
+      return typeof params.checkout === "string" && Boolean(params.checkout.trim()) && Object.keys(params).length === 3;
+    }
+    return (params.action === "status" || params.action === "list" || params.action === "unbind") && Object.keys(params).length === 2;
+  },
   "memory/file/list": emptyParams,
   "memory/file/read": (params) => hasString(params, "date"),
   "memory/file/write": (params) => hasString(params, "date") && hasString(params, "content"),

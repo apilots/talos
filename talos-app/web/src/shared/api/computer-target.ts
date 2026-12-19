@@ -83,10 +83,14 @@ export function bindComputerTarget(
       },
       delete: async request => (await owner()).projects.delete(request),
     },
-    fs: { gitCheckout: async request => (await owner()).fs.gitCheckout(request), directory: {
-      read: async request => (await owner(request)).fs.directory.read({ path: null, ...target, ...request }),
-      create: async request => (await owner(request)).fs.directory.create({ ...target, ...request }),
-    } },
+    fs: {
+      gitCheckout: async request => (await owner()).fs.gitCheckout(request),
+      gitWorktree: async request => (await owner()).fs.gitWorktree(request),
+      directory: {
+        read: async request => (await owner(request)).fs.directory.read({ path: null, ...target, ...request }),
+        create: async request => (await owner(request)).fs.directory.create({ ...target, ...request }),
+      },
+    },
     memory: {
       list: async request => (await owner(request)).memory.list({ ...target, ...request }),
       get: async request => (await owner(request)).memory.get({ ...target, ...request }),

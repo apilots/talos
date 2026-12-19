@@ -55,6 +55,17 @@ impl WorkerExecutionStore {
         .transpose()
     }
 
+    /// Release only this user's claim; never touch the checkout or Git registration.
+    pub async fn unbind_worktree(&self, user_id: &str, session_id: &str) -> TalosResult<()> {
+        sqlx::query("DELETE FROM worktree_bindings WHERE session_id=? AND user_id=?")
+            .bind(session_id)
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(database_error)?;
+        Ok(())
+    }
+
     pub async fn worktree_owner(&self, checkout: &str) -> TalosResult<Option<String>> {
         sqlx::query_scalar("SELECT session_id FROM worktree_bindings WHERE checkout_root=?")
             .bind(checkout)

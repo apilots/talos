@@ -77,6 +77,7 @@ export interface ChatComposerProps {
   onReasoningLevelChange?: (level: ReasoningLevel) => void;
   showProjectSelector?: boolean;
   computerPicker?: ComposerComputerPickerProps;
+  worktreeRecovery?: import("./WorktreeWarning").WorktreeRecovery;
   gitReadError?: string;
   gitSettings?: ComposerGitSettingsProps;
   compact?: boolean;

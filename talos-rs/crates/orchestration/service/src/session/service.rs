@@ -365,7 +365,12 @@ impl SessionService {
         let record = prepared;
         let working_directory = match verified_checkout {
             Some(checkout) => Some(checkout),
-            None => self.resolve_working_directory(record).await?,
+            // Admission needs the persisted location, not permission to use it.
+            // Keep stale paths pinned; checkout-dependent operations verify them separately.
+            None => match self.worker_worktree_snapshot(record).await? {
+                Some(binding) => Some(binding.checkout_root),
+                None => self.resolve_unbound_directory(record).await?,
+            },
         };
         let model_selection = Self::persisted_model_selection(record)?.clone();
         let session_context = self.build_agent_session_context(record).await?;

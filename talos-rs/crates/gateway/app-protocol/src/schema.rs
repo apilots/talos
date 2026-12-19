@@ -174,6 +174,7 @@ pub struct AppProtocolSchemaRoot {
     pub project_patch_response: talos_types::ProjectPatchResponse,
     pub project_delete_response: talos_types::ProjectDeleteResponse,
     pub git_checkout_response: talos_types::GitCheckoutResponse,
+    pub git_worktree_response: talos_types::GitWorktreeResponse,
     pub fs_directory_read_response: talos_types::FsDirectoryReadResponse,
     pub fs_directory_create_response: talos_types::FsDirectoryCreateResponse,
     pub model_list_response: talos_types::ModelListResponse,
@@ -410,6 +411,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ProjectStatusState>());
     output.push_str(&export::<talos_types::ProjectUnavailableReason>());
     output.push_str(&export::<talos_types::ProjectPatch>());
+    output.push_str(&export::<talos_types::GitWorktreeRequest>());
+    output.push_str(&export::<talos_types::GitWorktreeResponse>());
+    output.push_str(&export::<talos_types::WorktreeEntry>());
     output.push_str(&export::<talos_types::GitCheckoutRequest>());
     output.push_str(&export::<talos_types::GitCheckoutSource>());
     output.push_str(&export::<talos_types::GitCheckoutResponse>());

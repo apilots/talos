@@ -10,5 +10,8 @@ pub type CheckoutFuture<'a> =
 
 pub trait WorktreeControl: Send + Sync {
     fn execute(&self, user_id: String, request: WorktreeRequest) -> WorktreeUpdateStream;
+    /// Stored path, even when unavailable, for conversation and recovery.
     fn current_checkout<'a>(&'a self, user_id: &'a str, session_id: &'a str) -> CheckoutFuture<'a>;
+    /// Validate the binding before granting a tool access to the checkout.
+    fn checked_checkout<'a>(&'a self, user_id: &'a str, session_id: &'a str) -> CheckoutFuture<'a>;
 }

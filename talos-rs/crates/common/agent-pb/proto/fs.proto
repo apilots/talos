@@ -160,7 +160,11 @@ message WorktreeBinding {
   string git_common_directory = 3;
 }
 message GitCreateBranch { string name = 1; optional string base_ref = 2; }
-message GitCreateWorktree { optional string base_ref = 1; }
+message GitCreateWorktree {
+  optional string base_ref = 1;
+  optional string branch_name = 2;
+  optional string task_input = 3;
+}
 message PlaceGitCheckoutParams {
   oneof placement {
     string checkout_branch = 4;
@@ -180,6 +184,7 @@ message WorkerWorktreeOperation {
     PlaceGitCheckoutParams place = 7;
     RemoveWorktree remove = 8;
     bool verify = 9;
+    bool unbind = 10;
   }
 }
 message RemoveWorktree { string checkout = 1; bool delete_branch = 2; }
@@ -188,7 +193,7 @@ message WorktreeOperationRequest {
   WorkerWorktreeOperation params = 2;
 }
 message WorktreeEntry { string checkout = 1; optional string branch = 2; optional string session_id = 3; }
-message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; }
+message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; bool unavailable = 3; }
 message WorktreeOperationResponse {
   oneof update { GitPlacementNotice notice = 1; WorktreeResult completed = 2; Failure failure = 3; }
 }

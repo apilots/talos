@@ -112,11 +112,46 @@ async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback
         .unwrap()
         .iter()
         .any(|entry| entry["sessionId"] == "session-1"));
+    let moved = root.join("renamed");
+    assert!(std::process::Command::new("git")
+        .current_dir(&repository)
+        .args(["worktree", "move"])
+        .arg(&binding.checkout_root)
+        .arg(&moved)
+        .status()
+        .unwrap()
+        .success());
+    let mut config = talos_config::Config::default();
+    crate::test_support::configure_model(&mut config);
+    let mut context = crate::test_support::run_params(&config, scope(), "repair").context;
+    context.working_directory = Some(binding.checkout_root.clone());
+    service.prepare_admission(&context).await.unwrap();
+    assert!(service
+        .checked_checkout("alice", "session-1")
+        .await
+        .is_err());
+    let stale = call(
+        &registry,
+        &binding.checkout_root,
+        "stale-list",
+        "worktree",
+        serde_json::json!({"action":"list"}),
+    )
+    .await;
+    assert_eq!(stale["unavailable"], true);
+    call(
+        &registry,
+        &binding.checkout_root,
+        "repair",
+        "worktree",
+        serde_json::json!({"action":"bind", "checkout": moved}),
+    )
+    .await;
     assert_eq!(
         service
-            .current_checkout("alice", "session-1")
+            .checked_checkout("alice", "session-1")
             .await
             .unwrap(),
-        Some(binding.checkout_root)
+        Some(moved)
     );
 }

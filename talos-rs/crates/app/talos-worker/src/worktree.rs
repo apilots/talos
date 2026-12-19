@@ -13,6 +13,9 @@ impl WorktreeControl for WorkerWorktreeToolControl {
     fn current_checkout<'a>(&'a self, user_id: &'a str, session_id: &'a str) -> CheckoutFuture<'a> {
         Box::pin(self.0.current_checkout(user_id, session_id))
     }
+    fn checked_checkout<'a>(&'a self, user_id: &'a str, session_id: &'a str) -> CheckoutFuture<'a> {
+        Box::pin(self.0.checked_checkout(user_id, session_id))
+    }
 }
 
 #[cfg(test)]

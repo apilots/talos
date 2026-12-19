@@ -12,6 +12,15 @@ export const composerResources = {
     fullAccessDescription: "Allow network and file access within Worker policy.",
     providerFullAccessConfirmation: "Full access removes sandbox restrictions for chats that inherit this provider’s defaults on this computer. Continue?",
     fullAccessConfirmation: "Full access removes sandbox restrictions for this session. Continue?",
+    worktree: {
+      unavailable: "Worktree unavailable: {{path}}",
+      rebind: "Rebind",
+      unbind: "Unbind",
+      loading: "Loading worktrees…",
+      empty: "No eligible worktrees found.",
+      listFailed: "Could not list worktrees. Reopen to retry.",
+      repairFailed: "Could not change the worktree binding. Try again.",
+    },
     gitSettings: {
       title: "Additional settings",
       newWorktree: "New worktree",
@@ -201,6 +210,15 @@ export const composerResources = {
     fullAccessDescription: "允许在 Worker 策略范围内访问网络和文件。",
     providerFullAccessConfirmation: "完全访问将移除这台电脑上使用此提供方默认设置的对话的沙箱限制，是否继续？",
     fullAccessConfirmation: "Full access 将移除此会话的沙箱限制，是否继续？",
+    worktree: {
+      unavailable: "工作树不可用：{{path}}",
+      rebind: "重新绑定",
+      unbind: "解除绑定",
+      loading: "正在加载工作树…",
+      empty: "没有可绑定的工作树。",
+      listFailed: "无法列出工作树，请重新打开列表重试。",
+      repairFailed: "无法更改工作树绑定，请重试。",
+    },
     gitSettings: {
       title: "\u9644\u52a0\u8bbe\u7f6e",
       newWorktree: "\u65b0\u5efa worktree",
