@@ -264,6 +264,7 @@ async fn state_with_store(
     )
     .unwrap();
     let coordinator = Arc::new(TestAgentCoordinator {
+        files,
         queue_harness,
         worktrees: Arc::new(talos_worker::workspace::WorkerWorktreeService::new(
             worker_store.clone(),
@@ -283,7 +284,6 @@ async fn state_with_store(
         store.clone(),
         project_store,
         profile_store,
-        files,
         event_service.clone(),
         config.base_config.clone(),
         auth_service.clone(),
@@ -331,6 +331,7 @@ async fn test_state_with_config(
 }
 
 struct TestAgentCoordinator {
+    files: Arc<talos_worker::manager::files::FileService>,
     queue_harness: Arc<dyn talos_agent::AgentHarness>,
     worktrees: Arc<talos_worker::workspace::WorkerWorktreeService>,
     config: talos_types::TalosConfig,
@@ -360,6 +361,7 @@ impl AgentCoordinator for TestAgentCoordinator {
                 Arc::new(std::sync::RwLock::new(self.config.clone())),
                 Some(std::env::temp_dir()),
             )
+            .with_files(Some(self.files.clone()))
             .with_worktrees(self.worktrees.clone())
             .with_config_service(self.configuration.clone())
             .with_memory_service(self.memory.clone())

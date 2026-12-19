@@ -71,6 +71,27 @@ pub trait WorkerEnvironment: Send + Sync {
     // including writes whose replies were lost.
     for_each_submit_rpc!(submit_signatures);
 
+    /// Direct Managers consume the caller's stream. Network adapters use bounded chunks.
+    fn upload_file_stream(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileUploadRequest,
+        body: crate::managed_files::FileByteStream,
+    ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>> {
+        Box::pin(crate::managed_files::upload(self, context, request, body))
+    }
+
+    fn read_file_content(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileReadRequest,
+        max_bytes: u64,
+    ) -> AgentFuture<'_, AgentResult<crate::managed_files::FileContent>> {
+        Box::pin(async move {
+            crate::managed_files::read_content(self, context, &request.file_id, max_bytes).await
+        })
+    }
+
     fn worktree(
         &self,
         context: WorkerEnvironmentContext,

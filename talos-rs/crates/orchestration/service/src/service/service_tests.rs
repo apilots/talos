@@ -447,6 +447,23 @@ async fn test_application_with_environment(
     test_application_with_storage(agent_execution, coordinator, config, environment, storage).await
 }
 
+async fn test_application_with_remote_worker(
+    storage: Arc<SqliteStorage>,
+) -> (TalosService, Arc<DatabaseSessionStore>) {
+    let config = configured_test_config();
+    let remote =
+        crate::test_support::with_environment(Arc::new(TestAgentCoordinator {}), config.clone())
+            .await;
+    test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        remote,
+        config,
+        None,
+        storage,
+    )
+    .await
+}
+
 async fn test_application_with_storage(
     agent_execution: Arc<TestAgentExecution>,
     coordinator: Arc<dyn AgentCoordinator>,
@@ -502,7 +519,7 @@ async fn test_application_with_worker_storage(
     let project_store = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let file_operator = Operator::new(Memory::default()).unwrap().finish();
     let files = Arc::new(
-        crate::FileService::new(
+        talos_worker::manager::files::FileService::new(
             file_store,
             project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
@@ -529,7 +546,7 @@ async fn test_application_with_worker_storage(
     let default_environment = environment.is_none();
     let coordinator = match environment {
         Some(environment) => crate::test_support::with_worker_environment(coordinator, environment),
-        None => crate::test_support::with_environment(coordinator, config.clone()).await,
+        None => coordinator,
     };
     let queue =
         crate::SessionMessageQueueService::new(config.agent.message_queue.max_messages_per_session)
@@ -559,6 +576,7 @@ async fn test_application_with_worker_storage(
     } else {
         durable
     };
+    files.set_history(journal.clone());
     let coordinator = if default_environment {
         crate::test_support::with_retained_worker_environment(
             coordinator,
@@ -567,6 +585,7 @@ async fn test_application_with_worker_storage(
                     Arc::new(std::sync::RwLock::new(config.clone())),
                     Some(std::env::temp_dir()),
                 )
+                .with_files(Some(files))
                 .with_worktrees(Arc::new(
                     talos_worker::workspace::WorkerWorktreeService::new(
                         journal.clone(),
@@ -586,7 +605,6 @@ async fn test_application_with_worker_storage(
         store.clone(),
         project_store,
         profile_store,
-        files,
         event_service,
         config,
         auth_service,

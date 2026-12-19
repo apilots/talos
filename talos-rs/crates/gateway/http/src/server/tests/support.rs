@@ -11,13 +11,13 @@ use talos_agent_api::{
 };
 use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
-use talos_service::FileService;
 use talos_store::file::DatabaseFileStore;
 use talos_store::project::ProjectStore;
 use talos_store::session::{
     DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity,
 };
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
+use talos_worker::manager::files::FileService;
 
 pub(super) fn test_router(state: Arc<HttpApiState>) -> Router {
     HttpServer::product_routes()

@@ -29,12 +29,20 @@ it("reads public health through the configured Desktop Server transport", async 
   }
 });
 
+it("rejects retired routing before a file operation can reach the default Computer", async () => {
+  const invoke = vi.fn();
+  const transport = controlPlaneFetch({ invoke } as unknown as DesktopAppServerController);
+  await expect(transport(`${DESKTOP_CLOUD_ORIGIN}/v1/files/file-a`, {
+    method: "DELETE", headers: { "x-talos-source-peer": "old-host" },
+  })).rejects.toThrow("Unsupported Desktop routing header.");
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 it("reports the encoded bytes delivered through the fixed Desktop Server transport", async () => {
   let receivedBytes = 0;
   let receivedFile = "";
   let authorization: string | undefined;
   let targetComputer: string | string[] | undefined;
-  let sourcePeer: string | string[] | undefined;
   let forbiddenHeader: string | string[] | undefined;
   async function handleRequest(request: IncomingMessage, response: ServerResponse) {
     const chunks: Buffer[] = [];
@@ -46,7 +54,6 @@ it("reports the encoded bytes delivered through the fixed Desktop Server transpo
     receivedBytes = bytes.byteLength;
     authorization = request.headers.authorization;
     targetComputer = request.headers["x-talos-computer"];
-    sourcePeer = request.headers["x-talos-source-peer"];
     forbiddenHeader = request.headers["x-untrusted-internal"];
     const form = await new Response(bytes, { headers: { "content-type": request.headers["content-type"]! } }).formData();
     receivedFile = await (form.get("file") as Blob).text();
@@ -66,7 +73,6 @@ it("reports the encoded bytes delivered through the fixed Desktop Server transpo
     const client = createBrowserTalosClient({ baseUrl: DESKTOP_CLOUD_ORIGIN,
       fetch: (input, init) => {
         const headers = new Headers(init?.headers);
-        headers.set("x-talos-source-peer", "source-computer");
         headers.set("x-untrusted-internal", "must-not-forward");
         return transport(input, { ...init, headers });
       }, getToken: () => "actor-token" }).forComputer("selected-computer");
@@ -78,7 +84,6 @@ it("reports the encoded bytes delivered through the fixed Desktop Server transpo
     expect(receivedFile).toBe("upload".repeat(32_768));
     expect(authorization).toBe("Bearer actor-token");
     expect(targetComputer).toBe("selected-computer");
-    expect(sourcePeer).toBe("source-computer");
     expect(forbiddenHeader).toBeUndefined();
     expect(progress.length).toBeGreaterThan(2);
     expect(progress.at(-1)).toEqual({ loadedBytes: receivedBytes, totalBytes: receivedBytes });

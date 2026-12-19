@@ -44,7 +44,7 @@ async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_fai
         "completed files remain manageable after a later MIME mismatch"
     );
     assert!(listed.data.iter().all(|file| file.mime_type == "image/png"));
-    let scoped = InvocationFiles::for_session(service.clone(), "owner".into(), None);
+    let scoped = InvocationFiles::for_session(service.clone(), "owner".into());
     let scoped_images = ToolImageStore::read(scoped.as_ref(), "workspace-namespace", &ids)
         .await
         .unwrap();
@@ -62,38 +62,12 @@ async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_fai
     assert_eq!(files[0].file_id, ids[0]);
 }
 
-struct ForeignFiles;
-
-impl AttachmentReader for ForeignFiles {
-    fn read<'a>(
-        &'a self,
-        scope: &'a TurnFileScope,
-        ids: &'a [String],
-    ) -> BoxFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>> {
-        Box::pin(async move {
-            assert_eq!(scope.owner_user_id, "owner");
-            assert_eq!(ids, ["elsewhere"]);
-            Ok(vec![agent_protocol::ResolvedAttachment {
-                file_id: ids[0].clone(),
-                filename: "remote.txt".into(),
-                media_type: "text/plain".into(),
-                size_bytes: 1,
-                bytes: bytes::Bytes::from_static(b"x"),
-            }])
-        })
-    }
-}
-
 #[tokio::test]
-async fn registered_worker_keeps_tool_outputs_local_and_routes_only_foreign_ids_in_order() {
+async fn registered_worker_keeps_tool_outputs_local_and_rejects_foreign_ids() {
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());
     let service = FileService::open_standalone(&config).await.unwrap();
-    let scoped = InvocationFiles::for_session(
-        service.clone(),
-        "owner".into(),
-        Some(Arc::new(ForeignFiles)),
-    );
+    let scoped = InvocationFiles::for_session(service.clone(), "owner".into());
     let png = Attachment::new(
         AttachmentKind::Image,
         "screenshot.png",
@@ -121,15 +95,14 @@ async fn registered_worker_keeps_tool_outputs_local_and_routes_only_foreign_ids_
         .unwrap();
     assert_eq!(local[0].file_id, ids[0]);
     let mixed = ["elsewhere".to_owned(), ids[0].clone()];
-    let resolved = AttachmentReader::read(scoped.as_ref(), &scope, &mixed)
+    assert!(AttachmentReader::read(scoped.as_ref(), &scope, &mixed)
         .await
-        .unwrap();
-    assert_eq!(resolved[0].file_id, mixed[0]);
-    assert_eq!(resolved[1], local[0]);
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
     drop(scoped);
     drop(service);
     let reopened = FileService::open_standalone(&config).await.unwrap();
-    let persisted = InvocationFiles::for_session(reopened, "owner".into(), None);
+    let persisted = InvocationFiles::for_session(reopened, "owner".into());
     assert_eq!(
         AttachmentReader::read(persisted.as_ref(), &scope, &ids)
             .await

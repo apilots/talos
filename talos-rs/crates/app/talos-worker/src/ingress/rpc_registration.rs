@@ -157,14 +157,8 @@ impl AgentHarnessRpcAdapter {
                 ));
             }
         }
-        let goals = automation.store.active_goal_sessions().await?;
-        let loops = automation.store.active_loop_sessions().await?;
         let mut earliest: Option<pb::ManagedWakeHint> = None;
-        for session_id in goals
-            .into_iter()
-            .chain(loops)
-            .collect::<std::collections::BTreeSet<_>>()
-        {
+        for session_id in automation.store.active_sessions().await? {
             let Some((user, _, true, _)) = automation.store.binding(&session_id).await? else {
                 continue;
             };

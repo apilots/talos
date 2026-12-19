@@ -17,7 +17,6 @@ use talos_types::{
 
 use super::types::ServiceResult;
 use crate::access::{CreateSessionRequest, ResourceAccessService};
-use crate::file::FileService;
 #[path = "file_gateway/mod.rs"]
 mod file_gateway;
 use crate::project::ProjectService;
@@ -112,11 +111,6 @@ pub struct TalosService {
 }
 
 impl TalosService {
-    pub fn with_file_routes(mut self, routes: Arc<talos_store::file::FileRoutes>) -> Self {
-        Arc::make_mut(&mut self.files).routes = Some(routes);
-        self
-    }
-
     /// Stop product admission and detach independent remote observations without
     /// cancelling their Worker execution. Local delivery remains joined by drain.
     pub fn begin_execution_drain(&self) {
@@ -155,7 +149,6 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: impl Into<Option<Arc<FileService>>>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -168,7 +161,6 @@ impl TalosService {
             agent_execution_store,
             project_store,
             profile_store,
-            files,
             event_service,
             base_config,
             auth_service,
@@ -184,7 +176,6 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: impl Into<Option<Arc<FileService>>>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -228,11 +219,9 @@ impl TalosService {
             Some(nodes.clone()),
         );
         let files = Arc::new(FileGateway {
-            local: files.into(),
             limits: base_config.storage.files.limits.clone(),
             access: access.clone(),
             nodes: nodes.clone(),
-            routes: None,
         });
         Self {
             product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(

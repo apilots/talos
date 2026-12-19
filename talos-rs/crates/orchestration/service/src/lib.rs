@@ -7,7 +7,6 @@ mod agent_node;
 pub mod automation;
 #[cfg(feature = "product")]
 mod desktop;
-pub use talos_worker_files as file;
 #[cfg(feature = "product")]
 mod history;
 
@@ -41,9 +40,9 @@ pub use agent_node::{
     CreateNodeRequest, GetNodeRequest, ListNodesRequest, ProductNodeAccess,
     RotateCredentialRequest, UpdateNodeRequest,
 };
+pub use agent_protocol::managed_files::{FileByteStream, FileContent};
 #[cfg(feature = "product")]
 pub use desktop::DesktopIngress;
-pub use file::{FileByteStream, FileContent, FileService};
 #[cfg(feature = "product")]
 pub use history::SessionHistoryService;
 #[cfg(feature = "product")]

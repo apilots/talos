@@ -14,7 +14,7 @@ use crate::sqlite_helpers::{
     SqliteRowExt,
 };
 
-const FILE_COLUMNS: &str = "file_id, owner_user_id, project_id, storage_id, object_key, storage_peer_id, original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at";
+const FILE_COLUMNS: &str = "file_id, owner_user_id, project_id, storage_id, object_key, original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at";
 
 sqlite_str_enum!(parse_file_status, FileStatus, "Unknown file status.", {
     "uploading" => FileStatus::Uploading,
@@ -165,7 +165,6 @@ impl DatabaseFileStore {
 #[async_trait]
 impl FileStore for DatabaseFileStore {
     async fn create_file(&self, record: FileRecord) -> TalosResult<()> {
-        let (storage_id, object_key) = record.local_location()?;
         let metadata_json = encode_json(&record.metadata, "file metadata")?;
         let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;
         with_write_tx(&self.storage, async |transaction| {
@@ -199,8 +198,8 @@ impl FileStore for DatabaseFileStore {
                 .bind(&record.file_id)
                 .bind(&record.owner_user_id)
                 .bind(&record.project_id)
-                .bind(storage_id)
-                .bind(object_key)
+                .bind(&record.storage_id)
+                .bind(&record.object_key)
                 .bind(&record.original_filename)
                 .bind(&record.mime_type)
                 .bind(size_bytes)
@@ -230,7 +229,7 @@ impl FileStore for DatabaseFileStore {
 
     async fn get_file_for_owner(&self, key: &FileOwnerKey) -> TalosResult<Option<FileRecord>> {
         let sql =
-            format!("SELECT {FILE_COLUMNS} FROM files WHERE file_id = ? AND owner_user_id = ?");
+            format!("SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ?");
         Ok(self
             .load_records(
                 sqlx::query(&sql)
@@ -251,7 +250,7 @@ impl FileStore for DatabaseFileStore {
             return Ok(Vec::new());
         }
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND owner_user_id = "
         ));
         builder.push_bind(owner_user_id).push(" AND file_id IN (");
         let mut separated = builder.separated(", ");
@@ -265,7 +264,7 @@ impl FileStore for DatabaseFileStore {
     async fn list_files_for_owner(&self, query: FileListQuery) -> TalosResult<Vec<FileRecord>> {
         let limit = validate_positive_limit(query.limit, "file query limit")?;
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
-            "SELECT {FILE_COLUMNS} FROM files WHERE owner_user_id = "
+            "SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND owner_user_id = "
         ));
         builder.push_bind(&query.owner_user_id);
         builder.push(" AND status = 'ready'");
@@ -350,7 +349,7 @@ impl FileStore for DatabaseFileStore {
             let result = match metadata_json {
                 Some(metadata_json) => {
                     sqlx::query(
-                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET metadata_json = ?, updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(metadata_json)
                     .bind(update.updated_at)
@@ -361,7 +360,7 @@ impl FileStore for DatabaseFileStore {
                 }
                 None => {
                     sqlx::query(
-                        "UPDATE files SET updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                        "UPDATE files SET updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
                     )
                     .bind(update.updated_at)
                     .bind(&key.file_id)
@@ -399,7 +398,7 @@ impl FileStore for DatabaseFileStore {
     ) -> TalosResult<Option<FileRecord>> {
         with_write_tx(&self.storage, async |transaction| {
             sqlx::query(
-                "UPDATE files SET status = 'deleting', updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
+                "UPDATE files SET status = 'deleting', updated_at = ? WHERE storage_id IS NOT NULL AND file_id = ? AND owner_user_id = ? AND status = 'ready'",
             )
             .bind(updated_at)
             .bind(&key.file_id)
@@ -456,11 +455,13 @@ impl FileStore for DatabaseFileStore {
     }
 
     async fn count_by_project(&self, project_id: &str) -> TalosResult<u64> {
-        let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM files WHERE project_id = ?")
-            .bind(project_id)
-            .fetch_one(self.storage.pool())
-            .await
-            .map_err(storage_error("count project files"))?;
+        let count = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM files WHERE storage_id IS NOT NULL AND project_id = ?",
+        )
+        .bind(project_id)
+        .fetch_one(self.storage.pool())
+        .await
+        .map_err(storage_error("count project files"))?;
         u64::try_from(count).map_err(|_| TalosError::internal("project file count is negative"))
     }
 
@@ -481,13 +482,8 @@ fn parse_record(row: &sqlx::sqlite::SqliteRow) -> TalosResult<FileRecord> {
         file_id: row.col("file_id")?,
         owner_user_id: row.col("owner_user_id")?,
         project_id: row.col("project_id")?,
-        location: match row.col::<Option<String>>("storage_peer_id")? {
-            Some(peer_id) => super::FileLocation::Peer { peer_id },
-            None => super::FileLocation::Local {
-                storage_id: row.col("storage_id")?,
-                object_key: row.col("object_key")?,
-            },
-        },
+        storage_id: row.col("storage_id")?,
+        object_key: row.col("object_key")?,
         original_filename: row.col("original_filename")?,
         mime_type: row.col("mime_type")?,
         size_bytes: row.opt_u64_col("size_bytes")?,

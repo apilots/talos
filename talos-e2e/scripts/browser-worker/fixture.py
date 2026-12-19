@@ -76,12 +76,12 @@ def require(value, reason):
 def free_port():
     return allocate_ephemeral_port()
 
-def http(url, body=None, token=TOKEN):
-    return http_response(url, body, token)[1]
+def http(url, body=None, token=TOKEN, *, computer_id=None):
+    return http_response(url, body, token, computer_id=computer_id)[1]
 
 
-def http_response(url, body=None, token=TOKEN, *, method=None):
-    return http_json_response(url, body=body, token=token, timeout=30.0, method=method)
+def http_response(url, body=None, token=TOKEN, *, method=None, computer_id=None):
+    return http_json_response(url, body=body, token=token, timeout=30.0, method=method, computer_id=computer_id)
 
 def data(response):
     return api_data(response, 'Public API failed', use_error_field=True)
@@ -347,9 +347,9 @@ def browser_task(url,node,attachment,label,verify_cookie=False):
     images = [c for result in results for c in result['content'] if c['type'] == 'image']
     require(len(images) == 1 and images[0].get('fileId'), 'Screenshot did not use the original file callback')
     file_id = images[0]['fileId']
-    image = data(http(url + '/v1/files/' + file_id))
+    image = data(http(url + '/v1/files/' + file_id, computer_id=node))
     require(image['file']['mimeType'] == 'image/png', 'Stored screenshot MIME mismatch')
-    content = data(http(url + '/v1/files/' + file_id + '/content'))
+    content = data(http(url + '/v1/files/' + file_id + '/content', computer_id=node))
     png = base64.b64decode(content['dataBase64'], validate=True)
     require(png.startswith(b'\x89PNG\r\n\x1a\n'), 'Screenshot public download is not PNG')
     (REPORT / (label+'-screenshot.png')).write_bytes(png)
@@ -480,7 +480,7 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         boundary='talos-browser-'+uuid.uuid4().hex
         metadata=json.dumps({'filename':'browser-upload.png','scope':{'type':'personal'},'tags':[],'metadata':{}})
         body=('--'+boundary+'\r\nContent-Disposition: form-data; name="metadata"\r\nContent-Type: application/json\r\n\r\n'+metadata+'\r\n--'+boundary+'\r\nContent-Disposition: form-data; name="file"; filename="browser-upload.png"\r\nContent-Type: image/png\r\n\r\n').encode()+png+('\r\n--'+boundary+'--\r\n').encode()
-        upload_request=urllib.request.Request(url+'/v1/files',data=body,headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'multipart/form-data; boundary='+boundary})
+        upload_request=urllib.request.Request(url+'/v1/files',data=body,headers={'Authorization':'Bearer '+TOKEN,'x-talos-computer':node,'Content-Type':'multipart/form-data; boundary='+boundary})
         with urllib.request.urlopen(upload_request,timeout=10) as response:attachment=data(json.load(response))['file']['fileId']
         session,events,results=browser_task(url,node,attachment,'task')
         inspected = json.loads(subprocess.check_output(['docker', 'inspect', name]))[0]

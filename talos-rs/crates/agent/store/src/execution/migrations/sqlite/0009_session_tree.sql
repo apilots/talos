@@ -8,6 +8,7 @@ CREATE TABLE child_sessions (
     workspace_id TEXT NOT NULL,
     parent_json TEXT NOT NULL,
     model_json TEXT,
+    created_at INTEGER NOT NULL,
     last_activity INTEGER NOT NULL,
     UNIQUE (root_id, agent_path)
 );

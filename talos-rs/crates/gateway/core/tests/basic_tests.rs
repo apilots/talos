@@ -1,6 +1,4 @@
 use async_trait::async_trait;
-use opendal::{services::Memory, Operator};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use talos_agent::{AgentHarness, AgentSessionContext};
 use talos_agent_api::{AgentEventPayload, AgentTurnCompleted};
@@ -10,9 +8,8 @@ use talos_coordinator::{AgentCoordinator, CoordinatorImpl, WorkerHarnessFactory}
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_service::TimelineEventService;
-use talos_service::{Actor, FileService, TalosService};
+use talos_service::{Actor, TalosService};
 use talos_storage::SqliteStorage;
-use talos_store::file::DatabaseFileStore;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
@@ -249,26 +246,12 @@ async fn test_gateway_with_coordinator(
     coordinator: Arc<dyn AgentCoordinator>,
 ) -> ServiceGateway {
     let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
-    let file_store = Arc::new(DatabaseFileStore::new(&storage));
     let nodes = talos_service::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
     ));
     let project_store_impl = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let session_store: Arc<dyn SessionStore> = store.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
-    let files = Arc::new(
-        FileService::new(
-            file_store,
-            project_store.clone(),
-            BTreeMap::from([(
-                "local".to_string(),
-                Operator::new(Memory::default()).unwrap().finish(),
-            )]),
-            talos_config::FileStorageConfig::default(),
-            std::env::temp_dir().join("talos-test-uploads"),
-        )
-        .unwrap(),
-    );
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
@@ -280,7 +263,6 @@ async fn test_gateway_with_coordinator(
         store.clone() as Arc<dyn AgentExecutionStore>,
         project_store,
         profile_store,
-        files,
         event_service,
         config,
         auth_service,

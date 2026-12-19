@@ -56,64 +56,6 @@ impl RelayServer {
             }),
         )
     }
-    /// Resolve the existing stable source peer identity against live lease-authenticated hosts.
-    /// Duplicate aliases within one account are rejected instead of selecting an arbitrary source.
-    pub async fn resolve_source_peer(&self, actor: &Actor, peer_id: &str) -> TalosResult<String> {
-        if peer_id.is_empty() || peer_id.len() > 128 {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Source peer identity is invalid.",
-            ));
-        }
-        let candidates: Vec<_> = self
-            .inner
-            .connections
-            .read()
-            .await
-            .values()
-            .filter(|entry| entry.host_id == peer_id && !entry.cancel.is_cancelled())
-            .cloned()
-            .collect();
-        let mut selected = None;
-        for connection in candidates {
-            if let Err(error) = self.inner.nodes.authenticate_lease(&connection.auth).await {
-                if matches!(
-                    error.error_code(),
-                    ErrorCode::Unauthenticated
-                        | ErrorCode::PermissionDenied
-                        | ErrorCode::ResourceNotFound
-                        | ErrorCode::ResourceExpired
-                ) {
-                    continue;
-                }
-                return Err(error);
-            }
-            if self
-                .inner
-                .nodes
-                .authorize_lease_owner(&connection.auth)
-                .await?
-                != actor.user_id
-            {
-                continue;
-            }
-            self.require_personal(actor, &connection.auth.node_id)
-                .await?;
-            if selected.replace(connection.auth.node_id.clone()).is_some() {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Source peer identity is attached to multiple personal Computers.",
-                ));
-            }
-        }
-        selected.ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ResourceNotFound,
-                "Source peer is not attached to this account.",
-            )
-        })
-    }
-
     async fn require_personal(&self, actor: &Actor, computer: &str) -> TalosResult<()> {
         if self.inner.nodes.node_type(actor, computer).await?
             != Some(talos_types::NodeType::Personal)

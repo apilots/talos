@@ -7,10 +7,11 @@ use talos_coordinator::CoordinatorImpl;
 use talos_error::TalosResult;
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_router::{Binding, MatchRule, Router, RouterImpl};
-use talos_service::{FileService, TalosService, TimelineEventService};
+use talos_service::{TalosService, TimelineEventService};
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
+use talos_worker::manager::files::FileService;
 
 use talos_worker::{TalosWorker, TalosWorkerResources};
 
@@ -210,15 +211,11 @@ pub(crate) async fn build_application_runtime_with_policy(
             session_store_impl.clone(),
             project_store,
             profile_store.clone(),
-            file_service.clone(),
             event_service.clone(),
             config.clone(),
             auth_service.clone(),
             user_service,
         )
-        .with_file_routes(Arc::new(talos_store::file::FileRoutes::new(
-            &storage_connection,
-        )))
         .with_node_type(node_type)
         .with_agent_management(agent_catalog),
     );
@@ -249,20 +246,12 @@ pub(crate) async fn build_application_runtime_with_policy(
     });
     if let (Some(worker), Some(files)) = (&worker, file_service.clone()) {
         worker.use_local_resources({
-            let service = Arc::downgrade(&service);
             let sessions = session_store.clone();
             move |session| {
                 let sessions = sessions.clone();
-                let service = service.clone();
                 let files = files.clone();
                 Box::pin(async move {
-                    let service = service.upgrade().ok_or_else(|| {
-                        talos_error::TalosError::new(
-                            talos_error::ErrorCode::ServiceUnavailable,
-                            "Local application is shutting down",
-                        )
-                    })?;
-                    let record = super::agent_node_resources_rpc::authorize_local_session(
+                    let record = super::agent_resource_authorization::authorize_local_session(
                         sessions.as_ref(),
                         &session,
                     )
@@ -270,7 +259,6 @@ pub(crate) async fn build_application_runtime_with_policy(
                     let files = talos_worker::manager::files::InvocationFiles::for_session(
                         files,
                         record.user_id.clone(),
-                        Some(service.files.clone()),
                     );
                     Ok(TalosWorkerResources {
                         attachment_reader: files.clone(),
@@ -434,7 +422,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         }));
     }
     if registration_policy == crate::ComputerRegistration::Enabled {
-        host.install_peer_access(file_service.as_deref());
+        host.install_remote_management();
         #[cfg(feature = "relay-client")]
         host.refresh_product_relay().await?;
     }
@@ -499,7 +487,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         coordinator,
         #[cfg(feature = "server")]
         node_service,
-        #[cfg(feature = "server")]
+        #[cfg(all(test, feature = "server"))]
         session_store,
         automation,
         _native_job_host: native_job_host,
@@ -633,7 +621,6 @@ pub(crate) async fn build_product_runtime(
             stores.session_store_impl.clone(),
             stores.project_store_impl,
             stores.profile_store,
-            None,
             stores.event_service.clone(),
             config.clone(),
             auth_service.clone(),

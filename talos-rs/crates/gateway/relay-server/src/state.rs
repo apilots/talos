@@ -135,20 +135,18 @@ impl Receivers {
 pub(crate) struct Connection {
     pub(crate) id: uuid::Uuid,
     pub(crate) auth: agent_protocol::NodeAuth,
-    pub(crate) host_id: String,
     pub(crate) streams: Mutex<HashMap<u64, Arc<Stream>>>,
     pub(crate) outgoing: Outbox,
     pub(crate) cancel: CancellationToken,
 }
 impl Connection {
-    pub(crate) fn new(auth: agent_protocol::NodeAuth, host_id: String) -> (Arc<Self>, Receivers) {
+    pub(crate) fn new(auth: agent_protocol::NodeAuth) -> (Arc<Self>, Receivers) {
         let cancel = CancellationToken::new();
         let (outgoing, receivers) = Outbox::new(cancel.clone());
         (
             Arc::new(Self {
                 id: uuid::Uuid::new_v4(),
                 auth,
-                host_id,
                 streams: Default::default(),
                 outgoing,
                 cancel,

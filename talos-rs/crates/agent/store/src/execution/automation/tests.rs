@@ -116,6 +116,34 @@ async fn admit(f: &Fixture, origin: Option<AutomationTurnOrigin>) -> TalosResult
         .await
 }
 #[tokio::test]
+async fn active_sessions_orders_goals_and_deduplicates_loops() {
+    let f = fixture().await;
+    let store = &f.automation;
+    store.create_goal(&goal("goal"), None).await.unwrap();
+    let mut other = context();
+    other.session.session_id = "another".into();
+    store
+        .register_session("owner", &other, false, PEER)
+        .await
+        .unwrap();
+    let mut first = task();
+    first.session_id = other.session.session_id;
+    let second = SessionLoop {
+        id: "second".into(),
+        ..first.clone()
+    };
+    store.create_loop(&first).await.unwrap();
+    store.create_loop(&second).await.unwrap();
+    assert_eq!(
+        store.active_sessions().await.unwrap(),
+        ["another", "session"]
+    );
+    store.clear_loop(&first).await.unwrap();
+    store.clear_loop(&second).await.unwrap();
+    assert_eq!(store.active_sessions().await.unwrap(), ["session"]);
+}
+
+#[tokio::test]
 async fn origin_and_cumulative_usage_are_bound_to_the_original_goal() {
     let f = fixture().await;
     admit(&f, None).await.unwrap();
@@ -276,10 +304,7 @@ async fn automation_reopens_before_first_turn_and_fences_stale_revisions() {
     drop(f.automation);
     let automation =
         WorkerAutomationStore::new(Arc::new(WorkerExecutionStore::open(&path).await.unwrap()));
-    assert_eq!(
-        automation.active_goal_sessions().await.unwrap(),
-        vec!["session"]
-    );
+    assert_eq!(automation.active_sessions().await.unwrap(), vec!["session"]);
     assert_eq!(
         automation.snapshot("session").await.unwrap().goal,
         Some(initial.clone())

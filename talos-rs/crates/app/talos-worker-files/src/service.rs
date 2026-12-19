@@ -23,7 +23,7 @@ const MAX_LIST_LIMIT: usize = 100;
 const RECOVERY_BATCH_SIZE: usize = 100;
 
 impl FileService {
-    pub fn list_limit(request: &FileListRequest) -> TalosResult<usize> {
+    fn list_limit(request: &FileListRequest) -> TalosResult<usize> {
         let limit = request
             .limit
             .map(|limit| limit as usize)
@@ -37,7 +37,7 @@ impl FileService {
         Ok(limit)
     }
 
-    pub fn list_cursor(file: &FileInfo) -> TalosResult<String> {
+    fn list_cursor(file: &FileInfo) -> TalosResult<String> {
         cursor::encode(&FileListCursor {
             created_at: file.created_at,
             file_id: file.file_id.clone(),
@@ -81,7 +81,6 @@ impl FileService {
         Ok(Self {
             upload_dir,
             history: Default::default(),
-            peer_access: std::sync::RwLock::new(None),
             store,
             projects,
             operators,
@@ -101,15 +100,6 @@ impl FileService {
         actor: &Actor,
         request: FileListRequest,
     ) -> TalosResult<FileListResponse> {
-        self.list_with_references(actor, request, None).await
-    }
-
-    pub async fn list_with_references(
-        &self,
-        actor: &Actor,
-        request: FileListRequest,
-        references: Option<std::collections::BTreeSet<String>>,
-    ) -> TalosResult<FileListResponse> {
         let limit = Self::list_limit(&request)?;
         if let Some(scope) = request.scope.as_ref() {
             self.ensure_scope_access(actor, scope).await?;
@@ -128,10 +118,7 @@ impl FileService {
         let records = self
             .store
             .list_files_for_owner(FileListQuery {
-                session_file_ids: match references {
-                    Some(ids) => Some(ids),
-                    None => self.session_files(request.session_id.as_deref()).await?,
-                },
+                session_file_ids: self.session_files(request.session_id.as_deref()).await?,
                 session_id: request.session_id,
                 owner_user_id: actor.user_id.clone(),
                 scope: request.scope,
@@ -176,19 +163,6 @@ impl FileService {
                 "file update must include tags or metadata".to_string(),
             ));
         }
-        let existing = self.ready_file(actor, &request.file_id).await?;
-        if let talos_store::file::FileLocation::Peer { peer_id } = &existing.location {
-            if let Some(tags) = &request.tags {
-                validation::tags(tags.clone(), &self.limits)?;
-            }
-            if let Some(metadata) = &request.metadata {
-                validation::metadata(metadata, &self.limits)?;
-            }
-            return self
-                .peer_access()?
-                .update(&existing.owner_user_id, peer_id, request)
-                .await;
-        }
         let tags = request
             .tags
             .map(|tags| validation::tags(tags, &self.limits))
@@ -219,13 +193,6 @@ impl FileService {
         actor: &Actor,
         request: FileDeleteRequest,
     ) -> TalosResult<FileDeleteResponse> {
-        let existing = self.ready_file(actor, &request.file_id).await?;
-        if let talos_store::file::FileLocation::Peer { peer_id } = &existing.location {
-            return self
-                .peer_access()?
-                .delete(&existing.owner_user_id, peer_id, request)
-                .await;
-        }
         let key = owner_key(actor, &request.file_id);
         let record = self
             .store
@@ -345,8 +312,8 @@ impl FileService {
     }
 
     async fn delete_object_and_record(&self, record: &FileRecord) -> TalosResult<()> {
-        self.operator(record.local_location()?.0)?
-            .delete(record.local_location()?.1)
+        self.operator(&record.storage_id)?
+            .delete(&record.object_key)
             .await
             .map_err(|error| opendal_error("delete file object", error))?;
         self.store.delete_file_record(&record.file_id).await?;

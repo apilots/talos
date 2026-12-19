@@ -11,7 +11,6 @@ product = ["dep:talos-coordinator"]
 control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime"]
 
 [dependencies]
-talos-worker-files.workspace = true
 talos-run-control.workspace = true
 talos-agent-api.workspace = true
 talos-file-preview.workspace = true

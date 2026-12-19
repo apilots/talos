@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { useAppStore } from "@/shared/store/app-store";
+import { connectionScope } from "@/shared/store/connection-scope";
 import { inlineCodeResourceReference, openResource, openResourceLink } from "./open-resource";
 const host = vi.hoisted(() => ({ desktop: false, openExternal: vi.fn() }));
 vi.mock("@/shared/api/desktop-client", () => ({ getDesktopBridge: () => host.desktop ? { openExternal: host.openExternal } : undefined }));
 beforeEach(() => {
   host.desktop = false; host.openExternal.mockReset().mockResolvedValue(undefined);
-  useAppStore.setState({ workspaceOwner: null, workspaceSnapshots: {}, workspaceWindows: [], workspaceActiveKey: null, workspaceOpen: false });
+  useAppStore.setState({ selectedComputers: {}, workspaceOwner: null, workspaceSnapshots: {}, workspaceWindows: [], workspaceActiveKey: null, workspaceOpen: false });
 });
 it("opens ordinary web links embedded on Web and deduplicates within the current context", async () => {
   await openResourceLink("https://example.test"); await openResourceLink("https://example.test/");
@@ -28,6 +29,31 @@ it("opens registered file references on either client without guessing arbitrary
   expect(useAppStore.getState().workspaceWindows).toEqual([{ kind: "file", fileId: "file-123" }]);
   for (const url of ["file:///etc/passwd", "./report.html", "/workspace/report.html", "report.md:12", "https://user:pass@example.test", "javascript:alert(1)"]) await expect(openResourceLink(url)).rejects.toThrow();
   expect(host.openExternal).not.toHaveBeenCalled();
+});
+it("opens distinct tabs for the same file ID on different Computers", async () => {
+  const store = useAppStore.getState();
+  const scope = connectionScope(store.connection);
+  store.selectComputer(scope, "first");
+  await openResourceLink("talos-file://report");
+  store.selectComputer(scope, "second");
+  await openResource({ kind: "file", fileId: "report" });
+  expect(useAppStore.getState().workspaceWindows).toEqual([
+    { kind: "file", fileId: "report", nodeId: "first" },
+    { kind: "file", fileId: "report", nodeId: "second" },
+  ]);
+});
+it("pins file links to the routed Session Computer before the global selection", async () => {
+  const store = useAppStore.getState();
+  const scope = connectionScope(store.connection);
+  store.setWorkspaceContext({ scope, context: { kind: "session", sessionId: "saved" } }, true);
+  store.selectComputer(scope, "other");
+  window.history.replaceState(null, "", "/sessions/saved?computerId=original");
+  try {
+    await openResourceLink("talos-file://report");
+    expect(useAppStore.getState().workspaceWindows).toEqual([{ kind: "file", fileId: "report", nodeId: "original" }]);
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
 });
 it("opens root-level and nested session file citations inside a session context", async () => {
   useAppStore.getState().setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "session-1" } }, true);

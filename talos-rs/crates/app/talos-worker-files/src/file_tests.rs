@@ -166,10 +166,10 @@ async fn local_files_complete_the_public_lifecycle_without_exposing_storage_deta
         .unwrap()
         .unwrap();
     assert_eq!(
-        record.local_location().unwrap().1,
+        record.object_key,
         format!("{}/content.png", uploaded.file_id)
     );
-    let object = std::fs::read(files.root.path().join(record.local_location().unwrap().1)).unwrap();
+    let object = std::fs::read(files.root.path().join(&record.object_key)).unwrap();
     let listed = files
         .service
         .list(&actor, FileListRequest::default())
@@ -205,6 +205,7 @@ async fn local_files_complete_the_public_lifecycle_without_exposing_storage_deta
             FileReadRequest {
                 file_id: uploaded.file_id.clone(),
             },
+            u64::MAX,
         )
         .await
         .unwrap();
@@ -229,11 +230,7 @@ async fn local_files_complete_the_public_lifecycle_without_exposing_storage_deta
         .await
         .unwrap();
     assert_eq!(deleted.file_id, updated.file.file_id);
-    assert!(!files
-        .operator
-        .exists(record.local_location().unwrap().1)
-        .await
-        .unwrap());
+    assert!(!files.operator.exists(&record.object_key).await.unwrap());
 }
 
 #[tokio::test]
@@ -439,6 +436,7 @@ async fn file_scope_and_owner_are_enforced_as_not_found() {
             FileReadRequest {
                 file_id: uploaded.file_id.clone(),
             },
+            u64::MAX,
         )
         .await;
     assert!(denied.err().unwrap().is_code(ErrorCode::ResourceNotFound));
@@ -509,10 +507,7 @@ async fn project_file_relation_is_preserved_by_store_writes() {
         .store
         .create_file(talos_store::file::FileRecord {
             file_id: "file-after-project-delete".to_string(),
-            location: talos_store::file::FileLocation::Local {
-                storage_id: record.local_location().unwrap().0.to_owned(),
-                object_key: "file-after-project-delete/content.png".to_string(),
-            },
+            object_key: "file-after-project-delete/content.png".to_string(),
             mime_type: None,
             size_bytes: None,
             status: FileStatus::Uploading,
@@ -623,8 +618,21 @@ async fn attachment_reader_rejects_an_oversized_object_before_loading_it() {
         .await
         .unwrap()
         .unwrap();
+    // The caller's lower limit must reject the catalog size before any object I/O.
+    std::fs::remove_file(files.root.path().join(&record.object_key)).unwrap();
+    assert!(files
+        .service
+        .read_content(
+            &owner,
+            FileReadRequest {
+                file_id: uploaded.file_id.clone()
+            },
+            uploaded.size_bytes - 1,
+        )
+        .await
+        .is_err_and(|error| error.is_code(ErrorCode::AttachmentLimitExceeded)));
     std::fs::write(
-        files.root.path().join(record.local_location().unwrap().1),
+        files.root.path().join(&record.object_key),
         vec![0_u8; PNG.len() + 1],
     )
     .unwrap();
@@ -799,10 +807,8 @@ async fn recovery_rejects_records_for_unconfigured_storage() {
         file_id: "file-unknown-storage".to_string(),
         owner_user_id: "user-1".to_string(),
         project_id: None,
-        location: talos_store::file::FileLocation::Local {
-            storage_id: "archive".to_string(),
-            object_key: "files/file-unknown-storage/content.png".to_string(),
-        },
+        storage_id: "archive".to_string(),
+        object_key: "files/file-unknown-storage/content.png".to_string(),
         original_filename: "content.png".to_string(),
         mime_type: None,
         size_bytes: None,
@@ -834,10 +840,8 @@ async fn recovery_removes_more_than_one_bounded_batch() {
                 file_id: file_id.clone(),
                 owner_user_id: "user-1".to_string(),
                 project_id: None,
-                location: talos_store::file::FileLocation::Local {
-                    storage_id: "local".to_string(),
-                    object_key: format!("files/{file_id}/content.png"),
-                },
+                storage_id: "local".to_string(),
+                object_key: format!("files/{file_id}/content.png"),
                 original_filename: "content.png".to_string(),
                 mime_type: None,
                 size_bytes: None,
@@ -890,13 +894,13 @@ async fn markdown_upload_reads_original_bytes_and_keeps_owner_and_allowlist_chec
     };
     let read = files
         .service
-        .read_content(&owner, request.clone())
+        .read_content(&owner, request.clone(), u64::MAX)
         .await
         .unwrap();
     assert_eq!(read.bytes.as_ref(), content.as_bytes());
     let error = files
         .service
-        .read_content(&Actor::regular("other-user"), request)
+        .read_content(&Actor::regular("other-user"), request, u64::MAX)
         .await
         .err()
         .unwrap();
@@ -965,6 +969,7 @@ async fn configured_generated_files_round_trip_through_owned_file_storage() {
                 FileReadRequest {
                     file_id: uploaded.file_id.clone(),
                 },
+                u64::MAX,
             )
             .await
             .unwrap();
@@ -994,7 +999,7 @@ async fn embedded_manager_reopens_existing_project_files_in_place() {
         file_id: original.file_id.clone(),
     };
     let before = files.store.get_file_for_owner(&key).await.unwrap().unwrap();
-    let object = files.root.path().join(before.local_location().unwrap().1);
+    let object = files.root.path().join(&before.object_key);
     drop(files.service);
 
     // An old record must still use its original storage ID after a default change.
@@ -1031,6 +1036,7 @@ async fn embedded_manager_reopens_existing_project_files_in_place() {
             FileReadRequest {
                 file_id: key.file_id.clone(),
             },
+            u64::MAX,
         )
         .await
         .unwrap();

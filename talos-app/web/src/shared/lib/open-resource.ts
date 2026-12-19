@@ -1,6 +1,8 @@
 import { isLocalFileReference, parseFilePreviewReference } from "@talos/sdk-core";
 import { normalizeWorkspaceWebpageUrl, type WorkspaceWindow } from "@/shared/store/workspace-window";
 import { useAppStore } from "@/shared/store/app-store";
+import { productQueries, sessionComputer } from "@/shared/api/product-queries";
+import { connectionScope } from "@/shared/store/connection-scope";
 import { openExternalUrl } from "./open-external";
 
 type RegisteredFileResource = Pick<Extract<WorkspaceWindow, { kind: "file" }>, "kind" | "fileId" | "nodeId">;
@@ -47,11 +49,20 @@ export function inlineCodeResourceReference(raw: string, allowSessionFiles: bool
   return BARE_FILE_EXTENSIONS.has(basename.slice(dotIndex + 1).toLowerCase()) ? value : null;
 }
 
+export function fileResourceNode(scope: string, sessionId?: string) {
+  return (sessionId ? sessionComputer(productQueries, scope, sessionId) : undefined)
+    ?? useAppStore.getState().selectedComputers[scope];
+}
+
 /** Registered files stay in the current workspace. Ordinary links open in the right embedded browser; explicit external intent uses the host browser. */
 export async function openResource(request: OpenResourceRequest): Promise<void> {
   const store = useAppStore.getState();
   if (request.kind !== "webpage") {
-    store.openWorkspaceWindow(request);
+    if (request.kind === "file" && !request.nodeId) {
+      const context = store.workspaceOwner?.context;
+      const nodeId = fileResourceNode(connectionScope(store.connection), context?.kind === "session" ? context.sessionId : undefined);
+      store.openWorkspaceWindow({ ...request, nodeId });
+    } else store.openWorkspaceWindow(request);
     return;
   }
   if (request.intent === "external") await openExternalUrl(request.url);

@@ -59,6 +59,8 @@ async fn file_routes_share_one_metadata_lifecycle() {
     let response = get_response(app.clone(), &file_url).await;
     let read: FileReadResponse = response_success_json(response).await;
     assert_eq!(read.file, uploaded.file);
+    let range = get_response(app.clone(), &format!("{file_url}/content?offset=1&limit=3")).await;
+    assert_eq!(range.status(), StatusCode::BAD_REQUEST);
     let response = get_response(app.clone(), &format!("{file_url}/content")).await;
     let content: talos_types::FileContentResponse = response_success_json(response).await;
     assert_eq!(content.file, uploaded.file);

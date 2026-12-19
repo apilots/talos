@@ -188,40 +188,16 @@ gateway_http_handlers! {
     path_json_fields pub(super) update_file_handler => update_file [FileUpdateBody, file_id, tags, metadata];
 }
 
-/// Transport projection of the existing bounded FileService preview range.
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct FileContentQuery {
-    offset: Option<u64>,
-    limit: Option<u32>,
-}
-
 pub(super) async fn read_file_content_handler(
     State(state): State<Arc<HttpApiState>>,
     SelectedActor(actor): SelectedActor,
     Path(file_id): Path<String>,
-    axum::extract::Query(query): axum::extract::Query<FileContentQuery>,
+    RawQuery(query): RawQuery,
 ) -> Result<JsonResponse<talos_types::FileContentResponse>, ApiError> {
-    if query.offset.is_some() || query.limit.is_some() {
-        use base64::Engine;
-        let invalid = || {
-            ApiError::from_talos_error(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "File content offset and positive limit are required together.",
-            ))
-        };
-        let start = query.offset.ok_or_else(invalid)?;
-        let limit = query.limit.filter(|limit| *limit > 0).ok_or_else(invalid)?;
-        let end = start.checked_add(u64::from(limit)).ok_or_else(invalid)?;
-        let content = state
-            .app
-            .files
-            .read_preview_range(&actor, &file_id, start..end)
-            .await
-            .map_err(ApiError::from_talos_error)?;
-        return Ok(api_success(talos_types::FileContentResponse {
-            file: content.file,
-            data_base64: base64::engine::general_purpose::STANDARD.encode(content.bytes),
-        }));
+    if query.is_some() {
+        return Err(invalid_request(
+            "File content does not accept query parameters.",
+        ));
     }
     state
         .gateway

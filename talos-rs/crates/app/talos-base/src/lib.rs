@@ -34,13 +34,13 @@ use tracing::info;
 #[cfg(feature = "server")]
 const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
 
-mod agent_node_resources_rpc;
 #[cfg(feature = "server")]
 mod agent_node_rpc;
+mod agent_resource_authorization;
 mod application_native_jobs;
 mod desktop_relay;
 #[cfg(feature = "server")]
-pub use agent_node_rpc::{NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher};
+pub use agent_node_rpc::{NodeRpcServer, RemoteNodePublisher};
 mod application_account_refresh;
 mod application_automation;
 mod application_computer_directory;
@@ -150,7 +150,7 @@ pub struct TalosApplicationRuntime {
     pub coordinator: Arc<CoordinatorImpl>,
     #[cfg(feature = "server")]
     pub node_service: Option<AgentNodeService>,
-    #[cfg(feature = "server")]
+    #[cfg(all(test, feature = "server"))]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     automation: Automation,
     _native_job_host: Arc<dyn talos_service::NativeJobHost>,

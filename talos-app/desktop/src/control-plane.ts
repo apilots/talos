@@ -31,6 +31,8 @@ export function controlPlaneFetch(runtime: DesktopAppServerController): typeof f
     const request = new Request(input, init);
     const url = new URL(request.url);
     const publicHealth = request.method === "GET" && url.pathname === "/health" && !url.search;
+    // Stripping a retired routing header would turn a remote operation into a local one.
+    if (request.headers.has("x-talos-source-peer")) throw new Error("Unsupported Desktop routing header.");
     if (url.protocol + "//" + url.host !== DESKTOP_CLOUD_ORIGIN || (!url.pathname.startsWith("/v1/") && !publicHealth)) {
       throw new Error("Invalid Desktop control-plane resource.");
     }
@@ -41,7 +43,7 @@ export function controlPlaneFetch(runtime: DesktopAppServerController): typeof f
       target.search = url.search;
       const headers = new Headers();
       const allowedHeaders = publicHealth ? ["accept"] : ["accept", "authorization", "content-type", "idempotency-key", "last-event-id", "range",
-        "x-talos-computer", "x-talos-source-peer", "x-talos-file-transfer",
+        "x-talos-computer", "x-talos-file-transfer",
         "origin", "access-control-request-headers", "access-control-request-method"];
       for (const name of allowedHeaders) {
         const value = request.headers.get(name);

@@ -27,13 +27,15 @@ CREATE TABLE automation_definitions (
 CREATE UNIQUE INDEX unfinished_goal ON automation_definitions(session_id)
     WHERE kind='goal' AND status IN ('active','paused');
 CREATE INDEX definitions_by_session ON automation_definitions(session_id,kind,created_at,id);
-CREATE INDEX definitions_by_state ON automation_definitions(kind,status,session_id) WHERE cleared=0;
+CREATE INDEX definitions_by_state ON automation_definitions(status,session_id) WHERE cleared=0;
 
 -- Dynamic Goal activation attaches to an existing admitted Run. Leave its
 -- original command unchanged so retry/idempotency comparison stays exact.
 ALTER TABLE turn_admissions ADD COLUMN activated_goal_json TEXT;
 ALTER TABLE turn_admissions ADD COLUMN loop_decision_json TEXT;
 ALTER TABLE turn_admissions ADD COLUMN accounted_tokens INTEGER NOT NULL DEFAULT 0 CHECK(accounted_tokens>=0);
+-- The admission already binds the Goal and its objective revision.
+ALTER TABLE turn_admissions ADD COLUMN goal_evidence TEXT;
 
 -- Only new, relevant settlement facts enter the scan. A retry reads the same
 -- sequence and receipt as the original waiter or terminal event.

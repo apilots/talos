@@ -385,10 +385,8 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
             file_id: "live-upload".into(),
             owner_user_id: "owner".into(),
             project_id: None,
-            location: talos_store::file::FileLocation::Local {
-                storage_id: "local".into(),
-                object_key: "files/live-upload/body".into(),
-            },
+            storage_id: "local".into(),
+            object_key: "files/live-upload/body".into(),
             original_filename: "body.txt".into(),
             mime_type: None,
             size_bytes: None,

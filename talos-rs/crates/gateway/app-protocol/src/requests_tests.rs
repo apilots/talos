@@ -383,3 +383,19 @@ fn agent_management_preserves_public_identity_outside_product_scope() {
         assert_eq!(request, before, "{method}");
     }
 }
+
+#[test]
+fn preview_source_binds_only_an_authenticated_computer_alias() {
+    let mut request = ClientRequest::decode(
+        "file/preview/prepare",
+        Some(json!({"source":{"kind":"file","nodeId":"personal-computer","fileId":"note"}})),
+    )
+    .unwrap()
+    .params;
+    assert_eq!(request.computer_target(), Some("personal-computer"));
+    assert!(request.bind_computer_target("other").is_err());
+    request
+        .bind_computer_target_from_alias("embedded", Some("personal-computer"))
+        .unwrap();
+    assert_eq!(request.computer_target(), Some("embedded"));
+}

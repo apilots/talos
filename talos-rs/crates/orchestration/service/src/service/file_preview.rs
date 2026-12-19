@@ -47,16 +47,20 @@ impl TalosService {
         actor: &Actor,
         request: FilePreviewPrepareRequest,
     ) -> TalosResult<FilePreviewDescriptor> {
+        let mut target = actor.clone();
         let mut _admission = None;
         let (source, entry_path, metadata, worker) = match request.source {
             FilePreviewSource::File { file_id, node_id } => {
-                let mut target = actor.clone();
-                if target.selected_computer.is_none() {
-                    target.selected_computer = node_id;
+                let node =
+                    node_id.unwrap_or_else(|| super::FileGateway::selected(actor).to_owned());
+                if !actor.matches_selected_computer(&node) {
+                    return Err(preview_not_found());
                 }
-                let owner = self.files.owner(&target, &file_id).await?;
-                let file = self.files.read_at(actor, &owner, &file_id).await?;
-                self.files.record(actor, &file_id, &owner).await?;
+                target.selected_computer = Some(node);
+                let actor = &target;
+                let FileReadResponse { file } =
+                    self.files.read(actor, FileReadRequest { file_id }).await?;
+                let file_id = file.file_id;
                 let metadata = FilePreviewMetadata {
                     name: file.original_filename,
                     mime_type: file.mime_type,
@@ -65,8 +69,9 @@ impl TalosService {
                 let conversion = if talos_file_preview::needs_document(&metadata)
                     && metadata.size_bytes <= self.files.limits().max_upload_bytes
                 {
-                    let (admission, environment) =
-                        self.active_worker_environment(actor, Some(&owner)).await?;
+                    let (admission, environment) = self
+                        .active_worker_environment(actor, actor.selected_computer.as_deref())
+                        .await?;
                     _admission = admission;
                     let context = crate::access::worker_environment_context(actor);
                     let result = environment
@@ -110,6 +115,7 @@ impl TalosService {
             }
             FilePreviewSource::SessionPath { session_id, path } => {
                 let session = self.access.load_session(actor, &session_id).await?;
+                target.selected_computer = Some(session.execution_node_id.clone());
                 let (admission, environment) = self
                     .active_worker_environment(actor, Some(&session.execution_node_id))
                     .await?;
@@ -203,7 +209,7 @@ impl TalosService {
             expires_at: chrono::Utc::now().timestamp() + PREVIEW_LIFETIME_SECONDS,
         };
         let mut grant = PreviewGrant {
-            actor: actor.clone(),
+            actor: target,
             descriptor: descriptor.clone(),
             source,
             worker,

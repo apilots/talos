@@ -13,8 +13,9 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
         .unwrap();
     let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
         .with_files(Some(files));
+    let manager = Arc::new(manager);
     let execution = crate::ingress::WorkerExecution::new(auth().node_id, config, vec![])
-        .with_environment(Arc::new(manager));
+        .with_environment(manager.clone());
     let adapter = AgentHarnessRpcAdapter::new(execution);
     register(&adapter, 90);
     let server = TlsServer::start(home, |builder| {
@@ -79,7 +80,7 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
         .data
         .is_empty());
     let id = client
-        .begin_file_upload(actor.clone(), request)
+        .begin_file_upload(actor.clone(), request.clone())
         .await
         .unwrap()
         .upload_id;
@@ -143,5 +144,34 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
         .unwrap();
     assert_eq!(&part.data[..], b"body");
     assert_eq!(part.file, updated);
+    // A single input chunk crosses both the upload and range-read limits.
+    let data = bytes::Bytes::from(vec![
+        b'x';
+        talos_types::FILE_PREVIEW_MAX_READ_BYTES as usize + 1
+    ]);
+    let uploaded = client
+        .upload_file_stream(
+            actor.clone(),
+            request,
+            Box::pin(futures_util::stream::iter([Ok(data.clone())])),
+        )
+        .await
+        .unwrap();
+    let read = talos_types::FileReadRequest {
+        file_id: uploaded.file.file_id,
+    };
+    assert!(manager
+        .read_file_content(actor.clone(), read.clone(), 1)
+        .await
+        .is_err_and(|error| error.is_code(ErrorCode::AttachmentLimitExceeded)));
+    assert!(client
+        .read_file_content(actor.clone(), read.clone(), 1)
+        .await
+        .is_err_and(|error| error.is_code(ErrorCode::AttachmentLimitExceeded)));
+    let content = client
+        .read_file_content(actor, read, data.len() as u64)
+        .await
+        .unwrap();
+    assert_eq!(content.bytes, data);
     server.close().await;
 }

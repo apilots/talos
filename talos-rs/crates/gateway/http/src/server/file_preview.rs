@@ -2,6 +2,7 @@
 use super::{
     access::SelectedActor,
     errors::{api_success, ApiError},
+    product_scope::ProductJson,
     state::HttpApiState,
 };
 use axum::body::Body;
@@ -10,7 +11,7 @@ use axum::{
     extract::{Request, State},
     middleware::Next,
     response::{IntoResponse, Response},
-    Extension, Json,
+    Extension,
 };
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError};
@@ -20,7 +21,7 @@ pub(super) async fn prepare(
     State(state): State<Arc<HttpApiState>>,
     SelectedActor(actor): SelectedActor,
     origin: Option<Extension<talos_app_protocol::relay::RelayCallbackOrigin>>,
-    Json(request): Json<FilePreviewPrepareRequest>,
+    ProductJson(request): ProductJson<FilePreviewPrepareRequest>,
 ) -> Result<Response, ApiError> {
     let descriptor = state
         .gateway

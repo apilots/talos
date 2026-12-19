@@ -27,7 +27,7 @@ export function AgentAvatarEditor({ value, nodeId, onSave, onClose }: { value: A
     setUploading(true);
     setFailure(undefined);
     try {
-      const client = await getTalosClient({ service: "server" });
+      const client = await getTalosClient({ service: "files", nodeId });
       const result = await client.files.upload({ filename: file.name, scope: { type: "personal" }, tags: [], metadata: {} }, file);
       setAvatar({ type: "image", fileId: result.file.fileId });
       setError(undefined);

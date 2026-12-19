@@ -32,7 +32,7 @@ message ManagedFileReply {
 }
 message ManagedFileTags { repeated string values = 1; }
 message ManagedFileMetadata { map<string, string> values = 1; }
-message ManagedFileQuery { ManagedFileList request = 1; repeated string references = 2; }
+message ManagedFileQuery { ManagedFileList request = 1; reserved 2; reserved "references"; }
 message ManagedFileList {
   optional string session_id = 1; optional string cursor = 2; optional uint32 limit = 3;
   FileScope scope = 4; ManagedFileTags tags = 5;

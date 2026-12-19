@@ -1,33 +1,12 @@
-//! Source FileService transport through the same account-authenticated Gateway.
+//! Account-authenticated Computer directory management.
 use agent_protocol::AgentFuture;
 use std::time::Instant;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_service::{file::FilePeerAccess, FileContent};
-use talos_types::{
-    FileDeleteRequest, FileDeleteResponse, FileReadRequest, FileUpdateRequest, FileUpdateResponse,
-};
-
-pub(crate) struct GatewayPeerAccess {
+pub(crate) struct GatewayComputerManagement {
     pub host: std::sync::Weak<super::application_host::ApplicationHost>,
     pub config: talos_config::Config,
 }
-impl GatewayPeerAccess {
-    async fn source_client(
-        &self,
-        owner: &str,
-        peer: &str,
-    ) -> TalosResult<talos_sdk::AppServerClient> {
-        let ca = talos_service::read_worker_trusted_ca(
-            self.config.cloud.agent_trusted_ca_file.as_deref(),
-        )?;
-        talos_sdk::AppServerClient::connect_source_product_http(
-            &self.config.cloud.agent_base_url,
-            self.token(owner).await?,
-            peer.into(),
-            ca.as_deref(),
-        )
-    }
-
+impl GatewayComputerManagement {
     async fn gateway(&self) -> TalosResult<agent_client::AgentNodeClient> {
         super::application_computer_identity::gateway_client(&self.config).await
     }
@@ -59,96 +38,8 @@ impl GatewayPeerAccess {
         host.cache_confirmed_computer(actor, id, &info, started)
             .await
     }
-    async fn token(&self, owner: &str) -> TalosResult<String> {
-        let host = self.host.upgrade().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Management host has stopped.",
-            )
-        })?;
-        host.token_for_owner(owner)
-    }
 }
-impl FilePeerAccess for GatewayPeerAccess {
-    fn read<'a>(
-        &'a self,
-        owner: &'a str,
-        peer: &'a str,
-        request: FileReadRequest,
-        max_bytes: u64,
-    ) -> AgentFuture<'a, TalosResult<FileContent>> {
-        Box::pin(async move {
-            use talos_sdk::GatewayClient;
-            let mut source = self.source_client(owner, peer).await?;
-            let metadata = source.read_file(request.clone()).await?;
-            if metadata.file.size_bytes > max_bytes {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "File source exceeds the requested byte limit.",
-                ));
-            }
-            let content = source.read_file_content(request).await?;
-            if content.data.len() as u64 > max_bytes {
-                return Err(TalosError::internal(
-                    "File source exceeded its declared size.",
-                ));
-            }
-            Ok(FileContent {
-                file: content.file,
-                bytes: content.data,
-            })
-        })
-    }
-    fn read_range<'a>(
-        &'a self,
-        owner: &'a str,
-        peer: &'a str,
-        request: FileReadRequest,
-        range: std::ops::Range<u64>,
-    ) -> AgentFuture<'a, TalosResult<FileContent>> {
-        Box::pin(async move {
-            let content = self
-                .source_client(owner, peer)
-                .await?
-                .read_product_file_range(&request.file_id, range)
-                .await?;
-            Ok(FileContent {
-                file: content.file,
-                bytes: content.data,
-            })
-        })
-    }
-    fn update<'a>(
-        &'a self,
-        owner: &'a str,
-        peer: &'a str,
-        request: FileUpdateRequest,
-    ) -> AgentFuture<'a, TalosResult<FileUpdateResponse>> {
-        Box::pin(async move {
-            use talos_sdk::GatewayClient;
-            self.source_client(owner, peer)
-                .await?
-                .update_file(request)
-                .await
-        })
-    }
-    fn delete<'a>(
-        &'a self,
-        owner: &'a str,
-        peer: &'a str,
-        request: FileDeleteRequest,
-    ) -> AgentFuture<'a, TalosResult<FileDeleteResponse>> {
-        Box::pin(async move {
-            use talos_sdk::GatewayClient;
-            self.source_client(owner, peer)
-                .await?
-                .delete_file(request)
-                .await
-        })
-    }
-}
-
-impl talos_service::ComputerManagement for GatewayPeerAccess {
+impl talos_service::ComputerManagement for GatewayComputerManagement {
     fn list<'a>(
         &'a self,
         actor: &'a talos_service::Actor,

@@ -172,6 +172,7 @@ def begin(page, mode, entry, prompt):
 
 
 def queue_and_steer(page, session, turn):
+    expect(page.get_by_role('button', name='Stop response', exact=True)).to_be_visible()
     human = 'WEB_HUMAN_STEER_' + uuid.uuid4().hex
     composer = page.get_by_role('textbox', name='Ask anything. Press / for commands and skills.')
     composer.fill(human)

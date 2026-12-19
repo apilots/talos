@@ -144,28 +144,22 @@ impl ResourceBindings {
         let resources = if let Some(local) = local.filter(|_| owner.is_none()) {
             local(context.clone()).await?
         } else {
-            let remote = self
-                .remote
-                .read()
-                .expect("Worker resource lock poisoned")
-                .clone()
-                .ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::ServiceUnavailable,
-                        "Worker product resources are unavailable.",
-                    )
-                })?;
-            let client = remote.for_invocation(auth.clone(), context, caller.cloned())?;
+            if let Some(caller) = caller {
+                let scope = agent_protocol::harness_pb::encode_session_context(context.clone());
+                if caller.session.as_ref() != Some(&scope) {
+                    return Err(TalosError::new(
+                        ErrorCode::PermissionDenied,
+                        "Resource callback scope does not match Session",
+                    ));
+                }
+            }
             let owner = owner.ok_or_else(TalosError::authorization_denied)?;
             let service = self
                 .files
                 .get()
                 .ok_or_else(|| TalosError::internal("Missing Worker file service"))?;
-            let files = crate::manager::files::InvocationFiles::for_session(
-                service.clone(),
-                owner.clone(),
-                Some(Arc::new(client)),
-            );
+            let files =
+                crate::manager::files::InvocationFiles::for_session(service.clone(), owner.clone());
             TalosWorkerResources {
                 attachment_reader: files.clone(),
                 tool_image_store: files,

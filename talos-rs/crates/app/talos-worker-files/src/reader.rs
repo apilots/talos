@@ -17,7 +17,7 @@ impl AttachmentReader for FileService {
         scope: &'a TurnFileScope,
         file_ids: &'a [String],
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
-        Box::pin(self.read_routed(scope, file_ids, None))
+        Box::pin(self.read_attachments(scope, file_ids))
     }
 }
 
@@ -27,10 +27,16 @@ impl FileService {
         &self,
         actor: &talos_auth::Actor,
         request: talos_types::FileReadRequest,
+        max_bytes: u64,
     ) -> TalosResult<super::FileContent> {
         let record = self.ready_file(actor, &request.file_id).await?;
         let file = super::service::file_info(record.clone())?;
         Self::validate_attachment_ids(&self.limits, std::slice::from_ref(&file.file_id))?;
+        if file.size_bytes > max_bytes {
+            return Err(attachment_limit_error(
+                "File exceeds the attachment byte limit.".into(),
+            ));
+        }
         let size = self.check_attachment_size(&record, &mut 0).await?;
         let resolved = self.read_attachment(record, size).await?;
         Ok(super::FileContent {
@@ -58,59 +64,23 @@ impl FileService {
         let info = super::service::file_info(record.clone())?;
         let end = range.end.min(info.size_bytes);
         let start = range.start.min(end);
-        let bytes = match &record.location {
-            talos_store::file::FileLocation::Local {
-                storage_id,
-                object_key,
-            } => {
-                if start == end {
-                    bytes::Bytes::new()
-                } else {
-                    self.operator(storage_id)?
-                        .read_with(object_key)
-                        .range(start..end)
-                        .await
-                        .map_err(|error| opendal_error("read preview range", error))?
-                        .to_bytes()
-                }
-            }
-            talos_store::file::FileLocation::Peer { peer_id } => {
-                if start == end {
-                    bytes::Bytes::new()
-                } else {
-                    let content = self
-                        .peer_access()?
-                        .read_range(
-                            &record.owner_user_id,
-                            peer_id,
-                            talos_types::FileReadRequest {
-                                file_id: file_id.to_owned(),
-                            },
-                            start..end,
-                        )
-                        .await?;
-                    if content.file.file_id != info.file_id
-                        || content.file.scope != info.scope
-                        || content.file.size_bytes != info.size_bytes
-                        || content.bytes.len() as u64 != end - start
-                    {
-                        return Err(TalosError::new(
-                            ErrorCode::Conflict,
-                            "Source file does not match the authorized metadata",
-                        ));
-                    }
-                    content.bytes
-                }
-            }
+        let bytes = if start == end {
+            bytes::Bytes::new()
+        } else {
+            self.operator(&record.storage_id)?
+                .read_with(&record.object_key)
+                .range(start..end)
+                .await
+                .map_err(|error| opendal_error("read preview range", error))?
+                .to_bytes()
         };
         Ok(super::FileContent { file: info, bytes })
     }
 
-    pub async fn read_routed(
+    async fn read_attachments(
         &self,
         scope: &TurnFileScope,
         file_ids: &[String],
-        remote: Option<&dyn AttachmentReader>,
     ) -> TalosResult<Vec<ResolvedAttachment>> {
         Self::validate_attachment_ids(&self.limits, file_ids)?;
         if file_ids.is_empty() {
@@ -125,13 +95,11 @@ impl FileService {
             .map(|record| (record.file_id.clone(), record))
             .collect::<HashMap<_, _>>();
         let mut total_bytes = 0_u64;
-        let mut foreign = Vec::new();
         let mut authorized = Vec::with_capacity(file_ids.len());
         for file_id in file_ids {
-            let Some(record) = records.remove(file_id) else {
-                foreign.push(file_id.clone());
-                continue;
-            };
+            let record = records
+                .remove(file_id)
+                .ok_or_else(|| file_not_found(file_id))?;
             if !authorized_ready_record(&record, scope) {
                 return Err(file_not_found(file_id));
             }
@@ -141,26 +109,8 @@ impl FileService {
             authorized.push((record, actual_size));
         }
         let mut resolved = Vec::with_capacity(file_ids.len());
-        if let Some(first) = foreign.first() {
-            let remote = remote.ok_or_else(|| file_not_found(first))?;
-            resolved = remote.read(scope, &foreign).await?;
-            if resolved.len() != foreign.len() {
-                return Err(file_not_found(first));
-            }
-            for (attachment, id) in resolved.iter().zip(&foreign) {
-                if attachment.file_id != *id
-                    || attachment.size_bytes != attachment.bytes.len() as u64
-                {
-                    return Err(file_not_found(id));
-                }
-                self.count_bytes(id, attachment.size_bytes, &mut total_bytes)?;
-            }
-        }
         for (record, size_bytes) in authorized {
             resolved.push(self.read_attachment(record, size_bytes).await?);
-        }
-        if !foreign.is_empty() {
-            resolved.sort_by_key(|file| file_ids.iter().position(|id| *id == file.file_id));
         }
         Ok(resolved)
     }
@@ -172,18 +122,12 @@ impl FileService {
     ) -> TalosResult<u64> {
         let file_id = &record.file_id;
         let expected_size = record.size_bytes.ok_or_else(|| file_not_found(file_id))?;
-        let actual_size = match &record.location {
-            talos_store::file::FileLocation::Local {
-                storage_id,
-                object_key,
-            } => self
-                .operator(storage_id)?
-                .stat(object_key)
-                .await
-                .map_err(|error| opendal_error("stat file object", error))?
-                .content_length(),
-            talos_store::file::FileLocation::Peer { .. } => expected_size,
-        };
+        let actual_size = self
+            .operator(&record.storage_id)?
+            .stat(&record.object_key)
+            .await
+            .map_err(|error| opendal_error("stat file object", error))?
+            .content_length();
         self.count_bytes(file_id, actual_size, total_bytes)?;
         if actual_size != expected_size {
             return Err(TalosError::internal(
@@ -250,48 +194,12 @@ impl FileService {
             .mime_type
             .clone()
             .ok_or_else(|| file_not_found(&record.file_id))?;
-        let bytes = match &record.location {
-            talos_store::file::FileLocation::Local {
-                storage_id,
-                object_key,
-            } => self
-                .operator(storage_id)?
-                .read(object_key)
-                .await
-                .map_err(|error| opendal_error("read file object", error))?
-                .to_bytes(),
-            talos_store::file::FileLocation::Peer { peer_id } => {
-                let content = self
-                    .peer_access()?
-                    .read(
-                        &record.owner_user_id,
-                        peer_id,
-                        talos_types::FileReadRequest {
-                            file_id: record.file_id.clone(),
-                        },
-                        self.limits
-                            .max_upload_bytes
-                            .min(self.limits.max_turn_file_bytes),
-                    )
-                    .await?;
-                if content.file.file_id != record.file_id
-                    || content.file.scope
-                        != match &record.project_id {
-                            Some(project_id) => talos_types::FileScope::Project {
-                                project_id: project_id.clone(),
-                            },
-                            None => talos_types::FileScope::Personal,
-                        }
-                    || content.file.size_bytes != expected_size
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::Conflict,
-                        "Source file does not match the authorized metadata",
-                    ));
-                }
-                content.bytes
-            }
-        };
+        let bytes = self
+            .operator(&record.storage_id)?
+            .read(&record.object_key)
+            .await
+            .map_err(|error| opendal_error("read file object", error))?
+            .to_bytes();
         let actual_size = u64::try_from(bytes.len())
             .map_err(|_| attachment_limit_error("file byte count overflow".to_string()))?;
         if actual_size != expected_size {
