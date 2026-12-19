@@ -1,7 +1,5 @@
 //! Native `/compact` translation for ACP Sessions.
 
-use std::future::pending;
-
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema};
 use talos_agent::{
     AgentEventSink, AgentOperationControl, AgentResult, SessionCompactionParams,
@@ -18,9 +16,9 @@ use talos_types::{
     ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger, TokenUsage,
 };
 
-use super::{busy, AcpSession, CancelOnDrop, LiveSession, PromptState};
+use super::{busy, AcpSession, CancelOnDrop, LiveSession};
 use crate::binding::Binding;
-use crate::connection::Incoming;
+use crate::connection::prompt::Event;
 use crate::output::{content_text, token_usage, unix_timestamp_secs, Compactions};
 use crate::prompt;
 
@@ -29,7 +27,6 @@ struct CompactRun {
     compactions: Compactions,
     fallback_summary: String,
     idle_usage: Option<schema::Usage>,
-    idle_seen: bool,
     stop_reason: Option<schema::StopReason>,
 }
 
@@ -96,7 +93,11 @@ pub(super) async fn compact_live(
     run.compactions
         .start_initial(events, ContextCompactionTrigger::UserRequested)
         .await?;
-    if let Err(error) = live.submit(vec![schema::ContentBlock::from("/compact")]) {
+    if let Err(error) = live.prompt.submit(
+        &live.native.session,
+        vec![schema::ContentBlock::from("/compact")],
+        crate::connection::prompt::UserEcho::Optional,
+    ) {
         let _ = run
             .compactions
             .finish(
@@ -114,7 +115,7 @@ pub(super) async fn compact_live(
     };
     let (cancel_sent, loop_result) =
         run_compact_loop(live, events, cancellation, session_cancellation, &mut run).await;
-    cancel_guard.armed = live.prompt != PromptState::Idle;
+    cancel_guard.armed = !live.prompt.is_idle();
 
     if let Err(error) = loop_result {
         let (message_status, block_status) = if error.is_code(ErrorCode::Cancelled) {
@@ -230,120 +231,69 @@ async fn run_compact_loop(
 ) -> (bool, AgentResult<()>) {
     let mut cancel_sent = false;
     loop {
-        if live.response.is_none() && live.prompt == PromptState::Idle && run.idle_seen {
-            return (cancel_sent, Ok(()));
-        }
-        let response = async {
-            match live.response.as_mut() {
-                Some(response) => response.as_mut().await,
-                None => pending().await,
+        let event = live
+            .next_prompt(cancellation, session_cancellation, &mut cancel_sent)
+            .await;
+        match event {
+            Err(error) => return (cancel_sent, Err(error)),
+            Ok(Event::Acknowledged | Event::CancellationSent) => (),
+            Ok(Event::Completed(idle)) => {
+                run.idle_usage = idle.usage.map(|u| *u);
+                run.stop_reason = idle.stop_reason;
+                return (cancel_sent, Ok(()));
             }
-        };
-        tokio::select! {
-            result = response => {
-                live.response = None;
-                if let Err(error) = result {
-                    if live.prompt == PromptState::Submitted {
-                        live.prompt = PromptState::Idle;
-                    }
-                    return (cancel_sent, Err(crate::sdk_error(error)));
-                }
+            Ok(Event::Interaction(interaction)) => {
+                let _ = interaction.cancel();
+                let _ = live.cancel_foreground_until(cancellation).await;
+                return (
+                    cancel_sent,
+                    Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "ACP context compaction cannot wait for user input",
+                    )),
+                );
             }
-            incoming = live.native.incoming.recv() => {
-                let Some(incoming) = incoming else {
-                    return (cancel_sent, Err(crate::connection::disconnected()));
-                };
-                if let Err(error) = receive_compact_incoming(live, events, cancellation, run, incoming).await {
+            Ok(Event::Update(update)) => {
+                live.observe_update(&update);
+                if let Err(error) = project_update(events, run, *update).await {
                     return (cancel_sent, Err(error));
                 }
-            }
-            _ = cancellation.requested(), if !cancel_sent => {
-                if let Err(error) = live.native.session.cancel_active_work().map_err(crate::sdk_error) {
-                    return (cancel_sent, Err(error));
-                }
-                cancel_sent = true;
-            }
-            _ = session_cancellation.requested(), if !cancel_sent => {
-                if let Err(error) = live.native.session.cancel_active_work().map_err(crate::sdk_error) {
-                    return (cancel_sent, Err(error));
-                }
-                cancel_sent = true;
             }
         }
     }
 }
 
-async fn receive_compact_incoming(
-    live: &mut LiveSession,
+async fn project_update(
     events: &AgentEventSink,
-    cancellation: &Cancellation,
     run: &mut CompactRun,
-    incoming: Incoming,
+    update: schema::SessionUpdate,
 ) -> AgentResult<()> {
-    let active = live.observe_prompt(&incoming);
-    match incoming {
-        Incoming::Overflow => Err(TalosError::new(
-            ErrorCode::ProviderUnavailable,
-            "ACP Session event queue overflow",
-        )),
-        Incoming::V1End(result) => {
-            if !active {
-                return Ok(());
-            }
-            let idle = result.map_err(crate::sdk_error)?;
-            if live.prompt == PromptState::Idle {
-                run.idle_seen = true;
-                run.idle_usage = idle.usage.map(|u| *u);
-                run.stop_reason = idle.stop_reason;
-            }
-            Ok(())
+    match update {
+        schema::SessionUpdate::CompactionUpdate(compaction) => {
+            run.compactions
+                .apply_update(events, ContextCompactionTrigger::UserRequested, compaction)
+                .await?;
         }
-        Incoming::Interaction(interaction) => {
-            let _ = interaction.cancel();
-            let _ = live.cancel_foreground_until(cancellation).await;
-            Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "ACP context compaction cannot wait for user input",
-            ))
+        schema::SessionUpdate::CompactionSummaryChunk(chunk) => {
+            run.compactions
+                .apply_chunk(events, ContextCompactionTrigger::UserRequested, chunk)
+                .await?;
         }
-        Incoming::Update(update) => {
-            let update = *update;
-            live.observe_update(&update);
-            match update {
-                schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)) => {
-                    if active {
-                        run.idle_seen = true;
-                        run.idle_usage = idle.usage.map(|u| *u);
-                        run.stop_reason = idle.stop_reason;
-                    }
-                }
-                schema::SessionUpdate::CompactionUpdate(compaction) => {
-                    run.compactions
-                        .apply_update(events, ContextCompactionTrigger::UserRequested, compaction)
-                        .await?;
-                }
-                schema::SessionUpdate::CompactionSummaryChunk(chunk) => {
-                    run.compactions
-                        .apply_chunk(events, ContextCompactionTrigger::UserRequested, chunk)
-                        .await?;
-                }
-                schema::SessionUpdate::AgentMessageChunk(chunk) => {
-                    if let Some(text) = content_text(&chunk.content) {
-                        run.fallback_summary.push_str(&text);
-                    }
-                }
-                schema::SessionUpdate::AgentMessage(message) => match message.content {
-                    MaybeUndefined::Value(blocks) => {
-                        run.fallback_summary = blocks.iter().filter_map(content_text).collect();
-                    }
-                    MaybeUndefined::Null => run.fallback_summary.clear(),
-                    MaybeUndefined::Undefined => {}
-                },
-                _ => {}
+        schema::SessionUpdate::AgentMessageChunk(chunk) => {
+            if let Some(text) = content_text(&chunk.content) {
+                run.fallback_summary.push_str(&text);
             }
-            Ok(())
         }
+        schema::SessionUpdate::AgentMessage(message) => match message.content {
+            MaybeUndefined::Value(blocks) => {
+                run.fallback_summary = blocks.iter().filter_map(content_text).collect();
+            }
+            MaybeUndefined::Null => run.fallback_summary.clear(),
+            MaybeUndefined::Undefined => {}
+        },
+        _ => {}
     }
+    Ok(())
 }
 
 impl AcpSession {

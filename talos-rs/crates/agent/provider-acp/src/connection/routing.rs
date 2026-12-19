@@ -12,14 +12,15 @@ const SESSION_EVENT_CAPACITY: usize = 256;
 // Always leave room for the overflow signal and native idle acknowledgement.
 const CONTROL_SLOTS: usize = 2;
 
-pub(crate) type Routes = Arc<Mutex<HashMap<String, Route>>>;
+pub(super) type Routes = Arc<Mutex<HashMap<String, Route>>>;
 pub(crate) type SessionWork = Arc<Mutex<crate::work::Work>>;
 pub(super) type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption>>>;
 
 #[derive(Clone)]
-pub(crate) struct Route {
+pub(super) struct Route {
     pub(super) work: Option<SessionWork>,
-    pub(super) sender: mpsc::Sender<Incoming>,
+    // Serialize admission across route clones; sending a reserved reply costs no new slot.
+    sender: Arc<Mutex<mpsc::Sender<Incoming>>>,
     pub(super) title: Option<watch::Sender<Option<String>>>,
     pub(super) title_checked: bool,
     pub(super) fallback_title: Option<String>,
@@ -27,7 +28,7 @@ pub(crate) struct Route {
 }
 
 // The options Arc identifies this attachment even if the driver cleared the map.
-pub(crate) struct RouteGuard {
+pub(super) struct RouteGuard {
     routes: Routes,
     id: schema::SessionId,
     options: SessionConfigOptions,
@@ -90,11 +91,11 @@ impl Attachment {
             let _ = done.send(result);
             std::future::ready(Ok(()))
         };
-        match &self.session {
-            Session::V2(session) => {
+        match &self.session.0 {
+            super::SessionBackend::V2(session) => {
                 let _ = session.close().map(|_| Ok(())).on_receiving_result(finish);
             }
-            Session::V1(session) => {
+            super::SessionBackend::V1(session) => {
                 if let Some(request) = session.close_request() {
                     let _ = request.on_receiving_result(finish);
                 } else {
@@ -135,7 +136,7 @@ pub(super) async fn drain_replay(
     }
 }
 
-pub(crate) fn register(
+pub(super) fn register(
     routes: &Routes,
     id: &schema::SessionId,
     options: Vec<schema::SessionConfigOption>,
@@ -154,7 +155,7 @@ pub(crate) fn register(
         id.0.to_string(),
         Route {
             work,
-            sender,
+            sender: Arc::new(Mutex::new(sender)),
             title: None,
             title_checked: false,
             fallback_title: None,
@@ -170,7 +171,34 @@ pub(crate) fn register(
     Ok((receiver, config_options, guard))
 }
 
-pub(crate) async fn route(
+// Reserve before sending: every admitted prompt needs its own completion slot,
+// even if updates overflow. A late reply stays bound to this attachment.
+pub(super) fn reserve_reply(
+    routes: &Routes,
+    id: &schema::SessionId,
+) -> Result<mpsc::OwnedPermit<Incoming>, Error> {
+    let entries = routes.lock().unwrap();
+    let route = entries
+        .get(id.0.as_ref())
+        .ok_or_else(|| Error::invalid_request().data("ACP Session is detached"))?;
+    let sender = route.sender.lock().unwrap();
+    let full = || Error::internal_error().data("ACP Session event queue full");
+    let permit = sender
+        .clone()
+        .try_reserve_owned()
+        .map_err(|err| match err {
+            mpsc::error::TrySendError::Full(_) => full(),
+            mpsc::error::TrySendError::Closed(_) => {
+                Error::invalid_request().data("ACP Session event queue closed")
+            }
+        })?;
+    if sender.capacity() < CONTROL_SLOTS {
+        return Err(full());
+    }
+    Ok(permit)
+}
+
+pub(super) async fn route(
     routes: &Routes,
     id: &schema::SessionId,
     incoming: Incoming,
@@ -207,13 +235,14 @@ pub(crate) async fn route(
     }
     // Ordered SDK callbacks share one reader. Fail a slow consumer without
     // losing its native attachment or the acknowledgement of cancellation.
-    let sender = route.sender;
-    if sender.capacity() <= CONTROL_SLOTS {
+    let crowded = route.sender.lock().unwrap().capacity() <= CONTROL_SLOTS;
+    if crowded {
         tokio::task::yield_now().await;
     }
     let terminal = matches!(&incoming, Incoming::V1End(_))
         || matches!(&incoming, Incoming::Update(update)
             if matches!(update.as_ref(), schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_))));
+    let sender = route.sender.lock().unwrap();
     let capacity = sender.capacity();
     let dropped = if capacity <= CONTROL_SLOTS && !terminal {
         if capacity == CONTROL_SLOTS {
@@ -226,8 +255,13 @@ pub(crate) async fn route(
             .err()
             .map(|error| error.into_inner())
     };
+    drop(sender);
     if let Some(Incoming::Interaction(interaction)) = dropped {
         interaction.cancel()?;
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "routing_tests.rs"]
+mod tests;

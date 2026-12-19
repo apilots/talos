@@ -25,7 +25,7 @@ impl Handle {
         }
     }
 
-    pub(crate) fn v2(&self) -> AgentResult<&ConnectionTo<Agent>> {
+    pub(super) fn v2(&self) -> AgentResult<&ConnectionTo<Agent>> {
         match &self.peer {
             Peer::V2(connection, _) => Ok(connection),
             Peer::V1(_) => Err(TalosError::new(
@@ -235,7 +235,7 @@ impl Handle {
                     let (incoming, config_options, guard) =
                         register(&routes, session.session_id(), options, Some(work))?;
                     Ok(NativeSession {
-                        session: Session::V2(session),
+                        session: Session::v2(session),
                         incoming,
                         config_options,
                         available_commands,
@@ -243,12 +243,8 @@ impl Handle {
                         _route: guard,
                     })
                 });
-                if let Err(Ok(NativeSession {
-                    session: Session::V2(session),
-                    ..
-                })) = ready_tx.send(result)
-                {
-                    session.close().detach();
+                if let Err(Ok(native)) = ready_tx.send(result) {
+                    native.session.close_detached();
                 }
                 Ok(())
             })
@@ -301,7 +297,7 @@ impl Handle {
                     .start_session()
                     .map(|setup| {
                         Ok((
-                            Session::V2(setup.session),
+                            Session::v2(setup.session),
                             setup.response.config_options,
                             setup.response.available_commands,
                         ))

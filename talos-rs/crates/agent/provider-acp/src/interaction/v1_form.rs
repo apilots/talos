@@ -6,7 +6,7 @@ use agent_client_protocol::v1::schema as api;
 use agent_client_protocol::v2::schema;
 use agent_client_protocol::Error;
 
-use crate::v1::shared;
+use crate::connection::shared;
 
 pub(super) fn convert_v1_schema(
     input: &api::ElicitationSchema,

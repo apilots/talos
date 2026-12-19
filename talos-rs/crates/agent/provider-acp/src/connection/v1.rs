@@ -19,7 +19,7 @@ use crate::connection::{
 use crate::interaction::{form, Interaction, PermissionResponder};
 use crate::sdk_error;
 
-pub(crate) struct Client(pub(crate) ClientSetup);
+pub(super) struct Client(pub(super) ClientSetup);
 
 impl ConnectTo<Agent> for Client {
     async fn connect_to(
@@ -272,15 +272,15 @@ fn update(update: api::SessionUpdate) -> Result<Option<schema::SessionUpdate>, E
 }
 
 #[derive(Clone)]
-pub(crate) struct Peer {
-    pub(crate) connection: ConnectionTo<Agent>,
-    pub(crate) capabilities: Arc<api::AgentCapabilities>,
-    pub(crate) concurrent_prompt: bool,
+pub(super) struct Peer {
+    pub(super) connection: ConnectionTo<Agent>,
+    pub(super) capabilities: Arc<api::AgentCapabilities>,
+    pub(super) concurrent_prompt: bool,
 }
 
 #[derive(Clone)]
-pub(crate) struct Session {
-    pub(crate) id: schema::SessionId,
+pub(super) struct Session {
+    pub(super) id: schema::SessionId,
     peer: Peer,
     routes: Routes,
 }
@@ -290,7 +290,7 @@ fn system_prompt(text: String) -> api::SystemPrompt {
 }
 
 impl Peer {
-    pub(crate) fn prompt_capabilities(&self) -> schema::PromptCapabilities {
+    pub(super) fn prompt_capabilities(&self) -> schema::PromptCapabilities {
         let source = &self.capabilities.prompt_capabilities;
         let mut result = schema::PromptCapabilities::new();
         result.image = source.image.then(Default::default);
@@ -299,20 +299,36 @@ impl Peer {
         result
     }
 
-    pub(crate) async fn probe(&self, cwd: &Path) -> AgentResult<Vec<schema::SessionConfigOption>> {
-        let response = self
-            .connection
+    pub(super) async fn probe(&self, cwd: &Path) -> AgentResult<Vec<schema::SessionConfigOption>> {
+        let (tx, ready) = tokio::sync::oneshot::channel();
+        let peer = self.clone();
+        // A cancelled cache fill must still close a session created by a late reply.
+        self.connection
             .send_request(api::NewSessionRequest::new(cwd.to_owned()))
-            .block_task()
-            .await
+            .on_receiving_result(async move |result| {
+                let response = match result {
+                    Ok(response) => response,
+                    Err(error) => {
+                        let _ = tx.send(Err(error));
+                        return Ok(());
+                    }
+                };
+                let close = api::CloseSessionRequest::new(response.session_id);
+                peer.connection
+                    .send_request(close)
+                    .on_receiving_result(async move |closed| {
+                        let _ = tx
+                            .send(closed.and_then(|_| {
+                                options(response.config_options.unwrap_or_default())
+                            }));
+                        Ok(())
+                    })
+            })
             .map_err(sdk_error)?;
-        self.close(&response.session_id.0)
-            .await
-            .map_err(sdk_error)?;
-        options(response.config_options.unwrap_or_default()).map_err(sdk_error)
+        connection::await_ready(ready).await
     }
 
-    pub(crate) async fn discover(
+    pub(super) async fn discover(
         &self,
         cwd: &Path,
     ) -> AgentResult<Vec<schema::SessionConfigOption>> {
@@ -325,7 +341,7 @@ impl Peer {
         options(response.config_options.unwrap_or_default()).map_err(sdk_error)
     }
 
-    pub(crate) async fn create(
+    pub(super) async fn create(
         &self,
         routes: &Routes,
         cwd: &Path,
@@ -350,21 +366,15 @@ impl Peer {
                         available_commands: Vec::new(),
                         initial_usage: None,
                         _route: guard,
-                        session: connection::Session::V1(Session {
+                        session: connection::Session::v1(Session {
                             id,
                             peer,
                             routes: routes.clone(),
                         }),
                     })
                 });
-                if let Err(Ok(NativeSession {
-                    session: connection::Session::V1(session),
-                    ..
-                })) = ready_tx.send(result)
-                {
-                    if let Some(close) = session.close_request() {
-                        close.detach();
-                    }
+                if let Err(Ok(native)) = ready_tx.send(result) {
+                    native.session.close_detached();
                 }
                 Ok(())
             })
@@ -375,7 +385,7 @@ impl Peer {
             .map_err(sdk_error)
     }
 
-    pub(crate) async fn fork(
+    pub(super) async fn fork(
         &self,
         source: &str,
         cwd: &Path,
@@ -395,7 +405,7 @@ impl Peer {
         Ok(id)
     }
 
-    pub(crate) fn resume(
+    pub(super) fn resume(
         &self,
         routes: &Routes,
         cwd: &Path,
@@ -423,7 +433,7 @@ impl Peer {
                 "This Agent cannot reload the bound Session",
             ));
         };
-        let session = connection::Session::V1(Session {
+        let session = connection::Session::v1(Session {
             id,
             peer: self.clone(),
             routes: routes.clone(),
@@ -431,7 +441,7 @@ impl Peer {
         Ok(request.map(move |config| Ok((session, options(config.unwrap_or_default())?))))
     }
 
-    pub(crate) fn can_close(&self) -> bool {
+    pub(super) fn can_close(&self) -> bool {
         self.capabilities.session_capabilities.close.is_some()
     }
 
@@ -452,43 +462,38 @@ impl Peer {
 }
 
 impl Session {
-    pub(crate) fn close_request(&self) -> Option<v1::SentRequest<()>> {
+    pub(super) fn close_request(&self) -> Option<v1::SentRequest<()>> {
         self.peer.close_request(&self.id.0)
     }
 
-    pub(crate) fn cancel(&self) -> Result<(), Error> {
+    pub(super) fn cancel(&self) -> Result<(), Error> {
         self.peer
             .connection
             .send_notification(api::CancelNotification::new(self.id.0.clone()))
     }
 
-    pub(crate) async fn close(&self) -> Result<(), Error> {
+    pub(super) async fn close(&self) -> Result<(), Error> {
         self.peer.close(&self.id.0).await
     }
 
-    pub(crate) fn submit(&self, prompt: Vec<schema::ContentBlock>) -> Result<(), Error> {
-        let routes = self.routes.clone();
-        let id = self.id.clone();
-        let request = api::PromptRequest::new(id.0.clone(), shared(prompt)?);
+    pub(super) fn submit(&self, prompt: Vec<schema::ContentBlock>) -> Result<(), Error> {
+        let request = api::PromptRequest::new(self.id.0.clone(), shared(prompt)?);
+        let reply = super::routing::reserve_reply(&self.routes, &self.id)?;
         // The callback runs in wire order, after the last streamed chunk.
         self.peer
             .connection
             .send_request(request)
             .on_receiving_result(async move |result| {
-                route(
-                    &routes,
-                    &id,
-                    Incoming::V1End(Box::new(result.and_then(end))),
-                )
-                .await
+                reply.send(Incoming::V1End(Box::new(result.and_then(end))));
+                Ok(())
             })
     }
 
-    pub(crate) async fn set_option(
+    pub(super) fn set_option(
         &self,
         request: schema::SetSessionConfigOptionRequest,
-    ) -> Result<Vec<schema::SessionConfigOption>, Error> {
-        let response = self
+    ) -> Result<v1::SentRequest<Vec<schema::SessionConfigOption>>, Error> {
+        Ok(self
             .peer
             .connection
             .send_request(api::SetSessionConfigOptionRequest::new(
@@ -496,9 +501,7 @@ impl Session {
                 request.config_id.0,
                 shared::<api::SessionConfigOptionValue>(request.value)?,
             ))
-            .block_task()
-            .await?;
-        options(response.config_options)
+            .map(|response| options(response.config_options)))
     }
 }
 

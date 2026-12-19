@@ -43,6 +43,87 @@ async fn session_held_during_queue_read_does_not_disable_the_next_turn() {
 }
 
 #[tokio::test]
+async fn native_slash_input_sends_one_literal_turn_even_for_completion_prefixes() {
+    for text in [
+        "/xxx",
+        "/review  a   b",
+        "/compact",
+        "/compact now",
+        "/sta",
+        "/jump",
+        "/kill",
+    ] {
+        let (mut app, client) = connected_app().await;
+        app.native_session = true;
+        for c in text.chars() {
+            press(&mut app, KeyCode::Char(c)).await;
+        }
+        press(&mut app, KeyCode::Enter).await;
+        let _stream = app
+            .pending_stream_connect
+            .take()
+            .expect(text)
+            .recv()
+            .await
+            .unwrap()
+            .unwrap();
+        let state = client.state.lock().unwrap();
+        assert_eq!(state.sent_requests.len(), 1);
+        assert_eq!(state.sent_requests[0].input, text_input(text));
+    }
+}
+
+#[tokio::test]
+async fn slash_completion_keeps_arrow_navigation_and_only_maps_jk_outside_native_sessions() {
+    for native in [false, true] {
+        let mut app = initialized_app().await;
+        app.native_session = native;
+        press(&mut app, KeyCode::Char('/')).await;
+        assert!(app.show_command_autocomplete);
+        press(&mut app, KeyCode::Down).await;
+        assert_eq!(app.command_autocomplete_selected, 1);
+        press(&mut app, KeyCode::Up).await;
+        assert_eq!(app.command_autocomplete_selected, 0);
+        if native {
+            for c in "jobs".chars() {
+                press(&mut app, KeyCode::Char(c)).await;
+            }
+            assert_eq!(app.input_buffer, "/jobs");
+            assert!(app.is_command_input());
+        } else {
+            press(&mut app, KeyCode::Char('j')).await;
+            assert_eq!(app.command_autocomplete_selected, 1);
+            press(&mut app, KeyCode::Char('k')).await;
+            assert_eq!(app.command_autocomplete_selected, 0);
+            assert_eq!(app.input_buffer, "/");
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_reservations_include_aliases_but_not_compact() {
+    let mut app = initialized_app().await;
+    for native in [false, true] {
+        app.native_session = native;
+        app.update_command_suggestions();
+        assert_eq!(
+            app.command_suggestions
+                .iter()
+                .any(|cmd| cmd.name == "compact"),
+            !native
+        );
+        for text in ["/s", "/modes", "/help", "/status", "/jobs list", "/quit"] {
+            app.input_buffer = text.into();
+            assert!(app.is_command_input(), "{text}");
+        }
+        for text in ["/compact", "/unknown args", "/status-more"] {
+            app.input_buffer = text.into();
+            assert_eq!(app.is_command_input(), !native, "{text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn queue_uses_server_capacity_and_preserves_fifo() {
     let mut app = initialized_app().await;
 

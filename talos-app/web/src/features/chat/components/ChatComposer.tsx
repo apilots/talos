@@ -28,7 +28,7 @@ import { ComposerCommandResponse } from "./command-response";
 
 export function ChatComposer({
   placeholder, draft, initialMode, initialFileIds, onInputChange,
-  nodeId, automationCommands,
+  nodeId, automationCommands, nativeSlashPassthrough,
   onDraftChange, onSend, onCommand,
   commandResponse, commandStatus, onDismissCommandResponse,
   onCancel, inputHistory,
@@ -103,7 +103,7 @@ export function ChatComposer({
     value: draft,
   });
   const suggestionActions = useComposerSuggestionActions({
-    draft,
+    draft, nativeSlashPassthrough,
     modelTriggerRef,
     moveCursorToPosition,
     onCommand,

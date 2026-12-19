@@ -14,7 +14,6 @@ mod prompt;
 pub mod provisioning;
 mod session;
 mod snapshot;
-mod v1;
 mod work;
 
 use std::collections::BTreeMap;
@@ -55,7 +54,7 @@ pub struct AcpProviderParams {
 pub struct AcpProvider {
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
-    v1_concurrent_prompt: bool,
+    concurrent_prompts: bool,
     capabilities: AgentCapabilities,
     inspector: Arc<dyn AcpProviderInspector>,
     inner: Arc<ProviderInner>,
@@ -67,7 +66,7 @@ struct ProviderInner {
     args: Vec<String>,
     env: BTreeMap<String, String>,
     launch: AcpAgentConfig,
-    allow_v1: bool,
+    allow_compatibility: bool,
     permissions: PermissionMapping,
     state_root: PathBuf,
     attachment_reader: prompt::AttachmentReaderResolver,
@@ -93,7 +92,7 @@ impl ProviderInner {
             .and_then(connection::Connection::handle)
     }
 
-    async fn handle(&self, v1_concurrent_prompt: bool) -> AgentResult<connection::Handle> {
+    async fn handle(&self, concurrent_prompts: bool) -> AgentResult<connection::Handle> {
         let mut started = self.started.lock().await;
         let provider = started.as_mut().ok_or_else(|| {
             TalosError::new(
@@ -110,8 +109,8 @@ impl ProviderInner {
         }
         let connection = connection::Connection::start(
             self.launch.clone(),
-            self.allow_v1,
-            v1_concurrent_prompt,
+            self.allow_compatibility,
+            concurrent_prompts,
             provider.control.clone(),
         )
         .await?;
@@ -129,8 +128,8 @@ impl AcpProvider {
         Self::prepare(params, false, permissions)
     }
 
-    /// Allow the SDK to negotiate V1 for profiles with a V1-only native endpoint.
-    pub fn with_v1_fallback(
+    /// Allow negotiation with endpoints requiring an older protocol.
+    pub fn with_compatibility_negotiation(
         params: AcpProviderParams,
         permissions: PermissionMapping,
     ) -> AgentResult<Self> {
@@ -155,9 +154,9 @@ impl AcpProvider {
         self
     }
 
-    /// Opt in when a V1 ACP agent accepts concurrent prompts for mid-Turn steering.
-    pub fn with_v1_concurrent_prompt(mut self) -> Self {
-        self.v1_concurrent_prompt = true;
+    /// Opt in when the endpoint accepts concurrent prompts for mid-Turn steering.
+    pub fn supports_concurrent_prompts(mut self) -> Self {
+        self.concurrent_prompts = true;
         self
     }
 
@@ -196,7 +195,7 @@ impl AcpProvider {
 
     fn prepare(
         params: AcpProviderParams,
-        allow_v1: bool,
+        allow_compatibility: bool,
         permissions: PermissionMapping,
     ) -> AgentResult<Self> {
         if params.provider_id.trim().is_empty() || params.command.as_os_str().is_empty() {
@@ -214,7 +213,7 @@ impl AcpProvider {
         Ok(Self {
             discover_on_new: false,
             terminal_stop_grace: None,
-            v1_concurrent_prompt: false,
+            concurrent_prompts: false,
             capabilities: AgentCapabilities {
                 rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
                 dynamic_input: true,
@@ -233,7 +232,7 @@ impl AcpProvider {
                 command: params.command.clone(),
                 args: params.args.clone(),
                 env: params.env.clone(),
-                allow_v1,
+                allow_compatibility,
                 permissions,
                 launch: AcpAgentConfig::new(params.command)
                     .args(params.args)
@@ -301,7 +300,7 @@ impl AgentProvider for AcpProvider {
                 }
             }
         }
-        let connection = self.inner.handle(self.v1_concurrent_prompt).await?;
+        let connection = self.inner.handle(self.concurrent_prompts).await?;
         let binding = if let Some(session_id) = session_id {
             let path = binding::path(
                 &self.inner.state_root,
@@ -435,7 +434,7 @@ impl AgentProvider for AcpProvider {
             control,
             self.inner.clone(),
             self.terminal_stop_grace,
-            self.v1_concurrent_prompt,
+            self.concurrent_prompts,
         ))
     }
 

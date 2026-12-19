@@ -7,7 +7,6 @@ use agent_client_protocol::AcpAgentConfig;
 use talos_agent::{AgentEventPipeline, AgentEventReducer};
 use talos_agent_api::{AgentEventPayload, AgentTurnRef, AgentTurnStarted};
 use talos_run_control::{ActiveRunControl, CancellationPolicy, RunControlScope, RunTermination};
-use tokio::sync::mpsc;
 
 struct TempDir(PathBuf);
 
@@ -83,6 +82,15 @@ for line in sys.stdin:
             })
     elif method == "session/prompt":
         sid = params["sessionId"]
+        if mode in ("reject-active", "reject-idle"):
+            update(sid, {"sessionUpdate": "state_update", "state": "running", "background": []})
+            if mode == "reject-idle":
+                update(sid, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn", "background": []})
+            import time
+            time.sleep(0.05)
+            send({"id": req["id"], "error": {"code": -32602, "message": "compact rejected"}})
+            mode = "native"
+            continue
         respond(req, {"messageId": "msg-compact"})
         if mode == "interaction-before-running":
             send({
@@ -322,6 +330,50 @@ async fn compact_dispatches_raw_command_and_updates_context_usage_and_summary() 
 }
 
 #[tokio::test]
+async fn compact_rejection_after_activity_wins_over_idle_and_allows_reuse() {
+    for mode in ["reject-active", "reject-idle"] {
+        let mut fixture = CompactFixture::start(mode).await;
+        let (_c1, cancel) = new_cancellation();
+        let (_c2, session_cancel) = new_cancellation();
+        for (turn, expected) in [
+            ("rejected", AgentMessageStatus::Failed),
+            ("retry", AgentMessageStatus::Completed),
+        ] {
+            let (pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", turn));
+            pipeline
+                .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+                .await
+                .unwrap();
+            fixture.live.require_idle_prompt().unwrap();
+            let result = tokio::time::timeout(
+                Duration::from_secs(3),
+                compact_live(&mut fixture.live, &events, &cancel, &session_cancel),
+            )
+            .await
+            .unwrap();
+            if turn == "rejected" {
+                assert!(result.unwrap_err().to_string().contains("compact rejected"));
+            } else {
+                assert_eq!(result.unwrap().usage.total_tokens, 15);
+            }
+            let checkpoint = pipeline.checkpoint().await;
+            assert_eq!(checkpoint.messages.len(), 1);
+            assert_eq!(checkpoint.messages[0].status, expected);
+            assert!(fixture.live.prompt.is_idle());
+        }
+        assert_eq!(
+            fixture
+                .logged_requests()
+                .iter()
+                .filter(|req| req["method"] == "session/prompt")
+                .count(),
+            2
+        );
+        fixture.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn compact_uses_assistant_summary_fallback_when_no_compaction_update_arrives() {
     let mut fixture = CompactFixture::start("fallback").await;
 
@@ -397,7 +449,7 @@ async fn compact_surfaces_failed_compaction_update_and_handles_cancellation_drai
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::Cancelled));
-    assert!(cancelling.live.prompt == PromptState::Idle);
+    assert!(cancelling.live.prompt.is_idle());
     assert!(cancelling
         .logged_requests()
         .iter()
@@ -428,7 +480,7 @@ async fn compact_interaction_before_running_cancels_cleanly_without_deadlock() {
     .expect("compact must not deadlock when interaction precedes Running")
     .unwrap_err();
     assert!(err.is_code(ErrorCode::InvalidRequest));
-    assert!(fixture.live.prompt == PromptState::Idle);
+    assert!(fixture.live.prompt.is_idle());
     assert!(fixture.live.require_idle_prompt().is_ok());
     assert!(fixture
         .logged_requests()
@@ -457,7 +509,7 @@ async fn compact_rejects_refusal_and_max_tokens_without_marking_applied() {
             .await
             .unwrap_err();
         assert!(err.is_code(ErrorCode::ContextCompactionFailed));
-        assert!(fixture.live.prompt == PromptState::Idle);
+        assert!(fixture.live.prompt.is_idle());
         let checkpoint = pipeline.checkpoint().await;
         assert_eq!(checkpoint.messages[0].status, AgentMessageStatus::Failed);
         let AgentMessageBlockContent::ContextCompaction(content) =
@@ -504,6 +556,7 @@ for line in sys.stdin:
             }
         })
     elif method == "session/new":
+        prompts = 0
         sid = "v1-cmp-1"
         respond(req, {"sessionId": sid, "configOptions": []})
         update(sid, {
@@ -511,8 +564,12 @@ for line in sys.stdin:
             "availableCommands": [{"name": "compact", "description": "Compact context"}]
         })
     elif method == "session/prompt":
-        time.sleep(0.15)
-        respond(req, {"stopReason": "end_turn"})
+        prompts += 1
+        if prompts == 1:
+            time.sleep(0.15)
+            respond(req, {"stopReason": "end_turn"})
+        else:
+            respond(req, {"stopReason": "cancelled"})
     elif method == "session/cancel":
         pass
 "#;
@@ -541,19 +598,6 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
     let binding = crate::binding::Binding::new(cwd, native.session.session_id().to_string());
     let mut live = LiveSession::new(handle, binding, native, None);
 
-    // Bridge native.incoming so we can inject Incoming::Overflow mid-compaction
-    // while still forwarding the eventual Incoming::V1End from the V1 peer.
-    let (tx, rx) = mpsc::channel(16);
-    let tx_forward = tx.clone();
-    let mut orig_rx = std::mem::replace(&mut live.native.incoming, rx);
-    let forward = tokio::spawn(async move {
-        while let Some(msg) = orig_rx.recv().await {
-            if tx_forward.send(msg).await.is_err() {
-                break;
-            }
-        }
-    });
-
     wait_for_compact_command(&mut live).await;
 
     let (pipeline, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "t-v1"));
@@ -566,12 +610,13 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
 
     // Inject Overflow cleanly right after `session/prompt` arrives in the V1 peer log.
     let log_clone = log_path.clone();
-    let tx_overflow = tx.clone();
+    let injector = live.connection.clone();
+    let id = live.native.session.session_id().clone();
     tokio::spawn(async move {
         for _ in 0..100 {
             let text = std::fs::read_to_string(&log_clone).unwrap_or_default();
             if text.contains("session/prompt") {
-                let _ = tx_overflow.send(Incoming::Overflow).await;
+                injector.inject_overflow(&id).await;
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -582,10 +627,9 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::ProviderUnavailable));
-    assert_eq!(live.v1_in_flight, 1);
-    assert!(live.prompt == PromptState::Active);
+    assert!(!live.prompt.is_idle());
 
-    // Poll until the V1 peer's delayed V1End response arrives and clears v1_in_flight.
+    // Poll until the V1 peer's delayed response arrives.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
         if live.require_idle_prompt().is_ok() {
@@ -593,14 +637,34 @@ async fn v1_compact_tracks_in_flight_prompts_across_overflow_and_recovers_on_v1_
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "V1End must drain cleanly when v1_in_flight was tracked during compaction"
+            "delayed compaction response must drain cleanly"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(live.v1_in_flight, 0);
-    assert!(live.prompt == PromptState::Idle);
+    assert!(live.prompt.is_idle());
+    // The delayed success belongs to the failed operation, not this request.
+    let (retry, events, _rx) = AgentEventPipeline::fresh(AgentTurnRef::new("s", "retry"));
+    retry
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let err = compact_live(&mut live, &events, &cancel, &session_cancel)
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::Cancelled));
+    assert_eq!(
+        retry.checkpoint().await.messages[0].status,
+        AgentMessageStatus::Cancelled
+    );
+    assert!(live.prompt.is_idle());
+    assert_eq!(
+        std::fs::read_to_string(log_path)
+            .unwrap()
+            .matches("session/prompt")
+            .count(),
+        2
+    );
 
-    forward.abort();
     let _ = op_control
         .settle(RunTermination::Cancelled {
             policy: CancellationPolicy {

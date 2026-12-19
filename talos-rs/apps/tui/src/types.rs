@@ -12,81 +12,105 @@ pub(crate) struct CommandSuggestion {
     pub(crate) description: String,
 }
 
-impl CommandSuggestion {
-    pub(crate) fn all() -> Vec<Self> {
-        let mut commands = vec![
-            CommandSuggestion {
-                name: "help".to_string(),
-                insert_text: "/help".to_string(),
-                display_text: "/help".to_string(),
-                description: "Show help and available commands".to_string(),
-            },
-            CommandSuggestion {
-                name: "model".to_string(),
-                insert_text: "/model".to_string(),
-                display_text: "/model [provider:id]".to_string(),
-                description: "Switch model (no args: show picker)".to_string(),
-            },
-            CommandSuggestion {
-                name: "permissions".to_string(),
-                insert_text: "/permissions".to_string(),
-                display_text: "/permissions".to_string(),
-                description: "Choose what Talos is allowed to do".to_string(),
-            },
-            CommandSuggestion {
-                name: "models".to_string(),
-                insert_text: "/models".to_string(),
-                display_text: "/models".to_string(),
-                description: "List all available models".to_string(),
-            },
-            CommandSuggestion {
-                name: "sessions".to_string(),
-                insert_text: "/sessions".to_string(),
-                display_text: "/sessions [1-9]".to_string(),
-                description: "Quick session switch (supports digit shortcuts)".to_string(),
-            },
-            CommandSuggestion {
-                name: "status".to_string(),
-                insert_text: "/status".to_string(),
-                display_text: "/status".to_string(),
-                description: "Show connection status".to_string(),
-            },
-            CommandSuggestion {
-                name: "compact".to_string(),
-                insert_text: "/compact".to_string(),
-                display_text: "/compact".to_string(),
-                description: "Compact current session history".to_string(),
-            },
-            CommandSuggestion {
-                name: "clear".to_string(),
-                insert_text: "/clear".to_string(),
-                display_text: "/clear".to_string(),
-                description: "Clear current session context".to_string(),
-            },
-            CommandSuggestion {
-                name: "quit".to_string(),
-                insert_text: "/quit".to_string(),
-                display_text: "/quit".to_string(),
-                description: "Exit application".to_string(),
-            },
-        ];
-        for (name, description) in [
-            (
-                "automation",
-                "List existing Session tasks; optional Computer for Jobs",
-            ),
-            (
-                "jobs",
-                "Manage owner-scoped Jobs: /jobs <computer> list|pause|resume|run-once [id]",
-            ),
-        ] {
-            commands.push(CommandSuggestion {
-                name: name.into(),
-                insert_text: format!("/{name}"),
-                display_text: format!("/{name}"),
-                description: description.into(),
-            });
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeCommand {
+    Local,
+    AgentSettings,
+    Passthrough,
+}
+
+struct CommandSpec {
+    name: &'static str,
+    alias: Option<&'static str>,
+    args: &'static str,
+    description: &'static str,
+    native: NativeCommand,
+}
+
+impl CommandSpec {
+    const fn new(name: &'static str, description: &'static str, native: NativeCommand) -> Self {
+        Self {
+            name,
+            alias: None,
+            args: "",
+            description,
+            native,
         }
+    }
+}
+
+const COMMANDS: &[CommandSpec] = {
+    use NativeCommand::*;
+    &[
+        CommandSpec::new("help", "Show help and available commands", Local),
+        CommandSpec {
+            args: " [provider:id]",
+            ..CommandSpec::new(
+                "model",
+                "Switch model (no args: show picker)",
+                AgentSettings,
+            )
+        },
+        CommandSpec {
+            alias: Some("modes"),
+            ..CommandSpec::new("models", "List all available models", AgentSettings)
+        },
+        CommandSpec::new(
+            "permissions",
+            "Choose what Talos is allowed to do",
+            AgentSettings,
+        ),
+        CommandSpec {
+            alias: Some("s"),
+            args: " [1-9]",
+            ..CommandSpec::new(
+                "sessions",
+                "Quick session switch (supports digit shortcuts)",
+                Local,
+            )
+        },
+        CommandSpec::new("status", "Show connection status", Local),
+        CommandSpec::new("compact", "Compact current session history", Passthrough),
+        CommandSpec::new("clear", "Clear current session context", Local),
+        CommandSpec::new("quit", "Exit application", Local),
+        CommandSpec::new(
+            "automation",
+            "List existing Session tasks; optional Computer for Jobs",
+            Local,
+        ),
+        CommandSpec::new(
+            "jobs",
+            "Manage owner-scoped Jobs: /jobs <computer> list|pause|resume|run-once [id]",
+            Local,
+        ),
+    ]
+};
+
+pub(crate) fn resolve_command(name: &str) -> Option<(&'static str, NativeCommand)> {
+    if let Some(spec) = COMMANDS
+        .iter()
+        .find(|spec| spec.name == name || spec.alias == Some(name))
+    {
+        return Some((spec.name, spec.native));
+    }
+    talos_sdk::automation_command_catalog()
+        .into_iter()
+        .find(|entry| entry.mode.skill_name() == name)
+        .map(|entry| (entry.mode.skill_name(), NativeCommand::Local))
+}
+
+impl CommandSuggestion {
+    pub(crate) fn all(native: bool) -> Vec<Self> {
+        let mut commands = COMMANDS
+            .iter()
+            .filter(|spec| !native || spec.native == NativeCommand::Local)
+            .map(|spec| Self {
+                name: spec.name.into(),
+                insert_text: format!("/{}", spec.name),
+                display_text: format!("/{}{}", spec.name, spec.args),
+                description: spec.description.into(),
+            })
+            .collect::<Vec<_>>();
         commands.extend(
             talos_sdk::automation_command_catalog()
                 .into_iter()
@@ -100,9 +124,9 @@ impl CommandSuggestion {
         commands
     }
 
-    pub(crate) fn filter(query: &str) -> Vec<CommandSuggestion> {
+    pub(crate) fn filter(query: &str, native: bool) -> Vec<CommandSuggestion> {
         let normalized = query.trim_start_matches('/');
-        Self::all()
+        Self::all(native)
             .into_iter()
             .filter(|cmd| {
                 cmd.name.starts_with(normalized)

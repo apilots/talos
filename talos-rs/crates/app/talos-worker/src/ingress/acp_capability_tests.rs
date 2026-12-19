@@ -7,19 +7,47 @@ async fn capability_fixture(
     script: &str,
     extra_args: &[&str],
     supports_compaction: bool,
-    v1_concurrent_prompt: bool,
+    concurrent_prompts: bool,
 ) -> Fixture {
     Fixture::with_provider(|home, log| {
         let mut provider = make_provider_with(home, log, script, extra_args, true);
         if supports_compaction {
             provider = provider.supports_compaction();
         }
-        if v1_concurrent_prompt {
-            provider = provider.with_v1_concurrent_prompt();
+        if concurrent_prompts {
+            provider = provider.supports_concurrent_prompts();
         }
         provider
     })
     .await
+}
+
+#[tokio::test]
+async fn unadvertised_slash_commands_are_ordinary_turns() {
+    for script in ["agent.py", "agy.py"] {
+        let fixture = capability_fixture(script, &["--no-compact"], true, false).await;
+        let commands = ["/xxx  --flag  \"two words\"", "/compact"];
+        for (index, command) in commands.iter().enumerate() {
+            fixture
+                .run_ok("session-1", &format!("turn-{index}"), command)
+                .await;
+        }
+        let requests = fixture.requests();
+        let prompts = prompt_blocks(&requests);
+        assert_eq!(prompts.len(), commands.len(), "{script}");
+        for (blocks, command) in prompts.iter().zip(commands) {
+            // A normal Turn may append workspace context after the user block.
+            assert!(blocks[1..].iter().all(|block| {
+                block["resource"]["uri"] == "talos-workspace://context"
+                    || block["text"]
+                        .as_str()
+                        .is_some_and(|text| text.trim_start().starts_with("<talos-workspace>"))
+            }));
+            assert_eq!(blocks[0]["type"], "text");
+            assert_eq!(blocks[0]["text"], command, "{script}");
+        }
+        fixture.shutdown().await;
+    }
 }
 
 fn pending_action(events: &[AgentEvent]) -> talos_types::PendingUserAction {

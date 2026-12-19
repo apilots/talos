@@ -111,6 +111,124 @@ fn test_workspace(id: &str) -> talos_config::EffectiveWorkspace {
     }
 }
 
+#[tokio::test]
+async fn temporary_options_are_lazy_and_refresh_replaces_the_cached_result() {
+    let provider = test_provider("probe-cache", "fixture", vec![]);
+    let workspace = test_workspace("probe-cache");
+    let cached = |refresh, items: Option<Vec<schema::SessionConfigOption>>| {
+        cached_probe(&workspace, &provider, refresh, async move {
+            Ok(items.expect("cache hits must not run a probe"))
+        })
+    };
+    assert_eq!(
+        cached(false, Some(vec![model_option()]))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(cached(false, None).await.unwrap().len(), 1);
+    assert!(cached(true, Some(vec![])).await.unwrap().is_empty());
+    assert!(cached(false, None).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn live_writes_follow_wire_order_even_when_cancelled_and_probes_do_not_publish() {
+    use agent_client_protocol::AcpAgentConfig;
+    use talos_run_control::{ActiveRunControl, RunControlScope};
+    use talos_types::AgentAuthenticationState;
+
+    // Hold writes until the next status request so the test controls exactly
+    // when the response and subsequent notification reach the SDK.
+    let script = r#"
+import json, sys
+def send(**msg):
+    print(json.dumps({'jsonrpc':'2.0', **msg}), flush=True)
+def options(name):
+    return [{'id':name, 'name':name, 'type':'boolean', 'currentValue':True}]
+pending = None
+for line in sys.stdin:
+    req = json.loads(line)
+    method, rid = req.get('method'), req.get('id')
+    if method == 'initialize':
+        send(id=rid, result={'protocolVersion':1,'agentCapabilities':{'auth':{'status':{}}}})
+    elif method == 'session/new':
+        send(id=rid, result={'sessionId':'s'})
+    elif method == 'session/set_config_option':
+        name = req['params']['configId']
+        if name == 'probe':
+            send(id=rid, result={'configOptions':options(name)})
+        else:
+            pending = (rid, name)
+    elif method == 'auth/status':
+        if pending:
+            write, name = pending
+            pending = None
+            send(id=write, result={'configOptions':options(name)})
+            if name == 'ordered':
+                send(method='session/update', params={'sessionId':'s','update':{
+                    'sessionUpdate':'config_option_update','configOptions':options('notification')}})
+        send(id=rid, result={'state':'authenticated'})
+"#;
+    let control = ActiveRunControl::new(RunControlScope::SessionOperation {
+        session_id: "config".into(),
+        operation_id: "write".into(),
+    });
+    let launch = AcpAgentConfig::new("python3").args(["-c", script]);
+    let connection = crate::connection::Connection::start_for_test(launch, true, false, &control)
+        .await
+        .unwrap();
+    let handle = connection.handle().unwrap();
+    let native = handle
+        .create(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+            Default::default(),
+            None,
+        )
+        .await
+        .unwrap();
+    let request = |id: &'static str| {
+        schema::SetSessionConfigOptionRequest::new(native.session.session_id().clone(), id, true)
+    };
+    let current = || {
+        native.config_options.lock().unwrap()[0]
+            .config_id
+            .to_string()
+    };
+    let barrier = || crate::account::status(&handle);
+    tokio::select! {
+        biased;
+        _ = native.update_config_option(request("late")) => panic!("reply was not held"),
+        _ = std::future::ready(()) => {}
+    }
+    let status = barrier().await.unwrap();
+    assert_eq!(
+        status.authentication,
+        Some(AgentAuthenticationState::Authenticated)
+    );
+    assert!(status.quota.is_none());
+    assert_eq!(current(), "late");
+
+    let mut write = Box::pin(native.update_config_option(request("ordered")));
+    tokio::select! {
+        biased;
+        _ = &mut write => panic!("reply was not held"),
+        _ = std::future::ready(()) => {}
+    }
+    barrier().await.unwrap();
+    assert_eq!(current(), "notification");
+    write.await.unwrap();
+    assert_eq!(current(), "notification");
+    let result = native
+        .session
+        .set_config_option(request("probe"))
+        .await
+        .unwrap();
+    assert_eq!(result[0].config_id.to_string(), "probe");
+    assert_eq!(current(), "notification");
+    connection.shutdown().await.unwrap();
+}
+
 fn multi_model_native_options(
     active_model: &str,
     thought: Option<(&str, &[&str])>,

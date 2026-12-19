@@ -16,5 +16,6 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
         params.command = DEFAULT_COMMAND.into();
     }
     let permissions = PermissionMapping::FixedFullAccess;
-    AcpProvider::with_v1_fallback(params, permissions).map(AcpProvider::discover_on_new)
+    AcpProvider::with_compatibility_negotiation(params, permissions)
+        .map(AcpProvider::discover_on_new)
 }
