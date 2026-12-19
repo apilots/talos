@@ -1,5 +1,7 @@
 # 独立 Kernel 节点的控制面依赖
 
+> [Selected Computer ownership](../../refactor-054-selected-computer/design.md) supersedes the historical attachment and tool image callbacks below. The selected Worker resolves these files locally.
+
 [主方案](../design.md)的 Harness RPC 只传执行调用。独立节点构造原
 `KernelAgentProviderParams` 时，还需要原 Service/Store 持有的资料和工具能力。
 控制面持有的资源由节点侧 Client 实现原 trait，在原 Service/Store owner 处理；
@@ -53,4 +55,4 @@ History、Memory、Subagent 对象要逐字段投影；无法无损投影时先�
 本清单对应的协议定义在 [resources.proto](../../../talos-rs/crates/common/agent-pb/proto/resources.proto)。
 生产组合和验收证据见[节点接口](node-api.md)及[阶段 9](../plans/09-review-ablation.md)。
 
-控制面资源 adapter 位于 [agent_node_resources_rpc.rs](../../../talos-rs/crates/app/talos-base/src/agent_node_resources_rpc.rs)；注册/管理与 listener 组合位于 [agent_node_rpc.rs](../../../talos-rs/crates/app/talos-base/src/agent_node_rpc.rs)。
+控制面资源 adapter 位于 [agent_node_resources_rpc.rs](https://github.com/apilots/talos/blob/2691023cc/talos-rs/crates/app/talos-base/src/agent_node_resources_rpc.rs)；注册/管理与 listener 组合位于 [agent_node_rpc.rs](../../../talos-rs/crates/app/talos-base/src/agent_node_rpc.rs)。

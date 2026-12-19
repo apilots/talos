@@ -1,6 +1,6 @@
 # One selected Computer per machine operation
 
-Status: draft
+Status: implemented
 
 ## Product decision
 
@@ -30,7 +30,7 @@ Server owns the external protocol, authentication, access policy, Computer direc
 
 ### Files
 
-The current [FileGateway](../../talos-rs/crates/orchestration/service/src/service/file_gateway/routing.rs) can override selection using a recorded file owner. Even a single remote list writes an index. A Session list can inspect Server events and query other Workers. The [attachment fallback](../../talos-rs/crates/orchestration/service/src/service/file_gateway/attachments.rs) can send a Worker miss back through Server. Remove all four behaviors.
+Before this change, the [file gateway](../../talos-rs/crates/orchestration/service/src/service/file_gateway/mod.rs) could override selection using a recorded file owner. A single remote list wrote an index. A Session list could inspect Server events and query other Workers. An attachment miss could return to Server. Remove all four behaviors.
 
 | Surface | Required change |
 | --- | --- |
@@ -38,20 +38,22 @@ The current [FileGateway](../../talos-rs/crates/orchestration/service/src/servic
 | Library, composer and Session files | Use the Worker's catalog and local Session journal. Apply references, filters, sorting and cursor limits once before returning the page. Remove Server target grouping, reference batches, page merging and per-page registration. |
 | Project files and deletion | Validate project affinity. Ask only the selected owner about files. Remove the additional embedded catalog check for remote projects. Keep the project intact if the owner cannot confirm deletion is safe. |
 | Kernel, ACP, MCP and tool output | Store and resolve attachments locally. Remove foreign-ID retries in [the reader](../../talos-rs/crates/app/talos-worker-files/src/reader.rs), reverse attachment RPC wiring and Server fetches. Retain local validation, limits and ordering. Prevent old peer records from triggering remote reads, updates or deletes in [FileService](../../talos-rs/crates/app/talos-worker-files/src/service.rs). |
-| Server persistence | Remove [FileRoutes](../../talos-rs/crates/orchestration/store/src/file/routes.rs) lookups, writes, cleanup and event JSON scans. Leave published migrations intact. No runtime dependency on file_routes. Keep the embedded Worker's actual catalog. |
-| Client exceptions | The Agent avatar editor and renderer currently use the unbound Server client. Keep product-owned Agent metadata. Scope machine-file uploads and reads to the Agent's Computer, including creation before a Session exists. Do not infer a host from a bare file ID. |
+| Server persistence | Delete the unreleased file_routes migration, its writes and all owner discovery from events. Keep published migrations intact. Keep the embedded Worker's actual catalog. |
+| Client exceptions | Keep product-owned Agent metadata. Scope machine-file uploads and reads to the Agent's Computer, including creation before a Session exists. Do not infer a host from a bare file ID. |
 
 Keep file storage credentials, FS/S3 access and catalog decisions in the Worker. A configured S3 backend remains valid. Remove direct file implementation dependencies from orchestration services as existing Worker contracts take over. Keep embedded construction in the composition root. Do not introduce network loopback or duplicate business logic for embedded hosts.
 
 ### Other machine operations
 
 - Keep Session, Project and Agent directory bindings for authorization and discovery. Do not create per-resource location tables to override selection. Server account and node management remain independent of the selected machine.
-- Worker owns Turn admission, queue, Subagent tree, cancellation, tools, Goal/Loop definitions, scheduling and settlement. Reuse local state for both API and tool entry points. Remove repeated directory initialization and duplicate active-session queries where equivalent. Preserve transactional admission, path uniqueness and settlement guards. No schema redesign.
+- Worker owns Turn admission, queue, Subagent tree, cancellation, tools, Goal/Loop definitions, scheduling and settlement. Reuse local state for both API and tool entry points. Remove repeated directory initialization and duplicate active-session queries where equivalent. Preserve transactional admission, path uniqueness and settlement guards. Fold unreleased child creation time and Goal evidence changes into the migrations introducing their respective features. Preserve ownership, import and concurrency constraints.
 - Keep historical import acknowledgements and required event projections. The due time in worker_automation_routes serves managed wake coordination only. Ordinary Workers schedule locally. Server must never run a substitute scheduler or accept work on behalf of an offline Worker.
 
 ## Upgrade and cutover
 
 Handle historical local data at startup through [Upgrade](../../talos-rs/crates/app/talos-upgrade/src/lib.rs) before serving requests. Desktop uses its embedded Worker. Reuse its existing catalog and configured storage in place when shared. Convert only differing layouts once, with safe restart. Preserve IDs, tags, access scope, object keys and historical messages. Never route a live request to the old owner.
+
+The embedded catalog already uses the same database connection and object coordinates after Upgrade. A local file has a storage ID and object key. Ignore old synchronized peer-only rows without deleting their metadata. The standalone catalog has no peer column. Neither stores a second mapping from file IDs to Computers. A local Session history query can filter files within this catalog. It must never discover a target Computer.
 
 For the controlled cloud Talo installation, quiesce writes and back up the catalog and storage configuration. The operator can transfer any remaining same-host records to the intended Worker's catalog before enabling traffic. Verify ID counts, scopes and sample reads against the configured backend before resuming. Restore the backup on failure. Do not ship a general-purpose cloud migration service.
 
