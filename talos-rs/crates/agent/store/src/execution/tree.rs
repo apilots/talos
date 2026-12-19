@@ -202,7 +202,14 @@ impl WorkerExecutionStore {
                     return Err(conflict());
                 }
             }
-            register(&mut tx, root, &root.session_id, &child).await?;
+            register(
+                &mut tx,
+                root,
+                &root.session_id,
+                &child,
+                /* admission */ false,
+            )
+            .await?;
         }
         tx.commit().await.map_err(database_error)
     }
@@ -293,11 +300,14 @@ impl WorkerExecutionStore {
             created_at: at.max(0) as u64,
             last_activity: at.max(0) as u64,
         };
-        register(tx, session, tree_root_session_id, &child).await?;
-        sqlx::query("UPDATE child_sessions SET last_activity=MAX(last_activity, ?),model_json=? WHERE session_id=?")
-            .bind(at).bind(encode(&context.model_selection)?).bind(&session.session_id)
-            .execute(&mut **tx).await.map_err(database_error)?;
-        Ok(())
+        register(
+            tx,
+            session,
+            tree_root_session_id,
+            &child,
+            /* admission */ true,
+        )
+        .await
     }
 }
 
@@ -355,6 +365,7 @@ async fn register(
     scope: &AgentSessionContext,
     root: &str,
     child: &ChildSession,
+    admission: bool,
 ) -> TalosResult<()> {
     let sub = &child.subagent;
     let parent_path = sub.path.parent().ok_or_else(conflict)?;
@@ -382,7 +393,9 @@ async fn register(
     let result = sqlx::query(
         "INSERT INTO child_sessions(session_id,root_id,agent_path,agent_id,user_id,workspace_id,
             parent_json,model_json,created_at,last_activity)
-         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET session_id=excluded.session_id
+         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET
+           last_activity=CASE WHEN ? THEN MAX(last_activity, excluded.last_activity) ELSE last_activity END,
+           model_json=CASE WHEN ? THEN excluded.model_json ELSE model_json END
          WHERE root_id=excluded.root_id AND agent_path=excluded.agent_path AND agent_id=excluded.agent_id
            AND user_id=excluded.user_id AND workspace_id=excluded.workspace_id AND parent_json=excluded.parent_json",
     )
@@ -396,6 +409,8 @@ async fn register(
     .bind(child.model_selection.as_ref().map(encode).transpose()?)
     .bind(i64::try_from(child.created_at).map_err(|_| conflict())?)
     .bind(i64::try_from(child.last_activity).map_err(|_| conflict())?)
+    .bind(admission)
+    .bind(admission)
     .execute(&mut **tx)
     .await
     .map_err(|error| {
