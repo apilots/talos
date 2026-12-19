@@ -7,10 +7,11 @@ use talos_coordinator::CoordinatorImpl;
 use talos_error::TalosResult;
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_router::{Binding, MatchRule, Router, RouterImpl};
-use talos_service::{FileService, TalosService, TimelineEventService};
+use talos_service::{TalosService, TimelineEventService};
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
+use talos_worker::manager::files::FileService;
 
 use talos_worker::{TalosWorker, TalosWorkerResources};
 
@@ -210,7 +211,6 @@ pub(crate) async fn build_application_runtime_with_policy(
             session_store_impl.clone(),
             project_store,
             profile_store.clone(),
-            file_service.clone(),
             event_service.clone(),
             config.clone(),
             auth_service.clone(),
@@ -621,7 +621,6 @@ pub(crate) async fn build_product_runtime(
             stores.session_store_impl.clone(),
             stores.project_store_impl,
             stores.profile_store,
-            None,
             stores.event_service.clone(),
             config.clone(),
             auth_service.clone(),

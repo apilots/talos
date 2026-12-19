@@ -8,24 +8,14 @@ mod upload;
 mod validation;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::pin::Pin;
 use std::sync::Arc;
 
-use bytes::Bytes;
-use futures_util::Stream;
 use opendal::Operator;
 use talos_config::FileStorageLimits;
 use talos_store::file::FileStore;
 use talos_store::project::ProjectStore;
 
-/// Transport-neutral stream consumed by one file upload.
-pub type FileByteStream = Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send + 'static>>;
-
-/// Authorized file bytes, without storage coordinates or transport encoding.
-pub struct FileContent {
-    pub file: talos_types::FileInfo,
-    pub bytes: Bytes,
-}
+pub use agent_protocol::managed_files::{FileByteStream, FileContent};
 
 /// Owns file authorization, object I/O, validation, and lifecycle recovery.
 ///

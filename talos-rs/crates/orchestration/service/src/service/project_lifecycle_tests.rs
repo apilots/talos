@@ -213,7 +213,9 @@ async fn remote_files() -> (
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
     config.apply_derived_paths();
-    let catalog = crate::FileService::open_standalone(&config).await.unwrap();
+    let catalog = talos_worker::manager::files::FileService::open_standalone(&config)
+        .await
+        .unwrap();
     let manager = talos_worker::manager::Manager::new(
         Arc::new(std::sync::RwLock::new(config.clone())),
         Some(home.path().into()),
@@ -222,9 +224,12 @@ async fn remote_files() -> (
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
+        crate::test_support::with_worker_environment(
+            Arc::new(TestAgentCoordinator {}),
+            Arc::new(manager),
+        ),
         config,
-        Some(Arc::new(manager)),
+        None,
         storage.clone(),
     )
     .await;
@@ -238,11 +243,22 @@ async fn remote_files() -> (
 async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty() {
     let (home, service, storage, mut actor, remote) = remote_files().await;
     actor.selected_computer = Some(remote.clone());
-    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let projects = StorageProjectStore::new(storage.clone()).await.unwrap();
     let project = projects
         .create_project_on_node("remote", home.path(), &actor.user_id, &remote)
         .await
         .unwrap();
+    // Historical embedded uploads may still reference a project now bound to a remote Worker.
+    sqlx::query(
+        "INSERT INTO files (file_id, owner_user_id, project_id, storage_id, object_key,
+            original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at)
+         VALUES ('legacy', ?, ?, 'local', 'legacy', 'legacy.md', 'text/markdown', 1, 'ready', '{}', 1, 1)",
+    )
+    .bind(&actor.user_id)
+    .bind(&project.project_id)
+    .execute(storage.pool())
+    .await
+    .unwrap();
     let request = project_upload(&project.project_id);
     let scope = request.scope.clone();
     let data = Bytes::from(vec![
@@ -263,6 +279,7 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         .await
         .unwrap()
         .file;
+    assert_eq!(uploaded.scope, scope);
     let page = service
         .files
         .list(
@@ -287,12 +304,18 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         .unwrap();
     assert_eq!(content.bytes, data);
     assert_project_deletion(&service, &actor, &project.project_id, uploaded.file_id).await;
+    let preserved: String =
+        sqlx::query_scalar("SELECT project_id FROM files WHERE file_id = 'legacy'")
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
+    assert_eq!(preserved, project.project_id);
 }
 
 #[tokio::test]
 async fn session_library_and_file_operations_ignore_foreign_routes() {
     use talos_types::*;
-    let (home, service, storage, actor, remote) = remote_files().await;
+    let (_home, service, storage, actor, remote) = remote_files().await;
     let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     let mut row = crate::test_support::test_session_record("library");
     row.user_id = actor.user_id.clone();
@@ -321,15 +344,6 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
         .await
         .unwrap()
         .file;
-    let history = talos_agent_store::WorkerExecutionStore::open(&home.path().join("empty.sqlite"))
-        .await
-        .unwrap();
-    service
-        .files
-        .local
-        .as_ref()
-        .unwrap()
-        .set_history(Arc::new(history));
     let personal = talos_types::FileListRequest::default();
     assert_eq!(
         service

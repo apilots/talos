@@ -36,6 +36,36 @@ macro_rules! plugin_environment_method {
 }
 use agent_protocol::managed_files::*;
 impl WorkerEnvironment for Manager {
+    fn upload_file_stream(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileUploadRequest,
+        body: FileByteStream,
+    ) -> AgentFuture<'_, TalosResult<talos_types::FileUploadResponse>> {
+        Box::pin(async move { self.files()?.upload(&actor(&context)?, request, body).await })
+    }
+
+    fn read_file_content(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileReadRequest,
+        max_bytes: u64,
+    ) -> AgentFuture<'_, TalosResult<FileContent>> {
+        Box::pin(async move {
+            let content = self
+                .files()?
+                .read_content(&actor(&context)?, request)
+                .await?;
+            if content.file.size_bytes > max_bytes {
+                return Err(TalosError::new(
+                    ErrorCode::AttachmentLimitExceeded,
+                    "File exceeds the attachment byte limit.",
+                ));
+            }
+            Ok(content)
+        })
+    }
+
     fn list_files(
         &self,
         context: WorkerEnvironmentContext,
@@ -44,19 +74,7 @@ impl WorkerEnvironment for Manager {
         Box::pin(async move {
             let actor = actor(&context)?;
             let files = self.files()?;
-            if params.references.len() > MAX_FILE_REFERENCES
-                || (!params.references.is_empty() && params.request.session_id.is_none())
-            {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Invalid file reference filter.",
-                ));
-            }
-            let references =
-                (!params.references.is_empty()).then(|| params.references.into_iter().collect());
-            files
-                .list_with_references(&actor, params.request, references)
-                .await
+            files.list(&actor, params.request).await
         })
     }
     fn read_file(

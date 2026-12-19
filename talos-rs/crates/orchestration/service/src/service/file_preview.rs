@@ -57,10 +57,19 @@ impl TalosService {
                     }
                     target.selected_computer = Some(node);
                 }
-                let owner = self.files.selected(&target).await?;
+                let owner = super::FileGateway::selected(&target).to_owned();
                 target.selected_computer = Some(owner.clone());
                 let actor = &target;
-                let file = self.files.read_at(actor, &owner, &file_id).await?;
+                let file = self
+                    .files
+                    .read(
+                        actor,
+                        FileReadRequest {
+                            file_id: file_id.clone(),
+                        },
+                    )
+                    .await?
+                    .file;
                 let metadata = FilePreviewMetadata {
                     name: file.original_filename,
                     mime_type: file.mime_type,

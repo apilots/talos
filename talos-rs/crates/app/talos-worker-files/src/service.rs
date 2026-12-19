@@ -23,7 +23,7 @@ const MAX_LIST_LIMIT: usize = 100;
 const RECOVERY_BATCH_SIZE: usize = 100;
 
 impl FileService {
-    pub fn list_limit(request: &FileListRequest) -> TalosResult<usize> {
+    fn list_limit(request: &FileListRequest) -> TalosResult<usize> {
         let limit = request
             .limit
             .map(|limit| limit as usize)
@@ -37,7 +37,7 @@ impl FileService {
         Ok(limit)
     }
 
-    pub fn list_cursor(file: &FileInfo) -> TalosResult<String> {
+    fn list_cursor(file: &FileInfo) -> TalosResult<String> {
         cursor::encode(&FileListCursor {
             created_at: file.created_at,
             file_id: file.file_id.clone(),
@@ -100,15 +100,6 @@ impl FileService {
         actor: &Actor,
         request: FileListRequest,
     ) -> TalosResult<FileListResponse> {
-        self.list_with_references(actor, request, None).await
-    }
-
-    pub async fn list_with_references(
-        &self,
-        actor: &Actor,
-        request: FileListRequest,
-        references: Option<std::collections::BTreeSet<String>>,
-    ) -> TalosResult<FileListResponse> {
         let limit = Self::list_limit(&request)?;
         if let Some(scope) = request.scope.as_ref() {
             self.ensure_scope_access(actor, scope).await?;
@@ -127,10 +118,7 @@ impl FileService {
         let records = self
             .store
             .list_files_for_owner(FileListQuery {
-                session_file_ids: match references {
-                    Some(ids) => Some(ids),
-                    None => self.session_files(request.session_id.as_deref()).await?,
-                },
+                session_file_ids: self.session_files(request.session_id.as_deref()).await?,
                 session_id: request.session_id,
                 owner_user_id: actor.user_id.clone(),
                 scope: request.scope,

@@ -358,7 +358,7 @@ pub(crate) async fn with_environment(
             )),
         ),
         _worktree_directory: Some(directory),
-        _execution_owner: None,
+        embedded_owner: None,
     })
 }
 
@@ -376,7 +376,7 @@ struct EnvironmentCoordinator {
     delegate: std::sync::Arc<dyn AgentCoordinator>,
     environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
     _worktree_directory: Option<tempfile::TempDir>,
-    _execution_owner: Option<std::sync::Arc<dyn AgentCoordinator>>,
+    embedded_owner: Option<std::sync::Arc<dyn AgentCoordinator>>,
 }
 impl_delegate_agent_coordinator!(EnvironmentCoordinator {
     async fn read_session_execution_state(
@@ -388,9 +388,12 @@ impl_delegate_agent_coordinator!(EnvironmentCoordinator {
 
     async fn worker_environment(
         &self,
-        _node_id: &str,
-        _user_id: &str,
+        node_id: &str,
+        user_id: &str,
     ) -> TalosResult<std::sync::Arc<dyn agent_protocol::WorkerEnvironment>> {
+        if self.embedded_owner.is_some() && node_id != "embedded" {
+            return self.delegate.worker_environment(node_id, user_id).await;
+        }
         Ok(self.environment.clone())
     }
     async fn session_harness(
@@ -428,7 +431,7 @@ pub(crate) fn with_worker_environment(
         delegate,
         environment,
         _worktree_directory: None,
-        _execution_owner: None,
+        embedded_owner: None,
     })
 }
 
@@ -441,6 +444,6 @@ pub(crate) fn with_retained_worker_environment(
         delegate,
         environment,
         _worktree_directory: None,
-        _execution_owner: Some(owner),
+        embedded_owner: Some(owner),
     })
 }

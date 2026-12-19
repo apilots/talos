@@ -17,7 +17,6 @@ use talos_types::{
 
 use super::types::ServiceResult;
 use crate::access::{CreateSessionRequest, ResourceAccessService};
-use crate::file::FileService;
 #[path = "file_gateway/mod.rs"]
 mod file_gateway;
 use crate::project::ProjectService;
@@ -150,7 +149,6 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: impl Into<Option<Arc<FileService>>>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -163,7 +161,6 @@ impl TalosService {
             agent_execution_store,
             project_store,
             profile_store,
-            files,
             event_service,
             base_config,
             auth_service,
@@ -179,7 +176,6 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: impl Into<Option<Arc<FileService>>>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -223,7 +219,6 @@ impl TalosService {
             Some(nodes.clone()),
         );
         let files = Arc::new(FileGateway {
-            local: files.into(),
             limits: base_config.storage.files.limits.clone(),
             access: access.clone(),
             nodes: nodes.clone(),

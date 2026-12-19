@@ -258,7 +258,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .expect("memory file operator")
         .finish();
     let file_service = Arc::new(
-        talos_service::FileService::new(
+        talos_worker::manager::files::FileService::new(
             file_store,
             project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
@@ -377,7 +377,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         sessions.clone(),
         project_store,
         profiles.clone(),
-        file_service,
         Arc::new(talos_service::TimelineEventService::new(sessions.clone())),
         config.clone(),
         auth,
