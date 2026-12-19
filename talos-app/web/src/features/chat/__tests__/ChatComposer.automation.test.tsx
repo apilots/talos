@@ -9,6 +9,13 @@ import { getComposerInput, renderControlledComposer, setComposerValue } from "./
 vi.mock("../api", () => ({ suggestSkills: vi.fn().mockResolvedValue([]) }));
 beforeEach(() => { Element.prototype.scrollIntoView = vi.fn(); });
 afterEach(cleanup);
+it.each(["goal", "loop"])("keeps exact /%s local for native agents", (mode) => {
+  const onSend = vi.fn();
+  renderControlledComposer({ initialDraft: `/${mode}`, nativeSlashPassthrough: true, automation: automationController(), onSend });
+  fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+  expect(screen.getByTestId("automation-mode-chip")).toHaveTextContent(new RegExp(mode, "i"));
+  expect(onSend).not.toHaveBeenCalled();
+});
 it("keeps busy-session input editable and retains the Add mode on rejected admission, consuming it only once on acceptance", async () => {
   const onSend = vi.fn().mockRejectedValueOnce(new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Mode conflict", localization: null })).mockResolvedValue(undefined);
   const automation = automationController({ tasks: [{ type: "goal", value: goal() }] });

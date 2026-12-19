@@ -6,18 +6,17 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use crate::connection::configuration::OptionDiscovery;
 use agent_client_protocol::v2::schema::{
     self, SessionConfigKind, SessionConfigOptionCategory as Category, SessionConfigSelectOptions,
 };
-use agent_client_protocol::Agent;
 use moka::future::Cache;
 use sha2::{Digest, Sha256};
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
-use tokio::sync::oneshot;
 
-use crate::connection::{Handle, NativeSession, Peer, Session};
+use crate::connection::{Handle, NativeSession};
 pub use reasoning::ObservedThought;
 pub(crate) use reasoning::{
     active_model_id, apply_cached_thoughts, extract_thought, hydrate_from_catalog, models_for,
@@ -31,68 +30,47 @@ pub(crate) async fn discover(
     provider: &crate::AcpProvider,
     refresh: bool,
 ) -> AgentResult<Vec<AgentConfigOption>> {
-    discover_raw(handle, workspace, provider, refresh).await
+    match handle.discover_options(&workspace.root).await? {
+        OptionDiscovery::Ready(options) => project(&options),
+        OptionDiscovery::Probe(probe) if provider.discover_on_new => {
+            cached_probe(workspace, provider, refresh, probe).await
+        }
+        OptionDiscovery::Probe(_) => Ok(Vec::new()),
+    }
 }
 
-async fn discover_raw(
-    handle: &Handle,
+async fn cached_probe(
     workspace: &talos_config::EffectiveWorkspace,
     provider: &crate::AcpProvider,
     refresh: bool,
+    probe: impl std::future::Future<Output = AgentResult<Vec<schema::SessionConfigOption>>>,
 ) -> AgentResult<Vec<AgentConfigOption>> {
     let cwd = &workspace.root;
-    let (connection, init) = match &handle.peer {
-        Peer::V1(peer) if peer.capabilities.session_capabilities.options.is_some() => {
-            return project(&peer.discover(cwd).await?);
-        }
-        Peer::V1(peer) => {
-            if !provider.discover_on_new || !peer.can_close() {
-                return Ok(Vec::new());
-            }
-            // Pre-creation lookups use disposable Providers. Coalesce probes across them:
-            // some adapters keep a database even after a successful session/close.
-            static PROBES: LazyLock<Cache<[u8; 32], Vec<AgentConfigOption>>> =
-                LazyLock::new(|| {
-                    Cache::builder()
-                        .max_capacity(128)
-                        .time_to_live(Duration::from_secs(600))
-                        .build()
-                });
-            let scope = serde_json::to_vec(&(
-                &provider.inner.state_root,
-                &provider.inner.provider_id,
-                &provider.inner.launch,
-                &workspace.workspace_id,
-                &workspace.user_id,
-                cwd,
-            ))
-            .map_err(|err| TalosError::internal_with_source("Invalid ACP probe scope", err))?;
-            let key: [u8; 32] = Sha256::digest(scope).into();
-            if refresh {
-                PROBES.invalidate(&key).await;
-            }
-            return PROBES
-                .try_get_with(key, async { project(&peer.probe(cwd).await?) })
-                .await
-                .map_err(|err| (*err).clone());
-        }
-        Peer::V2(connection, init) => (connection, init),
-    };
-    if init
-        .capabilities
-        .session
-        .as_ref()
-        .and_then(|session| session.options.as_ref())
-        .is_none()
-    {
-        return Ok(Vec::new());
+    // Pre-creation lookups use disposable Providers. Coalesce probes across them:
+    // some adapters keep a database even after a successful session/close.
+    static PROBES: LazyLock<Cache<[u8; 32], Vec<AgentConfigOption>>> = LazyLock::new(|| {
+        Cache::builder()
+            .max_capacity(128)
+            .time_to_live(Duration::from_secs(600))
+            .build()
+    });
+    let scope = serde_json::to_vec(&(
+        &provider.inner.state_root,
+        &provider.inner.provider_id,
+        &provider.inner.launch,
+        &workspace.workspace_id,
+        &workspace.user_id,
+        cwd,
+    ))
+    .map_err(|err| TalosError::internal_with_source("Invalid ACP probe scope", err))?;
+    let key: [u8; 32] = Sha256::digest(scope).into();
+    if refresh {
+        PROBES.invalidate(&key).await;
     }
-    let response = connection
-        .send_request_to(Agent, schema::SessionOptionsRequest::new(cwd.to_path_buf()))
-        .block_task()
+    PROBES
+        .try_get_with(key, async { project(&probe.await?) })
         .await
-        .map_err(crate::sdk_error)?;
-    project(&response.config_options)
+        .map_err(|err| (*err).clone())
 }
 
 pub(crate) fn project(
@@ -270,36 +248,9 @@ async fn set_option(
     workspace: &talos_config::EffectiveWorkspace,
     request: schema::SetSessionConfigOptionRequest,
 ) -> AgentResult<()> {
-    let options = native.config_options.clone();
-    let result = match &native.session {
-        Session::V2(session) => {
-            let (ready_tx, ready) = oneshot::channel();
-            session
-                .connection()
-                .send_request_to(Agent, request)
-                .on_receiving_result(async move |result| {
-                    let result = result.map(|response| {
-                        *options.lock().unwrap() = response.config_options;
-                    });
-                    let _ = ready_tx.send(result);
-                    Ok(())
-                })
-                .map_err(crate::sdk_error)?;
-            crate::connection::await_ready(ready).await
-        }
-        Session::V1(session) => {
-            let updated = session
-                .set_option(request)
-                .await
-                .map_err(crate::sdk_error)?;
-            *options.lock().unwrap() = updated;
-            Ok(())
-        }
-    };
-    if result.is_ok() {
-        record_native_options(provider, workspace, &native.config_options.lock().unwrap());
-    }
-    result
+    native.update_config_option(request).await?;
+    record_native_options(provider, workspace, &native.config_options.lock().unwrap());
+    Ok(())
 }
 
 fn model_request(

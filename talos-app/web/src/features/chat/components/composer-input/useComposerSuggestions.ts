@@ -32,7 +32,7 @@ export function useComposerSuggestions({
   useTranslation("errors");
   const [error, setError] = useState<ReturnType<typeof userVisibleError>>();
   const [resolvedTrigger, setResolvedTrigger] = useState<ComposerTrigger | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selection, setSelection] = useState<{ index: number; keyboard: boolean }>();
   const [cancelledKey, setCancelledKey] = useState<string>();
   const trigger = useMemo(
     () => enabled && !isComposing ? activeComposerTrigger(value, cursorIndex) : null,
@@ -88,7 +88,7 @@ export function useComposerSuggestions({
   }, [commands, skills, resolvedTrigger, open, trigger]);
 
   useEffect(() => {
-    setSelectedIndex(0);
+    setSelection(undefined);
   }, [triggerKey]);
 
   useEffect(() => {
@@ -99,7 +99,7 @@ export function useComposerSuggestions({
 
   const cancelCurrentTrigger = () => {
     setCancelledKey(triggerKey);
-    setSelectedIndex(0);
+    setSelection(undefined);
   };
 
   const updateTriggerSession = (nextValue: string, nextCursorIndex: number) => {
@@ -116,8 +116,10 @@ export function useComposerSuggestions({
     error: currentError ? apiErrorMessage(currentError) : undefined,
     loading,
     open,
-    selectedIndex,
-    setSelectedIndex,
+    selectedIndex: selection?.index ?? 0,
+    explicitSelection: selection?.keyboard ?? false,
+    setSelectedIndex: (index: number) => setSelection({ index, keyboard: false }),
+    selectByKeyboard: (index: number) => setSelection({ index, keyboard: true }),
     suggestions,
     trigger,
     updateTriggerSession,

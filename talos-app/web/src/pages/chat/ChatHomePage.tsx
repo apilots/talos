@@ -251,6 +251,7 @@ export function ChatHomeForm({
         </h1>}
         {providerError ? <p role="alert" className="mb-2 text-xs text-danger">{userVisibleErrorMessage(providerError, t("agents:providersFailed"))}</p> : null}
         <ChatComposer placeholder={placeholder}
+          nativeSlashPassthrough={Boolean(nativeSelection)}
           key={draftKey}
           initialFileIds={restoredFileIds}
           initialMode={restoredMode === "goal" || restoredMode === "loop" ? restoredMode : undefined}

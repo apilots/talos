@@ -182,8 +182,9 @@ impl TuiApp {
                 } else {
                     " /model /models /permissions"
                 };
+                let compact = if self.native_session { "" } else { " /compact" };
                 self.push_system_notice(format!(
-                    "Commands: /help{settings} /sessions /status /compact /clear /goal /loop /automation /jobs /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
+                    "Commands: /help{settings} /sessions /status{compact} /clear /goal /loop /automation /jobs /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
                 ));
                 Ok(false)
             }

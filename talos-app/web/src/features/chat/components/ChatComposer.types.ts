@@ -37,6 +37,7 @@ export interface MessageQueueController {
 
 export interface ChatComposerProps {
   placeholder?: string;
+  nativeSlashPassthrough?: boolean;
   nodeId?: string;
   draft: string;
   initialFileIds?: string[];

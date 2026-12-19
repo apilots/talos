@@ -65,6 +65,38 @@ describe("ChatComposer suggestions", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["/compact", "/xxx", "/co", "/cl", "/m"])("submits literal %s to native agents on Enter", async (initialDraft) => {
+    apiMocks.suggestSkills.mockResolvedValue([]);
+    const onCommand = vi.fn();
+    const onSend = vi.fn(() => Promise.resolve());
+    renderControlledComposer({ initialDraft, nativeSlashPassthrough: true, onCommand, onSend });
+    fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(getComposerValue()).toBe(initialDraft);
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not treat hovering Compact as an explicit local action", async () => {
+    const onCommand = vi.fn();
+    const onSend = vi.fn(() => Promise.resolve());
+    renderControlledComposer({ initialDraft: "/compact", nativeSlashPassthrough: true, onCommand, onSend });
+    fireEvent.mouseMove(screen.getByText("Compact"));
+    fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onCommand).not.toHaveBeenCalled();
+  });
+
+  it.each(["click", "Tab", "ArrowDown", "non-native Enter"])("keeps local Compact via %s", (action) => {
+    const onCommand = vi.fn();
+    renderControlledComposer({ initialDraft: "/compact", nativeSlashPassthrough: action !== "non-native Enter", onCommand });
+    if (action === "click") fireEvent.mouseDown(screen.getByText("Compact"));
+    else {
+      if (action === "ArrowDown") fireEvent.keyDown(getComposerInput(), { key: action });
+      fireEvent.keyDown(getComposerInput(), { key: action === "Tab" ? action : "Enter" });
+    }
+    expect(onCommand).toHaveBeenCalledWith("compact");
+  });
+
   it("filters and executes available slash commands", () => {
     const onCommand = vi.fn();
     renderControlledComposer({ initialDraft: "/c", onCommand });
@@ -138,10 +170,17 @@ describe("ChatComposer suggestions", () => {
     expect(screen.getByText("Compact the current session context (1.7% used)")).toBeInTheDocument();
   });
 
-  it("opens the model picker without dispatching a session command", () => {
+  it.each(["clear", "status"])("keeps exact /%s local for native agents", (command) => {
+    const onCommand = vi.fn();
+    renderControlledComposer({ initialDraft: `/${command}`, nativeSlashPassthrough: true, onCommand });
+    fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+    expect(onCommand).toHaveBeenCalledWith(command);
+  });
+
+  it.each(["/m", "/model"])("opens the model picker for %s without dispatching a session command", (initialDraft) => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const onCommand = vi.fn();
-    renderControlledComposer({ initialDraft: "/m", onCommand });
+    renderControlledComposer({ initialDraft, nativeSlashPassthrough: initialDraft === "/model", onCommand });
 
     fireEvent.keyDown(getComposerInput(), { key: "Enter" });
 

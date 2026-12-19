@@ -1,23 +1,20 @@
 mod compact;
 mod turn;
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use agent_client_protocol::v2::schema;
-use agent_client_protocol::Error;
 use talos_agent::{
-    AgentFuture, AgentOperationControl, AgentResult, AgentSession, AgentSessionContext,
-    SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery, SessionTurnParams,
-    SessionTurnResult,
+    AgentOperationControl, AgentResult, AgentSession, AgentSessionContext, SessionCompactionParams,
+    SessionCompactionResult, SessionTurnInputDelivery, SessionTurnParams, SessionTurnResult,
 };
 use talos_agent_api::{AgentContinuationRef, AgentMessageStatus};
 use talos_error::{ErrorCode, TalosError};
 use tokio::sync::Mutex;
 
 use crate::binding::Binding;
-use crate::connection::{Handle, Incoming, NativeSession, Peer, Session};
+use crate::connection::{prompt::Prompt, Handle, NativeSession, Session};
 use crate::interaction::Interaction;
 use crate::output::TurnOutput;
 use crate::{binding, prompt, ProviderInner};
@@ -29,7 +26,7 @@ pub struct AcpSession {
     provider: Arc<ProviderInner>,
     binding_file: PathBuf,
     terminal_stop_grace: Option<std::time::Duration>,
-    v1_concurrent_prompt: bool,
+    concurrent_prompts: bool,
     live: Mutex<Option<LiveSession>>,
     work: crate::connection::SessionWork,
 }
@@ -40,20 +37,10 @@ struct LiveSession {
     native: NativeSession,
     foreground: Option<Foreground>,
     pending: Option<PendingInteraction>,
-    prompt: PromptState,
-    v1_in_flight: usize,
-    // Keep the V2 acceptance across a forced drop. Rejection may be the only reply.
-    response: Option<AgentFuture<'static, Result<schema::PromptResponse, Error>>>,
+    prompt: Prompt,
     context_window: crate::output::ContextWindowState,
     available_commands: Vec<schema::AvailableCommand>,
     delivered_instructions: Option<String>,
-}
-
-#[derive(PartialEq, Eq)]
-enum PromptState {
-    Idle,
-    Submitted,
-    Active,
 }
 
 struct PendingInteraction {
@@ -61,18 +48,11 @@ struct PendingInteraction {
     interaction: Interaction,
 }
 
-/// SDK submission identity and the last observed foreground activity.
-/// Acceptance, user echoes and completion can arrive in either order.
 struct Foreground {
     context: prompt::ContextRevision,
     output: TurnOutput,
     boundary: crate::native::TurnBoundary,
     delivery: Option<SessionTurnInputDelivery>,
-    latest_message: Option<String>,
-    awaiting_steer_echo: Option<String>,
-    echoes: BTreeSet<String>,
-    completion: Option<SessionTurnResult>,
-    v1_terminal: Option<AgentResult<schema::IdleStateUpdate>>,
 }
 
 /// Dropping a cancelled/failed Turn must not leave native foreground work
@@ -115,7 +95,7 @@ impl AcpSession {
         control: AgentOperationControl,
         provider: Arc<ProviderInner>,
         terminal_stop_grace: Option<std::time::Duration>,
-        v1_concurrent_prompt: bool,
+        concurrent_prompts: bool,
     ) -> Self {
         let binding_file = binding::path(&provider.state_root, &provider.provider_id, &context);
         Self {
@@ -124,14 +104,14 @@ impl AcpSession {
             provider,
             binding_file,
             terminal_stop_grace,
-            v1_concurrent_prompt,
+            concurrent_prompts,
             live: Mutex::new(None),
             work: Default::default(),
         }
     }
 
     async fn handle(&self) -> AgentResult<Handle> {
-        self.provider.handle(self.v1_concurrent_prompt).await
+        self.provider.handle(self.concurrent_prompts).await
     }
 
     /// Native replay requires an exclusive attachment. Never detach a live
@@ -240,7 +220,7 @@ impl AcpSession {
             return Ok(live.connection.clone());
         }
         let connection = self.handle().await?;
-        connection.v2()?;
+        connection.require_background_work()?;
         let instructions =
             prompt::session_instructions(&self.context, connection.supports_system_prompt())
                 .await?;
@@ -283,9 +263,7 @@ impl LiveSession {
             native,
             foreground: None,
             pending: None,
-            prompt: PromptState::Idle,
-            v1_in_flight: 0,
-            response: None,
+            prompt: Prompt::default(),
             context_window,
             available_commands: Vec::new(),
             delivered_instructions,
@@ -362,10 +340,11 @@ impl AgentSession for AcpSession {
         let connection = self
             .work_connection(&binding, action == Action::BackgroundWork)
             .await?;
-        let v2 = connection.v2()?;
         let work = &self.work;
         if let Action::CancelWork { kind, id } = action {
-            crate::work::cancel(work, v2, &binding.session_id.into(), kind, &id).await?;
+            connection
+                .cancel_work(work, &binding.session_id, kind, &id)
+                .await?;
             let item = work
                 .lock()
                 .unwrap()
@@ -380,6 +359,7 @@ impl AgentSession for AcpSession {
                 })?;
             return Ok(Response::CancelWork { item });
         }
+        connection.require_background_work()?;
         let items = work.lock().unwrap().items()?;
         Ok(Response::BackgroundWork { items })
     }
@@ -526,11 +506,6 @@ impl AgentSession for AcpSession {
                 ),
                 boundary: Default::default(),
                 delivery: None,
-                latest_message: None,
-                awaiting_steer_echo: None,
-                echoes: BTreeSet::new(),
-                completion: None,
-                v1_terminal: None,
             }
         };
         let live = state.as_mut().expect("native Session");
@@ -543,7 +518,7 @@ impl AgentSession for AcpSession {
         if let Some(commands) = foreground.output.take_available_commands() {
             live.set_available_commands(commands);
         }
-        cancel_guard.armed = live.prompt != PromptState::Idle;
+        cancel_guard.armed = !live.prompt.is_idle();
         match &result {
             Ok(SessionTurnResult::WaitingForInput { .. }) => {
                 foreground.output.suspend();
@@ -629,21 +604,17 @@ impl AgentSession for AcpSession {
         let mut state = self.live.lock().await;
         LiveSession::discard_disconnected(&mut state);
         if let Some(live) = state.as_mut() {
-            // Without a native close barrier, the V1 prompt result still targets
-            // this Session ID. Keep its route until that result has been drained.
-            if matches!(&live.connection.peer, Peer::V1(peer) if !peer.can_close()) {
+            // Without a close barrier, late prompt results still target this route.
+            if !live.connection.can_close_session() {
                 live.require_idle_prompt()?;
             }
             let cancellation = control.cancellation();
             tokio::select! {
-                result = async {
-                    let session = &live.native.session;
-                    if let (Some(grace), Peer::V2(peer, _)) = (self.terminal_stop_grace, &live.connection.peer) {
-                        crate::work::stop_terminals(&self.work, peer, session.session_id(), grace).await;
-                    }
-                    session.close().await
-                } => { result.map_err(crate::sdk_error)?; },
+                biased;
                 _ = cancellation.requested() => return Err(crate::cancelled()),
+                result = live.native.session.close_with_work(&self.work, self.terminal_stop_grace) => {
+                    result.map_err(crate::sdk_error)?;
+                }
             }
             state.take();
         }

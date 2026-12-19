@@ -1,7 +1,9 @@
 use super::*;
+use crate::work::Work;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use talos_types::TalosToolTaskStatus as Status;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::{schema, ActiveSession, ConnectionTo};
@@ -155,6 +157,61 @@ async fn drain_until_idle(
 }
 
 #[tokio::test]
+async fn compatibility_peer_only_closes_when_advertised_and_rejects_work() {
+    use talos_run_control::{ActiveRunControl, RunControlScope};
+
+    for barrier in [false, true] {
+        let dir = TempDir::new("talos-work-compat");
+        let log = dir.path().join("agent.jsonl");
+        let mut args = vec![
+            fixture_script()
+                .with_file_name("agy.py")
+                .to_string_lossy()
+                .into_owned(),
+            log.to_string_lossy().into_owned(),
+        ];
+        if barrier {
+            args.push("--close".into());
+        }
+        let control = ActiveRunControl::new(RunControlScope::SessionOperation {
+            session_id: "session".into(),
+            operation_id: "close".into(),
+        });
+        let launch = AcpAgentConfig::new("python3").args(args);
+        let connection =
+            crate::connection::Connection::start_for_test(launch, true, false, &control)
+                .await
+                .unwrap();
+        let handle = connection.handle().unwrap();
+        let work = SessionWork::default();
+        let native = handle.create(dir.path(), work.clone(), None).await.unwrap();
+        assert_eq!(handle.can_close_session(), barrier);
+        assert!(handle
+            .require_background_work()
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest));
+        let id = native.session.session_id().to_string();
+        assert!(handle
+            .cancel_work(&work, &id, Kind::Terminal, "term-1")
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest));
+        native
+            .session
+            .close_with_work(&work, Some(Duration::from_secs(1)))
+            .await
+            .unwrap();
+        connection.shutdown().await.unwrap();
+        let methods = read_logged_methods(&log);
+        assert_eq!(
+            methods.iter().filter(|m| *m == "session/close").count(),
+            usize::from(barrier)
+        );
+        assert!(!methods.iter().any(|m| m == "terminal/cancel"));
+    }
+}
+
+#[tokio::test]
 async fn graceful_close_with_terminal_stop_grace_stops_active_terminals_before_closing_session() {
     let dir = TempDir::new("talos-work-grace");
     let log_path = dir.path().join("claude.jsonl");
@@ -184,9 +241,11 @@ async fn graceful_close_with_terminal_stop_grace_stops_active_terminals_before_c
 
     let grace = Duration::from_millis(35);
     let started = Instant::now();
-    stop_terminals(&work, &adapter.connection, &session_id, grace).await;
+    Session::v2(session)
+        .close_with_work(&work, Some(grace))
+        .await
+        .unwrap();
     let elapsed = started.elapsed();
-    session.close().block_task().await.unwrap();
 
     assert!(
         elapsed >= Duration::from_millis(25),
@@ -204,6 +263,49 @@ async fn graceful_close_with_terminal_stop_grace_stops_active_terminals_before_c
     assert!(cancel_pos < close_pos, "methods={methods:?}");
 
     drop(adapter.connection);
+    adapter.driver.abort();
+}
+
+#[tokio::test]
+async fn cancelling_during_grace_leaves_close_retryable_without_stopping_twice() {
+    let dir = TempDir::new("talos-work-cancel");
+    let log_path = dir.path().join("agent.jsonl");
+    let mut adapter = TestAdapter::start(&log_path).await;
+    let work = SessionWork::default();
+    let native = adapter.new_session(dir.path()).await;
+    work.lock().unwrap().attach(native.session_id());
+    native
+        .send_prompt_blocks(vec![schema::ContentBlock::from("background")])
+        .block_task()
+        .await
+        .unwrap();
+    drain_until_idle(&mut adapter.updates, &work, native.session_id()).await;
+    let session = Session::v2(native);
+    // Drop the close future after the peer acknowledges terminal/cancel.
+    tokio::select! {
+        result = session.close_with_work(&work, Some(Duration::from_secs(60))) => {
+            panic!("closed before grace elapsed: {result:?}");
+        }
+        _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("terminal stop timeout"),
+        _ = async {
+            while work.lock().unwrap().last_terminal_stop().is_none() {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert!(!read_logged_methods(&log_path)
+        .iter()
+        .any(|m| m == "session/close"));
+    session
+        .close_with_work(&work, Some(Duration::ZERO))
+        .await
+        .unwrap();
+    let methods = read_logged_methods(&log_path);
+    assert_eq!(
+        methods.iter().filter(|m| *m == "terminal/cancel").count(),
+        1
+    );
+    assert_eq!(methods.iter().filter(|m| *m == "session/close").count(), 1);
     adapter.driver.abort();
 }
 

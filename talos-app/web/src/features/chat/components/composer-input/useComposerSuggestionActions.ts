@@ -10,6 +10,7 @@ import type { useComposerSuggestions } from "./useComposerSuggestions";
 
 interface ComposerSuggestionActionsOptions {
   draft: string;
+  nativeSlashPassthrough?: boolean;
   modelTriggerRef: RefObject<HTMLButtonElement | null>;
   moveCursorToPosition: (cursorIndex: number) => void;
   onAutomationMode?: (mode: "goal" | "loop") => void;
@@ -22,6 +23,7 @@ interface ComposerSuggestionActionsOptions {
 /** Owns the distinct inline-insertion, direct-command, and cancellation interaction paths. */
 export function useComposerSuggestionActions({
   draft,
+  nativeSlashPassthrough,
   modelTriggerRef,
   moveCursorToPosition,
   onCommand,
@@ -73,16 +75,21 @@ export function useComposerSuggestionActions({
       event.preventDefault();
       if (suggestionCount > 0) {
         const offset = event.key === "ArrowDown" ? 1 : -1;
-        session.setSelectedIndex((index) =>
-          Math.max(0, Math.min(suggestionCount - 1, index + offset)),
-        );
+        session.selectByKeyboard(Math.max(0, Math.min(suggestionCount - 1, session.selectedIndex + offset)));
       }
       return true;
     }
 
     if (event.key === "Enter" || event.key === "Tab") {
-      event.preventDefault();
       const suggestion = session.suggestions[session.selectedIndex];
+      const trigger = session.trigger;
+      if (nativeSlashPassthrough && event.key === "Enter" && trigger?.kind === "slash"
+        && trigger.start === 0 && trigger.query) {
+        const exactLocal = suggestion?.type === "command" && suggestion.id !== "compact"
+          && suggestion.id === trigger.query.toLowerCase() && trigger.end === draft.length;
+        if (!suggestion || (!session.explicitSelection && !exactLocal)) return false;
+      }
+      event.preventDefault();
       if (suggestion) {
         selectSuggestion(suggestion);
       }

@@ -225,7 +225,7 @@ fn make_provider_with(
     strict_files: bool,
 ) -> AcpProvider {
     let create = if script == "agy.py" {
-        AcpProvider::with_v1_fallback
+        AcpProvider::with_compatibility_negotiation
     } else {
         AcpProvider::new
     };

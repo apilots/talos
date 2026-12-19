@@ -285,6 +285,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}
+            nativeSlashPassthrough={native}
             submitDisabled={waitingForModel}
             modelSetupRequired={modelSetupRequired}
             placeholder={composerPlaceholder}

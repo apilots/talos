@@ -12,12 +12,12 @@ const SESSION_EVENT_CAPACITY: usize = 256;
 // Always leave room for the overflow signal and native idle acknowledgement.
 const CONTROL_SLOTS: usize = 2;
 
-pub(crate) type Routes = Arc<Mutex<HashMap<String, Route>>>;
+pub(super) type Routes = Arc<Mutex<HashMap<String, Route>>>;
 pub(crate) type SessionWork = Arc<Mutex<crate::work::Work>>;
 pub(super) type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption>>>;
 
 #[derive(Clone)]
-pub(crate) struct Route {
+pub(super) struct Route {
     pub(super) work: Option<SessionWork>,
     pub(super) sender: mpsc::Sender<Incoming>,
     pub(super) title: Option<watch::Sender<Option<String>>>,
@@ -27,7 +27,7 @@ pub(crate) struct Route {
 }
 
 // The options Arc identifies this attachment even if the driver cleared the map.
-pub(crate) struct RouteGuard {
+pub(super) struct RouteGuard {
     routes: Routes,
     id: schema::SessionId,
     options: SessionConfigOptions,
@@ -90,11 +90,11 @@ impl Attachment {
             let _ = done.send(result);
             std::future::ready(Ok(()))
         };
-        match &self.session {
-            Session::V2(session) => {
+        match &self.session.0 {
+            super::SessionBackend::V2(session) => {
                 let _ = session.close().map(|_| Ok(())).on_receiving_result(finish);
             }
-            Session::V1(session) => {
+            super::SessionBackend::V1(session) => {
                 if let Some(request) = session.close_request() {
                     let _ = request.on_receiving_result(finish);
                 } else {
@@ -135,7 +135,7 @@ pub(super) async fn drain_replay(
     }
 }
 
-pub(crate) fn register(
+pub(super) fn register(
     routes: &Routes,
     id: &schema::SessionId,
     options: Vec<schema::SessionConfigOption>,
@@ -170,7 +170,26 @@ pub(crate) fn register(
     Ok((receiver, config_options, guard))
 }
 
-pub(crate) async fn route(
+// Reserve before sending: every admitted prompt needs its own completion slot,
+// even if updates overflow. A late reply stays bound to this attachment.
+pub(super) fn reserve_reply(
+    routes: &Routes,
+    id: &schema::SessionId,
+) -> Result<mpsc::OwnedPermit<Incoming>, Error> {
+    let entries = routes.lock().unwrap();
+    let sender = &entries
+        .get(id.0.as_ref())
+        .ok_or_else(|| Error::invalid_request().data("ACP Session is detached"))?
+        .sender;
+    sender
+        .clone()
+        .try_reserve_owned()
+        .ok()
+        .filter(|_| sender.capacity() >= CONTROL_SLOTS)
+        .ok_or_else(|| Error::internal_error().data("ACP Session event queue full"))
+}
+
+pub(super) async fn route(
     routes: &Routes,
     id: &schema::SessionId,
     incoming: Incoming,
