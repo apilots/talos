@@ -6,7 +6,6 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-base64.workspace = true
 futures-util = { workspace = true }
 http-range-header = "0.4"
 percent-encoding = "2"

@@ -1,6 +1,7 @@
 //! Cloud entry composition: cloud products are local, personal products relay.
 use std::sync::Arc;
 use talos_control_plane::AgentNodeService;
+#[cfg(feature = "relay")]
 use talos_error::TalosResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_gateway_http::{ProductRequestRouter, ProductRoute, ProductRouteFuture};
@@ -10,7 +11,6 @@ use talos_service::TalosService;
 use talos_types::NodeType;
 
 pub(crate) struct ServerProductRouter {
-    local_host_id: String,
     nodes: AgentNodeService,
     #[cfg(feature = "relay")]
     relay: talos_relay_server::RelayServer,
@@ -24,14 +24,12 @@ impl ServerProductRouter {
     pub(crate) fn with_relay(
         nodes: AgentNodeService,
         service: Arc<TalosService>,
-        local_host_id: String,
         relay: talos_relay_server::RelayServer,
     ) -> Self {
         let callbacks: Arc<dyn McpPersonalCallback> = Arc::new(PersonalCallback {
             relay: relay.clone(),
         });
         Self {
-            local_host_id,
             nodes,
             service,
             relay,
@@ -42,7 +40,6 @@ impl ServerProductRouter {
         server: talos_gateway_http::HttpServer,
         nodes: AgentNodeService,
         service: Arc<TalosService>,
-        local_host_id: String,
         shutdown: tokio_util::sync::CancellationToken,
     ) -> talos_gateway_http::HttpServer {
         #[cfg(feature = "relay")]
@@ -52,50 +49,13 @@ impl ServerProductRouter {
         #[cfg(not(feature = "relay"))]
         let _ = (shutdown, service);
         #[cfg(feature = "relay")]
-        let routing = Self::with_relay(nodes, service, local_host_id, relay);
+        let routing = Self::with_relay(nodes, service, relay);
         #[cfg(not(feature = "relay"))]
-        let routing = Self {
-            nodes,
-            local_host_id,
-        };
+        let routing = Self { nodes };
         server.with_product_router(Arc::new(routing))
     }
 }
 impl ProductRequestRouter for ServerProductRouter {
-    fn resolve_source_peer<'a>(
-        &'a self,
-        actor: talos_auth::Actor,
-        peer_id: String,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TalosResult<String>> + Send + 'a>> {
-        Box::pin(async move {
-            if peer_id == self.local_host_id {
-                #[cfg(feature = "relay")]
-                match self.relay.resolve_source_peer(&actor, &peer_id).await {
-                    Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {}
-                    Err(error) if !error.is_code(ErrorCode::Conflict) => return Err(error),
-                    _ => {
-                        return Err(TalosError::new(
-                            ErrorCode::Conflict,
-                            "Source peer identity is attached to multiple products.",
-                        ))
-                    }
-                }
-                return Ok("embedded".into());
-            }
-            #[cfg(feature = "relay")]
-            {
-                self.relay.resolve_source_peer(&actor, &peer_id).await
-            }
-            #[cfg(not(feature = "relay"))]
-            {
-                let _ = (actor, peer_id);
-                Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Personal source routing is not assembled.",
-                ))
-            }
-        })
-    }
     fn preview<'a>(
         &'a self,
         computer_id: String,
@@ -339,36 +299,5 @@ impl McpPersonalCallback for PersonalCallback {
                 "Personal MCP callback response is invalid.",
             )),
         }
-    }
-}
-
-#[cfg(all(test, not(feature = "relay")))]
-mod local_source_tests {
-    use super::*;
-    #[tokio::test]
-    async fn server_source_peer_does_not_require_relay_assembly() {
-        let storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap();
-        let nodes = AgentNodeService::new(Arc::new(
-            talos_store::node::DatabaseAgentNodeStore::new(&storage),
-        ));
-        let routing = ServerProductRouter {
-            local_host_id: "server-product-host".into(),
-            nodes,
-        };
-        let actor = talos_auth::Actor::regular("owner");
-        assert_eq!(
-            routing
-                .resolve_source_peer(actor.clone(), "server-product-host".into())
-                .await
-                .unwrap(),
-            "embedded"
-        );
-        assert!(routing
-            .resolve_source_peer(actor, "personal-source".into())
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::ServiceUnavailable));
     }
 }

@@ -167,7 +167,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         crate::server_product_routing::ServerProductRouter::with_relay(
             server.node_service.clone().expect("Server authority"),
             server.service.clone(),
-            server.host_id.clone(),
             relay.clone(),
         ),
     );
@@ -260,20 +259,23 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         }),
     )
     .await;
-    let file = host
-        .service
-        .files
-        .upload(
-            &actor,
+    use talos_sdk::GatewayClient;
+    let mut selected = talos_sdk::AppServerClient::connect_product_http(
+        &endpoint,
+        "server-token".into(),
+        credential.node_id.clone(),
+        None,
+    )
+    .unwrap();
+    let file = selected
+        .upload_file(
             FileUploadRequest {
                 filename: "picture.png".into(),
                 scope: FileScope::Personal,
                 tags: vec![],
                 metadata: Default::default(),
             },
-            Box::pin(futures_util::stream::iter([Ok(
-                axum::body::Bytes::from_static(b"\x89PNG\r\n\x1a\n"),
-            )])),
+            axum::body::Bytes::from_static(b"\x89PNG\r\n\x1a\n"),
         )
         .await
         .unwrap()
@@ -289,71 +291,44 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         )
         .await
         .is_err());
-    use talos_sdk::GatewayClient;
-    let mut source = talos_sdk::AppServerClient::connect_source_product_http(
-        &endpoint,
-        "server-token".into(),
-        host.host_id.clone(),
-        None,
-    )
-    .unwrap();
     let cloud_file = server
         .service
         .files
         .upload(
             &actor,
             FileUploadRequest {
-                filename: "cloud-source.png".into(),
+                filename: "cloud-file.png".into(),
                 scope: FileScope::Personal,
                 tags: vec![],
                 metadata: Default::default(),
             },
             Box::pin(futures_util::stream::iter([Ok(
-                axum::body::Bytes::from_static(b"\x89PNG\r\n\x1a\ncloud-source"),
+                axum::body::Bytes::from_static(b"\x89PNG\r\n\x1a\ncloud-file"),
             )])),
         )
         .await
         .unwrap()
         .file;
-    let mut cloud_source = talos_sdk::AppServerClient::connect_source_product_http(
-        &endpoint,
-        "server-token".into(),
-        server.host_id.clone(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        cloud_source
-            .read_file_content(FileReadRequest {
-                file_id: cloud_file.file_id
-            })
-            .await
-            .unwrap()
-            .data
-            .as_ref(),
-        b"\x89PNG\r\n\x1a\ncloud-source"
-    );
-    let from_source = source
-        .read_file(FileReadRequest {
-            file_id: file.file_id.clone(),
-        })
+    let rejected = reqwest::Client::new()
+        .delete(format!("{endpoint}/v1/files/{}", cloud_file.file_id))
+        .bearer_auth("server-token")
+        .header("x-talos-source-peer", "retired-host")
+        .send()
         .await
         .unwrap();
-    assert_eq!(from_source.file.file_id, file.file_id);
-    assert_eq!(
-        source
-            .read_product_file_range(&file.file_id, 1..4)
-            .await
-            .unwrap()
-            .data
-            .as_ref(),
-        b"PNG"
-    );
-    assert!(source
-        .read_product_file_range(&file.file_id, 0..u64::from(FILE_PREVIEW_MAX_READ_BYTES) + 1)
+    assert_eq!(rejected.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert!(server
+        .service
+        .files
+        .read(
+            &actor,
+            FileReadRequest {
+                file_id: cloud_file.file_id
+            }
+        )
         .await
-        .is_err());
-    let full = source
+        .is_ok());
+    let full = selected
         .read_file_content(FileReadRequest {
             file_id: file.file_id.clone(),
         })
@@ -378,13 +353,13 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .await
         .unwrap()
         .file;
-    assert!(source
+    assert!(selected
         .read_file(FileReadRequest {
             file_id: foreign.file_id.clone()
         })
         .await
         .is_err());
-    assert!(source
+    assert!(selected
         .update_file(FileUpdateRequest {
             file_id: foreign.file_id.clone(),
             tags: Some(vec!["forbidden".into()]),
@@ -392,20 +367,20 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         })
         .await
         .is_err());
-    assert!(source
+    assert!(selected
         .delete_file(FileDeleteRequest {
             file_id: foreign.file_id
         })
         .await
         .is_err());
-    let mut foreign_source = talos_sdk::AppServerClient::connect_source_product_http(
+    let mut foreign_client = talos_sdk::AppServerClient::connect_product_http(
         &endpoint,
         "foreign-token".into(),
-        host.host_id.clone(),
+        credential.node_id.clone(),
         None,
     )
     .unwrap();
-    assert!(foreign_source
+    assert!(foreign_client
         .read_file(FileReadRequest {
             file_id: file.file_id.clone()
         })
@@ -425,15 +400,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .await
         .unwrap();
     assert_eq!(forged.status(), axum::http::StatusCode::UNAUTHORIZED);
-    let changed = source
-        .update_file(FileUpdateRequest {
-            file_id: file.file_id.clone(),
-            tags: Some(vec!["source-peer-update".into()]),
-            metadata: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(changed.file.tags, vec!["source-peer-update"]);
     let updated: FileUpdateResponse = call(
         server_router.clone(),
         "/v1/app/request",
@@ -771,8 +737,10 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     client.abort();
     let _ = client.await;
     tokio::time::timeout(Duration::from_secs(5), async {
-        while relay
-            .resolve_source_peer(&actor, &host.host_id)
+        while selected
+            .read_file(FileReadRequest {
+                file_id: file.file_id.clone(),
+            })
             .await
             .is_ok()
         {
@@ -781,12 +749,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     })
     .await
     .unwrap();
-    assert!(source
-        .read_file(FileReadRequest {
-            file_id: file.file_id.clone()
-        })
-        .await
-        .is_err());
     assert!(server
         .service
         .files
@@ -807,7 +769,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     );
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if source
+            if selected
                 .read_file(FileReadRequest {
                     file_id: file.file_id.clone(),
                 })
@@ -877,7 +839,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             .unwrap(),
         ProductRoute::Local(_)
     ));
-    source
+    selected
         .delete_file(FileDeleteRequest {
             file_id: file.file_id.clone(),
         })
@@ -913,7 +875,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .unwrap()
         .file;
     assert_eq!(
-        source
+        selected
             .read_file(FileReadRequest {
                 file_id: retained_file.file_id.clone()
             })
@@ -938,16 +900,17 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .unregister(&principal)
         .await
         .unwrap();
-    let revoked = source
+    let revoked = selected
         .read_file(FileReadRequest {
             file_id: retained_file.file_id.clone(),
         })
         .await
         .unwrap_err();
-    assert_eq!(
+    // The socket may still be closing when the revoked lease is checked.
+    assert!(matches!(
         revoked.error_code(),
-        talos_error::ErrorCode::ResourceNotFound
-    );
+        talos_error::ErrorCode::ServiceUnavailable | talos_error::ErrorCode::Unauthenticated
+    ));
     assert_eq!(
         host.service
             .files

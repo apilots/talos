@@ -790,13 +790,11 @@ struct BootstrapGate {
     ready: std::sync::atomic::AtomicBool,
     attempts: std::sync::atomic::AtomicUsize,
     bootstraps: std::sync::atomic::AtomicUsize,
-    source_peer: bool,
     reject_bootstrap: bool,
     reject_retry: bool,
 }
 
 async fn fresh_product_server(
-    source_peer: bool,
     reject_bootstrap: bool,
     reject_retry: bool,
 ) -> (String, Arc<BootstrapGate>, tokio::task::JoinHandle<()>) {
@@ -806,7 +804,6 @@ async fn fresh_product_server(
         ready: false.into(),
         attempts: 0.into(),
         bootstraps: 0.into(),
-        source_peer,
         reject_bootstrap,
         reject_retry,
     });
@@ -821,7 +818,6 @@ async fn fresh_product_server(
             if uri.path() == "/v1/user" {
                 assert_eq!(method, axum::http::Method::GET);
                 assert!(!headers.contains_key("x-talos-computer"));
-                assert!(!headers.contains_key("x-talos-source-peer"));
                 state.bootstraps.fetch_add(1, Ordering::SeqCst);
                 if state.reject_bootstrap { return denied(); }
                 state.ready.store(true, Ordering::SeqCst);
@@ -831,12 +827,7 @@ async fn fresh_product_server(
                 })).into_response();
             }
             state.attempts.fetch_add(1, Ordering::SeqCst);
-            if state.source_peer {
-                assert_eq!(headers["x-talos-source-peer"], "source-a");
-                assert!(!headers.contains_key("x-talos-computer"));
-            } else {
-                assert_eq!(headers["x-talos-computer"], "computer-a");
-            }
+            assert_eq!(headers["x-talos-computer"], "computer-a");
             if !state.ready.load(Ordering::SeqCst) || state.reject_retry { return denied(); }
             match uri.path() {
                 "/v1/app/request" => {
@@ -848,15 +839,6 @@ async fn fresh_product_server(
                     assert!(uri.query().unwrap().contains("limit=10"));
                     let event = timeline_event("fresh-server-event", 1);
                     ([("content-type", "text/event-stream")], format!("event: timeline/agent\ndata: {}\n\nevent: subscription/terminated\ndata: {{}}\n\n",serde_json::to_string(&event).unwrap())).into_response()
-                }
-                "/v1/files/file-a/content" => {
-                    assert_eq!(uri.query(), Some("offset=2&limit=3"));
-                    Json(talos_types::ApiResponse::success(talos_types::FileContentResponse {
-                        file: talos_types::FileInfo {file_id: "file-a".into(), scope: talos_types::FileScope::Personal,
-                            original_filename: "a.txt".into(), mime_type: "text/plain".into(), size_bytes: 8,
-                            tags: vec![], metadata: Default::default(), created_at: 0, updated_at: 0},
-                        data_base64: "Y2Rl".into(),
-                    })).into_response()
                 }
                 _ => panic!("unexpected product API {}", uri.path()),
             }
@@ -870,7 +852,7 @@ async fn fresh_product_server(
 
 #[tokio::test]
 async fn fresh_product_request_bootstraps_central_account_then_replays_the_same_scope() {
-    let (endpoint, gate, task) = fresh_product_server(false, false, false).await;
+    let (endpoint, gate, task) = fresh_product_server(false, false).await;
     let mut client = AppServerClient::connect_product_http(
         &endpoint,
         "private-token".into(),
@@ -890,7 +872,7 @@ async fn fresh_product_request_bootstraps_central_account_then_replays_the_same_
 
 #[tokio::test]
 async fn fresh_timeline_bootstraps_without_losing_subscription_scope_or_events() {
-    let (endpoint, gate, task) = fresh_product_server(false, false, false).await;
+    let (endpoint, gate, task) = fresh_product_server(false, false).await;
     let mut client = AppServerClient::connect_product_http(
         &endpoint,
         "private-token".into(),
@@ -919,32 +901,9 @@ async fn fresh_timeline_bootstraps_without_losing_subscription_scope_or_events()
 }
 
 #[tokio::test]
-async fn fresh_source_range_bootstraps_without_changing_peer_or_byte_range() {
-    let (endpoint, gate, task) = fresh_product_server(true, false, false).await;
-    let client = AppServerClient::connect_source_product_http(
-        &endpoint,
-        "private-token".into(),
-        "source-a".into(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        client
-            .read_product_file_range("file-a", 2..5)
-            .await
-            .unwrap()
-            .data,
-        Bytes::from_static(b"cde")
-    );
-    assert_eq!(gate.bootstraps.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(gate.attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
-    task.abort();
-}
-
-#[tokio::test]
 async fn account_bootstrap_failure_or_second_unauthorized_response_never_loops() {
     for reject_bootstrap in [false, true] {
-        let (endpoint, gate, task) = fresh_product_server(false, reject_bootstrap, true).await;
+        let (endpoint, gate, task) = fresh_product_server(reject_bootstrap, true).await;
         let mut client = AppServerClient::connect_product_http(
             &endpoint,
             "private-token".into(),
@@ -974,7 +933,6 @@ async fn product_http_agent_management_uses_server_without_selected_product_scop
         post(|headers: HeaderMap, Json(params): Json<Value>| async move {
             assert_eq!(headers["authorization"], "Bearer private-token");
             assert!(!headers.contains_key("x-talos-computer"));
-            assert!(!headers.contains_key("x-talos-source-peer"));
             Json(talos_types::ApiResponse::success(params))
         }),
     );

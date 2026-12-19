@@ -291,7 +291,6 @@ pub(super) async fn start_server_after_startup(
         http_server,
         nodes.clone(),
         runtime.service.clone(),
-        runtime.host_id.clone(),
         shutdown_token.clone(),
     );
 
