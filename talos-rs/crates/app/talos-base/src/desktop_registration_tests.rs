@@ -65,7 +65,6 @@ impl DesktopFixture {
                 sessions.automation_store(),
             )
             .unwrap(),
-            NodeSessionDataRpc::new(nodes.clone(), sessions, Arc::new(TestAttachments)),
         )
         .unwrap();
         let stop = CancellationToken::new();

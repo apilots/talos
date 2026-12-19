@@ -7,7 +7,6 @@ use futures_util::StreamExt;
 use std::{ops::Range, sync::Arc};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
-mod attachments;
 mod routing;
 
 #[derive(Clone)]

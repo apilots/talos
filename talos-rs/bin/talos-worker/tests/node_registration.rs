@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use agent_protocol::CreateNodeRequest;
 use talos_auth::{AuthService, RequestIdentity};
-use talos_base::{NodeRpcServer, NodeSessionDataRpc, RemoteNodePublisher};
+use talos_base::{NodeRpcServer, RemoteNodePublisher};
 use talos_config::AgentNodeControlConfig;
 use talos_coordinator::{AgentCoordinator, CoordinatorImpl};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -287,47 +287,12 @@ async fn await_listener(address: std::net::SocketAddr) {
     .unwrap();
 }
 
-// This process scenario validates registration only. Resource calls must fail
-// rather than returning placeholder data if execution accidentally starts.
-struct UnexpectedResourceCall;
-
-impl talos_agent::SessionHistoryReader for UnexpectedResourceCall {
-    fn read(
-        &self,
-        _: talos_agent::SessionHistoryReadParams,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<Vec<talos_agent::SessionHistoryReadTurn>>> {
-        unreachable!("registration must not read history")
-    }
-}
-
-impl agent_protocol::AttachmentReader for UnexpectedResourceCall {
-    fn read<'a>(
-        &'a self,
-        _: &'a agent_protocol::TurnFileScope,
-        _: &'a [String],
-    ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>> {
-        unreachable!("registration must not read attachments")
-    }
-}
-
-#[tonic::async_trait]
-impl talos_agent_provider_kernel::KernelMemoryProgressStore for UnexpectedResourceCall {
-    async fn processed_until_event_seq(&self, _: &str) -> TalosResult<u64> {
-        unreachable!("registration must not read memory progress")
-    }
-    async fn advance_processed_until_event_seq(&self, _: &str, _: u64, _: u64) -> TalosResult<()> {
-        unreachable!("registration must not update memory progress")
-    }
-}
-
 fn control_server(
     config: &AgentNodeControlConfig,
     nodes: AgentNodeService,
     coordinator: Arc<CoordinatorImpl>,
     sessions: Arc<DatabaseSessionStore>,
 ) -> NodeRpcServer {
-    let resources = Arc::new(UnexpectedResourceCall);
-    let session_data = NodeSessionDataRpc::new(nodes.clone(), sessions.clone(), resources);
     NodeRpcServer::new(
         config,
         nodes.clone(),
@@ -338,7 +303,6 @@ fn control_server(
             sessions.automation_store(),
         )
         .unwrap(),
-        session_data,
     )
     .unwrap()
 }

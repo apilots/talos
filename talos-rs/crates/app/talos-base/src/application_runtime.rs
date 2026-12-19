@@ -246,20 +246,12 @@ pub(crate) async fn build_application_runtime_with_policy(
     });
     if let (Some(worker), Some(files)) = (&worker, file_service.clone()) {
         worker.use_local_resources({
-            let service = Arc::downgrade(&service);
             let sessions = session_store.clone();
             move |session| {
                 let sessions = sessions.clone();
-                let service = service.clone();
                 let files = files.clone();
                 Box::pin(async move {
-                    let service = service.upgrade().ok_or_else(|| {
-                        talos_error::TalosError::new(
-                            talos_error::ErrorCode::ServiceUnavailable,
-                            "Local application is shutting down",
-                        )
-                    })?;
-                    let record = super::agent_node_resources_rpc::authorize_local_session(
+                    let record = super::agent_resource_authorization::authorize_local_session(
                         sessions.as_ref(),
                         &session,
                     )
@@ -267,7 +259,6 @@ pub(crate) async fn build_application_runtime_with_policy(
                     let files = talos_worker::manager::files::InvocationFiles::for_session(
                         files,
                         record.user_id.clone(),
-                        Some(service.files.clone()),
                     );
                     Ok(TalosWorkerResources {
                         attachment_reader: files.clone(),
@@ -496,7 +487,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         coordinator,
         #[cfg(feature = "server")]
         node_service,
-        #[cfg(feature = "server")]
+        #[cfg(all(test, feature = "server"))]
         session_store,
         automation,
         _native_job_host: native_job_host,

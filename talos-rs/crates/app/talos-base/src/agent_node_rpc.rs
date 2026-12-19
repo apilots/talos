@@ -15,8 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 use tonic::{Request, Response, Status};
 
-use crate::agent_node_resources_rpc as resources;
-pub use resources::NodeSessionDataRpc;
 #[path = "agent_node_connect.rs"]
 mod connect;
 #[path = "agent_desktop_rpc.rs"]
@@ -27,7 +25,6 @@ pub struct NodeRpcServer {
     identity: (Vec<u8>, Vec<u8>),
     nodes: AgentNodeService,
     auth_service: Arc<dyn AuthService>,
-    session_data: NodeSessionDataRpc,
     remote_publisher: RemoteNodePublisher,
     worker_adapter: Option<talos_worker::AgentHarnessRpcAdapter>,
 }
@@ -35,13 +32,11 @@ pub struct NodeRpcServer {
 impl NodeRpcServer {
     /// Compose the complete node listener with its existing resource owners.
     /// Registration awaits an authenticated WSS or gRPC Connect execution stream.
-    /// Callers must supply all resource services before starting the listener.
     pub fn new(
         config: &AgentNodeControlConfig,
         nodes: AgentNodeService,
         auth_service: Arc<dyn AuthService>,
         remote_publisher: RemoteNodePublisher,
-        session_data: NodeSessionDataRpc,
     ) -> TalosResult<Self> {
         let bind_address = config.bind_address.parse().map_err(|error| {
             TalosError::from_source(
@@ -67,7 +62,6 @@ impl NodeRpcServer {
             identity: (certificate, private_key),
             nodes,
             auth_service,
-            session_data,
             remote_publisher,
             worker_adapter: None,
         })
@@ -108,12 +102,9 @@ impl NodeRpcServer {
         .max_encoding_message_size(65 * 1024);
         let management =
             pb::agent_node_management_server::AgentNodeManagementServer::new(management);
-        let session_data =
-            pb::agent_session_data_rpc_server::AgentSessionDataRpcServer::new(self.session_data);
         let mut routes = tonic::service::Routes::new(control)
             .add_service(management)
-            .add_service(desktop)
-            .add_service(session_data);
+            .add_service(desktop);
         if let Some(adapter) = self.worker_adapter {
             routes = routes
                 .add_service(

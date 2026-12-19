@@ -247,17 +247,11 @@ pub(super) async fn start_server_after_startup(
         .control_plane
         .as_ref()
         .map(|node_config| {
-            let session_data = agent_node_rpc::NodeSessionDataRpc::new(
-                nodes.clone(),
-                runtime.session_store.clone(),
-                runtime.service.files.clone(),
-            );
             agent_node_rpc::NodeRpcServer::new(
                 node_config,
                 nodes.clone(),
                 runtime.auth_service.clone(),
                 runtime.remote_publisher.clone(),
-                session_data,
             )
             .and_then(|server| {
                 let server = match &runtime.worker_rpc {

@@ -115,26 +115,19 @@ impl ToolImageStore for InvocationFiles {
 pub struct InvocationFiles {
     owner_user_id: Option<String>,
     files: Arc<FileService>,
-    remote: Option<Arc<dyn AttachmentReader>>,
 }
 impl InvocationFiles {
     pub fn for_worker(files: Arc<FileService>) -> Arc<Self> {
         Arc::new(Self {
             files,
             owner_user_id: None,
-            remote: None,
         })
     }
 
-    pub fn for_session(
-        files: Arc<FileService>,
-        owner_user_id: String,
-        remote: Option<Arc<dyn AttachmentReader>>,
-    ) -> Arc<Self> {
+    pub fn for_session(files: Arc<FileService>, owner_user_id: String) -> Arc<Self> {
         Arc::new(Self {
             files,
             owner_user_id: Some(owner_user_id),
-            remote,
         })
     }
 }
@@ -145,19 +138,18 @@ impl AttachmentReader for InvocationFiles {
         file_ids: &'a [String],
     ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>> {
         Box::pin(async move {
-            self.files
-                .read_routed(
-                    &TurnFileScope {
-                        owner_user_id: self
-                            .owner_user_id
-                            .clone()
-                            .unwrap_or_else(|| scope.owner_user_id.clone()),
-                        project_id: scope.project_id.clone(),
-                    },
-                    file_ids,
-                    self.remote.as_deref(),
-                )
-                .await
+            AttachmentReader::read(
+                self.files.as_ref(),
+                &TurnFileScope {
+                    owner_user_id: self
+                        .owner_user_id
+                        .clone()
+                        .unwrap_or_else(|| scope.owner_user_id.clone()),
+                    project_id: scope.project_id.clone(),
+                },
+                file_ids,
+            )
+            .await
         })
     }
 }

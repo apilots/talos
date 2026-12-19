@@ -16,7 +16,8 @@ pub(crate) enum RefreshPhase {
 }
 
 pub(crate) struct AccountCredential {
-    pub(crate) token: String,
+    #[cfg(test)]
+    token: String,
     _lease: talos_auth::AccessTokenLease,
 }
 
@@ -77,6 +78,7 @@ impl ApplicationHost {
     ) -> TalosResult<Arc<std::sync::RwLock<AccountCredential>>> {
         let token = actor.access_token.as_deref().expect("verified token");
         let credential = AccountCredential {
+            #[cfg(test)]
             token: token.to_owned(),
             _lease: self.auth_service.retain_access_token(token)?,
         };

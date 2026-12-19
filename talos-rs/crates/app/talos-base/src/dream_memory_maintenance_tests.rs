@@ -319,7 +319,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             let sessions = sessions.clone();
             let files = files.clone();
             Box::pin(async move {
-                crate::agent_node_resources_rpc::authorize_local_session(
+                crate::agent_resource_authorization::authorize_local_session(
                     sessions.as_ref(),
                     &context,
                 )

@@ -17,7 +17,7 @@ impl AttachmentReader for FileService {
         scope: &'a TurnFileScope,
         file_ids: &'a [String],
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
-        Box::pin(self.read_routed(scope, file_ids, None))
+        Box::pin(self.read_attachments(scope, file_ids))
     }
 }
 
@@ -72,11 +72,10 @@ impl FileService {
         Ok(super::FileContent { file: info, bytes })
     }
 
-    pub async fn read_routed(
+    async fn read_attachments(
         &self,
         scope: &TurnFileScope,
         file_ids: &[String],
-        remote: Option<&dyn AttachmentReader>,
     ) -> TalosResult<Vec<ResolvedAttachment>> {
         Self::validate_attachment_ids(&self.limits, file_ids)?;
         if file_ids.is_empty() {
@@ -91,13 +90,11 @@ impl FileService {
             .map(|record| (record.file_id.clone(), record))
             .collect::<HashMap<_, _>>();
         let mut total_bytes = 0_u64;
-        let mut foreign = Vec::new();
         let mut authorized = Vec::with_capacity(file_ids.len());
         for file_id in file_ids {
-            let Some(record) = records.remove(file_id) else {
-                foreign.push(file_id.clone());
-                continue;
-            };
+            let record = records
+                .remove(file_id)
+                .ok_or_else(|| file_not_found(file_id))?;
             if !authorized_ready_record(&record, scope) {
                 return Err(file_not_found(file_id));
             }
@@ -107,26 +104,8 @@ impl FileService {
             authorized.push((record, actual_size));
         }
         let mut resolved = Vec::with_capacity(file_ids.len());
-        if let Some(first) = foreign.first() {
-            let remote = remote.ok_or_else(|| file_not_found(first))?;
-            resolved = remote.read(scope, &foreign).await?;
-            if resolved.len() != foreign.len() {
-                return Err(file_not_found(first));
-            }
-            for (attachment, id) in resolved.iter().zip(&foreign) {
-                if attachment.file_id != *id
-                    || attachment.size_bytes != attachment.bytes.len() as u64
-                {
-                    return Err(file_not_found(id));
-                }
-                self.count_bytes(id, attachment.size_bytes, &mut total_bytes)?;
-            }
-        }
         for (record, size_bytes) in authorized {
             resolved.push(self.read_attachment(record, size_bytes).await?);
-        }
-        if !foreign.is_empty() {
-            resolved.sort_by_key(|file| file_ids.iter().position(|id| *id == file.file_id));
         }
         Ok(resolved)
     }

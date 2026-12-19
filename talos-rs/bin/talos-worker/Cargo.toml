@@ -21,9 +21,7 @@ talos-worker = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
-talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
-talos-agent-provider-kernel = { workspace = true }
 talos-llm-provider = { workspace = true }
 talos-types = { workspace = true }
 agent-client = { workspace = true }

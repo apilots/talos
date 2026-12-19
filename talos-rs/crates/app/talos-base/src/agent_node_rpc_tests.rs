@@ -1,10 +1,9 @@
-use crate::agent_node_resources_rpc::tests::session_record;
+use crate::agent_resource_authorization::tests::session_record;
 
 use agent_client::{AgentNodeClient, AgentSessionDataClient};
 use agent_pb as pb;
 use agent_pb::agent_node_control_server::AgentNodeControl;
 use agent_pb::agent_node_management_server::AgentNodeManagement;
-use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use talos_worker::AgentNodeRunner;
 
 use talos_auth::{RequestIdentity, UserRole};
@@ -53,31 +52,6 @@ fn management_request<T>(token: &str, body: T) -> Request<T> {
         .metadata_mut()
         .insert("authorization", format!("Bearer {token}").parse().unwrap());
     request
-}
-
-struct TestAttachments;
-
-impl AttachmentReader for TestAttachments {
-    fn read<'a>(
-        &'a self,
-        scope: &'a TurnFileScope,
-        file_ids: &'a [String],
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>,
-    > {
-        Box::pin(async move {
-            assert_eq!(scope.owner_user_id, "user-1");
-            assert!(scope.project_id.is_none());
-            assert_eq!(file_ids, ["file-1"]);
-            Ok(vec![ResolvedAttachment {
-                file_id: "file-1".into(),
-                filename: "input.txt".into(),
-                media_type: "text/plain".into(),
-                size_bytes: 7,
-                bytes: bytes::Bytes::from_static(b"content"),
-            }])
-        })
-    }
 }
 
 #[tokio::test]
@@ -266,8 +240,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let mut session = session_record();
     session.execution_node_id = node_id.clone();
     sessions.insert_session_record(&session).await.unwrap();
-    let session_data =
-        NodeSessionDataRpc::new(nodes.clone(), sessions.clone(), Arc::new(TestAttachments));
     let coordinator = Arc::new(CoordinatorImpl::new(
         Arc::new(talos_router::RouterImpl::new()),
         sessions.clone(),
@@ -287,7 +259,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
             sessions.automation_store(),
         )
         .unwrap(),
-        session_data,
     )
     .unwrap();
     let stop_server = CancellationToken::new();
@@ -384,50 +355,43 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     })
     .await
     .unwrap();
-    let scope = TurnFileScope {
-        owner_user_id: "ignored-by-wire".into(),
-        project_id: None,
-    };
-    let ids = ["file-1".into()];
-    assert!(resources.resolve_attachments(&scope, &ids).await.is_err());
-    let context = agent_protocol::AgentSessionContext::from_saved_ids(
-        session.agent_id,
-        session.id,
-        session.workspace_id,
-        session.user_id,
-    );
-    let scoped = |context: &agent_protocol::AgentSessionContext| {
-        resources
-            .for_invocation(resources.current_auth(), context, None)
-            .unwrap()
-    };
-    for field in 0..3 {
-        let mut forged = context.clone();
-        match field {
-            0 => forged.agent_id.push_str("-other"),
-            1 => forged.workspace.workspace_id.push_str("-other"),
-            _ => forged.workspace.user_id.push_str("-other"),
-        }
-        assert!(scoped(&forged)
-            .resolve_attachments(&scope, &ids)
-            .await
-            .unwrap_err()
-            .is_code(ErrorCode::PermissionDenied));
-    }
-    let reader = scoped(&context);
-    assert!(reader
-        .resolve_attachments(
-            &TurnFileScope {
-                project_id: Some("project-1".into()),
-                ..scope.clone()
-            },
-            &ids
-        )
+    // The published legacy method must not expose a reverse file transport.
+    let channel = tonic::transport::Endpoint::from_shared(format!("https://{address}"))
+        .unwrap()
+        .tls_config(tonic::transport::ClientTlsConfig::new().ca_certificate(
+            tonic::transport::Certificate::from_pem(certificate_pem.as_bytes()),
+        ))
+        .unwrap()
+        .connect()
         .await
-        .unwrap_err()
-        .is_code(ErrorCode::PermissionDenied));
-    let attachments = AttachmentReader::read(&reader, &scope, &ids).await.unwrap();
-    assert_eq!(attachments[0].bytes, bytes::Bytes::from_static(b"content"));
+        .unwrap();
+    let mut legacy = pb::agent_session_data_rpc_client::AgentSessionDataRpcClient::new(channel);
+    let auth = resources.current_auth();
+    let status = legacy
+        .resolve_attachments(pb::ResolveAttachmentsRequest {
+            auth: Some(pb::NodeAuth {
+                node_id: auth.node_id,
+                token: auth.token,
+            }),
+            params: Some(pb::ResolveAttachmentsParams {
+                project_id: None,
+                file_ids: vec!["file-1".into()],
+            }),
+            caller: Some(pb::CoordinatorCallContext {
+                session: Some(agent_protocol::harness_pb::encode_session_context(
+                    agent_protocol::AgentSessionContext::from_saved_ids(
+                        session.agent_id,
+                        session.id,
+                        session.workspace_id,
+                        session.user_id,
+                    ),
+                )),
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), tonic::Code::Unimplemented);
     stop_node.cancel();
     node_task.await.unwrap().unwrap();
     assert_eq!(*lease_events.lock().unwrap(), vec![true, false]);
