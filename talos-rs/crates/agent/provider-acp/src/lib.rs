@@ -287,14 +287,16 @@ impl AgentProvider for AcpProvider {
         refresh: bool,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
         let scope = configuration::scope_hash(&self.inner, workspace);
-        if !refresh && session_id.is_none() {
+        if !refresh {
             if let Some(hash) = scope {
                 if let Some(mut cached) =
                     snapshot::load(&self.inner.state_root, &self.inner.provider_id, hash)
                 {
                     configuration::hydrate_from_catalog(hash, &cached.models);
-                    configuration::apply_cached_thoughts(hash, &mut cached.models);
-                    return Ok(Some(cached));
+                    if session_id.is_none() {
+                        configuration::apply_cached_thoughts(hash, &mut cached.models);
+                        return Ok(Some(cached));
+                    }
                 }
             }
         }

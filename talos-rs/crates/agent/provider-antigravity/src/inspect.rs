@@ -31,11 +31,17 @@ impl AcpProviderInspector for AntigravityInspector {
         ctx: &'a AcpInspectContext<'a>,
     ) -> InspectFuture<'a, AgentResult<Option<AgentAccountStatus>>> {
         Box::pin(async move {
-            if let Some(status) = ctx.acp_account_status().await? {
-                return Ok(Some(status));
+            let acp = ctx.acp_account_status().await?;
+            if let Some(status) = &acp {
+                if status.quota.is_some() {
+                    return Ok(acp);
+                }
             }
-            let output = run_cli(ctx, &["usage", "--json"], USAGE_TIMEOUT).await?;
-            Ok(parse_usage_json(&output))
+            let cli = run_cli(ctx, &["usage", "--json"], USAGE_TIMEOUT)
+                .await
+                .ok()
+                .and_then(|output| parse_usage_json(&output));
+            Ok(merge_account_status(acp, cli))
         })
     }
 
@@ -128,6 +134,29 @@ struct AgyUsageBucket {
     reset_time: Option<String>,
     #[serde(default)]
     disabled: bool,
+}
+
+pub(crate) fn merge_account_status(
+    acp: Option<AgentAccountStatus>,
+    cli: Option<AgentAccountStatus>,
+) -> Option<AgentAccountStatus> {
+    match (acp, cli) {
+        (Some(mut base), Some(fallback)) => {
+            if base.quota.is_none() {
+                base.quota = fallback.quota;
+            }
+            if base.billing_mode.is_none() {
+                base.billing_mode = fallback.billing_mode;
+            }
+            if base.authentication.is_none() {
+                base.authentication = fallback.authentication;
+            }
+            Some(base)
+        }
+        (Some(base), None) => Some(base),
+        (None, Some(fallback)) => Some(fallback),
+        (None, None) => None,
+    }
 }
 
 pub(crate) fn parse_usage_json(raw: &str) -> Option<AgentAccountStatus> {
@@ -348,5 +377,37 @@ gemini-pro-orchestrator-neon\tOrchestrator (Neon)
             ]
         );
         assert!(map["Orchestrator (Neon)"].efforts.is_empty());
+    }
+
+    #[test]
+    fn merges_auth_only_acp_status_with_cli_quota_and_retains_auth_on_cli_failure() {
+        let acp = AgentAccountStatus {
+            authentication: Some(AgentAuthenticationState::Authenticated),
+            billing_mode: None,
+            quota: None,
+        };
+        let cli = AgentAccountStatus {
+            authentication: Some(AgentAuthenticationState::Unknown),
+            billing_mode: Some(AgentBillingMode::Subscription),
+            quota: Some(vec![AgentQuotaPool {
+                name: Some("Gemini Models".into()),
+                state: Some(AgentQuotaPoolState::Available),
+                meters: Vec::new(),
+            }]),
+        };
+        let merged = merge_account_status(Some(acp.clone()), Some(cli)).expect("merged");
+        assert_eq!(
+            merged.authentication,
+            Some(AgentAuthenticationState::Authenticated)
+        );
+        assert_eq!(merged.billing_mode, Some(AgentBillingMode::Subscription));
+        assert_eq!(merged.quota.as_ref().map(Vec::len), Some(1));
+
+        let retained = merge_account_status(Some(acp), None).expect("retained");
+        assert_eq!(
+            retained.authentication,
+            Some(AgentAuthenticationState::Authenticated)
+        );
+        assert!(retained.quota.is_none());
     }
 }

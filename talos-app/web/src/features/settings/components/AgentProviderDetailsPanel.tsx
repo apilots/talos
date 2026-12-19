@@ -47,6 +47,9 @@ function meterRemainingPercent(meter: AgentQuotaMeter): number | null {
   if (meter.remaining != null && meter.limit != null && meter.limit > 0) {
     return Math.max(0, Math.min(100, Math.round((meter.remaining / meter.limit) * 100)));
   }
+  if (meter.used != null && meter.limit != null && meter.limit > 0) {
+    return Math.max(0, Math.min(100, Math.round(((meter.limit - meter.used) / meter.limit) * 100)));
+  }
   if (meter.usedPercent != null) {
     return Math.max(0, Math.min(100, Math.round(100 - meter.usedPercent)));
   }

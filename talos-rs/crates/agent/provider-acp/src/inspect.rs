@@ -107,6 +107,9 @@ impl<'a> AcpInspectContext<'a> {
         let mut results = BTreeMap::new();
         match &self.handle.peer {
             Peer::V1(peer) => {
+                if !peer.can_close() {
+                    return Ok(results);
+                }
                 let opened = tokio::time::timeout(
                     PER_MODEL_PROBE_TIMEOUT,
                     peer.connection

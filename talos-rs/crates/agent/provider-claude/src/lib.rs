@@ -27,6 +27,10 @@ impl AcpProviderInspector for ClaudeInspector {
             if status.billing_mode.is_none()
                 && status.authentication == Some(AgentAuthenticationState::Authenticated)
                 && status.quota.as_ref().is_none_or(Vec::is_empty)
+                && ctx
+                    .env
+                    .get("ANTHROPIC_API_KEY")
+                    .is_some_and(|key| !key.trim().is_empty())
             {
                 status.billing_mode = Some(AgentBillingMode::ApiKey);
             }

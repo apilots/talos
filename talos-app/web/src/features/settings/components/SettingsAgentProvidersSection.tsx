@@ -34,13 +34,15 @@ export function SettingsAgentProvidersSection() {
     enabled: Boolean(selectedId && selected?.available),
   });
   const refreshMutation = useMutation({
-    mutationFn: () => listModels(selectedId, undefined, providerKind, true),
-    onSuccess: data => {
+    mutationFn: (target: { nodeId: string; scope: string; providerKind: typeof providerKind }) =>
+      listModels(target.nodeId, undefined, target.providerKind, true),
+    onSuccess: (data, target) => {
+      const modelsRoot = chatKeys.models(JSON.stringify([target.scope, target.nodeId]));
       cache.setQueryData(
-        [...chatKeys.models(JSON.stringify([scope, selectedId])), { agentId: undefined, providerKind }],
+        [...modelsRoot, { agentId: undefined, providerKind: target.providerKind }],
         data,
       );
-      void cache.invalidateQueries({ queryKey: chatKeys.models(JSON.stringify([scope, selectedId])) });
+      void cache.invalidateQueries({ queryKey: modelsRoot });
     },
   });
   const error = refreshMutation.error ?? config.error ?? providers.error ?? (available ? catalog.error : null);
@@ -62,7 +64,7 @@ export function SettingsAgentProvidersSection() {
           <Button
             variant="ghost"
             disabled={refreshMutation.isPending}
-            onClick={() => refreshMutation.mutate()}
+            onClick={() => refreshMutation.mutate({ nodeId: selectedId, scope, providerKind })}
             title={refreshedTime ? t("lastRefreshed", { time: refreshedTime }) : undefined}
           >
             <RefreshCw aria-hidden className={`size-4 ${refreshMutation.isPending ? "animate-spin" : ""}`} />
