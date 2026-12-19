@@ -10,7 +10,10 @@ use crate::input_history::InputHistoryNavigation;
 use crate::model_picker::ModelPickerState;
 use crate::permission_picker::PermissionPickerState;
 use crate::session_picker::SessionPickerState;
-use crate::types::{CommandUpdate, SessionCloseUpdate, SessionHistoryLoad, StatusLoad};
+use crate::types::{
+    resolve_command, CommandSuggestion, CommandUpdate, NativeCommand, SessionCloseUpdate,
+    SessionHistoryLoad, StatusLoad,
+};
 use crate::{TuiApp, SESSION_CLOSE_FORCE_TIMEOUT};
 use talos_sdk::{SessionInfo, SkillSuggestion};
 
@@ -153,7 +156,12 @@ impl TuiApp {
             return Ok(false);
         }
 
-        match cmd {
+        let resolved = resolve_command(cmd);
+        if self.native_session && matches!(resolved, Some((_, NativeCommand::AgentSettings))) {
+            self.push_system_notice("This Agent manages its own models and permissions.");
+            return Ok(false);
+        }
+        match resolved.map_or(cmd, |(name, _)| name) {
             "goal" | "loop" => {
                 self.handle_automation_command(command_line).await?;
                 Ok(false)
@@ -177,22 +185,17 @@ impl TuiApp {
                 Ok(false)
             }
             "help" => {
-                let settings = if self.native_session {
-                    ""
-                } else {
-                    " /model /models /permissions"
-                };
-                let compact = if self.native_session { "" } else { " /compact" };
+                let commands = CommandSuggestion::all(self.native_session)
+                    .into_iter()
+                    .map(|command| command.insert_text)
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 self.push_system_notice(format!(
-                    "Commands: /help{settings} /sessions /status{compact} /clear /goal /loop /automation /jobs /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
+                    "Commands: {commands}\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
                 ));
                 Ok(false)
             }
-            "model" | "models" | "modes" | "permissions" if self.native_session => {
-                self.push_system_notice("This Agent manages its own models and permissions.");
-                Ok(false)
-            }
-            "models" | "modes" => {
+            "models" => {
                 self.refresh_models_command()?;
                 Ok(false)
             }
@@ -236,7 +239,7 @@ impl TuiApp {
                 }
                 Ok(false)
             }
-            "sessions" | "s" => {
+            "sessions" => {
                 if let Some(client) = self.gateway_client.clone() {
                     self.session_picker = Some(SessionPickerState::loading());
                     let _ = self.spawn_command_task("loading sessions", async move {

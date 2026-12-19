@@ -76,6 +76,16 @@ describe("ChatComposer suggestions", () => {
     expect(onCommand).not.toHaveBeenCalled();
   });
 
+  it("runs the exact native local command even when a skill is highlighted", async () => {
+    const onCommand = vi.fn();
+    const onSend = vi.fn(() => Promise.resolve());
+    renderControlledComposer({ initialDraft: "/clear", nativeSlashPassthrough: true, onCommand, onSend });
+    fireEvent.mouseMove(await screen.findByText("Algorithmic Art"));
+    fireEvent.keyDown(getComposerInput(), { key: "Enter" });
+    expect(onCommand).toHaveBeenCalledWith("clear");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it("does not treat hovering Compact as an explicit local action", async () => {
     const onCommand = vi.fn();
     const onSend = vi.fn(() => Promise.resolve());

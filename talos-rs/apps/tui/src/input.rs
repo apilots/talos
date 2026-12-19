@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::session_picker::SessionPickerEvent;
-use crate::types::{CommandSuggestion, PastedTextBlock};
+use crate::types::{resolve_command, CommandSuggestion, NativeCommand, PastedTextBlock};
 use crate::utils::byte_index_at_char;
 use crate::{TuiApp, PASTED_BLOCK_CHAR_THRESHOLD};
 
@@ -416,18 +416,11 @@ impl TuiApp {
     }
 
     pub(crate) fn update_command_suggestions(&mut self) {
-        self.command_suggestions = CommandSuggestion::filter(&self.command_input_buffer);
-        if self.native_session {
-            self.command_suggestions.retain(|cmd| {
-                !matches!(
-                    cmd.name.as_str(),
-                    "permissions" | "model" | "models" | "compact"
-                )
-            });
-            if self.command_suggestions.is_empty() {
-                self.show_command_autocomplete = false;
-                self.command_input_buffer.clear();
-            }
+        self.command_suggestions =
+            CommandSuggestion::filter(&self.command_input_buffer, self.native_session);
+        if self.native_session && self.command_suggestions.is_empty() {
+            self.show_command_autocomplete = false;
+            self.command_input_buffer.clear();
         }
         self.command_autocomplete_selected = 0;
     }
@@ -473,25 +466,13 @@ impl TuiApp {
             && self.pasted_image_attachments.is_empty()
             && self.input_buffer.trim_start().starts_with('/')
             && (!self.native_session
-                || matches!(
-                    self.input_buffer.split_whitespace().next(),
-                    Some(
-                        "/help"
-                            | "/model"
-                            | "/models"
-                            | "/modes"
-                            | "/permissions"
-                            | "/sessions"
-                            | "/s"
-                            | "/status"
-                            | "/clear"
-                            | "/goal"
-                            | "/loop"
-                            | "/automation"
-                            | "/jobs"
-                            | "/quit"
-                    )
-                ))
+                || self
+                    .input_buffer
+                    .split_whitespace()
+                    .next()
+                    .and_then(|word| word.strip_prefix('/'))
+                    .and_then(resolve_command)
+                    .is_some_and(|(_, policy)| policy != NativeCommand::Passthrough))
     }
 
     pub(crate) async fn refresh_skill_suggestions(&mut self) {

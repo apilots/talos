@@ -5,7 +5,7 @@ import {
   replaceComposerTrigger,
   replaceComposerTriggerWithSkill,
 } from "./composer-trigger";
-import type { ComposerSuggestion } from "./composer-suggestions";
+import { exactNativeLocalCommand, type ComposerSuggestion } from "./composer-suggestions";
 import type { useComposerSuggestions } from "./useComposerSuggestions";
 
 interface ComposerSuggestionActionsOptions {
@@ -81,13 +81,15 @@ export function useComposerSuggestionActions({
     }
 
     if (event.key === "Enter" || event.key === "Tab") {
-      const suggestion = session.suggestions[session.selectedIndex];
+      let suggestion: ComposerSuggestion | undefined = session.suggestions[session.selectedIndex];
       const trigger = session.trigger;
       if (nativeSlashPassthrough && event.key === "Enter" && trigger?.kind === "slash"
         && trigger.start === 0 && trigger.query) {
-        const exactLocal = suggestion?.type === "command" && suggestion.id !== "compact"
-          && suggestion.id === trigger.query.toLowerCase() && trigger.end === draft.length;
-        if (!suggestion || (!session.explicitSelection && !exactLocal)) return false;
+        if (!session.explicitSelection) {
+          if (trigger.end !== draft.length) return false;
+          suggestion = exactNativeLocalCommand(session.suggestions, trigger.query);
+        }
+        if (!suggestion) return false;
       }
       event.preventDefault();
       if (suggestion) {
