@@ -8,7 +8,6 @@ pub(crate) mod idempotency;
 pub(crate) mod notice;
 pub(crate) mod record;
 mod sqlite;
-mod supplement;
 
 /// Store metadata for either execution or product facts; Service owns wire IDs.
 #[derive(Debug, Clone, PartialEq)]
@@ -205,42 +204,6 @@ pub trait AgentExecutionStore: Send + Sync {
         identities: &[AgentTurnRef],
     ) -> TalosResult<Vec<(AgentTurnRef, talos_types::AutomationInputOrigin)>>;
 
-    /// Read redacted send attribution for the returned history page.
-    async fn read_session_inputs(
-        &self,
-        _turns: &[AgentTurnRef],
-    ) -> TalosResult<Vec<(AgentTurnRef, Vec<talos_types::SessionHistoryInput>)>> {
-        Ok(Vec::new())
-    }
-
-    /// Whether this existing execution-history owner supports private supplements.
-    fn supports_history_supplements(&self) -> bool {
-        false
-    }
-
-    /// Read a terminal Turn's private facts; None means its column is NULL.
-    async fn read_terminal_history_supplement(
-        &self,
-        _identity: &AgentTurnRef,
-    ) -> TalosResult<Option<talos_agent_api::trajectory::SessionHistorySupplement>> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Execution history supplementation is unavailable.",
-        ))
-    }
-
-    /// Read one frozen payload without loading other Turn bodies.
-    async fn read_execution_payload(
-        &self,
-        _identity: &AgentTurnRef,
-        _payload_id: &str,
-    ) -> TalosResult<Option<String>> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Execution history supplementation is unavailable.",
-        ))
-    }
-
     /// Append a product notice for an existing Turn without mutating its lifecycle.
     async fn append_timeline_notice(
         &self,
@@ -248,6 +211,7 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<TimelineEventRecord>;
 
     /// Read both kinds of Timeline facts using the shared bounded replay cursor.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_timeline_events_after(
         &self,
         session_id: &str,
@@ -261,9 +225,6 @@ pub trait AgentExecutionStore: Send + Sync {
         after: i64,
         limit: usize,
     ) -> TalosResult<Vec<TimelinePosition>>;
-
-    /// Resolve either kind of fact for cursor ownership checks.
-    async fn get_timeline_event(&self, event_seq: i64) -> TalosResult<Option<TimelineEventRecord>>;
 
     /// Capture the global Timeline high water, including product notices.
     async fn get_latest_timeline_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>>;
@@ -310,6 +271,7 @@ pub trait AgentExecutionStore: Send + Sync {
     }
 
     /// Page by Turn sequence, bounded by the captured Store event ID.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_agent_turn_events_through(
         &self,
         identity: &AgentTurnRef,

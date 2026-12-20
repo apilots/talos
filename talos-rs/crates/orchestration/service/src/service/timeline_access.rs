@@ -65,9 +65,9 @@ impl TalosService {
         crate::timeline::TimelineSubscriptionService,
     )> {
         let session = self.access.load_history_session(actor, session_id).await?;
-        if !self.sessions.supports_worker_execution(&session.id).await? {
-            return Ok((session, self.events.clone()));
-        }
+        self.sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
         let session = if self.turns.automation.get().is_some()
             && matches!(
                 session.tree_identity,

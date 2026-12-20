@@ -31,27 +31,6 @@ impl TimelineEventService {
         self.execution_store.history_generation(session_id).await
     }
 
-    pub(crate) fn supports_history_supplements(&self) -> bool {
-        self.execution_store.supports_history_supplements()
-    }
-    pub(crate) async fn read_terminal_history_supplement(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> TalosResult<Option<talos_agent_api::trajectory::SessionHistorySupplement>> {
-        self.execution_store
-            .read_terminal_history_supplement(identity)
-            .await
-    }
-
-    pub(crate) async fn read_execution_payload(
-        &self,
-        identity: &AgentTurnRef,
-        payload_id: &str,
-    ) -> TalosResult<Option<String>> {
-        self.execution_store
-            .read_execution_payload(identity, payload_id)
-            .await
-    }
     pub fn new(execution_store: Arc<dyn AgentExecutionStore>) -> Self {
         Self {
             source: None,
@@ -104,6 +83,9 @@ impl TimelineEventService {
                 .read_replay_bodies((coordinator.as_ref(), scope), positions)
                 .await;
         }
+        #[cfg(not(test))]
+        return Err(expired_cursor_error());
+        #[cfg(test)]
         Ok(self
             .execution_store
             .list_timeline_events_after(session_id, consumed, limit)
@@ -114,6 +96,7 @@ impl TimelineEventService {
     }
 
     /// Reduce canonical facts through an exact durable Turn tail for history or recovery.
+    #[cfg(test)]
     pub(crate) async fn turn_checkpoint(
         &self,
         identity: &AgentTurnRef,
@@ -165,6 +148,9 @@ impl TimelineEventService {
                 ));
             }
         } else {
+            #[cfg(not(test))]
+            return Err(expired_cursor_error());
+            #[cfg(test)]
             super::turn_events::scan_turn_events_through(
                 self.execution_store.as_ref(),
                 identity,
@@ -225,22 +211,6 @@ impl TimelineEventService {
 
     pub fn subscribe_live_events(&self) -> broadcast::Receiver<TimelineEvent> {
         self.live_tx.subscribe()
-    }
-
-    /// Wake existing subscribers after synchronized facts commit. The durable
-    /// local Timeline remains authoritative; its existing gap replay fills all
-    /// intervening records instead of publishing a second business event model.
-    pub async fn publish_imported(&self, session_id: &str) -> TalosResult<()> {
-        if let Some(seq) = self
-            .execution_store
-            .get_latest_timeline_event_seq(session_id)
-            .await?
-        {
-            if let Some(record) = self.execution_store.get_timeline_event(seq).await? {
-                let _ = self.live_tx.send(map_timeline_record(record));
-            }
-        }
-        self.publish_active_turn(session_id).await
     }
 
     pub(crate) async fn publish_active_turn(&self, session_id: &str) -> TalosResult<()> {

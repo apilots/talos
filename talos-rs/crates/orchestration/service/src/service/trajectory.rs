@@ -61,9 +61,7 @@ impl TalosService {
         &self,
         _actor: &Actor,
     ) -> TalosResult<TrajectoryCapabilitiesResponse> {
-        Ok(TrajectoryCapabilitiesResponse {
-            supported: self.events.event_service().supports_history_supplements(),
-        })
+        Ok(TrajectoryCapabilitiesResponse { supported: true })
     }
     async fn terminal_supplement(
         &self,
@@ -72,7 +70,7 @@ impl TalosService {
     ) -> TalosResult<Option<SessionHistorySupplement>> {
         let session = self
             .access
-            .load_session(actor, &identity.session_id)
+            .load_session_binding(actor, &identity.session_id)
             .await?;
         if identity.turn_id.trim().is_empty() {
             return Err(TalosError::new(
@@ -80,13 +78,9 @@ impl TalosService {
                 "Turn ID is required.",
             ));
         }
-        if !self.sessions.supports_worker_execution(&session.id).await? {
-            return self
-                .events
-                .event_service()
-                .read_terminal_history_supplement(identity)
-                .await;
-        }
+        self.sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
         self.sessions.ensure_session_source(&session).await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let mut supplement = None;
@@ -214,93 +208,50 @@ impl TalosService {
     ) -> TalosResult<TrajectoryReadPayloadResponse> {
         let session = self
             .access
-            .load_session(actor, &request.identity.session_id)
+            .load_session_binding(actor, &request.identity.session_id)
             .await?;
-        match self.sessions.ensure_execution_supported(&session.id).await {
-            Ok(()) => {
-                self.sessions.ensure_session_source(&session).await?;
-                let start = offset(
-                    request.cursor.as_deref(),
-                    &request.identity,
-                    Some(&request.payload_id),
-                )?;
-                let scope = self.sessions.build_agent_session_context(&session).await?;
-                let chunk = self
-                    .sessions
-                    .coordinator
-                    .read_execution_payload(agent_protocol::AgentExecutionPayloadParams {
-                        session: scope,
-                        identity: request.identity.clone(),
-                        payload_id: request.payload_id.clone(),
-                        offset: start as u64,
-                        limit: request
-                            .limit_bytes
-                            .unwrap_or(256 * 1024)
-                            .clamp(4, 256 * 1024) as usize,
-                    })
-                    .await?;
-                let next_cursor = chunk
-                    .next_offset
-                    .map(|offset| {
-                        usize::try_from(offset)
-                            .map_err(|_| invalid_cursor())
-                            .and_then(|offset| {
-                                encode_cursor(&Cursor {
-                                    identity: request.identity.clone(),
-                                    offset,
-                                    payload_id: Some(request.payload_id.clone()),
-                                })
-                            })
-                    })
-                    .transpose()?;
-                return Ok(TrajectoryReadPayloadResponse {
-                    payload_id: request.payload_id,
-                    encoding: TrajectoryPayloadEncoding::Utf8Json,
-                    data: chunk.data,
-                    next_cursor,
-                });
-            }
-            Err(error) if error.is_code(ErrorCode::InvalidRequest) => {}
-            Err(error) => return Err(error),
-        }
-        let body = self
-            .events
-            .event_service()
-            .read_execution_payload(&request.identity, &request.payload_id)
-            .await?
-            .ok_or_else(not_found)?;
+        self.sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
+        self.sessions.ensure_session_source(&session).await?;
         let start = offset(
             request.cursor.as_deref(),
             &request.identity,
             Some(&request.payload_id),
         )?;
-        if start > body.len() || !body.is_char_boundary(start) {
-            return Err(invalid_cursor());
-        }
-        let mut end = start
-            .saturating_add(
-                request
+        let scope = self.sessions.build_agent_session_context(&session).await?;
+        let chunk = self
+            .sessions
+            .coordinator
+            .read_execution_payload(agent_protocol::AgentExecutionPayloadParams {
+                session: scope,
+                identity: request.identity.clone(),
+                payload_id: request.payload_id.clone(),
+                offset: start as u64,
+                limit: request
                     .limit_bytes
                     .unwrap_or(256 * 1024)
                     .clamp(4, 256 * 1024) as usize,
-            )
-            .min(body.len());
-        while !body.is_char_boundary(end) {
-            end -= 1;
-        }
-        let next_cursor = if end < body.len() {
-            Some(encode_cursor(&Cursor {
-                identity: request.identity.clone(),
-                offset: end,
-                payload_id: Some(request.payload_id.clone()),
-            })?)
-        } else {
-            None
-        };
+            })
+            .await?;
+        let next_cursor = chunk
+            .next_offset
+            .map(|offset| {
+                usize::try_from(offset)
+                    .map_err(|_| invalid_cursor())
+                    .and_then(|offset| {
+                        encode_cursor(&Cursor {
+                            identity: request.identity.clone(),
+                            offset,
+                            payload_id: Some(request.payload_id.clone()),
+                        })
+                    })
+            })
+            .transpose()?;
         Ok(TrajectoryReadPayloadResponse {
             payload_id: request.payload_id,
             encoding: TrajectoryPayloadEncoding::Utf8Json,
-            data: body[start..end].to_owned(),
+            data: chunk.data,
             next_cursor,
         })
     }

@@ -7,19 +7,6 @@ use talos_types::AutomationInputOrigin;
 use super::TimelineEventService;
 
 impl TimelineEventService {
-    pub(crate) async fn read_session_inputs(
-        &self,
-        turns: &[AgentTurnRef],
-    ) -> TalosResult<HashMap<(String, String), Vec<talos_types::SessionHistoryInput>>> {
-        Ok(self
-            .execution_store
-            .read_session_inputs(turns)
-            .await?
-            .into_iter()
-            .map(|(turn, inputs)| ((turn.session_id, turn.turn_id), inputs))
-            .collect())
-    }
-
     pub(crate) async fn read_input_origins(
         &self,
         identities: &[AgentTurnRef],

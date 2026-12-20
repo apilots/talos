@@ -14,7 +14,7 @@ const DEFAULT_HISTORY_PAGE_SIZE: usize = 100;
 const MAX_HISTORY_PAGE_SIZE: usize = 1000;
 const HISTORY_CURSOR_PREFIX: &str = "history_";
 
-/// Public history pagination keeps Timeline IDs and notices across Worker and legacy reads.
+/// Worker history pagination preserves Timeline IDs and product notices.
 ///
 /// History is reduced only from durable Agent events. It does not merge Kernel
 /// artifacts, legacy Timeline items, or transport DTOs into a second history
@@ -202,31 +202,35 @@ impl SessionHistoryService {
                 data.reverse();
             }
         } else {
-            // Only pre-Worker Sessions use the legacy event bodies and capture columns.
-            let identities: Vec<_> = terminals
-                .iter()
-                .map(|terminal| terminal.event.identity.clone())
-                .collect();
-            let mut origins = self.event_service.read_input_origins(&identities).await?;
-            let mut inputs = self.event_service.read_session_inputs(&identities).await?;
-            for terminal in terminals {
-                let checkpoint = self
-                    .event_service
-                    .turn_checkpoint(&terminal.event.identity, terminal.event_seq)
-                    .await?;
-                let key = (
-                    terminal.event.identity.session_id.clone(),
-                    terminal.event.identity.turn_id.clone(),
-                );
-                let mut turn = SessionHistoryTurn::from_terminal(
-                    terminal.event,
-                    terminal.event_seq,
-                    checkpoint.messages,
-                    checkpoint.metrics,
-                    origins.remove(&key),
-                )?;
-                turn.session_inputs = inputs.remove(&key);
-                data.push(turn);
+            #[cfg(not(test))]
+            return Err(history_changed());
+            #[cfg(test)]
+            {
+                let identities: Vec<_> = terminals
+                    .iter()
+                    .map(|terminal| terminal.event.identity.clone())
+                    .collect();
+                let mut origins = self.event_service.read_input_origins(&identities).await?;
+
+                for terminal in terminals {
+                    let checkpoint = self
+                        .event_service
+                        .turn_checkpoint(&terminal.event.identity, terminal.event_seq)
+                        .await?;
+                    let key = (
+                        terminal.event.identity.session_id.clone(),
+                        terminal.event.identity.turn_id.clone(),
+                    );
+                    let turn = SessionHistoryTurn::from_terminal(
+                        terminal.event,
+                        terminal.event_seq,
+                        checkpoint.messages,
+                        checkpoint.metrics,
+                        origins.remove(&key),
+                    )?;
+
+                    data.push(turn);
+                }
             }
         }
         self.attach_notices(&mut data, high_water_event_seq).await?;

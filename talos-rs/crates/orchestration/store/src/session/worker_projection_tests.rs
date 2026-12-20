@@ -336,7 +336,7 @@ async fn trajectory_metadata_stays_on_worker_during_projection_replay() {
         tools: vec![],
         payloads: Default::default(),
     };
-    terminal.history_supplement = Some(supplement.clone());
+    terminal.history_supplement = Some(supplement);
     events.push(terminal);
     s.project_worker_events(params(events.clone()))
         .await
@@ -344,16 +344,6 @@ async fn trajectory_metadata_stays_on_worker_during_projection_replay() {
     s.project_worker_events(params(events.clone()))
         .await
         .unwrap();
-    assert!(s
-        .read_session_inputs(std::slice::from_ref(&supplement.identity))
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(s
-        .read_terminal_history_supplement(&supplement.identity)
-        .await
-        .unwrap()
-        .is_none());
     s.project_worker_events(params(events)).await.unwrap();
     assert!(s
         .storage

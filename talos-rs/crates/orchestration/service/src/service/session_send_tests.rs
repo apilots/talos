@@ -62,7 +62,7 @@ async fn send_checks_both_session_owners_and_worker_before_dispatch() {
 
 #[tokio::test]
 async fn history_reads_session_input_provenance_from_the_worker() {
-    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("member-user");
     let id = "direct-send";
     service.create_http_session(&actor, id).await.unwrap();
@@ -112,9 +112,4 @@ async fn history_reads_session_input_provenance_from_the_worker() {
         .unwrap();
     assert_eq!(turn.identity, sent.turn);
     assert_eq!(turn.session_inputs.unwrap()[0].message_id, sent.message_id);
-    assert!(store
-        .read_session_inputs(&[sent.turn])
-        .await
-        .unwrap()
-        .is_empty());
 }

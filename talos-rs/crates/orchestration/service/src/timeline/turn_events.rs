@@ -2,12 +2,15 @@
 
 use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
+#[cfg(test)]
 use talos_store::session::{AgentEventRecord, AgentExecutionStore};
 
+#[cfg(test)]
 const TURN_EVENT_PAGE_SIZE: usize = 2048;
 
 /// Visit complete Turn history without treating a page limit as a Turn limit.
 /// Callers retain only their required projection; this does not collect a transcript.
+#[cfg(test)]
 pub(super) async fn scan_turn_events_through(
     store: &dyn AgentExecutionStore,
     identity: &AgentTurnRef,

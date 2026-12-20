@@ -99,32 +99,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
         self.automation_store().input_origins(identities).await
     }
 
-    async fn read_session_inputs(
-        &self,
-        turns: &[AgentTurnRef],
-    ) -> TalosResult<Vec<(AgentTurnRef, Vec<talos_types::SessionHistoryInput>)>> {
-        super::supplement::read_session_inputs(self, turns).await
-    }
-
-    fn supports_history_supplements(&self) -> bool {
-        true
-    }
-
-    async fn read_terminal_history_supplement(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> TalosResult<Option<talos_agent_api::trajectory::SessionHistorySupplement>> {
-        super::supplement::read_terminal(self, identity).await
-    }
-
-    async fn read_execution_payload(
-        &self,
-        identity: &AgentTurnRef,
-        payload_id: &str,
-    ) -> TalosResult<Option<String>> {
-        super::supplement::read_payload(self, identity, payload_id).await
-    }
-
     async fn append_timeline_notice(
         &self,
         notice: talos_agent_api::TimelineSystemNotice,
@@ -132,6 +106,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::notice::append(self, notice).await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_timeline_events_after(
         &self,
         session_id: &str,
@@ -201,20 +176,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .collect()
     }
 
-    async fn get_timeline_event(
-        &self,
-        event_seq: i64,
-    ) -> TalosResult<Option<super::TimelineEventRecord>> {
-        let sql =
-            format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE event_seq = ? AND payload_json <> 'null'");
-        self.storage
-            .query_opt(&sql, &[&event_seq.to_string()])
-            .await?
-            .as_ref()
-            .map(super::notice::parse)
-            .transpose()
-    }
-
     async fn get_latest_timeline_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>> {
         Ok(self
             .storage
@@ -267,6 +228,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::idempotency::release(self, lease, disposition).await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_agent_turn_events_through(
         &self,
         identity: &AgentTurnRef,

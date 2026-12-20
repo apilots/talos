@@ -246,11 +246,6 @@ async fn terminal_pages_preserve_utf8_raw_arguments_scope_and_immutable_position
         .await
         .unwrap();
     assert_eq!(history.data[0].identity, id);
-    assert!(store
-        .read_terminal_history_supplement(&id)
-        .await
-        .unwrap()
-        .is_none());
     service
         .turns
         .settle_product_before_destruction(&id.session_id)
