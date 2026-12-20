@@ -33,7 +33,7 @@ impl SessionAutomationService {
         if self.execution.session_scope(session_id).await?.is_none() {
             return Ok(None);
         }
-        Ok(self.execution.terminal_events(session_id,None,1).await?.pop()
+        Ok(self.execution.latest_dispatch_boundary(session_id).await?
             .filter(|(_,event)|matches!(&event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled))
             .map(|(event_seq,event)| CancelledDispatchBoundary { identity:event.identity,event_seq }))
     }

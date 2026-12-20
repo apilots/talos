@@ -304,7 +304,6 @@ async fn prepare_registered_worker(
                     talos_logging::report_error(&error);
                 }
             }));
-    worker.set_delivery_scan_scope(agent_protocol::SessionScanScope::Disabled);
     let (host, _) = worker.execution_host(
         &runner.node_id,
         talos_error::SessionOwnerKind::Server,

@@ -26,12 +26,15 @@ pub(crate) struct Dispatches(Arc<Mutex<HashMap<String, Arc<SessionDispatch>>>>);
 
 #[derive(Default)]
 struct Pending {
+    // Another process sharing TALOS_HOME cannot dispatch automatic work while
+    // this process owns a User input. The OS releases this lease on crash.
+    user_lease: Option<talos_run_control::SessionLease>,
     source: Option<(Arc<BoundSession>, QueueResourceBinder)>,
 }
 
 struct SessionDispatch {
     dispatching: std::sync::atomic::AtomicUsize,
-    pending: tokio::sync::Mutex<Pending>,
+    pending: Arc<tokio::sync::Mutex<Pending>>,
     changed: watch::Sender<u64>,
 }
 impl Default for SessionDispatch {
@@ -43,6 +46,29 @@ impl Default for SessionDispatch {
         }
     }
 }
+// Automatic starts can visit Sessions that never open a queue. Do not
+// retain an empty dispatch entry once the final waiter releases the lock.
+struct PriorityGuard<'a> {
+    dispatches: &'a Dispatches,
+    id: &'a str,
+    state: Arc<SessionDispatch>,
+    pending: tokio::sync::OwnedMutexGuard<Pending>,
+}
+impl Drop for PriorityGuard<'_> {
+    fn drop(&mut self) {
+        if self.pending.source.is_some() || self.pending.user_lease.is_some() {
+            return;
+        }
+        let mut sessions = self.dispatches.0.lock().expect("queue dispatch lock");
+        if Arc::strong_count(&self.state) == 2
+            && sessions
+                .get(self.id)
+                .is_some_and(|state| Arc::ptr_eq(state, &self.state))
+        {
+            sessions.remove(self.id);
+        }
+    }
+}
 impl SessionDispatch {
     fn notify(&self) {
         self.changed.send_modify(|v| *v = v.wrapping_add(1));
@@ -50,6 +76,44 @@ impl SessionDispatch {
 }
 
 impl WorkerExecution {
+    pub(crate) async fn lock_queue_priority<'a>(&'a self, id: &'a str) -> impl Drop + 'a {
+        let state = self.session_dispatch(id);
+        let pending = state.pending.clone().lock_owned().await;
+        PriorityGuard {
+            dispatches: &self.queue_dispatch,
+            id,
+            state,
+            pending,
+        }
+    }
+
+    fn session_dispatch(&self, id: &str) -> Arc<SessionDispatch> {
+        self.queue_dispatch
+            .0
+            .lock()
+            .expect("queue dispatch lock")
+            .entry(id.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    pub(crate) fn has_user_priority(&self, id: &str) -> TalosResult<bool> {
+        Ok(self
+            .message_queue
+            .list(id)?
+            .messages
+            .iter()
+            .any(|message| message.source == talos_types::QueuedMessageSource::User))
+    }
+
+    fn release_user_priority(&self, id: &str, pending: &mut Pending) -> TalosResult<()> {
+        if pending.user_lease.is_some() && !self.has_user_priority(id)? {
+            pending.user_lease = None;
+            self.notify_session_idle(id);
+        }
+        Ok(())
+    }
+
     pub(crate) fn forget_queue(&self, session: &str) -> TalosResult<()> {
         if let Some(policy) = self.automation.get() {
             policy.forget_session_dispatch(session);
@@ -73,10 +137,7 @@ impl WorkerExecution {
     ) -> TalosResult<QueueReply> {
         let id = context.session.session_id.clone();
         self.authorize_queue(auth, &context.session)?;
-        let state = {
-            let mut sessions = self.queue_dispatch.0.lock().expect("queue dispatch lock");
-            sessions.entry(id.clone()).or_default().clone()
-        };
+        let state = self.session_dispatch(&id);
         if let QueueCommand::Watch(seen) = &command {
             let mut changes = state.changed.subscribe();
             let _ =
@@ -124,12 +185,26 @@ impl WorkerExecution {
                     let binding = worker.bind_session(&auth, context.clone(), &peer)?;
                     if refresh {
                         worker.refresh_automation_context(&binding).await?;
+                        if let Some(store) = &worker.execution_store {
+                            if let Some(current) =
+                                store.execution_state(&binding.context().session).await?
+                            {
+                                let mut policy = binding.context().clone();
+                                policy.history_cursor = context
+                                    .history_cursor
+                                    .clone()
+                                    .or(Some(current.history_cursor));
+                                store.publish_delivery_policy(&policy).await?;
+                                worker.notify_session_idle(&id);
+                            }
+                        }
                     }
                     pending.source = Some((binding, bind));
                     started = worker
                         .apply_queue(&auth, &id, &mut pending, command)
                         .await?;
                 }
+                worker.release_user_priority(&id, &mut pending)?;
                 let queue = worker.message_queue.list(&id)?;
                 if queue.messages.is_empty() {
                     pending.source = None;
@@ -190,7 +265,9 @@ impl WorkerExecution {
                 let binding = &pending.source.as_ref().expect("bound queue").0;
                 let (input, guard) = self.prepare_queue_input(binding, input, None).await?;
                 agent_protocol::validate_user_input(&input)?;
+                let lease = self.session_owner().pin(id)?;
                 self.with_queue_write(auth, || queue.add(id, input))?;
+                pending.user_lease = Some(lease);
                 drop(guard);
                 match self.try_dispatch_next(auth, id, pending).await {
                     Ok(result) => return Ok(result),
@@ -269,6 +346,9 @@ impl WorkerExecution {
                 if let Err(error) = worker.try_dispatch_next(&auth, &id, &mut pending).await {
                     talos_logging::report_error(&error);
                 }
+                if let Err(error) = worker.release_user_priority(&id, &mut pending) {
+                    talos_logging::report_error(&error);
+                }
                 if worker
                     .message_queue
                     .list(&id)
@@ -338,14 +418,7 @@ impl WorkerExecution {
         {
             return Ok(());
         }
-        let state = self
-            .queue_dispatch
-            .0
-            .lock()
-            .expect("queue dispatch lock")
-            .entry(id.clone())
-            .or_default()
-            .clone();
+        let state = self.session_dispatch(id);
         let mut pending = state.pending.lock().await;
         let queue = self.message_queue.list(id)?;
         let Some(talos_types::QueuedMessageSource::Loop {
@@ -358,20 +431,16 @@ impl WorkerExecution {
             if self.message_queue.list(id)?.messages.is_empty() {
                 pending.source = None;
             }
+            self.release_user_priority(id, &mut pending)?;
             dispatched?;
             state.notify();
             return Ok(());
         };
         let policy = self.automation_service()?;
-        if !policy
-            .can_dispatch_automation(
-                id,
-                &talos_types::AutomationObjectRef::Loop {
-                    loop_id: loop_id.clone(),
-                },
-            )
-            .await?
-        {
+        let object = talos_types::AutomationObjectRef::Loop {
+            loop_id: loop_id.clone(),
+        };
+        if !policy.can_dispatch_automation(id, &object).await? {
             return Ok(());
         }
         let Some(reserved) = self
@@ -384,6 +453,17 @@ impl WorkerExecution {
         drop(pending);
         let prepared = policy.prepare_loop(session, loop_id, occurrence_id).await;
         let mut pending = state.pending.lock().await;
+        // A User message or a durable delivery may have arrived while the Skill loaded.
+        // Release the occurrence without stopping this Loop or losing its identity.
+        let ready: TalosResult<bool> = async {
+            Ok(!self.has_user_priority(id)? && policy.can_dispatch_automation(id, &object).await?)
+        }
+        .await;
+        if !matches!(ready, Ok(true)) {
+            self.message_queue.release(reserved)?;
+            state.notify();
+            return ready.map(|_| ());
+        }
         let result = match prepared {
             Ok(Some((input, origin))) => {
                 self.submit_local_input(

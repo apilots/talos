@@ -6,7 +6,9 @@ impl SessionAutomationService {
         id: &str,
         object: &AutomationObjectRef,
     ) -> TalosResult<bool> {
-        if self.store.active_turn(id).await?.is_some() {
+        if self.store.active_turn(id).await?.is_some()
+            || self.execution.has_pending_delivery_for_session(id).await?
+        {
             return Ok(false);
         }
         if self.cancelled_dispatch_boundary(id).await?.is_none() {
@@ -77,6 +79,9 @@ impl SessionAutomationService {
             let input = automation
                 .skill_input(session, AutomationMode::Goal, goal.objective)
                 .await?;
+            let _priority = worker
+                .lock_queue_priority(&session.session.session_id)
+                .await;
             worker
                 .submit_local_input(
                     auth,

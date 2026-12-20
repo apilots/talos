@@ -350,8 +350,12 @@ pub(super) async fn drain_pending_deliveries_inner(
     let Some((host, auth)) = ({
         let boundary = execution_boundary.lock().expect("Worker boundary lock");
         boundary.as_ref().and_then(|entry| {
-            (entry.embedded && !entry.host.is_finished())
-                .then(|| (entry.host.clone(), entry.auth.clone()))
+            (!entry.host.is_finished()).then(|| {
+                (
+                    entry.host.clone(),
+                    entry.embedded.then(|| entry.auth.clone()),
+                )
+            })
         })
     }) else {
         return Ok(0);
@@ -453,10 +457,17 @@ pub(super) async fn drain_pending_deliveries_inner(
         if !delivery_drain.includes_session(&session_id) {
             continue;
         }
+        // A registered Worker only runs with a live lease for this account.
+        let Some(auth) = auth
+            .clone()
+            .or_else(|| host.execution.automation_auth(&head.user_id))
+        else {
+            continue;
+        };
         match runtime
             .admit_with_host(
                 host.clone(),
-                auth.clone(),
+                auth,
                 WorkerAdmitDeliveryRequest {
                     delivery_id: head.delivery_id,
                     user_id: head.user_id,

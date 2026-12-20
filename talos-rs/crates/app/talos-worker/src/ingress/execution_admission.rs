@@ -414,6 +414,23 @@ impl WorkerExecution {
     pub(crate) async fn admit_start(
         &self,
         auth: &NodeAuth,
+        params: agent_protocol::AgentRunParams,
+        coordinator: &str,
+        binding: Option<&Arc<BoundSession>>,
+        bind: impl FnOnce(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture,
+    ) -> Preflight<AgentRunExecution> {
+        // Only the Worker drain may turn a reservation into a delivery. External
+        // starts cannot bypass queue priority or use normal product capabilities.
+        if params.delivery_input.is_some() {
+            return Err(TalosError::authorization_denied());
+        }
+        self.admit_worker_start(auth, params, coordinator, binding, bind)
+            .await
+    }
+
+    pub(crate) async fn admit_worker_start(
+        &self,
+        auth: &NodeAuth,
         mut params: agent_protocol::AgentRunParams,
         coordinator: &str,
         binding: Option<&Arc<BoundSession>>,
@@ -503,6 +520,7 @@ impl WorkerExecution {
             }
         }
         if params.automation_origin.is_none()
+            && params.delivery_input.is_none()
             && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
         {
             if let Some(current) = &prepared.reservation.execution {

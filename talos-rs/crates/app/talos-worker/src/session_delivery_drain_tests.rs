@@ -740,7 +740,7 @@ async fn standalone_worker_defers_delivery_without_registration_lease() {
     // Start a non-embedded execution boundary (like a standalone registered Worker).
     let execution =
         crate::ingress::WorkerExecution::new("remote-node-1".into(), worker.config(), vec![]);
-    let _ = worker
+    let (host, _) = worker
         .execution_host(
             "remote-node-1",
             talos_error::SessionOwnerKind::Server,
@@ -772,7 +772,7 @@ async fn standalone_worker_defers_delivery_without_registration_lease() {
     // Direct local admission must fail explicitly rather than faking support.
     let Err(err) = worker
         .admit_reserved_delivery(WorkerAdmitDeliveryRequest {
-            delivery_id: d1.delivery_id,
+            delivery_id: d1.delivery_id.clone(),
             user_id: "alice".into(),
             session_owner_kind: None,
         })
@@ -782,6 +782,45 @@ async fn standalone_worker_defers_delivery_without_registration_lease() {
     };
     assert_eq!(err.error_code(), ErrorCode::Conflict);
 
+    let adapter = host.adapter();
+    let (updates, rx) = tokio::sync::watch::channel(None);
+    adapter.observe_automation_lease(rx);
+    let install = |owner: &str| {
+        let validity = agent_protocol::LeaseValidity {
+            expires_at: 60,
+            server_at: 0,
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let token = uuid::Uuid::new_v4().to_string();
+        adapter
+            .install_registration(
+                agent_protocol::Registration {
+                    lease_token: token.clone(),
+                    validity,
+                    owner_user_id: owner.into(),
+                },
+                deadline,
+            )
+            .unwrap();
+        updates.send_replace(Some(crate::ingress::AgentNodeLeaseUpdate {
+            auth: agent_protocol::NodeAuth {
+                node_id: "remote-node-1".into(),
+                token,
+            },
+            owner_user_id: owner.into(),
+            validity,
+            deadline,
+        }));
+    };
+    install("other-user");
+    assert_eq!(worker.drain_pending_deliveries_once().await.unwrap(), 0);
+    assert_eq!(mock.calls.load(Ordering::SeqCst), 0);
+    install("alice");
+    worker.delivery_drain.notify_session_ready("remote-sess");
+    wait_for_receipt(&worker.execution_store, &d1.delivery_id, |status| {
+        matches!(status, WorkerDeliveryReceiptStatus::Admitted { .. })
+    })
+    .await;
     worker.shutdown().await.unwrap();
 }
 

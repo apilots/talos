@@ -1,7 +1,9 @@
 //! Bounded FIFO delivery head scanning and per-generation pending delivery checks.
 
+use crate::execution::turn::RecordRange;
 use sqlx::{Sqlite, Transaction};
-use talos_error::{TalosError, TalosResult};
+use talos_agent_api::{AgentEvent, AgentEventPayload};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use crate::execution::{database_error, WorkerExecutionStore};
 
@@ -39,6 +41,41 @@ const SCANNABLE_PENDING_FILTER: &str = "
 ";
 
 impl WorkerExecutionStore {
+    /// A delivery cannot clear an earlier cancellation. Its own cancellation still counts.
+    pub async fn latest_dispatch_boundary(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<(i64, AgentEvent)>> {
+        let _reader = self.session_gate(session_id)?.read_owned().await;
+        let generation = self.current_generation(session_id).await?;
+        let mut before = i64::MAX;
+        loop {
+            let row: Option<(i64,i64,i64,bool)> = sqlx::query_as(
+                "SELECT e.event_offset, e.body_offset, e.body_bytes, a.delivery_id IS NOT NULL
+                 FROM agent_events e
+                 LEFT JOIN turn_admissions a ON a.session_id=e.session_id AND a.generation=e.generation
+                     AND a.turn_id=e.turn_id AND a.delivery_id IS NOT NULL
+                 WHERE e.session_id=? AND e.generation=? AND e.event_offset<?
+                   AND json_extract(e.settlement_json, '$.type')='finished'
+                   AND (a.delivery_id IS NULL OR COALESCE(e.event_kind, '') <> 'turnCompleted')
+                 ORDER BY e.event_offset DESC LIMIT 1")
+                .bind(session_id).bind(generation as i64).bind(before)
+                .fetch_optional(&self.pool).await.map_err(database_error)?;
+            let Some((seq, offset, bytes, delivery)) = row else {
+                return Ok(None);
+            };
+            let event = self
+                .read_turn_event(session_id, generation, RecordRange { offset, bytes })
+                .await?;
+            if !delivery
+                || matches!(&event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled)
+            {
+                return Ok(Some((seq, event)));
+            }
+            before = seq;
+        }
+    }
+
     /// Observe whether the target Session's current generation has any pending durable delivery.
     pub async fn has_pending_delivery_for_session(&self, session_id: &str) -> TalosResult<bool> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;

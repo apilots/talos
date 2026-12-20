@@ -46,6 +46,11 @@ impl WorkerExecution {
                 return Err(TalosError::authorization_denied());
             }
         }
+        if matches!(action, Action::Select | Action::Execute(_)) {
+            if let Some(drain) = &self.delivery_drain {
+                drain.select_session(id);
+            }
+        }
         let mut result = None;
         let mut list = None;
         match action {

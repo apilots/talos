@@ -18,7 +18,6 @@ use crate::{TalosWorker, WorkerRpcHost};
 #[derive(Clone, Default)]
 pub(crate) struct SessionDeliveryGate {
     in_flight: Arc<Mutex<HashSet<String>>>,
-    changed: Arc<tokio::sync::Notify>,
 }
 
 impl SessionDeliveryGate {
@@ -32,21 +31,8 @@ impl SessionDeliveryGate {
         }
         Some(SessionDeliveryInFlightGuard {
             in_flight: self.in_flight.clone(),
-            changed: self.changed.clone(),
             session_id: session_id.to_owned(),
         })
-    }
-
-    pub(crate) async fn acquire(&self, session_id: &str) -> SessionDeliveryInFlightGuard {
-        loop {
-            let notified = self.changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if let Some(guard) = self.try_acquire(session_id) {
-                return guard;
-            }
-            notified.await;
-        }
     }
 
     #[cfg(test)]
@@ -60,7 +46,6 @@ impl SessionDeliveryGate {
 
 pub(crate) struct SessionDeliveryInFlightGuard {
     in_flight: Arc<Mutex<HashSet<String>>>,
-    changed: Arc<tokio::sync::Notify>,
     session_id: String,
 }
 
@@ -70,7 +55,6 @@ impl Drop for SessionDeliveryInFlightGuard {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&self.session_id);
-        self.changed.notify_waiters();
     }
 }
 
@@ -110,28 +94,6 @@ pub(crate) struct DeliveryAdmissionRuntime {
 }
 
 impl TalosWorker {
-    /// Try to acquire the per-Session delivery admission gate without blocking so a cohosted
-    /// embedded product owner can serialize final automation admission against local deliveries.
-    pub fn try_acquire_session_delivery_gate(
-        &self,
-        session_id: &str,
-    ) -> Option<Box<dyn Send + Sync>> {
-        self.delivery_admission
-            .delivery_gate
-            .try_acquire(session_id)
-            .map(|guard| Box::new(guard) as Box<dyn Send + Sync>)
-    }
-
-    /// Wait for the same local admission gate used by autonomous delivery drains.
-    pub async fn acquire_session_delivery_gate(&self, session_id: &str) -> Box<dyn Send + Sync> {
-        Box::new(
-            self.delivery_admission
-                .delivery_gate
-                .acquire(session_id)
-                .await,
-        )
-    }
-
     /// Admit and reconcile exactly one durable reserved input using the Worker's local
     /// execution store, real local Harness, and Session ownership.
     pub async fn admit_reserved_delivery(
@@ -329,28 +291,34 @@ impl DeliveryAdmissionRuntime {
             })
         });
 
-        let harness = match host.execution.local_harness(
-            target_binding.agent_id.clone(),
-            auth,
-            host.local_coordinator_id().to_owned(),
-            binder,
-        ) {
-            Ok(harness) => harness,
-            Err(error) => {
-                return self
-                    .reconcile_submission_error(
-                        host,
-                        &prepared,
-                        user_id,
-                        &target_binding,
-                        SubmissionStage::PreStart,
-                        error,
-                    )
-                    .await;
+        // Queue writes and automatic starts share one per-Session decision.
+        // Hold the gate through the durable permit acknowledgement.
+        let _priority = host
+            .execution
+            .lock_queue_priority(&target_binding.session_id)
+            .await;
+        let attempt = async {
+            if host
+                .execution
+                .has_user_priority(&target_binding.session_id)?
+            {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "Queued User input has priority.",
+                ));
             }
-        };
-
-        let execution = match harness.start(run_params).await {
+            host.execution
+                .admit_worker_start(
+                    &auth,
+                    run_params,
+                    host.local_coordinator_id(),
+                    None,
+                    |auth, session| binder(auth, session),
+                )
+                .await?
+        }
+        .await;
+        let execution = match attempt {
             Ok(execution) => execution,
             Err(error) => {
                 return self

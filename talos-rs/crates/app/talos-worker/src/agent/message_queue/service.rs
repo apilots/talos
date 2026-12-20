@@ -133,27 +133,6 @@ impl SessionMessageQueueService {
             .unwrap_or_else(|| self.empty_queue()))
     }
 
-    /// Snapshot `(session_id, pending_user_count)` for all Sessions with queued User messages.
-    pub(crate) fn user_queued_sessions(&self) -> Vec<(String, u32)> {
-        let queues = self
-            .inner
-            .queues
-            .read()
-            .expect("message queue map lock poisoned");
-        queues
-            .iter()
-            .filter_map(|(session_id, queue)| {
-                let guard = queue.lock().expect("session message queue lock poisoned");
-                let count = guard
-                    .messages
-                    .iter()
-                    .filter(|m| m.source == talos_types::QueuedMessageSource::User)
-                    .count();
-                (count > 0).then(|| (session_id.clone(), u32::try_from(count).unwrap_or(u32::MAX)))
-            })
-            .collect()
-    }
-
     pub fn update(
         &self,
         session_id: &str,

@@ -176,14 +176,7 @@ impl crate::TalosWorker {
             .with_environment(Arc::new(manager))
             .with_router(self.router.clone())
             .with_execution_store(self.execution_store.clone());
-        let execution = if embedded {
-            let drain_for_idle = self.delivery_drain.clone();
-            execution.with_session_idle_hook(Arc::new(move |session_id| {
-                drain_for_idle.notify_session_ready(session_id);
-            }))
-        } else {
-            execution
-        };
+        let execution = execution.with_delivery_drain(self.delivery_drain.clone());
         let auth = NodeAuth {
             node_id: node_id.into(),
             token: format!(
@@ -213,9 +206,7 @@ impl crate::TalosWorker {
             embedded,
         });
         drop(boundary);
-        if embedded {
-            self.delivery_drain.wake_all();
-        }
+        self.delivery_drain.wake_all();
         Ok((host, auth))
     }
 

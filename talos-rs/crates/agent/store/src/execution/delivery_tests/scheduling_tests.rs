@@ -406,3 +406,41 @@ async fn scannable_fifo_head_filters_irrecoverable_old_uncertain_while_preservin
         .unwrap();
     assert_eq!(old_receipt.status, WorkerDeliveryReceiptStatus::Pending);
 }
+
+#[tokio::test]
+async fn successful_delivery_preserves_the_latest_cancellation_until_a_user_turn() {
+    let (_dir, store) = open_store().await;
+    let target = seed_primary(&store, "target", "agent", "seed", true).await;
+    admission_tests::cancel_turn(&store, &target, "cancelled").await;
+    let cancelled = store
+        .latest_dispatch_boundary("target")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancelled.1.identity.turn_id, "cancelled");
+    let delivery = store
+        .reserve_delivery(
+            &client_text_req("alice", "key", "target", "body"),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let prepared = forward_tests::admit_forward(&store, &delivery.delivery_id).await;
+    finish_turn(&store, &target, &prepared.turn_id, 3, vec![]).await;
+    assert_eq!(
+        store.latest_dispatch_boundary("target").await.unwrap(),
+        Some(cancelled)
+    );
+    seed_run(&store, &target, "user", SessionTreeIdentity::Primary, true).await;
+    assert_eq!(
+        store
+            .latest_dispatch_boundary("target")
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+            .identity
+            .turn_id,
+        "user"
+    );
+}

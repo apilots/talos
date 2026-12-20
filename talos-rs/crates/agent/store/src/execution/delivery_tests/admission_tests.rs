@@ -98,7 +98,11 @@ fn run_events(session_id: &str, turn_id: &str, cmd: &AgentExecutionCommand) -> V
     ]
 }
 
-async fn cancel_turn(store: &WorkerExecutionStore, session: &AgentSessionContext, turn_id: &str) {
+pub(super) async fn cancel_turn(
+    store: &WorkerExecutionStore,
+    session: &AgentSessionContext,
+    turn_id: &str,
+) {
     seed_run(store, session, turn_id, SessionTreeIdentity::Primary, false).await;
     let identity = AgentTurnRef::new(&session.session_id, turn_id);
     let failed = AgentEvent {
