@@ -493,6 +493,28 @@ async fn managed_service_with_runtime() -> (AgentNodeService, ManagedWorkerRecor
 }
 
 #[tokio::test]
+async fn offline_reset_fences_the_old_registration_without_a_live_worker() {
+    let (service, mut record) = managed_service_with_runtime().await;
+    let (auth, _) = register_managed_worker(&service, &record).await;
+    let generation = record.generation;
+    update_intent(&mut record, Action::Reset).unwrap();
+    record.step = Step::RemoveForReset;
+    service
+        .suspend_managed_worker(&record, generation)
+        .await
+        .unwrap();
+    assert!(service.authenticate_lease(&auth).await.is_err());
+    let saved = service
+        .store
+        .managed_worker("owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.generation, generation + 1);
+    assert!(saved.step == Step::RemoveForReset);
+}
+
+#[tokio::test]
 async fn idle_sleep_requires_a_live_worker_acknowledgement() {
     use agent_protocol::RegistrationAdmission;
     let (service, mut record) = managed_service_with_runtime().await;

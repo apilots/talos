@@ -403,7 +403,12 @@ impl AgentNodeService {
         // Only the live Worker can certify that its in-memory queues are empty.
         // A missing route or lost acknowledgement cannot authorize idle sleep.
         let sleeping = record.operation == Some(Action::Sleep);
-        if prepare.is_none() {
+        // Explicit recovery replaces offline compute while preserving its Home.
+        // A published Worker still has to approve, even for Reset.
+        if prepare.is_none()
+            && record.operation != Some(Action::Reset)
+            && record.step != Step::RecoverCredential
+        {
             return Err(busy());
         }
         if let Some(prepare) = &prepare {
