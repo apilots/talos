@@ -128,3 +128,146 @@ pub async fn reject_automation_receipts(store: &super::WorkerExecutionStore, rej
     };
     sqlx::query(sql).execute(&store.pool).await.unwrap();
 }
+
+use super::{database_error, encode, RecordRange, WorkerExecutionStore};
+use agent_protocol::{AgentCommittedEvent, AgentContext, AgentRunIntent, AgentRunParams};
+use talos_error::TalosResult;
+
+/// Seed partial event streams without requiring a live provider or contiguous reducer inputs.
+/// Bodies, public positions and replay indexes use the same journal as live admissions.
+pub async fn seed_events(
+    store: &WorkerExecutionStore,
+    session_id: &str,
+    generation: u64,
+    events: &[AgentCommittedEvent],
+) -> TalosResult<()> {
+    let binding = AgentSessionContext {
+        session_id: session_id.into(),
+        ..session()
+    };
+    let lease = std::sync::Arc::new(store.session_gate(session_id)?.write_owned().await);
+    sqlx::query("INSERT INTO sessions(session_id,binding_json,generation) VALUES(?,?,?)
+        ON CONFLICT(session_id) DO UPDATE SET generation=excluded.generation,active_turn_id=NULL,log_end=0
+        WHERE generation<excluded.generation")
+        .bind(session_id).bind(encode(&binding)?).bind(generation as i64)
+        .execute(&store.pool).await.map_err(database_error)?;
+    let Some(last) = events.last() else {
+        return Ok(());
+    };
+    let bodies: Vec<_> = events.iter().map(|fact| fact.event.clone()).collect();
+    let (current, ranges) = store
+        .stage_events(&binding, &bodies, false, lease.clone())
+        .await?;
+    if generation != current {
+        return Err(super::conflict());
+    }
+    let mut tx = store.pool.begin().await.map_err(database_error)?;
+    let mut start = 0;
+    for turn in events.chunk_by(|a, b| a.event.identity == b.event.identity) {
+        let first = &turn[0];
+        let identity = &first.event.identity;
+        let mut first_offset = None;
+        for (fact, range) in turn.iter().zip(&ranges[start..]) {
+            let offset = super::write::index_event(&mut tx, generation, fact, range, false).await?;
+            first_offset.get_or_insert(offset);
+        }
+        start += turn.len();
+        let offset = first_offset.unwrap();
+        let cmd = admission(&binding, turn);
+        sqlx::query("INSERT OR IGNORE INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset)
+            VALUES (?,?,?,?,?,?,?)").bind(session_id).bind(generation as i64).bind(&identity.turn_id)
+            .bind(&identity.turn_id).bind(encode(&cmd)?).bind(offset).bind(offset)
+            .execute(&mut *tx).await.map_err(database_error)?;
+        super::write::write_checkpoint(
+            &mut tx,
+            generation,
+            identity,
+            &checkpoint(turn.last().unwrap().event.sequence),
+        )
+        .await?;
+    }
+    let active = (!last.event.payload.is_terminal()).then_some(&last.event.identity.turn_id);
+    sqlx::query("UPDATE sessions SET active_turn_id=?,log_end=? WHERE session_id=?")
+        .bind(active)
+        .bind(ranges.last().unwrap().end())
+        .bind(session_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    store.commit_index(tx, lease).await
+}
+
+fn admission(
+    binding: &AgentSessionContext,
+    events: &[AgentCommittedEvent],
+) -> AgentExecutionCommand {
+    let first = &events[0];
+    let turn_id = &first.event.identity.turn_id;
+    let input = events.iter().find_map(|fact| match &fact.event.payload {
+        AgentEventPayload::MessageCompleted(message) if message.role == AgentMessageRole::User => {
+            Some(message.clone())
+        }
+        _ => None,
+    });
+    let Some(input) = input else {
+        return command();
+    };
+    AgentExecutionCommand::Run {
+        params: Box::new(AgentRunParams {
+            session_input: None,
+            subagent_limit: None,
+            command: first.command.clone(),
+            automation_origin: events
+                .iter()
+                .find_map(|f| f.automation_input.as_ref().map(|i| i.origin.clone())),
+            context: AgentContext {
+                tree_identity: talos_types::SessionTreeIdentity::Primary,
+                history_cursor: None,
+                session: binding.clone(),
+                turn_id: turn_id.clone(),
+                project_id: None,
+                working_directory: None,
+                environment: None,
+                model: None,
+                model_selection: talos_types::ModelSelection::without_reasoning(
+                    first
+                        .execution_model
+                        .clone()
+                        .unwrap_or_else(|| talos_types::ModelRef {
+                            provider: "test".into(),
+                            id: "test".into(),
+                        }),
+                ),
+                permission_mode: None,
+            },
+            input,
+            intent: AgentRunIntent::Start,
+        }),
+    }
+}
+
+pub async fn remove_events(store: &WorkerExecutionStore, id: &str) {
+    sqlx::query("DELETE FROM agent_events WHERE session_id=?")
+        .bind(id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+}
+
+pub async fn event_at(store: &WorkerExecutionStore, seq: i64) -> TalosResult<Option<AgentEvent>> {
+    let row: Option<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT e.session_id,e.generation,e.body_offset,e.body_bytes
+        FROM timeline t JOIN agent_events e ON e.event_offset=t.worker_offset WHERE t.event_seq=?",
+    )
+    .bind(seq)
+    .fetch_optional(&store.pool)
+    .await
+    .map_err(database_error)?;
+    let Some((id, generation, offset, bytes)) = row else {
+        return Ok(None);
+    };
+    store
+        .read_turn_event(&id, generation as u64, RecordRange { offset, bytes })
+        .await
+        .map(Some)
+}

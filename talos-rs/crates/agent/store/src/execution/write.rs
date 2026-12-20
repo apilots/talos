@@ -614,7 +614,6 @@ async fn append(
         if event.identity != first.identity || event.sequence != sequence + 1 {
             return Err(conflict());
         }
-        let metadata = EventIndex::from(event);
         let terminal_metadata = (index + 1 == events.len())
             .then_some(settlement.as_ref())
             .flatten();
@@ -657,7 +656,6 @@ async fn append(
         } else {
             None
         };
-        let capture_json = history_supplement.as_ref().map(encode).transpose()?;
         let fact = agent_protocol::AgentCommittedEvent {
             execution_purpose,
             history_supplement,
@@ -678,10 +676,7 @@ async fn append(
                 "Agent event exceeds the bounded execution event limit.",
             ));
         }
-        let offset: i64 = sqlx::query_scalar("INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json,capture_json,automation_pending) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_offset")
-            .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64)
-            .bind(range.offset).bind(range.bytes).bind(metadata.kind).bind(metadata.message_id).bind(metadata.role).bind(metadata.has_title_text)
-            .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).bind(terminal_metadata.is_some() && automation_pending).fetch_one(&mut **tx).await.map_err(database_error)?;
+        let offset = index_event(tx, generation, &fact, range, automation_pending).await?;
         if execution_purpose == agent_protocol::AgentExecutionPurpose::Turn
             && matches!(
                 terminal_metadata,
@@ -715,7 +710,24 @@ async fn append(
     Ok((first_offset, last_offset))
 }
 
-async fn write_checkpoint(
+pub(super) async fn index_event(
+    tx: &mut Transaction<'_, Sqlite>,
+    generation: u64,
+    fact: &agent_protocol::AgentCommittedEvent,
+    range: &RecordRange,
+    automation_pending: bool,
+) -> TalosResult<i64> {
+    let event = &fact.event;
+    let metadata = EventIndex::from(event);
+    let terminal_metadata = fact.settlement.as_ref();
+    let capture_json = fact.history_supplement.as_ref().map(encode).transpose()?;
+    sqlx::query_scalar("INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json,capture_json,automation_pending) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_offset")
+            .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64)
+            .bind(range.offset).bind(range.bytes).bind(metadata.kind).bind(metadata.message_id).bind(metadata.role).bind(metadata.has_title_text)
+            .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).bind(terminal_metadata.is_some() && automation_pending).fetch_one(&mut **tx).await.map_err(database_error)
+}
+
+pub(super) async fn write_checkpoint(
     tx: &mut Transaction<'_, Sqlite>,
     generation: u64,
     identity: &AgentTurnRef,
