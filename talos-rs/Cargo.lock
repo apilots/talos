@@ -7429,7 +7429,6 @@ dependencies = [
  "talos-plugin",
  "talos-run-control",
  "talos-skills",
- "talos-store",
  "talos-system-info",
  "talos-tools",
  "talos-tools-sandbox",
