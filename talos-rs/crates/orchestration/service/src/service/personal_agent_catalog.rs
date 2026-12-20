@@ -1,4 +1,4 @@
-//! Authorized read-only catalog queries over the management projection.
+//! Resolve authorized bindings against the current Worker inventory.
 use super::TalosService;
 use crate::Actor;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -70,33 +70,85 @@ impl TalosService {
             }
         };
         let alias = self.local_computer(actor).await?.node_id;
-        let page = self
-            .agent_metadata_store()?
-            .query_catalog(AgentCatalogParams {
-                agent_id: request.agent_id,
-                user_id: actor.user_id.clone(),
-                scope,
-                node_id,
-                local_alias: alias.clone().filter(|id| id != "embedded"),
-                query: request.query,
-                after,
-                limit,
-            })
-            .await?;
+        let store = self.agent_metadata_store()?;
+        let mut params = AgentCatalogParams {
+            agent_id: request.agent_id,
+            user_id: actor.user_id.clone(),
+            scope,
+            node_id,
+            local_alias: alias.clone().filter(|id| id != "embedded"),
+            matches: None,
+            after,
+            limit,
+        };
+        let nodes = store.catalog_nodes(&params).await?;
         let available = self.nodes.available_node_ids().await;
-        let mut data = page.data;
-        for agent in &mut data {
-            agent.available &= agent.enabled
-                && (agent.agent_ref.node_id == "embedded"
-                    || available.contains(&agent.agent_ref.node_id));
-            if agent.agent_ref.node_id == "embedded" {
-                if let Some(alias) = &alias {
-                    agent.agent_ref.node_id = alias.clone();
+        if nodes
+            .iter()
+            .any(|id| id != "embedded" && !available.contains(id))
+        {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "An Agent catalog Computer is offline.",
+            ));
+        }
+        let query = request.query.unwrap_or_default().to_ascii_lowercase();
+        let mut definitions = std::collections::HashMap::new();
+        for id in nodes {
+            let environment = self
+                .access
+                .coordinator()
+                .worker_environment(&id, &actor.user_id)
+                .await?;
+            let inventory = environment
+                .list_agent_definitions(crate::access::worker_environment_context(actor))
+                .await?;
+            for definition in inventory.data {
+                if !definition.system && definition.name.to_ascii_lowercase().contains(&query) {
+                    definitions.insert(
+                        (id.clone(), definition.agent_id.clone()),
+                        (definition, environment.clone()),
+                    );
                 }
             }
-            if let Some(metadata) = &mut agent.metadata {
-                metadata.agent_ref = agent.agent_ref.clone();
+        }
+        params.matches = Some(definitions.keys().cloned().collect());
+        let page = store.query_catalog(params).await?;
+        let mut data = Vec::with_capacity(page.data.len());
+        for binding in page.data {
+            let mut agent_ref = binding.agent_ref;
+            let (definition, environment) = definitions
+                .remove(&(agent_ref.node_id.clone(), agent_ref.agent_id.clone()))
+                .filter(|(d, _)| d.conversation_session_id == binding.conversation_session_id)
+                .ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::Conflict,
+                        "Agent binding changed during catalog read.",
+                    )
+                })?;
+            let mut metadata = self
+                .agent_presentation(actor, environment.as_ref(), &agent_ref, None)
+                .await?;
+            if agent_ref.node_id == "embedded" {
+                if let Some(alias) = &alias {
+                    agent_ref.node_id = alias.clone();
+                }
             }
+            if let Some(value) = &mut metadata {
+                value.agent_ref = agent_ref.clone();
+            }
+            data.push(AgentSummary {
+                activity: binding.activity,
+                conversation_session_id: binding.conversation_session_id,
+                agent_ref,
+                name: definition.name,
+                enabled: definition.enabled,
+                provider_kind: definition.provider_kind,
+                definition_revision: definition.definition_revision,
+                system: definition.system,
+                metadata,
+                available: definition.enabled && definition.provider_available,
+            });
         }
         let next_cursor = page
             .next_cursor

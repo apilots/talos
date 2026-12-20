@@ -2,8 +2,10 @@
 use super::TalosService;
 use crate::Actor;
 use agent_protocol::{
+    harness_pb::{decode_model_selection, encode_model_selection},
     AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionObservation,
-    AgentDefinitionReadParams, AgentDefinitionUpdateParams,
+    AgentDefinitionReadParams, AgentDefinitionUpdateParams, AgentPresentation,
+    AgentPresentationRequest, WorkerEnvironment,
 };
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -134,13 +136,11 @@ impl TalosService {
             )
             .await?;
         let metadata = self
-            .agent_metadata_store()?
-            .read(&actor.user_id, &local)
-            .await?
-            .map(|record| record.metadata);
+            .agent_presentation(actor, environment.as_ref(), &local, None)
+            .await?;
         Ok(agent_info(request.agent_ref, definition, metadata))
     }
-    /// Returns the confirmed Worker definition and product metadata.
+    /// Returns the confirmed Worker definition and user presentation.
     /// Retry uncertain creates with the same immutable Agent ID.
     pub async fn create_agent(
         &self,
@@ -154,7 +154,10 @@ impl TalosService {
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         let catalog = self.agent_metadata_store()?;
-        if let Some(record) = catalog.read(&actor.user_id, &local).await? {
+        if let Some(record) = self
+            .agent_presentation(actor, environment.as_ref(), &local, None)
+            .await?
+        {
             let definition = environment
                 .read_agent_definition(
                     crate::access::worker_environment_context(actor),
@@ -167,14 +170,10 @@ impl TalosService {
                 && definition.enabled == request.enabled
                 && definition.description == request.description
                 && definition.provider_kind == request.provider_kind
-                && record.metadata.avatar == request.avatar
-                && record.metadata.model_selection == request.model_selection
+                && record.avatar == request.avatar
+                && record.model_selection == request.model_selection
             {
-                return Ok(agent_info(
-                    request.agent_ref,
-                    definition,
-                    Some(record.metadata),
-                ));
+                return Ok(agent_info(request.agent_ref, definition, Some(record)));
             }
             return Err(TalosError::new(
                 ErrorCode::Conflict,
@@ -197,19 +196,16 @@ impl TalosService {
         let definition = self
             .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
             .await?;
-        let metadata = self
-            .save_agent_metadata(
-                actor,
-                &local,
-                &definition,
-                None,
-                request.avatar,
-                request.model_selection,
-            )
+        catalog
+            .save_binding(&local, &AgentDefinitionObservation::from(&definition))
             .await?;
-        Ok(agent_info(request.agent_ref, definition, Some(metadata)))
+        let change = presentation(request.avatar, request.model_selection, 0)?;
+        let metadata = self
+            .agent_presentation(actor, environment.as_ref(), &local, Some(change))
+            .await?;
+        Ok(agent_info(request.agent_ref, definition, metadata))
     }
-    /// Returns the confirmed Worker definition and product metadata.
+    /// Returns the confirmed Worker definition and user presentation.
     pub async fn update_agent(
         &self,
         actor: &Actor,
@@ -222,18 +218,18 @@ impl TalosService {
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
         let catalog = self.agent_metadata_store()?;
-        let previous = catalog.read(&actor.user_id, &local).await?;
-        if previous
-            .as_ref()
-            .map(|record| record.metadata.metadata_revision)
+        let previous = self
+            .agent_presentation(actor, environment.as_ref(), &local, None)
+            .await?;
+        if previous.as_ref().map(|record| record.metadata_revision)
             != request.expected_metadata_revision
         {
             if let Some(record) = previous.filter(|record| {
                 request
                     .expected_metadata_revision
-                    .is_none_or(|revision| revision < record.metadata.metadata_revision)
-                    && record.metadata.avatar == request.avatar
-                    && record.metadata.model_selection == request.model_selection
+                    .is_none_or(|revision| revision < record.metadata_revision)
+                    && record.avatar == request.avatar
+                    && record.model_selection == request.model_selection
             }) {
                 let definition = environment
                     .read_agent_definition(
@@ -247,11 +243,7 @@ impl TalosService {
                     && definition.enabled == request.enabled
                     && definition.description == request.description
                 {
-                    return Ok(agent_info(
-                        request.agent_ref,
-                        definition,
-                        Some(record.metadata),
-                    ));
+                    return Ok(agent_info(request.agent_ref, definition, Some(record)));
                 }
             }
             return Err(TalosError::new(
@@ -275,39 +267,88 @@ impl TalosService {
         let definition = self
             .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
             .await?;
-        let metadata = self
-            .save_agent_metadata(
-                actor,
-                &local,
-                &definition,
-                request.expected_metadata_revision,
-                request.avatar,
-                request.model_selection,
-            )
+        catalog
+            .save_binding(&local, &AgentDefinitionObservation::from(&definition))
             .await?;
-        Ok(agent_info(request.agent_ref, definition, Some(metadata)))
+        let change = presentation(
+            request.avatar,
+            request.model_selection,
+            request.expected_metadata_revision.unwrap_or_default(),
+        )?;
+        let metadata = self
+            .agent_presentation(actor, environment.as_ref(), &local, Some(change))
+            .await?;
+        Ok(agent_info(request.agent_ref, definition, metadata))
     }
-    async fn save_agent_metadata(
+    pub(super) async fn agent_presentation(
         &self,
         actor: &Actor,
-        local: &AgentRef,
-        definition: &AgentDefinitionInfo,
-        expected_metadata_revision: Option<u64>,
-        avatar: AgentAvatar,
-        model_selection: Option<talos_types::ModelSelection>,
-    ) -> TalosResult<AgentMetadata> {
-        Ok(self
-            .agent_metadata_store()?
-            .save_definition(
-                &actor.user_id,
-                local,
-                &AgentDefinitionObservation::from(definition),
-                expected_metadata_revision,
-                avatar,
-                model_selection,
-            )
+        worker: &dyn WorkerEnvironment,
+        target: &AgentRef,
+        change: Option<AgentPresentation>,
+    ) -> TalosResult<Option<AgentMetadata>> {
+        let catalog = self.agent_metadata_store()?;
+        let legacy = catalog
+            .read(&actor.user_id, target)
             .await?
-            .metadata)
+            .map(|record| {
+                let m = record.metadata;
+                Ok::<_, TalosError>(AgentPresentation {
+                    created_at: m.created_at,
+                    updated_at: m.updated_at,
+                    ..presentation(m.avatar, m.model_selection, m.metadata_revision)?
+                })
+            })
+            .transpose()?;
+        let revision = legacy.as_ref().map(|v| v.revision);
+        let required = change.is_some() || legacy.is_some();
+        let response = worker
+            .agent_presentation(
+                crate::access::worker_environment_context(actor),
+                AgentPresentationRequest {
+                    agent_id: target.agent_id.clone(),
+                    legacy,
+                    change,
+                },
+            )
+            .await?;
+        let Some(v) = response.value else {
+            if required {
+                return Err(TalosError::internal("Missing Agent presentation receipt."));
+            }
+            return Ok(None);
+        };
+        let avatar = if v.file_id.is_empty() {
+            AgentAvatar::Preset {
+                shape: enum_value(v.shape)?,
+                color: enum_value(v.color)?,
+            }
+        } else {
+            AgentAvatar::Image { file_id: v.file_id }
+        };
+        let model_selection = v
+            .model_selection
+            .map(|m| decode_model_selection(Some(m)))
+            .transpose()?;
+        if let Some(revision) = revision {
+            if v.revision < revision {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Agent presentation import revision mismatch.",
+                ));
+            }
+            catalog
+                .confirm_import(&actor.user_id, target, revision)
+                .await?;
+        }
+        Ok(Some(AgentMetadata {
+            agent_ref: target.clone(),
+            avatar,
+            model_selection,
+            metadata_revision: v.revision,
+            created_at: v.created_at,
+            updated_at: v.updated_at,
+        }))
     }
     pub async fn delete_agent(
         &self,
@@ -390,4 +431,38 @@ fn agent_info(
         },
         definition,
     }
+}
+
+fn enum_name<T: serde::Serialize>(value: &T) -> TalosResult<String> {
+    serde_json::to_value(value)
+        .map_err(|error| {
+            TalosError::internal_with_source("Encode Agent presentation value.", error)
+        })?
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| TalosError::internal("Agent presentation value is invalid."))
+}
+
+fn enum_value<T: serde::de::DeserializeOwned>(name: String) -> TalosResult<T> {
+    serde_json::from_value(serde_json::Value::String(name))
+        .map_err(|e| TalosError::internal_with_source("Invalid Agent presentation.", e))
+}
+fn presentation(
+    avatar: AgentAvatar,
+    model_selection: Option<ModelSelection>,
+    revision: u64,
+) -> TalosResult<AgentPresentation> {
+    let mut p = AgentPresentation {
+        revision,
+        model_selection: model_selection.map(encode_model_selection),
+        ..Default::default()
+    };
+    match avatar {
+        AgentAvatar::Preset { shape, color } => {
+            p.shape = enum_name(&shape)?;
+            p.color = enum_name(&color)?;
+        }
+        AgentAvatar::Image { file_id } => p.file_id = file_id,
+    }
+    Ok(p)
 }

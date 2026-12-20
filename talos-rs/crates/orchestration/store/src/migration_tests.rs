@@ -693,8 +693,8 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     // Later migrations add independent tables without rewriting existing facts.
     tables_before.extend([
         "legacy_project_details".to_owned(),
-        "agents".to_owned(),
-        "agent_definition_observations".to_owned(),
+        "legacy_agent_details".to_owned(),
+        "agent_bindings".to_owned(),
         "agent_name_reservations".to_owned(),
         "session_goals".to_owned(),
         "session_loops".to_owned(),
@@ -823,4 +823,39 @@ async fn migration_preserves_existing_management_host_identity() {
             .await
             .unwrap();
     assert_eq!(host_id, "existing-host");
+}
+
+#[tokio::test]
+async fn agent_bindings_keep_claims_and_conversations_without_definition_details() {
+    let storage = sqlite_before_migration(202612200003).await;
+    let pool = storage.pool();
+    sqlx::query("INSERT INTO agent_nodes(node_id,display_name,mode,status,owner_user_id,created_at,updated_at) VALUES('one','One','remote','enabled','owner',1,1),('two','Two','remote','enabled','owner',1,1)").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO agent_definition_observations(node_id,agent_id,conversation_session_id,name,enabled,provider_kind,definition_revision,system,created_at,observed_at) VALUES('one','a','fixed',' Reviewer ',0,'kernel',14,0,1,2)").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO agent_name_reservations(node_id,agent_id,name_key) VALUES('two','b','reviewer')").execute(pool).await.unwrap();
+    assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
+    sqlx::query("UPDATE agent_name_reservations SET name_key='planner'")
+        .execute(pool)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        run_migrations(pool, &test_migrations_dir()).await.unwrap();
+    }
+    let binding: (String,String,String) = sqlx::query_as("SELECT a.name_key,a.conversation_session_id,r.name_key FROM agent_bindings a CROSS JOIN agent_name_reservations r").fetch_one(pool).await.unwrap();
+    assert_eq!(
+        binding,
+        ("reviewer".into(), "fixed".into(), "planner".into())
+    );
+    assert!(table_columns(pool, "agent_definition_observations")
+        .await
+        .is_empty());
+    let columns = table_columns(pool, "agent_bindings").await;
+    for field in [
+        "name",
+        "enabled",
+        "provider_kind",
+        "provider_available",
+        "definition_revision",
+    ] {
+        assert!(!columns.contains(field));
+    }
 }

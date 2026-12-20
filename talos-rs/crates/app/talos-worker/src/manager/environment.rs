@@ -681,6 +681,19 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
+    fn agent_presentation(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::AgentPresentationRequest,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentPresentationResult>> {
+        Box::pin(async move {
+            talos_config::validate_agent_id(&params.agent_id)?;
+            self.execution_history()?
+                .agent_presentation(&actor(&context)?.user_id, params)
+                .await
+        })
+    }
+
     fn import_project(
         &self,
         context: WorkerEnvironmentContext,

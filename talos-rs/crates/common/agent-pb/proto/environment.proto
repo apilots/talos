@@ -42,6 +42,21 @@ message SessionActivityResult {
   }
 }
 
+message AgentPresentation {
+  string shape = 1;
+  string color = 2;
+  string file_id = 3;
+  ModelSelection model_selection = 4;
+  uint64 revision = 5;
+  int64 created_at = 6;
+  int64 updated_at = 7;
+}
+message AgentPresentationRequest {
+  string agent_id = 1;
+  AgentPresentation legacy = 2;
+  AgentPresentation change = 3;
+}
+message AgentPresentationResult { AgentPresentation value = 1; }
 message ProjectKey { string project_id = 1; }
 message ProjectRename { string project_id = 1; string name = 2; }
 message ProjectDetails {
@@ -76,6 +91,7 @@ message EnvironmentCommand {
     ProjectKey read_project = 209;
     ProjectRename rename_project = 210;
     ProjectKey retire_project = 211;
+    AgentPresentationRequest agent_presentation = 212;
   }
 }
 
@@ -103,5 +119,6 @@ message EnvironmentReply {
     ProjectDetails read_project = 209;
     ProjectDetails rename_project = 210;
     Empty retire_project = 211;
+    AgentPresentationResult agent_presentation = 212;
   }
 }

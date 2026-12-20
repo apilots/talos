@@ -98,6 +98,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "Deployment",
                     "HeartbeatResult",
                     "WorkerEnvironmentContext",
+                    "AgentPresentationRequest",
+                    "AgentPresentationResult",
                     "ProjectKey",
                     "ProjectDetails",
                     "ProjectRename",

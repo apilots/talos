@@ -1,6 +1,6 @@
 use super::*;
 use talos_storage::SqliteStorage;
-use talos_types::{AgentAvatarColor, AgentAvatarShape, AgentDefinitionInfo};
+use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 
 async fn store() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
     let storage = crate::in_memory_storage().await.unwrap();
@@ -10,12 +10,6 @@ fn target() -> AgentRef {
     AgentRef {
         node_id: "node-a".into(),
         agent_id: "reviewer".into(),
-    }
-}
-fn avatar(color: AgentAvatarColor) -> AgentAvatar {
-    AgentAvatar::Preset {
-        shape: AgentAvatarShape::Orbit,
-        color,
     }
 }
 fn definition() -> AgentDefinitionInfo {
@@ -36,111 +30,18 @@ fn observation(value: &AgentDefinitionInfo) -> agent_protocol::AgentDefinitionOb
 }
 
 #[tokio::test]
-async fn metadata_survives_reconstruction_and_equal_attach_retry() {
-    let (storage, store) = store().await;
-    let first = store
-        .save_definition(
-            "user-a",
-            &target(),
-            &observation(&definition()),
-            None,
-            avatar(AgentAvatarColor::Ink),
-            None,
-        )
-        .await
-        .unwrap();
-    let reloaded = StorageAgentMetadataStore::new(storage);
-    assert_eq!(
-        first,
-        reloaded
-            .save_definition(
-                "user-a",
-                &target(),
-                &observation(&definition()),
-                None,
-                avatar(AgentAvatarColor::Ink),
-                None
-            )
-            .await
-            .unwrap()
-    );
-}
-
-#[tokio::test]
-async fn concurrent_metadata_edits_commit_only_one_expected_revision() {
-    let (_, store) = store().await;
-    let target = target();
-    let observed = observation(&definition());
-    store
-        .save_definition(
-            "user-a",
-            &target,
-            &observed,
-            None,
-            avatar(AgentAvatarColor::Ink),
-            None,
-        )
-        .await
-        .unwrap();
-    let (left, right) = tokio::join!(
-        store.save_definition(
-            "user-a",
-            &target,
-            &observed,
-            Some(1),
-            avatar(AgentAvatarColor::Blue),
-            None
-        ),
-        store.save_definition(
-            "user-a",
-            &target,
-            &observed,
-            Some(1),
-            avatar(AgentAvatarColor::Coral),
-            None
-        )
-    );
-    assert!(
-        matches!((left,right),(Ok(_),Err(error)) | (Err(error),Ok(_)) if error.is_code(ErrorCode::Conflict))
-    );
-}
-
-#[tokio::test]
-async fn metadata_does_not_cross_accounts() {
-    let (_, store) = store().await;
-    store
-        .save_definition(
-            "user-a",
-            &target(),
-            &observation(&definition()),
-            None,
-            avatar(AgentAvatarColor::Ink),
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(store.read("user-b", &target()).await.unwrap(), None);
-}
-
-#[tokio::test]
 async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
     let (storage, store) = store().await;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,created_at,updated_at) VALUES('node-a','Local','embedded','enabled',1,1)",&[]).await.unwrap();
-    let metadata = store
-        .save_definition(
-            "user-a",
-            &target(),
-            &observation(&definition()),
-            None,
-            avatar(AgentAvatarColor::Ink),
-            None,
-        )
-        .await
-        .unwrap();
     store
         .observe("node-a", &[observation(&definition())])
         .await
         .unwrap();
+    storage.execute(
+        "INSERT INTO legacy_agent_details(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,revision,created_at,updated_at) VALUES('user-a','node-a','reviewer','preset','orbit','ink',1,1,1)",
+        &[],
+    ).await.unwrap();
+    let historical = store.read("user-a", &target()).await.unwrap().unwrap();
     store.observe("node-a", &[]).await.unwrap();
     let page = store
         .query_catalog(AgentCatalogParams {
@@ -149,7 +50,7 @@ async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
             scope: crate::node::NodeListScope::Embedded,
             node_id: None,
             local_alias: None,
-            query: None,
+            matches: None,
             after: None,
             limit: 20,
         })
@@ -157,36 +58,21 @@ async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
         .unwrap();
     assert_eq!(
         (page.data, store.read("user-a", &target()).await.unwrap()),
-        (vec![], Some(metadata))
+        (vec![], Some(historical))
     );
 }
 
 #[tokio::test]
-async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
+async fn catalog_pages_without_crossing_owner_scope() {
     let (storage, store) = store().await;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,created_at,updated_at) VALUES('node-a','Local','embedded','enabled',1,1)", &[]).await.unwrap();
     let mut first = definition();
     first.agent_id = "alpha".into();
     let mut second = definition();
     second.agent_id = "beta".into();
+    second.name = "Beta".into();
     store
         .observe("node-a", &[observation(&first), observation(&second)])
-        .await
-        .unwrap();
-    let mut first_observation = observation(&first);
-    first_observation.provider_available = false;
-    store
-        .save_definition(
-            "user-a",
-            &AgentRef {
-                node_id: "node-a".into(),
-                agent_id: "alpha".into(),
-            },
-            &first_observation,
-            None,
-            avatar(AgentAvatarColor::Blue),
-            None,
-        )
         .await
         .unwrap();
     let params = |after| AgentCatalogParams {
@@ -195,7 +81,7 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
         scope: crate::node::NodeListScope::Embedded,
         node_id: None,
         local_alias: None,
-        query: None,
+        matches: None,
         after,
         limit: 1,
     };
@@ -216,21 +102,17 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
     assert!(page.next_cursor.is_some());
 
     let first = store.query_catalog(params(None)).await.unwrap();
-    assert!(!first.data[0].available);
-    assert_eq!(
-        first.data[0].metadata.as_ref().unwrap().avatar,
-        avatar(AgentAvatarColor::Blue)
-    );
+    assert_eq!(first.data[0].agent_ref.agent_id, "alpha");
     let second = store
         .query_catalog(params(first.next_cursor))
         .await
         .unwrap();
     assert_eq!(second.data[0].agent_ref.agent_id, "beta");
-    assert!(second.data[0].available);
+    assert!(second.next_cursor.is_none());
     let mut other_user = params(None);
     other_user.user_id = "user-b".into();
     let other = store.query_catalog(other_user).await.unwrap();
-    assert!(other.data.iter().all(|agent| agent.metadata.is_none()));
+    assert_eq!(other.data[0].agent_ref.agent_id, "alpha");
     let mut unowned = params(None);
     unowned.user_id = "user-b".into();
     unowned.scope = crate::node::NodeListScope::Owner {
@@ -238,38 +120,6 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
         include_embedded: false,
     };
     assert!(store.query_catalog(unowned).await.unwrap().data.is_empty());
-}
-
-#[tokio::test]
-async fn model_preference_survives_reload_and_catalog() {
-    let (storage, store) = store().await;
-    let selection: talos_types::ModelSelection = serde_json::from_value(serde_json::json!({
-        "modelRef": { "provider": "controlled", "id": "alternate" },
-        "reasoningEffort": null
-    }))
-    .unwrap();
-    store
-        .save_definition(
-            "user-a",
-            &target(),
-            &observation(&definition()),
-            None,
-            avatar(AgentAvatarColor::Ink),
-            Some(selection.clone()),
-        )
-        .await
-        .unwrap();
-    let reloaded = StorageAgentMetadataStore::new(storage);
-    assert_eq!(
-        reloaded
-            .read("user-a", &target())
-            .await
-            .unwrap()
-            .unwrap()
-            .metadata
-            .model_selection,
-        Some(selection)
-    );
 }
 
 #[tokio::test]
@@ -281,6 +131,7 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
     alpha.conversation_session_id = Some("session-alpha".into());
     let mut beta = alpha.clone();
     beta.agent_id = "beta".into();
+    beta.name = "Beta".into();
     beta.conversation_session_id = Some("session-beta".into());
     store
         .observe("node-a", &[observation(&alpha), observation(&beta)])
@@ -298,7 +149,7 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
         scope: crate::node::NodeListScope::Embedded,
         node_id: None,
         local_alias: None,
-        query: None,
+        matches: None,
         after,
         limit: 1,
     };

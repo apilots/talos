@@ -1,4 +1,4 @@
-//! Product catalog availability combines durable definition facts with live node publication.
+//! Catalog reads require live definitions from each authorized Computer.
 use super::*;
 use agent_protocol::{Deployment, NodeAuth, RegisterParams};
 use talos_store::personal_agent::StorageAgentMetadataStore;
@@ -8,9 +8,8 @@ use talos_types::{
 };
 
 #[tokio::test]
-async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_routes() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (mut service, _) = test_application_with_remote_worker(storage.clone()).await;
+async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
+    let (_home, worker, _, mut service, storage) = catalog_worker().await;
     let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
     let nodes = crate::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
@@ -40,7 +39,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         let personal = AgentDefinitionInfo {
             conversation_session_id: None,
             agent_id: "reviewer".into(),
-            name: "Reviewer".into(),
+            name: format!("Reviewer {online}"),
             enabled: true,
             description: String::new(),
             provider_kind: AgentProviderKind::Kernel,
@@ -53,7 +52,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         system.system = true;
         let mut external = personal.clone();
         external.agent_id = "external".into();
-        external.name = "External".into();
+        external.name = format!("External {online}");
         external.provider_kind = AgentProviderKind::Codex;
         external.provider_available = false;
         let external_observation = agent_protocol::AgentDefinitionObservation::from(&external);
@@ -63,20 +62,6 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
             external_observation.clone(),
         ];
         catalog.observe(&node_id, &observations).await.unwrap();
-        catalog
-            .save_definition(
-                &actor.user_id,
-                &AgentRef {
-                    node_id: node_id.clone(),
-                    agent_id: external.agent_id.clone(),
-                },
-                &external_observation,
-                None,
-                avatar.clone(),
-                None,
-            )
-            .await
-            .unwrap();
         if online {
             let auth = NodeAuth {
                 node_id: node_id.clone(),
@@ -147,76 +132,55 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         .await
         .unwrap_err();
     assert!(direct_execution.is_code(talos_error::ErrorCode::PermissionDenied));
-    let page = service
-        .list_agents(
+    let request = AgentListRequest {
+        agent_id: None,
+        node_id: None,
+        query: None,
+        cursor: None,
+        limit: Some(1),
+    };
+    let error = service
+        .list_agents(&actor, request.clone())
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    let created = service
+        .create_agent(
             &actor,
-            AgentListRequest {
-                agent_id: None,
-                node_id: None,
-                query: None,
-                cursor: None,
-                limit: None,
+            talos_types::AgentCreateRequest {
+                agent_ref: AgentRef {
+                    node_id: online_node.clone(),
+                    agent_id: "writer".into(),
+                },
+                name: "Live Writer".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar,
+                model_selection: None,
             },
         )
         .await
         .unwrap();
-    assert_eq!(page.data.len(), 4);
-    for agent in page.data {
-        assert_eq!(
-            agent.available,
-            agent.agent_ref.node_id == online_node && agent.agent_ref.agent_id == "reviewer"
-        );
-        if agent.agent_ref.agent_id == "external" {
-            assert_eq!(agent.metadata.unwrap().avatar, avatar);
-        }
-    }
+    let selected = service
+        .list_agents(
+            &actor,
+            AgentListRequest {
+                node_id: Some(online_node),
+                ..request
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(selected.data, vec![created.summary]);
+    assert!(selected.next_cursor.is_none());
+    worker.shutdown().await.unwrap();
 }
 
 #[tokio::test]
 async fn agent_avatar_create_and_update_use_the_definition_worker() {
     use talos_types::{AgentCreateRequest, AgentUpdateRequest, FileScope, FileUploadRequest};
-    use talos_worker::{
-        manager::files::{FileService, InvocationFiles},
-        TalosWorker, TalosWorkerResources,
-    };
-
-    let home = tempfile::tempdir().unwrap();
-    let mut config = configured_test_config()
-        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
-    config.apply_derived_paths();
-    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
-    let mut value = serde_json::to_value(&config).unwrap();
-    value["logging"].as_object_mut().unwrap().remove("file");
-    value["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-    let files = FileService::open_standalone(&config).await.unwrap();
-    let worker = TalosWorker::build(
-        config.clone(),
-        TalosWorkerResources {
-            attachment_reader: files.clone(),
-            tool_image_store: InvocationFiles::for_worker(files.clone()),
-            session_owner: None,
-        },
-    )
-    .await
-    .unwrap()
-    .with_files(files.clone())
-    .unwrap();
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _) = test_application_with_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
-        crate::test_support::with_worker_environment(
-            Arc::new(TestAgentCoordinator {}),
-            worker.environment(),
-        ),
-        config,
-        None,
-        storage.clone(),
-    )
-    .await;
+    let (_home, worker, files, service, storage) = catalog_worker().await;
     let service = service.with_agent_management(Arc::new(StorageAgentMetadataStore::new(storage)));
     let actor = Actor::regular("member-user");
     let image = || FileUploadRequest {
@@ -289,4 +253,56 @@ async fn agent_avatar_create_and_update_use_the_definition_worker() {
         assert_eq!(updated.summary.metadata.unwrap().avatar, remote_avatar);
     }
     worker.shutdown().await.unwrap();
+}
+
+async fn catalog_worker() -> (
+    tempfile::TempDir,
+    talos_worker::TalosWorker,
+    Arc<talos_worker::manager::files::FileService>,
+    TalosService,
+    Arc<SqliteStorage>,
+) {
+    use talos_worker::{
+        manager::files::{FileService, InvocationFiles},
+        TalosWorker, TalosWorkerResources,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let mut config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
+    config.apply_derived_paths();
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    let mut value = serde_json::to_value(&config).unwrap();
+    value["logging"].as_object_mut().unwrap().remove("file");
+    value["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
+    let files = FileService::open_standalone(&config).await.unwrap();
+    let worker = TalosWorker::build(
+        config.clone(),
+        TalosWorkerResources {
+            attachment_reader: files.clone(),
+            tool_image_store: InvocationFiles::for_worker(files.clone()),
+            session_owner: None,
+        },
+    )
+    .await
+    .unwrap()
+    .with_files(files.clone())
+    .unwrap();
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        crate::test_support::with_worker_environment(
+            Arc::new(TestAgentCoordinator {}),
+            worker.environment(),
+        ),
+        config,
+        None,
+        storage.clone(),
+    )
+    .await;
+    (home, worker, files, service, storage)
 }

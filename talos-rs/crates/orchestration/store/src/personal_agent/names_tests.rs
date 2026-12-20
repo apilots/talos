@@ -159,9 +159,28 @@ fn definition(agent: &AgentRef, name: &str, revision: u64) -> AgentDefinitionObs
         conversation_session_id: None,
         name: name.into(),
         enabled: true,
-        provider_kind: AgentProviderKind::Kernel,
+        provider_kind: talos_types::AgentProviderKind::Kernel,
         provider_available: true,
         definition_revision: revision,
         system: false,
+    }
+}
+
+#[tokio::test]
+async fn inventory_cannot_take_another_computers_committed_or_pending_name() {
+    let (_, store) = setup().await;
+    let owner = agent("node-a", "owner");
+    let sibling = agent("node-b", "other");
+    store
+        .observe("node-a", &[definition(&owner, "Reviewer", 1)])
+        .await
+        .unwrap();
+    store.reserve_name(&owner, "Planner").await.unwrap();
+    for name in [" reviewer ", "PLANNER"] {
+        let error = store
+            .observe("node-b", &[definition(&sibling, name, 2)])
+            .await
+            .unwrap_err();
+        assert!(error.is_code(ErrorCode::Conflict));
     }
 }

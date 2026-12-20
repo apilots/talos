@@ -9,13 +9,12 @@ pub enum AgentNameClaim {
 }
 
 impl StorageAgentMetadataStore {
-    /// Check committed observations and claim the name in one write transaction.
-    /// Remote Computers share a namespace with Computers of their registered owner.
-    /// An ownerless Computer has its own namespace. Callers must authorize the target.
-    /// The caller owns the target Computer's inventory guard until publication or recovery.
-    pub async fn reserve_name(&self, target: &AgentRef, name: &str) -> TalosResult<AgentNameClaim> {
-        let name = name.trim();
-        let mut transaction = self.storage.begin_transaction().await?;
+    pub(super) async fn check_name(
+        transaction: &mut dyn StorageTransaction,
+        node_id: &str,
+        agent_id: &str,
+        name: &str,
+    ) -> TalosResult<()> {
         let conflicting = transaction
             .query(
                 "WITH target AS (SELECT node_id, owner_user_id FROM agent_nodes WHERE node_id=?),
@@ -24,31 +23,43 @@ impl StorageAgentMetadataStore {
                           WHERE n.node_id=t.node_id OR n.owner_user_id=t.owner_user_id
                       )
                  SELECT 1 AS occupied
-                 FROM agent_definition_observations a JOIN domain d ON d.node_id=a.node_id
-                 WHERE a.retired=0 AND a.system=0 AND lower(a.name)=lower(?)
+                 FROM agent_bindings a JOIN domain d ON d.node_id=a.node_id
+                 WHERE a.retired=0 AND a.system=0 AND a.name_key=lower(?)
                    AND NOT (a.node_id=? AND a.agent_id=?)
                  UNION ALL
                  SELECT 1 AS occupied
                  FROM agent_name_reservations r JOIN domain d ON d.node_id=r.node_id
                  WHERE r.name_key=lower(?) AND NOT (r.node_id=? AND r.agent_id=?)
                  LIMIT 1",
-                &[
-                    &target.node_id,
-                    name,
-                    &target.node_id,
-                    &target.agent_id,
-                    name,
-                    &target.node_id,
-                    &target.agent_id,
-                ],
+                &[node_id, name, node_id, agent_id, name, node_id, agent_id],
             )
             .await?;
         if !conflicting.is_empty() {
-            transaction.rollback().await?;
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "An Agent with this name already exists in the Computer's ownership domain.",
             ));
+        }
+        Ok(())
+    }
+
+    /// Check committed observations and claim the name in one write transaction.
+    /// Remote Computers share a namespace with Computers of their registered owner.
+    /// An ownerless Computer has its own namespace. Callers must authorize the target.
+    /// The caller owns the target Computer's inventory guard until publication or recovery.
+    pub async fn reserve_name(&self, target: &AgentRef, name: &str) -> TalosResult<AgentNameClaim> {
+        let name = name.trim();
+        let mut transaction = self.storage.begin_transaction().await?;
+        if let Err(error) = Self::check_name(
+            transaction.as_mut(),
+            &target.node_id,
+            &target.agent_id,
+            name,
+        )
+        .await
+        {
+            transaction.rollback().await?;
+            return Err(error);
         }
         let inserted = transaction
             .execute(
@@ -102,9 +113,9 @@ impl StorageAgentMetadataStore {
                          SELECT 1 FROM agent_nodes n WHERE n.node_id=r.node_id
                            AND (n.mode='embedded' OR n.lease_token_hash IS NOT r.lease_token_hash)
                      ) OR EXISTS (
-                         SELECT 1 FROM agent_definition_observations a
+                         SELECT 1 FROM agent_bindings a
                          WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id
-                           AND a.retired=0 AND a.system=0 AND lower(a.name)=r.name_key
+                           AND a.retired=0 AND a.system=0 AND a.name_key=r.name_key
                      )
                  )",
                 &[node_id],
