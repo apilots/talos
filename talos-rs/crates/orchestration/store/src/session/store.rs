@@ -80,8 +80,8 @@ pub trait SessionStore: Send + Sync {
 
     async fn profile_counts(&self, user: &str, worker_only: bool) -> TalosResult<(u64, u64)>;
 
-    /// Atomically removes canonical conversation facts and resets one idle Session summary.
-    async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool>;
+    /// Advance the generation and reset the delivery cursor after Worker Clear succeeds.
+    async fn clear_session_history(&self, session_id: &str) -> TalosResult<bool>;
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool>;
 
@@ -435,9 +435,8 @@ impl SessionStore for DatabaseSessionStore {
             .max(0) as usize)
     }
 
-    async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool> {
-        self.clear_session_history_record(session_id, cleared_at)
-            .await
+    async fn clear_session_history(&self, session_id: &str) -> TalosResult<bool> {
+        self.clear_session_history_record(session_id).await
     }
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {

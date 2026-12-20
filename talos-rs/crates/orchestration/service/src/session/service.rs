@@ -454,30 +454,14 @@ impl SessionService {
         self.apply_session_patch(record, patch).await
     }
 
-    pub(crate) async fn clear_session_history(
-        &self,
-        mut record: SessionRecord,
-    ) -> TalosResult<SessionRecord> {
-        let cleared_at = chrono::Utc::now()
-            .timestamp_millis()
-            .try_into()
-            .unwrap_or_default();
-        if !self
-            .session_store
-            .clear_session_history(&record.id, cleared_at)
-            .await?
-        {
+    pub(crate) async fn clear_session_history(&self, session_id: &str) -> TalosResult<()> {
+        if !self.session_store.clear_session_history(session_id).await? {
             return Err(TalosError::new(
                 talos_error::ErrorCode::ResourceNotFound,
-                format!("Session {} was not found.", record.id),
+                format!("Session {session_id} was not found."),
             ));
         }
-        record.title = DEFAULT_SESSION_TITLE.to_string();
-        record.last_activity = cleared_at;
-        record.message_count = 0;
-        record.latest_turn_seq = 0;
-        record.usage = talos_types::SessionUsage::default();
-        Ok(record)
+        Ok(())
     }
 
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {

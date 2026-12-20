@@ -651,7 +651,7 @@ async fn reset_clears_the_complete_session_history_summary() {
     let (service, session) =
         session_with_usage(config_with_model("anthropic", "current-model")).await;
     let id = session.id.clone();
-    service.clear_session_history(session).await.unwrap();
+    service.clear_session_history(&id).await.unwrap();
 
     let record = service
         .session_store
@@ -659,6 +659,7 @@ async fn reset_clears_the_complete_session_history_summary() {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(record.last_activity, session.last_activity);
     assert_eq!(
         (
             record.title,

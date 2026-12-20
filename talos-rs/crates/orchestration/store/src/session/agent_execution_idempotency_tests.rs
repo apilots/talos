@@ -310,7 +310,7 @@ async fn clear_rejects_old_command_keys_until_receipt_expiry() {
     let request = |now| reservation("hash", "request", "turn", "message", "lease", now);
     let lease = expect_lease(store.reserve_command(request(10)).await.unwrap());
     complete(&store, &lease).await;
-    assert!(store.clear_session_history("session-1", 20).await.unwrap());
+    assert!(store.clear_session_history("session-1").await.unwrap());
     let error = store.reserve_command(request(21)).await.unwrap_err();
     assert_eq!(
         error.error_code(),

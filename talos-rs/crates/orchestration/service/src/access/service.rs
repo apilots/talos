@@ -401,8 +401,8 @@ impl ResourceAccessService {
         self.coordinator
             .clear_session(context, expected_history_cursor)
             .await?;
-        let record = self.sessions.clear_session_history(session).await?;
-        let record = self.sessions.resolve_settings(record).await?;
+        self.sessions.clear_session_history(&session.id).await?;
+        let record = self.sessions.resolve_settings(session).await?;
         self.sessions.session_info(&record).await
     }
 

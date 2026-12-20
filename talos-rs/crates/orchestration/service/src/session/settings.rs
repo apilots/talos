@@ -161,7 +161,11 @@ impl SessionService {
             if stats.created_at != 0 {
                 record.created_at = stats.created_at;
             }
-            record.last_activity = record.last_activity.max(stats.last_activity);
+            record.last_activity = if stats.last_activity == 0 {
+                record.created_at
+            } else {
+                stats.last_activity
+            };
         }
         record.title = display.title;
         record.pinned = display.pinned;

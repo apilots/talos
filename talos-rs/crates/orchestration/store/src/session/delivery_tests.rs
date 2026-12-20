@@ -125,7 +125,7 @@ async fn profile_counts_only_completed_user_turns_and_tracks_session_lifetime() 
     s.complete_worker_settlement(&receipt[0].cursor)
         .await
         .unwrap();
-    s.clear_session_history("session-1", 20).await.unwrap();
+    s.clear_session_history("session-1").await.unwrap();
     assert_eq!(s.profile_counts("user-1", false).await.unwrap(), (1, 0));
     s.delete_session_record("session-1").await.unwrap();
     assert_eq!(s.profile_counts("user-1", false).await.unwrap(), (0, 0));
@@ -151,7 +151,7 @@ async fn terminal_settlement_is_recoverable_until_applied() {
 #[tokio::test]
 async fn stale_generation_cannot_restore_cleared_history() {
     let (s, _dir) = store().await;
-    s.clear_session_history("session-1", 20).await.unwrap();
+    s.clear_session_history("session-1").await.unwrap();
     assert!(s.commit_delivery(params(admission())).await.is_err());
     assert!(s.delivery_cursor("session-1").await.unwrap().is_none());
 }
@@ -173,7 +173,7 @@ async fn clearing_resets_projection_source_and_keeps_old_settlements_hidden() {
     s.complete_worker_settlement(&receipt[0].cursor)
         .await
         .unwrap();
-    s.clear_session_history("session-1", 20).await.unwrap();
+    s.clear_session_history("session-1").await.unwrap();
     assert!(s
         .pending_worker_settlements("session-1")
         .await
@@ -205,7 +205,7 @@ async fn destructive_store_operations_retain_unapplied_settlements() {
         let before = s.pending_worker_settlements("session-1").await.unwrap();
         assert_eq!(before.len(), 1);
         let error = match operation {
-            Operation::Clear => s.clear_session_history("session-1", 20).await,
+            Operation::Clear => s.clear_session_history("session-1").await,
             Operation::Delete => s.delete_session_record("session-1").await,
             Operation::DeleteTree => s.delete_session_tree("session-1").await,
         }
@@ -219,7 +219,7 @@ async fn destructive_store_operations_retain_unapplied_settlements() {
             .await
             .unwrap();
         assert!(match operation {
-            Operation::Clear => s.clear_session_history("session-1", 20).await,
+            Operation::Clear => s.clear_session_history("session-1").await,
             Operation::Delete => s.delete_session_record("session-1").await,
             Operation::DeleteTree => s.delete_session_tree("session-1").await,
         }

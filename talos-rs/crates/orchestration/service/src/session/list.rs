@@ -36,7 +36,7 @@ impl SessionService {
                                 session_id: record.id.clone(),
                                 agent_id: record.agent_id.clone(),
                                 generation: *generation,
-                                baseline: record.last_activity,
+                                baseline: record.created_at,
                             })
                             .collect(),
                         after_activity: after.as_ref().map_or(0, |c| c.last_activity),
