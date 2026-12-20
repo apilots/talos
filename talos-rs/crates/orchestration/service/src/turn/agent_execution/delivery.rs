@@ -22,6 +22,7 @@ impl AgentExecutionDriver {
             .ok_or_else(|| {
                 TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")
             })?;
+        let mut published_through = None;
         loop {
             let after = self
                 .execution_store
@@ -30,6 +31,7 @@ impl AgentExecutionDriver {
             if cutoff.is_some_and(|end| after.as_ref().map_or(0, |cursor| cursor.offset) >= end) {
                 return Ok(());
             }
+            let requested = after.as_ref().map_or(0, |cursor| cursor.offset);
             let mut page = self
                 .coordinator
                 .read_session_events(AgentSessionEventsParams {
@@ -38,6 +40,13 @@ impl AgentExecutionDriver {
                     limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
                 })
                 .await?;
+            let generation = page.next_cursor.generation;
+            if published_through.is_some_and(|(previous, _)| previous != generation) {
+                return Err(TalosError::new(
+                    ErrorCode::EventCursorExpired,
+                    "Timeline changed during delivery.",
+                ));
+            }
             if let Some(end) = cutoff {
                 page.events.retain(|fact| fact.cursor.offset <= end);
                 let last = page.events.last().ok_or_else(|| {
@@ -81,7 +90,7 @@ impl AgentExecutionDriver {
                     .timeline(
                         &session.session_id,
                         agent_protocol::SessionTimelineRequest {
-                            after_worker_offset: Some(after.as_ref().map_or(0, |c| c.offset)),
+                            after_worker_offset: Some(requested),
                             through_worker_offset: Some(page.next_cursor.offset),
                             ..Default::default()
                         },
@@ -104,7 +113,7 @@ impl AgentExecutionDriver {
             } else {
                 None
             };
-            let mut commit = self
+            let result = self
                 .execution_store
                 .commit_delivery(DeliveryParams {
                     execution_node_id: record.execution_node_id.clone(),
@@ -112,7 +121,33 @@ impl AgentExecutionDriver {
                     after_cursor: after,
                     page,
                 })
-                .await?;
+                .await;
+            let mut commit = match result {
+                Ok(commit) => commit,
+                Err(error)
+                    if error.is_code(ErrorCode::Conflict)
+                        && requested > 0
+                        && published_through.is_none() =>
+                {
+                    // A restored checkpoint can fall behind an in-flight page. Re-read once
+                    // from the durable boundary without sending the same live events twice.
+                    let saved = self
+                        .execution_store
+                        .delivery_cursor(&session.session_id)
+                        .await?;
+                    if saved.is_some_and(|cursor| {
+                        cursor.generation != generation || cursor.offset >= requested
+                    }) {
+                        return Err(error);
+                    }
+                    published_through = Some((generation, requested));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some((_, offset)) = published_through {
+                commit.events.retain(|event| event.event_seq > offset);
+            }
             if let Some(rows) = positions {
                 for (event, row) in commit.events.iter_mut().rev().zip(rows.iter().rev()) {
                     event.event_seq = row.event_seq;
