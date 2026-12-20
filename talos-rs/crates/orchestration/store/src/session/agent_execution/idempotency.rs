@@ -179,7 +179,7 @@ async fn insert_reservation(
                 turn_id, message_id, status, outcome,
                 lease_id, lease_expires_at, created_at, updated_at, record_expires_at, history_generation
             ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, ?, ?, ?, ?, NULLIF(?, '0'),
-                      COALESCE((SELECT history_generation FROM sessions WHERE session_key=?1), 0))
+                      COALESCE((SELECT history_generation FROM sessions WHERE session_key=?), 0))
             "#,
             &[
                 requested.session_id.as_str(),
@@ -194,6 +194,7 @@ async fn insert_reservation(
                 now.as_str(),
                 now.as_str(),
                 record_expires_at.as_str(),
+                requested.session_id.as_str(),
             ],
         )
         .await?;

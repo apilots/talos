@@ -25,12 +25,13 @@ pub(in crate::session::agent_execution) async fn release(
             "DELETE FROM agent_command_idempotency
          WHERE session_id=? AND command=? AND idempotency_key=?
            AND status='reserved' AND lease_id=?
-           AND history_generation=COALESCE((SELECT history_generation FROM sessions WHERE session_key=?1), 0)",
+           AND history_generation=COALESCE((SELECT history_generation FROM sessions WHERE session_key=?), 0)",
             &[
                 &lease.session_id,
                 lease.command.as_str(),
                 &lease.idempotency_key,
                 &lease.lease_id,
+                &lease.session_id,
             ],
         )
         .await?;
