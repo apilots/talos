@@ -1,6 +1,6 @@
 //! Bounded chronological projection of completed Turns. Never feed companion
 //! context, reasoning, Tool arguments or Tool output back to the caller.
-use super::{caller_generation, result_fits, MAX_SESSION_RESULT_BYTES};
+use super::{result_fits, running_caller, MAX_SESSION_RESULT_BYTES};
 use crate::execution_history::WorkerExecutionHistory;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,9 @@ pub(super) async fn read_session(
     store: &Arc<WorkerExecutionStore>,
     request: SessionToolReadRequest,
 ) -> TalosResult<SessionToolReadResult> {
-    let caller = caller_generation(store, &request.caller, &request.user_id).await?;
+    let caller = running_caller(store, &request.caller, &request.user_id)
+        .await?
+        .generation;
     let target = store
         .primary_session_history_state(&request.session_id, &request.user_id)
         .await?;

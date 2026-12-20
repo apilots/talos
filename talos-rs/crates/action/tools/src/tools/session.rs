@@ -126,18 +126,7 @@ impl Tool for SessionTool {
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
         let parsed = action(input)?;
-        let caller = context.trusted_caller(
-            ErrorCode::PermissionDenied,
-            "Session operations require a trusted Worker invocation.",
-        )?;
-        if context.user_id().trim().is_empty() {
-            return Err(unavailable());
-        }
-        context
-            .current_call_id()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(unavailable)?;
-        let control = context.session_control().ok_or_else(unavailable)?;
+        let (caller, _, control) = trusted_invocation(&context)?;
         let max_output_bytes = context
             .kernel_config()
             .map_or(MAX_MODEL_TOOL_BYTES, |config| {
@@ -291,11 +280,13 @@ fn action(input: Value) -> TalosResult<SessionToolAction> {
     Ok(parsed)
 }
 
-async fn send(
-    session_id: String,
-    input: SessionSendInput,
-    context: ToolContext,
-) -> TalosResult<ToolDispatchOutcome> {
+fn trusted_invocation(
+    context: &ToolContext,
+) -> TalosResult<(
+    talos_types::AgentCaller,
+    &str,
+    std::sync::Arc<dyn crate::SessionControl>,
+)> {
     let caller = context.trusted_caller(
         ErrorCode::PermissionDenied,
         "Session operations require a trusted Worker invocation.",
@@ -303,28 +294,38 @@ async fn send(
     let call_id = context
         .current_call_id()
         .filter(|id| !id.trim().is_empty())
-        .ok_or_else(unavailable)?
-        .to_owned();
+        .ok_or_else(unavailable)?;
     if context.user_id().trim().is_empty() {
         return Err(unavailable());
     }
-    let approval = match context.get_user_action_response(&call_id) {
+    Ok((
+        caller,
+        call_id,
+        context.session_control().ok_or_else(unavailable)?,
+    ))
+}
+
+async fn send(
+    session_id: String,
+    input: SessionSendInput,
+    context: ToolContext,
+) -> TalosResult<ToolDispatchOutcome> {
+    let (caller, call_id, control) = trusted_invocation(&context)?;
+    let approval = match context.get_user_action_response(call_id) {
         Some(UserActionResponse::SandboxApproval(decision)) => Some(SessionToolSendApproval {
             request_fingerprint: context
-                .get_sandbox_approval_fingerprint(&call_id)
+                .get_sandbox_approval_fingerprint(call_id)
                 .ok_or_else(unavailable)?,
             decision,
         }),
         Some(_) => return Err(unavailable()),
         None => None,
     };
-    let result = context
-        .session_control()
-        .ok_or_else(unavailable)?
+    let result = control
         .send(SessionToolSendRequest {
             caller,
             user_id: context.user_id().to_owned(),
-            call_id,
+            call_id: call_id.to_owned(),
             session_id: session_id.clone(),
             input: input.clone(),
             policy: crate::orchestrator::session_send_policy(&context),

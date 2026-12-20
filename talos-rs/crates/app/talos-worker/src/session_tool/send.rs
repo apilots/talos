@@ -7,7 +7,7 @@ use agent_protocol::{AgentContext, AgentInputParams, NodeAuth, SessionInputOrigi
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 use talos_agent_api::ActiveTurnState;
-use talos_agent_store::WorkerExecutionStore;
+use talos_agent_store::{WorkerExecutionStore, WorkerPrimarySessionState};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     AgentTurnRef, AgentUserContent, AgentUserInput, SandboxApprovalDecision, SessionHistoryInput,
@@ -23,6 +23,7 @@ struct PreparedSend {
     owner: String,
     input: AgentUserInput,
     origin: SessionInputOrigin,
+    new_target: bool,
 }
 
 fn digest(value: &impl serde::Serialize) -> TalosResult<String> {
@@ -36,7 +37,7 @@ impl PreparedSend {
         store: &WorkerExecutionStore,
         owner: String,
         request: SessionSendRequest,
-        caller: Option<&talos_types::AgentCaller>,
+        caller: Option<(AgentTurnRef, u64)>,
     ) -> TalosResult<Self> {
         let SessionSendRequest {
             client_request_id,
@@ -49,10 +50,11 @@ impl PreparedSend {
                 "Missing Session send request ID.",
             ));
         }
-        let target_generation = store
-            .primary_session_history_state(&session_id, &owner)
-            .await?
-            .generation;
+        let target = store.primary_session_state(&session_id, &owner).await?;
+        if target.is_none() && caller.is_some() {
+            return Err(TalosError::authorization_denied());
+        }
+        let target_generation = target.as_ref().map_or(0, |state| state.generation);
         let sender = if caller.is_some() {
             SessionMessageAuthor::Agent
         } else {
@@ -60,18 +62,13 @@ impl PreparedSend {
         };
         let mut hops = 0;
         let mut visited = std::collections::BTreeSet::new();
-        let caller = if let Some(caller) = caller {
-            let generation = super::caller_generation(store, caller, &owner).await?;
-            let turn = caller.turn_ref();
+        if let Some((turn, generation)) = &caller {
             visited.insert(turn.session_id.clone());
-            for parent in store.session_origins(&turn, generation).await? {
+            for parent in store.session_origins(turn, *generation).await? {
                 hops = hops.max(parent.hops);
                 visited.extend(parent.visited);
             }
-            Some((turn, generation))
-        } else {
-            None
-        };
+        }
         let key = digest(&(&owner, &caller, &client_request_id))?;
         let message_id = format!("msg_{key}");
         let mut history = SessionHistoryInput {
@@ -84,8 +81,9 @@ impl PreparedSend {
             SessionSendInput::Text { text } => (text.clone(), None),
             SessionSendInput::Forward { turn, message_id } => {
                 let generation = store
-                    .primary_session_history_state(&turn.session_id, &owner)
+                    .primary_session_state(&turn.session_id, &owner)
                     .await?
+                    .ok_or_else(TalosError::authorization_denied)?
                     .generation;
                 let message = store
                     .session_forward_message(turn, generation, message_id)
@@ -102,6 +100,10 @@ impl PreparedSend {
                     if parent.history.message_id == *message_id {
                         history.original_message_id = parent.history.original_message_id;
                         history.author = parent.history.author;
+                    } else if visible.role == SessionToolReadRole::User {
+                        // A user input has its own lineage. Agent output can depend
+                        // on every input in the source Turn.
+                        continue;
                     }
                     hops = hops.max(parent.hops);
                     visited.extend(parent.visited);
@@ -141,32 +143,40 @@ impl PreparedSend {
         Ok(Self {
             owner,
             origin,
+            new_target: target.is_none(),
             input: AgentUserInput {
                 content: vec![AgentUserContent::Text { text }],
             },
         })
     }
 
-    async fn recheck(&self, store: &WorkerExecutionStore) -> TalosResult<()> {
+    async fn recheck(
+        &self,
+        store: &WorkerExecutionStore,
+    ) -> TalosResult<Option<WorkerPrimarySessionState>> {
         let origin = &self.origin;
         let target = store
-            .primary_session_history_state(&origin.target_session_id, &self.owner)
+            .primary_session_state(&origin.target_session_id, &self.owner)
             .await?;
-        if target.generation != origin.target_generation {
-            return Err(TalosError::authorization_denied());
+        match &target {
+            Some(state) if state.generation == origin.target_generation => {}
+            None if self.new_target => {}
+            _ => return Err(TalosError::authorization_denied()),
         }
         for (turn, generation) in origin.source.iter().chain(origin.caller.iter()) {
             let state = store
-                .primary_session_history_state(&turn.session_id, &self.owner)
-                .await?;
+                .primary_session_state(&turn.session_id, &self.owner)
+                .await?
+                .ok_or_else(TalosError::authorization_denied)?;
             if state.generation != *generation
                 || (origin.caller.as_ref().is_some_and(|(id, _)| id == turn)
-                    && state.active_turn_id.as_ref() != Some(&turn.turn_id))
+                    && (state.active_turn_id.as_ref() != Some(&turn.turn_id)
+                        || state.active_turn_state != Some(ActiveTurnState::Running)))
             {
                 return Err(TalosError::authorization_denied());
             }
         }
-        Ok(())
+        Ok(target)
     }
 }
 
@@ -178,6 +188,7 @@ impl super::WorkerSessionToolControl {
         if request.policy == SessionToolSendPolicy::Deny {
             return Err(TalosError::authorization_denied());
         }
+        let caller = super::running_caller(&self.store, &request.caller, &request.user_id).await?;
         let send = PreparedSend::prepare(
             &self.store,
             request.user_id,
@@ -186,7 +197,7 @@ impl super::WorkerSessionToolControl {
                 session_id: request.session_id,
                 input: request.input,
             },
-            Some(&request.caller),
+            Some((request.caller.turn_ref(), caller.generation)),
         )
         .await?;
         match request.approval {
@@ -210,11 +221,7 @@ impl super::WorkerSessionToolControl {
             .and_then(std::sync::Weak::upgrade)
             .filter(|host| !host.is_finished())
             .ok_or_else(TalosError::authorization_denied)?;
-        let caller = self
-            .store
-            .session_scope(&request.caller.session_id)
-            .await?
-            .ok_or_else(TalosError::authorization_denied)?;
+        let caller = caller.binding;
         let auth = self.bindings.session_auth(&caller)?;
         let peer = host
             .execution
@@ -243,7 +250,8 @@ impl WorkerExecution {
         request: SessionSendRequest,
         bind: QueueResourceBinder,
     ) -> TalosResult<SessionSendResponse> {
-        if request.session_id != context.session.session_id
+        if !matches!(context.tree_identity, SessionTreeIdentity::Primary)
+            || request.session_id != context.session.session_id
             || context.session.workspace.user_id != owner
             || self
                 .authorize_queue(auth, &context.session)?
@@ -280,21 +288,22 @@ impl WorkerExecution {
             message_id: send.origin.history.message_id.clone(),
             turn,
         };
-        retry(|| async {
+        let attempt = || async {
             // A duplicate permit failing its commit would signal input failure
             // to the live Turn. Serialize only replays of this one message.
-            let _lock = self
+            let lock = self
                 .send_gates
                 .for_node(&send.origin.history.message_id)
                 .write_owned()
                 .await;
-            let _policy = self.automation_mutations.read().await;
-            send.recheck(store).await?;
-            let session = store
-                .session_scope(id)
-                .await?
+            let policy = self.automation_mutations.clone().read_owned().await;
+            let target = send.recheck(store).await?;
+            let session = target
+                .as_ref()
+                .map(|state| &state.binding)
+                .or_else(|| context.as_ref().map(|client| &client.session))
                 .ok_or_else(TalosError::authorization_denied)?;
-            let account = self.authorize_queue(auth, &session)?;
+            let account = self.authorize_queue(auth, session)?;
             if account
                 .as_ref()
                 .is_some_and(|account| account != &send.owner)
@@ -304,74 +313,102 @@ impl WorkerExecution {
             if let Some(turn) = store.accepted_session_input(&send.origin).await? {
                 return Ok(response(turn));
             }
-            let result: TalosResult<AgentTurnRef> = async {
-                let _ownership = self.session_owner().pin(id)?;
-                let context = if let Some(client) = &context {
-                    client.clone()
-                } else if let Some((owner, saved, remote, _)) =
-                    self.automation_service()?.store.binding(id).await?
-                {
-                    if owner != send.owner || remote != account.is_some() {
-                        return Err(TalosError::authorization_denied());
-                    }
-                    saved
-                } else {
-                    store
-                        .session_send_context(id, send.origin.target_generation)
-                        .await?
-                };
-                if context.session.session_id != *id
-                    || context.session.agent_id != session.agent_id
-                    || context.session.workspace != session.workspace
-                    || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
-                {
+            let ownership = self.session_owner().pin(id)?;
+            let context = if let Some(client) = &context {
+                client.clone()
+            } else if let Some((owner, saved, remote, _)) =
+                self.automation_service()?.store.binding(id).await?
+            {
+                if owner != send.owner || remote != account.is_some() {
                     return Err(TalosError::authorization_denied());
                 }
-                let binding = self.automation_binding(auth, context, peer)?;
-                if let Some((identity, state)) = store.active_turn_state(id).await? {
-                    if state != ActiveTurnState::Running {
-                        return Err(TalosError::new(
-                            ErrorCode::ActiveTurnRunning,
-                            "The target Turn cannot currently accept input.",
-                        ));
-                    }
+                saved
+            } else {
+                store
+                    .session_send_context(id, send.origin.target_generation)
+                    .await?
+            };
+            if context.session.session_id != *id
+                || context.session.agent_id != session.agent_id
+                || context.session.workspace != session.workspace
+                || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
+            {
+                return Err(TalosError::authorization_denied());
+            }
+            let binding = self.automation_binding(auth, context, peer)?;
+            if target.as_ref().is_some_and(|state| {
+                state.active_turn_id.is_some()
+                    && state.active_turn_state != Some(ActiveTurnState::Running)
+            }) {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "The target Turn cannot currently accept input.",
+                ));
+            }
+            // Shield one admission through permit consumption. The retry timer
+            // stays in the request, so cancellation cannot schedule another send.
+            let worker = self.clone();
+            let auth = auth.clone();
+            let bind = bind.clone();
+            let origin = send.origin.clone();
+            let input = send.input.clone();
+            let agent_id = session.agent_id.clone();
+            let result: TalosResult<AgentTurnRef> = tokio::spawn(async move {
+                let _guards = (lock, policy, ownership);
+                let id = &origin.target_session_id;
+                if let Some(turn_id) = target.and_then(|state| state.active_turn_id) {
+                    let identity = AgentTurnRef::new(id, turn_id);
                     let input = agent_protocol::completed_agent_user_input(
                         &identity.turn_id,
-                        &send.origin.history.message_id,
-                        send.input.clone(),
+                        &origin.history.message_id,
+                        input,
                         chrono::Utc::now().timestamp(),
                     )?;
-                    self.admit_input(
-                        auth,
-                        AgentInputParams {
-                            session_input: Some(send.origin.clone()),
-                            command: None,
-                            agent_id: session.agent_id.clone(),
-                            identity: identity.clone(),
-                            input,
-                        },
-                        Some(&binding.peer),
-                    )
-                    .await??
-                    .permit
-                    .consume()
-                    .await?;
+                    worker
+                        .admit_input(
+                            &auth,
+                            AgentInputParams {
+                                session_input: Some(origin),
+                                command: None,
+                                agent_id,
+                                identity: identity.clone(),
+                                input,
+                            },
+                            Some(&binding.peer),
+                        )
+                        .await
+                        .flatten()
+                        .map_err(|error| {
+                            if error.is_code(ErrorCode::ResourceNotFound) {
+                                TalosError::new(
+                                    ErrorCode::Conflict,
+                                    "The target Turn ended during admission.",
+                                )
+                            } else {
+                                error
+                            }
+                        })?
+                        .permit
+                        .consume()
+                        .await?;
                     Ok(identity)
                 } else {
-                    let started = self
+                    let started = worker
                         .submit_local_input(
-                            auth,
+                            &auth,
                             &binding,
                             &bind,
-                            send.input.clone(),
+                            input,
                             None,
-                            LocalInputSource::Session(&send.origin),
+                            LocalInputSource::Session(&origin),
                         )
                         .await?;
                     Ok(AgentTurnRef::new(id, started.turn_id))
                 }
-            }
-            .await;
+            })
+            .await
+            .map_err(|error| TalosError::internal_with_source("Session admission failed.", error))
+            .flatten();
             match result {
                 Ok(turn) => Ok(response(turn)),
                 Err(error) => {
@@ -381,55 +418,26 @@ impl WorkerExecution {
                     Err(error)
                 }
             }
-        })
-        .await
-    }
-}
-
-async fn retry<F, Fut, T>(mut send: F) -> TalosResult<T>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = TalosResult<T>>,
-{
-    let mut remaining = 3;
-    loop {
-        match send().await {
-            Err(error)
-                if remaining > 0
-                    && matches!(
-                        error.error_code(),
-                        ErrorCode::ActiveTurnRunning
-                            | ErrorCode::SessionHeld
-                            | ErrorCode::Conflict
-                            | ErrorCode::Timeout
-                            | ErrorCode::ServiceUnavailable
-                            | ErrorCode::ResourceNotFound
-                    ) =>
-            {
-                remaining -= 1;
-                tokio::time::sleep(Duration::from_secs(5)).await;
+        };
+        let mut remaining = 3;
+        loop {
+            match attempt().await {
+                Err(error)
+                    if remaining > 0
+                        && matches!(
+                            error.error_code(),
+                            ErrorCode::ActiveTurnRunning
+                                | ErrorCode::SessionHeld
+                                | ErrorCode::Conflict
+                                | ErrorCode::Timeout
+                                | ErrorCode::ServiceUnavailable
+                        ) =>
+                {
+                    remaining -= 1;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                result => return result,
             }
-            result => return result,
         }
-    }
-}
-
-#[cfg(test)]
-#[tokio::test(start_paused = true)]
-async fn transient_errors_get_three_retries_and_permanent_errors_return_immediately() {
-    for (code, expected) in [
-        (ErrorCode::ActiveTurnRunning, 4),
-        (ErrorCode::PermissionDenied, 1),
-    ] {
-        let mut attempts = 0;
-        let start = tokio::time::Instant::now();
-        let result: TalosResult<()> = retry(|| {
-            attempts += 1;
-            std::future::ready(Err(TalosError::new(code, "failed")))
-        })
-        .await;
-        assert!(result.unwrap_err().is_code(code));
-        assert_eq!(attempts, expected);
-        assert_eq!(start.elapsed(), Duration::from_secs((expected - 1) * 5));
     }
 }

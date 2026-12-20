@@ -132,7 +132,10 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
         .with_turn_id("live")
         .with_agent_id("agent-1");
     let read = |args| invoke_session::<SessionToolReadResult>(&registry, ctx.clone(), args);
-    let before = store.caller_session_info("target").await.unwrap();
+    let before = store
+        .primary_session_state("target", "alice")
+        .await
+        .unwrap();
     let active = read(json!({"action":"read","sessionId":"target"}))
         .await
         .unwrap();
@@ -142,7 +145,13 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
         Some(AgentTurnRef::new("target", "first"))
     );
     assert!(active.next_cursor.is_none());
-    assert_eq!(store.caller_session_info("target").await.unwrap(), before);
+    assert_eq!(
+        store
+            .primary_session_state("target", "alice")
+            .await
+            .unwrap(),
+        before
+    );
     finish_turn(&store, &target, "first", 51).await;
     let first = read(json!({"action":"read","sessionId":"target","limit":1}))
         .await

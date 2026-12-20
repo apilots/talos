@@ -147,8 +147,23 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
         .unwrap();
     store.clear(&source, 0).await.unwrap();
     store.clear(&fork, 0).await.unwrap();
+    store.clear(&source, 1).await.unwrap();
     store.pool.close().await;
     let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    for (binding, generation) in [(&source, 2), (&fork, 1)] {
+        let context = reopened
+            .session_send_context(&binding.session_id, generation)
+            .await
+            .unwrap();
+        assert_eq!(&context.session, binding);
+        assert_eq!(context.project_id.as_deref(), Some("project"));
+        assert!(context.turn_id.is_empty());
+        assert!(context.history_cursor.is_none());
+        assert!(reopened
+            .session_send_context(&binding.session_id, 0)
+            .await
+            .is_err());
+    }
     let mut query = project_query();
     query.limit = 10;
     let page = reopened.list_primary_sessions(&query).await.unwrap();
@@ -184,4 +199,45 @@ async fn corrupt_binding_fails_closed() {
         .await
         .unwrap_err();
     assert!(err.is_code(ErrorCode::InternalError));
+}
+
+#[tokio::test]
+async fn only_missing_sessions_can_be_initialized() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .primary_session_state("session", "alice")
+            .await
+            .unwrap(),
+        None
+    );
+    store.retire(&session()).await.unwrap();
+    assert!(store
+        .primary_session_state("session", "alice")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    start(&store, "active", None, 1).await;
+    assert!(store
+        .primary_session_state("active", "bob")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=last_sequence")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let state = store
+        .primary_session_state("active", "alice")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        state.active_turn_state,
+        Some(talos_agent_api::ActiveTurnState::WaitingForInput)
+    );
 }

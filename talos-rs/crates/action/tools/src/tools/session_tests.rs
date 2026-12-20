@@ -21,7 +21,9 @@ fn schema_exposes_session_actions_with_strict_validation() {
         json!(["string", "null"])
     );
     assert_eq!(schema["properties"]["sessionId"]["type"], "string");
+    let send = json!({"action":"send","sessionId":"target","input":{"type":"text","text":"hello"}});
     for input in [
+        send.clone(),
         json!({"action": "list"}),
         json!({"action": "read", "sessionId": "s1"}),
         json!({
@@ -33,8 +35,25 @@ fn schema_exposes_session_actions_with_strict_validation() {
     ] {
         assert!(SessionTool.validate_input(&input).is_ok(), "{input}");
     }
+    let forged = [
+        "caller",
+        "userId",
+        "callId",
+        "policy",
+        "approval",
+        "generation",
+        "ruleId",
+    ]
+    .map(|field| {
+        let mut input = send.clone();
+        input[field] = json!("forged");
+        input
+    });
     for input in [
         json!({"action": "send", "sessionId": "s1"}),
+        json!({"action":"send","sessionId":"target","input":{"type":"text","text":"  "}}),
+        json!({"action":"send","sessionId":"target","input":{"type":"forward","turn":{"sessionId":"source","turnId":""},"messageId":"m"}}),
+        json!({"action":"send","sessionId":"target","input":{"type":"wake","ruleId":"forged"}}),
         json!({"action": "list", "userId": "bob"}),
         json!({"action": "list", "sessionId": "s1"}),
         json!({"action": "list", "limit": 0}),
@@ -45,7 +64,7 @@ fn schema_exposes_session_actions_with_strict_validation() {
         json!({"action": "read", "sessionId": "s1", "projectId": "p1"}),
         json!({"action": "read", "sessionId": "s1", "userId": "bob"}),
         json!({"action": "read", "sessionId": "s1", "limit": 0}),
-    ] {
+    ].into_iter().chain(forged) {
         assert!(
             SessionTool
                 .validate_input(&input)

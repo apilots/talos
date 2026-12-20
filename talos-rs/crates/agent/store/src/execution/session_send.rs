@@ -4,7 +4,7 @@ use super::{
 };
 use agent_protocol::{AgentContext, AgentExecutionCommand, SessionInputOrigin};
 use sqlx::{Sqlite, Transaction};
-use talos_agent_api::AgentMessage;
+use talos_agent_api::{ActiveTurnState, AgentMessage};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{AgentTurnRef, SessionHistoryInput};
 
@@ -19,20 +19,49 @@ pub(super) async fn read_session_inputs(
     rows.iter().map(|row| decode(row)).collect()
 }
 
+pub(super) async fn latest_context<'e>(
+    executor: impl sqlx::Executor<'e, Database = Sqlite>,
+    id: &str,
+    generation: u64,
+) -> TalosResult<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT CASE json_extract(request_json, '$.type')
+            WHEN 'run' THEN json_extract(request_json, '$.params.context')
+            WHEN 'compaction' THEN json_extract(request_json, '$.context')
+         END FROM turn_admissions
+         WHERE session_id=? AND generation=?
+           AND json_extract(request_json,'$.type') IN ('run','compaction')
+         ORDER BY first_offset DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(generation as i64)
+    .fetch_optional(executor)
+    .await
+    .map_err(database_error)
+}
+
 impl WorkerExecutionStore {
     pub async fn session_send_context(
         &self,
         id: &str,
         generation: u64,
     ) -> TalosResult<AgentContext> {
-        let raw:Option<String>=sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE session_id=? AND generation=?
-            AND json_extract(request_json,'$.type') IN ('run','compaction') ORDER BY first_offset DESC LIMIT 1")
-            .bind(id).bind(generation as i64).fetch_optional(&self.pool).await.map_err(database_error)?;
-        match decode(&raw.ok_or_else(TalosError::authorization_denied)?)? {
-            AgentExecutionCommand::Run { params } => Ok(params.context),
-            AgentExecutionCommand::Compaction { context } => Ok(*context),
-            _ => Err(TalosError::authorization_denied()),
+        if let Some(raw) = latest_context(&self.pool, id, generation).await? {
+            return decode(&raw);
         }
+        let raw: Option<String> = sqlx::query_scalar(
+            "SELECT json_set(json_extract(binding_json, '$._cleared_context'),
+                        '$.session', json_remove(binding_json, '$._cleared_context', '$._execution_scope'),
+                        '$.turn_id', '')
+             FROM sessions WHERE session_id=? AND generation=? AND retired=0
+               AND json_type(binding_json, '$._cleared_context')='object'",
+        )
+        .bind(id)
+        .bind(generation as i64)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        decode(&raw.ok_or_else(TalosError::authorization_denied)?)
     }
 
     pub async fn session_forward_message(
@@ -87,6 +116,62 @@ impl WorkerExecutionStore {
             _ => Err(reused()),
         }
     }
+    /// The SQLite writer has been acquired. Fence clears, retirements, and a simultaneous
+    /// send to a different target between the initial lookup and the admission commit.
+    pub(super) async fn validate_session_send(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        command: &AgentExecutionCommand,
+        target: &str,
+        generation: u64,
+        key: &str,
+    ) -> TalosResult<bool> {
+        let (origin, input) = match command {
+            AgentExecutionCommand::Run { params } => (&params.session_input, &params.input),
+            AgentExecutionCommand::Input { params } => (&params.session_input, &params.input),
+            _ => return Ok(false),
+        };
+        let Some(origin) = origin else {
+            return Ok(false);
+        };
+        if origin.target_session_id != target
+            || origin.target_generation != generation
+            || input.message_id != origin.history.message_id
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        if let Some((turn, generation)) = &origin.source {
+            let live: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM sessions
+                 WHERE session_id=? AND generation=? AND retired=0)",
+            )
+            .bind(&turn.session_id)
+            .bind(*generation as i64)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            if !live {
+                return Err(TalosError::authorization_denied());
+            }
+        }
+        if let Some((caller, generation)) = &origin.caller {
+            let active = self.active_turn_on(&mut **tx, &caller.session_id).await?;
+            if !matches!(active, Some((current, turn, ActiveTurnState::Running)) if current == *generation && turn == *caller)
+            {
+                return Err(TalosError::authorization_denied());
+            }
+        }
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turn_admissions WHERE input_id=?)")
+                .bind(key)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(database_error)?;
+        if exists {
+            return Err(reused());
+        }
+        Ok(true)
+    }
 }
 
 fn reused() -> TalosError {
@@ -94,45 +179,4 @@ fn reused() -> TalosError {
         ErrorCode::IdempotencyConflict,
         "This Session send key is already in use.",
     )
-}
-
-/// The SQLite writer has been acquired. Fence clears, retirements, and a simultaneous
-/// send to a different target between the initial lookup and the admission commit.
-pub(super) async fn validate_session_send(
-    tx: &mut Transaction<'_, Sqlite>,
-    command: &AgentExecutionCommand,
-    target: &str,
-    generation: u64,
-    key: &str,
-) -> TalosResult<()> {
-    let (origin, input) = match command {
-        AgentExecutionCommand::Run { params } => (&params.session_input, &params.input),
-        AgentExecutionCommand::Input { params } => (&params.session_input, &params.input),
-        _ => return Ok(()),
-    };
-    let Some(origin) = origin else { return Ok(()) };
-    if origin.target_session_id != target
-        || origin.target_generation != generation
-        || input.message_id != origin.history.message_id
-    {
-        return Err(TalosError::authorization_denied());
-    }
-    for (turn, generation) in origin.source.iter().chain(origin.caller.iter()) {
-        let live:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=? AND generation=? AND retired=0 AND (? OR active_turn_id=?))")
-            .bind(&turn.session_id).bind(*generation as i64).bind(origin.caller.as_ref().is_none_or(|(caller,_)| caller!=turn)).bind(&turn.turn_id)
-            .fetch_one(&mut **tx).await.map_err(database_error)?;
-        if !live {
-            return Err(TalosError::authorization_denied());
-        }
-    }
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turn_admissions WHERE input_id=?)")
-            .bind(key)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(database_error)?;
-    if exists {
-        return Err(reused());
-    }
-    Ok(())
 }

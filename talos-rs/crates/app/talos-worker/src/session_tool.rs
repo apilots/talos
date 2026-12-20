@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use talos_agent_store::{
-    WorkerExecutionStore, WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
+    WorkerExecutionStore, WorkerPrimarySessionState, WorkerSessionListQuery,
+    WorkerSessionPageCursor, WorkerSessionScope,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_tools::tools::session::{
@@ -66,11 +67,11 @@ struct SessionListCursorPayload {
     session_id: String,
 }
 
-async fn caller_generation(
+async fn running_caller(
     store: &WorkerExecutionStore,
     caller: &talos_types::AgentCaller,
     user_id: &str,
-) -> TalosResult<u64> {
+) -> TalosResult<WorkerPrimarySessionState> {
     if caller.session_id.trim().is_empty()
         || caller.turn_id.trim().is_empty()
         || caller.agent_id.trim().is_empty()
@@ -79,21 +80,16 @@ async fn caller_generation(
         return Err(TalosError::authorization_denied());
     }
     let info = store
-        .caller_session_info(&caller.session_id)
+        .primary_session_state(&caller.session_id, user_id)
         .await?
         .ok_or_else(TalosError::authorization_denied)?;
-    if info.retired
-        || info.active_turn_id.as_deref() != Some(caller.turn_id.as_str())
-        || info.binding.session_id != caller.session_id
-        || info.binding.workspace.user_id != user_id
+    if info.active_turn_id.as_deref() != Some(caller.turn_id.as_str())
+        || info.active_turn_state != Some(talos_agent_api::ActiveTurnState::Running)
         || info.binding.agent_id != caller.agent_id
     {
         return Err(TalosError::authorization_denied());
     }
-    store
-        .primary_session_history_state(&caller.session_id, user_id)
-        .await?;
-    Ok(info.generation)
+    Ok(info)
 }
 
 async fn list_sessions(
@@ -121,7 +117,9 @@ async fn list_sessions(
         .unwrap_or(DEFAULT_SESSION_LIST_LIMIT)
         .clamp(1, MAX_SESSION_LIST_LIMIT);
 
-    let caller_generation = caller_generation(store, &request.caller, &request.user_id).await?;
+    let caller_generation = running_caller(store, &request.caller, &request.user_id)
+        .await?
+        .generation;
     let scope_hash = compute_scope_hash(
         &request.user_id,
         request.requested_project_id.as_deref(),
@@ -146,8 +144,10 @@ async fn list_sessions(
         })
         .await?;
 
-    let mut data = Vec::with_capacity(page.entries.len());
-    let mut next_cursor = None;
+    let mut result = SessionToolListResult {
+        data: Vec::with_capacity(page.entries.len()),
+        next_cursor: None,
+    };
     for (index, entry) in page.entries.iter().enumerate() {
         let has_more_after = (index + 1 < page.entries.len()) || page.has_more;
         let candidate_cursor = if has_more_after {
@@ -159,13 +159,15 @@ async fn list_sessions(
         } else {
             None
         };
-        data.push(SessionToolListItem {
+        result.data.push(SessionToolListItem {
             session_id: entry.session_id.clone(),
             has_active_turn: entry.has_active_turn,
         });
-        if !fits_budget(&data, candidate_cursor.as_deref(), request.max_output_bytes)? {
-            data.pop();
-            if data.is_empty() {
+        let previous = std::mem::replace(&mut result.next_cursor, candidate_cursor);
+        if !result_fits(&result, request.max_output_bytes)? {
+            result.next_cursor = previous;
+            result.data.pop();
+            if result.data.is_empty() {
                 return Err(TalosError::new(
                     ErrorCode::ToolExecutionFailed,
                     "Session list entry exceeds the tool output budget.",
@@ -173,22 +175,8 @@ async fn list_sessions(
             }
             break;
         }
-        next_cursor = candidate_cursor;
     }
-
-    Ok(SessionToolListResult { data, next_cursor })
-}
-
-fn fits_budget(
-    data: &[SessionToolListItem],
-    next_cursor: Option<&str>,
-    max_output_bytes: usize,
-) -> TalosResult<bool> {
-    let candidate = SessionToolListResult {
-        data: data.to_vec(),
-        next_cursor: next_cursor.map(str::to_owned),
-    };
-    result_fits(&candidate, max_output_bytes)
+    Ok(result)
 }
 
 fn result_fits(candidate: &impl Serialize, max_output_bytes: usize) -> TalosResult<bool> {

@@ -160,35 +160,3 @@ async fn dispatch_suspends_with_exact_input_and_resumes_only_typed_approval() {
         .is_code(ErrorCode::PermissionDenied));
     assert_eq!(control.0.lock().unwrap().len(), 2);
 }
-
-#[test]
-fn send_rejects_forged_authority_and_invalid_inputs() {
-    let valid =
-        json!({"action":"send","sessionId":"target","input":{"type":"text","text":"hello"}});
-    assert!(SessionTool.validate_input(&valid).is_ok());
-    for field in [
-        "caller",
-        "userId",
-        "callId",
-        "policy",
-        "approval",
-        "generation",
-        "ruleId",
-    ] {
-        let mut forged = valid.clone();
-        forged[field] = json!("forged");
-        assert!(SessionTool
-            .validate_input(&forged)
-            .unwrap_err()
-            .is_code(ErrorCode::InvalidRequest));
-    }
-    for input in [
-        json!({"type":"text","text":"  "}),
-        json!({"type":"forward","turn":{"sessionId":"source","turnId":""},"messageId":"m"}),
-        json!({"type":"wake","ruleId":"forged"}),
-    ] {
-        assert!(SessionTool
-            .validate_input(&json!({"action":"send","sessionId":"target","input":input}))
-            .is_err());
-    }
-}

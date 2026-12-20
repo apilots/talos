@@ -49,10 +49,10 @@ pub struct WorkerPrimarySessionPage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerCallerSessionInfo {
+pub struct WorkerPrimarySessionState {
     pub binding: AgentSessionContext,
     pub generation: u64,
-    pub retired: bool,
+    pub active_turn_state: Option<talos_agent_api::ActiveTurnState>,
     pub active_turn_id: Option<String>,
 }
 
@@ -102,72 +102,90 @@ pub(crate) fn attach_stored_session_scope(
 }
 
 impl WorkerExecutionStore {
-    pub async fn caller_session_info(
+    /// Only an absent row can be initialized by a trusted client.
+    pub async fn primary_session_state(
         &self,
         session_id: &str,
-    ) -> TalosResult<Option<WorkerCallerSessionInfo>> {
-        if session_id.trim().is_empty() {
-            return Ok(None);
-        }
-        let row: Option<(String, i64, i64, Option<String>)> = sqlx::query_as(
-            "SELECT binding_json, generation, retired, active_turn_id FROM sessions WHERE session_id = ?",
-        )
-        .bind(session_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(database_error)?;
-        let Some((binding_json, generation, retired, active_turn_id)) = row else {
-            return Ok(None);
-        };
-        let binding: AgentSessionContext = decode(&binding_json)?;
-        Ok(Some(WorkerCallerSessionInfo {
-            binding,
-            generation: generation as u64,
-            retired: retired != 0,
-            active_turn_id,
-        }))
+        user_id: &str,
+    ) -> TalosResult<Option<WorkerPrimarySessionState>> {
+        Ok(self
+            .lookup_primary_session(session_id, user_id, /* include_history */ false)
+            .await?
+            .map(|(state, _)| state))
     }
 
-    /// Resolve direct lookups independently of any previously returned list page.
-    /// The completed offset freezes history while active status remains live.
     pub async fn primary_session_history_state(
         &self,
         session_id: &str,
         user_id: &str,
     ) -> TalosResult<WorkerSessionHistoryState> {
+        let (state, completed_until) = self
+            .lookup_primary_session(session_id, user_id, /* include_history */ true)
+            .await?
+            .ok_or_else(TalosError::authorization_denied)?;
+        Ok(WorkerSessionHistoryState {
+            generation: state.generation,
+            active_turn_id: state.active_turn_id,
+            completed_until,
+        })
+    }
+
+    async fn lookup_primary_session(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        include_history: bool,
+    ) -> TalosResult<Option<(WorkerPrimarySessionState, i64)>> {
         if session_id.trim().is_empty() || user_id.trim().is_empty() {
             return Err(TalosError::authorization_denied());
         }
         let _reader = self.session_gate(session_id)?.read_owned().await;
-        let row: Option<(String, i64, Option<String>, i64)> = sqlx::query_as(
-            "SELECT binding_json, generation, active_turn_id, COALESCE((
-                SELECT MAX(event_offset) FROM agent_events e
-                WHERE e.session_id = s.session_id AND e.generation = s.generation
-                  AND json_extract(e.settlement_json, '$.type') = 'finished'
-             ), 0) FROM sessions s WHERE session_id = ? AND retired = 0
-             AND json_extract(binding_json, '$.session_id') = s.session_id
-             AND json_extract(binding_json, '$.workspace.user_id') = ?",
+        // SQLite short-circuits CASE so only reads compute the history boundary.
+        type SessionRow = (String, i64, bool, Option<String>, Option<bool>, i64);
+        let row: Option<SessionRow> = sqlx::query_as(
+            "SELECT s.binding_json, s.generation, s.retired, s.active_turn_id,
+                CASE WHEN c.turn_id IS NOT NULL THEN c.waiting_sequence IS NOT NULL AND c.waiting_sequence = c.last_sequence END,
+                CASE WHEN ? THEN COALESCE((
+                    SELECT MAX(event_offset) FROM agent_events e
+                    WHERE e.session_id = s.session_id AND e.generation = s.generation
+                      AND json_extract(e.settlement_json, '$.type') = 'finished'
+                ), 0) ELSE 0 END
+             FROM sessions s LEFT JOIN turn_checkpoints c ON c.session_id=s.session_id
+               AND c.generation=s.generation AND c.turn_id=s.active_turn_id
+             WHERE s.session_id = ?",
         )
+        .bind(include_history)
         .bind(session_id)
-        .bind(user_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(database_error)?;
-        let (binding, generation, active_turn_id, completed_until) =
-            row.ok_or_else(TalosError::authorization_denied)?;
-        let scope =
-            resolve_session_scope(&self.pool, session_id, &binding, generation, None).await?;
+        let Some((raw, generation, retired, active_turn_id, waiting, completed_until)) = row else {
+            return Ok(None);
+        };
+        let binding: AgentSessionContext = decode(&raw)?;
+        if retired || binding.session_id != session_id || binding.workspace.user_id != user_id {
+            return Err(TalosError::authorization_denied());
+        }
+        let scope = resolve_session_scope(&self.pool, session_id, &raw, generation, None).await?;
         if !matches!(
             scope.map(|s| s.tree_identity),
             Some(SessionTreeIdentity::Primary)
         ) {
             return Err(TalosError::authorization_denied());
         }
-        Ok(WorkerSessionHistoryState {
-            generation: generation as u64,
-            active_turn_id,
+        let active_turn_state = active_turn_id
+            .as_deref()
+            .zip(waiting)
+            .map(|(id, waiting)| self.classify_active_turn(session_id, id, waiting));
+        Ok(Some((
+            WorkerPrimarySessionState {
+                binding,
+                generation: generation as u64,
+                active_turn_id,
+                active_turn_state,
+            },
             completed_until,
-        })
+        )))
     }
 
     /// Validate both offsets against this generation. A checksum alone does

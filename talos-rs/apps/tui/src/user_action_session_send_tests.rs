@@ -134,3 +134,17 @@ async fn session_send_page_keys_scroll_content_without_changing_decision() {
             .contains("BEGIN")
     );
 }
+
+#[test]
+fn session_send_scope_displays_forward_reference() {
+    assert_eq!(
+        approval_scope(&SandboxApprovalPresentation::SessionSend {
+            session_id: "target".into(),
+            input: SessionSendInput::Forward {
+                turn: talos_sdk::AgentTurnRef::new("source", "turn"),
+                message_id: "message".into(),
+            },
+        }),
+        "Send to Session target\nForward source/turn/message"
+    );
+}

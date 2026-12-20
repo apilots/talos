@@ -20,7 +20,7 @@ mod session_list;
 mod session_send;
 mod session_title;
 pub use session_list::{
-    WorkerCallerSessionInfo, WorkerPrimarySessionEntry, WorkerPrimarySessionPage,
+    WorkerPrimarySessionEntry, WorkerPrimarySessionPage, WorkerPrimarySessionState,
     WorkerSessionHistoryState, WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
 };
 pub(crate) mod supplement_merge;
