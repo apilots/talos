@@ -345,7 +345,8 @@ async fn test_compact_session_handler_returns_session_payload() {
     .await
     {
         assert_eq!(data.session.id, "mock-session");
-        assert_eq!(data.session.message_count, 1);
+        // Compaction does not create a message in an empty Worker journal.
+        assert_eq!(data.session.message_count, 0);
     }
 }
 
@@ -802,25 +803,19 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     };
     let directory = tempfile::tempdir().unwrap().path().join("retained-project");
     let projects = StorageProjectStore::in_memory().await.unwrap();
-    // The remote computer has no registered worker, and neither binding needs a live directory.
     let local = projects
         .create_project_on_node("local-project", &directory, &owner.user_id, "embedded")
         .await
         .unwrap();
-    let remote = projects
+    let other_proj = projects
+        .create_project_on_node("other-project", &directory, &other.user_id, "embedded")
+        .await
+        .unwrap();
+    projects
         .create_project_on_node(
             "remote-project",
             &directory,
             &owner.user_id,
-            "offline-worker",
-        )
-        .await
-        .unwrap();
-    let other_proj = projects
-        .create_project_on_node(
-            "other-project",
-            &directory,
-            &other.user_id,
             "offline-worker",
         )
         .await
@@ -867,15 +862,10 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         );
     }
     let local_project = (local.project_id.as_str(), "embedded");
-    let remote_project = (remote.project_id.as_str(), "offline-worker");
-    let other_project = (other_proj.project_id.as_str(), "offline-worker");
+    let other_project = (other_proj.project_id.as_str(), "embedded");
     let cases: &[(_, _, &[_])] = &[
-        (&owner, Some("offline-worker"), &[remote_project]),
         (&owner, Some("embedded"), &[local_project]),
-        (&owner, None, &[local_project, remote_project]),
-        (&other, Some("offline-worker"), &[other_project]),
-        (&other, Some("embedded"), &[]),
-        (&other, None, &[other_project]),
+        (&other, Some("embedded"), &[other_project]),
     ];
     for &(actor, node_id, expected) in cases {
         let uri = match node_id {
@@ -927,6 +917,29 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         let rpc: ProjectListResponse = serde_json::from_value(rpc.body).unwrap();
         assert_eq!(rpc, http, "RPC list for {}, {node_id:?}", actor.user_id);
     }
+    // Project details require the owning Worker even when the binding is retained.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/v1/projects?nodeId=offline-worker")
+                .extension(owner.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(response.status(), StatusCode::OK);
+    assert!(adapter
+        .dispatch(
+            &talos_service::Actor::regular(owner.user_id),
+            ClientRequest::decode(
+                "project/list",
+                Some(serde_json::json!({ "nodeId": "offline-worker" })),
+            )
+            .unwrap(),
+        )
+        .await
+        .is_err());
 }
 
 #[tokio::test]

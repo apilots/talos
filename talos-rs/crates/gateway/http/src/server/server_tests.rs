@@ -38,8 +38,6 @@ use crate::server::misc::{get_config_handler, get_llm_handler, put_config_handle
 mod support;
 use support::*;
 
-use talos_store::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
-
 fn expect_success<T>(response: talos_types::ApiResponse<T>) -> T {
     match response {
         talos_types::ApiResponse::Success { data } => data,
@@ -181,19 +179,7 @@ async fn state_with_store(
 ) -> (Arc<HttpApiState>, Arc<DatabaseSessionStore>) {
     let (auth_service, user_service) = test_auth_services();
     let (store, nodes, profile_store) = test_session_store().await;
-    // Replay fixtures supply the UI timeline independently of the empty Worker journal.
-    // Live execution uses the same product database for both reads and writes.
-    let timeline = if config.timeline_events.is_empty() {
-        store.clone()
-    } else {
-        let timeline = test_session_store().await.0;
-        timeline
-            .project_test_events(TestWorkerEvents::new(config.timeline_events))
-            .await
-            .unwrap();
-        timeline
-    };
-    let event_service = Arc::new(TimelineEventService::new(timeline));
+    let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let project_store = match config.project_store {
         Some(store) => store,
         None => Arc::new(StorageProjectStore::in_memory().await.unwrap()),
@@ -236,6 +222,46 @@ async fn state_with_store(
         .await
         .unwrap(),
     );
+    worker_store
+        .session_display(
+            "static-token",
+            agent_protocol::SessionDisplayRequest {
+                session_id: "mock-session".into(),
+                agent_id: "default".into(),
+                legacy_title: "Untitled Session".into(),
+                initial_statistics: Some(agent_protocol::SessionStatistics {
+                    tokens: Some(
+                        agent_protocol::generated_pb_codecs::encode_token_usage_infallible(
+                            TokenUsage {
+                                input_tokens: 100,
+                                output_tokens: 20,
+                                total_tokens: 120,
+                                ..Default::default()
+                            },
+                        ),
+                    ),
+                    context: Some(
+                        agent_protocol::generated_pb_codecs::encode_context_usage_infallible(
+                            talos_types::ContextUsage::new(80, 128_000, 120_000, 3).unwrap(),
+                        ),
+                    ),
+                    message_count: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    if !config.timeline_events.is_empty() {
+        seed_timeline_fixture(
+            &worker_store,
+            store.as_ref(),
+            &config.base_config,
+            config.timeline_events,
+        )
+        .await;
+    }
     if let Some(fixture) = config.worker_fixture.take() {
         seed_worker_fixture(&worker_store, store.as_ref(), &config.base_config, fixture).await;
     }
@@ -265,6 +291,7 @@ async fn state_with_store(
     .unwrap();
     let coordinator = Arc::new(TestAgentCoordinator {
         files,
+        worker_store: worker_store.clone(),
         queue_harness,
         worktrees: Arc::new(talos_worker::workspace::WorkerWorktreeService::new(
             worker_store.clone(),
@@ -331,6 +358,7 @@ async fn test_state_with_config(
 }
 
 struct TestAgentCoordinator {
+    worker_store: Arc<talos_agent_store::WorkerExecutionStore>,
     files: Arc<talos_worker::manager::files::FileService>,
     queue_harness: Arc<dyn talos_agent::AgentHarness>,
     worktrees: Arc<talos_worker::workspace::WorkerWorktreeService>,
@@ -361,6 +389,7 @@ impl AgentCoordinator for TestAgentCoordinator {
                 Arc::new(std::sync::RwLock::new(self.config.clone())),
                 Some(std::env::temp_dir()),
             )
+            .with_execution_history(self.worker_store.clone())
             .with_files(Some(self.files.clone()))
             .with_worktrees(self.worktrees.clone())
             .with_config_service(self.configuration.clone())
@@ -620,6 +649,167 @@ impl talos_agent::AgentSession for HttpFixtureProvider {
     }
 }
 
+fn fixture_command(
+    session: &AgentSessionContext,
+    turn_id: &str,
+    input: talos_agent_api::AgentMessage,
+) -> agent_protocol::AgentExecutionCommand {
+    let context = agent_protocol::AgentContext {
+        tree_identity: talos_types::SessionTreeIdentity::Primary,
+        history_cursor: None,
+        session: session.clone(),
+        turn_id: turn_id.into(),
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: Some(test_model_info()),
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "bailian".into(),
+            id: "qwen-plus".into(),
+        }),
+        permission_mode: Default::default(),
+    };
+    agent_protocol::AgentExecutionCommand::Run {
+        params: Box::new(AgentRunParams {
+            session_input: None,
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            context,
+            input,
+            intent: agent_protocol::AgentRunIntent::Start,
+        }),
+    }
+}
+
+async fn seed_timeline_fixture(
+    worker: &talos_agent_store::WorkerExecutionStore,
+    product: &dyn AgentExecutionStore,
+    config: &talos_types::TalosConfig,
+    events: Vec<CanonicalAgentEvent>,
+) {
+    let session = AgentSessionContext {
+        definition: None,
+        agent_id: "default".into(),
+        session_id: "mock-session".into(),
+        workspace: config.resolve_workspace("default", "static-token").unwrap(),
+    };
+    let mut index = 0;
+    while index < events.len() {
+        let start = index;
+        let identity = events[start].identity.clone();
+        index += 1;
+        while index < events.len() && events[index].identity == identity {
+            index += 1;
+        }
+        let input = talos_agent_api::AgentMessage {
+            message_id: format!("fixture-{}", identity.turn_id),
+            turn_id: identity.turn_id.clone(),
+            role: talos_agent_api::AgentMessageRole::User,
+            status: talos_agent_api::AgentMessageStatus::Completed,
+            blocks: vec![],
+            created_at: 1,
+            completed_at: Some(1),
+        };
+        let command = fixture_command(&session, &identity.turn_id, input);
+        let checkpoint = |sequence| agent_protocol::AgentRunCheckpoint {
+            last_sequence: sequence,
+            messages: vec![],
+            metrics: Default::default(),
+        };
+        worker
+            .admit(
+                &session,
+                &command,
+                vec![events[start].clone()],
+                &checkpoint(1),
+            )
+            .await
+            .unwrap();
+        if index > start + 1 {
+            let last = &events[index - 1];
+            let settlement =
+                if matches!(last.payload, CanonicalAgentEventPayload::WaitingForInput(_)) {
+                    worker
+                        .record_waiting_continuation(
+                            &session,
+                            &identity,
+                            last.sequence,
+                            &talos_agent_api::AgentContinuationRef {
+                                opaque_id: format!("fixture-{}", identity.turn_id),
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    Some(agent_protocol::AgentExecutionSettlement::WaitingForInput {
+                        metrics: Default::default(),
+                    })
+                } else if last.payload.is_terminal() {
+                    Some(agent_protocol::AgentExecutionSettlement::Finished {
+                        missing_registration: None,
+                        memory_usage: vec![],
+                        metrics: Default::default(),
+                    })
+                } else {
+                    None
+                };
+            worker
+                .append(
+                    &session,
+                    events[start + 1..index].to_vec(),
+                    &checkpoint(events[index - 1].sequence),
+                    settlement,
+                )
+                .await
+                .unwrap();
+        }
+    }
+    let page = worker
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session: session.clone(),
+            after_cursor: None,
+            limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+        })
+        .await
+        .unwrap();
+    let imports = page
+        .events
+        .iter()
+        .enumerate()
+        .map(|(index, fact)| agent_protocol::TimelineImport {
+            event_seq: (index + 1) as i64,
+            persisted_at: fact.event.occurred_at,
+            worker_offset: Some(fact.cursor.offset),
+            turn_id: fact.event.identity.turn_id.clone(),
+            sequence: Some(fact.event.sequence),
+            terminal: fact.event.payload.is_terminal(),
+            notice_json: None,
+        })
+        .collect();
+    worker
+        .session_timeline(
+            "static-token",
+            agent_protocol::SessionTimelineRequest {
+                session_id: session.session_id.clone(),
+                agent_id: session.agent_id.clone(),
+                generation: 0,
+                imports,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    product
+        .commit_delivery(talos_store::session::DeliveryParams {
+            execution_node_id: "embedded".into(),
+            session_id: session.session_id,
+            after_cursor: None,
+            page,
+        })
+        .await
+        .unwrap();
+}
+
 async fn seed_worker_fixture(
     worker: &talos_agent_store::WorkerExecutionStore,
     product: &dyn AgentExecutionStore,
@@ -649,32 +839,7 @@ async fn seed_worker_fixture(
         session_id: "mock-session".into(),
         workspace: config.resolve_workspace("default", "static-token").unwrap(),
     };
-    let context = agent_protocol::AgentContext {
-        tree_identity: talos_types::SessionTreeIdentity::Primary,
-        history_cursor: None,
-        session: session.clone(),
-        turn_id: identity.turn_id.clone(),
-        project_id: None,
-        working_directory: None,
-        environment: None,
-        model: Some(test_model_info()),
-        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
-            provider: "bailian".into(),
-            id: "qwen-plus".into(),
-        }),
-        permission_mode: Default::default(),
-    };
-    let command = agent_protocol::AgentExecutionCommand::Run {
-        params: Box::new(AgentRunParams {
-            session_input: None,
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            context,
-            input,
-            intent: agent_protocol::AgentRunIntent::Start,
-        }),
-    };
+    let command = fixture_command(&session, &identity.turn_id, input);
     let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
     for event in &events[..=admission_end] {
         reducer.apply(event.clone()).unwrap();
@@ -730,7 +895,7 @@ async fn seed_worker_fixture(
         .await
         .unwrap();
     product
-        .project_worker_events(talos_store::session::WorkerProjectionParams {
+        .commit_delivery(talos_store::session::DeliveryParams {
             execution_node_id: "embedded".into(),
             session_id: identity.session_id,
             after_cursor: None,
