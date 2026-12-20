@@ -154,7 +154,7 @@ async fn load(
             SELECT session_id, command, idempotency_key, request_hash, request_id,
                    turn_id, message_id, status, outcome,
                    lease_id, lease_expires_at, created_at, updated_at, record_expires_at,
-                   history_generation <> (SELECT history_generation FROM sessions WHERE session_key=c.session_id) AS cleared
+                   history_generation <> COALESCE((SELECT history_generation FROM sessions WHERE session_key=c.session_id), 0) AS cleared
             FROM agent_command_idempotency AS c
             WHERE session_id = ? AND command = ? AND idempotency_key = ?
             "#,
@@ -179,7 +179,7 @@ async fn insert_reservation(
                 turn_id, message_id, status, outcome,
                 lease_id, lease_expires_at, created_at, updated_at, record_expires_at, history_generation
             ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, ?, ?, ?, ?, NULLIF(?, '0'),
-                      (SELECT history_generation FROM sessions WHERE session_key=?1))
+                      COALESCE((SELECT history_generation FROM sessions WHERE session_key=?1), 0))
             "#,
             &[
                 requested.session_id.as_str(),
