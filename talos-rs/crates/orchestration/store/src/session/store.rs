@@ -104,12 +104,11 @@ pub trait SessionStore: Send + Sync {
         Ok(None)
     }
 
-    /// Sets an untitled Session's generated title only while the originating Turn still owns it.
-    async fn set_generated_title(
+    async fn confirm_display_import(
         &self,
-        identity: &talos_agent_api::AgentTurnRef,
-        title: &str,
-    ) -> TalosResult<bool>;
+        record: &SessionRecord,
+        generation: u64,
+    ) -> TalosResult<()>;
 
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>>;
 
@@ -212,7 +211,6 @@ impl DatabaseSessionStore {
             )
             .num("created_at", record.created_at)
             .num("last_activity", record.last_activity)
-            .str("title", &record.title)
             .num("message_count", record.message_count)
             .num("latest_turn_seq", record.latest_turn_seq)
             .num(
@@ -229,8 +227,7 @@ impl DatabaseSessionStore {
                     .current_directory
                     .as_ref()
                     .map(|path| path.display().to_string()),
-            )
-            .num("pinned", i64::from(record.pinned));
+            );
         if workspace_owner != record.user_id {
             row.str("workspace_user_id", workspace_owner);
         }
@@ -331,18 +328,14 @@ impl SessionStore for DatabaseSessionStore {
             .and_then(|r| r.get_string("namespace")))
     }
 
-    async fn set_generated_title(
+    async fn confirm_display_import(
         &self,
-        identity: &talos_agent_api::AgentTurnRef,
-        title: &str,
-    ) -> TalosResult<bool> {
-        let mut transaction = self.storage.begin_transaction().await?;
-        let affected = transaction.execute(
-            "UPDATE sessions SET title = ? WHERE session_key = ? AND title = ? AND EXISTS (SELECT 1 FROM visible_agent_events WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL AND json_extract(payload_json, '$.type') = 'turnCompleted')",
-            &[title, &identity.session_id, DEFAULT_SESSION_TITLE, &identity.session_id, &identity.turn_id],
-        ).await?;
-        transaction.commit().await?;
-        Ok(affected > 0)
+        record: &SessionRecord,
+        generation: u64,
+    ) -> TalosResult<()> {
+        self.storage.execute("UPDATE sessions SET legacy_title=?,legacy_pinned=0 WHERE session_key=? AND user_id=? AND execution_node_id=? AND agent_id=? AND history_generation=?",
+            &[DEFAULT_SESSION_TITLE,&record.id,&record.user_id,&record.execution_node_id,&record.agent_id,&generation.to_string()]).await?;
+        Ok(())
     }
 
     async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()> {

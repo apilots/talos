@@ -681,6 +681,18 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
+    fn session_display(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::SessionDisplayRequest,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::SessionDisplay>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .session_display(&actor(&context)?.user_id, params)
+                .await
+        })
+    }
+
     fn agent_presentation(
         &self,
         context: WorkerEnvironmentContext,

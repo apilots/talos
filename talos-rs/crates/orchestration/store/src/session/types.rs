@@ -93,17 +93,9 @@ pub struct SessionSummary {
 /// Store-owned columns changed by one update to an idle Session.
 pub struct PatchSessionParams {
     pub session_id: String,
-    pub change: SessionRecordPatch,
+    pub conf: SessionConf,
+    pub current_directory: Option<PathBuf>,
     pub last_activity: u64,
-}
-
-pub enum SessionRecordPatch {
-    Settings {
-        conf: SessionConf,
-        current_directory: Option<PathBuf>,
-        pinned: Option<bool>,
-    },
-    Pinned(bool),
 }
 
 /// Token delta accumulated into the latest persisted Session usage.

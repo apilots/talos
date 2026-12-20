@@ -48,7 +48,7 @@ async fn rebuild_restores_missing_events_and_summary_without_reapplying_product_
         .unwrap();
     s.storage
         .execute(
-            "UPDATE sessions SET title='User title' WHERE session_key='session-1'",
+            "UPDATE sessions SET legacy_title='User title',legacy_pinned=1 WHERE session_key='session-1'",
             &[],
         )
         .await
@@ -56,11 +56,8 @@ async fn rebuild_restores_missing_events_and_summary_without_reapplying_product_
     s.patch_session(crate::session::PatchSessionParams {
         session_id: "session-1".into(),
         last_activity: 90000,
-        change: crate::session::SessionRecordPatch::Settings {
-            conf: talos_types::SessionConf::default(),
-            current_directory: Some("/user/settings".into()),
-            pinned: Some(true),
-        },
+        conf: talos_types::SessionConf::default(),
+        current_directory: Some("/user/settings".into()),
     })
     .await
     .unwrap();

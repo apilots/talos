@@ -6,8 +6,8 @@ use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::ProjectStore;
 use talos_store::session::{
-    PatchSessionParams, SessionQuery, SessionRecord, SessionRecordPatch, SessionStore,
-    SessionTreeIdentity, SessionTreeScope,
+    PatchSessionParams, SessionQuery, SessionRecord, SessionStore, SessionTreeIdentity,
+    SessionTreeScope,
 };
 use talos_types::{
     OptionalCurrentDirectoryPatch, SessionConfigOverridePolicy, SessionInfo, SessionPatch,
@@ -107,13 +107,14 @@ impl SessionService {
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
         let model_selection = Self::persisted_model_selection(record)?.clone();
+        let display = self.session_display(record, None).await?;
         Ok(SessionInfo {
             agent_id: talos_types::AgentProviderKind::is_session_agent_id(&record.agent_id)
                 .then(|| record.agent_id.clone()),
             session_kind: record.session_kind,
             node_id: record.execution_node_id.clone(),
             id: record.id.clone(),
-            title: record.title.clone(),
+            title: display.title,
             user_id: record.user_id.clone(),
             source_type: record.source_type.clone(),
             source_provider: record.source_provider.clone(),
@@ -126,7 +127,7 @@ impl SessionService {
             usage: record.usage.clone(),
             project_id: record.project_id.clone(),
             current_directory: record.current_directory.clone(),
-            pinned: record.pinned,
+            pinned: display.pinned,
         })
     }
 
@@ -437,16 +438,8 @@ impl SessionService {
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
         if patch.is_pin_only() {
-            return self
-                .session_store
-                .patch_session(PatchSessionParams {
-                    session_id: record.id,
-                    change: SessionRecordPatch::Pinned(
-                        patch.pinned.expect("pin-only patch includes pinned"),
-                    ),
-                    last_activity: record.last_activity,
-                })
-                .await;
+            self.session_display(&record, patch.pinned).await?;
+            return Ok(Some(record));
         }
         Self::persisted_model_selection(&record)?;
         SessionConfigOverridePolicy::validate_conf(&record.conf)?;
@@ -481,15 +474,40 @@ impl SessionService {
         Ok(record)
     }
 
-    pub(crate) async fn set_generated_title(
+    pub(crate) async fn session_display(
         &self,
-        identity: &talos_agent_api::AgentTurnRef,
-        title: &str,
-    ) -> TalosResult<()> {
-        self.session_store
-            .set_generated_title(identity, title)
+        record: &SessionRecord,
+        pinned: Option<bool>,
+    ) -> TalosResult<agent_protocol::SessionDisplay> {
+        let worker = self
+            .worker_environment(&record.execution_node_id, &record.user_id)
             .await?;
-        Ok(())
+        let namespace = self.workspace_user_id(record).await?;
+        let generation = self.product_history_generation(&record.id).await?;
+        let legacy = record.has_real_title() || record.pinned;
+        let display = worker
+            .session_display(
+                Self::environment_context(&namespace, Some(record.workspace_id.clone())),
+                agent_protocol::SessionDisplayRequest {
+                    session_id: record.id.clone(),
+                    agent_id: record.agent_id.clone(),
+                    generation,
+                    legacy_title: if record.has_real_title() {
+                        record.title.clone()
+                    } else {
+                        String::new()
+                    },
+                    legacy_pinned: record.pinned,
+                    pinned,
+                },
+            )
+            .await?;
+        if legacy {
+            self.session_store
+                .confirm_display_import(record, generation)
+                .await?;
+        }
+        Ok(display)
     }
 
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
@@ -719,15 +737,15 @@ impl SessionService {
             .timestamp_millis()
             .try_into()
             .unwrap_or_default();
+        if patch.pinned.is_some() {
+            self.session_display(&record, patch.pinned).await?;
+        }
         // A failed projection must never overwrite a committed Worker binding.
         self.session_store
             .patch_session(PatchSessionParams {
                 session_id: record.id,
-                change: SessionRecordPatch::Settings {
-                    conf: record.conf,
-                    current_directory: record.current_directory,
-                    pinned: patch.pinned,
-                },
+                conf: record.conf,
+                current_directory: record.current_directory,
                 last_activity,
             })
             .await

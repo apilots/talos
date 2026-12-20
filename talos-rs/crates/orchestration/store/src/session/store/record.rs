@@ -8,7 +8,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, StorageTransaction};
 use talos_types::{AgentPath, DEFAULT_SESSION_TITLE};
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, pinned";
+pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, legacy_title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, legacy_pinned";
 
 impl DatabaseSessionStore {
     #[cfg(test)]
@@ -86,7 +86,7 @@ impl DatabaseSessionStore {
             tree_identity,
             workspace_id,
             title: row
-                .opt_non_empty("title")
+                .opt_non_empty("legacy_title")
                 .unwrap_or_else(|| DEFAULT_SESSION_TITLE.to_string()),
             user_id: row.get_string("user_id").unwrap_or_default(),
             source_type: row.enum_col("source_type", "session source_type")?,
@@ -108,7 +108,7 @@ impl DatabaseSessionStore {
             current_directory: row
                 .opt_trimmed("current_directory")
                 .map(std::path::PathBuf::from),
-            pinned: row.bool_col("pinned"),
+            pinned: row.bool_col("legacy_pinned"),
         })
     }
 

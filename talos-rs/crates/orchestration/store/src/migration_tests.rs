@@ -798,7 +798,7 @@ async fn migration_adds_session_pinned_column_defaulting_to_false() {
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let pinned = sqlx::query_scalar::<_, i64>(
-        "SELECT pinned FROM sessions WHERE session_key = 'session-legacy'",
+        "SELECT legacy_pinned FROM sessions WHERE session_key = 'session-legacy'",
     )
     .fetch_one(&pool)
     .await

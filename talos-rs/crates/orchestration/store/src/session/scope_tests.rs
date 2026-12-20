@@ -353,11 +353,8 @@ async fn session_patch_updates_only_settings_owned_columns() {
     let updated = store
         .patch_session(PatchSessionParams {
             session_id: "session-1".to_string(),
-            change: super::SessionRecordPatch::Settings {
-                conf: conf.clone(),
-                current_directory: Some(PathBuf::from("/tmp/updated")),
-                pinned: None,
-            },
+            conf: conf.clone(),
+            current_directory: Some(PathBuf::from("/tmp/updated")),
             last_activity: 42,
         })
         .await
@@ -382,7 +379,6 @@ async fn context_usage_update_preserves_the_rest_of_the_session_record() {
     let store = store().await;
     let mut record = record("session-1", "user-1", None, None);
     record.execution_node_id = "laptop-1".to_string();
-    record.title = "Concurrent title".to_string();
     record.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
         provider: "openai".to_string(),
         id: "gpt-5.4".to_string(),
@@ -394,6 +390,14 @@ async fn context_usage_update_preserves_the_rest_of_the_session_record() {
         ..TokenUsage::default()
     };
     store.insert_session_record(&record).await.unwrap();
+    store
+        .storage
+        .execute(
+            "UPDATE sessions SET legacy_title=? WHERE session_key=?",
+            &["Concurrent title", "session-1"],
+        )
+        .await
+        .unwrap();
 
     let context = talos_types::ContextUsage::new(17, 100, 80, 12).unwrap();
     assert!(store
@@ -655,48 +659,6 @@ async fn test_list_projects_returns_session_count() {
     let projects = project_store.list_projects().await.unwrap();
 
     assert_eq!(projects[0].session_count, 1);
-}
-
-#[tokio::test]
-async fn session_patch_pinned_preserves_last_activity_and_allows_active_turn() {
-    let storage = talos_store::in_memory_storage_with_max_connections(5)
-        .await
-        .unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    let mut session = record("session-pin", "user-1", None, None);
-    session.last_activity = 123;
-    store.insert_session_record(&session).await.unwrap();
-    storage
-        .execute(
-            "INSERT INTO agent_active_turns (session_id, turn_id, state, last_event_seq, updated_at) VALUES (?, 'turn-1', 'running', 1, 1)",
-            &["session-pin"],
-        )
-        .await
-        .unwrap();
-
-    let pinned = store
-        .patch_session(PatchSessionParams {
-            session_id: "session-pin".to_string(),
-            change: super::SessionRecordPatch::Pinned(true),
-            last_activity: 999,
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(pinned.pinned);
-    assert_eq!(pinned.last_activity, 123);
-
-    let unpinned = store
-        .patch_session(PatchSessionParams {
-            session_id: "session-pin".to_string(),
-            change: super::SessionRecordPatch::Pinned(false),
-            last_activity: 999,
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!unpinned.pinned);
-    assert_eq!(unpinned.last_activity, 123);
 }
 
 #[tokio::test]

@@ -485,6 +485,12 @@ impl WorkerExecutionStore {
                 .map_err(database_error)?;
         }
         if !retire {
+            sqlx::query("UPDATE session_display SET title=NULL, generation=? WHERE session_id=?")
+                .bind(generation as i64 + 1)
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
             // Definitions outlive history, but references granting authority
             // to a particular invocation end with its generation.
             sqlx::query(
@@ -499,6 +505,11 @@ impl WorkerExecutionStore {
         if retire {
             sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._cleared_context') WHERE session_id=?")
                 .bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
+            sqlx::query("DELETE FROM session_display WHERE session_id=?")
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
             sqlx::query("DELETE FROM automation_sessions WHERE session_id=?")
                 .bind(&session.session_id)
                 .execute(&mut *tx)

@@ -102,7 +102,29 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
     finish_turn(&store, &session(), "next", 2).await;
+    let mut display = agent_protocol::SessionDisplayRequest {
+        agent_id: session().agent_id,
+        session_id: session().session_id,
+        pinned: Some(true),
+        ..Default::default()
+    };
+    assert!(
+        store
+            .session_display("alice", display.clone())
+            .await
+            .unwrap()
+            .pinned
+    );
     store.clear(&session(), 0).await.unwrap();
+    display.pinned = None;
+    assert!(store
+        .session_display("alice", display.clone())
+        .await
+        .is_err());
+    display.generation = 1;
+    let current = store.session_display("alice", display).await.unwrap();
+    assert!(current.pinned);
+    assert_eq!(current.title, talos_types::DEFAULT_SESSION_TITLE);
     assert!(store
         .read_session_title(&params)
         .await

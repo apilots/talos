@@ -42,6 +42,15 @@ message SessionActivityResult {
   }
 }
 
+message SessionDisplayRequest {
+  string session_id = 1;
+  string agent_id = 2;
+  uint64 generation = 3;
+  string legacy_title = 4;
+  bool legacy_pinned = 5;
+  optional bool pinned = 6;
+}
+message SessionDisplay { string title = 1; bool pinned = 2; }
 message AgentPresentation {
   string shape = 1;
   string color = 2;
@@ -92,6 +101,7 @@ message EnvironmentCommand {
     ProjectRename rename_project = 210;
     ProjectKey retire_project = 211;
     AgentPresentationRequest agent_presentation = 212;
+    SessionDisplayRequest session_display = 213;
   }
 }
 
@@ -120,5 +130,6 @@ message EnvironmentReply {
     ProjectDetails rename_project = 210;
     Empty retire_project = 211;
     AgentPresentationResult agent_presentation = 212;
+    SessionDisplay session_display = 213;
   }
 }

@@ -117,8 +117,11 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             .await
             .unwrap();
         if existing_title {
-            store
-                .set_generated_title(&identity, "User title")
+            storage
+                .execute(
+                    "UPDATE sessions SET legacy_title='User title' WHERE session_key=?",
+                    &[session_id],
+                )
                 .await
                 .unwrap();
         }
@@ -191,7 +194,10 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         } else {
             talos_types::DEFAULT_SESSION_TITLE
         };
-        assert_eq!(record.title, expected_title);
+        assert_eq!(
+            service.sessions.session_info(&record).await.unwrap().title,
+            expected_title
+        );
         let profile = service.profile.read_profile(&actor).await.unwrap();
         assert_eq!(
             profile.usage,

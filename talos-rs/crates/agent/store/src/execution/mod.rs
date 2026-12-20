@@ -11,6 +11,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 mod automation;
 pub use automation::WorkerAutomationStore;
+mod display;
 mod dream;
 mod history;
 mod presentation;

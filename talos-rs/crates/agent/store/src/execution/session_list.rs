@@ -268,7 +268,8 @@ impl WorkerExecutionStore {
                   AND (?2 IS NULL OR s.session_id = ?2)
             ), primary_sessions AS (
                 SELECT session_id, active_turn_id IS NOT NULL AS active, last_activity,
-                       COALESCE((
+                       COALESCE((SELECT d.title FROM session_display d
+                           WHERE d.session_id=c.session_id AND d.generation=c.generation AND d.user_id=?1), (
                            SELECT json_extract(t.result_json, '$.outcome.title')
                            FROM session_title_results t
                            WHERE t.session_id = c.session_id AND t.generation = c.generation

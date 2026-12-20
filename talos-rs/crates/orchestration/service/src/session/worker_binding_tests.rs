@@ -26,19 +26,19 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         ..talos_config::ProviderModelConfig::new("worker-model")
     }];
     let config = Arc::new(RwLock::new(worker));
+    let history = Arc::new(
+        talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
     let coordinator = with_worker_environment(
         Arc::new(NoopAgentCoordinator),
         Arc::new(
             talos_worker::manager::Manager::new(config.clone(), Some(home.path().into()))
+                .with_execution_history(history.clone())
                 .with_worktrees(Arc::new(
                     talos_worker::workspace::WorkerWorktreeService::new(
-                        Arc::new(
-                            talos_agent_store::WorkerExecutionStore::open(
-                                &home.path().join("worker.sqlite"),
-                            )
-                            .await
-                            .unwrap(),
-                        ),
+                        history,
                         home.path().into(),
                     ),
                 )),

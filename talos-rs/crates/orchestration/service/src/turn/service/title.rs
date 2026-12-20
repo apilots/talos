@@ -25,7 +25,14 @@ impl TurnService {
         let harness = self.execution.coordinator.session_harness(&context).await?;
         let result = harness
             .generate_session_title(agent_protocol::AgentSessionTitleParams {
-                mode: if session.title == talos_types::DEFAULT_SESSION_TITLE {
+                mode: if self
+                    .execution
+                    .sessions
+                    .session_display(&session, None)
+                    .await?
+                    .title
+                    == talos_types::DEFAULT_SESSION_TITLE
+                {
                     agent_protocol::AgentSessionTitleMode::Generate
                 } else {
                     agent_protocol::AgentSessionTitleMode::ReadRetained
@@ -78,18 +85,10 @@ impl TurnService {
                 }))
                 .await?;
         }
-        match result.outcome {
-            agent_protocol::AgentSessionTitleOutcome::Generated { title } => {
-                self.execution
-                    .sessions
-                    .set_generated_title(&event.identity, &title)
-                    .await?;
-            }
-            agent_protocol::AgentSessionTitleOutcome::Failed { error } => {
-                self.execution
-                    .publish_settlement_warning(fact, error)
-                    .await?;
-            }
+        if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = result.outcome {
+            self.execution
+                .publish_settlement_warning(fact, error)
+                .await?;
         }
         Ok(())
     }
