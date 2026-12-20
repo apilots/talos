@@ -9,11 +9,12 @@ pub mod generated_pb_codecs {
 include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 
 pub use agent_pb::{
-    AgentPresentation, AgentPresentationRequest, AgentPresentationResult, HandoffBatch,
-    HandoffReceipt, ProjectDetails, ProjectDetailsList, ProjectKey, ProjectListQuery,
-    ProjectRename, SessionDisplay, SessionDisplayPage, SessionDisplayQuery, SessionDisplayRequest,
-    SessionDisplayRow, SessionListKey, SessionSettings, SessionStatistics, SessionTimeline,
-    SessionTimelineRequest, TimelineEntry,
+    AgentPresentation, AgentPresentationRequest, AgentPresentationResult, CatalogBinding,
+    CatalogEntry, CatalogPage, CatalogQuery, HandoffBatch, HandoffReceipt, ProjectDetails,
+    ProjectDetailsList, ProjectKey, ProjectListQuery, ProjectRename, SessionDisplay,
+    SessionDisplayPage, SessionDisplayQuery, SessionDisplayRequest, SessionDisplayRow,
+    SessionListKey, SessionSettings, SessionStatistics, SessionTimeline, SessionTimelineRequest,
+    TimelineEntry,
 };
 mod automation;
 pub use automation::*;

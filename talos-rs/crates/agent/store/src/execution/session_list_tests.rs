@@ -96,6 +96,85 @@ async fn display_pages_use_worker_activity_before_the_cursor_and_limit() {
         .is_empty());
 }
 
+#[tokio::test]
+async fn agent_pages_follow_conversation_activity_and_user_scope() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    let mut query = agent_protocol::CatalogQuery {
+        limit: 1,
+        search: "writer".into(),
+        ..Default::default()
+    };
+    let mut definitions = Vec::new();
+    for (id, created_at) in [("agent", 1), ("beta", 2)] {
+        let conversation_session_id = Some(id.to_owned());
+        query.bindings.push(agent_protocol::CatalogBinding {
+            agent_id: id.into(),
+            conversation_session_id: conversation_session_id.clone(),
+            created_at,
+            generation: Some(0),
+        });
+        definitions.push(agent_protocol::AgentDefinitionObservation {
+            conversation_session_id,
+            agent_id: id.into(),
+            name: format!("Writer {id}"),
+            enabled: true,
+            provider_kind: talos_types::AgentProviderKind::Kernel,
+            provider_available: true,
+            definition_revision: 1,
+            system: false,
+        });
+    }
+    let page = store
+        .list_agent_catalog("alice", query.clone(), definitions.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        page.entries[0].definition.as_ref().unwrap().agent_id,
+        "beta"
+    );
+    start(&store, "agent", None, 5).await;
+    let page = store
+        .list_agent_catalog("alice", query.clone(), definitions.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        page.entries[0].definition.as_ref().unwrap().agent_id,
+        "agent"
+    );
+    assert_eq!(page.entries[0].activity, Some(5000));
+    let other = store
+        .list_agent_catalog("bob", query.clone(), definitions.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        other.entries[0].definition.as_ref().unwrap().agent_id,
+        "beta"
+    );
+    query.after_activity = Some(5000);
+    query.after_agent = "agent".into();
+    for (node_order, expected) in [(-1, "beta"), (0, "beta"), (1, "agent")] {
+        query.node_order = node_order;
+        let second = store
+            .list_agent_catalog("alice", query.clone(), definitions.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            second.entries[0].definition.as_ref().unwrap().agent_id,
+            expected
+        );
+    }
+    query.search = "unknown".into();
+    assert!(store
+        .list_agent_catalog("alice", query, definitions)
+        .await
+        .unwrap()
+        .entries
+        .is_empty());
+}
+
 fn project_query() -> SessionListQuery {
     SessionListQuery {
         scope: SessionScope {

@@ -8,6 +8,22 @@ use agent_protocol::{
 pub(super) use managed_files::Uploads;
 use talos_types::*;
 
+macro_rules! history_environment_method {
+    ($method:ident($params:ident) -> $result:ident) => {
+        fn $method(
+            &self,
+            context: WorkerEnvironmentContext,
+            params: agent_protocol::$params,
+        ) -> AgentFuture<'_, TalosResult<agent_protocol::$result>> {
+            Box::pin(async move {
+                self.execution_history()?
+                    .$method(&actor(&context)?.user_id, params)
+                    .await
+            })
+        }
+    };
+}
+
 macro_rules! plugin_environment_method {
     ($method:ident($params:ty) -> $result:ty => sync $owner:ident) => {
         fn $method(
@@ -251,6 +267,20 @@ impl WorkerEnvironment for Manager {
         Box::pin(async move {
             let session = self.history_scope(session).await?;
             self.execution_history()?.execution_state(&session).await
+        })
+    }
+
+    fn list_agent_catalog(
+        &self,
+        context: WorkerEnvironmentContext,
+        query: agent_protocol::CatalogQuery,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::CatalogPage>> {
+        Box::pin(async move {
+            let user = actor(&context)?.user_id;
+            let definitions = self.agents()?.list(context).await?;
+            self.execution_history()?
+                .list_agent_catalog(&user, query, definitions.data)
+                .await
         })
     }
 
@@ -681,29 +711,8 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
-    fn import_handoff(
-        &self,
-        context: WorkerEnvironmentContext,
-        batch: agent_protocol::HandoffBatch,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::HandoffReceipt>> {
-        Box::pin(async move {
-            self.execution_history()?
-                .import_handoff(&actor(&context)?.user_id, batch)
-                .await
-        })
-    }
-
-    fn list_session_displays(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::SessionDisplayQuery,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::SessionDisplayPage>> {
-        Box::pin(async move {
-            self.execution_history()?
-                .list_session_displays(&actor(&context)?.user_id, params)
-                .await
-        })
-    }
+    history_environment_method!(import_handoff(HandoffBatch) -> HandoffReceipt);
+    history_environment_method!(list_session_displays(SessionDisplayQuery) -> SessionDisplayPage);
 
     fn list_project_details(
         &self,
@@ -717,29 +726,8 @@ impl WorkerEnvironment for Manager {
         })
     }
 
-    fn session_display(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::SessionDisplayRequest,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::SessionDisplay>> {
-        Box::pin(async move {
-            self.execution_history()?
-                .session_display(&actor(&context)?.user_id, params)
-                .await
-        })
-    }
-
-    fn session_timeline(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::SessionTimelineRequest,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::SessionTimeline>> {
-        Box::pin(async move {
-            self.execution_history()?
-                .session_timeline(&actor(&context)?.user_id, params)
-                .await
-        })
-    }
+    history_environment_method!(session_display(SessionDisplayRequest) -> SessionDisplay);
+    history_environment_method!(session_timeline(SessionTimelineRequest) -> SessionTimeline);
 
     fn agent_presentation(
         &self,
@@ -754,17 +742,7 @@ impl WorkerEnvironment for Manager {
         })
     }
 
-    fn import_project(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: agent_protocol::ProjectDetails,
-    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
-        Box::pin(async move {
-            self.execution_history()?
-                .import_project(&actor(&context)?.user_id, params)
-                .await
-        })
-    }
+    history_environment_method!(import_project(ProjectDetails) -> ProjectDetails);
 
     fn read_project(
         &self,

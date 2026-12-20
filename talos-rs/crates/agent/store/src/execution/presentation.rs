@@ -7,6 +7,92 @@ use agent_protocol::{
 use sqlx::Row;
 
 impl WorkerExecutionStore {
+    pub async fn list_agent_catalog(
+        &self,
+        user: &str,
+        query: agent_protocol::CatalogQuery,
+        definitions: Vec<agent_protocol::AgentDefinitionObservation>,
+    ) -> TalosResult<agent_protocol::CatalogPage> {
+        use agent_protocol::{
+            generated_pb_codecs as pb, CatalogEntry, CatalogPage, SessionListKey,
+        };
+        let mut bindings: std::collections::HashMap<_, _> = query
+            .bindings
+            .into_iter()
+            .map(|b| (b.agent_id.clone(), b))
+            .collect();
+        let mut candidates = Vec::new();
+        let mut keys = Vec::new();
+        for definition in definitions {
+            if definition.system || !definition.name.to_ascii_lowercase().contains(&query.search) {
+                continue;
+            }
+            let Some(binding) = bindings.remove(&definition.agent_id) else {
+                continue;
+            };
+            if definition.conversation_session_id != binding.conversation_session_id {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Agent binding changed during catalog read.",
+                ));
+            }
+            if let (Some(id), Some(generation)) =
+                (&binding.conversation_session_id, binding.generation)
+            {
+                keys.push(SessionListKey {
+                    session_id: id.clone(),
+                    agent_id: definition.agent_id.clone(),
+                    generation,
+                    baseline: 0,
+                });
+            }
+            candidates.push((definition, binding.created_at));
+        }
+        let mut activity: std::collections::HashMap<_, _> = keys
+            .iter()
+            .zip(self.binding_activity(user, &keys).await?)
+            .map(|(k, t)| (k.agent_id.as_str(), t))
+            .collect();
+        let mut page = Vec::new();
+        for (definition, created_at) in candidates {
+            let time = activity
+                .remove(definition.agent_id.as_str())
+                .filter(|t| *t > 0);
+            let order = time.unwrap_or(created_at);
+            if query.after_activity.is_some_and(|after| {
+                order > after
+                    || (order == after
+                        && (query.node_order < 0
+                            || (query.node_order == 0 && definition.agent_id <= query.after_agent)))
+            }) {
+                continue;
+            }
+            page.push((order, definition, time));
+        }
+        page.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.agent_id.cmp(&b.1.agent_id)));
+        let mut entries = Vec::new();
+        for (_, definition, activity) in page.into_iter().take(query.limit.min(101) as usize) {
+            let presentation = self
+                .agent_presentation(
+                    user,
+                    AgentPresentationRequest {
+                        agent_id: definition.agent_id.clone(),
+                        change: None,
+                    },
+                )
+                .await?
+                .value;
+            entries.push(CatalogEntry {
+                definition: Some(pb::encode_agent_definition_observation_infallible(
+                    definition,
+                )),
+                presentation,
+                activity,
+            });
+        }
+        Ok(CatalogPage { entries })
+    }
+
     pub async fn agent_presentation(
         &self,
         user: &str,

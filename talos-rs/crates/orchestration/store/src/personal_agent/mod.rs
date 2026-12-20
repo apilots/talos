@@ -5,15 +5,8 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{Storage, StorageTransaction};
 use talos_types::AgentRef;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentCatalogBinding {
-    pub agent_ref: AgentRef,
-    pub conversation_session_id: Option<String>,
-    pub activity: Option<talos_types::AgentActivity>,
-}
-
 mod catalog;
-pub use catalog::{AgentCatalogCursor, AgentCatalogPage, AgentCatalogParams};
+pub use catalog::AgentCatalogParams;
 #[cfg(test)]
 #[path = "names_tests.rs"]
 mod name_tests;

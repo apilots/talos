@@ -39,13 +39,10 @@ async fn confirmed_removal_retires_inventory_and_preserves_binding() {
             scope: crate::node::NodeListScope::Embedded,
             node_id: None,
             local_alias: None,
-            matches: None,
-            after: None,
-            limit: 20,
         })
         .await
         .unwrap();
-    assert!(page.data.is_empty());
+    assert!(page.is_empty());
     let retired: i64 = sqlx::query_scalar(
         "SELECT retired FROM agent_bindings WHERE node_id='node-a' AND agent_id='reviewer'",
     )
@@ -56,7 +53,7 @@ async fn confirmed_removal_retires_inventory_and_preserves_binding() {
 }
 
 #[tokio::test]
-async fn catalog_pages_without_crossing_owner_scope() {
+async fn catalog_filters_without_crossing_owner_scope() {
     let (storage, store) = store().await;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,created_at,updated_at) VALUES('node-a','Local','embedded','enabled',1,1)", &[]).await.unwrap();
     let mut first = definition();
@@ -68,55 +65,39 @@ async fn catalog_pages_without_crossing_owner_scope() {
         .observe("node-a", &[observation(&first), observation(&second)])
         .await
         .unwrap();
-    let params = |after| AgentCatalogParams {
+    let params = || AgentCatalogParams {
         agent_id: None,
         user_id: "user-a".into(),
         scope: crate::node::NodeListScope::Embedded,
         node_id: None,
         local_alias: None,
-        matches: None,
-        after,
-        limit: 1,
     };
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,owner_user_id,created_at,updated_at) VALUES('alias','Local','remote','enabled','user-a',1,1)", &[]).await.unwrap();
     store
         .observe("alias", &[observation(&first), observation(&second)])
         .await
         .unwrap();
-    let mut scoped = params(None);
+    let mut scoped = params();
     scoped.scope = crate::node::NodeListScope::Owner {
         user_id: "user-a".into(),
         include_embedded: true,
     };
     scoped.local_alias = Some("alias".into());
     let page = store.query_catalog(scoped).await.unwrap();
-    assert_eq!(page.data.len(), 1);
-    assert_eq!(page.data[0].agent_ref.node_id, "node-a");
-    assert!(page.next_cursor.is_some());
-
-    let first = store.query_catalog(params(None)).await.unwrap();
-    assert_eq!(first.data[0].agent_ref.agent_id, "alpha");
-    let second = store
-        .query_catalog(params(first.next_cursor))
-        .await
-        .unwrap();
-    assert_eq!(second.data[0].agent_ref.agent_id, "beta");
-    assert!(second.next_cursor.is_none());
-    let mut other_user = params(None);
-    other_user.user_id = "user-b".into();
-    let other = store.query_catalog(other_user).await.unwrap();
-    assert_eq!(other.data[0].agent_ref.agent_id, "alpha");
-    let mut unowned = params(None);
-    unowned.user_id = "user-b".into();
+    assert_eq!(page.len(), 2);
+    assert!(page.iter().all(|(node, _)| node == "node-a"));
+    assert_eq!(page[0].1.agent_id, "alpha");
+    assert_eq!(page[1].1.agent_id, "beta");
+    let mut unowned = params();
     unowned.scope = crate::node::NodeListScope::Owner {
         user_id: "user-b".into(),
         include_embedded: false,
     };
-    assert!(store.query_catalog(unowned).await.unwrap().data.is_empty());
+    assert!(store.query_catalog(unowned).await.unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination() {
+async fn catalog_only_authorizes_the_owners_conversations() {
     let (storage, store) = store().await;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,created_at,updated_at) VALUES('node-a','Local','embedded','enabled',1,1)", &[]).await.unwrap();
     let mut alpha = definition();
@@ -136,41 +117,18 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
     ] {
         storage.execute("INSERT INTO sessions(session_key,agent_id,execution_node_id,workspace_id,user_id,source_type,source_provider,created_at,last_activity) VALUES(?,?,'node-a','workspace','user-a','http','http',1,?)", &[id,agent,activity]).await.unwrap();
     }
-    let params = |user: &str, after| AgentCatalogParams {
+    let params = |user: &str| AgentCatalogParams {
         agent_id: None,
         user_id: user.into(),
         scope: crate::node::NodeListScope::Embedded,
         node_id: None,
         local_alias: None,
-        matches: None,
-        after,
-        limit: 1,
     };
     let reloaded = StorageAgentMetadataStore::new(storage);
-    let first = reloaded
-        .query_catalog(params("user-a", None))
-        .await
-        .unwrap();
-    assert_eq!(
-        (
-            first.data[0].agent_ref.agent_id.as_str(),
-            first.data[0].activity.clone()
-        ),
-        (
-            "beta",
-            Some(talos_types::AgentActivity {
-                last_activity_at: 2
-            })
-        )
-    );
-    let second = reloaded
-        .query_catalog(params("user-a", first.next_cursor))
-        .await
-        .unwrap();
-    assert_eq!(second.data[0].agent_ref.agent_id, "alpha");
-    let other = reloaded
-        .query_catalog(params("user-b", None))
-        .await
-        .unwrap();
-    assert_eq!(other.data[0].activity, None);
+    let own = reloaded.query_catalog(params("user-a")).await.unwrap();
+    assert_eq!(own.len(), 2);
+    assert!(own.iter().all(|(_, b)| b.generation == Some(0)));
+    let other = reloaded.query_catalog(params("user-b")).await.unwrap();
+    assert_eq!(other.len(), 2);
+    assert!(other.iter().all(|(_, b)| b.generation.is_none()));
 }

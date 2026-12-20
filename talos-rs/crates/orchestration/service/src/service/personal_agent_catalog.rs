@@ -3,11 +3,15 @@ use super::TalosService;
 use crate::Actor;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::{
-    node::NodeListScope,
-    personal_agent::{AgentCatalogCursor, AgentCatalogParams},
-};
+use talos_store::{node::NodeListScope, personal_agent::AgentCatalogParams};
 use talos_types::*;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AgentCatalogCursor {
+    last_activity: u64,
+    node_id: String,
+    agent_id: String,
+}
 
 impl TalosService {
     pub async fn list_agents(
@@ -71,20 +75,23 @@ impl TalosService {
         };
         let alias = self.local_computer(actor).await?.node_id;
         let store = self.agent_metadata_store()?;
-        let mut params = AgentCatalogParams {
+        let params = AgentCatalogParams {
             agent_id: request.agent_id,
             user_id: actor.user_id.clone(),
             scope,
             node_id,
             local_alias: alias.clone().filter(|id| id != "embedded"),
-            matches: None,
-            after,
-            limit,
         };
-        let nodes = store.catalog_nodes(&params).await?;
+        let mut nodes = std::collections::BTreeMap::new();
+        for (id, binding) in store.query_catalog(params).await? {
+            nodes
+                .entry(id)
+                .or_insert_with(std::collections::HashMap::new)
+                .insert(binding.agent_id.clone(), binding);
+        }
         let available = self.nodes.available_node_ids().await;
         if nodes
-            .iter()
+            .keys()
             .any(|id| id != "embedded" && !available.contains(id))
         {
             return Err(TalosError::new(
@@ -93,65 +100,94 @@ impl TalosService {
             ));
         }
         let query = request.query.unwrap_or_default().to_ascii_lowercase();
-        let mut definitions = std::collections::HashMap::new();
-        for id in nodes {
+        let mut rows = Vec::new();
+        for (id, mut bindings) in nodes {
             let environment = self
                 .access
                 .coordinator()
                 .worker_environment(&id, &actor.user_id)
                 .await?;
-            let inventory = environment
-                .list_agent_definitions(crate::access::worker_environment_context(actor))
+            let page = environment
+                .list_agent_catalog(
+                    crate::access::worker_environment_context(actor),
+                    agent_protocol::CatalogQuery {
+                        bindings: bindings.values().cloned().collect(),
+                        search: query.clone(),
+                        limit: limit + 1,
+                        after_activity: after.as_ref().map(|c| c.last_activity),
+                        after_agent: after
+                            .as_ref()
+                            .map(|c| c.agent_id.clone())
+                            .unwrap_or_default(),
+                        node_order: after.as_ref().map_or(0, |c| id.cmp(&c.node_id) as i32),
+                    },
+                )
                 .await?;
-            for definition in inventory.data {
-                if !definition.system && definition.name.to_ascii_lowercase().contains(&query) {
-                    definitions.insert(
-                        (id.clone(), definition.agent_id.clone()),
-                        (definition, environment.clone()),
-                    );
+            for entry in page.entries {
+                let definition =
+                    agent_protocol::generated_pb_codecs::decode_agent_definition_observation(
+                        entry
+                            .definition
+                            .ok_or_else(TalosError::authorization_denied)?,
+                    )?;
+                let binding = bindings
+                    .remove(&definition.agent_id)
+                    .filter(|b| {
+                        !definition.system
+                            && b.conversation_session_id == definition.conversation_session_id
+                    })
+                    .ok_or_else(TalosError::authorization_denied)?;
+                let mut agent_ref = AgentRef {
+                    node_id: id.clone(),
+                    agent_id: definition.agent_id.clone(),
+                };
+                let sort = (
+                    std::cmp::Reverse(entry.activity.unwrap_or(binding.created_at)),
+                    id.clone(),
+                    definition.agent_id.clone(),
+                );
+                let activity = entry.activity.map(|ms| AgentActivity {
+                    last_activity_at: (ms / 1000) as i64,
+                });
+                if agent_ref.node_id == "embedded" {
+                    if let Some(alias) = &alias {
+                        agent_ref.node_id = alias.clone();
+                    }
                 }
+                let metadata = entry
+                    .presentation
+                    .map(|v| Self::decode_presentation(&agent_ref, v))
+                    .transpose()?;
+                rows.push((
+                    sort,
+                    AgentSummary {
+                        activity,
+                        conversation_session_id: binding.conversation_session_id,
+                        agent_ref,
+                        name: definition.name,
+                        enabled: definition.enabled,
+                        provider_kind: definition.provider_kind,
+                        definition_revision: definition.definition_revision,
+                        system: definition.system,
+                        metadata,
+                        available: definition.enabled && definition.provider_available,
+                    },
+                ));
             }
         }
-        params.matches = Some(definitions.keys().cloned().collect());
-        let page = store.query_catalog(params).await?;
-        let mut data = Vec::with_capacity(page.data.len());
-        for binding in page.data {
-            let mut agent_ref = binding.agent_ref;
-            let (definition, environment) = definitions
-                .remove(&(agent_ref.node_id.clone(), agent_ref.agent_id.clone()))
-                .filter(|(d, _)| d.conversation_session_id == binding.conversation_session_id)
-                .ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::Conflict,
-                        "Agent binding changed during catalog read.",
-                    )
-                })?;
-            let mut metadata = self
-                .agent_presentation(actor, environment.as_ref(), &agent_ref, None)
-                .await?;
-            if agent_ref.node_id == "embedded" {
-                if let Some(alias) = &alias {
-                    agent_ref.node_id = alias.clone();
-                }
-            }
-            if let Some(value) = &mut metadata {
-                value.agent_ref = agent_ref.clone();
-            }
-            data.push(AgentSummary {
-                activity: binding.activity,
-                conversation_session_id: binding.conversation_session_id,
-                agent_ref,
-                name: definition.name,
-                enabled: definition.enabled,
-                provider_kind: definition.provider_kind,
-                definition_revision: definition.definition_revision,
-                system: definition.system,
-                metadata,
-                available: definition.enabled && definition.provider_available,
-            });
-        }
-        let next_cursor = page
-            .next_cursor
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        let next_cursor = rows
+            .last()
+            .filter(|_| more)
+            .map(
+                |((std::cmp::Reverse(last_activity), node_id, agent_id), _)| AgentCatalogCursor {
+                    last_activity: *last_activity,
+                    node_id: node_id.clone(),
+                    agent_id: agent_id.clone(),
+                },
+            )
             .map(|cursor| {
                 serde_json::to_vec(&cursor)
                     .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
@@ -160,6 +196,7 @@ impl TalosService {
                     })
             })
             .transpose()?;
+        let data = rows.into_iter().map(|(_, row)| row).collect();
         Ok(AgentListResponse { data, next_cursor })
     }
 }

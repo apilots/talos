@@ -303,6 +303,13 @@ impl TalosService {
             }
             return Ok(None);
         };
+        Self::decode_presentation(target, v).map(Some)
+    }
+
+    pub(super) fn decode_presentation(
+        target: &AgentRef,
+        v: AgentPresentation,
+    ) -> TalosResult<AgentMetadata> {
         let avatar = if v.file_id.is_empty() {
             AgentAvatar::Preset {
                 shape: enum_value(v.shape)?,
@@ -315,14 +322,14 @@ impl TalosService {
             .model_selection
             .map(|m| decode_model_selection(Some(m)))
             .transpose()?;
-        Ok(Some(AgentMetadata {
+        Ok(AgentMetadata {
             agent_ref: target.clone(),
             avatar,
             model_selection,
             metadata_revision: v.revision,
             created_at: v.created_at,
             updated_at: v.updated_at,
-        }))
+        })
     }
     pub async fn delete_agent(
         &self,

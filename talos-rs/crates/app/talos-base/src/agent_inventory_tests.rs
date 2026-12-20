@@ -126,16 +126,12 @@ async fn await_inventory(catalog: &StorageAgentMetadataStore, node_id: &str, cou
                     },
                     node_id: Some(node_id.into()),
                     local_alias: None,
-                    matches: None,
-                    after: None,
-                    limit: 20,
                 })
                 .await
                 .unwrap();
             last = page
-                .data
                 .into_iter()
-                .map(|agent| agent.agent_ref.agent_id)
+                .map(|(_, agent)| agent.agent_id)
                 .collect::<Vec<_>>();
             if last.len() == count {
                 break;

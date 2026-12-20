@@ -121,6 +121,27 @@ message AgentPresentationRequest {
   AgentPresentation change = 3;
 }
 message AgentPresentationResult { AgentPresentation value = 1; }
+message CatalogBinding {
+  string agent_id = 1;
+  optional string conversation_session_id = 2;
+  optional uint64 generation = 3;
+  uint64 created_at = 4;
+}
+message CatalogQuery {
+  repeated CatalogBinding bindings = 1;
+  string search = 2;
+  uint32 limit = 3;
+  optional uint64 after_activity = 4;
+  string after_agent = 5;
+  // Comparison of the selected Computer against the cursor's Computer.
+  int32 node_order = 6;
+}
+message CatalogEntry {
+  AgentDefinitionObservation definition = 1;
+  AgentPresentation presentation = 2;
+  optional uint64 activity = 3;
+}
+message CatalogPage { repeated CatalogEntry entries = 1; }
 message SessionListKey {
   string session_id = 1;
   string agent_id = 2;
@@ -186,6 +207,7 @@ message EnvironmentCommand {
     HandoffBatch import_handoff = 215;
     SessionDisplayQuery list_session_displays = 216;
     ProjectListQuery list_project_details = 217;
+    CatalogQuery list_agent_catalog = 218;
   }
 }
 
@@ -219,5 +241,6 @@ message EnvironmentReply {
     HandoffReceipt import_handoff = 215;
     SessionDisplayPage list_session_displays = 216;
     ProjectDetailsList list_project_details = 217;
+    CatalogPage list_agent_catalog = 218;
   }
 }
