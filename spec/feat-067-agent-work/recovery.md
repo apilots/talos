@@ -44,7 +44,7 @@ Use a deterministic Harness, temporary SQLite stores and counters for Tool side 
 
 | ID | Scenario | Required evidence |
 | --- | --- | --- |
-| S1 · #292 | Discover and read across pages, including hidden or oversized messages and stale cursors | Only visible local primary Sessions and text, stable references, ≤10,000 serialized Tool bytes per page, no target mutation. |
+| S1 · #292 | Browse by project or ID, search by title, and read newest first across pages, including duplicate titles, hidden or oversized messages and stale cursors | Only visible local primary Sessions and text, stable references, ≤10,000 serialized Tool bytes per page, no target mutation. |
 | S2 · #292 | Exercise default Tool and client sends on embedded and standalone Workers | Same Worker path. Reject foreign accounts, cross-machine forwards, children, unproven bindings and invalid approval. Consume required approval once. |
 | S3 · #292 | Send to running and idle targets, then race a state change | Append to the running Turn or start one idle Turn. Return on acceptance before completion. Never answer pending actions or trigger automation. |
 | S4 · #292 | Simulate waiting, transient failure, recovery and permanent rejection with a test clock | First attempt plus at most three retries five seconds apart with one message ID. Stop on success or permanent failure. No deferred send after exhaustion, idle transition or restart. |

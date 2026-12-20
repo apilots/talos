@@ -186,7 +186,43 @@ async fn list_and_read_enforce_local_primary_scope_and_live_caller() {
             .collect::<Vec<_>>(),
         ["remote-workspace", "local", "source"]
     );
+    let filtered = invoke_list(
+        &registry,
+        ctx.clone(),
+        json!({"action":"list","sessionId":"local","projectId":"project","limit":1}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(filtered.data, [page.data[1].clone()]);
+    assert!(filtered.next_cursor.is_none());
+    assert!(invoke_list(
+        &registry,
+        ctx.clone(),
+        json!({"action":"search","query":".*"})
+    )
+    .await
+    .unwrap()
+    .data
+    .is_empty());
+    assert!(invoke_list(
+        &registry,
+        ctx.clone(),
+        json!({"action":"list","sessionId":"local","projectId":"other"})
+    )
+    .await
+    .unwrap()
+    .data
+    .is_empty());
     for target in ["bob", "absent", "child", "retired"] {
+        assert!(invoke_list(
+            &registry,
+            ctx.clone(),
+            json!({"action":"list","sessionId":target})
+        )
+        .await
+        .unwrap()
+        .data
+        .is_empty());
         let error = invoke_session::<talos_types::SessionToolReadResult>(
             &registry,
             ctx.clone(),
@@ -211,13 +247,13 @@ async fn list_and_read_enforce_local_primary_scope_and_live_caller() {
     let first = invoke_list(
         &registry,
         ctx.clone(),
-        json!({"action":"list","projectId":"project","limit":1}),
+        json!({"action":"search","projectId":"project","query":" titled ","limit":1}),
     )
     .await
     .unwrap();
     assert_eq!(first.data[0].session_id, "remote-workspace");
     let cursor = first.next_cursor.unwrap();
-    let next = json!({"action":"list","projectId":"project","cursor":cursor});
+    let next = json!({"action":"search","projectId":"project","query":"titled","cursor":cursor});
     let last = invoke_list(&registry, ctx.clone(), next.clone())
         .await
         .unwrap();
@@ -229,7 +265,18 @@ async fn list_and_read_enforce_local_primary_scope_and_live_caller() {
             caller_context(&registry, "local", "alice", "turn"),
             next.clone(),
         ),
-        (ctx, json!({"action":"list","cursor":cursor})),
+        (
+            ctx.clone(),
+            json!({"action":"list","cursor":cursor,"projectId":"project"}),
+        ),
+        (
+            ctx.clone(),
+            json!({"action":"search","cursor":cursor,"projectId":"project","query":"Session"}),
+        ),
+        (
+            ctx,
+            json!({"action":"search","cursor":cursor,"query":"titled"}),
+        ),
     ] {
         assert!(invoke_list(&registry, context, args)
             .await
@@ -338,6 +385,7 @@ async fn isolated_talos_worker_wires_session_tool_without_callbacks() {
         page.data,
         vec![talos_types::SessionToolListItem {
             session_id: "worker-s1".into(),
+            title: talos_types::DEFAULT_SESSION_TITLE.into(),
             has_active_turn: true,
         }]
     );

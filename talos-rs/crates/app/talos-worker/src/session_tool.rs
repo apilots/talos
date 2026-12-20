@@ -98,12 +98,14 @@ async fn list_sessions(
 ) -> TalosResult<SessionToolListResult> {
     if request
         .requested_project_id
-        .as_deref()
-        .is_some_and(|id| id.trim().is_empty())
+        .iter()
+        .chain(&request.requested_session_id)
+        .chain(&request.query)
+        .any(|value| value.trim().is_empty())
     {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
-            "Session list projectId cannot be empty.",
+            "Session filters cannot be empty.",
         ));
     }
     if request.limit == Some(0) {
@@ -120,12 +122,7 @@ async fn list_sessions(
     let caller_generation = running_caller(store, &request.caller, &request.user_id)
         .await?
         .generation;
-    let scope_hash = compute_scope_hash(
-        &request.user_id,
-        request.requested_project_id.as_deref(),
-        &request.caller.session_id,
-        caller_generation,
-    )?;
+    let scope_hash = compute_scope_hash(&request, caller_generation)?;
 
     let after = request
         .cursor
@@ -138,18 +135,21 @@ async fn list_sessions(
             scope: WorkerSessionScope {
                 user_id: request.user_id,
                 project_id: request.requested_project_id,
+                session_id: request.requested_session_id,
+                title: request.query,
             },
             after,
             limit,
         })
         .await?;
 
+    let count = page.entries.len();
     let mut result = SessionToolListResult {
-        data: Vec::with_capacity(page.entries.len()),
+        data: Vec::with_capacity(count),
         next_cursor: None,
     };
-    for (index, entry) in page.entries.iter().enumerate() {
-        let has_more_after = (index + 1 < page.entries.len()) || page.has_more;
+    for (index, entry) in page.entries.into_iter().enumerate() {
+        let has_more_after = index + 1 < count || page.has_more;
         let candidate_cursor = if has_more_after {
             Some(encode_cursor(
                 &scope_hash,
@@ -160,7 +160,8 @@ async fn list_sessions(
             None
         };
         result.data.push(SessionToolListItem {
-            session_id: entry.session_id.clone(),
+            session_id: entry.session_id,
+            title: entry.title,
             has_active_turn: entry.has_active_turn,
         });
         let previous = std::mem::replace(&mut result.next_cursor, candidate_cursor);
@@ -192,16 +193,16 @@ fn result_fits(candidate: &impl Serialize, max_output_bytes: usize) -> TalosResu
 }
 
 fn compute_scope_hash(
-    user_id: &str,
-    requested_project_id: Option<&str>,
-    caller_session_id: &str,
+    request: &SessionToolListRequest,
     caller_generation: u64,
 ) -> TalosResult<String> {
     let encoded = serde_json::to_vec(&(
-        "session-list-cursor-v1",
-        user_id,
-        requested_project_id,
-        caller_session_id,
+        "session-list-cursor-v2",
+        &request.user_id,
+        &request.requested_project_id,
+        &request.requested_session_id,
+        &request.query,
+        &request.caller.session_id,
         caller_generation,
     ))
     .map_err(|error| TalosError::internal_with_source("Encode Session cursor scope.", error))?;

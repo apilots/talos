@@ -9,7 +9,7 @@ fn schema_exposes_session_actions_with_strict_validation() {
     assert_eq!(schema["required"], json!(["action"]));
     assert_eq!(
         schema["properties"]["action"]["enum"],
-        json!(["list", "read", "send"])
+        json!(["list", "search", "read", "send"])
     );
     assert_eq!(schema["properties"]["limit"]["minimum"], 1);
     assert_eq!(
@@ -20,11 +20,19 @@ fn schema_exposes_session_actions_with_strict_validation() {
         schema["properties"]["cursor"]["type"],
         json!(["string", "null"])
     );
-    assert_eq!(schema["properties"]["sessionId"]["type"], "string");
+    assert_eq!(
+        schema["properties"]["sessionId"]["type"],
+        json!(["string", "null"])
+    );
+    assert_eq!(schema["properties"]["query"]["type"], "string");
+    assert!(schema["properties"].get("title").is_none());
     let send = json!({"action":"send","sessionId":"target","input":{"type":"text","text":"hello"}});
     for input in [
         send.clone(),
         json!({"action": "list"}),
+        json!({"action": "list", "sessionId":"s1"}),
+        json!({"action": "list", "sessionId":"s1", "projectId":"p1"}),
+        json!({"action": "search", "query":"substring","projectId":"p1","cursor":"c","limit":1}),
         json!({"action": "read", "sessionId": "s1"}),
         json!({
             "action": "read",
@@ -55,7 +63,17 @@ fn schema_exposes_session_actions_with_strict_validation() {
         json!({"action":"send","sessionId":"target","input":{"type":"forward","turn":{"sessionId":"source","turnId":""},"messageId":"m"}}),
         json!({"action":"send","sessionId":"target","input":{"type":"wake","ruleId":"forged"}}),
         json!({"action": "list", "userId": "bob"}),
-        json!({"action": "list", "sessionId": "s1"}),
+        json!({"action": "list", "sessionId": "  "}),
+        json!({"action": "list", "title": "T"}),
+        json!({"action": "list", "query": "T"}),
+        json!({"action": "search"}),
+        json!({"action": "search", "query":"  "}),
+        json!({"action": "search", "query":"T", "projectId":" "}),
+        json!({"action": "search", "query":"T", "sessionId":"s1"}),
+        json!({"action": "read", "title": "T"}),
+        json!({"action": "read", "title": "T", "sessionId": "s1"}),
+        json!({"action":"send","title":"T","input":{"type":"text","text":"hello"}}),
+        json!({"action":"send","sessionId":"target","title":"T","input":{"type":"text","text":"hello"}}),
         json!({"action": "list", "limit": 0}),
         json!({"action": "list", "projectId": "   "}),
         json!({"action": "read"}),

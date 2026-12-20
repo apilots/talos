@@ -16,6 +16,19 @@ use serde::{Deserialize, Serialize};
 pub enum SessionToolAction {
     List {
         #[serde(default)]
+        #[schemars(rename = "sessionId")]
+        session_id: Option<String>,
+        #[serde(default)]
+        #[schemars(rename = "projectId")]
+        project_id: Option<String>,
+        #[serde(default)]
+        cursor: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    Search {
+        query: String,
+        #[serde(default)]
         #[schemars(rename = "projectId")]
         project_id: Option<String>,
         #[serde(default)]
@@ -44,7 +57,10 @@ pub struct SessionToolListRequest {
     pub caller: AgentCaller,
     pub max_output_bytes: usize,
     pub user_id: String,
+    pub requested_session_id: Option<String>,
     pub requested_project_id: Option<String>,
+    /// Present only for search, which matches a literal title substring.
+    pub query: Option<String>,
     pub cursor: Option<String>,
     pub limit: Option<usize>,
 }
@@ -54,6 +70,7 @@ pub struct SessionToolListRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionToolListItem {
     pub session_id: String,
+    pub title: String,
     pub has_active_turn: bool,
 }
 

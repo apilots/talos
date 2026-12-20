@@ -1,7 +1,7 @@
 //! Worker-local Session discovery over persisted execution scope metadata.
 use agent_protocol::AgentSessionContext;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::SessionTreeIdentity;
+use talos_types::{SessionTreeIdentity, DEFAULT_SESSION_TITLE};
 
 use super::{database_error, decode, WorkerExecutionStore};
 
@@ -18,6 +18,8 @@ pub(crate) struct StoredSessionScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerSessionScope {
     pub user_id: String,
+    pub session_id: Option<String>,
+    pub title: Option<String>,
     /// None lists all projects and unassigned Sessions for this account.
     pub project_id: Option<String>,
 }
@@ -38,6 +40,7 @@ pub struct WorkerSessionListQuery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerPrimarySessionEntry {
     pub session_id: String,
+    pub title: String,
     pub has_active_turn: bool,
     pub last_activity: i64,
 }
@@ -217,12 +220,12 @@ impl WorkerExecutionStore {
         &self,
         query: &WorkerSessionListQuery,
     ) -> TalosResult<WorkerPrimarySessionPage> {
-        if query.scope.user_id.trim().is_empty()
-            || query
-                .scope
-                .project_id
-                .as_deref()
-                .is_some_and(|id| id.trim().is_empty())
+        let scope = &query.scope;
+        if scope.user_id.trim().is_empty()
+            || [&scope.project_id, &scope.session_id, &scope.title]
+                .into_iter()
+                .flatten()
+                .any(|value| value.trim().is_empty())
         {
             return Err(TalosError::authorization_denied());
         }
@@ -235,17 +238,19 @@ impl WorkerExecutionStore {
             }
         }
         let limit = query.limit.clamp(1, MAX_LIST_LIMIT);
-        let project_id = query.scope.project_id.as_deref();
-        let after_session_id = query
-            .after
-            .as_ref()
-            .map(|cursor| cursor.session_id.as_str());
-        let after_last_activity = query.after.as_ref().map(|cursor| cursor.last_activity);
-
-        let rows: Vec<(String, bool, i64)> = sqlx::query_as(
+        // The product takes the first successful proposal in this generation.
+        // Legacy bindings have no activity timestamp. Use the latest admitted
+        // input's creation time without opening any execution log.
+        let rows: Vec<(String, bool, i64, String)> = sqlx::query_as(
             "WITH candidates AS MATERIALIZED (
-                SELECT s.session_id, s.active_turn_id,
-                       COALESCE(json_extract(s.binding_json, '$._execution_scope.last_activity'), 0) AS last_activity,
+                SELECT s.session_id, s.generation, s.active_turn_id,
+                       COALESCE(json_extract(s.binding_json, '$._execution_scope.last_activity'),
+                           json_extract((
+                               SELECT a.request_json FROM turn_admissions a
+                               WHERE a.session_id = s.session_id AND a.generation = s.generation
+                                 AND json_extract(a.request_json, '$.type') IN ('run', 'input')
+                               ORDER BY a.first_offset DESC LIMIT 1
+                           ), '$.params.input.createdAt'), 0) AS last_activity,
                        COALESCE(json_extract(s.binding_json, '$._execution_scope'), (
                            SELECT CASE json_extract(a.request_json, '$.type')
                                WHEN 'run' THEN json_extract(a.request_json, '$.params.context')
@@ -259,21 +264,38 @@ impl WorkerExecutionStore {
                 FROM sessions s
                 WHERE s.retired = 0
                   AND json_extract(s.binding_json, '$.session_id') = s.session_id
-                  AND json_extract(s.binding_json, '$.workspace.user_id') = ?
+                  AND json_extract(s.binding_json, '$.workspace.user_id') = ?1
+                  AND (?2 IS NULL OR s.session_id = ?2)
+            ), primary_sessions AS (
+                SELECT session_id, active_turn_id IS NOT NULL AS active, last_activity,
+                       COALESCE((
+                           SELECT json_extract(t.result_json, '$.outcome.title')
+                           FROM session_title_results t
+                           WHERE t.session_id = c.session_id AND t.generation = c.generation
+                             AND json_extract(t.result_json, '$.outcome.type') = 'generated'
+                           ORDER BY t.rowid LIMIT 1
+                       ), ?3) AS title
+                FROM candidates c
+                WHERE json_extract(scope, '$.tree_identity.type') = 'primary'
+                  AND (?4 IS NULL OR json_extract(scope, '$.project_id') = ?4)
             )
-            SELECT session_id, active_turn_id IS NOT NULL, last_activity FROM candidates
-            WHERE json_extract(scope, '$.tree_identity.type') = 'primary'
-              AND (? IS NULL OR json_extract(scope, '$.project_id') = ?)
-              AND (? IS NULL OR last_activity < ? OR (last_activity = ? AND session_id > ?))
-            ORDER BY last_activity DESC, session_id ASC LIMIT ?",
+            SELECT session_id, active, last_activity, title FROM primary_sessions
+            WHERE (?5 IS NULL OR instr(lower(title), lower(?5)) > 0)
+              AND (?6 IS NULL OR last_activity < ?6 OR (last_activity = ?6 AND session_id > ?7))
+            ORDER BY last_activity DESC, session_id ASC LIMIT ?8",
         )
-        .bind(&query.scope.user_id)
-        .bind(project_id)
-        .bind(project_id)
-        .bind(after_session_id)
-        .bind(after_last_activity)
-        .bind(after_last_activity)
-        .bind(after_session_id)
+        .bind(&scope.user_id)
+        .bind(scope.session_id.as_deref())
+        .bind(DEFAULT_SESSION_TITLE)
+        .bind(scope.project_id.as_deref())
+        .bind(scope.title.as_deref())
+        .bind(query.after.as_ref().map(|cursor| cursor.last_activity))
+        .bind(
+            query
+                .after
+                .as_ref()
+                .map(|cursor| cursor.session_id.as_str()),
+        )
         .bind((limit + 1) as i64)
         .fetch_all(&self.pool)
         .await
@@ -284,7 +306,8 @@ impl WorkerExecutionStore {
             .into_iter()
             .take(limit)
             .map(
-                |(session_id, has_active_turn, last_activity)| WorkerPrimarySessionEntry {
+                |(session_id, has_active_turn, last_activity, title)| WorkerPrimarySessionEntry {
+                    title,
                     session_id,
                     has_active_turn,
                     last_activity,

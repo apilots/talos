@@ -20,9 +20,10 @@ async fn start(
         session_id: name.into(),
         ..session()
     };
-    let AgentExecutionCommand::Input { params } = command() else {
+    let AgentExecutionCommand::Input { mut params } = command() else {
         unreachable!()
     };
+    params.input.created_at = at;
     let run = AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
             session_input: None,
@@ -62,6 +63,8 @@ fn project_query() -> WorkerSessionListQuery {
     WorkerSessionListQuery {
         scope: WorkerSessionScope {
             user_id: "alice".into(),
+            session_id: None,
+            title: None,
             project_id: Some("project".into()),
         },
         after: None,
@@ -88,6 +91,7 @@ async fn filters_before_paging_and_breaks_activity_ties_by_id() {
             page.entries,
             [WorkerPrimarySessionEntry {
                 session_id: id.into(),
+                title: DEFAULT_SESSION_TITLE.into(),
                 last_activity: activity,
                 has_active_turn: true
             }]
@@ -97,6 +101,28 @@ async fn filters_before_paging_and_breaks_activity_ties_by_id() {
             session_id: id.into(),
         });
     }
+    query.after = None;
+    query.scope.session_id = Some("c".into());
+    let page = store.list_primary_sessions(&query).await.unwrap();
+    assert_eq!(page.entries[0].session_id, "c");
+    assert!(!page.has_more);
+    query.scope.session_id = Some("other".into());
+    assert!(store
+        .list_primary_sessions(&query)
+        .await
+        .unwrap()
+        .entries
+        .is_empty());
+    // Legacy Sessions sort by admission time, not an all-zero timestamp.
+    sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._execution_scope')")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let mut query = project_query();
+    query.scope.title = Some("untitled".into());
+    let page = store.list_primary_sessions(&query).await.unwrap();
+    assert_eq!(page.entries[0].last_activity, 50);
+    assert!(page.has_more);
 }
 
 #[tokio::test]
@@ -126,7 +152,36 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
         )
         .await
         .unwrap();
+    store
+        .save_session_title(
+            &agent_protocol::AgentSessionTitleParams {
+                session: source.clone(),
+                identity: AgentTurnRef::new("source", "turn"),
+                mode: agent_protocol::AgentSessionTitleMode::Generate,
+            },
+            &agent_protocol::AgentSessionTitleResult {
+                outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
+                    title: "Build 中文%_".into(),
+                },
+                model_usage: None,
+            },
+        )
+        .await
+        .unwrap();
     let page = store.list_primary_sessions(&project_query()).await.unwrap();
+    assert_eq!(page.entries[0].title, "Build 中文%_");
+    let mut query = project_query();
+    query.scope.session_id = Some("source".into());
+    for (term, matches) in [
+        ("iLD 中", true),
+        ("文%_", true),
+        ("B%d", false),
+        ("Bu_ld", false),
+    ] {
+        query.scope.title = Some(term.into());
+        let results = store.list_primary_sessions(&query).await.unwrap();
+        assert_eq!(!results.entries.is_empty(), matches);
+    }
     assert_eq!(page.entries[0].last_activity, 10);
     assert!(!page.entries[0].has_active_turn);
 
@@ -145,6 +200,12 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
         .fork_session_history(&source, &fork, "turn", async { Ok(()) })
         .await
         .unwrap();
+    sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._execution_scope') WHERE session_id='fork'")
+        .execute(&store.pool).await.unwrap();
+    let mut query = project_query();
+    query.scope.session_id = Some("fork".into());
+    let fork_page = store.list_primary_sessions(&query).await.unwrap();
+    assert_eq!(fork_page.entries[0].last_activity, 10);
     store.clear(&source, 0).await.unwrap();
     store.clear(&fork, 0).await.unwrap();
     store.clear(&source, 1).await.unwrap();
@@ -167,6 +228,10 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
     let mut query = project_query();
     query.limit = 10;
     let page = reopened.list_primary_sessions(&query).await.unwrap();
+    assert!(page
+        .entries
+        .iter()
+        .all(|entry| entry.title == DEFAULT_SESSION_TITLE));
     assert_eq!(
         page.entries
             .iter()

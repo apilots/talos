@@ -12,7 +12,9 @@ External policy allows, denies or requests confirmation. Bind any approval to th
 
 ## Discovery and history
 
-- `list` pages local Sessions across projects and workspaces. Apply ownership, visibility and optional project filters before limiting results. Include unassigned Sessions by default. Return Session IDs and active Turn indicators.
+- `list` browses recently active primary Sessions. Optionally restrict the results by exact `projectId`, exact `sessionId` or both. Include unassigned Sessions by default.
+- `search` finds Sessions by a required nonblank `query` in the Worker title, optionally restricted by `projectId`. Match a literal substring with ASCII case folding. Return all matching Sessions even when titles coincide.
+- Both actions apply scope and filters before pagination. Sort by recent activity descending, breaking ties by Session ID. Return `sessionId`, `title` and `hasActiveTurn`. Keep cursors bound to the action and its filters. Use the exact Session ID for both `read` and `send`.
 - `read` pages canonical user and visible Agent text from completed Turns, newest message first both within and across Turns. Pass `nextCursor` as `cursor` for older messages from the same snapshot. Include message and Turn references. Report active state separately. Omit reasoning, Tool arguments and hidden context. Never mark read, mutate or start the target.
 - Bind cursors to caller, generation and query scope. For history include the target generation, high-water mark and position within the Turn. Recheck every page. Fit the serialized Tool result within 10,000 bytes, preserving IDs and cursor continuity. Mark shortened text as truncated.
 
