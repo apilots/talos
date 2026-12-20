@@ -397,17 +397,24 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
         "input": {"content": [{"type": "text", "text": "Invalid binding must not wake Talo"}]},
     })
     assert invalid_start.get("error", {}).get("code") == "invalidRequest", invalid_start
-    retry = http(base + "/v1/turns/retry", {
+    retry_payload = {
         "sessionId": session, "clientMessageId": "invalid-retry",
-        "retryOfMessageId": "missing-message",
-        "input": {"content": [{"type": "text", "text": "Invalid retry must not wake Talo"}]},
-    })
-    assert retry.get("error", {}).get("code") == "retrySourceMismatch", retry
+        "input": {"content": [{"type": "text", "text": "Invalid retry must not create a Turn"}]},
+    }
+    malformed = http(base + "/v1/turns/retry", {**retry_payload, "retryOfMessageId": ""})
+    assert malformed.get("error", {}).get("code") == "invalidRequest", malformed
     assert phase(base, "sleeping")["generation"] == sleeping["generation"]
-    evidence.append({"case": "turn-command-validation", "replayedOriginalTurn": True, "invalidCommandsStayedAsleep": True})
-    print("PASS accepted Turn replays and invalid commands are rejected without waking Talo", flush=True)
-    http(faults + "/fault/drop")
+    evidence.append({"case": "turn-command-validation", "replayedOriginalTurn": True, "invalidBindingsStayedAsleep": True})
+    print("PASS accepted Turn replays and malformed commands are rejected without waking Talo", flush=True)
+
+    # Only the Worker journal can validate an opaque source ID. Wake must not admit a missing source.
+    retry = http(base + "/v1/turns/retry", {**retry_payload, "retryOfMessageId": "missing-message"})
+    assert retry.get("error", {}).get("code") == "retrySourceMismatch", retry
     history = base + f"/v1/sessions/{session}/history"
+    original = data(http(history))["data"]
+    assert len(original) == 1
+    sleeping = wait(lambda: phase(base, "sleeping"), "idle sleep after retry validation", seconds=65)
+    http(faults + "/fault/drop")
     add_payload = {
         "sessionId": session,
         "input": {"content": [{"type": "text", "text": "Talo queued Turn after delayed registration"}]},
@@ -425,7 +432,7 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
             wait(lambda: phase(base, "waitingForRegistration"), "queued Turn starts Wake")
             time.sleep(5)
             assert not pending.done(), "Add succeeded before Worker acknowledgement"
-            assert len(data(http(history))["data"]) == 1
+            assert http(history).get("error", {}).get("code") == "serviceUnavailable"
         finally:
             http(faults + "/fault/restore")
         pending.result(timeout=60)
@@ -434,7 +441,8 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
         turns = data(http(history))["data"]
         return turns if len(turns) == 2 and all(turn["result"]["status"] == "completed" for turn in turns) else None
 
-    wait(queued_turn_completed, "queued Turn dispatches after delayed registration", seconds=45)
+    turns = wait(queued_turn_completed, "queued Turn dispatches after delayed registration", seconds=45)
+    assert turns[:1] == original
     assert not data(http(base + "/v1/message-queue/list", {"sessionId": session}))["messages"]
     evidence.append({"case": "queued-wake", "workerAcknowledged": True, "completedTurns": 1})
     print("PASS queued User Turn waits for Worker acknowledgement and dispatches once after registration", flush=True)
