@@ -397,9 +397,7 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionHistoryRequest,
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        let (_, events) = self
-            .prepare_history_read(actor, &request.session_id)
-            .await?;
+        let events = self.history_reader(actor, &request.session_id).await?;
         SessionHistoryService::new(events.event_service().clone())
             .read_sorted(
                 &request.session_id,
@@ -415,9 +413,8 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        self.prepare_history_read(actor, session_id)
+        self.history_reader(actor, session_id)
             .await?
-            .1
             .event_service()
             .read_active_turn(session_id)
             .await

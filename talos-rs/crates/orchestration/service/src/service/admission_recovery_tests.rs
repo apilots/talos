@@ -56,10 +56,21 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
 
 #[tokio::test]
 async fn unavailable_worker_cannot_serve_projected_timeline_or_active_turn() {
-    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateUnavailable).await;
-    let actor = Actor::regular("member-user");
+    // Make the actual timeline API unavailable as well as the execution state RPC.
+    let config = configured_test_config();
+    let worker =
+        talos_worker::manager::Manager::new(Arc::new(std::sync::RwLock::new(config.clone())), None);
+    let (service, store) = test_application_with_environment(
+        TestAgentExecution::fixture(TestAgentExecutionMode::WorkerStateUnavailable),
+        Arc::new(TestAgentCoordinator {}),
+        config,
+        Some(Arc::new(worker)),
+    )
+    .await;
     let id = "offline-history";
-    service.create_http_session(&actor, id).await.unwrap();
+    let binding = crate::test_support::test_session_record(id);
+    let actor = Actor::regular(&binding.user_id);
+    store.insert_session_record(&binding).await.unwrap();
     let error = service.get_active_turn(&actor, id).await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
     let error = service
@@ -74,4 +85,33 @@ async fn unavailable_worker_cannot_serve_projected_timeline_or_active_turn() {
         .await
         .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+}
+
+#[tokio::test]
+async fn concurrent_snapshots_do_not_wait_for_execution_reconciliation() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateBlocked).await;
+    let actor = Actor::regular("member-user");
+    let id = "concurrent-snapshots";
+    service.create_http_session(&actor, id).await.unwrap();
+    let (info, active, history) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::try_join!(
+            service.get_session(&actor, id),
+            service.get_active_turn(&actor, id),
+            service.get_session_history(
+                &actor,
+                talos_types::SessionHistoryRequest {
+                    session_id: id.into(),
+                    cursor: None,
+                    limit: None,
+                    sort: None,
+                }
+            ),
+        )
+    })
+    .await
+    .expect("snapshot reads must not start delivery")
+    .unwrap();
+    assert_eq!(info.id, id);
+    assert!(active.active_turn.is_none());
+    assert!(history.data.is_empty());
 }

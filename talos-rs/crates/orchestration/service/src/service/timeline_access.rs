@@ -1,4 +1,4 @@
-//! Product Timeline reads and cursor materialization share the original Service.
+//! Authorized Worker snapshots and live timeline observation.
 use super::TalosService;
 use crate::timeline::TimelineEventId;
 use crate::timeline::TimelineSubscribeCommand;
@@ -21,7 +21,7 @@ impl TalosService {
         request: SubscribeTimelineRequest,
     ) -> ServiceResult<TimelineSubscription> {
         let (session, events) = self
-            .prepare_history_read(actor, &request.session_id)
+            .prepare_timeline_observation(actor, &request.session_id)
             .await?;
         let after_event_id = parse_timeline_event_id(request.since_event_id)?;
         let command = TimelineSubscribeCommand {
@@ -52,7 +52,20 @@ impl TalosService {
         Ok(subscription)
     }
 
-    pub(super) async fn prepare_history_read(
+    // Opening a page must not claim ownership, replay accounting or start automation.
+    pub(super) async fn history_reader(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> ServiceResult<crate::timeline::TimelineSubscriptionService> {
+        let session = self.access.load_history_session(actor, session_id).await?;
+        self.sessions.ensure_execution_supported(session_id).await?;
+        self.sessions.ensure_session_source(&session).await?;
+        let scope = self.sessions.build_agent_session_context(&session).await?;
+        Ok(self.events.for_session(&self.sessions.coordinator, scope))
+    }
+
+    async fn prepare_timeline_observation(
         &self,
         actor: &Actor,
         session_id: &str,
@@ -112,7 +125,7 @@ impl TalosService {
         request: RecoverTimelineRequest,
     ) -> ServiceResult<talos_agent_api::RecoverTimelineResponse> {
         let (_, events) = self
-            .prepare_history_read(actor, &request.session_id)
+            .prepare_timeline_observation(actor, &request.session_id)
             .await?;
         let after_event_id = parse_timeline_event_id(request.after_event_id)?;
         events
