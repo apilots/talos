@@ -52,18 +52,32 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         };
         let publication = plugins.try_begin_publication().unwrap();
         let config = configured_test_config();
+        let environment_journal = Arc::new(
+            talos_agent_store::WorkerExecutionStore::open(&root.path().join("worker.sqlite"))
+                .await
+                .unwrap(),
+        );
         let environment = Arc::new(
             talos_worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(root.path().to_path_buf()),
             )
+            .with_execution_history(environment_journal.clone())
+            .with_worktrees(Arc::new(
+                talos_worker::workspace::WorkerWorktreeService::new(
+                    environment_journal.clone(),
+                    config.talos_paths().talos_home.clone(),
+                ),
+            ))
             .with_plugin_manager(plugins),
         );
-        let (service, store) = test_application_with_environment(
+        let (service, store, journal) = test_application_with_worker_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(crate::test_support::NoopAgentCoordinator),
             config,
             Some(environment),
+            Arc::new(SqliteStorage::new(":memory:").await.unwrap()),
+            None,
         )
         .await;
         let actor = Actor::regular("member-user");
@@ -79,7 +93,27 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
             1,
         )
         .unwrap();
-        crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
+        let events = crate::test_support::canonical_user_admission(identity, message, 1, true);
+        seed_worker_fixture(&service, &store, &journal, events.clone(), None).await;
+        let record = service
+            .sessions
+            .load_record("blocked")
+            .await
+            .unwrap()
+            .unwrap();
+        let context = service
+            .sessions
+            .build_agent_context(&record, events[0].identity.clone())
+            .await
+            .unwrap();
+        crate::test_worker::seed_journal(
+            &environment_journal,
+            async { context },
+            events,
+            None,
+            None,
+        )
+        .await;
         for _ in 0..4 {
             let result = match &update {
                 Some(request) => service
