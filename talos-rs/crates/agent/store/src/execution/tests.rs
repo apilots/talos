@@ -22,7 +22,7 @@ async fn admit(store: &WorkerExecutionStore) {
         .unwrap();
 }
 
-async fn admitted_store() -> (tempfile::TempDir, WorkerExecutionStore) {
+pub(super) async fn admitted_store() -> (tempfile::TempDir, WorkerExecutionStore) {
     let directory = tempfile::tempdir().unwrap();
     let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
@@ -754,6 +754,3 @@ mod runtime_lease;
 
 #[path = "fork_tests.rs"]
 mod fork;
-
-#[path = "handoff_tests.rs"]
-mod handoff;

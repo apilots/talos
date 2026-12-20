@@ -124,3 +124,7 @@ impl WorkerExecutionStore {
         .await
     }
 }
+
+#[cfg(test)]
+#[path = "handoff_tests.rs"]
+mod tests;
