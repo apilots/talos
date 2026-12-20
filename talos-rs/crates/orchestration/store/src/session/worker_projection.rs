@@ -1,7 +1,5 @@
 //! Product projections of committed Worker facts, with one transactional source cursor.
-use super::agent_execution::record::{
-    load_active_turn, parse_event_record, write_event, VISIBLE_EVENT_COLUMNS,
-};
+use super::agent_execution::record::{load_active_turn, write_event};
 use super::{AgentActiveTurnRecord, AgentEventRecord, DatabaseSessionStore};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionSettlement, AgentSessionEventCursor,
@@ -106,9 +104,11 @@ pub(super) async fn project(
     let (generation, current, fork_cutoff) = projection_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
     for fact in &params.page.events {
-        let previous = tx.query("SELECT product_event_seq,event_fingerprint,settlement_json,execution_model_json,execution_purpose FROM worker_event_projection WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&params.session_id, &generation.to_string(), &fact.cursor.offset.to_string()]).await?;
+        let previous = tx.query("SELECT event_fingerprint FROM worker_event_projection WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&params.session_id, &generation.to_string(), &fact.cursor.offset.to_string()]).await?;
         if let Some(row) = previous.first() {
-            validate_replayed_fact(tx.as_mut(), row, fact, &fingerprint(fact)?).await?;
+            if row.get_string("event_fingerprint").as_deref() != Some(&fingerprint(fact)?) {
+                return Err(conflict("An already committed Worker event changed"));
+            }
             continue;
         }
         if fact.cursor.offset <= current {
@@ -184,65 +184,6 @@ async fn map_event(
     Ok(())
 }
 
-/// Waiting receipts compare public facts after private references leave the wire.
-/// Other source envelopes retain their original immutable fingerprint, including
-/// provenance that a product may later augment independently.
-async fn validate_replayed_fact(
-    tx: &mut dyn StorageTransaction,
-    mapping: &talos_storage::Row,
-    fact: &AgentCommittedEvent,
-    digest: &str,
-) -> TalosResult<()> {
-    let matches = mapping.get_string("event_fingerprint").as_deref() == Some(digest);
-    if !matches!(fact.event.payload, AgentEventPayload::WaitingForInput(_))
-        || mapping
-            .get_string("settlement_json")
-            .is_none_or(|value| value == "null")
-    {
-        return if matches {
-            Ok(())
-        } else {
-            Err(conflict("An already committed Worker event changed"))
-        };
-    }
-    let product_seq = mapping.req_i64("product_event_seq", PROJECTION_CORRUPT)?;
-    let sql = format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM agent_events WHERE event_seq=?");
-    let record = tx
-        .query_opt(&sql, &[&product_seq.to_string()])
-        .await?
-        .as_ref()
-        .ok_or_else(corrupt)
-        .and_then(parse_event_record)?;
-    let saved = AgentCommittedEvent {
-        cursor: fact.cursor.clone(),
-        event: record.event,
-        settlement: mapping
-            .opt_json_col::<Option<AgentExecutionSettlement>>("settlement_json", PROJECTION_LABEL)?
-            .flatten(),
-        command: None,
-        execution_model: mapping
-            .opt_json_col::<Option<talos_types::ModelRef>>(
-                "execution_model_json",
-                PROJECTION_LABEL,
-            )?
-            .flatten(),
-        execution_purpose: mapping.json_col("execution_purpose", PROJECTION_LABEL)?,
-        history_supplement: None,
-        automation_input: None,
-    };
-    if fingerprint(&saved)? != digest {
-        return Err(conflict("An already committed Worker event changed"));
-    }
-    // Once the canonical replay matches, remove the last private-format receipt.
-    tx.execute("UPDATE worker_event_projection SET event_fingerprint=?,settlement_json=NULL WHERE product_event_seq=?", &[digest,&product_seq.to_string()]).await?;
-    tx.execute(
-        "UPDATE agent_events SET payload_json='null' WHERE event_seq=?",
-        &[&product_seq.to_string()],
-    )
-    .await?;
-    Ok(())
-}
-
 async fn projection_state(
     tx: &mut dyn StorageTransaction,
     params: &WorkerProjectionParams,
@@ -305,26 +246,6 @@ async fn project_event(
     fact: &AgentCommittedEvent,
 ) -> TalosResult<AgentEventRecord> {
     let event = &fact.event;
-    let sql = format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?");
-    let row = tx
-        .query_opt(
-            &sql,
-            &[
-                &event.identity.session_id,
-                &event.identity.turn_id,
-                &event.sequence.to_string(),
-            ],
-        )
-        .await?;
-    if let Some(row) = row {
-        let previous = parse_event_record(&row)?;
-        if previous.event != *event {
-            return Err(conflict(
-                "Product event differs from its authoritative Worker fact",
-            ));
-        }
-        return Ok(previous);
-    }
     // Projection validates this Session in the same transaction.
     // Its current generation excludes the orphan-history branch of the visibility view.
     let rows = tx
@@ -344,24 +265,14 @@ async fn project_event(
     if event.sequence != (tail as u64).saturating_add(1) {
         return Err(conflict("Worker Turn event sequence has a gap"));
     }
-    let active = load_active_turn(tx, &event.identity.session_id).await?;
-    if tail == 0 {
-        if !matches!(event.payload, AgentEventPayload::TurnStarted(_)) || active.is_some() {
-            return Err(conflict(
-                "A Worker Turn must start after the previous Turn settles",
-            ));
-        }
-    } else if active
-        .as_ref()
-        .is_none_or(|active| active.identity != event.identity)
-    {
-        return Err(conflict("Worker event does not match the active Turn"));
+    if (tail == 0) != matches!(event.payload, AgentEventPayload::TurnStarted(_)) {
+        return Err(conflict("Worker Turn has an invalid start boundary"));
     }
     let record = write_event(tx, event).await?;
     if event.payload.is_terminal() {
         tx.execute(
-            "DELETE FROM agent_active_turns WHERE session_id=? AND turn_id=?",
-            &[&event.identity.session_id, &event.identity.turn_id],
+            "DELETE FROM agent_active_turns WHERE session_id=?",
+            &[&event.identity.session_id],
         )
         .await?;
     } else {
@@ -377,7 +288,7 @@ async fn project_event(
             }
             _ => "",
         };
-        tx.execute("INSERT INTO agent_active_turns(session_id,turn_id,initial_message_id,state,current_action_id,last_event_seq,updated_at) VALUES (?,?,NULLIF(?,''),?,NULLIF(?,''),?,?) ON CONFLICT(session_id) DO UPDATE SET state=excluded.state,current_action_id=excluded.current_action_id,last_event_seq=excluded.last_event_seq,updated_at=excluded.updated_at,initial_message_id=COALESCE(agent_active_turns.initial_message_id,excluded.initial_message_id)", &[&event.identity.session_id,&event.identity.turn_id,message_id,state,action_id,&record.event_seq.to_string(),&record.persisted_at.to_string()]).await?;
+        tx.execute("INSERT INTO agent_active_turns(session_id,turn_id,initial_message_id,state,current_action_id,last_event_seq,updated_at) VALUES (?,?,NULLIF(?,''),?,NULLIF(?,''),?,?) ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id,state=excluded.state,current_action_id=excluded.current_action_id,last_event_seq=excluded.last_event_seq,updated_at=excluded.updated_at,initial_message_id=CASE WHEN agent_active_turns.turn_id=excluded.turn_id THEN COALESCE(agent_active_turns.initial_message_id,excluded.initial_message_id) ELSE excluded.initial_message_id END,cancellation_request_id=NULL", &[&event.identity.session_id,&event.identity.turn_id,message_id,state,action_id,&record.event_seq.to_string(),&record.persisted_at.to_string()]).await?;
     }
     Ok(record)
 }

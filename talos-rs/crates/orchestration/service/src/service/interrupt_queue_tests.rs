@@ -201,9 +201,9 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
             .is_empty(),
         "interrupt must consume the durable settlement without a later reconciliation"
     );
-    let events = store.list_agent_turn_events(&identity, 32).await.unwrap();
+    let events = journal.turn_events(&identity).await.unwrap();
     assert!(matches!(
-        events.last().map(|record| &record.event.payload),
+        events.last().map(|event| &event.payload),
         Some(talos_agent_api::AgentEventPayload::TurnFailed(failed))
             if failed.error.code == talos_error::ErrorCode::Cancelled
     ));

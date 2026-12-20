@@ -73,7 +73,7 @@ impl SessionService {
                 request.clone(),
             )
             .await?;
-        if saved.settings != request.settings {
+        if saved.statistics.is_none() || saved.settings != request.settings {
             return Err(TalosError::new(
                 talos_error::ErrorCode::Conflict,
                 "Session settings already exist on this Computer.",
@@ -125,7 +125,9 @@ impl SessionService {
                 },
             )
             .await?;
-        if record.conf.model_selection.is_some() && display.settings.is_none() {
+        if display.statistics.is_none()
+            || (record.conf.model_selection.is_some() && display.settings.is_none())
+        {
             return Err(TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
                 "Computer does not support Session settings.",

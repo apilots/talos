@@ -340,7 +340,7 @@ async fn requested_branch_placement_updates_the_session_checkout_on_send() {
         .await
         .unwrap()
         .is_none());
-    let (notices, starts_with_notice) = git_timeline(&service, &record.id).await;
+    let (notices, starts_with_notice) = git_timeline(&service, &actor, &record.id).await;
     assert!(matches!(notices.as_slice(), [
         talos_agent_api::GitPlacementStatus::Started,
         talos_agent_api::GitPlacementStatus::Succeeded { branch, checkout: None },
@@ -382,7 +382,7 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
         git(&repository, &["branch", "--show-current"]).trim(),
         "main"
     );
-    let (notices, _) = git_timeline(&service, session_id).await;
+    let (notices, _) = git_timeline(&service, &actor, session_id).await;
     assert!(matches!(
         notices.as_slice(),
         [
@@ -476,7 +476,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
                 .count(),
             2
         );
-        let (notices, _) = git_timeline(&service, session_id).await;
+        let (notices, _) = git_timeline(&service, &actor, session_id).await;
         assert!(matches!(notices.as_slice(), [
         GitPlacementStatus::Started,
         GitPlacementStatus::Succeeded { checkout: Some(path), .. },
@@ -542,17 +542,30 @@ async fn failed_execution_replays_the_committed_worktree_without_allocating_anot
             .count(),
         2
     );
-    assert_eq!(git_timeline(&service, &request.session_id).await.0.len(), 2);
+    assert_eq!(
+        git_timeline(&service, &actor, &request.session_id)
+            .await
+            .0
+            .len(),
+        2
+    );
 }
 
 async fn git_timeline(
     service: &TalosService,
+    actor: &Actor,
     session_id: &str,
 ) -> (Vec<talos_agent_api::GitPlacementStatus>, bool) {
     use talos_agent_api::{SystemNoticeContent, TimelineEventPayload};
     let recovery = service
-        .events
-        .recover_timeline(session_id, None, 32)
+        .recover_timeline(
+            actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: session_id.into(),
+                after_event_id: None,
+                replay_limit: Some(32),
+            },
+        )
         .await
         .unwrap();
     let starts_with_notice = recovery
@@ -669,7 +682,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
         b"# Uncommitted old worktree"
     );
     let branch = git(&binding.checkout_root, &["branch", "--show-current"]);
-    let (notices, _) = git_timeline(&service, session_id).await;
+    let (notices, _) = git_timeline(&service, &actor, session_id).await;
     assert!(matches!(notices.as_slice(), [
         talos_agent_api::GitPlacementStatus::Started,
         talos_agent_api::GitPlacementStatus::Succeeded { branch: published, checkout: Some(path) },

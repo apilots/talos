@@ -144,25 +144,24 @@ fn session_record() -> SessionRecord {
 }
 
 #[tokio::test]
-async fn failed_initial_admission_rolls_back_its_event_batch() {
+async fn committed_worker_admission_replaces_a_stale_active_index() {
     let store = store().await;
     store.admit_turn().await;
-
-    let second_identity = AgentTurnRef::new("session-1", "turn-2");
-    assert!(store
+    let commit = store
         .project_test_events(TestWorkerEvents::new(admission_for(
             "session-1",
             "turn-2",
-            "message-2"
+            "message-2",
         )))
         .await
-        .is_err());
-
-    assert!(store
-        .list_agent_turn_events(&second_identity, 10)
-        .await
-        .unwrap()
-        .is_empty());
+        .unwrap();
+    let active = commit.active_turn.unwrap();
+    assert_eq!(active.identity, AgentTurnRef::new("session-1", "turn-2"));
+    assert_eq!(active.initial_message_id.as_deref(), Some("message-2"));
+    assert_eq!(
+        active.last_event_seq,
+        commit.events.last().unwrap().event_seq
+    );
 }
 
 #[tokio::test]

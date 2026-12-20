@@ -126,6 +126,26 @@ async fn cursor_and_facts_commit_together_and_replay_deduplicates() {
     );
 }
 #[tokio::test]
+async fn missing_active_index_cannot_reject_a_committed_worker_outcome() {
+    let (s, _dir) = store().await;
+    s.project_worker_events(params(admission())).await.unwrap();
+    s.storage
+        .execute("DELETE FROM agent_active_turns", &[])
+        .await
+        .unwrap();
+    let commit = s.project_worker_events(params(completed())).await.unwrap();
+    assert_eq!(commit.events.len(), 1);
+    assert!(commit.active_turn.is_none());
+    assert_eq!(
+        s.pending_worker_settlements("session-1")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn invalid_tail_rolls_back_admission_and_cursor() {
     let (s, _dir) = store().await;
     let mut events = admission();
@@ -178,7 +198,15 @@ async fn terminal_settlement_is_recoverable_until_applied() {
     let pending = s.pending_worker_settlements("session-1").await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].usage, talos_types::TokenUsage::default());
-    assert!(s.storage.query("SELECT 1 FROM worker_event_projection WHERE settlement_json IS NOT NULL OR execution_model_json IS NOT NULL", &[]).await.unwrap().is_empty());
+    assert!(s
+        .storage
+        .query(
+            "SELECT 1 FROM worker_event_projection WHERE execution_model_json IS NOT NULL",
+            &[]
+        )
+        .await
+        .unwrap()
+        .is_empty());
     s.complete_worker_settlement(&pending[0].cursor)
         .await
         .unwrap();
@@ -441,7 +469,7 @@ mod worker_title_tests;
 mod read_tests;
 
 #[tokio::test]
-async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_overlap() {
+async fn private_reference_upgrade_preserves_pending_accounting_without_private_payloads() {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(
         SqliteStorage::new_with_max_connections(dir.path().join("legacy.db").to_str().unwrap(), 1)
@@ -523,12 +551,10 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
             .unwrap(),
     );
     let s = DatabaseSessionStore::new(db.clone()).await.unwrap();
-    let commit = s
-        .project_worker_events(params(events.clone()))
-        .await
-        .unwrap();
-    assert!(commit.events.is_empty());
-    assert_eq!(commit.cursor, events.last().unwrap().cursor);
+    assert_eq!(
+        s.worker_event_cursor("session-1").await.unwrap().as_ref(),
+        events.last().map(|event| &event.cursor)
+    );
     let pending = s.pending_worker_settlements("session-1").await.unwrap();
     assert_eq!(pending.len(), 1);
     let Some(AgentExecutionSettlement::WaitingForInput { metrics }) = &events[2].settlement else {
@@ -538,13 +564,8 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM pragma_table_info('worker_event_projection') WHERE name='command_json'").fetch_one(db.pool()).await.unwrap(),0);
     assert_eq!(pending[0].execution_model, Some(model));
     let scalar_i64 = |sql| sqlx::query_scalar::<_, i64>(sql).fetch_one(db.pool());
-    assert_eq!(scalar_i64("SELECT count(*) FROM worker_event_projection p JOIN agent_events e ON e.event_seq=p.product_event_seq WHERE p.worker_offset=14 AND p.settlement_json IS NULL AND e.payload_json='null'").await.unwrap(),1);
-    assert!(s
-        .project_worker_events(params(events))
-        .await
-        .unwrap()
-        .events
-        .is_empty());
+    assert_eq!(scalar_i64("SELECT count(*) FROM pragma_table_info('worker_event_projection') WHERE name='settlement_json'").await.unwrap(),0);
+    assert_eq!(scalar_i64("SELECT count(*) FROM worker_event_projection p JOIN agent_events e ON e.event_seq=p.product_event_seq WHERE p.worker_offset=14 AND e.payload_json='null'").await.unwrap(),1);
     assert_eq!(
         scalar_i64("SELECT COUNT(*) FROM sqlite_master WHERE name='agent_continuation_bindings'")
             .await
