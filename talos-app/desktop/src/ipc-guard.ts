@@ -282,6 +282,15 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/patch": sessionParams,
   "session/get": sessionParams,
   "session/fork": (params) => sessionParams(params) && hasString(params, "atTurnId") && hasString(params, "requestId"),
+  "session/send": (params) => {
+    if (!isRecord(params) || !sessionParams(params) || !hasString(params, "clientRequestId")) return false;
+    if (Object.keys(params).some((key) => !["sessionId", "clientRequestId", "input"].includes(key))) return false;
+    const { input } = params;
+    if (!isRecord(input)) return false;
+    if (input.type === "text") return hasString(input, "text") && Object.keys(input).every((key) => key === "type" || key === "text");
+    return input.type === "forward" && turnIdentity(input.turn) && hasString(input, "messageId")
+      && Object.keys(input).every((key) => ["type", "turn", "messageId"].includes(key));
+  },
   "timeline/recover": sessionParams,
   "plugin/source/list": emptyParams,
   "plugin/source/add": pluginSourceAddParams,

@@ -1,8 +1,30 @@
 import { describe, expect, it } from "vitest";
+import type { AppProtocol } from "@talos/sdk-core";
 
 import { assertDesktopRendererInvoke } from "./ipc-guard";
 
 describe("desktop Agent and file list IPC guards", () => {
+  it("accepts only text or a complete forward reference for Session sends", () => {
+    const base = { sessionId: "target", clientRequestId: "request-1" };
+    const text = { type: "text", text: "hello" } satisfies AppProtocol.SessionSendInput;
+    const turn = { sessionId: "source", turnId: "turn-1" };
+    const forward = { type: "forward", turn, messageId: "message-1" } satisfies AppProtocol.SessionSendInput;
+    for (const input of [text, forward]) {
+      expect(() => assertDesktopRendererInvoke("session/send", { ...base, input })).not.toThrow();
+    }
+    for (const params of [
+      { sessionId: "target", input: text },
+      { ...base, input: text, userId: "forged" },
+      { ...base, input: { type: "text", text: 42 } },
+      { ...base, input: { ...forward, turn: { sessionId: "source" } } },
+      { ...base, input: { type: "forward", turn } },
+      { ...base, input: { ...forward, text: "replacement" } },
+      { ...base, input: { type: "wake" } },
+    ]) {
+      expect(() => assertDesktopRendererInvoke("session/send", params)).toThrow("Invalid desktop renderer params");
+    }
+  });
+
   it("allows provider defaults reads, updates and resets on the addressed computer", () => {
     const nodeId = "local";
     expect(() => assertDesktopRendererInvoke("config/get", { nodeId, path: "agentProviders" })).not.toThrow();
