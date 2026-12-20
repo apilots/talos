@@ -403,7 +403,7 @@ impl AgentNodeService {
         // Only the live Worker can certify that its in-memory queues are empty.
         // A missing route or lost acknowledgement cannot authorize idle sleep.
         let sleeping = record.operation == Some(Action::Sleep);
-        if sleeping && prepare.is_none() {
+        if prepare.is_none() {
             return Err(busy());
         }
         if let Some(prepare) = &prepare {
@@ -426,14 +426,12 @@ impl AgentNodeService {
                             | ErrorCode::Timeout
                     ) =>
                 {
-                    if sleeping {
-                        if let Err(cleanup) =
-                            prepare(agent_protocol::RegistrationAdmission::Unblock).await
-                        {
-                            talos_logging::report_error(&cleanup);
-                        }
-                        return Err(busy());
+                    if let Err(cleanup) =
+                        prepare(agent_protocol::RegistrationAdmission::Unblock).await
+                    {
+                        talos_logging::report_error(&cleanup);
                     }
+                    return Err(busy());
                 }
                 Err(error) => return Err(error),
             }

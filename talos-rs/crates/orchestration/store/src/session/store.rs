@@ -108,22 +108,8 @@ pub trait SessionStore: Send + Sync {
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
 
-    /// Returns whether one Session tree contains a non-terminal child Turn.
-    async fn has_active_subagent_turn(&self, tree_root_session_id: &str) -> TalosResult<bool>;
-
-    /// Returns whether any Session currently owns a non-terminal Agent Turn.
-    async fn has_nonterminal_turns(&self, node_id: Option<&str>) -> TalosResult<bool>;
-
     /// Atomically removes canonical conversation facts and resets one idle Session summary.
     async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool>;
-
-    /// Advances the contiguous session range already processed into long-term memory.
-    async fn advance_memory_processed_until_event_seq(
-        &self,
-        session_id: &str,
-        expected_until_seq: u64,
-        next_until_seq: u64,
-    ) -> TalosResult<()>;
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool>;
 
@@ -472,86 +458,9 @@ impl SessionStore for DatabaseSessionStore {
             .max(0) as usize)
     }
 
-    async fn has_active_subagent_turn(&self, tree_root_session_id: &str) -> TalosResult<bool> {
-        self.storage
-            .exists(
-                "SELECT 1 AS active FROM sessions AS child INNER JOIN agent_active_turns AS turn ON turn.session_id = child.session_key WHERE child.tree_root_session_id = ? LIMIT 1",
-                &[tree_root_session_id],
-            )
-            .await
-    }
-
-    async fn has_nonterminal_turns(&self, node_id: Option<&str>) -> TalosResult<bool> {
-        match node_id {
-            Some(node_id) => self.storage.exists(
-                "SELECT 1 AS active FROM agent_active_turns a JOIN sessions s ON s.session_key = a.session_id WHERE s.execution_node_id = ? LIMIT 1", &[node_id],
-            ).await,
-            None => self.storage.exists("SELECT 1 AS active FROM agent_active_turns LIMIT 1", &[]).await,
-        }
-    }
-
     async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool> {
         self.clear_session_history_record(session_id, cleared_at)
             .await
-    }
-
-    async fn advance_memory_processed_until_event_seq(
-        &self,
-        session_id: &str,
-        expected_until_seq: u64,
-        next_until_seq: u64,
-    ) -> TalosResult<()> {
-        if next_until_seq < expected_until_seq {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "memory cursor cannot move backwards".to_string(),
-            ));
-        }
-        if next_until_seq > expected_until_seq {
-            let next_event_seq = i64::try_from(next_until_seq).map_err(|_| {
-                TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "memory cursor exceeds canonical event sequence range",
-                )
-            })?;
-            let source = AgentExecutionStore::timeline_positions(self, None, next_event_seq, 1)
-                .await?
-                .pop()
-                .ok_or_else(|| {
-                    TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest,
-                        "memory cursor source event does not exist",
-                    )
-                })?;
-            if source.identity.session_id != session_id || !source.terminal {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "memory cursor must reference a terminal event from the same Session",
-                ));
-            }
-        }
-        let mut transaction = self.storage.begin_transaction().await?;
-        let affected = transaction.execute("UPDATE sessions SET memory_processed_until_event_seq = ? WHERE session_key = ? AND memory_processed_until_event_seq = ?", &[&next_until_seq.to_string(), session_id, &expected_until_seq.to_string()]).await?;
-        transaction.commit().await?;
-        if affected > 0 {
-            return Ok(());
-        }
-        let current = self
-            .get_session_record(session_id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    session_id.to_string(),
-                )
-            })?
-            .memory_processed_until_event_seq;
-        if current >= next_until_seq {
-            return Ok(());
-        }
-        Err(TalosError::new(talos_error::ErrorCode::Conflict, format!(
-            "memory cursor conflict for session '{session_id}': expected {expected_until_seq}, current {current}"
-        )))
     }
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
@@ -567,7 +476,7 @@ impl SessionStore for DatabaseSessionStore {
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
         let query = "DELETE FROM sessions WHERE session_key = ?1
-            AND NOT EXISTS (SELECT 1 FROM visible_agent_events WHERE session_id = ?1)
+            AND delivered_offset = 0
             AND NOT EXISTS (SELECT 1 FROM sessions AS child
                             WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)";
         let affected = transaction.execute(query, &[session_id]).await?;
@@ -624,11 +533,6 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
             clauses.push(clause);
             params.push(value.to_string());
         }
-    }
-    if query.memory_pending_only {
-        clauses.push(
-            "EXISTS (SELECT 1 FROM visible_agent_events AS event WHERE event.session_id = sessions.session_key AND json_extract(event.payload_json, '$.type') IN ('turnCompleted', 'turnFailed') AND event.event_seq > sessions.memory_processed_until_event_seq)",
-        );
     }
     if let Some(after) = &query.after {
         clauses.push("(last_activity < ? OR (last_activity = ? AND session_key > ?))");

@@ -54,7 +54,6 @@ impl DatabaseAgentNodeStore {
         now_at: i64,
     ) -> TalosResult<()> {
         with_write_tx(&self.storage, async |tx| {
-            super::managed_worker::ensure_node_has_no_active_turn(tx, node_id).await?;
             delete_registration_in(tx, node_id, owner, expected_lease_token_hash, now_at).await
         })
         .await

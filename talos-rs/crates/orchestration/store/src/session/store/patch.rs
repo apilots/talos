@@ -16,22 +16,9 @@ impl DatabaseSessionStore {
         let mut transaction = self.storage.begin_transaction().await?;
         super::super::worker_projection::ensure_settled(&mut *transaction, &[session_id]).await?;
 
-        // Worker has already cleared the generation. Drop any lagging activity marker.
-        transaction
-            .execute(
-                "DELETE FROM agent_active_turns WHERE session_id = ?",
-                &[session_id],
-            )
-            .await?;
         transaction
             .execute(
                 "DELETE FROM agent_command_idempotency WHERE session_id = ?",
-                &[session_id],
-            )
-            .await?;
-        transaction
-            .execute(
-                "DELETE FROM worker_projection_cursors WHERE session_id = ?",
                 &[session_id],
             )
             .await?;
@@ -49,7 +36,7 @@ impl DatabaseSessionStore {
                 UPDATE sessions
                 SET legacy_title = ?, last_activity = ?, message_count = 0,
                     latest_turn_seq = 0, memory_processed_until_event_seq = 0,
-                    history_generation = history_generation + 1,
+                    history_generation = history_generation + 1, delivered_offset = 0, dream_ready_offset = 0,
                     usage_json = ?
                 WHERE session_key = ?
                 "#,

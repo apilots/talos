@@ -49,7 +49,6 @@ impl TalosService {
             }
             tree.push(session.clone());
             if removed {
-                self.ensure_deletion_idle(session_id).await?;
                 // Permanent CP revocation fences all future access to this deleted node.
                 // Only its idle product projection is removed; ordinary offline nodes still
                 // require the Worker retirement preflight below.
@@ -85,20 +84,15 @@ impl TalosService {
         // Do not time out the durable commit: a timed-out preflight cannot delete data.
         self.sessions.delete_session(session).await
     }
-
-    async fn ensure_deletion_idle(&self, session_id: &str) -> ServiceResult<()> {
-        if self.events.has_live_turn(session_id).await? {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                "Session has a nonterminal Turn and cannot be deleted.",
-            ));
-        }
-        if self.sessions.has_active_subagent_turn(session_id).await? {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ActiveTurnRunning,
-                format!("session tree '{session_id}' has an active subagent turn"),
-            ));
-        }
-        Ok(())
+    /// Keep local admission fenced while retiring an embedded registration.
+    pub async fn guard_local_registration_retirement(
+        &self,
+        owner: &str,
+    ) -> ServiceResult<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        let guard = self.execution_gate.for_node("embedded").write_owned().await;
+        self.sessions
+            .reject_nonterminal_turns_for_owner("embedded", Some(owner))
+            .await?;
+        Ok(guard)
     }
 }

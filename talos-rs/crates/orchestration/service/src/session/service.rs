@@ -41,15 +41,35 @@ pub(crate) struct SessionService {
 
 impl SessionService {
     pub(crate) async fn reject_nonterminal_turns(&self, node_id: &str) -> TalosResult<()> {
-        if self
+        self.reject_nonterminal_turns_for_owner(node_id, None).await
+    }
+
+    pub(crate) async fn reject_nonterminal_turns_for_owner(
+        &self,
+        node_id: &str,
+        user_id: Option<&str>,
+    ) -> TalosResult<()> {
+        let records = self
             .session_store
-            .has_nonterminal_turns(Some(node_id))
-            .await?
-        {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::Conflict,
-                "Computer configuration cannot change while an Agent Turn is non-terminal",
-            ));
+            .list_session_records(&SessionQuery {
+                execution_node_id: Some(node_id.to_owned()),
+                user_id: user_id.map(str::to_owned),
+                ..SessionQuery::default()
+            })
+            .await?;
+        for record in records {
+            let scope = self.build_agent_session_context(&record).await?;
+            if self
+                .coordinator
+                .read_session_execution_state(scope)
+                .await?
+                .is_some_and(|state| state.active_turn.is_some())
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "Computer configuration cannot change while an Agent Turn is non-terminal",
+                ));
+            }
         }
         Ok(())
     }
@@ -445,15 +465,6 @@ impl SessionService {
                 limit,
                 ..SessionQuery::default()
             })
-            .await
-    }
-
-    pub(crate) async fn has_active_subagent_turn(
-        &self,
-        tree_root_session_id: &str,
-    ) -> TalosResult<bool> {
-        self.session_store
-            .has_active_subagent_turn(tree_root_session_id)
             .await
     }
 

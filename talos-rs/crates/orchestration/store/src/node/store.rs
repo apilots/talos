@@ -183,7 +183,6 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
     ) -> TalosResult<()> {
         with_write_tx(&self.storage, async |tx| {
             if let ManagedWorkerWrite::Suspend = write {
-                super::managed_worker::ensure_node_has_no_active_turn(tx, &record.node_id).await?;
                 sqlx::query("UPDATE agent_nodes SET status = 'disabled', lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ?")
                     .bind(record.operation_at)
                     .bind(&record.node_id)

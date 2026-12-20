@@ -184,6 +184,10 @@ impl ApplicationHost {
         let store = YamlConfigStore::new(self.config.source_path());
         if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id) {
             if let Some(runner) = store.load_agent_node()?.runner {
+                let _admission = self
+                    .service
+                    .guard_local_registration_retirement(&actor.user_id)
+                    .await?;
                 self.stores
                     .nodes
                     .reconcile_deleted_registration(&runner.node_id, &actor.user_id)

@@ -1,14 +1,10 @@
 use crate::test_support::test_session_record;
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use std::path::PathBuf;
 
 use super::*;
 use crate::project::{ProjectStore, StorageProjectStore};
 use serde_json::Value;
-use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStarted,
-    AgentMessageStatus, AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
-};
+use talos_agent_api::AgentTurnRef;
 use talos_storage::{Row, Storage};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf};
@@ -41,67 +37,6 @@ async fn store() -> DatabaseSessionStore {
         .await
         .unwrap();
     DatabaseSessionStore::new(storage).await.unwrap()
-}
-
-async fn commit_completed_turn(
-    store: &DatabaseSessionStore,
-    session_id: &str,
-    turn_id: &str,
-    completed_at: i64,
-) -> i64 {
-    let started_at = completed_at.checked_sub(2).unwrap();
-    let input_completed_at = completed_at.checked_sub(1).unwrap();
-    let identity = AgentTurnRef::new(session_id, turn_id);
-    let started_message = AgentMessage {
-        message_id: format!("message-{turn_id}"),
-        turn_id: turn_id.to_string(),
-        role: AgentMessageRole::User,
-        status: AgentMessageStatus::InProgress,
-        blocks: Vec::new(),
-        created_at: started_at,
-        completed_at: None,
-    };
-    let mut completed_message = started_message.clone();
-    completed_message.status = AgentMessageStatus::Completed;
-    completed_message.completed_at = Some(input_completed_at);
-    let _admission = store
-        .project_test_events(TestWorkerEvents::new(vec![
-            AgentEvent {
-                identity: identity.clone(),
-                sequence: 1,
-                occurred_at: started_at,
-                payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
-            },
-            AgentEvent {
-                identity: identity.clone(),
-                sequence: 2,
-                occurred_at: started_at,
-                payload: AgentEventPayload::MessageStarted(AgentMessageStarted {
-                    message: started_message,
-                }),
-            },
-            AgentEvent {
-                identity: identity.clone(),
-                sequence: 3,
-                occurred_at: input_completed_at,
-                payload: AgentEventPayload::MessageCompleted(completed_message),
-            },
-        ]))
-        .await
-        .expect("canonical Turn admission should commit");
-    store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity,
-            sequence: 4,
-            occurred_at: completed_at,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(last_projected_event)
-        .expect("canonical Turn settlement should commit")
-        .event_seq
 }
 
 #[test]
@@ -179,37 +114,6 @@ async fn subagent_identity_roundtrips_and_rejects_duplicate_tree_path() {
         path: "/root/reviewer".parse().unwrap(),
     };
     assert!(store.insert_session_record(&duplicate).await.is_err());
-}
-
-#[tokio::test]
-async fn active_subagent_turn_check_uses_one_tree_query() {
-    let storage = talos_store::in_memory_storage_with_max_connections(5)
-        .await
-        .unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    let mut child = record("child-session", "user-1", None, None);
-    child.tree_identity = SessionTreeIdentity::Subagent {
-        parent: AgentTurnRef {
-            session_id: "root-session".to_string(),
-            turn_id: "root-turn".to_string(),
-        },
-        tree_root_session_id: "root-session".to_string(),
-        path: "/root/reviewer".parse().unwrap(),
-    };
-    store.insert_session_record(&child).await.unwrap();
-    storage
-        .execute(
-            "INSERT INTO agent_active_turns (session_id, turn_id, state, last_event_seq, updated_at) VALUES (?, 'turn-1', 'running', 1, 1)",
-            &[&child.id],
-        )
-        .await
-        .unwrap();
-
-    assert!(store
-        .has_active_subagent_turn("root-session")
-        .await
-        .unwrap());
-    assert!(!store.has_active_subagent_turn("other-root").await.unwrap());
 }
 
 #[tokio::test]
@@ -322,56 +226,6 @@ async fn incompatible_typed_conf_is_rejected_on_read() {
 }
 
 #[tokio::test]
-async fn memory_cursor_advance_is_idempotent() {
-    let store = store().await;
-    store
-        .insert_session_record(&record("session-1", "user-1", None, None))
-        .await
-        .unwrap();
-    let terminal_event_seq = commit_completed_turn(&store, "session-1", "turn-1", 30).await;
-    let terminal_event_seq =
-        u64::try_from(terminal_event_seq).expect("terminal event sequence should be positive");
-
-    store
-        .advance_memory_processed_until_event_seq("session-1", 0, terminal_event_seq)
-        .await
-        .unwrap();
-    store
-        .advance_memory_processed_until_event_seq("session-1", 0, terminal_event_seq)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        store
-            .get_session_record("session-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .memory_processed_until_event_seq,
-        terminal_event_seq
-    );
-}
-
-#[tokio::test]
-async fn memory_cursor_rejects_a_stale_expected_value() {
-    let store = store().await;
-    store
-        .insert_session_record(&record("session-1", "user-1", None, None))
-        .await
-        .unwrap();
-    let terminal_event_seq = commit_completed_turn(&store, "session-1", "turn-1", 30).await;
-    let terminal_event_seq =
-        u64::try_from(terminal_event_seq).expect("terminal event sequence should be positive");
-
-    let error = store
-        .advance_memory_processed_until_event_seq("session-1", 1, terminal_event_seq)
-        .await
-        .expect_err("stale cursor should fail");
-
-    assert!(error.is_code(talos_error::ErrorCode::Conflict));
-}
-
-#[tokio::test]
 async fn test_delete_session_record_removes_session() {
     let store = store().await;
     let record = record("session-1", "user-1", None, None);
@@ -445,99 +299,6 @@ async fn test_list_session_records_respects_limit_and_offset() {
         .unwrap();
 
     assert_eq!(records.len(), 1);
-}
-
-#[tokio::test]
-async fn memory_pending_session_pages_use_a_stable_cursor() {
-    let store = store().await;
-    let mut processed = record("session-1", "user-1", None, None);
-    processed.last_activity = 3;
-    let mut first_pending = record("session-2", "user-1", None, None);
-    first_pending.last_activity = 25_000;
-    let mut second_pending = record("session-3", "user-1", None, None);
-    second_pending.last_activity = 1;
-    for session in [&processed, &first_pending, &second_pending] {
-        store
-            .insert_session_record(session)
-            .await
-            .expect("insert session");
-    }
-    let processed_event_seq = commit_completed_turn(&store, "session-1", "turn-1", 30).await;
-    store
-        .advance_memory_processed_until_event_seq(
-            "session-1",
-            0,
-            u64::try_from(processed_event_seq).expect("event sequence should be positive"),
-        )
-        .await
-        .expect("processed cursor should advance");
-    commit_completed_turn(&store, "session-2", "turn-2", 20).await;
-    commit_completed_turn(&store, "session-3", "turn-3", 10).await;
-
-    let first_page = store
-        .list_session_records(&SessionQuery {
-            limit: Some(1),
-            memory_pending_only: true,
-            ..SessionQuery::default()
-        })
-        .await
-        .expect("first pending page");
-    let second_page = store
-        .list_session_records(&SessionQuery {
-            limit: Some(1),
-            memory_pending_only: true,
-            after: Some(SessionPageCursor {
-                last_activity: first_page[0].last_activity,
-                session_id: first_page[0].id.clone(),
-            }),
-            ..SessionQuery::default()
-        })
-        .await
-        .expect("second pending page");
-
-    assert_eq!(first_page[0].last_activity, 25_000);
-    assert_eq!(second_page[0].last_activity, second_pending.last_activity);
-    assert_eq!(first_page[0].id, "session-2");
-    assert_eq!(second_page[0].id, "session-3");
-}
-
-#[tokio::test]
-async fn memory_pending_uses_canonical_terminal_events_after_message_count_reset() {
-    let store = store().await;
-    let mut cleared = record("session-1", "user-1", None, None);
-    // The fixture commits Turn 101, then resets only its derived message summary.
-    cleared.message_count = 200;
-    cleared.latest_turn_seq = 100;
-    store
-        .insert_session_record(&cleared)
-        .await
-        .expect("insert cleared session");
-    commit_completed_turn(&store, "session-1", "turn-101", 30).await;
-    // A reset summary cannot hide an unprocessed canonical terminal fact.
-    store
-        .storage
-        .execute(
-            "UPDATE sessions SET message_count=0 WHERE session_key='session-1'",
-            &[],
-        )
-        .await
-        .unwrap();
-
-    let records = store
-        .list_session_records(&SessionQuery {
-            memory_pending_only: true,
-            ..SessionQuery::default()
-        })
-        .await
-        .expect("list pending sessions");
-
-    assert_eq!(
-        records
-            .into_iter()
-            .map(|record| record.id)
-            .collect::<Vec<_>>(),
-        vec!["session-1".to_string()]
-    );
 }
 
 #[tokio::test]

@@ -1,8 +1,7 @@
 //! Durable lifecycle intent and checkpoints in the authoritative Computer directory.
 
-use sqlx::{FromRow, SqliteConnection};
-use talos_error::{ApiError, ErrorLocalization, TalosError, TalosResult};
-use talos_storage::database_error;
+use sqlx::FromRow;
+use talos_error::ApiError;
 
 #[derive(Clone, Copy, PartialEq, Eq, sqlx::Type)]
 #[sqlx(rename_all = "snake_case")]
@@ -71,27 +70,4 @@ pub enum ManagedWorkerWrite {
     Checkpoint,
     /// Atomically fence new durable admissions and revoke registration.
     Suspend,
-}
-
-pub(super) async fn ensure_node_has_no_active_turn(
-    tx: &mut SqliteConnection,
-    node_id: &str,
-) -> TalosResult<()> {
-    let active: i64 = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.execution_node_id = ? AND (
-            EXISTS(SELECT 1 FROM agent_active_turns a WHERE a.session_id = s.session_key)
-            OR (SELECT json_extract(e.payload_json, '$.type') FROM visible_agent_events e
-                WHERE e.session_id = s.session_key AND e.sequence IS NOT NULL
-                ORDER BY e.event_seq DESC LIMIT 1) NOT IN ('turnCompleted', 'turnFailed')))",
-    )
-    .bind(node_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|error| database_error("check Computer active Turns", error))?;
-    if active != 0 {
-        return Err(TalosError::localized(
-            ErrorLocalization::ComputerDeletionActive,
-        ));
-    }
-    Ok(())
 }
