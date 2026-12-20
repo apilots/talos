@@ -1,9 +1,6 @@
 //! Product projections of committed Worker facts, with one transactional source cursor.
 use super::agent_execution::{
-    record::{
-        load_active_turn, parse_event_record, write_event, PreservedEventPosition,
-        VISIBLE_EVENT_COLUMNS,
-    },
+    record::{load_active_turn, parse_event_record, write_event, VISIBLE_EVENT_COLUMNS},
     settlement::{update_compacted_session, update_completed_turn_session},
 };
 use super::{AgentActiveTurnRecord, AgentEventRecord, DatabaseSessionStore};
@@ -20,11 +17,6 @@ use crate::sqlite_helpers::{encode_json, StorageRowExt, StorageTxQueryExt};
 
 #[path = "worker_projection_metadata.rs"]
 mod metadata;
-
-#[path = "worker_projection_rebuild.rs"]
-mod rebuild;
-pub(super) use rebuild::{begin_rebuild, finish_rebuild, stage_rebuild};
-pub use rebuild::{WorkerProjectionRebuildParams, WorkerProjectionRebuildResult};
 
 pub struct WorkerProjectionParams {
     pub execution_node_id: String,
@@ -126,13 +118,7 @@ pub(super) async fn project(
             ));
         }
         let imported = fact.cursor.offset <= fork_cutoff;
-        let event = project_event(
-            tx.as_mut(),
-            fact,
-            /*preserved_position*/ None,
-            imported,
-        )
-        .await?;
+        let event = project_event(tx.as_mut(), fact, imported).await?;
         if imported {
             metadata::restore(tx.as_mut(), fact).await?;
         } else {
@@ -329,7 +315,6 @@ pub(super) fn discard_message_blocks(event: &mut talos_agent_api::AgentEvent) {
 async fn project_event(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
-    preserved_position: Option<PreservedEventPosition>,
     imported: bool,
 ) -> TalosResult<AgentEventRecord> {
     let event = &fact.event;
@@ -353,7 +338,7 @@ async fn project_event(
         }
         return Ok(previous);
     }
-    // Both projection and rebuild validate this Session in the same transaction.
+    // Projection validates this Session in the same transaction.
     // Its current generation excludes the orphan-history branch of the visibility view.
     let rows = tx
         .query(
@@ -385,7 +370,7 @@ async fn project_event(
     {
         return Err(conflict("Worker event does not match the active Turn"));
     }
-    let record = write_event(tx, event, preserved_position).await?;
+    let record = write_event(tx, event).await?;
     if event.payload.is_terminal() {
         if let (
             AgentEventPayload::TurnCompleted(_),

@@ -22,17 +22,9 @@ sqlite_str_enum!(
     }
 );
 
-#[derive(Clone, Copy)]
-pub(crate) struct PreservedEventPosition {
-    pub(crate) event_seq: i64,
-    pub(crate) persisted_at: i64,
-}
-
-/// Rebuilds keep the original product cursor and receipt position.
 pub(crate) async fn write_event(
     transaction: &mut dyn StorageTransaction,
     event: &AgentEvent,
-    position: Option<PreservedEventPosition>,
 ) -> TalosResult<AgentEventRecord> {
     let payload_json = match &event.payload {
         AgentEventPayload::MetricsUpdated(_)
@@ -57,26 +49,18 @@ pub(crate) async fn write_event(
     };
     let sequence = event.sequence.to_string();
     let occurred_at = event.occurred_at.to_string();
-    let persisted_at_param = position
-        .map_or_else(
-            || chrono::Utc::now().timestamp(),
-            |position| position.persisted_at,
-        )
-        .to_string();
+    let persisted_at_param = chrono::Utc::now().timestamp().to_string();
     let sql = "INSERT INTO agent_events (
-            event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json,
+            session_id, turn_id, sequence, occurred_at, persisted_at, payload_json,
             history_generation
         )
-        VALUES (NULLIF(?1, ''), ?2, ?3, ?4, ?5, ?6, ?7,
-                COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?2), 0))
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+                COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0))
         RETURNING event_seq,persisted_at";
     let row = transaction
         .query_opt(
             sql,
             &[
-                &position
-                    .map(|position| position.event_seq.to_string())
-                    .unwrap_or_default(),
                 event.identity.session_id.as_str(),
                 event.identity.turn_id.as_str(),
                 sequence.as_str(),

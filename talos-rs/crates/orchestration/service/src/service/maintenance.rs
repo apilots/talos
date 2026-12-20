@@ -2,10 +2,7 @@
 use super::*;
 
 impl TalosService {
-    /// Rebuild a Session's derived view while preserving its execution source,
-    /// configuration, business state, settlement receipts and public event identities.
-    /// A live local writer excludes repair. Waiting facts remain resumable; unavailable
-    /// or expired source history fails closed without replacing the current view.
+    /// Refresh from the owning Computer without staging or rebuilding Server event bodies.
     pub async fn rebuild_session_view(
         &self,
         actor: &Actor,
@@ -22,7 +19,9 @@ impl TalosService {
         self.sessions
             .ensure_execution_product_binding(&session)
             .await?;
-        self.turns.rebuild_session_view(&session).await?;
+        self.sessions.ensure_session_source(&session).await?;
+        self.turns.refresh_worker_state(&session).await?;
+        self.turns.settle_pending_if_idle(session_id).await?;
         self.get_session(actor, session_id).await
     }
 

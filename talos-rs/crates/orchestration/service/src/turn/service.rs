@@ -33,7 +33,6 @@ mod destruction;
 mod input;
 mod interrupt;
 mod message_queue;
-mod rebuild;
 
 #[path = "user_action_resume.rs"]
 mod user_action_resume;
@@ -78,6 +77,21 @@ struct TurnSubmission {
 }
 
 impl TurnService {
+    pub(crate) async fn project_fork_history(
+        &self,
+        child: &SessionRecord,
+        cutoff: i64,
+    ) -> TalosResult<()> {
+        let context = self
+            .execution
+            .sessions
+            .build_agent_session_context(child)
+            .await?;
+        self.execution
+            .project_worker_through(&context, Some(cutoff))
+            .await
+    }
+
     /// The journal reader may discover Worker-started children. Keep the link
     /// weak so background delivery cannot retain a stopped product runtime.
     pub(crate) fn shared(self) -> Arc<Self> {

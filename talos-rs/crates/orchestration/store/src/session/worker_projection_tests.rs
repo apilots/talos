@@ -306,7 +306,7 @@ async fn deleting_a_tree_preserves_a_descendants_pending_settlement() {
 }
 
 #[tokio::test]
-async fn trajectory_metadata_stays_on_worker_during_projection_replay_and_rebuild() {
+async fn trajectory_metadata_stays_on_worker_during_projection_replay() {
     use talos_agent_api::trajectory::{ClockRelation, ClockSegment, SessionHistorySupplement};
     let (s, _dir) = store().await;
     let mut events = admission();
@@ -354,28 +354,6 @@ async fn trajectory_metadata_stays_on_worker_during_projection_replay_and_rebuil
         .await
         .unwrap()
         .is_none());
-    let id = s
-        .begin_worker_projection_rebuild(WorkerProjectionRebuildParams {
-            session_id: "session-1".into(),
-            execution_node_id: "embedded".into(),
-            history_generation: 0,
-        })
-        .await
-        .unwrap();
-    s.stage_worker_projection_rebuild(&id, params(events.clone()))
-        .await
-        .unwrap();
-    assert!(s.storage.query("SELECT 1 FROM worker_projection_rebuild_events WHERE fact_json LIKE '%execution-clock%' OR fact_json LIKE '%original%'", &[]).await.unwrap().is_empty());
-    // A stored receipt cannot make a modified staged event valid.
-    for (from, to) in [("turn-1", "tampered"), ("tampered", "turn-1")] {
-        let mut tx = s.storage.begin_transaction().await.unwrap();
-        tx.execute("UPDATE worker_projection_rebuild_events SET fact_json=replace(fact_json,?,?) WHERE request_id=? AND worker_offset=14", &[from, to, &id]).await.unwrap();
-        tx.commit().await.unwrap();
-        if to == "tampered" {
-            assert!(s.finish_worker_projection_rebuild(&id).await.is_err());
-        }
-    }
-    s.finish_worker_projection_rebuild(&id).await.unwrap();
     s.project_worker_events(params(events)).await.unwrap();
     assert!(s
         .storage
@@ -498,7 +476,7 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     events[1].execution_model = Some(model.clone());
     let mut tx = db.begin_transaction().await.unwrap();
     for fact in &events {
-        let record = write_event(tx.as_mut(), &fact.event, None).await.unwrap();
+        let record = write_event(tx.as_mut(), &fact.event).await.unwrap();
         // Seed the pre-cutover event representation, including the waiting prompt.
         tx.execute(
             "UPDATE agent_events SET payload_json=? WHERE event_seq=?",
@@ -763,26 +741,6 @@ fn test_goal(id: &str, objective: &str, token_budget: Option<u64>) -> talos_type
         updated_at: 1,
     }
 }
-
-fn test_loop(id: &str) -> talos_types::SessionLoop {
-    talos_types::SessionLoop {
-        id: id.into(),
-        session_id: "session-1".into(),
-        prompt: "Check progress".into(),
-        schedule: talos_types::LoopSchedule::ModelDecided {},
-        config_revision: 1,
-        status: talos_types::LoopStatus::Active,
-        stop_reason: None,
-        reason: None,
-        next_due_at: Some(100),
-        latest_turn_id: None,
-        created_at: 1,
-        updated_at: 1,
-    }
-}
-
-#[path = "worker_projection_rebuild_tests.rs"]
-mod rebuild;
 
 #[path = "agent_execution_query_tests.rs"]
 mod query_tests;
