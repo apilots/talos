@@ -34,4 +34,5 @@ impl WorkerExecutionStore {
 }
 
 #[cfg(test)]
+#[path = "catalog_tests.rs"]
 mod tests;
