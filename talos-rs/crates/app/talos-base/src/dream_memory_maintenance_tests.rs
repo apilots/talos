@@ -729,8 +729,6 @@ fn session_record(session_id: &str, user_id: &str, last_activity: u64) -> Sessio
         user_id: user_id.to_string(),
         source_type: SessionSourceType::System,
         source_provider: SessionSourceProvider::System,
-        channel_id: None,
-        thread_id: None,
         environment: None,
         created_at: 1,
         last_activity,

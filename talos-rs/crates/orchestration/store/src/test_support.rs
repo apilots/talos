@@ -206,8 +206,6 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
         user_id: "user-1".into(),
         source_type: talos_types::talos::SessionSourceType::System,
         source_provider: talos_types::talos::SessionSourceProvider::System,
-        channel_id: None,
-        thread_id: None,
         environment: None,
         created_at: 1,
         last_activity: 1,

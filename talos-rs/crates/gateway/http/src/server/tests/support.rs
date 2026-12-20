@@ -200,8 +200,6 @@ pub(crate) async fn test_session_store() -> (
             user_id: "static-token".to_string(),
             source_type: SessionSourceType::Http,
             source_provider: SessionSourceProvider::Http,
-            channel_id: Some("test-channel".to_string()),
-            thread_id: None,
             environment: None,
             created_at: 0,
             last_activity: 0,

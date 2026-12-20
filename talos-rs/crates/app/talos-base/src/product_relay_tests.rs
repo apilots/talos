@@ -545,8 +545,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             user_id: actor.user_id.clone(),
             source_type: talos_types::talos::SessionSourceType::System,
             source_provider: talos_types::talos::SessionSourceProvider::System,
-            channel_id: None,
-            thread_id: None,
             environment: None,
             created_at: 1,
             last_activity: 1,

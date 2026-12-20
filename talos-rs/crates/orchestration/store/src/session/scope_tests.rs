@@ -21,8 +21,6 @@ fn record(
         user_id: user_id.to_string(),
         source_type: SessionSourceType::Im,
         source_provider: SessionSourceProvider::Telegram,
-        channel_id: Some("group-1".to_string()),
-        thread_id: Some("topic-1".to_string()),
         workspace_id: "workspace-alpha".to_string(),
         project_id,
         current_directory,

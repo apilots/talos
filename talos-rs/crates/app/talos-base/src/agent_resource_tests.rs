@@ -46,8 +46,6 @@ pub(crate) fn session_record() -> SessionRecord {
         user_id: "user-1".into(),
         source_type: SessionSourceType::System,
         source_provider: SessionSourceProvider::System,
-        channel_id: None,
-        thread_id: None,
         environment: None,
         created_at: 1,
         last_activity: 1,

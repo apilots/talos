@@ -56,7 +56,6 @@ fn record_for(user_id: &str, session_id: &str) -> SessionRecord {
         user_id: user_id.to_string(),
         source_type: SessionSourceType::Http,
         source_provider: SessionSourceProvider::Http,
-        channel_id: Some("web".to_string()),
         created_at: 0,
         last_activity: 0,
         conf,

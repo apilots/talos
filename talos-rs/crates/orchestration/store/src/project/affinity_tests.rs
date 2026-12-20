@@ -108,7 +108,6 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
     for (id, project) in [("session-a", first), ("session-b", second)] {
         let record = SessionRecord {
             execution_node_id: project.execution_node_id,
-            channel_id: Some("default".into()),
             created_at: 0,
             last_activity: 0,
             project_id: Some(project.project_id),

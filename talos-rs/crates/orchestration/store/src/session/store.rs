@@ -112,11 +112,9 @@ impl DatabaseSessionStore {
             .str("user_id", &record.user_id)
             .str("source_type", record.source_type.as_str())
             .str("source_provider", record.source_provider.as_str())
-            .opt_str("channel_id", record.channel_id.clone())
             .str("agent_id", &record.agent_id)
             .str("execution_node_id", &record.execution_node_id)
             .opt_str("tree_root_session_id", record.tree_root_session_id.clone())
-            .opt_str("thread_id", record.thread_id.clone())
             .num("created_at", record.created_at)
             .str("workspace_id", &record.workspace_id)
             .opt_str("project_id", record.project_id.clone());
@@ -507,7 +505,6 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
         ("agent_id = ?", &query.agent_id),
         ("execution_node_id = ?", &query.execution_node_id),
         ("user_id = ?", &query.user_id),
-        ("channel_id = ?", &query.channel_id),
         ("project_id = ?", &query.project_id),
     ] {
         if let Some(value) = value.as_deref() {

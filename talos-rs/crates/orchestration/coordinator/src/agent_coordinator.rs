@@ -469,8 +469,6 @@ mod affinity_tests {
             user_id: "user-1".into(),
             source_type: talos_types::talos::SessionSourceType::System,
             source_provider: talos_types::talos::SessionSourceProvider::System,
-            channel_id: Some("default".into()),
-            thread_id: None,
             environment: None,
             created_at: 0,
             last_activity: 0,

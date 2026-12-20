@@ -285,7 +285,6 @@ impl ResourceAccessService {
                 == talos_auth::ProductRequestOrigin::RemoteProduct,
             tree_scope: talos_store::session::SessionTreeScope::Primary,
             user_id: Some(actor.user_id.clone()),
-            channel_id: None,
             provider: None,
             execution_node_id: request.node_id,
             agent_id: request.agent_id,

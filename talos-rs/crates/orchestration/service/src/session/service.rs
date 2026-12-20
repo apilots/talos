@@ -326,8 +326,6 @@ impl SessionService {
         let mut child = binding.clone();
         child.id = child_id.into();
         child.tree_root_session_id = None;
-        child.channel_id = None;
-        child.thread_id = None;
         child.created_at = chrono::Utc::now()
             .timestamp_millis()
             .try_into()
@@ -605,8 +603,6 @@ impl SessionService {
             user_id: params.user_id,
             source_type: source.source_type,
             source_provider: source.source_provider,
-            channel_id: source.channel_id,
-            thread_id: source.thread_id,
             environment: source.environment,
             created_at: now.try_into().unwrap_or_default(),
             last_activity: now.try_into().unwrap_or_default(),

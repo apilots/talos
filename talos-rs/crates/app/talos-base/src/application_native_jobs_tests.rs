@@ -52,8 +52,6 @@ async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
             user_id: owner.into(),
             source_type: SessionSourceType::System,
             source_provider: SessionSourceProvider::System,
-            channel_id: None,
-            thread_id: None,
             environment: None,
             created_at: 1,
             last_activity: 1,

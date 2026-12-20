@@ -128,8 +128,6 @@ impl SessionService {
                         tree_root_session_id: Some(root.id.clone()),
                         source_type: source.source_type,
                         source_provider: source.source_provider,
-                        channel_id: None,
-                        thread_id: None,
                         conf: talos_types::SessionConf {
                             model_selection: item.model_selection,
                             user_permission_mode: root.conf.user_permission_mode,
