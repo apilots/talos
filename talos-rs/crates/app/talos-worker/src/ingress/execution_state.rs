@@ -343,9 +343,11 @@ impl AgentHarness for LocalAgentHarness {
                 DeliveryScope::Saved(session)
                     if matches!(command, agent_protocol::DeliveryCommand::InvalidatePolicy) =>
                 {
-                    DeliveryScope::Saved(self.management_session(session)?)
+                    DeliveryScope::Saved(Box::new(self.management_session(*session)?))
                 }
-                DeliveryScope::Saved(session) => DeliveryScope::Saved(self.session(session)?),
+                DeliveryScope::Saved(session) => {
+                    DeliveryScope::Saved(Box::new(self.session(*session)?))
+                }
                 DeliveryScope::Prepared(mut context) => {
                     context.session = self.session(context.session)?;
                     DeliveryScope::Prepared(context)

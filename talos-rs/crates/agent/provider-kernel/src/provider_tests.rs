@@ -653,7 +653,7 @@ async fn real_harness_and_kernel_delivery_turn_cannot_activate_goal_from_text() 
         memory_progress_store: Arc::new(MemoryProgress::default()),
         dream_memory_store: Arc::new(NoopDreamMemoryStore),
         user_workspace_memory_reader: Arc::new(MissingUserWorkspaceMemory),
-        attachment_reader: Arc::new(EmptyAttachmentReader),
+        attachment_reader: Arc::new(UnexpectedAttachmentReader),
         rich_input: rich_input(),
     })
     .unwrap();

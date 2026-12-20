@@ -63,7 +63,7 @@ impl TalosService {
                 return self
                     .sessions
                     .delivery_command(
-                        DeliveryScope::Saved(scope),
+                        DeliveryScope::Saved(Box::new(scope)),
                         &actor.user_id,
                         DeliveryCommand::Replay(request),
                     )
@@ -141,7 +141,7 @@ impl TalosService {
                 match self
                     .sessions
                     .delivery_command(
-                        DeliveryScope::Saved(scope.clone()),
+                        DeliveryScope::Saved(Box::new(scope.clone())),
                         &actor.user_id,
                         DeliveryCommand::Attribution {
                             delivery_ids: page.to_vec(),

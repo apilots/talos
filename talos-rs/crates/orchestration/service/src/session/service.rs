@@ -775,7 +775,7 @@ impl SessionService {
         // The Worker rejects busy Sessions and disables autonomous execution before
         // the product commit. A failed write cannot restore stale permissions.
         self.delivery_command(
-            agent_protocol::DeliveryScope::Saved(scope),
+            agent_protocol::DeliveryScope::Saved(Box::new(scope)),
             &record.user_id,
             agent_protocol::DeliveryCommand::InvalidatePolicy,
         )

@@ -3,7 +3,7 @@ use talos_types::{AgentTurnRef, SessionDeliveryAuthor, SessionSendRequest, Sessi
 
 #[derive(Clone, Debug)]
 pub enum DeliveryScope {
-    Saved(crate::AgentSessionContext),
+    Saved(Box<crate::AgentSessionContext>),
     Prepared(Box<crate::AgentContext>),
 }
 impl DeliveryScope {

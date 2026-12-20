@@ -111,7 +111,7 @@ impl AgentHarness for RemoteAgentClient {
             let (caller, scope) = match scope {
                 DeliveryScope::Saved(session) => (
                     self.execution_caller(&session, None, None),
-                    Scope::Saved(Box::new(harness_pb::encode_session_context(session))),
+                    Scope::Saved(Box::new(harness_pb::encode_session_context(*session))),
                 ),
                 DeliveryScope::Prepared(context) => (
                     self.execution_caller(&context.session, None, context.project_id.clone()),

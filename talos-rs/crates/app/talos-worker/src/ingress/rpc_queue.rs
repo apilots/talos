@@ -21,7 +21,7 @@ impl AgentHarnessRpcAdapter {
                     return Err(invalid_request());
                 }
                 let peer = self.coordinator_id(Some(&caller), &session)?.to_owned();
-                (DeliveryScope::Saved(session), peer)
+                (DeliveryScope::Saved(Box::new(session)), peer)
             }
             Scope::Prepared(context) => {
                 let (context, peer, _) = self.session_command(Some(*context), request.caller)?;

@@ -60,7 +60,7 @@ async fn tls_session_delivery_binds_receipts_and_batch_attribution_to_the_owner(
             text: "later".into(),
         },
     };
-    let saved = DeliveryScope::Saved(context.session.clone());
+    let saved = DeliveryScope::Saved(Box::new(context.session.clone()));
     let prepared = DeliveryScope::Prepared(Box::new(context));
     let reserve = DeliveryCommand::Reserve(request.clone());
     let err = remote
