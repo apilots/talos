@@ -1,5 +1,5 @@
 use super::*;
-use crate::execution_history::tests::completed_message_events;
+use crate::agent::execution_history::tests::completed_message_events;
 use serde_json::json;
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentMessageBlock, AgentMessageBlockContent,

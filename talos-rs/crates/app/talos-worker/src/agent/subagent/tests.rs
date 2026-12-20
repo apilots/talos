@@ -187,7 +187,7 @@ async fn concurrent_waiters_observe_live_completion() {
     .await
     .unwrap();
     // The lagged waiter must return the original terminal result even after replacement.
-    crate::execution_history::tests::admit_turn(&service.store, &review, 2, 16, false).await;
+    crate::agent::execution_history::tests::admit_turn(&service.store, &review, 2, 16, false).await;
     let lagged = service
         .wait_for_turn(&child, "turn-1", deadline, other)
         .await;

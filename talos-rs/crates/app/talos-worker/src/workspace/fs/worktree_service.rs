@@ -113,7 +113,11 @@ impl WorkerWorktreeService {
                 return Err(TalosError::authorization_denied());
             }
             #[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity"))]
-            crate::worktree::check_native_directory(&self.home, &scope, &request.command)?;
+            crate::workspace::worktree::check_native_directory(
+                &self.home,
+                &scope,
+                &request.command,
+            )?;
             let state = self.store.execution_state(&scope).await?;
             match &request.caller {
                 Some(caller)

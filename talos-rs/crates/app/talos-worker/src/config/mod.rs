@@ -14,7 +14,7 @@ pub(crate) fn service(
     plugins: PluginManagerService,
     mcp: Arc<talos_mcp::TalosMcpRuntime>,
     credentials: McpCredentialStore,
-    agents: crate::definitions::AgentDefinitions,
+    agents: crate::manager::definitions::AgentDefinitions,
     output_logs_changed: talos_guard_task::GuardTaskHandle,
 ) -> ConfigService {
     let initial = active.read().expect("Worker config lock poisoned").clone();

@@ -70,7 +70,7 @@ impl DefinitionFactory {
         &self,
         definition: talos_agent::AgentDefinition,
         config: &Config,
-    ) -> TalosResult<crate::definitions::AgentRuntime> {
+    ) -> TalosResult<crate::manager::definitions::AgentRuntime> {
         let Some(launch) = external_launch(&definition.provider) else {
             return self.prepare_kernel(definition, config);
         };
@@ -86,7 +86,7 @@ impl DefinitionFactory {
             let generate_title = match kind {
                 #[cfg(feature = "acp-pi")]
                 AgentProviderKind::Pi => {
-                    crate::session_title::from_user_input(self.execution_store.clone())
+                    crate::agent::session_title::from_user_input(self.execution_store.clone())
                 }
                 _ => provider.title_generator(),
             };
@@ -94,7 +94,7 @@ impl DefinitionFactory {
         }
 
         // Keep definitions for omitted Providers manageable without a callable route.
-        Ok(crate::definitions::AgentRuntime {
+        Ok(crate::manager::definitions::AgentRuntime {
             agent_id: definition.id.clone(),
             harness: None,
             definition: Arc::new(RwLock::new(definition)),
@@ -181,7 +181,7 @@ impl DefinitionFactory {
         &self,
         definition: AgentDefinition,
         config: &Config,
-    ) -> TalosResult<crate::definitions::AgentRuntime> {
+    ) -> TalosResult<crate::manager::definitions::AgentRuntime> {
         let active_config = &self.config;
         let llm_provider_router = &self.llm_provider_router;
         let tool_registry = &self.tool_registry;
@@ -196,7 +196,7 @@ impl DefinitionFactory {
         let session_artifact_store: Arc<
             dyn talos_agent_provider_kernel::KernelSessionArtifactStore,
         > = Arc::new(FileKernelSessionArtifactStore);
-        let local_history = Arc::new(crate::execution_history::WorkerExecutionHistory(
+        let local_history = Arc::new(crate::agent::execution_history::WorkerExecutionHistory(
             execution_store.clone(),
         ));
         let kernel = kernel_config(config, &definition)?;
@@ -250,7 +250,8 @@ impl DefinitionFactory {
                 let router = router.clone();
                 let history = history.clone();
                 Box::pin(async move {
-                    crate::session_title::generate_title(&config, &router, &history, params).await
+                    crate::agent::session_title::generate_title(&config, &router, &history, params)
+                        .await
                 })
             }
         });
@@ -261,9 +262,9 @@ impl DefinitionFactory {
         &self,
         definition: AgentDefinition,
         provider: P,
-        prepare_config: Arc<crate::definitions::ProviderConfigPrepare>,
+        prepare_config: Arc<crate::manager::definitions::ProviderConfigPrepare>,
         generate_title: Arc<talos_agent::AgentTitleGenerator>,
-    ) -> crate::definitions::AgentRuntime {
+    ) -> crate::manager::definitions::AgentRuntime {
         let agent_id = definition.id.clone();
         let provider_kind = definition.provider_kind();
         let kernel = provider_kind == AgentProviderKind::Kernel;
@@ -296,7 +297,7 @@ impl DefinitionFactory {
                 let browser = self.browser.clone();
                 move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
             })),
-            generate_title: Some(crate::session_title::retained(
+            generate_title: Some(crate::agent::session_title::retained(
                 self.execution_store.clone(),
                 generate_title,
             )),
@@ -307,7 +308,7 @@ impl DefinitionFactory {
         // Never send a native Agent's transcript to the Worker's built-in LLM.
         if kernel {
             services.terminal_observer = Some(Arc::new({
-                let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
+                let reflection = crate::agent::memory_reflection::UserWorkspaceMemoryReflection {
                     config: self.config.clone(),
                     provider: self.llm_provider_router.clone(),
                     history: self.execution_store.clone(),
@@ -325,7 +326,7 @@ impl DefinitionFactory {
             self.execution_store.clone(),
             services,
         );
-        crate::definitions::AgentRuntime {
+        crate::manager::definitions::AgentRuntime {
             agent_id,
             harness: Some(harness),
             definition,
@@ -350,7 +351,7 @@ pub(crate) fn external_launch(
 fn external_config_prepare(
     provider_kind: AgentProviderKind,
     launch: ExternalAgentLaunchConfig,
-) -> Arc<crate::definitions::ProviderConfigPrepare> {
+) -> Arc<crate::manager::definitions::ProviderConfigPrepare> {
     Arc::new(move |_, definition| {
         if definition.provider_kind() != provider_kind {
             return Err(immutable_provider());

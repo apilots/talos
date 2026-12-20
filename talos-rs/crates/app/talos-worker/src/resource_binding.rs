@@ -19,7 +19,7 @@ struct BoundResources {
 }
 
 struct InvocationHistory {
-    history: Arc<crate::execution_history::WorkerExecutionHistory>,
+    history: Arc<crate::agent::execution_history::WorkerExecutionHistory>,
     node_id: String,
 }
 impl talos_agent::SessionHistoryReader for InvocationHistory {
@@ -54,13 +54,15 @@ type LocalResolver = Arc<
 pub(crate) struct ResourceBindings {
     pub(crate) host: Arc<std::sync::OnceLock<std::sync::Weak<crate::WorkerRpcHost>>>,
     pub(crate) files: Arc<std::sync::OnceLock<Arc<crate::manager::files::FileService>>>,
-    history: Arc<crate::execution_history::WorkerExecutionHistory>,
+    history: Arc<crate::agent::execution_history::WorkerExecutionHistory>,
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     local: Arc<RwLock<Option<LocalResolver>>>,
     remote: Arc<RwLock<Option<AgentSessionDataClient>>>,
 }
 impl ResourceBindings {
-    pub(crate) fn new(history: Arc<crate::execution_history::WorkerExecutionHistory>) -> Self {
+    pub(crate) fn new(
+        history: Arc<crate::agent::execution_history::WorkerExecutionHistory>,
+    ) -> Self {
         Self {
             host: Arc::default(),
             files: Arc::default(),
@@ -360,7 +362,7 @@ impl TalosWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution_history::tests::{admit_turn, scope};
+    use crate::agent::execution_history::tests::{admit_turn, scope};
     use crate::rpc_host::tests::UnusedFiles;
     use talos_agent::{SessionHistoryReadParams, SessionHistoryWindow};
 
@@ -373,7 +375,7 @@ mod tests {
                 .unwrap(),
         );
         let bindings = ResourceBindings::new(Arc::new(
-            crate::execution_history::WorkerExecutionHistory(store),
+            crate::agent::execution_history::WorkerExecutionHistory(store),
         ));
         let auth = NodeAuth {
             node_id: "registered".into(),
@@ -425,7 +427,7 @@ mod tests {
         let context = scope();
         admit_turn(&store, &context, 0, 16, true).await;
         let bindings = ResourceBindings::new(Arc::new(
-            crate::execution_history::WorkerExecutionHistory(store.clone()),
+            crate::agent::execution_history::WorkerExecutionHistory(store.clone()),
         ));
         *bindings.local.write().unwrap() = Some(Arc::new(|_| {
             Box::pin(async {
@@ -620,7 +622,7 @@ mod tests {
             .unwrap();
         admit_turn(&store, &child, 1, 16, true).await;
         let bindings = ResourceBindings::new(Arc::new(
-            crate::execution_history::WorkerExecutionHistory(store),
+            crate::agent::execution_history::WorkerExecutionHistory(store),
         ));
         let expected = root.clone();
         *bindings.local.write().unwrap() = Some(Arc::new(move |scope| {

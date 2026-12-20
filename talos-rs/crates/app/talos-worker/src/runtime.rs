@@ -31,7 +31,7 @@ pub struct TalosWorker {
     pub(crate) resource_bindings: crate::resource_binding::ResourceBindings,
     pub(crate) system_info: talos_types::NodeSystemInfo,
     pub(crate) router: crate::agent::AgentRouter,
-    pub(crate) agents: crate::definitions::AgentDefinitions,
+    pub(crate) agents: crate::manager::definitions::AgentDefinitions,
     config: Arc<RwLock<Config>>,
     #[cfg(any(test, feature = "test-support"))]
     tool_registry: Arc<ToolRegistry>,
@@ -102,7 +102,7 @@ impl TalosWorker {
         startup: crate::WorkerStartup,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
-        let local_history = Arc::new(crate::execution_history::WorkerExecutionHistory(
+        let local_history = Arc::new(crate::agent::execution_history::WorkerExecutionHistory(
             execution_store.clone(),
         ));
         let resource_dir = std::env::var_os("TALOS_RESOURCE_DIR").map(std::path::PathBuf::from);
@@ -149,9 +149,9 @@ impl TalosWorker {
                     talos_types::resolve_model_catalog(&config.llm)
                 }),
         );
-        tool_registry.set_worktree_control(Arc::new(crate::worktree::WorkerWorktreeToolControl(
-            worktrees.clone(),
-        )));
+        tool_registry.set_worktree_control(Arc::new(
+            crate::workspace::worktree::WorkerWorktreeToolControl(worktrees.clone()),
+        ));
         tool_registry.set_image_store(resources.tool_image_store);
         register_core_local_tools(tool_registry.as_ref());
         register_network_tools(tool_registry.as_ref());
@@ -245,10 +245,12 @@ impl TalosWorker {
 
         let resource_bindings =
             crate::resource_binding::ResourceBindings::new(local_history.clone());
-        tool_registry.set_session_control(Arc::new(crate::session_tool::SessionToolControl {
-            store: execution_store.clone(),
-            bindings: resource_bindings.clone(),
-        }));
+        tool_registry.set_session_control(Arc::new(
+            crate::agent::session_tool::SessionToolControl {
+                store: execution_store.clone(),
+                bindings: resource_bindings.clone(),
+            },
+        ));
         let definition_factory = crate::definition_factory::DefinitionFactory {
             provider_env,
             config: active_config.clone(),
@@ -265,7 +267,8 @@ impl TalosWorker {
         };
         let execution_boundary = Arc::new(std::sync::Mutex::new(None));
         let router = crate::agent::AgentRouter::default();
-        let agents = crate::definitions::AgentDefinitions::new(definition_factory, router.clone())?;
+        let agents =
+            crate::manager::definitions::AgentDefinitions::new(definition_factory, router.clone())?;
 
         let background_tasks = Arc::new(talos_guard_task::GuardTasks::default());
         let output_logs_changed = background_tasks.register(

@@ -7,11 +7,9 @@ pub mod agent;
 mod browser_host;
 mod builtin_model;
 pub mod config;
-mod execution_history;
 mod ingress;
 pub mod manager;
 mod mcp;
-mod memory_reflection;
 pub mod metrics;
 mod output_logs;
 mod provider;
@@ -21,7 +19,6 @@ mod registration;
 mod resource_binding;
 mod resource_tools;
 mod rpc_host;
-mod session_tool;
 #[cfg(feature = "test-support")]
 pub use ingress::WorkerExecution;
 pub use ingress::{
@@ -29,7 +26,6 @@ pub use ingress::{
     AgentNodeRunner,
 };
 mod runtime;
-mod session_title;
 mod standalone;
 mod startup;
 pub mod workspace;
@@ -48,10 +44,7 @@ pub use talos_browser::run_stdio as run_browser_mcp;
 
 mod configured_provider;
 
-mod worktree;
-
 mod definition_factory;
-mod definitions;
 
 #[cfg(test)]
 #[path = "harness_replay_tests.rs"]

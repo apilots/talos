@@ -113,7 +113,7 @@ async fn registered_worker_keeps_tool_outputs_local_and_rejects_foreign_ids() {
 
 #[tokio::test]
 async fn library_filters_by_worker_session_before_pagination() {
-    use crate::execution_history::tests::{admit_turn_with_input, scope};
+    use crate::agent::execution_history::tests::{admit_turn_with_input, scope};
     use talos_types::FileListRequest;
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());

@@ -1,9 +1,13 @@
 //! Worker Agent API backed by the same admission and execution contracts as RPC.
 pub mod automation;
+pub(crate) mod execution_history;
+pub(crate) mod memory_reflection;
 pub mod message_queue;
 pub mod session;
+pub(crate) mod session_title;
+pub(crate) mod session_tool;
 pub(crate) mod subagent;
-pub use crate::definitions::AgentDefinitions;
+pub use crate::manager::definitions::AgentDefinitions;
 use crate::WorkerRpcHost;
 use agent_protocol::NodeAuth;
 use std::sync::Arc;

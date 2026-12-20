@@ -30,7 +30,7 @@ impl SessionToolControl {
     pub(crate) fn for_test(store: Arc<WorkerExecutionStore>) -> Self {
         Self {
             bindings: crate::resource_binding::ResourceBindings::new(Arc::new(
-                crate::execution_history::WorkerExecutionHistory(store.clone()),
+                crate::agent::execution_history::WorkerExecutionHistory(store.clone()),
             )),
             store,
         }

@@ -66,7 +66,7 @@ impl Fixture {
             provider.clone(),
             journal.clone(),
             talos_agent::AgentHarnessServices {
-                generate_title: Some(crate::session_title::retained(
+                generate_title: Some(crate::agent::session_title::retained(
                     journal.clone(),
                     provider.title_generator(),
                 )),

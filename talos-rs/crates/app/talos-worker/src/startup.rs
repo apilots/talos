@@ -150,7 +150,7 @@ impl WorkerManagement {
         );
         execution = execution.with_environment(environment.clone());
         execution.management_agents = Some(Arc::new(
-            crate::definitions::runtime_definitions(config)?
+            crate::manager::definitions::runtime_definitions(config)?
                 .into_iter()
                 .map(|definition| definition.id)
                 .collect(),

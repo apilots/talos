@@ -1,5 +1,5 @@
 use super::*;
-use crate::execution_history::tests::{admit_turn, scope};
+use crate::agent::execution_history::tests::{admit_turn, scope};
 use talos_tools::{ToolDispatchOutcome, ToolRegistry};
 use talos_types::AgentProviderKind;
 

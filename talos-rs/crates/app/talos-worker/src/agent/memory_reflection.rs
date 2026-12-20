@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::execution_history::MAX_LOCAL_HISTORY_BYTES;
+use crate::agent::execution_history::MAX_LOCAL_HISTORY_BYTES;
 
 use serde::{Deserialize, Serialize};
 use talos_agent_api::{

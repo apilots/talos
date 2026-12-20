@@ -44,7 +44,7 @@ pub(super) async fn append(
             completed_at: Some(2),
         };
         let identity = AgentTurnRef::new(&session.session_id, &message.turn_id);
-        let events = crate::execution_history::tests::completed_message_events(
+        let events = crate::agent::execution_history::tests::completed_message_events(
             &identity,
             &message,
             state.last_sequence,

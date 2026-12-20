@@ -1,7 +1,7 @@
 //! Bounded newest-first projection of completed Turns. Never feed companion
 //! context, reasoning, Tool arguments or Tool output back to the caller.
 use super::{result_fits, running_caller, MAX_SESSION_RESULT_BYTES};
-use crate::execution_history::MAX_LOCAL_HISTORY_BYTES;
+use crate::agent::execution_history::MAX_LOCAL_HISTORY_BYTES;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
