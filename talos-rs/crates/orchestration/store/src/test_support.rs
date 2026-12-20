@@ -138,10 +138,18 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             .expect("nonempty Worker fixture")
             .cursor
             .clone();
+        let journal = self.test_journal().await;
+        talos_agent_store::test_fixtures::seed_events(
+            &journal.worker,
+            &session_id,
+            generation,
+            &events,
+        )
+        .await?;
         let mut commit = self
             .commit_delivery(DeliveryParams {
                 execution_node_id: session.execution_node_id,
-                session_id,
+                session_id: session_id.clone(),
                 after_cursor,
                 page: AgentSessionEventsResult {
                     events,
@@ -151,7 +159,36 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                 },
             })
             .await?;
-        record_fixture(self, &mut commit).await?;
+        let page = journal
+            .timeline(
+                &session_id,
+                generation,
+                agent_protocol::SessionTimelineRequest {
+                    descending: true,
+                    limit: Some(commit.events.len() as u32),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        for (event, position) in commit.events.iter_mut().rev().zip(page.positions) {
+            assert_eq!(position.sequence, Some(event.event.sequence));
+            assert_eq!(position.turn_id, event.event.identity.turn_id);
+            event.event_seq = position.event_seq;
+            event.persisted_at = position.persisted_at;
+        }
+        let page = journal
+            .timeline(
+                &session_id,
+                generation,
+                agent_protocol::SessionTimelineRequest {
+                    active: true,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        commit.active_turn = page
+            .active_json
+            .map(|body| serde_json::from_str(&body).unwrap());
         Ok(commit)
     }
 }
@@ -184,71 +221,37 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
     }
 }
 
-/// Install the test-only journal used by isolated event fixtures.
-pub(crate) async fn init_journal(storage: &dyn talos_storage::Storage) -> TalosResult<()> {
-    storage
-        .execute(
-            "CREATE TABLE IF NOT EXISTS fixture_events (
-          event_seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
-          turn_id TEXT NOT NULL, sequence INTEGER, occurred_at INTEGER NOT NULL,
-          persisted_at INTEGER NOT NULL, payload_json TEXT NOT NULL,
-          history_generation INTEGER NOT NULL, placement_stage TEXT,
-          UNIQUE(session_id,history_generation,turn_id,sequence)
-        )",
-            &[],
-        )
-        .await?;
-    storage
-        .execute(
-            "CREATE VIEW IF NOT EXISTS fixture_visible AS
-         SELECT e.* FROM fixture_events e JOIN sessions s ON s.session_key=e.session_id
-         AND s.history_generation=e.history_generation",
-            &[],
-        )
-        .await?;
-    Ok(())
+/// Isolated real Worker database and JSONL files, created only for journal tests.
+pub struct Journal {
+    pub worker: std::sync::Arc<talos_agent_store::WorkerExecutionStore>,
+    _dir: tempfile::TempDir,
 }
 
-/// Store synthetic Worker facts for tests that have no Worker journal.
-async fn record_fixture(
-    store: &DatabaseSessionStore,
-    commit: &mut DeliveryCommit,
-) -> TalosResult<()> {
-    use crate::sqlite_helpers::{encode_json, StorageRowExt, StorageTxQueryExt};
-    if commit.events.is_empty() {
-        return Ok(());
-    }
-    let mut tx = store.storage.begin_transaction().await?;
-    for record in &mut commit.events {
-        let event = &record.event;
-        let payload = encode_json(&event.payload, "fixture event")?;
-        let row = tx.query_opt(
-            "INSERT INTO fixture_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation)
-             SELECT ?,?,?,?,?,?,history_generation FROM sessions WHERE session_key=?
-             ON CONFLICT(session_id,history_generation,turn_id,sequence) DO NOTHING RETURNING event_seq",
-            &[&event.identity.session_id, &event.identity.turn_id, &event.sequence.to_string(),
-              &event.occurred_at.to_string(), &record.persisted_at.to_string(), &payload, &event.identity.session_id],
-        ).await?;
-        if let Some(row) = row {
-            record.event_seq = row.req_i64("event_seq", "fixture event")?;
-        } else {
-            let row = tx.query_opt(
-                "SELECT event_seq FROM fixture_visible WHERE session_id=? AND turn_id=? AND sequence=?",
-                &[&event.identity.session_id,&event.identity.turn_id,&event.sequence.to_string()],
-            ).await?.ok_or_else(|| TalosError::internal("Missing fixture event"))?;
-            record.event_seq = row.req_i64("event_seq", "fixture event")?;
+impl Journal {
+    pub(crate) async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let worker =
+            talos_agent_store::WorkerExecutionStore::open(&dir.path().join("worker.sqlite"))
+                .await
+                .unwrap();
+        Self {
+            worker: std::sync::Arc::new(worker),
+            _dir: dir,
         }
     }
-    commit.active_turn = match commit.events.last() {
-        Some(record) => {
-            crate::session::agent_execution::record::load_active_turn(
-                tx.as_mut(),
-                &record.event.identity.session_id,
-            )
-            .await?
-        }
-        None => None,
-    };
-    tx.commit().await?;
-    Ok(())
+
+    pub async fn timeline(
+        &self,
+        id: &str,
+        generation: u64,
+        mut request: agent_protocol::SessionTimelineRequest,
+    ) -> TalosResult<agent_protocol::SessionTimeline> {
+        let scope = talos_agent_store::test_fixtures::session();
+        request.agent_id = scope.agent_id;
+        request.session_id = id.into();
+        request.generation = generation;
+        self.worker
+            .session_timeline(&scope.workspace.user_id, request)
+            .await
+    }
 }

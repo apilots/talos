@@ -24,7 +24,7 @@ mod reset_race_tests;
 async fn fixture() -> (
     Arc<DatabaseSessionStore>,
     SessionHistoryService,
-    Arc<CountingStorage>,
+    Arc<test_support::JournalProbe>,
 ) {
     let storage = CountingStorage::in_memory().await;
     let store = Arc::new(
@@ -33,7 +33,11 @@ async fn fixture() -> (
             .expect("Session Store should initialize"),
     );
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
-    (store, SessionHistoryService::new(event_service), storage)
+    (
+        store,
+        SessionHistoryService::new(event_service.clone()),
+        event_service.probe.clone(),
+    )
 }
 
 #[tokio::test]
@@ -373,28 +377,24 @@ async fn notice_batches_support_a_full_page_and_reject_oversized_requests() {
         .collect();
     identities.push(identity.clone());
     storage.take_reads();
-    assert!(store
-        .list_turn_notices(&[], warning.event_seq)
+    assert!(history
+        .event_service
+        .turn_notices(&[], warning.event_seq)
         .await
         .unwrap()
         .is_empty());
     assert_eq!(storage.take_reads(), 0);
-    let records = store
-        .list_turn_notices(&identities, warning.event_seq)
+    let records = history
+        .event_service
+        .turn_notices(&identities, warning.event_seq)
         .await
         .unwrap();
-    assert_eq!(
-        records,
-        vec![talos_store::session::TimelineEventRecord {
-            event_seq: warning.event_seq,
-            persisted_at: warning.persisted_at,
-            event: warning.event,
-        }]
-    );
+    assert_eq!(records, vec![warning.clone()]);
     assert_eq!(storage.take_reads(), 1);
     identities.push(identity);
-    let error = store
-        .list_turn_notices(&identities, warning.event_seq)
+    let error = history
+        .event_service
+        .turn_notices(&identities, warning.event_seq)
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);

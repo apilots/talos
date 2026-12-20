@@ -1,14 +1,14 @@
 //! Real SQLite resets between terminal selection and canonical event reduction.
 use super::*;
 use crate::test_support::test_session_record;
-use talos_storage::Storage;
+
 use talos_store::session::{SessionRecord, SessionStore};
 
 async fn reset_fixture() -> (
     tempfile::TempDir,
     Arc<DatabaseSessionStore>,
     SessionHistoryService,
-    Arc<CountingStorage>,
+    Arc<test_support::JournalProbe>,
 ) {
     let home = tempfile::tempdir().unwrap();
     let storage = Arc::new(CountingStorage::new(
@@ -32,7 +32,12 @@ async fn reset_fixture() -> (
         .unwrap();
     complete_numbered_turns(&store, [1]).await;
     let history = SessionHistoryService::new(Arc::new(TimelineEventService::new(store.clone())));
-    (home, store, history, storage)
+    (
+        home,
+        store,
+        history.clone(),
+        history.event_service.probe.clone(),
+    )
 }
 
 async fn barrier(pause: &test_support::TerminalReadPause) {
@@ -84,18 +89,15 @@ async fn concurrent_reset_invalidates_an_existing_history_cursor() {
 
 #[tokio::test]
 async fn missing_checkpoint_tail_in_the_same_generation_still_fails() {
-    let (_home, _store, history, storage) = reset_fixture().await;
+    let (_home, store, history, storage) = reset_fixture().await;
     let pause = storage.pause_terminal_reads(1);
     let reader = tokio::spawn(async move { history.read("session-1", None, Some(10)).await });
     barrier(&pause).await;
-    storage
-        .inner
-        .execute(
-            "DELETE FROM fixture_events WHERE session_id = ?",
-            &["session-1"],
-        )
-        .await
-        .unwrap();
+    talos_agent_store::test_fixtures::truncate_event_log(
+        &store.test_journal().await.worker,
+        "session-1",
+    )
+    .await;
     pause.proceed.notify_one();
     assert_eq!(
         reader.await.unwrap().unwrap_err().error_code(),

@@ -7211,6 +7211,7 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "talos-agent-api",
+ "talos-agent-store",
  "talos-auth",
  "talos-error",
  "talos-storage",

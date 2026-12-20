@@ -448,3 +448,20 @@ pub(crate) fn with_retained_worker_environment(
         embedded_owner: Some(owner),
     })
 }
+
+pub(crate) struct JournalCoordinator {
+    pub delegate: NoopAgentCoordinator,
+    pub worker: std::sync::Arc<talos_agent_store::WorkerExecutionStore>,
+    pub probe: std::sync::Arc<counting_storage::JournalProbe>,
+}
+
+impl_delegate_agent_coordinator!(JournalCoordinator {
+    async fn read_session_events(
+        &self,
+        params: agent_protocol::AgentSessionEventsParams,
+    ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
+        let page=self.worker.read_events(params).await?;
+        self.probe.read_events(page.events.len());
+        Ok(page)
+    }
+});

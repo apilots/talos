@@ -11,6 +11,16 @@ impl TimelineEventService {
         id: &str,
         mut request: SessionTimelineRequest,
     ) -> TalosResult<SessionTimeline> {
+        #[cfg(test)]
+        if self.sessions.is_none() {
+            let journal = self.execution_store.test_journal().await;
+            let generation = self.history_generation(id).await?.unwrap_or_default();
+            talos_agent_store::test_fixtures::seed_events(&journal.worker, id, generation, &[])
+                .await?;
+            let result = journal.timeline(id, generation, request.clone()).await?;
+            self.probe.after_query(&request).await;
+            return Ok(result);
+        }
         let sessions = self.sessions.as_ref().ok_or_else(expired_cursor_error)?;
         let binding = sessions
             .load_binding(id)
@@ -84,14 +94,6 @@ impl TimelineEventService {
         notice: TimelineSystemNotice,
         key: Option<String>,
     ) -> TalosResult<(talos_agent_api::TimelineEvent, bool)> {
-        #[cfg(test)]
-        if self.sessions.is_none() {
-            let (record, inserted) = self
-                .execution_store
-                .append_timeline_notice(notice, key)
-                .await?;
-            return Ok((super::mapping::map_timeline_record(record), inserted));
-        }
         let request = SessionTimelineRequest {
             notice_key: key,
             notice_json: Some(serde_json::to_string(&notice).map_err(|_| expired_cursor_error())?),

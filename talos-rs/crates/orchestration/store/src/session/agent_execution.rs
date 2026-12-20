@@ -5,10 +5,6 @@ pub use talos_types::IdempotentCommand;
 use talos_types::TurnCommandStatus;
 
 pub(crate) mod idempotency;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) mod notice;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) mod record;
 mod sqlite;
 
 /// Store metadata for either execution or product facts; Service owns wire IDs.
@@ -40,20 +36,6 @@ impl From<AgentEventRecord> for TimelineEventRecord {
             event: TimelineEventPayload::Agent(record.event),
         }
     }
-}
-
-/// Synthetic active state for isolated service tests.
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentActiveTurnRecord {
-    pub identity: AgentTurnRef,
-    pub initial_message_id: Option<String>,
-    pub state: talos_agent_api::ActiveTurnState,
-    pub cancellation_requested: bool,
-    pub last_event_seq: i64,
-    /// Public action identity derived from the committed waiting event.
-    pub current_action_id: Option<String>,
-    pub updated_at: i64,
 }
 
 /// Stable identities allocated before one idempotent command reaches the Agent runtime.
@@ -171,53 +153,8 @@ pub trait AgentExecutionStore: Send + Sync {
         Ok(None)
     }
 
-    /// Append a product notice for an existing Turn without mutating its lifecycle.
     #[cfg(any(test, feature = "test-support"))]
-    async fn append_timeline_notice(
-        &self,
-        notice: talos_agent_api::TimelineSystemNotice,
-        key: Option<String>,
-    ) -> TalosResult<(TimelineEventRecord, bool)>;
-
-    /// Read both kinds of Timeline facts using the shared bounded replay cursor.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_timeline_events_after(
-        &self,
-        session_id: &str,
-        after_event_seq: i64,
-        limit: usize,
-    ) -> TalosResult<Vec<TimelineEventRecord>>;
-
-    #[cfg(any(test, feature = "test-support"))]
-    async fn timeline_positions(
-        &self,
-        session_id: Option<&str>,
-        after: i64,
-        limit: usize,
-    ) -> TalosResult<Vec<TimelinePosition>>;
-
-    /// Capture the global Timeline high water, including product notices.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn get_latest_timeline_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>>;
-
-    /// Read notices for at most 1,000 exact Turn identities at one Timeline high water.
-    /// Results are event-ordered, with an explicit failure above 1,024 notices per Turn.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_turn_notices(
-        &self,
-        identities: &[AgentTurnRef],
-        through_event_seq: i64,
-    ) -> TalosResult<Vec<TimelineEventRecord>>;
-
-    /// Read pre-admission placement notices between completed Turn boundaries.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_unadmitted_placement_notices(
-        &self,
-        session_id: &str,
-        after_event_seq: i64,
-        through_event_seq: i64,
-        high_water: i64,
-    ) -> TalosResult<Vec<TimelineEventRecord>>;
+    async fn test_journal(&self) -> &crate::test_support::Journal;
 
     /// Reserve, replay, repair, or reclaim one idempotent product command.
     async fn reserve_command(
@@ -231,82 +168,6 @@ pub trait AgentExecutionStore: Send + Sync {
         lease: CommandLease,
         disposition: CommandRelease,
     ) -> TalosResult<()>;
-
-    /// Read the ordered canonical facts for one logical Turn.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_agent_turn_events(
-        &self,
-        identity: &AgentTurnRef,
-        limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
-        self.list_agent_turn_events_through(identity, 0, i64::MAX, limit)
-            .await
-    }
-
-    /// Page by Turn sequence, bounded by the captured Store event ID.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_agent_turn_events_through(
-        &self,
-        identity: &AgentTurnRef,
-        after_sequence: u64,
-        through_event_seq: i64,
-        limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>>;
-
-    /// Read canonical Session facts strictly after one Store-global sequence.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_agent_events_after(
-        &self,
-        session_id: &str,
-        after_event_seq: Option<i64>,
-        limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>>;
-
-    /// Resolve one Store-global sequence for cursor ownership validation.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn get_agent_event(&self, event_seq: i64) -> TalosResult<Option<AgentEventRecord>>;
-
-    /// Read the newest durable terminal fact for one Session.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn get_latest_agent_terminal_event(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<TimelinePosition>> {
-        Ok(self
-            .list_latest_agent_terminal_events(session_id, None, 1)
-            .await?
-            .pop())
-    }
-
-    /// Read the newest terminal facts before one optional Store-global sequence.
-    ///
-    /// Results are returned in chronological order even though selection starts
-    /// from the newest fact. This is the bounded source for recent Session history.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_latest_agent_terminal_events(
-        &self,
-        session_id: &str,
-        before_event_seq: Option<i64>,
-        limit: usize,
-    ) -> TalosResult<Vec<TimelinePosition>>;
-
-    /// Read terminal facts in chronological order within (after, through].
-    /// An absent upper bound includes all currently committed terminal facts.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn list_agent_terminal_events_after(
-        &self,
-        session_id: &str,
-        after_event_seq: i64,
-        through_event_seq: Option<i64>,
-        limit: usize,
-    ) -> TalosResult<Vec<TimelinePosition>>;
-
-    /// Read the current nonterminal index for one Session.
-    #[cfg(any(test, feature = "test-support"))]
-    async fn get_agent_active_turn(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<AgentActiveTurnRecord>>;
 }
 
 fn execution_conflict(message: impl Into<String>) -> TalosError {

@@ -9,6 +9,10 @@ use talos_storage::{Row, SqliteStorage, Storage, StorageTransaction};
 pub(crate) struct CountingStorage {
     pub(crate) inner: SqliteStorage,
     pub(crate) session_list_user: std::sync::Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+pub(crate) struct JournalProbe {
     reads: AtomicUsize,
     checkpoint_reads: AtomicUsize,
     notice_reads: AtomicUsize,
@@ -29,14 +33,37 @@ impl CountingStorage {
         Self {
             inner,
             session_list_user: Default::default(),
-            reads: AtomicUsize::new(0),
-            checkpoint_reads: AtomicUsize::new(0),
-            notice_reads: AtomicUsize::new(0),
-            event_rows: AtomicUsize::new(0),
-            terminal_read_pause: Default::default(),
         }
     }
-
+}
+impl JournalProbe {
+    pub(crate) fn checkpoint(&self) {
+        self.checkpoint_reads.fetch_add(1, Ordering::Relaxed);
+    }
+    pub(crate) fn read_events(&self, n: usize) {
+        self.event_rows.fetch_add(n, Ordering::Relaxed);
+    }
+    pub(crate) async fn after_query(&self, request: &agent_protocol::SessionTimelineRequest) {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        if request.notices_only && !request.turn_ids.is_empty() {
+            self.notice_reads.fetch_add(1, Ordering::Relaxed);
+        }
+        if request.terminals_only || request.active {
+            let pause = self.terminal_read_pause.lock().unwrap().clone();
+            if let Some(pause) = pause {
+                if pause
+                    .remaining
+                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                        remaining.checked_sub(1)
+                    })
+                    .is_ok()
+                {
+                    pause.reached.notify_one();
+                    pause.proceed.notified().await;
+                }
+            }
+        }
+    }
     pub(crate) fn pause_terminal_reads(&self, count: usize) -> std::sync::Arc<TerminalReadPause> {
         let pause = std::sync::Arc::new(TerminalReadPause {
             remaining: AtomicUsize::new(count),
@@ -81,45 +108,13 @@ impl Storage for CountingStorage {
     }
 
     async fn query(&self, sql: &str, params: &[&str]) -> TalosResult<Vec<Row>> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
         if sql.contains("FROM sessions") && sql.contains("ORDER BY last_activity") {
             *self.session_list_user.lock().unwrap() = sql
                 .split_once("user_id = ?")
                 .and_then(|(before, _)| params.get(before.matches('?').count()))
                 .map(|user| user.to_string());
         }
-        if sql.contains("WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ?")
-        {
-            self.checkpoint_reads.fetch_add(1, Ordering::Relaxed);
-        }
-        if sql.contains("notice_position") {
-            self.notice_reads.fetch_add(1, Ordering::Relaxed);
-        }
-        let rows = self.inner.query(sql, params).await?;
-        // Pause after terminal selection releases its connection, allowing a
-        // real reset transaction to commit before the subsequent event scan.
-        if sql.contains("'turnCompleted', 'turnFailed'") {
-            let pause = self.terminal_read_pause.lock().unwrap().clone();
-            if let Some(pause) = pause {
-                if pause
-                    .remaining
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
-                        remaining.checked_sub(1)
-                    })
-                    .is_ok()
-                {
-                    pause.reached.notify_one();
-                    pause.proceed.notified().await;
-                }
-            }
-        }
-        self.event_rows.fetch_add(
-            rows.iter()
-                .filter(|row| row.get_string("payload_json").is_some())
-                .count(),
-            Ordering::Relaxed,
-        );
-        Ok(rows)
+        self.inner.query(sql, params).await
     }
 
     async fn execute(&self, sql: &str, params: &[&str]) -> TalosResult<u64> {

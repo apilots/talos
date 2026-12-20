@@ -169,8 +169,6 @@ pub(crate) trait StorageRowExt {
     fn opt_trimmed(&self, column: &str) -> Option<String>;
     fn req_i64(&self, column: &str, message: &'static str) -> TalosResult<i64>;
     fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64>;
-    #[cfg(any(test, feature = "test-support"))]
-    fn bool_col(&self, column: &str) -> bool;
     fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
     fn opt_json_col<T: DeserializeOwned>(
         &self,
@@ -219,11 +217,6 @@ impl StorageRowExt for Row {
     fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64> {
         u64::try_from(self.req_i64(column, message)?)
             .map_err(|_| TalosError::internal(message).context(format!("{column} is negative")))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn bool_col(&self, column: &str) -> bool {
-        self.get_i64(column).unwrap_or_default() != 0
     }
 
     fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T> {
@@ -296,15 +289,6 @@ pub(crate) trait StorageQueryExt: Storage {
 impl<S: Storage + ?Sized> StorageQueryExt for S {}
 
 pub(crate) trait StorageTxQueryExt: StorageTransaction {
-    #[cfg(any(test, feature = "test-support"))]
-    fn query_opt<'a>(
-        &'a mut self,
-        sql: &'a str,
-        params: &'a [&'a str],
-    ) -> impl Future<Output = TalosResult<Option<Row>>> + Send + 'a {
-        async move { Ok(self.query(sql, params).await?.into_iter().next()) }
-    }
-
     fn exists<'a>(
         &'a mut self,
         sql: &'a str,

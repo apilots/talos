@@ -7,7 +7,7 @@ use talos_agent_api::{
     AgentMessageBlockDeltaContent, AgentMessageBlockStarted, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentTurnRef, TimelineEventPayload,
 };
-use talos_store::session::{AgentActiveTurnRecord, DatabaseSessionStore};
+use talos_store::session::DatabaseSessionStore;
 
 use super::*;
 use crate::test_support::{
@@ -18,7 +18,7 @@ use crate::{TimelineSubscribeCommand, TimelineSubscriptionMessage, TimelineSubsc
 struct Fixture {
     store: Arc<DatabaseSessionStore>,
     service: TimelineEventService,
-    active: AgentActiveTurnRecord,
+    active: talos_agent_api::TimelineActiveTurn,
     sequence: u64,
 }
 
@@ -149,7 +149,12 @@ async fn running_turn_query_returns_content_and_resumes_only_after_its_offset() 
     let response = f.service.read_active_turn("session-1").await.unwrap();
     let snapshot = response.active_turn.clone().unwrap();
     assert_eq!(response.last_completed_event_seq, 0);
-    assert_eq!(snapshot.last_event_seq, f.active.last_event_seq);
+    assert_eq!(
+        snapshot.last_event_seq,
+        TimelineEventId::from(f.active.last_event_id.clone())
+            .event_seq()
+            .unwrap()
+    );
     assert_eq!(snapshot.last_sequence, f.sequence);
     assert_eq!(snapshot.messages.len(), 2);
     assert_eq!(
@@ -287,7 +292,7 @@ async fn parallel_history_boundary_covers_the_preceding_completed_turn() {
     let snapshot = response.active_turn.unwrap();
     assert_eq!(
         snapshot.last_event_seq,
-        next.active_turn.as_ref().unwrap().last_event_seq
+        next.events.last().unwrap().event_seq
     );
     assert_eq!(snapshot.active_turn.identity.turn_id, "turn-2");
 }

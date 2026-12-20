@@ -23,7 +23,7 @@ pub struct DeliveryParams {
 pub struct DeliveryCommit {
     pub events: Vec<AgentEventRecord>,
     #[cfg(any(test, feature = "test-support"))]
-    pub active_turn: Option<super::AgentActiveTurnRecord>,
+    pub active_turn: Option<talos_agent_api::TimelineActiveTurn>,
     pub cursor: AgentSessionEventCursor,
 }
 

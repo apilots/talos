@@ -93,6 +93,8 @@ pub trait SessionStore: Send + Sync {
 }
 
 pub struct DatabaseSessionStore {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) journal: tokio::sync::OnceCell<crate::test_support::Journal>,
     has_handoffs: AtomicBool,
     pub(crate) storage: Arc<dyn Storage>,
 }
@@ -134,8 +136,6 @@ impl DatabaseSessionStore {
     }
 
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
-        #[cfg(any(test, feature = "test-support"))]
-        crate::test_support::init_journal(storage.as_ref()).await?;
         let has_handoffs = storage
             .exists(
                 "SELECT 1 FROM sqlite_master WHERE name='pending_handoffs'",
@@ -144,6 +144,8 @@ impl DatabaseSessionStore {
             .await?;
         Ok(Self {
             storage,
+            #[cfg(any(test, feature = "test-support"))]
+            journal: Default::default(),
             has_handoffs: AtomicBool::new(has_handoffs),
         })
     }

@@ -11,8 +11,6 @@ mod types;
 #[cfg(test)]
 mod scope_tests;
 
-#[cfg(any(test, feature = "test-support"))]
-pub use agent_execution::AgentActiveTurnRecord;
 pub use agent_execution::{
     AgentEventRecord, AgentExecutionStore, CommandLease, CommandRelease, CommandReservation,
     IdempotencyRecord, IdempotencyReservation, IdempotentCommand, TimelineEventRecord,

@@ -82,6 +82,33 @@ impl WorkerExecutionStore {
                 request.limit = Some(1);
             }
             reply.positions = super::timeline_read::positions(&mut tx, &request).await?;
+            // Exact cursor lookups distinguish another Session of this owner
+            // from expired history without exposing another account's positions.
+            let exact = request
+                .after
+                .and_then(|n| n.checked_add(1))
+                .filter(|seq| Some(*seq) == request.through);
+            if let Some(seq) =
+                exact.filter(|_| reply.positions.is_empty() && request.limit == Some(1))
+            {
+                let foreign: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM timeline t JOIN sessions s USING(session_id)
+                     WHERE t.event_seq=? AND t.session_id<>? AND t.generation=s.generation
+                       AND s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?)",
+                )
+                .bind(seq)
+                .bind(id)
+                .bind(user)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                if foreign {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidCursor,
+                        "timeline cursor belongs to another Session",
+                    ));
+                }
+            }
             if let Some(offset) = reply.positions.iter().find_map(|row| row.worker_offset) {
                 reply.previous_offset=sqlx::query_scalar("SELECT MAX(event_offset) FROM agent_events WHERE session_id=? AND generation=? AND event_offset<?")
                   .bind(id).bind(generation).bind(offset).fetch_one(&mut *tx).await.map_err(database_error)?;
