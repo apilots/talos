@@ -17,6 +17,8 @@ use super::CreateSessionParams;
 
 #[path = "environment.rs"]
 mod environment;
+#[path = "list.rs"]
+mod list;
 #[path = "settings.rs"]
 mod settings;
 

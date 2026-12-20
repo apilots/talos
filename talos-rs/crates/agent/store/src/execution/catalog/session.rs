@@ -4,7 +4,9 @@ use agent_protocol::{SessionDisplay, SessionDisplayRequest, SessionSettings};
 use prost::Message;
 use talos_types::DEFAULT_SESSION_TITLE;
 
-pub(super) fn initial_statistics(bytes: Option<Vec<u8>>) -> TalosResult<SessionStatistics> {
+pub(in crate::execution) fn initial_statistics(
+    bytes: Option<Vec<u8>>,
+) -> TalosResult<SessionStatistics> {
     Ok(bytes
         .map(|bytes| SessionStatistics::decode(bytes.as_slice()))
         .transpose()
@@ -13,6 +15,59 @@ pub(super) fn initial_statistics(bytes: Option<Vec<u8>>) -> TalosResult<SessionS
 }
 
 impl WorkerExecutionStore {
+    // Restrict the activity scan to authorized bindings. Only rows in the page
+    // need display settings and the more expensive usage calculation.
+    pub async fn list_session_displays(
+        &self,
+        user: &str,
+        query: agent_protocol::SessionDisplayQuery,
+    ) -> TalosResult<agent_protocol::SessionDisplayPage> {
+        let mut keys = query.bindings;
+        let ids: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                (
+                    key.session_id.as_str(),
+                    key.agent_id.as_str(),
+                    Some(key.generation),
+                )
+            })
+            .collect();
+        let activity = self.binding_activity(user, &ids).await?;
+        for (key, time) in keys.iter_mut().zip(activity) {
+            key.baseline = key.baseline.max(time);
+        }
+        keys.retain(|key| {
+            query.after_id.is_empty()
+                || key.baseline < query.after_activity
+                || (key.baseline == query.after_activity && key.session_id > query.after_id)
+        });
+        keys.sort_unstable_by(|a, b| {
+            b.baseline
+                .cmp(&a.baseline)
+                .then_with(|| a.session_id.cmp(&b.session_id))
+        });
+        let mut rows = Vec::new();
+        for key in keys.into_iter().take(query.limit as usize) {
+            let display = self
+                .session_display(
+                    user,
+                    agent_protocol::SessionDisplayRequest {
+                        session_id: key.session_id.clone(),
+                        agent_id: key.agent_id,
+                        generation: key.generation,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            rows.push(agent_protocol::SessionDisplayRow {
+                session_id: key.session_id,
+                display: Some(display),
+            });
+        }
+        Ok(agent_protocol::SessionDisplayPage { rows })
+    }
+
     pub async fn session_display(
         &self,
         user: &str,
@@ -177,7 +232,7 @@ impl WorkerExecutionStore {
         .await
         .map_err(database_error)?
         .flatten();
-        let mut statistics = super::display::initial_statistics(initial)?;
+        let mut statistics = self::initial_statistics(initial)?;
         let (usage, messages, activity, has_history) =
             session_usage(tx, &session_id, generation).await?;
         statistics.last_activity = statistics.last_activity.max(activity);
@@ -253,5 +308,5 @@ async fn session_usage(
 }
 
 #[cfg(test)]
-#[path = "display_tests.rs"]
+#[path = "session_tests.rs"]
 mod tests;

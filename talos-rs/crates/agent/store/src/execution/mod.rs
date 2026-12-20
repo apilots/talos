@@ -1,5 +1,4 @@
-//! Node-owned execution persistence. Product Session aggregates and Timeline
-//! notices remain in their original product Store and database.
+//! Worker-local resource details, execution history, timeline and recovery.
 
 use std::path::Path;
 
@@ -11,12 +10,10 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 mod automation;
 pub use automation::WorkerAutomationStore;
-mod display;
+mod catalog;
 mod dream;
 mod handoff;
 mod history;
-mod presentation;
-mod project;
 mod read;
 mod recovery;
 mod schema;
@@ -29,8 +26,6 @@ pub use session_list::{
 };
 pub(crate) mod supplement_merge;
 mod timeline;
-mod timeline_active;
-mod timeline_read;
 mod tree;
 mod turn;
 mod worktree;

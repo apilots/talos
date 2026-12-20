@@ -1,10 +1,8 @@
-//! Read-only access to the existing Worker journal, independent of deployment lifetime.
+//! Access the local store and validate history requests against the current binding.
 use super::*;
 impl Manager {
-    pub(super) fn execution_history(
-        &self,
-    ) -> TalosResult<&talos_agent_store::WorkerExecutionStore> {
-        self.history.as_deref().ok_or_else(|| {
+    pub(super) fn execution_store(&self) -> TalosResult<&talos_agent_store::WorkerExecutionStore> {
+        self.store.as_deref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
                 "Worker execution history is unavailable.",
@@ -26,7 +24,7 @@ impl Manager {
             ));
         }
         let Some(saved) = self
-            .execution_history()?
+            .execution_store()?
             .session_scope(&requested.session_id)
             .await?
         else {

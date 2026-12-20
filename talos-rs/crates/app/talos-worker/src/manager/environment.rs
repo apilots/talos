@@ -8,7 +8,7 @@ use agent_protocol::{
 pub(super) use managed_files::Uploads;
 use talos_types::*;
 
-macro_rules! history_environment_method {
+macro_rules! store_method {
     ($method:ident($params:ident) -> $result:ident) => {
         fn $method(
             &self,
@@ -16,7 +16,7 @@ macro_rules! history_environment_method {
             params: agent_protocol::$params,
         ) -> AgentFuture<'_, TalosResult<agent_protocol::$result>> {
             Box::pin(async move {
-                self.execution_history()?
+                self.execution_store()?
                     .$method(&actor(&context)?.user_id, params)
                     .await
             })
@@ -248,7 +248,7 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
         Box::pin(async move {
             params.session = self.history_scope(params.session).await?;
-            self.execution_history()?.read_events(params).await
+            self.execution_store()?.read_events(params).await
         })
     }
     fn read_execution_payload(
@@ -257,7 +257,7 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
         Box::pin(async move {
             params.session = self.history_scope(params.session).await?;
-            self.execution_history()?.read_payload(params).await
+            self.execution_store()?.read_payload(params).await
         })
     }
     fn read_session_execution_state(
@@ -266,7 +266,7 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>> {
         Box::pin(async move {
             let session = self.history_scope(session).await?;
-            self.execution_history()?.execution_state(&session).await
+            self.execution_store()?.execution_state(&session).await
         })
     }
 
@@ -278,7 +278,7 @@ impl WorkerEnvironment for Manager {
         Box::pin(async move {
             let user = actor(&context)?.user_id;
             let definitions = self.agents()?.list(context).await?;
-            self.execution_history()?
+            self.execution_store()?
                 .list_agent_catalog(&user, query, definitions.data)
                 .await
         })
@@ -711,8 +711,8 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
-    history_environment_method!(import_handoff(HandoffBatch) -> HandoffReceipt);
-    history_environment_method!(list_session_displays(SessionDisplayQuery) -> SessionDisplayPage);
+    store_method!(import_handoff(HandoffBatch) -> HandoffReceipt);
+    store_method!(list_session_displays(SessionDisplayQuery) -> SessionDisplayPage);
 
     fn list_project_details(
         &self,
@@ -720,14 +720,14 @@ impl WorkerEnvironment for Manager {
         params: agent_protocol::ProjectListQuery,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetailsList>> {
         Box::pin(async move {
-            self.execution_history()?
+            self.execution_store()?
                 .list_project_details(&actor(&context)?.user_id, params.ids)
                 .await
         })
     }
 
-    history_environment_method!(session_display(SessionDisplayRequest) -> SessionDisplay);
-    history_environment_method!(session_timeline(SessionTimelineRequest) -> SessionTimeline);
+    store_method!(session_display(SessionDisplayRequest) -> SessionDisplay);
+    store_method!(session_timeline(SessionTimelineRequest) -> SessionTimeline);
 
     fn agent_presentation(
         &self,
@@ -736,13 +736,13 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentPresentationResult>> {
         Box::pin(async move {
             talos_config::validate_agent_id(&params.agent_id)?;
-            self.execution_history()?
+            self.execution_store()?
                 .agent_presentation(&actor(&context)?.user_id, params)
                 .await
         })
     }
 
-    history_environment_method!(import_project(ProjectDetails) -> ProjectDetails);
+    store_method!(import_project(ProjectDetails) -> ProjectDetails);
 
     fn read_project(
         &self,
@@ -750,7 +750,7 @@ impl WorkerEnvironment for Manager {
         params: agent_protocol::ProjectKey,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
         Box::pin(async move {
-            self.execution_history()?
+            self.execution_store()?
                 .read_project(&actor(&context)?.user_id, &params.project_id)
                 .await
         })
@@ -762,7 +762,7 @@ impl WorkerEnvironment for Manager {
         params: agent_protocol::ProjectRename,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
         Box::pin(async move {
-            self.execution_history()?
+            self.execution_store()?
                 .rename_project(&actor(&context)?.user_id, &params.project_id, &params.name)
                 .await
         })
@@ -774,7 +774,7 @@ impl WorkerEnvironment for Manager {
         params: agent_protocol::ProjectKey,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
-            self.execution_history()?
+            self.execution_store()?
                 .retire_project(&actor(&context)?.user_id, &params.project_id)
                 .await
         })

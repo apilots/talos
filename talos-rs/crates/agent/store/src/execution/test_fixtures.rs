@@ -262,3 +262,56 @@ pub async fn truncate_event_log(store: &WorkerExecutionStore, id: &str) {
         .set_len(offset as u64)
         .unwrap();
 }
+
+#[cfg(test)]
+pub(super) async fn start(
+    store: &super::WorkerExecutionStore,
+    name: &str,
+    project: Option<&str>,
+    at: i64,
+) -> AgentSessionContext {
+    use agent_protocol::{AgentContext, AgentRunIntent, AgentRunParams};
+    use talos_agent_api::AgentTurnStarted;
+    use talos_types::{ModelSelection, SessionTreeIdentity};
+    let binding = AgentSessionContext {
+        session_id: name.into(),
+        ..session()
+    };
+    let AgentExecutionCommand::Input { mut params } = command() else {
+        unreachable!()
+    };
+    params.input.created_at = at;
+    let run = AgentExecutionCommand::Run {
+        params: Box::new(AgentRunParams {
+            session_input: None,
+            subagent_limit: None,
+            command: None,
+            automation_origin: None,
+            context: AgentContext {
+                tree_identity: SessionTreeIdentity::Primary,
+                history_cursor: None,
+                session: binding.clone(),
+                turn_id: "turn".into(),
+                project_id: project.map(str::to_owned),
+                working_directory: None,
+                environment: None,
+                model: None,
+                model_selection: ModelSelection::without_reasoning(talos_types::ModelRef {
+                    provider: "test".into(),
+                    id: "test".into(),
+                }),
+                permission_mode: None,
+            },
+            input: params.input,
+            intent: AgentRunIntent::Start,
+        }),
+    };
+    let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    started.identity = AgentTurnRef::new(name, "turn");
+    started.occurred_at = at;
+    store
+        .admit(&binding, &run, vec![started], &checkpoint(1))
+        .await
+        .unwrap();
+    binding
+}

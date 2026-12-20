@@ -1,4 +1,4 @@
-//! Worker-owned execution journal, memory index and recovery storage.
+//! Worker-owned resource catalog, execution journal, memory index and recovery storage.
 
 mod execution;
 pub mod memory;

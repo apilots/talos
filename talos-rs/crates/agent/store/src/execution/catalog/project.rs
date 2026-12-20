@@ -14,7 +14,7 @@ impl WorkerExecutionStore {
         Ok(saved)
     }
 
-    pub(super) async fn import_project_in(
+    pub(in crate::execution) async fn import_project_in(
         db: &mut sqlx::SqliteConnection,
         user: &str,
         project: ProjectDetails,

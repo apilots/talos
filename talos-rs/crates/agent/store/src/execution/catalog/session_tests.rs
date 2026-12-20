@@ -1,5 +1,5 @@
-use super::test_fixtures::{checkpoint, command, event, session};
 use super::WorkerExecutionStore;
+use crate::execution::test_fixtures::{checkpoint, command, event, session};
 use agent_protocol::SessionDisplayRequest;
 use talos_agent_api::{AgentEventPayload, AgentTurnStarted};
 

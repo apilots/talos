@@ -440,7 +440,7 @@ impl WorkerExecutionStore {
             .map_err(database_error)?;
             let now = chrono::Utc::now();
             let statistics = agent_protocol::SessionStatistics {
-                created_at: super::display::initial_statistics(initial)?.created_at,
+                created_at: super::catalog::initial_statistics(initial)?.created_at,
                 last_activity: now.timestamp_millis() as u64,
                 ..Default::default()
             };

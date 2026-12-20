@@ -1,4 +1,6 @@
 //! Public positions, cross-generation checks and durable notices share the journal transaction.
+mod active;
+mod read;
 use super::*;
 use agent_protocol::{SessionTimeline, SessionTimelineRequest, TimelineEntry};
 use talos_agent_api::TimelineSystemNotice;
@@ -75,13 +77,13 @@ impl WorkerExecutionStore {
                 ..Default::default()
             });
         } else if request.active {
-            reply.active_json = super::timeline_active::active(&mut tx, id, generation).await?;
+            reply.active_json = active::active(&mut tx, id, generation).await?;
         } else {
             if request.latest {
                 request.descending = true;
                 request.limit = Some(1);
             }
-            reply.positions = super::timeline_read::positions(&mut tx, &request).await?;
+            reply.positions = read::positions(&mut tx, &request).await?;
             // Exact cursor lookups distinguish another Session of this owner
             // from expired history without exposing another account's positions.
             let exact = request

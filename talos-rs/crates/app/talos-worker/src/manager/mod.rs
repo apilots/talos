@@ -17,7 +17,7 @@ pub struct Manager {
     uploads: environment::Uploads,
     files: Option<Arc<files::FileService>>,
     session_owner: Option<talos_run_control::SessionOwner>,
-    history: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
+    store: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
     definitions: Option<crate::definitions::AgentDefinitions>,
     workspace: crate::workspace::Workspace,
     config: Arc<RwLock<Config>>,
@@ -48,7 +48,7 @@ impl Manager {
             files: None,
             uploads: Default::default(),
             session_owner: None,
-            history: None,
+            store: None,
             definitions: None,
             workspace: crate::workspace::Workspace::new(config.clone(), home),
             config,
@@ -70,7 +70,7 @@ impl Manager {
         mut self,
         history: Arc<talos_agent_store::WorkerExecutionStore>,
     ) -> Self {
-        self.history = Some(history);
+        self.store = Some(history);
         self
     }
 
