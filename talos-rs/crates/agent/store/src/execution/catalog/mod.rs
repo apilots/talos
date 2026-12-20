@@ -3,6 +3,7 @@ use super::*;
 mod agent;
 mod project;
 mod session;
+pub(super) mod session_list;
 pub(super) use session::initial_statistics;
 
 impl WorkerExecutionStore {
@@ -13,7 +14,7 @@ impl WorkerExecutionStore {
         user: &str,
         ids: &[(&str, &str, Option<u64>)],
     ) -> TalosResult<Vec<u64>> {
-        let rows:Vec<(i64,Option<Vec<u8>>)>=sqlx::query_as(
+        let rows: Vec<(i64, Option<Vec<u8>>)> = sqlx::query_as(
             "WITH bindings AS (SELECT key AS idx,value->>0 AS id,value->>1 AS agent,value->>2 AS generation FROM json_each(?))
              SELECT COALESCE(json_extract(s.binding_json,'$._execution_scope.last_activity'),0),d.initial_statistics
              FROM bindings b
@@ -23,8 +24,14 @@ impl WorkerExecutionStore {
                AND (d.generation=s.generation OR (
                     NOT EXISTS (SELECT 1 FROM sessions WHERE session_id=b.id)
                     AND (b.generation IS NULL OR d.generation=b.generation)))
-             ORDER BY b.idx")
-            .bind(super::encode(&ids)?).bind(user).bind(user).fetch_all(&self.pool).await.map_err(database_error)?;
+             ORDER BY b.idx",
+        )
+        .bind(encode(&ids)?)
+        .bind(user)
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
         rows.into_iter()
             .map(|(activity, initial)| {
                 let initial = initial_statistics(initial)?;

@@ -17,7 +17,7 @@ mod history;
 mod read;
 mod recovery;
 mod schema;
-mod session_list;
+use catalog::session_list;
 mod session_send;
 mod session_title;
 pub use session_list::{
