@@ -96,7 +96,6 @@ impl SessionService {
                     title: DEFAULT_SESSION_TITLE.into(),
                     message_count: 0,
                     latest_turn_seq: 0,
-                    memory_processed_until_event_seq: 0,
                     usage: Default::default(),
                     pinned: false,
                     ..root.clone()

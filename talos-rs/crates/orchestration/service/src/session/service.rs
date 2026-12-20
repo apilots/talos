@@ -333,7 +333,6 @@ impl SessionService {
         child.last_activity = child.created_at;
         child.message_count = 0;
         child.latest_turn_seq = 0;
-        child.memory_processed_until_event_seq = 0;
         child.usage = Default::default();
         child.pinned = false;
         self.save_initial_settings(&child, &scope.workspace.user_id)
@@ -508,7 +507,6 @@ impl SessionService {
         record.last_activity = cleared_at;
         record.message_count = 0;
         record.latest_turn_seq = 0;
-        record.memory_processed_until_event_seq = 0;
         record.usage = talos_types::SessionUsage::default();
         Ok(record)
     }
@@ -655,7 +653,6 @@ impl SessionService {
             last_activity: now.try_into().unwrap_or_default(),
             message_count: 0,
             latest_turn_seq: 0,
-            memory_processed_until_event_seq: 0,
             usage: Default::default(),
             conf,
             project_id: params.project_id,

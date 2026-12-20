@@ -209,7 +209,6 @@ pub(crate) async fn test_session_store() -> (
             last_activity: 0,
             message_count: 1,
             latest_turn_seq: 0,
-            memory_processed_until_event_seq: 0,
             usage: talos_types::SessionUsage {
                 tokens: TokenUsage {
                     input_tokens: 100,

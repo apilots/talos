@@ -29,8 +29,6 @@ pub struct SessionRecord {
     #[serde(default)]
     pub latest_turn_seq: u64,
     #[serde(default)]
-    pub memory_processed_until_event_seq: u64,
-    #[serde(default)]
     pub usage: SessionUsage,
     #[serde(default)]
     pub conf: SessionConf,

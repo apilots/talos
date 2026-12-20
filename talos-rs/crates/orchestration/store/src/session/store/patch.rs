@@ -30,7 +30,7 @@ impl DatabaseSessionStore {
             .execute(
                 r#"
                 UPDATE sessions
-                SET last_activity = ?, memory_processed_until_event_seq = 0,
+                SET last_activity = ?,
                     history_generation = history_generation + 1, delivered_offset = 0, dream_ready_offset = 0
                 WHERE session_key = ?
                 "#,

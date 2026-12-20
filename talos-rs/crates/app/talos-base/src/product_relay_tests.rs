@@ -552,7 +552,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             last_activity: 1,
             message_count: 0,
             latest_turn_seq: 0,
-            memory_processed_until_event_seq: 0,
             usage: Default::default(),
             conf: Default::default(),
             project_id: None,

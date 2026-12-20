@@ -629,7 +629,6 @@ async fn session_with_usage(
     record.title = "Previous conversation".to_string();
     record.message_count = 2;
     record.latest_turn_seq = 1;
-    record.memory_processed_until_event_seq = 3;
     record.usage.tokens.total_tokens = 40;
     record.usage.context = ContextUsage::new(20, 100, 80, 1);
     let service = isolated_session_service(config).await;
@@ -665,12 +664,10 @@ async fn reset_clears_the_complete_session_history_summary() {
             record.title,
             record.message_count,
             record.latest_turn_seq,
-            record.memory_processed_until_event_seq,
             record.usage,
         ),
         (
             talos_types::DEFAULT_SESSION_TITLE.to_string(),
-            0,
             0,
             0,
             talos_types::SessionUsage::default(),

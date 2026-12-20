@@ -668,7 +668,6 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
             .await
             .unwrap();
     crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
     assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
 
     assert_eq!(
@@ -778,4 +777,34 @@ async fn agent_bindings_keep_claims_and_conversations_without_definition_details
     ] {
         assert!(!columns.contains(field));
     }
+}
+
+#[tokio::test]
+async fn migration_preserves_untransferred_session_memory_progress() {
+    let storage = sqlite_before_migration(202612200015).await;
+    let pool = storage.pool();
+    sqlx::query(
+        "INSERT INTO sessions (session_key, user_id, agent_id, workspace_id, source_type, source_provider, created_at, last_activity, memory_processed_until_event_seq) VALUES ('session-1', 'user-1', 'agent-1', 'workspace-1', 'http', 'http', 1, 1, 42)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
+    let cursor: i64 = sqlx::query_scalar(
+        "SELECT memory_processed_until_event_seq FROM sessions WHERE session_key = 'session-1'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(cursor, 42);
+
+    sqlx::query("UPDATE sessions SET memory_processed_until_event_seq = 0")
+        .execute(pool)
+        .await
+        .unwrap();
+    run_migrations(pool, &test_migrations_dir()).await.unwrap();
+    assert!(!table_columns(pool, "sessions")
+        .await
+        .contains("memory_processed_until_event_seq"));
 }

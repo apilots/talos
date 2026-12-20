@@ -53,7 +53,6 @@ pub(crate) fn session_record() -> SessionRecord {
         last_activity: 1,
         message_count: 0,
         latest_turn_seq: 0,
-        memory_processed_until_event_seq: 0,
         usage: SessionUsage::default(),
         conf: SessionConf::default(),
         project_id: None,

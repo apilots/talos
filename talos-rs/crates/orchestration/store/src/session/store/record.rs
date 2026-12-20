@@ -7,7 +7,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
 use talos_types::{AgentPath, DEFAULT_SESSION_TITLE};
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, user_id, source_type, source_provider, channel_id, thread_id, created_at, last_activity, memory_processed_until_event_seq, workspace_id, project_id";
+pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, user_id, source_type, source_provider, channel_id, thread_id, created_at, last_activity, workspace_id, project_id";
 
 impl DatabaseSessionStore {
     #[cfg(test)]
@@ -86,10 +86,6 @@ impl DatabaseSessionStore {
             last_activity: non_negative_i64_as(row, "last_activity"),
             message_count: 0,
             latest_turn_seq: 0,
-            memory_processed_until_event_seq: non_negative_i64_as(
-                row,
-                "memory_processed_until_event_seq",
-            ),
             usage: Default::default(),
             conf: Default::default(),
             project_id: row.opt_trimmed("project_id"),

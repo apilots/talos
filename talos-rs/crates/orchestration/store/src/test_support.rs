@@ -176,7 +176,6 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
         last_activity: 1,
         message_count: 0,
         latest_turn_seq: 0,
-        memory_processed_until_event_seq: 0,
         usage: talos_types::SessionUsage::default(),
         conf: talos_types::SessionConf::default(),
         project_id: None,

@@ -151,10 +151,6 @@ impl DatabaseSessionStore {
             .opt_str("thread_id", record.thread_id.clone())
             .num("created_at", record.created_at)
             .num("last_activity", record.last_activity)
-            .num(
-                "memory_processed_until_event_seq",
-                record.memory_processed_until_event_seq,
-            )
             .str("workspace_id", &record.workspace_id)
             .opt_str("project_id", record.project_id.clone());
         if workspace_owner != record.user_id {
