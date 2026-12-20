@@ -162,6 +162,18 @@ impl TurnService {
                 },
             )
             .await?;
+        if matches!(
+            state,
+            Some(UserActionState::Resuming | UserActionState::ResponseAccepted)
+        ) && self
+            .execution
+            .event_service
+            .display_active_turn(&identity.session_id)
+            .await?
+            .is_some_and(|active| active.identity == *identity && active.cancellation_requested)
+        {
+            return Ok(Some(UserActionState::ExecutionUnknown));
+        }
         Ok(state)
     }
 }

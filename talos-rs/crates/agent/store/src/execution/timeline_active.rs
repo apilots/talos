@@ -10,15 +10,18 @@ pub(super) async fn active(
     id: &str,
     generation: i64,
 ) -> TalosResult<Option<String>> {
-    let row: Option<(String, i64, i64, bool, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, i64, i64, bool, bool, Option<String>)> = sqlx::query_as(
         "SELECT s.active_turn_id,t.event_seq,t.persisted_at,
                 COALESCE(json_extract(e.settlement_json,'$.type')='waitingForInput',0),
+                COALESCE(c.cancellation_requested,0),
                 (SELECT a.request_json FROM turn_admissions a
                  WHERE a.session_id=s.session_id AND a.generation=s.generation
                    AND a.turn_id=s.active_turn_id ORDER BY a.first_offset LIMIT 1)
          FROM sessions s JOIN agent_events e ON e.session_id=s.session_id
            AND e.generation=s.generation AND e.turn_id=s.active_turn_id
          JOIN timeline t ON t.worker_offset=e.event_offset
+         LEFT JOIN turn_checkpoints c ON c.session_id=s.session_id
+           AND c.generation=s.generation AND c.turn_id=s.active_turn_id
          WHERE s.session_id=? AND s.generation=? AND s.retired=0
          ORDER BY e.event_offset DESC LIMIT 1",
     )
@@ -27,7 +30,8 @@ pub(super) async fn active(
     .fetch_optional(&mut **tx)
     .await
     .map_err(database_error)?;
-    let Some((turn, event_seq, persisted_at, waiting, command)) = row else {
+    let Some((turn, event_seq, persisted_at, waiting, cancellation_requested, command)) = row
+    else {
         return Ok(None);
     };
     let command: AgentExecutionCommand = decode(
@@ -57,7 +61,7 @@ pub(super) async fn active(
         } else {
             ActiveTurnState::Running
         },
-        cancellation_requested: false,
+        cancellation_requested,
         last_event_id: TimelineEventId::from_seq(event_seq).to_string(),
         updated_at: persisted_at,
     })

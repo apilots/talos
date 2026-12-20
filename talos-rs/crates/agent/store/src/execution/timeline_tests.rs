@@ -42,12 +42,21 @@ async fn timeline_positions_are_owned_and_independent_of_journal_offsets() {
     assert!(!first.terminal);
     let mut active = request();
     active.active = true;
-    assert!(store
-        .session_timeline("alice", active)
-        .await
-        .unwrap()
-        .active_json
-        .is_some());
+    for cancelled in [false, true] {
+        let page = store
+            .session_timeline("alice", active.clone())
+            .await
+            .unwrap();
+        let snapshot: talos_agent_api::TimelineActiveTurn =
+            decode(&page.active_json.unwrap()).unwrap();
+        assert_eq!(snapshot.cancellation_requested, cancelled);
+        if !cancelled {
+            store
+                .request_cancellation(&snapshot.identity)
+                .await
+                .unwrap();
+        }
+    }
     assert!(store.session_timeline("bob", request()).await.is_err());
     let mut wrong = request();
     wrong.agent_id = "other".into();
