@@ -508,6 +508,7 @@ export const resources = {
     },
   },
   "zh-CN": {
+    agents: agentResources.zh,
     automation: automationResources.zh,
     tracing: tracingResources.zh,
     computers: computerResources["zh-CN"],

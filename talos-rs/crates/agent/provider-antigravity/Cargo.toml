@@ -13,8 +13,8 @@ serde_json.workspace = true
 talos-agent.workspace = true
 talos-agent-provider-acp.workspace = true
 talos-error.workspace = true
+talos-logging.workspace = true
 talos-types.workspace = true
-tokio = { workspace = true, features = ["process"] }
 
 [lints]
 workspace = true

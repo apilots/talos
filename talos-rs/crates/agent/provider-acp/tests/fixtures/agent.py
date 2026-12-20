@@ -123,7 +123,8 @@ for line in sys.stdin:
         respond(request, {"protocolVersion": 2, "info": {"name": "talos-acp-fixture", "version": "1"},
                           "capabilities": {"auth": {"status": {}}, "quota": {}, "session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}, "fork": {}, "systemPrompt": {}}}})
     elif method == "auth/status":
-        respond(request, {"state": "authenticated"})
+        accounts = [{"active": True, "label": "OpenAI API key"}] if "--codex-key" in sys.argv else []
+        respond(request, {"state": "authenticated", "accounts": accounts})
     elif method == "quota/status":
         respond(request, {"pools": [{"poolId": "plan", "state": "available",
                                      "meters": [{"meterId": "week", "window": "P7D", "usedPercent": 36.5}]}]})

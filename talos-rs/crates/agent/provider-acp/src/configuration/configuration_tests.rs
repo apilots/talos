@@ -195,7 +195,7 @@ for line in sys.stdin:
             .config_id
             .to_string()
     };
-    let barrier = || crate::account::status(&handle);
+    let barrier = || crate::account::status(&handle, &crate::DefaultAcpInspector, false);
     tokio::select! {
         biased;
         _ = native.update_config_option(request("late")) => panic!("reply was not held"),

@@ -14,7 +14,6 @@ use talos_types::{
     AgentAccountStatus, AgentAuthenticationState, AgentBillingMode, AgentQuotaMeter,
     AgentQuotaPool, AgentQuotaPoolState,
 };
-use tokio::process::Command;
 
 const USAGE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -32,47 +31,27 @@ impl AcpProviderInspector for AntigravityInspector {
                     return Ok(acp);
                 }
             }
-            let cli = run_cli(ctx, &["usage", "--json"], USAGE_TIMEOUT)
+            let cli = ctx
+                .cli_output(ctx.command, &["usage", "--json"], USAGE_TIMEOUT)
                 .await
-                .ok()
-                .and_then(|output| parse_usage_json(&output));
-            Ok(merge_account_status(acp, cli))
+                .and_then(|output| {
+                    parse_usage_json(&output).ok_or_else(|| {
+                        TalosError::new(
+                            ErrorCode::ProviderUnavailable,
+                            "Could not read the Antigravity usage response.",
+                        )
+                    })
+                });
+            match cli {
+                Ok(status) => Ok(merge_account_status(acp, Some(status))),
+                Err(error) if !ctx.refresh => {
+                    talos_logging::report_error(&error);
+                    Ok(acp)
+                }
+                Err(error) => Err(error),
+            }
         })
     }
-}
-
-async fn run_cli(
-    ctx: &AcpInspectContext<'_>,
-    subcommand: &[&str],
-    timeout: Duration,
-) -> AgentResult<String> {
-    let mut cmd = Command::new(ctx.command);
-    cmd.args(subcommand)
-        .current_dir(ctx.workspace_root)
-        .envs(ctx.env)
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(timeout, cmd.output())
-        .await
-        .map_err(|_| {
-            TalosError::new(
-                ErrorCode::ProviderUnavailable,
-                "Antigravity CLI inspection timed out",
-            )
-        })?
-        .map_err(|error| {
-            TalosError::from_source(
-                ErrorCode::ProviderUnavailable,
-                "Failed to execute Antigravity CLI",
-                error,
-            )
-        })?;
-    if !output.status.success() {
-        return Err(TalosError::new(
-            ErrorCode::ProviderUnavailable,
-            "Antigravity CLI inspection returned non-zero status",
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[derive(Deserialize)]

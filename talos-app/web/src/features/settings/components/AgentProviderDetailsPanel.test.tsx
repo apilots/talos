@@ -3,12 +3,33 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AppProtocol } from "@talos/sdk-core";
-import "@/shared/i18n/setup";
+import { i18n } from "@/shared/i18n/setup";
 import { AgentProviderDetailsPanel } from "./AgentProviderDetailsPanel";
 
 afterEach(cleanup);
 
 describe("AgentProviderDetailsPanel", () => {
+  it("shows the two billing modes in Simplified Chinese when the active provider changes", async () => {
+    const previous = i18n.language;
+    try {
+      await i18n.changeLanguage("zh-CN");
+      const status: AppProtocol.AgentAccountStatus = {
+        authentication: "authenticated",
+        billingMode: "subscription",
+        quota: null,
+      };
+      const { rerender } = render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+      expect(screen.getByText("官方订阅")).toBeInTheDocument();
+
+      rerender(<AgentProviderDetailsPanel accountStatus={{ ...status, billingMode: "apiKey" }} models={[]} />);
+      expect(screen.getByText("API 模式")).toBeInTheDocument();
+      expect(screen.queryByText("官方订阅")).not.toBeInTheDocument();
+    } finally {
+      cleanup();
+      await i18n.changeLanguage(previous);
+    }
+  });
+
   it("derives remaining percentage from used and limit when remaining and usedPercent are omitted", () => {
     const status: AppProtocol.AgentAccountStatus = {
       authentication: "authenticated",

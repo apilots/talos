@@ -57,11 +57,31 @@ pub(crate) fn load(
     scope: [u8; 32],
 ) -> Option<ModelListResponse> {
     let path = snapshot_path(state_root, provider_id, scope);
-    let bytes = std::fs::read(&path).ok()?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            talos_logging::report_error(
+                &talos_error::TalosError::internal_with_source(
+                    "Could not read ACP catalog snapshot",
+                    error,
+                )
+                .context(format!("ACP provider={provider_id} snapshot_read")),
+            );
+            return None;
+        }
+    };
     match serde_json::from_slice::<ModelListResponse>(&bytes) {
         Ok(catalog) => Some(catalog),
         Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "Ignoring invalid ACP catalog snapshot");
+            talos_logging::report_error(
+                &talos_error::TalosError::internal("Invalid ACP catalog snapshot").context(
+                    format!(
+                        "ACP provider={provider_id} snapshot_decode category={:?}",
+                        error.classify()
+                    ),
+                ),
+            );
             None
         }
     }
@@ -76,7 +96,9 @@ pub(crate) fn save(
     let path = snapshot_path(state_root, provider_id, scope);
     let options = WriteOptions::default().with_permissions(FilePermissions::unix(0o600));
     if let Err(error) = talos_fs::write_json_pretty_with(&path, catalog, options) {
-        tracing::warn!(path = %path.display(), %error, "Could not persist ACP catalog snapshot");
+        talos_logging::report_error(
+            &error.context(format!("ACP provider={provider_id} snapshot_write")),
+        );
     }
 }
 

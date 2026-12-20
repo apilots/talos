@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::interaction::Interaction;
 
+pub(crate) use account::Authentication;
 pub(crate) use routing::SessionWork;
 use routing::{register, route, Routes};
 use routing::{RouteGuard, SessionConfigOptions};
@@ -36,6 +37,7 @@ enum Incoming {
 #[derive(Clone)]
 pub(crate) struct Handle {
     peer: Peer,
+    auth_update: account::AuthUpdates,
     routes: Routes,
 }
 
@@ -181,13 +183,15 @@ impl Connection {
             ready: ready_tx,
             v1_concurrent_prompt,
         };
+        let auth_update = tokio::sync::watch::channel(None).0;
+        let updates = auth_update.clone();
         let driver_routes = routes.clone();
         let mut driver = tasks
             .spawn(move |cancellation| async move {
                 let v2 = client.clone();
                 let mut connector = Client
                     .protocol_connector()
-                    .with_v2(move || V2Client(v2.clone()));
+                    .with_v2(move || V2Client(v2.clone(), updates.clone()));
                 if allow_v1 {
                     connector = connector.with_v1(move || v1::Client(client.clone()));
                 }
@@ -210,7 +214,7 @@ impl Connection {
         tokio::select! {
             result = ready.recv() => match result {
                 Some(peer) => Ok(Self {
-                    handle: Handle { peer, routes },
+                    handle: Handle { peer, routes, auth_update },
                     stop,
                     client: ready,
                     driver,
