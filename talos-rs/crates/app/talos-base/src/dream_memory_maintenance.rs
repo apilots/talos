@@ -88,16 +88,13 @@ impl DreamMemoryMaintenance {
         &self,
         record: talos_store::session::SessionRecord,
     ) -> TalosResult<bool> {
-        self.session_store
-            .ensure_worker_execution_session(&record.id)
-            .await?;
-        let session_id = record.id.clone();
+        let session_id = record.id;
         let result = self
             .service
             .run_idle_worker_maintenance(&session_id, |context| async move {
                 let record = self
                     .session_store
-                    .get_session_record(&record.id)
+                    .get_session_record(&context.session_id)
                     .await?
                     .ok_or_else(|| {
                         talos_error::TalosError::new(
