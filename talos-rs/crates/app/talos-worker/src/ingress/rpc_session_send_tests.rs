@@ -158,7 +158,11 @@ async fn tool_send_binds_approval_to_the_input_and_cleared_generation() {
         tool_image_store: Arc::new(UnusedFiles),
         session_owner: None,
     };
-    let settings = config(home.path()).read().unwrap().clone();
+    let workspace = tempfile::tempdir().unwrap();
+    let settings = config_with_workspace(home.path(), workspace.path())
+        .read()
+        .unwrap()
+        .clone();
     let worker = crate::TalosWorker::build(settings, resources.clone())
         .await
         .unwrap();
