@@ -3,9 +3,8 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::project::{ProjectStore, StorageProjectStore};
-use serde_json::Value;
 use talos_agent_api::AgentTurnRef;
-use talos_storage::{Row, Storage};
+use talos_storage::Storage;
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf};
 
@@ -57,7 +56,7 @@ fn test_normalized_optional_string_treats_blank_as_none() {
 }
 
 #[tokio::test]
-async fn test_insert_and_get_session_record_roundtrip() {
+async fn session_binding_roundtrip_excludes_executable_settings() {
     let store = with_projects("laptop-1").await;
     let mut record = record(
         "session-1",
@@ -86,7 +85,14 @@ async fn test_insert_and_get_session_record_roundtrip() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(loaded, record);
+    assert_eq!(
+        loaded,
+        SessionRecord {
+            conf: Default::default(),
+            current_directory: None,
+            ..record
+        }
+    );
 }
 
 #[tokio::test]
@@ -160,37 +166,6 @@ async fn delete_session_tree_removes_runtime_rows_and_history() {
         ),
         (Some(0), Some(0))
     );
-}
-
-#[tokio::test]
-async fn incompatible_typed_conf_is_rejected_on_read() {
-    let storage = talos_store::in_memory_storage_with_max_connections(5)
-        .await
-        .unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    let record = record("session-1", "user-1", None, None);
-    store.insert_session_record(&record).await.unwrap();
-    storage
-        .update(
-            "sessions",
-            &Row::new(
-                vec!["conf_json".to_string()],
-                vec![Value::String("\"invalid\"".to_string())],
-            ),
-            "session_key = ?",
-            &["session-1"],
-        )
-        .await
-        .unwrap();
-
-    let error = store
-        .get_session_record("session-1")
-        .await
-        .expect_err("invalid session conf should fail");
-
-    assert!(error
-        .to_string()
-        .contains("parse session 'session-1' conf_json"));
 }
 
 #[tokio::test]

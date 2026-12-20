@@ -14,8 +14,8 @@ impl WorkerExecutionStore {
             session_id,
             agent_id,
             generation,
-            legacy_title,
-            legacy_pinned,
+            initial_title,
+
             pinned,
             settings,
             expected_settings,
@@ -34,20 +34,19 @@ impl WorkerExecutionStore {
                 "Missing Session settings.",
             ));
         }
-        let imported_settings = if expected_settings.is_none() {
+        let initial_settings = if expected_settings.is_none() {
             settings.as_ref().map(Message::encode_to_vec)
         } else {
             None
         };
-        if !legacy_title.is_empty()
-            || legacy_pinned
+        if !initial_title.is_empty()
             || pinned.is_some()
-            || imported_settings.is_some()
+            || initial_settings.is_some()
             || expected_settings.is_some()
         {
             sqlx::query(
                 "INSERT INTO session_display(session_id,user_id,agent_id,generation,title,pinned,settings,initial_statistics)
-                VALUES(?1,?2,?3,?4,NULLIF(?5,''),COALESCE(?6,?7),?8,?9)
+                VALUES(?1,?2,?3,?4,NULLIF(?5,''),COALESCE(?6,0),?7,?8)
                 ON CONFLICT(session_id) DO UPDATE SET pinned=COALESCE(?6,session_display.pinned),
                     initial_statistics=COALESCE(session_display.initial_statistics,excluded.initial_statistics),
                     title=COALESCE(session_display.title,excluded.title),
@@ -58,10 +57,10 @@ impl WorkerExecutionStore {
             .bind(user)
             .bind(&agent_id)
             .bind(generation)
-            .bind(legacy_title)
+            .bind(initial_title)
             .bind(pinned)
-            .bind(legacy_pinned)
-            .bind(imported_settings).bind(initial_statistics.map(|v| v.encode_to_vec()))
+
+            .bind(initial_settings).bind(initial_statistics.map(|v| v.encode_to_vec()))
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;

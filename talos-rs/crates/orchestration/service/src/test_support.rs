@@ -214,7 +214,7 @@ pub(crate) async fn commit_test_running_turn(
             .unwrap();
     }
     store
-        .seed_legacy_events(TestWorkerEvents::new(canonical_user_admission(
+        .project_test_events(TestWorkerEvents::new(canonical_user_admission(
             identity, message, 1, true,
         )))
         .await

@@ -9,7 +9,7 @@ use agent_protocol::AgentEventReducer;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentStopReason, AgentTurnCompleted};
 use talos_coordinator::AgentCoordinator;
 use talos_store::project::{ProjectStore, StorageProjectStore};
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+use talos_store::session::{DatabaseSessionStore, SessionRecord};
 use talos_types::talos::SessionSource;
 use talos_types::{
     AgentTurnRef, SessionConf, SessionTreeIdentity, SubagentRef, UserPermissionMode,
@@ -45,11 +45,33 @@ async fn test_services() -> TestServices {
     .await;
     let profile = Arc::new(talos_store::profile::DatabaseProfileStore::new(&storage));
     let projects = Arc::new(StorageProjectStore::new(storage).await.unwrap());
-    let project_id = projects
+    let project = projects
         .create_project_on_node("Project", workspace.path(), "user-1", "embedded")
         .await
+        .unwrap();
+    coordinator
+        .worker_environment("embedded", "user-1")
+        .await
         .unwrap()
-        .project_id;
+        .import_project(
+            SessionService::environment_context("user-1", None),
+            agent_protocol::ProjectDetails {
+                project_id: project.project_id.clone(),
+                name: project.name,
+                directory: workspace
+                    .path()
+                    .canonicalize()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .into(),
+                created_at: project.created_at,
+                updated_at: project.updated_at,
+            },
+        )
+        .await
+        .unwrap();
+    let project_id = project.project_id;
     let sessions = Arc::new(SessionService::new(
         store.clone(),
         projects,
@@ -237,7 +259,7 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
 }
 
 #[tokio::test]
-async fn legacy_directory_import_preserves_children_without_a_turn() {
+async fn worker_directory_preserves_children_without_a_turn() {
     let services = test_services().await;
     let root = services
         .sessions
@@ -245,19 +267,30 @@ async fn legacy_directory_import_preserves_children_without_a_turn() {
         .await
         .unwrap();
     let parent = AgentTurnRef::new(&root.id, "turn-parent");
-    let child = services
-        .sessions
-        .create_subagent_session(
-            params(&services, "pending-child", "reviewer"),
-            parent.clone(),
-            root.id.clone(),
-            "/root/pending_child".parse().unwrap(),
-        )
-        .await
-        .unwrap();
     let scope = services
         .sessions
         .build_agent_session_context(&root)
+        .await
+        .unwrap();
+    let child = SubagentRef {
+        session_id: "pending-child".into(),
+        path: "/root/pending_child".parse().unwrap(),
+        parent: parent.clone(),
+    };
+    services
+        .journal
+        .import_subagents(
+            &scope,
+            None,
+            vec![agent_protocol::ChildSession {
+                subagent: child.clone(),
+                agent_id: "reviewer".into(),
+                model_selection: None,
+                created_at: 1,
+                last_activity: 1,
+            }],
+            true,
+        )
         .await
         .unwrap();
     let page = services
@@ -272,7 +305,6 @@ async fn legacy_directory_import_preserves_children_without_a_turn() {
         )
         .await
         .unwrap();
-    assert!(services.store.child_tree_imported(&root).await.unwrap());
     assert!(page.data.is_empty());
     let records = services
         .journal
@@ -280,7 +312,7 @@ async fn legacy_directory_import_preserves_children_without_a_turn() {
         .await
         .unwrap();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].0.subagent.session_id, child.id);
+    assert_eq!(records[0].0.subagent.session_id, child.session_id);
     assert_eq!(records[0].0.subagent.parent, parent);
 }
 
@@ -376,13 +408,33 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         .await
         .unwrap()
         .is_empty());
-    let history = services
-        .store
-        .list_agent_turn_events(&turn, 64)
-        .await
-        .unwrap();
+    let history = services.journal.turn_events(&turn).await.unwrap();
     assert!(matches!(
-        history.last().unwrap().event.payload,
+        history.last().unwrap().payload,
         AgentEventPayload::TurnCompleted(_)
     ));
+    let child_scope = services
+        .journal
+        .session_scope(&child.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let page = services
+        .journal
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session: child_scope,
+            after_cursor: None,
+            limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        services
+            .store
+            .delivery_cursor(&child.session_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        page.next_cursor,
+    );
 }

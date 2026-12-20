@@ -52,7 +52,7 @@ impl SessionService {
         self.session_store.get_session_record(id).await
     }
 
-    pub(super) async fn save_initial_settings(
+    pub(crate) async fn save_initial_settings(
         &self,
         record: &SessionRecord,
         namespace: &str,
@@ -100,7 +100,7 @@ impl SessionService {
             .await?;
         let namespace = self.workspace_user_id(record).await?;
         let generation = self.product_history_generation(&record.id).await?;
-        let importing = expected.is_none() && pinned.is_none();
+
         let display = worker
             .session_display(
                 Self::environment_context(&namespace, Some(record.workspace_id.clone())),
@@ -108,20 +108,10 @@ impl SessionService {
                     session_id: record.id.clone(),
                     agent_id: record.agent_id.clone(),
                     generation,
-                    legacy_title: if importing && record.has_real_title() {
-                        record.title.clone()
-                    } else {
-                        String::new()
-                    },
-                    legacy_pinned: importing && record.pinned,
                     pinned,
-                    settings: ((importing && record.conf.model_selection.is_some())
-                        || expected.is_some())
-                    .then(|| settings(record))
-                    .transpose()?,
+                    settings: expected.as_ref().map(|_| settings(record)).transpose()?,
                     expected_settings: expected,
-                    initial_statistics: (importing && record.conf.model_selection.is_some())
-                        .then(|| statistics(record)),
+                    ..Default::default()
                 },
             )
             .await?;
@@ -132,13 +122,6 @@ impl SessionService {
                 talos_error::ErrorCode::ServiceUnavailable,
                 "Computer does not support Session settings.",
             ));
-        }
-        if importing
-            && (record.conf.model_selection.is_some() || record.has_real_title() || record.pinned)
-        {
-            self.session_store
-                .confirm_display_import(record, generation)
-                .await?;
         }
         Ok(display)
     }

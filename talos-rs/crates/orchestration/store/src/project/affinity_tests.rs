@@ -6,7 +6,6 @@ use crate::{
 };
 use sqlx::Row;
 use std::{path::Path, sync::Arc};
-use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
 
 async fn storage_before_affinity() -> Arc<SqliteStorage> {
@@ -28,9 +27,7 @@ async fn migration_uses_single_historical_node_and_leaves_session_binding_unchan
     let storage = storage_before_affinity().await;
     projects(&storage).await;
     history(&storage, "session-1", "worker-a").await;
-    migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
-        .await
-        .unwrap();
+    crate::sqlite_helpers::migrate_before(storage.pool(), 202612200013).await;
     let store = StorageProjectStore::new(storage.clone()).await.unwrap();
     assert_eq!(
         store
@@ -50,17 +47,12 @@ async fn migration_uses_single_historical_node_and_leaves_session_binding_unchan
             .execution_node_id,
         "embedded"
     );
-    assert_eq!(
-        DatabaseSessionStore::new(storage)
+    let node: String =
+        sqlx::query_scalar("SELECT execution_node_id FROM sessions WHERE session_key='session-1'")
+            .fetch_one(storage.pool())
             .await
-            .unwrap()
-            .get_session_record("session-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .execution_node_id,
-        "worker-a"
-    );
+            .unwrap();
+    assert_eq!(node, "worker-a");
 }
 
 #[tokio::test]
@@ -90,7 +82,7 @@ async fn migration_rejects_multi_node_history_without_changing_schema_or_session
 }
 
 #[tokio::test]
-async fn same_path_is_unique_per_owner_and_node_and_session_lists_filter_node() {
+async fn project_bindings_and_session_lists_preserve_node_affinity() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     migration::run_migrations(storage.pool(), &migration::test_migrations_dir())
         .await
@@ -105,11 +97,6 @@ async fn same_path_is_unique_per_owner_and_node_and_session_lists_filter_node() 
         .await
         .unwrap();
     assert_ne!(first.project_id, second.project_id);
-    assert!(store
-        .create_project_on_node("Duplicate", Path::new("/same"), "user-1", "worker-a")
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
     let sessions = DatabaseSessionStore::new(storage).await.unwrap();
     for (id, project) in [("session-a", first), ("session-b", second)] {
         let record = SessionRecord {

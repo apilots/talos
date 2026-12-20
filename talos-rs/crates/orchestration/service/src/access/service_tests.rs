@@ -16,9 +16,6 @@ async fn access_service(
 ) -> (ResourceAccessService, Arc<CountingStorage>) {
     let storage = CountingStorage::in_memory().await;
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    for record in records {
-        store.insert_session_record(&record).await.unwrap();
-    }
     let mut config = TalosConfig::default();
     config.llm.model = "default".into();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
@@ -30,11 +27,18 @@ async fn access_service(
     let coordinator =
         crate::test_support::with_environment(Arc::new(NoopAgentCoordinator), config.clone()).await;
     let sessions = Arc::new(crate::session::SessionService::new(
-        store,
+        store.clone(),
         project_store.clone(),
         config,
         coordinator.clone(),
     ));
+    for record in records {
+        let binding = sessions
+            .save_initial_settings(&record, &record.user_id)
+            .await
+            .unwrap();
+        store.insert_session_record(&binding).await.unwrap();
+    }
     let projects = Arc::new(crate::project::ProjectService::new(project_store));
     (
         ResourceAccessService::with_services(coordinator, sessions, projects, false, None),

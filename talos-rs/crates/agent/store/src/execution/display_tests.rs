@@ -8,8 +8,8 @@ fn request() -> SessionDisplayRequest {
         session_id: "session".into(),
         agent_id: "agent".into(),
         generation: 0,
-        legacy_title: "Legacy title".into(),
-        legacy_pinned: false,
+        initial_title: "Initial title".into(),
+
         pinned: None,
         settings: None,
         expected_settings: None,
@@ -35,7 +35,7 @@ async fn display_preserves_title_and_pin_across_reopen_and_rejects_stale_scope()
         .await
         .unwrap();
     let initial = store.session_display("alice", request()).await.unwrap();
-    assert_eq!(initial.title, "Legacy title");
+    assert_eq!(initial.title, "Initial title");
     assert!(initial.has_active_turn);
     assert!(!initial.pinned);
     let mut pin = request();
@@ -45,13 +45,13 @@ async fn display_preserves_title_and_pin_across_reopen_and_rejects_stale_scope()
     store.pool.close().await;
 
     let reopened = WorkerExecutionStore::open(&path).await.unwrap();
-    let mut stale_legacy = request();
-    stale_legacy.legacy_title = "Old title".into();
+    let mut stale_initial = request();
+    stale_initial.initial_title = "Old title".into();
     let display = reopened
-        .session_display("alice", stale_legacy)
+        .session_display("alice", stale_initial)
         .await
         .unwrap();
-    assert_eq!(display.title, "Legacy title");
+    assert_eq!(display.title, "Initial title");
     assert!(display.pinned);
     let mut unpin = request();
     unpin.pinned = Some(false);
@@ -69,7 +69,7 @@ async fn display_preserves_title_and_pin_across_reopen_and_rejects_stale_scope()
 }
 
 #[tokio::test]
-async fn settings_import_and_compare_exchange_survive_reopen() {
+async fn settings_creation_and_compare_exchange_survive_reopen() {
     use agent_protocol::SessionSettings;
     use talos_error::ErrorCode;
 
@@ -96,11 +96,11 @@ async fn settings_import_and_compare_exchange_survive_reopen() {
         current_directory: Some("/workspace/updated".into()),
         ..Default::default()
     };
-    let mut import = request();
-    import.settings = Some(original.clone());
+    let mut initial = request();
+    initial.settings = Some(original.clone());
     assert_eq!(
         store
-            .session_display("alice", import.clone())
+            .session_display("alice", initial.clone())
             .await
             .unwrap()
             .settings,
@@ -122,7 +122,7 @@ async fn settings_import_and_compare_exchange_survive_reopen() {
     let reopened = WorkerExecutionStore::open(&path).await.unwrap();
     assert_eq!(
         reopened
-            .session_display("alice", import)
+            .session_display("alice", initial)
             .await
             .unwrap()
             .settings,
@@ -155,4 +155,19 @@ async fn settings_import_and_compare_exchange_survive_reopen() {
             .settings,
         Some(updated)
     );
+}
+
+#[tokio::test]
+async fn malformed_persisted_settings_fail_instead_of_returning_defaults() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    store.session_display("alice", request()).await.unwrap();
+    sqlx::query("UPDATE session_display SET settings=x'ff'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let error = store.session_display("alice", request()).await.unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::InternalError));
 }

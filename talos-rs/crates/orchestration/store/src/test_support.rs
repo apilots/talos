@@ -43,21 +43,12 @@ pub fn last_projected_event(commit: DeliveryCommit) -> crate::session::AgentEven
 }
 
 pub trait ProjectTestWorkerEvents {
-    /// Reproduce a pre-cutover SQL history for tests of the legacy reader.
-    fn seed_legacy_events(
-        &self,
-        batch: TestWorkerEvents,
-    ) -> impl std::future::Future<Output = TalosResult<DeliveryCommit>> + Send;
     fn project_test_events(
         &self,
         batch: TestWorkerEvents,
     ) -> impl std::future::Future<Output = TalosResult<DeliveryCommit>> + Send;
 }
 impl ProjectTestWorkerEvents for DatabaseSessionStore {
-    async fn seed_legacy_events(&self, batch: TestWorkerEvents) -> TalosResult<DeliveryCommit> {
-        self.project_test_events(batch).await
-    }
-
     async fn project_test_events(&self, batch: TestWorkerEvents) -> TalosResult<DeliveryCommit> {
         let first = batch
             .events
@@ -147,7 +138,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             .expect("nonempty Worker fixture")
             .cursor
             .clone();
-        let commit = self
+        let mut commit = self
             .commit_delivery(DeliveryParams {
                 execution_node_id: session.execution_node_id,
                 session_id,
@@ -160,6 +151,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                 },
             })
             .await?;
+        record_fixture(self, &mut commit).await?;
         Ok(commit)
     }
 }
@@ -193,7 +185,7 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
     }
 }
 
-/// Install the test-only journal used by legacy product-facing fixtures.
+/// Install the test-only journal used by isolated event fixtures.
 pub(crate) async fn init_journal(storage: &dyn talos_storage::Storage) -> TalosResult<()> {
     storage
         .execute(
@@ -219,7 +211,7 @@ pub(crate) async fn init_journal(storage: &dyn talos_storage::Storage) -> TalosR
 }
 
 /// Store synthetic Worker facts for tests that have no Worker journal.
-pub(crate) async fn record_fixture(
+async fn record_fixture(
     store: &DatabaseSessionStore,
     commit: &mut DeliveryCommit,
 ) -> TalosResult<()> {

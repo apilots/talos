@@ -1,5 +1,5 @@
 use super::{run_migrations, test_migrations_dir};
-use crate::session::{AgentExecutionStore, DatabaseSessionStore};
+
 use std::sync::Arc;
 
 #[tokio::test]
@@ -11,21 +11,14 @@ async fn event_generation_preserves_unmapped_history_without_reassigning_it() {
         .bind(usage).execute(pool).await.unwrap();
     sqlx::query(r#"INSERT INTO agent_events(event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation) VALUES (15,'s','t',1,1,1,'{"type":"turnStarted","data":{}}',7)"#)
         .execute(pool).await.unwrap();
-    run_migrations(pool, &test_migrations_dir()).await.unwrap();
-    run_migrations(pool, &test_migrations_dir()).await.unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    assert!(store.pending_timeline_batch("s", "node", 7).await.is_err());
-    assert!(store.pending_timeline_batch("s", "other", 7).await.is_err());
+    for _ in 0..2 {
+        assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
+    }
     let body: String = sqlx::query_scalar("SELECT body FROM session_transfers WHERE session_id='s' AND generation=7 AND kind='timeline'")
         .fetch_one(pool).await.unwrap();
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(value[0]["id"], 15);
     assert!(value[0]["unmapped"].is_object());
-    assert!(store
-        .pending_timeline_batch("s", "node", 8)
-        .await
-        .unwrap()
-        .is_none());
 }
 
 #[tokio::test]
@@ -39,39 +32,31 @@ async fn mapped_timeline_is_transferred_only_to_its_bound_worker() {
         .execute(pool).await.unwrap();
     sqlx::query("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,event_fingerprint,execution_purpose) VALUES ('s',7,42,15,'fingerprint','\"turn\"')")
         .execute(pool).await.unwrap();
+    assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
+    let (node, body): (String, String) = sqlx::query_as("SELECT node_id,body FROM session_transfers WHERE session_id='s' AND generation=7 AND kind='timeline'").fetch_one(pool).await.unwrap();
+    assert_eq!(node, "node");
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value[0]["id"], 15);
+    assert_eq!(value[0]["offset"], 42);
+    assert_eq!(value[0]["seq"], 1);
+
+    // Re-run the final migration after the previous release acknowledged this batch.
+    sqlx::query(
+        "DELETE FROM session_transfers WHERE session_id='s' AND generation=7 AND node_id='node'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     run_migrations(pool, &test_migrations_dir()).await.unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    assert!(store.pending_timeline_batch("s", "wrong", 7).await.is_err());
-    let (batch, positions) = store
-        .pending_timeline_batch("s", "node", 7)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(positions.len(), 1);
-    assert_eq!(
-        (
-            positions[0].event_seq,
-            positions[0].worker_offset,
-            positions[0].sequence
-        ),
-        (15, Some(42), Some(1))
-    );
-    store
-        .confirm_timeline_batch("s", "wrong", 7, batch)
-        .await
-        .unwrap();
-    assert!(store
-        .pending_timeline_batch("s", "node", 7)
-        .await
-        .unwrap()
-        .is_some());
-    store
-        .confirm_timeline_batch("s", "node", 7, batch)
-        .await
-        .unwrap();
-    assert!(store
-        .pending_timeline_batch("s", "node", 7)
-        .await
-        .unwrap()
-        .is_none());
+    run_migrations(pool, &test_migrations_dir()).await.unwrap();
+    let generation: i64 =
+        sqlx::query_scalar("SELECT history_generation FROM sessions WHERE session_key='s'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(generation, 7);
+    let retired: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('session_transfers','legacy_project_details','legacy_agent_details','session_loops','session_goals')").fetch_one(pool).await.unwrap();
+    assert_eq!(retired, 0);
+    let details: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('legacy_title','legacy_pinned','conf_json','environment_json','usage_json','message_count','latest_turn_seq','current_directory','child_tree_imported')").fetch_one(pool).await.unwrap();
+    assert_eq!(details, 0);
 }

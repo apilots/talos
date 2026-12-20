@@ -1,7 +1,10 @@
 //! Joined, read-only catalog projection. Permission scope is supplied by the directory owner.
 use super::*;
 use crate::node::NodeListScope;
+use crate::sqlite_helpers::{encode_json, StorageRowExt};
 use talos_types::AgentActivity;
+
+const ERR_METADATA: &str = "Stored Agent binding is invalid.";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AgentCatalogCursor {

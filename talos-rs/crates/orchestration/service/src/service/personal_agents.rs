@@ -287,27 +287,12 @@ impl TalosService {
         target: &AgentRef,
         change: Option<AgentPresentation>,
     ) -> TalosResult<Option<AgentMetadata>> {
-        let catalog = self.agent_metadata_store()?;
-        let legacy = catalog
-            .read(&actor.user_id, target)
-            .await?
-            .map(|record| {
-                let m = record.metadata;
-                Ok::<_, TalosError>(AgentPresentation {
-                    created_at: m.created_at,
-                    updated_at: m.updated_at,
-                    ..presentation(m.avatar, m.model_selection, m.metadata_revision)?
-                })
-            })
-            .transpose()?;
-        let revision = legacy.as_ref().map(|v| v.revision);
-        let required = change.is_some() || legacy.is_some();
+        let required = change.is_some();
         let response = worker
             .agent_presentation(
                 crate::access::worker_environment_context(actor),
                 AgentPresentationRequest {
                     agent_id: target.agent_id.clone(),
-                    legacy,
                     change,
                 },
             )
@@ -330,17 +315,6 @@ impl TalosService {
             .model_selection
             .map(|m| decode_model_selection(Some(m)))
             .transpose()?;
-        if let Some(revision) = revision {
-            if v.revision < revision {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Agent presentation import revision mismatch.",
-                ));
-            }
-            catalog
-                .confirm_import(&actor.user_id, target, revision)
-                .await?;
-        }
         Ok(Some(AgentMetadata {
             agent_ref: target.clone(),
             avatar,

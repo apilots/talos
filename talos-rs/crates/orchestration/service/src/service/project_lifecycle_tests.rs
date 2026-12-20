@@ -107,7 +107,7 @@ pub(super) async fn registered_node(
 }
 
 #[tokio::test]
-async fn offline_remote_project_keeps_legacy_metadata() {
+async fn offline_remote_project_keeps_binding() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
@@ -156,12 +156,13 @@ async fn offline_remote_project_keeps_legacy_metadata() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(retained.name, project.name);
-    assert_eq!(retained.directory, project.directory);
+    assert_eq!(retained.execution_node_id, project.execution_node_id);
+    assert_eq!(retained.user_id, project.user_id);
+    assert!(retained.name.is_empty() && retained.directory.as_os_str().is_empty());
 }
 
 #[tokio::test]
-async fn embedded_legacy_project_moves_metadata_to_worker() {
+async fn embedded_project_details_are_owned_by_worker() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
@@ -174,16 +175,23 @@ async fn embedded_legacy_project_moves_metadata_to_worker() {
     let projects = StorageProjectStore::new(storage).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
-    let project = projects
-        .create_project_on_node("Legacy", directory.path(), &actor.user_id, "embedded")
+    let project = service
+        .create_project(
+            &actor,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: "Original".into(),
+                directory: directory.path().to_path_buf(),
+            },
+        )
         .await
         .unwrap();
     let first = service
         .get_project(&actor, &project.project_id)
         .await
         .unwrap();
-    assert_eq!(first.name, "Legacy");
-    assert_eq!(first.directory, directory.path());
+    assert_eq!(first.name, "Original");
+    assert_eq!(first.directory, directory.path().canonicalize().unwrap());
     let binding = projects
         .get_project(&project.project_id)
         .await
@@ -202,7 +210,7 @@ async fn embedded_legacy_project_moves_metadata_to_worker() {
         .await
         .unwrap();
     assert_eq!(renamed.name, "Updated");
-    assert_eq!(renamed.directory, directory.path());
+    assert_eq!(renamed.directory, directory.path().canonicalize().unwrap());
     assert_eq!(
         service
             .get_project(&actor, &project.project_id)
@@ -356,9 +364,15 @@ async fn remote_files() -> (
 async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty() {
     let (home, service, storage, mut actor, remote) = remote_files().await;
     actor.selected_computer = Some(remote.clone());
-    let projects = StorageProjectStore::new(storage.clone()).await.unwrap();
-    let project = projects
-        .create_project_on_node("remote", home.path(), &actor.user_id, &remote)
+    let project = service
+        .create_project(
+            &actor,
+            talos_types::ProjectCreateRequest {
+                node_id: Some(remote.clone()),
+                name: "remote".into(),
+                directory: home.path().to_path_buf(),
+            },
+        )
         .await
         .unwrap();
     // Historical embedded uploads may still reference a project now bound to a remote Worker.

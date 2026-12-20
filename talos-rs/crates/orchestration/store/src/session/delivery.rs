@@ -253,10 +253,7 @@ pub(super) async fn ensure_settled(
         if tx
             .exists(
                 &format!(
-                    "SELECT 1 FROM (
-                SELECT session_id FROM settlement_receipts UNION ALL
-                SELECT session_id FROM session_transfers WHERE kind IN ('timeline','automation')
-            ) WHERE session_id IN ({placeholders}) LIMIT 1"
+                    "SELECT 1 FROM settlement_receipts WHERE session_id IN ({placeholders}) LIMIT 1"
                 ),
                 ids,
             )
@@ -264,7 +261,7 @@ pub(super) async fn ensure_settled(
         {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Session transfer and settlement must finish before clearing or deleting its history.",
+                "Session settlement must finish before clearing or deleting its history.",
             ));
         }
     }

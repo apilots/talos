@@ -39,7 +39,7 @@ async fn product_notices_share_replay_without_advancing_agent_state() {
         payload: AgentEventPayload::MetricsUpdated(AgentRunMetrics::default()),
     };
     let committed = store
-        .seed_legacy_events(TestWorkerEvents::new(vec![progress.clone()]))
+        .project_test_events(TestWorkerEvents::new(vec![progress.clone()]))
         .await
         .unwrap();
     let after = service

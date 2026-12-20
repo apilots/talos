@@ -1,19 +1,9 @@
-//! Agent bindings, name claims and legacy presentation records.
-use crate::sqlite_helpers::{encode_json, StorageQueryExt, StorageRowExt};
+//! Agent bindings and name claims.
 use agent_protocol::AgentDefinitionObservation;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_storage::{Row, Storage, StorageTransaction};
-use talos_types::{AgentAvatar, AgentMetadata, AgentRef};
-
-const READ_METADATA: &str = "SELECT user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision AS metadata_revision,created_at AS metadata_created_at,updated_at AS metadata_updated_at FROM legacy_agent_details WHERE user_id=? AND node_id=? AND agent_id=?";
-const ERR_METADATA: &str = "Stored Agent metadata is invalid.";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentMetadataRecord {
-    pub user_id: String,
-    pub metadata: AgentMetadata,
-}
+use talos_storage::{Storage, StorageTransaction};
+use talos_types::AgentRef;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentCatalogBinding {
@@ -39,28 +29,6 @@ impl StorageAgentMetadataStore {
         Self { storage }
     }
 
-    pub async fn read(
-        &self,
-        user_id: &str,
-        target: &AgentRef,
-    ) -> TalosResult<Option<AgentMetadataRecord>> {
-        self.storage
-            .query_opt(READ_METADATA, &[user_id, &target.node_id, &target.agent_id])
-            .await?
-            .as_ref()
-            .map(parse_metadata)
-            .transpose()
-    }
-
-    pub async fn confirm_import(
-        &self,
-        user: &str,
-        target: &AgentRef,
-        revision: u64,
-    ) -> TalosResult<()> {
-        self.storage.execute("DELETE FROM legacy_agent_details WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[user,&target.node_id,&target.agent_id,&revision.to_string()]).await?;
-        Ok(())
-    }
     pub async fn save_binding(
         &self,
         target: &AgentRef,
@@ -156,39 +124,6 @@ async fn upsert_observation(
     Ok(())
 }
 
-fn parse_metadata(row: &Row) -> TalosResult<AgentMetadataRecord> {
-    let agent_ref = AgentRef {
-        node_id: row.req_str("node_id", ERR_METADATA)?,
-        agent_id: row.req_str("agent_id", ERR_METADATA)?,
-    };
-    Ok(AgentMetadataRecord {
-        user_id: row.req_str("user_id", ERR_METADATA)?,
-        metadata: parse_metadata_fields(row, agent_ref)?,
-    })
-}
-
-fn parse_metadata_fields(row: &Row, agent_ref: AgentRef) -> TalosResult<AgentMetadata> {
-    let avatar = match row.req_str("avatar_type", ERR_METADATA)?.as_str() {
-        "preset" => AgentAvatar::Preset {
-            shape: row.enum_col("avatar_shape", "Agent avatar shape")?,
-            color: row.enum_col("avatar_color", "Agent avatar color")?,
-        },
-        "image" => AgentAvatar::Image {
-            file_id: row.req_str("avatar_file_id", ERR_METADATA)?,
-        },
-        _ => return Err(TalosError::internal("Stored Agent avatar is invalid.")),
-    };
-    Ok(AgentMetadata {
-        agent_ref,
-        avatar,
-        model_selection: row
-            .opt_json_col("model_selection_json", "Agent model preference")?
-            .flatten(),
-        metadata_revision: row.req_u64("metadata_revision", ERR_METADATA)?,
-        created_at: row.req_i64("metadata_created_at", ERR_METADATA)?,
-        updated_at: row.req_i64("metadata_updated_at", ERR_METADATA)?,
-    })
-}
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;

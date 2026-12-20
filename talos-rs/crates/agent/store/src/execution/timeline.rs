@@ -1,6 +1,6 @@
 //! Public positions, cross-generation checks and durable notices share the journal transaction.
 use super::*;
-use agent_protocol::{SessionTimeline, SessionTimelineRequest, TimelineImport};
+use agent_protocol::{SessionTimeline, SessionTimelineRequest, TimelineEntry};
 use talos_agent_api::TimelineSystemNotice;
 
 fn expired() -> TalosError {
@@ -22,7 +22,7 @@ impl WorkerExecutionStore {
             return Err(TalosError::authorization_denied());
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        if request.notice_json.is_some() || !request.imports.is_empty() {
+        if request.notice_json.is_some() {
             sqlx::query("UPDATE session_display SET generation=generation WHERE session_id=?")
                 .bind(id)
                 .execute(&mut *tx)
@@ -42,38 +42,9 @@ impl WorkerExecutionStore {
         }
         let mut reply = SessionTimeline {
             generation: request.generation,
-            inserted: !request.imports.is_empty(),
+
             ..Default::default()
         };
-        for row in &request.imports {
-            if row.event_seq <= 0 || row.event_seq >= 1 << 50 {
-                return Err(expired());
-            }
-            if let (Some(offset), Some(sequence)) = (row.worker_offset, row.sequence) {
-                let changed=sqlx::query("UPDATE timeline SET event_seq=?1,persisted_at=?2 WHERE session_id=?3 AND generation=?4 AND turn_id=?5 AND worker_offset=?6
-                 AND (event_seq >= 1125899906842624 OR event_seq=?1) AND EXISTS(SELECT 1 FROM agent_events WHERE event_offset=?6 AND sequence=?7)")
-                    .bind(row.event_seq).bind(row.persisted_at).bind(id).bind(generation).bind(&row.turn_id).bind(offset).bind(sequence as i64)
-                    .execute(&mut *tx).await.map_err(database_error)?;
-                if changed.rows_affected() != 1 {
-                    return Err(expired());
-                }
-            } else if let Some(body) = &row.notice_json {
-                let notice: TimelineSystemNotice = decode(body)?;
-                if notice.identity.session_id != *id || notice.identity.turn_id != row.turn_id {
-                    return Err(expired());
-                }
-                let change=sqlx::query("INSERT INTO timeline(session_id,generation,turn_id,event_seq,notice_json,persisted_at)
-                    VALUES(?,?,?,?,?,?) ON CONFLICT(event_seq) DO UPDATE SET event_seq=excluded.event_seq
-                    WHERE timeline.session_id=excluded.session_id AND timeline.generation=excluded.generation AND timeline.notice_json=excluded.notice_json AND timeline.turn_id=excluded.turn_id")
-                    .bind(id).bind(generation).bind(&row.turn_id).bind(row.event_seq).bind(body).bind(row.persisted_at)
-                    .execute(&mut *tx).await.map_err(database_error)?;
-                if change.rows_affected() != 1 {
-                    return Err(expired());
-                }
-            } else {
-                return Err(expired());
-            }
-        }
         if let Some(body) = &request.notice_json {
             let notice: TimelineSystemNotice = decode(body)?;
             let turn = &notice.identity.turn_id;
@@ -96,7 +67,7 @@ impl WorkerExecutionStore {
                 .bind(id).bind(generation).bind(turn).bind(&request.notice_key)
                 .fetch_optional(&mut *tx).await.map_err(database_error)?.ok_or_else(expired)?
             };
-            reply.positions.push(TimelineImport {
+            reply.positions.push(TimelineEntry {
                 event_seq,
                 persisted_at,
                 turn_id: turn.clone(),
@@ -105,7 +76,7 @@ impl WorkerExecutionStore {
             });
         } else if request.active {
             reply.active_json = super::timeline_active::active(&mut tx, id, generation).await?;
-        } else if request.imports.is_empty() {
+        } else {
             if request.latest {
                 request.descending = true;
                 request.limit = Some(1);

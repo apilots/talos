@@ -30,8 +30,12 @@ async fn isolated_session_service(config: talos_types::TalosConfig) -> super::Se
     crate::test_support::session_service(sessions, projects, config).await
 }
 
-async fn seed_project(projects: &StorageProjectStore, user_id: &str) -> ProjectRecord {
-    projects
+async fn seed_project(
+    service: &super::SessionService,
+    projects: &StorageProjectStore,
+    user_id: &str,
+) -> ProjectRecord {
+    let project = projects
         .create_project_on_node(
             "Project",
             std::path::Path::new("/tmp/project"),
@@ -39,7 +43,24 @@ async fn seed_project(projects: &StorageProjectStore, user_id: &str) -> ProjectR
             "embedded",
         )
         .await
+        .unwrap();
+    service
+        .worker_environment("embedded", user_id)
+        .await
         .unwrap()
+        .import_project(
+            super::SessionService::environment_context(user_id, None),
+            agent_protocol::ProjectDetails {
+                project_id: project.project_id.clone(),
+                name: project.name.clone(),
+                directory: project.directory.to_str().unwrap().into(),
+                created_at: project.created_at,
+                updated_at: project.updated_at,
+            },
+        )
+        .await
+        .unwrap();
+    project
 }
 
 fn provider_model(id: &str) -> talos_config::ProviderModelConfig {
@@ -98,8 +119,8 @@ async fn agent_context_is_built_once_from_session_authorities() {
     let mut expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
     expected_workspace.root.clear();
     let (sessions, projects) = sqlite_stores().await;
-    let project = seed_project(&projects, "user-1").await;
-    let service = crate::test_support::session_service(sessions, projects, config).await;
+    let service = crate::test_support::session_service(sessions, projects.clone(), config).await;
+    let project = seed_project(&service, &projects, "user-1").await;
     let mut session = service
         .create_session(create_session_params(source(), "agent-1", None))
         .await
@@ -545,13 +566,13 @@ async fn create_session_rejects_an_empty_workspace_binding() {
 #[tokio::test]
 async fn create_session_persists_an_optional_owned_project_binding() {
     let (store, projects) = sqlite_stores().await;
-    let project = seed_project(&projects, "user-1").await;
     let service = crate::test_support::session_service(
         store.clone(),
-        projects,
+        projects.clone(),
         config_with_model("anthropic", "claude-3-5-sonnet"),
     )
     .await;
+    let project = seed_project(&service, &projects, "user-1").await;
     let mut params = create_session_params(source(), "default", None);
     params.project_id = Some(project.project_id.clone());
 
@@ -576,14 +597,14 @@ async fn create_session_persists_an_optional_owned_project_binding() {
 #[tokio::test]
 async fn create_session_rejects_missing_or_cross_user_project_bindings() {
     let (store, projects) = sqlite_stores().await;
-    let project = seed_project(&projects, "user-2").await;
     let service = crate::test_support::session_service(
         store.clone(),
-        projects,
+        projects.clone(),
         config_with_model("anthropic", "claude-3-5-sonnet"),
     )
     .await;
 
+    let project = seed_project(&service, &projects, "user-2").await;
     for project_id in ["missing", project.project_id.as_str()] {
         let mut params = create_session_params(source(), "default", None);
         params.project_id = Some(project_id.to_string());
@@ -612,9 +633,13 @@ async fn session_with_usage(
     record.usage.tokens.total_tokens = 40;
     record.usage.context = ContextUsage::new(20, 100, 80, 1);
     let service = isolated_session_service(config).await;
+    let binding = service
+        .save_initial_settings(&record, &record.user_id)
+        .await
+        .unwrap();
     service
         .session_store
-        .insert_session_record(&record)
+        .insert_session_record(&binding)
         .await
         .unwrap();
     let session = service.load_record(&record.id).await.unwrap().unwrap();

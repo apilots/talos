@@ -52,14 +52,14 @@ message SessionDisplayRequest {
   string session_id = 1;
   string agent_id = 2;
   uint64 generation = 3;
-  string legacy_title = 4;
-  bool legacy_pinned = 5;
+  string initial_title = 4;
+  reserved 5;
   optional bool pinned = 6;
   SessionSettings settings = 7;
   SessionSettings expected_settings = 8;
   SessionStatistics initial_statistics = 9;
 }
-message TimelineImport {
+message TimelineEntry {
   int64 event_seq = 1;
   int64 persisted_at = 2;
   optional int64 worker_offset = 3;
@@ -81,7 +81,7 @@ message SessionTimelineRequest {
   optional uint64 sequence = 10;
   optional string notice_json = 11;
   optional string notice_key = 12;
-  repeated TimelineImport imports = 13;
+  reserved 13;
   bool latest = 14;
   bool active = 15;
   bool notices_only = 16;
@@ -92,7 +92,7 @@ message SessionTimelineRequest {
   optional int64 high_water = 21;
 }
 message SessionTimeline {
-  repeated TimelineImport positions = 1;
+  repeated TimelineEntry positions = 1;
   optional string active_json = 2;
   bool inserted = 3;
   optional int64 previous_offset = 4;
@@ -117,7 +117,7 @@ message AgentPresentation {
 }
 message AgentPresentationRequest {
   string agent_id = 1;
-  AgentPresentation legacy = 2;
+  reserved 2;
   AgentPresentation change = 3;
 }
 message AgentPresentationResult { AgentPresentation value = 1; }

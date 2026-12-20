@@ -73,7 +73,7 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
         .await
         .unwrap();
     let progress = store
-        .seed_legacy_events(TestWorkerEvents::new(vec![AgentEvent {
+        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
             identity,
             sequence: commit.events.last().unwrap().event.sequence + 1,
             occurred_at: 12,

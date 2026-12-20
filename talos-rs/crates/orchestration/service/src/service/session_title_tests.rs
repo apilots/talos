@@ -123,7 +123,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                     agent_protocol::SessionDisplayRequest {
                         session_id: session_id.into(),
                         agent_id: scope.agent_id.clone(),
-                        legacy_title: "User title".into(),
+                        initial_title: "User title".into(),
                         ..Default::default()
                     },
                 )

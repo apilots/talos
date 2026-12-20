@@ -123,19 +123,6 @@ pub enum IdempotencyReservation {
 /// Command leases and settlement receipts for committed Worker facts.
 #[async_trait]
 pub trait AgentExecutionStore: Send + Sync {
-    async fn pending_timeline_batch(
-        &self,
-        id: &str,
-        node: &str,
-        generation: u64,
-    ) -> TalosResult<Option<(i64, Vec<agent_protocol::TimelineImport>)>>;
-    async fn confirm_timeline_batch(
-        &self,
-        id: &str,
-        node: &str,
-        generation: u64,
-        batch: i64,
-    ) -> TalosResult<()>;
     async fn delivery_cursor(
         &self,
         _session_id: &str,

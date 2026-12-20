@@ -64,7 +64,7 @@ async fn completed_history_reads_terminal_metrics_beyond_the_first_event_page() 
         });
         if batch.len() == 256 || duration == 10_001 {
             store
-                .seed_legacy_events(TestWorkerEvents::new(std::mem::take(&mut batch)))
+                .project_test_events(TestWorkerEvents::new(std::mem::take(&mut batch)))
                 .await
                 .unwrap();
         }
@@ -149,7 +149,7 @@ async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurn
         + 1;
     for event in assistant_events {
         store
-            .seed_legacy_events(TestWorkerEvents::new(vec![event]))
+            .project_test_events(TestWorkerEvents::new(vec![event]))
             .await
             .expect("assistant message lifecycle should commit");
     }
@@ -252,7 +252,7 @@ async fn history_does_not_load_a_long_running_turn() {
     for duration in 1..=2050 {
         sequence += 1;
         store
-            .seed_legacy_events(TestWorkerEvents::new(vec![AgentEvent {
+            .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
                 identity: identity.clone(),
                 sequence,
                 occurred_at: 12,
@@ -287,7 +287,7 @@ async fn history_does_not_load_a_long_running_turn() {
     )
     .await;
     let terminal = store
-        .seed_legacy_events(TestWorkerEvents::new(vec![AgentEvent {
+        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
             identity: identity.clone(),
             sequence: sequence + 1,
             occurred_at: 13,

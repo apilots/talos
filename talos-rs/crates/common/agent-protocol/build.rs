@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "SessionDisplay",
                     "SessionTimelineRequest",
                     "SessionTimeline",
-                    "TimelineImport",
+                    "TimelineEntry",
                     "ProjectKey",
                     "ProjectDetails",
                     "ProjectRename",

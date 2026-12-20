@@ -40,7 +40,7 @@ async fn migration_normalizes_session_owned_facts_without_context_or_model_copie
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
 
     let columns = table_columns(&pool, "sessions").await;
     assert!(!columns.contains("context_json"));
@@ -118,7 +118,7 @@ async fn migration_normalizes_turn_idempotency_without_response_blobs() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
 
     let record = sqlx::query_as::<_, (String, String, String, String, String, String)>(
         r#"
@@ -173,7 +173,7 @@ async fn migration_backfills_and_requires_session_workspace_binding() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
 
     let bindings = sqlx::query_as::<_, (String, String, String)>(
         "SELECT session_key, agent_id, workspace_id FROM sessions ORDER BY session_key",
@@ -245,7 +245,7 @@ async fn migration_wraps_legacy_session_token_usage_without_losing_totals() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
 
     let usage_json =
         sqlx::query_scalar::<_, String>("SELECT usage_json FROM sessions WHERE session_key = ?")
@@ -314,7 +314,7 @@ async fn migration_rejects_unsettled_legacy_active_turns() {
 }
 
 #[tokio::test]
-async fn migration_archives_legacy_history_without_blocking_upgrade() {
+async fn migration_preserves_legacy_archive_until_handoff() {
     let storage = Arc::new(sqlite_before_migration(202608300003).await);
     let pool = storage.pool().clone();
     sqlx::query(
@@ -343,7 +343,8 @@ async fn migration_archives_legacy_history_without_blocking_upgrade() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
 
     let body: String = sqlx::query_scalar(
         "SELECT body FROM session_transfers WHERE session_id='settled-session' AND kind='archive'",
@@ -384,7 +385,7 @@ async fn migration_archives_empty_timeline_and_drops_settled_execution_state() {
     .unwrap();
     assert!(removed_tables.is_empty());
     let archived_events: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM session_transfers WHERE kind='archive'")
+        sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='session_transfers'")
             .fetch_one(storage.pool())
             .await
             .unwrap();
@@ -463,7 +464,8 @@ async fn migration_adopts_supported_unversioned_schema_without_losing_sessions()
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
 
     let session_id =
         sqlx::query_scalar::<_, String>("SELECT session_key FROM sessions WHERE session_key = ?")
@@ -610,7 +612,6 @@ async fn migration_owns_subagent_session_schema() {
 
     let columns = table_columns(&pool, "sessions").await;
     for column in [
-        "latest_turn_seq",
         "parent_session_id",
         "parent_turn_id",
         "tree_root_session_id",
@@ -666,8 +667,9 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
 
     assert_eq!(
         sqlx::query_as::<_, (String, String, String, String, i64, i64)>(session_query)
@@ -713,7 +715,7 @@ async fn migration_adds_session_pinned_column_defaulting_to_false() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
 
     let pinned = sqlx::query_scalar::<_, i64>(
         "SELECT legacy_pinned FROM sessions WHERE session_key = 'session-legacy'",

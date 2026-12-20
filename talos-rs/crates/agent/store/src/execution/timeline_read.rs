@@ -1,5 +1,5 @@
 use super::{database_error, TalosResult};
-use agent_protocol::{SessionTimelineRequest, TimelineImport};
+use agent_protocol::{SessionTimelineRequest, TimelineEntry};
 use sqlx::{QueryBuilder, Sqlite, Transaction};
 
 type PositionRow = (
@@ -15,7 +15,7 @@ type PositionRow = (
 pub(super) async fn positions(
     tx: &mut Transaction<'_, Sqlite>,
     request: &SessionTimelineRequest,
-) -> TalosResult<Vec<TimelineImport>> {
+) -> TalosResult<Vec<TimelineEntry>> {
     if request.turn_ids.len() > 1_000 {
         return Err(talos_error::TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
@@ -98,7 +98,7 @@ pub(super) async fn positions(
         .into_iter()
         .map(
             |(event_seq, persisted_at, worker_offset, notice_json, turn_id, sequence, terminal)| {
-                TimelineImport {
+                TimelineEntry {
                     event_seq,
                     persisted_at,
                     worker_offset,

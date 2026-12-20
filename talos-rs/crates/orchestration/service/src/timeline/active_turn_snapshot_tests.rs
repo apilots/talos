@@ -45,7 +45,7 @@ impl Fixture {
         self.sequence += 1;
         let committed = self
             .store
-            .seed_legacy_events(TestWorkerEvents::new(vec![AgentEvent {
+            .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
                 identity: self.active.identity.clone(),
                 sequence: self.sequence,
                 occurred_at: 11,

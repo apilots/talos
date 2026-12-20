@@ -22,24 +22,6 @@ const MAX_EVENT_READ_LIMIT: usize = 10_000;
 
 #[async_trait]
 impl AgentExecutionStore for DatabaseSessionStore {
-    async fn pending_timeline_batch(
-        &self,
-        id: &str,
-        node: &str,
-        generation: u64,
-    ) -> TalosResult<Option<(i64, Vec<agent_protocol::TimelineImport>)>> {
-        self.timeline_batch(id, node, generation).await
-    }
-    async fn confirm_timeline_batch(
-        &self,
-        id: &str,
-        node: &str,
-        generation: u64,
-        batch: i64,
-    ) -> TalosResult<()> {
-        self.storage.execute("DELETE FROM session_transfers WHERE session_id=? AND node_id=? AND generation=? AND kind='timeline' AND batch=?", &[id,node,&generation.to_string(),&batch.to_string()]).await?;
-        Ok(())
-    }
     async fn delivery_cursor(
         &self,
         session_id: &str,
@@ -50,14 +32,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         &self,
         params: super::super::DeliveryParams,
     ) -> TalosResult<super::super::DeliveryCommit> {
-        let commit = super::super::delivery::commit(self, params).await?;
-        #[cfg(any(test, feature = "test-support"))]
-        let commit = {
-            let mut commit = commit;
-            crate::test_support::record_fixture(self, &mut commit).await?;
-            commit
-        };
-        Ok(commit)
+        super::super::delivery::commit(self, params).await
     }
     async fn pending_worker_settlements(
         &self,

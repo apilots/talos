@@ -36,31 +36,6 @@ impl TimelineEventService {
             workspace_id: Some(binding.workspace_id),
             username: None,
         };
-        let node = &binding.execution_node_id;
-        while let Some((batch, imports)) = self
-            .execution_store
-            .pending_timeline_batch(id, node, request.generation)
-            .await?
-        {
-            let receipt = worker
-                .session_timeline(
-                    context.clone(),
-                    SessionTimelineRequest {
-                        session_id: id.to_owned(),
-                        agent_id: request.agent_id.clone(),
-                        generation: request.generation,
-                        imports,
-                        ..Default::default()
-                    },
-                )
-                .await?;
-            if receipt.generation != request.generation || !receipt.inserted {
-                return Err(expired_cursor_error());
-            }
-            self.execution_store
-                .confirm_timeline_batch(id, node, request.generation, batch)
-                .await?;
-        }
         worker.session_timeline(context, request).await
     }
 

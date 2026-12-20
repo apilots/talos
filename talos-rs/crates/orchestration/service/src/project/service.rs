@@ -38,42 +38,14 @@ impl ProjectService {
                 "Project not found.",
             ));
         }
-        let importing = !p.directory.as_os_str().is_empty();
-        let mut details = if importing {
-            let directory = p
-                .directory
-                .to_str()
-                .ok_or_else(|| TalosError::internal("Invalid project path"))?
-                .to_owned();
-            let result = worker
-                .import_project(
-                    context.clone(),
-                    ProjectDetails {
-                        project_id: p.project_id.clone(),
-                        name: p.name.clone(),
-                        directory: directory.clone(),
-                        created_at: p.created_at,
-                        updated_at: p.updated_at,
-                    },
-                )
-                .await?;
-            if result.directory != directory || result.project_id != p.project_id {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Project import receipt mismatch.",
-                ));
-            }
-            result
-        } else {
-            worker
-                .read_project(
-                    context.clone(),
-                    ProjectKey {
-                        project_id: p.project_id.clone(),
-                    },
-                )
-                .await?
-        };
+        let mut details = worker
+            .read_project(
+                context.clone(),
+                ProjectKey {
+                    project_id: p.project_id.clone(),
+                },
+            )
+            .await?;
         if let Some(name) = rename {
             details = worker
                 .rename_project(
@@ -92,7 +64,7 @@ impl ProjectService {
                 "Invalid project response from Computer.",
             ));
         }
-        if importing || p.pending {
+        if p.pending {
             store.confirm_project(&p).await?;
             p.pending = false;
         }
@@ -111,22 +83,6 @@ impl ProjectService {
         directory: PathBuf,
         node_id: String,
     ) -> TalosResult<ProjectRecord> {
-        // Import a legacy claim before asking the owning Computer to enforce uniqueness.
-        for p in self.list_projects().await? {
-            if p.user_id == context.user_id
-                && p.execution_node_id == node_id
-                && p.directory == directory
-            {
-                Self::resolve(
-                    self.project_store.as_ref(),
-                    worker,
-                    context.clone(),
-                    p,
-                    None,
-                )
-                .await?;
-            }
-        }
         let now = chrono::Utc::now().timestamp_millis();
         let id = uuid::Uuid::now_v7().to_string();
         self.project_store
@@ -145,7 +101,40 @@ impl ProjectService {
             pending: true,
             retiring: false,
         };
-        let result = Self::resolve(self.project_store.as_ref(), worker, context, p, None).await;
+        let result = async {
+            let directory = p
+                .directory
+                .to_str()
+                .ok_or_else(|| TalosError::internal("Invalid project path"))?
+                .to_owned();
+            let details = worker
+                .import_project(
+                    context,
+                    ProjectDetails {
+                        project_id: p.project_id.clone(),
+                        name: p.name.clone(),
+                        directory: directory.clone(),
+                        created_at: p.created_at,
+                        updated_at: p.updated_at,
+                    },
+                )
+                .await?;
+            if details.project_id != p.project_id || details.directory != directory {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Project receipt mismatch.",
+                ));
+            }
+            self.project_store.confirm_project(&p).await?;
+            let mut p = p;
+            p.pending = false;
+            p.name = details.name;
+            p.directory = details.directory.into();
+            p.created_at = details.created_at;
+            p.updated_at = details.updated_at;
+            Ok(p)
+        }
+        .await;
         if let Err(e) = &result {
             if e.is_code(ErrorCode::Conflict) || e.is_code(ErrorCode::InvalidRequest) {
                 self.project_store.delete_project(&id).await?;

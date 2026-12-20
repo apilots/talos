@@ -14,48 +14,49 @@ fn presentation(color: &str, revision: u64) -> AgentPresentation {
     }
 }
 
-fn request(
-    legacy: Option<AgentPresentation>,
-    change: Option<AgentPresentation>,
-) -> AgentPresentationRequest {
+fn request(change: Option<AgentPresentation>) -> AgentPresentationRequest {
     AgentPresentationRequest {
         agent_id: "reviewer".into(),
-        legacy,
         change,
     }
 }
 
 #[tokio::test]
-async fn presentation_survives_reopen_and_legacy_import_cannot_overwrite_it() {
+async fn presentation_survives_reopen_and_stale_creation_cannot_overwrite_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("worker.sqlite");
     let store = WorkerExecutionStore::open(&path).await.unwrap();
-    let legacy = presentation("ink", 7);
-    let imported = store
-        .agent_presentation("alice", request(Some(legacy.clone()), None))
+    let initial = presentation("ink", 0);
+    let created = store
+        .agent_presentation("alice", request(Some(initial.clone())))
         .await
         .unwrap()
         .value
         .unwrap();
-    assert_eq!(imported.revision, 7);
+    assert_eq!(created.revision, 1);
     let changed = store
-        .agent_presentation("alice", request(None, Some(presentation("blue", 7))))
+        .agent_presentation("alice", request(Some(presentation("blue", 1))))
         .await
         .unwrap()
         .value
         .unwrap();
-    assert_eq!(changed.revision, 8);
+    assert_eq!(changed.revision, 2);
     store.pool.close().await;
 
     let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    assert!(reopened
+        .agent_presentation("alice", request(Some(initial)))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
     let replayed = reopened
-        .agent_presentation("alice", request(Some(legacy), None))
+        .agent_presentation("alice", request(None))
         .await
         .unwrap()
         .value
         .unwrap();
     assert_eq!(replayed.color, "blue");
-    assert_eq!(replayed.revision, 8);
+    assert_eq!(replayed.revision, 2);
 }
 
 #[tokio::test]
@@ -65,12 +66,12 @@ async fn concurrent_edits_commit_only_one_expected_revision() {
         .await
         .unwrap();
     store
-        .agent_presentation("alice", request(None, Some(presentation("ink", 0))))
+        .agent_presentation("alice", request(Some(presentation("ink", 0))))
         .await
         .unwrap();
     let (left, right) = tokio::join!(
-        store.agent_presentation("alice", request(None, Some(presentation("blue", 1)))),
-        store.agent_presentation("alice", request(None, Some(presentation("coral", 1)))),
+        store.agent_presentation("alice", request(Some(presentation("blue", 1)))),
+        store.agent_presentation("alice", request(Some(presentation("coral", 1)))),
     );
     assert!(
         matches!((left, right), (Ok(_), Err(error)) | (Err(error), Ok(_)) if error.is_code(ErrorCode::Conflict))
@@ -84,11 +85,11 @@ async fn presentation_does_not_cross_accounts() {
         .await
         .unwrap();
     store
-        .agent_presentation("alice", request(None, Some(presentation("ink", 0))))
+        .agent_presentation("alice", request(Some(presentation("ink", 0))))
         .await
         .unwrap();
     assert!(store
-        .agent_presentation("bob", request(None, None))
+        .agent_presentation("bob", request(None))
         .await
         .unwrap()
         .value
@@ -110,13 +111,13 @@ async fn model_selection_survives_reopen() {
         selection.clone(),
     ));
     store
-        .agent_presentation("alice", request(None, Some(value)))
+        .agent_presentation("alice", request(Some(value)))
         .await
         .unwrap();
     store.pool.close().await;
     let reopened = WorkerExecutionStore::open(&path).await.unwrap();
     let saved = reopened
-        .agent_presentation("alice", request(None, None))
+        .agent_presentation("alice", request(None))
         .await
         .unwrap()
         .value

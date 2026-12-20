@@ -1,36 +1,7 @@
-//! Hand off legacy directory rows once per binding before the first Worker traversal.
+//! Resolve child sessions on their owning Computer.
 use super::*;
-use agent_protocol::{AgentHarness, AgentSessionContext, ChildSession};
+use agent_protocol::{AgentHarness, AgentSessionContext};
 use std::collections::HashSet;
-
-fn child(root: &SessionRecord, row: &SessionRecord) -> TalosResult<ChildSession> {
-    let SessionTreeIdentity::Subagent {
-        tree_root_session_id,
-        path,
-        parent,
-    } = &row.tree_identity
-    else {
-        return Err(TalosError::internal("Expected a child session."));
-    };
-    if tree_root_session_id != &root.id
-        || row.user_id != root.user_id
-        || row.execution_node_id != root.execution_node_id
-        || row.workspace_id != root.workspace_id
-    {
-        return Err(TalosError::authorization_denied());
-    }
-    Ok(ChildSession {
-        subagent: talos_types::SubagentRef {
-            path: path.clone(),
-            parent: parent.clone(),
-            session_id: row.id.clone(),
-        },
-        agent_id: row.agent_id.clone(),
-        model_selection: row.conf.model_selection.clone(),
-        last_activity: row.last_activity,
-        created_at: row.created_at,
-    })
-}
 
 impl SessionService {
     pub(crate) async fn tree_root(&self, row: &SessionRecord) -> TalosResult<SessionRecord> {
@@ -44,28 +15,15 @@ impl SessionService {
                     .load_record(tree_root_session_id)
                     .await?
                     .ok_or_else(TalosError::authorization_denied)?;
-                child(&root, row)?;
+                if row.user_id != root.user_id
+                    || row.execution_node_id != root.execution_node_id
+                    || row.workspace_id != root.workspace_id
+                {
+                    return Err(TalosError::authorization_denied());
+                }
                 Ok(root)
             }
         }
-    }
-
-    pub(crate) async fn ensure_child_sessions(&self, row: &SessionRecord) -> TalosResult<()> {
-        let root = self.tree_root(row).await?;
-        if self.session_store.child_tree_imported(&root).await? {
-            return Ok(());
-        }
-        let rows = self
-            .list_subagent_tree_records(root.id.clone(), None)
-            .await?;
-        if !rows.is_empty() {
-            let children = rows
-                .iter()
-                .map(|r| child(&root, r))
-                .collect::<TalosResult<Vec<_>>>()?;
-            self.import_children(&root, children).await?;
-        }
-        self.session_store.acknowledge_child_tree(&root).await
     }
 
     async fn child_scope(&self, root: &SessionRecord) -> TalosResult<AgentSessionContext> {
@@ -73,25 +31,12 @@ impl SessionService {
         self.build_agent_session_context(root).await
     }
 
-    async fn import_children(
-        &self,
-        root: &SessionRecord,
-        children: Vec<ChildSession>,
-    ) -> TalosResult<()> {
-        let scope = self.child_scope(root).await?;
-        self.coordinator
-            .session_harness(&scope)
-            .await?
-            .import_subagents(scope, children)
-            .await
-    }
-
     async fn prepare_child_directory(
         &self,
         root: &SessionRecord,
     ) -> TalosResult<(AgentSessionContext, std::sync::Arc<dyn AgentHarness>)> {
         let scope = self.child_scope(root).await?;
-        self.ensure_child_sessions(root).await?;
+
         let harness = self.coordinator.session_harness(&scope).await?;
         Ok((scope, harness))
     }

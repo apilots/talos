@@ -11,12 +11,12 @@ use talos_types::ProjectStatus;
 use super::ProjectRecord;
 use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
-const PROJECT_SELECT: &str = "SELECT p.project_id,p.state,p.user_id,p.execution_node_id,d.name,d.directory,d.created_at,d.updated_at,
+const PROJECT_SELECT: &str = "SELECT p.project_id,p.state,p.user_id,p.execution_node_id,
     (SELECT COUNT(*) FROM sessions s WHERE s.project_id=p.project_id) AS session_count
-    FROM projects p LEFT JOIN legacy_project_details d USING(project_id)";
+    FROM projects p";
 
 #[async_trait]
-/// Persist placement and lifecycle only. Details are read once for legacy transfer.
+/// Persist placement and lifecycle only.
 pub trait ProjectStore: Send + Sync {
     async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>>;
 
@@ -73,15 +73,12 @@ impl StorageProjectStore {
             retiring: row.get_string("state").as_deref() == Some("retiring"),
             execution_node_id: row.get_string("execution_node_id").unwrap_or_default(),
             project_id: row.get_string("project_id").unwrap_or_default(),
-            name: row.get_string("name").unwrap_or_default(),
+            name: String::new(),
             user_id: row.get_string("user_id").unwrap_or_default(),
-            directory: row
-                .get_string("directory")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            directory: PathBuf::new(),
             status: ProjectStatus::default(),
-            created_at: row.get_i64("created_at").unwrap_or_default(),
-            updated_at: row.get_i64("updated_at").unwrap_or_default(),
+            created_at: 0,
+            updated_at: 0,
             session_count: row.get_i64("session_count").unwrap_or_default(),
         }
     }
@@ -164,30 +161,9 @@ impl ProjectStore for StorageProjectStore {
             updated_at: now,
             session_count: 0,
         };
-        let directory = record.directory.to_string_lossy().into_owned();
-        let now_str = now.to_string();
-        if self.list_projects().await?.iter().any(|p| {
-            p.user_id == user_id
-                && p.execution_node_id == node_id
-                && p.directory == record.directory
-        }) {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::Conflict,
-                "Duplicate legacy project.",
-            ));
-        }
-        let mut tx = self.storage.begin_transaction().await?;
-        tx.execute(
-            "INSERT INTO projects(project_id,user_id,execution_node_id) VALUES(?,?,?)",
-            &[&record.project_id, user_id, node_id],
-        )
-        .await?;
-        tx.execute(
-            "INSERT INTO legacy_project_details VALUES(?,?,?,?,?)",
-            &[&record.project_id, name, &directory, &now_str, &now_str],
-        )
-        .await?;
-        tx.commit().await?;
+        self.reserve_project(&record.project_id, user_id, node_id)
+            .await?;
+        self.confirm_project(&record).await?;
         Ok(record)
     }
 
@@ -201,13 +177,8 @@ impl ProjectStore for StorageProjectStore {
         let mut tx = self.storage.begin_transaction().await?;
         if tx.execute("UPDATE projects SET state='active' WHERE project_id=? AND user_id=? AND execution_node_id=? AND state<>'retiring'", &[&p.project_id,&p.user_id,&p.execution_node_id]).await?==0 {
             tx.rollback().await?;
-            return Err(TalosError::new(talos_error::ErrorCode::Conflict,"Project binding changed during import."));
+            return Err(TalosError::new(talos_error::ErrorCode::Conflict,"Project binding changed before confirmation."));
         }
-        tx.execute(
-            "DELETE FROM legacy_project_details WHERE project_id=?",
-            &[&p.project_id],
-        )
-        .await?;
         tx.commit().await
     }
 

@@ -12,17 +12,12 @@ impl WorkerExecutionStore {
         user: &str,
         request: AgentPresentationRequest,
     ) -> TalosResult<AgentPresentationResult> {
-        let AgentPresentationRequest {
-            agent_id,
-            legacy,
-            change,
-        } = request;
+        let AgentPresentationRequest { agent_id, change } = request;
         if user.is_empty() || agent_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        for (import, value) in [(true, legacy.as_ref()), (false, change.as_ref())] {
-            let Some(value) = value else { continue };
+        if let Some(value) = &change {
             let model = encode(
                 &value
                     .model_selection
@@ -34,11 +29,11 @@ impl WorkerExecutionStore {
                 TalosError::new(ErrorCode::InvalidRequest, "Invalid Agent revision.")
             })?;
             let now = chrono::Utc::now().timestamp();
-            if import || revision == 0 {
+            if revision == 0 {
                 sqlx::query("INSERT INTO agent_presentation(user_id,agent_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
                     VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO NOTHING")
                     .bind(user).bind(&agent_id).bind(&value.shape).bind(&value.color).bind(&value.file_id).bind(model)
-                    .bind(if import {revision}else{1}).bind(if import {value.created_at}else{now}).bind(if import {value.updated_at}else{now})
+                    .bind(1).bind(now).bind(now)
                     .execute(&mut *tx).await.map_err(database_error)?;
             } else {
                 sqlx::query("UPDATE agent_presentation SET shape=?,color=?,file_id=?,model_selection=?,revision=revision+1,updated_at=?

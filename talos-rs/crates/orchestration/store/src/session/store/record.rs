@@ -7,7 +7,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
 use talos_types::{AgentPath, DEFAULT_SESSION_TITLE};
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, legacy_title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, legacy_pinned";
+pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, user_id, source_type, source_provider, channel_id, thread_id, created_at, last_activity, memory_processed_until_event_seq, workspace_id, project_id";
 
 impl DatabaseSessionStore {
     #[cfg(test)]
@@ -68,15 +68,6 @@ impl DatabaseSessionStore {
             TalosError::internal("Session is missing its workspace binding.")
                 .context(format!("session '{id}' is missing its workspace binding"))
         })?;
-        let environment = row
-            .json_col("environment_json", "session environment")
-            .map_err(|error| error.context(format!("parse session '{id}' environment_json")))?;
-        let usage = row
-            .json_col("usage_json", "session usage")
-            .map_err(|error| error.context(format!("parse session '{id}' usage_json")))?;
-        let conf = row
-            .json_col("conf_json", "session conf")
-            .map_err(|error| error.context(format!("parse session '{id}' conf_json")))?;
         Ok(SessionRecord {
             id,
             session_kind: row.enum_col("session_kind", "session kind")?,
@@ -84,30 +75,26 @@ impl DatabaseSessionStore {
             execution_node_id,
             tree_identity,
             workspace_id,
-            title: row
-                .opt_non_empty("legacy_title")
-                .unwrap_or_else(|| DEFAULT_SESSION_TITLE.to_string()),
+            title: DEFAULT_SESSION_TITLE.to_string(),
             user_id: row.get_string("user_id").unwrap_or_default(),
             source_type: row.enum_col("source_type", "session source_type")?,
             source_provider: row.enum_col("source_provider", "session source_provider")?,
             channel_id: row.opt_trimmed("channel_id"),
             thread_id: row.opt_trimmed("thread_id"),
-            environment,
+            environment: None,
             created_at: non_negative_i64_as(row, "created_at"),
             last_activity: non_negative_i64_as(row, "last_activity"),
-            message_count: non_negative_i64_as(row, "message_count"),
-            latest_turn_seq: non_negative_i64_as(row, "latest_turn_seq"),
+            message_count: 0,
+            latest_turn_seq: 0,
             memory_processed_until_event_seq: non_negative_i64_as(
                 row,
                 "memory_processed_until_event_seq",
             ),
-            usage,
-            conf,
+            usage: Default::default(),
+            conf: Default::default(),
             project_id: row.opt_trimmed("project_id"),
-            current_directory: row
-                .opt_trimmed("current_directory")
-                .map(std::path::PathBuf::from),
-            pinned: row.bool_col("legacy_pinned"),
+            current_directory: None,
+            pinned: false,
         })
     }
 

@@ -2,12 +2,11 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
-use talos_types::DEFAULT_SESSION_TITLE;
 
 use super::{
     AgentExecutionStore, SessionQuery, SessionRecord, SessionTreeIdentity, SessionTreeScope,
 };
-use crate::sqlite_helpers::{encode_json, RowBuilder, StorageQueryExt, StorageTxQueryExt};
+use crate::sqlite_helpers::{RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
 mod dream;
 mod patch;
@@ -16,9 +15,6 @@ mod record;
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()>;
-
-    async fn child_tree_imported(&self, root: &SessionRecord) -> TalosResult<bool>;
-    async fn acknowledge_child_tree(&self, root: &SessionRecord) -> TalosResult<()>;
 
     async fn project_child_sessions(
         &self,
@@ -98,12 +94,6 @@ pub trait SessionStore: Send + Sync {
         Ok(None)
     }
 
-    async fn confirm_display_import(
-        &self,
-        record: &SessionRecord,
-        generation: u64,
-    ) -> TalosResult<()>;
-
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>>;
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
@@ -159,29 +149,14 @@ impl DatabaseSessionStore {
             .opt_str("tree_root_session_id", tree_root_session_id)
             .opt_str("agent_path", agent_path)
             .opt_str("thread_id", record.thread_id.clone())
-            .str(
-                "environment_json",
-                encode_json(&record.environment, "session state")?,
-            )
             .num("created_at", record.created_at)
             .num("last_activity", record.last_activity)
-            .num("message_count", record.message_count)
-            .num("latest_turn_seq", record.latest_turn_seq)
             .num(
                 "memory_processed_until_event_seq",
                 record.memory_processed_until_event_seq,
             )
-            .str("usage_json", encode_json(&record.usage, "session state")?)
-            .str("conf_json", encode_json(&record.conf, "session state")?)
             .str("workspace_id", &record.workspace_id)
-            .opt_str("project_id", record.project_id.clone())
-            .opt_str(
-                "current_directory",
-                record
-                    .current_directory
-                    .as_ref()
-                    .map(|path| path.display().to_string()),
-            );
+            .opt_str("project_id", record.project_id.clone());
         if workspace_owner != record.user_id {
             row.str("workspace_user_id", workspace_owner);
         }
@@ -257,16 +232,6 @@ impl SessionStore for DatabaseSessionStore {
             .and_then(|r| r.get_string("namespace")))
     }
 
-    async fn confirm_display_import(
-        &self,
-        record: &SessionRecord,
-        generation: u64,
-    ) -> TalosResult<()> {
-        self.storage.execute("UPDATE sessions SET legacy_title=?,legacy_pinned=0,conf_json='{}',current_directory=NULL,environment_json='null',message_count=0,latest_turn_seq=0,usage_json=? WHERE session_key=? AND user_id=? AND execution_node_id=? AND agent_id=? AND history_generation=?",
-            &[DEFAULT_SESSION_TITLE,&encode_json(&talos_types::SessionUsage::default(),"session usage")?,&record.id,&record.user_id,&record.execution_node_id,&record.agent_id,&generation.to_string()]).await?;
-        Ok(())
-    }
-
     async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()> {
         let rows = self
             .storage
@@ -325,13 +290,6 @@ impl SessionStore for DatabaseSessionStore {
         transaction.commit().await
     }
 
-    async fn child_tree_imported(&self, root: &SessionRecord) -> TalosResult<bool> {
-        self.storage.exists("SELECT 1 FROM sessions WHERE session_key=? AND user_id=? AND execution_node_id=? AND workspace_id=? AND child_tree_imported=1", &[&root.id,&root.user_id,&root.execution_node_id,&root.workspace_id]).await
-    }
-    async fn acknowledge_child_tree(&self, root: &SessionRecord) -> TalosResult<()> {
-        self.storage.execute("UPDATE sessions SET child_tree_imported=1 WHERE session_key=? AND user_id=? AND execution_node_id=? AND workspace_id=?", &[&root.id,&root.user_id,&root.execution_node_id,&root.workspace_id]).await?;
-        Ok(())
-    }
     async fn project_child_sessions(
         &self,
         root: &SessionRecord,

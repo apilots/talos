@@ -31,13 +31,31 @@ fn expect_lease(reservation: IdempotencyReservation) -> CommandLease {
 }
 
 async fn complete(store: &DatabaseSessionStore, lease: &CommandLease) {
-    // Simulate the durable receipt received from the owning Worker.
-    let mut tx = store.storage.begin_transaction().await.unwrap();
-    tx.execute(
-        "UPDATE agent_command_idempotency SET status='completed',outcome='accepted',lease_id=NULL,lease_expires_at=NULL WHERE session_id=? AND command=? AND idempotency_key=? AND lease_id=?",
-        &[&lease.session_id, lease.command.as_str(), &lease.idempotency_key, &lease.lease_id],
-    ).await.unwrap();
-    tx.commit().await.unwrap();
+    use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+    use talos_agent_api::{
+        AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
+        AgentTurnRef,
+    };
+    let mut batch = TestWorkerEvents::new(vec![AgentEvent {
+        identity: AgentTurnRef::new(&lease.session_id, &lease.turn_id),
+        sequence: 1,
+        occurred_at: lease.created_at,
+        payload: AgentEventPayload::MessageCompleted(AgentMessage {
+            message_id: lease.message_id.clone(),
+            turn_id: lease.turn_id.clone(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: Vec::new(),
+            created_at: lease.created_at,
+            completed_at: Some(lease.created_at),
+        }),
+    }]);
+    batch.command = Some(lease.clone());
+    let commit = store.project_test_events(batch).await.unwrap();
+    assert_eq!(
+        store.delivery_cursor(&lease.session_id).await.unwrap(),
+        Some(commit.cursor)
+    );
 }
 
 #[tokio::test]

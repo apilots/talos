@@ -408,7 +408,7 @@ impl SessionService {
                 )),
             );
         }
-        self.ensure_child_sessions(prepared).await?;
+
         let record = prepared;
         let working_directory = match verified_checkout {
             Some(checkout) => Some(checkout),

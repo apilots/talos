@@ -1,11 +1,8 @@
 //! Patch persisted Session records atomically in SQLite.
 
 use talos_error::TalosResult;
-use talos_types::{SessionUsage, DEFAULT_SESSION_TITLE};
 
 use super::DatabaseSessionStore;
-
-use crate::sqlite_helpers::encode_json;
 
 impl DatabaseSessionStore {
     pub(super) async fn clear_session_history_record(
@@ -28,24 +25,16 @@ impl DatabaseSessionStore {
                 &[session_id],
             )
             .await?;
-        let usage_json = encode_json(&SessionUsage::default(), "session state")?;
         let cleared_at = cleared_at.to_string();
         let affected = transaction
             .execute(
                 r#"
                 UPDATE sessions
-                SET legacy_title = ?, last_activity = ?, message_count = 0,
-                    latest_turn_seq = 0, memory_processed_until_event_seq = 0,
-                    history_generation = history_generation + 1, delivered_offset = 0, dream_ready_offset = 0,
-                    usage_json = ?
+                SET last_activity = ?, memory_processed_until_event_seq = 0,
+                    history_generation = history_generation + 1, delivered_offset = 0, dream_ready_offset = 0
                 WHERE session_key = ?
                 "#,
-                &[
-                    DEFAULT_SESSION_TITLE,
-                    cleared_at.as_str(),
-                    usage_json.as_str(),
-                    session_id,
-                ],
+                &[cleared_at.as_str(), session_id],
             )
             .await?;
         if affected == 0 {

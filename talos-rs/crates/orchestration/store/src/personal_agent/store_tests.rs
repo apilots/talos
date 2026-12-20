@@ -6,12 +6,6 @@ async fn store() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
     let storage = crate::in_memory_storage().await.unwrap();
     (storage.clone(), StorageAgentMetadataStore::new(storage))
 }
-fn target() -> AgentRef {
-    AgentRef {
-        node_id: "node-a".into(),
-        agent_id: "reviewer".into(),
-    }
-}
 fn definition() -> AgentDefinitionInfo {
     AgentDefinitionInfo {
         conversation_session_id: None,
@@ -30,18 +24,13 @@ fn observation(value: &AgentDefinitionInfo) -> agent_protocol::AgentDefinitionOb
 }
 
 #[tokio::test]
-async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
+async fn confirmed_removal_retires_inventory_and_preserves_binding() {
     let (storage, store) = store().await;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,created_at,updated_at) VALUES('node-a','Local','embedded','enabled',1,1)",&[]).await.unwrap();
     store
         .observe("node-a", &[observation(&definition())])
         .await
         .unwrap();
-    storage.execute(
-        "INSERT INTO legacy_agent_details(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,revision,created_at,updated_at) VALUES('user-a','node-a','reviewer','preset','orbit','ink',1,1,1)",
-        &[],
-    ).await.unwrap();
-    let historical = store.read("user-a", &target()).await.unwrap().unwrap();
     store.observe("node-a", &[]).await.unwrap();
     let page = store
         .query_catalog(AgentCatalogParams {
@@ -56,10 +45,14 @@ async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
         })
         .await
         .unwrap();
-    assert_eq!(
-        (page.data, store.read("user-a", &target()).await.unwrap()),
-        (vec![], Some(historical))
-    );
+    assert!(page.data.is_empty());
+    let retired: i64 = sqlx::query_scalar(
+        "SELECT retired FROM agent_bindings WHERE node_id='node-a' AND agent_id='reviewer'",
+    )
+    .fetch_one(storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(retired, 1);
 }
 
 #[tokio::test]
@@ -141,7 +134,7 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
         ("session-alpha", "alpha", "1000"),
         ("session-beta", "beta", "2000"),
     ] {
-        storage.execute("INSERT INTO sessions(session_key,agent_id,execution_node_id,workspace_id,user_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity) VALUES(?,?,'node-a','workspace','user-a','http','http','null','{}','{}',1,?)", &[id,agent,activity]).await.unwrap();
+        storage.execute("INSERT INTO sessions(session_key,agent_id,execution_node_id,workspace_id,user_id,source_type,source_provider,created_at,last_activity) VALUES(?,?,'node-a','workspace','user-a','http','http',1,?)", &[id,agent,activity]).await.unwrap();
     }
     let params = |user: &str, after| AgentCatalogParams {
         agent_id: None,

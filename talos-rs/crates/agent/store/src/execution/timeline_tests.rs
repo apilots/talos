@@ -1,6 +1,6 @@
 use super::test_fixtures::{checkpoint, command, event, session};
 use super::*;
-use agent_protocol::{AgentExecutionSettlement, SessionTimelineRequest, TimelineImport};
+use agent_protocol::{AgentExecutionSettlement, SessionTimelineRequest};
 use talos_agent_api::{AgentEventPayload, AgentTurnStarted, TimelineSystemNotice};
 
 async fn fixture() -> (tempfile::TempDir, WorkerExecutionStore) {
@@ -82,51 +82,17 @@ async fn timeline_positions_are_owned_and_independent_of_journal_offsets() {
 }
 
 #[tokio::test]
-async fn timeline_import_replays_exact_mapping_and_rejects_mismatch() {
-    let (_directory, store) = fixture().await;
-    let original = store
-        .session_timeline("alice", request())
-        .await
-        .unwrap()
-        .positions
-        .remove(0);
-    let row = TimelineImport {
-        event_seq: 42,
-        persisted_at: 123,
-        worker_offset: original.worker_offset,
-        sequence: original.sequence,
-        turn_id: original.turn_id.clone(),
-        ..Default::default()
-    };
-    let mut import = request();
-    import.imports.push(row.clone());
-    store
-        .session_timeline("alice", import.clone())
+async fn timeline_public_positions_survive_reopening_the_worker_journal() {
+    let (directory, store) = fixture().await;
+    let original = store.session_timeline("alice", request()).await.unwrap();
+    assert_eq!(original.positions.len(), 1);
+    drop(store);
+    let reopened = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
-    store
-        .session_timeline("alice", import.clone())
-        .await
-        .unwrap();
-    let page = store.session_timeline("alice", request()).await.unwrap();
-    assert_eq!(page.positions[0].event_seq, 42);
-    import.imports[0].turn_id = "other".into();
-    assert!(store.session_timeline("alice", import).await.is_err());
-    let mut wrong = request();
-    wrong.imports.push(TimelineImport {
-        event_seq: 43,
-        ..row
-    });
-    assert!(store.session_timeline("alice", wrong).await.is_err());
-    assert_eq!(
-        store
-            .session_timeline("alice", request())
-            .await
-            .unwrap()
-            .positions[0]
-            .event_seq,
-        42
-    );
+    let page = reopened.session_timeline("alice", request()).await.unwrap();
+    assert_eq!(page.positions, original.positions);
+    assert!(reopened.session_timeline("bob", request()).await.is_err());
 }
 
 #[tokio::test]

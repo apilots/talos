@@ -1,5 +1,5 @@
 mod delivery;
-mod transfer;
+
 pub use delivery::{DeliveryCommit, DeliveryParams, SettlementReceipt};
 pub mod agent_execution;
 #[path = "store/local_registration.rs"]
