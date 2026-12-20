@@ -33,16 +33,18 @@ it("recovers the initial live replay cursor after a transient timeout", async ()
   expect(mocks.read).toHaveBeenCalledTimes(2);
 });
 
-it("stops after a single retry when the computer stays unavailable", async () => {
-  const error = new TalosApiError({ code: "serviceUnavailable", message: "Unavailable", localization: null });
+it.each(["serviceUnavailable", "conflict"] as const)("stops after a single retry for %s", async code => {
+  const error = new TalosApiError({ code, message: "Unavailable", localization: null });
   mocks.read.mockRejectedValue(error);
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.error).toBe(error));
   expect(mocks.read).toHaveBeenCalledTimes(2);
 });
 
-it("preserves permission failures without retrying", async () => {
-  const error = new TalosApiError({ code: "permissionDenied", message: "Denied", localization: null });
+it.each([
+  new TalosApiError({ code: "permissionDenied", message: "Denied", localization: null }),
+  new TalosApiError({ code: "conflict", message: "Removed", localization: { type: "computerRegistrationRemoved" } }),
+])("preserves business failures without retrying ($code)", async error => {
   mocks.read.mockRejectedValue(error);
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.error).toBe(error));

@@ -99,13 +99,16 @@ describe("ChatSessionPage automation admission", () => {
     expect(apiMocks.list).not.toHaveBeenCalled();
   });
 
-  it("localizes storage failures and retries only the failed session read", async () => {
+  it.each([
+    ["internalError", "会话加载失败。"],
+    ["conflict", "会话已更新，请重试。"],
+  ] as const)("localizes %s and retries only the failed session read", async (code, message) => {
     mocks.session = undefined;
-    mocks.sessionError = new TalosApiError({ code: "internalError", message: "Access Worker execution storage.", localization: null });
+    mocks.sessionError = new TalosApiError({ code, message: "Worker read failed.", localization: null });
     await i18n.changeLanguage("zh-CN");
     try {
       renderSessionPage();
-      expect(screen.getByRole("alert").textContent).toBe("会话加载失败。");
+      expect(screen.getByRole("alert").textContent).toBe(message);
       fireEvent.click(screen.getByRole("button", { name: "立即重试" }));
       expect(mocks.refetchSession).toHaveBeenCalledOnce();
       expect(mocks.refetchHistory).not.toHaveBeenCalled();
