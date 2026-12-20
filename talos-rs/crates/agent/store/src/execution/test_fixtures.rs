@@ -129,7 +129,7 @@ pub async fn reject_automation_receipts(store: &super::WorkerExecutionStore, rej
     sqlx::query(sql).execute(&store.pool).await.unwrap();
 }
 
-use super::{database_error, encode, RecordRange, WorkerExecutionStore};
+use super::{database_error, encode, WorkerExecutionStore};
 use agent_protocol::{AgentCommittedEvent, AgentContext, AgentRunIntent, AgentRunParams};
 use talos_error::TalosResult;
 
@@ -252,22 +252,4 @@ pub async fn remove_events(store: &WorkerExecutionStore, id: &str) {
         .execute(&store.pool)
         .await
         .unwrap();
-}
-
-pub async fn event_at(store: &WorkerExecutionStore, seq: i64) -> TalosResult<Option<AgentEvent>> {
-    let row: Option<(String, i64, i64, i64)> = sqlx::query_as(
-        "SELECT e.session_id,e.generation,e.body_offset,e.body_bytes
-        FROM timeline t JOIN agent_events e ON e.event_offset=t.worker_offset WHERE t.event_seq=?",
-    )
-    .bind(seq)
-    .fetch_optional(&store.pool)
-    .await
-    .map_err(database_error)?;
-    let Some((id, generation, offset, bytes)) = row else {
-        return Ok(None);
-    };
-    store
-        .read_turn_event(&id, generation as u64, RecordRange { offset, bytes })
-        .await
-        .map(Some)
 }

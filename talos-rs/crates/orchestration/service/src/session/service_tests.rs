@@ -683,17 +683,28 @@ async fn model_selection_change_preserves_usage() {
         RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
     };
     let (mut service, session) = session_with_usage(config.clone()).await;
-    let (coordinator, _journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
-        crate::test_support::with_environment(Arc::new(RecordingAgentCoordinator), config.clone())
-            .await,
+    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+        Arc::new(RecordingAgentCoordinator),
         RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
         Default::default(),
         crate::SessionMessageQueueService::new(10).unwrap(),
-        config,
+        config.clone(),
         Default::default(),
     )
     .await;
-    service.coordinator = coordinator;
+    let environment = talos_worker::manager::Manager::new(
+        Arc::new(std::sync::RwLock::new(config.clone())),
+        Some(std::env::temp_dir()),
+    )
+    .with_execution_history(journal.clone())
+    .with_worktrees(Arc::new(
+        talos_worker::workspace::WorkerWorktreeService::new(
+            journal,
+            config.talos_paths().talos_home.clone(),
+        ),
+    ));
+    service.coordinator =
+        crate::test_support::with_worker_environment(coordinator, Arc::new(environment));
     service
         .save_initial_settings(&session, &session.user_id)
         .await
