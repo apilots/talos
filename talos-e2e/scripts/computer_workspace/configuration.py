@@ -75,15 +75,18 @@ def configuration(cluster):
     data(http(f'{cluster.url}/v1/config?{qb}', {'type': 'webSearch', 'value': other}, token, method='PUT'))
     other_session, other_ack = cluster.start_turn('alice', 'Reply CONFIG_OTHER_NODE_OK.', node_id=b['node_id'])
     other_ack = data(other_ack)
-    require(cluster.query('SELECT state FROM agent_active_turns WHERE session_id=?', (session,)), 'Concurrency fixture did not overlap active execution')
+    require(cluster.active_turns(session) == [(ack['turnId'],)], 'Concurrency fixture did not overlap active execution')
     other_events = cluster.events('alice', other_session, other_ack['turnId'], 90)
     require(other_events[-1]['payload']['type'] == 'turnCompleted', 'Other Computer could not execute')
     events = cluster.events('alice', session, ack['turnId'], 90)
     require(events[-1]['payload']['type'] == 'turnCompleted', 'Active execution did not settle')
+    [(offset,)] = cluster.worker_query('alice-a',
+        "SELECT event_offset FROM agent_events WHERE session_id=? AND turn_id=? AND event_kind='turnCompleted'",
+        (session, ack['turnId']))
     wait_for(lambda: cluster.query(
-        'SELECT 1 FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq '
-        'WHERE p.session_id=? AND e.turn_id=? AND p.settlement_applied_at IS NOT NULL',
-        (session, ack['turnId'])), 'Active Turn settlement applied before configuration reload', seconds=30)
+        'SELECT 1 FROM sessions WHERE session_key=? AND delivered_offset>=? '
+        'AND NOT EXISTS (SELECT 1 FROM settlement_receipts WHERE session_id=? AND turn_id=?)',
+        (session, offset, session, ack['turnId'])), 'Active Turn settlement applied before configuration reload', seconds=30)
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token))
     passed('active_node_rejects_reload_while_other_node_commits_and_executes')
 

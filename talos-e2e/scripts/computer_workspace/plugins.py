@@ -104,7 +104,7 @@ def plugins(cluster):
         require(not any(entry['id'] == other['plugin']['id'] for entry in
                         call('/v1/plugin/list', {**filters, 'status': None, 'source_id': None})['plugins']),
                 'Other Worker publication leaked into the active Worker catalog')
-        require(cluster.query('SELECT turn_id FROM agent_active_turns WHERE session_id=?', (session,)) == [(turn_id,)],
+        require(cluster.active_turns(session) == [(turn_id,)],
                 'Plugin publications did not overlap the active Turn')
     finally:
         release.touch()
