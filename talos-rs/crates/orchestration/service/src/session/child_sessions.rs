@@ -103,7 +103,6 @@ impl SessionService {
                 }
             })
             .collect::<Vec<_>>();
-        let mut bindings = Vec::new();
         for child in &children {
             if let Some(existing) = self.load_binding(&child.id).await? {
                 if existing.agent_id != child.agent_id
@@ -111,16 +110,13 @@ impl SessionService {
                 {
                     return Err(TalosError::authorization_denied());
                 }
-                bindings.push(existing);
             } else {
-                bindings.push(
-                    self.save_initial_settings(child, &scope.workspace.user_id)
-                        .await?,
-                );
+                self.save_initial_settings(child, &scope.workspace.user_id)
+                    .await?;
             }
         }
         self.session_store
-            .project_child_sessions(root, &scope.workspace.user_id, &bindings)
+            .project_child_sessions(root, &scope.workspace.user_id, &children)
             .await?;
         Ok((page, children))
     }

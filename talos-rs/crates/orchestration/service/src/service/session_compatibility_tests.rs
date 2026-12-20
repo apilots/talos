@@ -17,22 +17,22 @@ async fn ordinary_acp_route_is_always_present_but_other_agent_identities_are_opt
     let mut personal = ordinary.clone();
     personal.id = "personal-session".into();
     personal.agent_id = "reviewer".into();
-    let binding = service
+    service
         .sessions
         .save_initial_settings(&personal, &personal.user_id)
         .await
         .unwrap();
-    store.insert_session_record(&binding).await.unwrap();
+    store.insert_session_record(&personal).await.unwrap();
 
     let mut acp = ordinary.clone();
     acp.id = "acp-session".into();
     acp.agent_id = AgentProviderKind::Codex.session_agent_id().unwrap().into();
-    let binding = service
+    service
         .sessions
         .save_initial_settings(&acp, &acp.user_id)
         .await
         .unwrap();
-    store.insert_session_record(&binding).await.unwrap();
+    store.insert_session_record(&acp).await.unwrap();
 
     let expected_legacy_identity =
         |record: &SessionRecord| (record.id == acp.id).then(|| acp.agent_id.clone());

@@ -145,13 +145,13 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     );
     let mut fork = record.clone();
     fork.id = "retained-namespace".into();
-    let binding = service
+    service
         .save_initial_settings(&fork, "anonymous")
         .await
         .unwrap();
     service
         .session_store
-        .insert_session_with_fork_boundary(&binding, "anonymous", 1)
+        .insert_session_with_fork_boundary(&fork, "anonymous", 1)
         .await
         .unwrap();
     let scope = service.build_agent_session_context(&fork).await.unwrap();

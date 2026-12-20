@@ -169,6 +169,7 @@ pub(crate) trait StorageRowExt {
     fn opt_trimmed(&self, column: &str) -> Option<String>;
     fn req_i64(&self, column: &str, message: &'static str) -> TalosResult<i64>;
     fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64>;
+    #[cfg(any(test, feature = "test-support"))]
     fn bool_col(&self, column: &str) -> bool;
     fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
     fn opt_json_col<T: DeserializeOwned>(
@@ -220,6 +221,7 @@ impl StorageRowExt for Row {
             .map_err(|_| TalosError::internal(message).context(format!("{column} is negative")))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn bool_col(&self, column: &str) -> bool {
         self.get_i64(column).unwrap_or_default() != 0
     }

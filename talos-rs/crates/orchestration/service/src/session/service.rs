@@ -281,8 +281,8 @@ impl SessionService {
             )
             .await?;
         let record = self.build_session_record(params, tree_identity).await?;
-        let binding = self.save_initial_settings(&record, &record.user_id).await?;
-        self.session_store.insert_session_record(&binding).await?;
+        self.save_initial_settings(&record, &record.user_id).await?;
+        self.session_store.insert_session_record(&record).await?;
         Ok(record)
     }
 
@@ -336,11 +336,10 @@ impl SessionService {
         child.memory_processed_until_event_seq = 0;
         child.usage = Default::default();
         child.pinned = false;
-        let mapping = self
-            .save_initial_settings(&child, &scope.workspace.user_id)
+        self.save_initial_settings(&child, &scope.workspace.user_id)
             .await?;
         self.session_store
-            .insert_session_with_fork_boundary(&mapping, &scope.workspace.user_id, copied_through)
+            .insert_session_with_fork_boundary(&child, &scope.workspace.user_id, copied_through)
             .await?;
         Ok((child, copied_through))
     }

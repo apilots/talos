@@ -56,7 +56,7 @@ impl SessionService {
         &self,
         record: &SessionRecord,
         namespace: &str,
-    ) -> TalosResult<SessionRecord> {
+    ) -> TalosResult<()> {
         let worker = self
             .worker_environment(&record.execution_node_id, &record.user_id)
             .await?;
@@ -79,14 +79,7 @@ impl SessionService {
                 "Session settings already exist on this Computer.",
             ));
         }
-        let mut binding = record.clone();
-        binding.conf = Default::default();
-        binding.current_directory = None;
-        binding.environment = None;
-        binding.message_count = 0;
-        binding.latest_turn_seq = 0;
-        binding.usage = Default::default();
-        Ok(binding)
+        Ok(())
     }
 
     pub(super) async fn read_or_change_settings(

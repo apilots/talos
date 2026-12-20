@@ -633,13 +633,13 @@ async fn session_with_usage(
     record.usage.tokens.total_tokens = 40;
     record.usage.context = ContextUsage::new(20, 100, 80, 1);
     let service = isolated_session_service(config).await;
-    let binding = service
+    service
         .save_initial_settings(&record, &record.user_id)
         .await
         .unwrap();
     service
         .session_store
-        .insert_session_record(&binding)
+        .insert_session_record(&record)
         .await
         .unwrap();
     let session = service.load_record(&record.id).await.unwrap().unwrap();
