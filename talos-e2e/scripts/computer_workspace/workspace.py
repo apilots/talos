@@ -78,30 +78,32 @@ def workspace(cluster):
     # Keep the Worker channel open while its process cannot answer filesystem probes.
     os.kill(selected['process'].pid, signal.SIGSTOP)
     try:
-        paused_projects = data(http(f'{cluster.url}/v1/projects?{query}', token=token, timeout=5))['projects']
-        require(paused_projects == [stored_project],
-                f'Project list changed with the Worker paused: {paused_projects!r}, expected {[stored_project]!r}')
-        paused_project = data(http(project_url, token=token, timeout=5))['project']
-        require(paused_project == stored_project,
-                f'Project read changed with the Worker paused: {paused_project!r}, expected {stored_project!r}')
+        for url in (f'{cluster.url}/v1/projects?{query}', project_url):
+            paused = http(url, token=token, timeout=5)
+            require(paused.get('error', {}).get('code') == 'timeout',
+                    f'Stalled Worker did not time out Project read: {paused!r}')
         foreign_paused = http(project_url, token=bob_token, timeout=5).get('error', {}).get('code')
         require(foreign_paused == foreign_before,
                 f'Foreign Project read code changed with the Worker paused: {foreign_paused}')
     finally:
         os.kill(selected['process'].pid, signal.SIGCONT)
-    passed('paused_worker_preserves_project_metadata_and_owner_isolation')
+    passed('paused_worker_bounds_project_reads_and_preserves_owner_isolation')
 
     cluster.stop(selected['process'])
     wait_for(lambda: not cluster.info('alice-b').get('available'), 'Worker disconnect')
-    offline = data(http(project_url, token=token))['project']
-    require(offline == stored_project,
-            f'Project read changed with the Worker offline: {offline!r}, expected {stored_project!r}')
+    offline = http(project_url, token=token, timeout=5)
+    require(offline.get('error', {}).get('code') == 'serviceUnavailable',
+            f'Offline Project did not report its unavailable Worker: {offline!r}')
     config_path = Path(selected['env']['TALOS_CONFIG'])
     config = yaml.safe_load(config_path.read_text())
     config['workspaces']['default_workspace_id'] = 'next'
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     cluster.start_worker('alice-b')
     wait_for(lambda: cluster.info('alice-b').get('available'), 'Worker restart with changed default')
+    require(data(http(project_url, token=token))['project'] == stored_project,
+            'Worker restart changed Project details')
+    require(data(http(f'{cluster.url}/v1/projects?{query}', token=token))['projects'] == [stored_project],
+            'Worker restart changed Project list')
     cluster.turn('alice', f'Read {filename} using Bash and reply with its content.', session)
     require(cluster.query('SELECT workspace_id FROM sessions WHERE session_key=?', (session,)) == [(info['workspaceId'],)], 'Changed default rebound an existing Session')
     fresh, _, _ = cluster.turn('alice', 'Reply exactly NEW_DEFAULT.', node_id=node_id)

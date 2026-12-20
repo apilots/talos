@@ -12,8 +12,13 @@ pub fn is_control_call(request: &pb::worker_rpc_call::Request) -> bool {
 
 /// The direct and reverse transports use the same deadline for a given operation.
 pub fn submit_request_timeout(request: &pb::TalosRequest) -> std::time::Duration {
+    use pb::environment_command::Command::{ListProjectDetails, ReadProject};
     use pb::plugin_command::Command::*;
     let command = match &request.payload {
+        // Sidebar reads must fail promptly even when a stalled Worker still has a lease.
+        Some(pb::talos_request::Payload::Environment(pb::EnvironmentCommand {
+            command: Some(ListProjectDetails(_) | ReadProject(_)),
+        })) => return std::time::Duration::from_secs(3),
         Some(pb::talos_request::Payload::Plugins(plugins)) => plugins.command.as_ref(),
         _ => None,
     };
