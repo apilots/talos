@@ -106,6 +106,9 @@ impl TalosService {
                 .coordinator()
                 .worker_environment(&id, &actor.user_id)
                 .await?;
+            // Routing uses the internal binding. The merge and its cursor use the
+            // same Computer ID that clients receive in each Agent reference.
+            let id = public_node_id(id, alias.as_deref());
             let page = environment
                 .list_agent_catalog(
                     crate::access::worker_environment_context(actor),
@@ -136,7 +139,7 @@ impl TalosService {
                             && b.conversation_session_id == definition.conversation_session_id
                     })
                     .ok_or_else(TalosError::authorization_denied)?;
-                let mut agent_ref = AgentRef {
+                let agent_ref = AgentRef {
                     node_id: id.clone(),
                     agent_id: definition.agent_id.clone(),
                 };
@@ -148,11 +151,6 @@ impl TalosService {
                 let activity = entry.activity.map(|ms| AgentActivity {
                     last_activity_at: (ms / 1000) as i64,
                 });
-                if agent_ref.node_id == "embedded" {
-                    if let Some(alias) = &alias {
-                        agent_ref.node_id = alias.clone();
-                    }
-                }
                 let metadata = entry
                     .presentation
                     .map(|v| Self::decode_presentation(&agent_ref, v))
@@ -199,6 +197,21 @@ impl TalosService {
         Ok(AgentListResponse { data, next_cursor })
     }
 }
+fn public_node_id(id: String, alias: Option<&str>) -> String {
+    match (id.as_str(), alias) {
+        ("embedded", Some(alias)) => alias.to_owned(),
+        _ => id,
+    }
+}
+
+#[test]
+fn cursor_compares_the_local_alias_with_remote_computers() {
+    let local = public_node_id("embedded".into(), Some("z-local"));
+    let remote = public_node_id("remote".into(), Some("z-local"));
+    assert!(local > remote);
+    assert_eq!(public_node_id("embedded".into(), None), "embedded");
+}
+
 fn invalid_cursor() -> TalosError {
     TalosError::new(
         ErrorCode::InvalidRequest,
