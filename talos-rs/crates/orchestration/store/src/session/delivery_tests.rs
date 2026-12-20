@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::{AgentExecutionStore, SessionStore, SessionTreeIdentity};
+use crate::session::{AgentExecutionStore, SessionStore};
 use crate::sqlite_helpers::file_backed_session_store;
 use crate::test_support::test_session_record;
 use talos_agent_api::{
@@ -202,11 +202,7 @@ async fn deleting_a_tree_preserves_a_descendants_pending_settlement() {
     let (s, _dir) = store().await;
     let mut child = test_session_record("session-1");
     child.id = "child".into();
-    child.tree_identity = SessionTreeIdentity::Subagent {
-        parent: AgentTurnRef::new("session-1", "parent-turn"),
-        tree_root_session_id: "session-1".into(),
-        path: "/root/child".parse().unwrap(),
-    };
+    child.tree_root_session_id = Some("session-1".into());
     s.insert_session_record(&child).await.unwrap();
     let mut events = completed();
     for event in &mut events {

@@ -539,7 +539,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             session_kind: SessionKind::Standard,
             agent_id: "talos".into(),
             execution_node_id: "embedded".into(),
-            tree_identity: talos_store::session::SessionTreeIdentity::Primary,
+            tree_root_session_id: None,
             workspace_id: "default".into(),
             title: "HTML preview".into(),
             user_id: actor.user_id.clone(),

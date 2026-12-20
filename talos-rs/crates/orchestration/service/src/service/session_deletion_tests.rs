@@ -104,18 +104,9 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
                 .unwrap()
                 .unwrap();
             child.id = "idle-child".into();
-            child.tree_identity = talos_store::session::SessionTreeIdentity::Subagent {
-                parent: AgentTurnRef::new("delete-target", "parent-turn"),
-                tree_root_session_id: "delete-target".into(),
-                path: "/root/child".parse().unwrap(),
-            };
+            child.tree_root_session_id = Some("delete-target".into());
             store.insert_session_record(&child).await.unwrap();
             child.id = "active-child".into();
-            if let talos_store::session::SessionTreeIdentity::Subagent { path, .. } =
-                &mut child.tree_identity
-            {
-                *path = "/root/active".parse().unwrap();
-            }
             store.insert_session_record(&child).await.unwrap();
             child.id
         } else {
@@ -144,7 +135,15 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
             record.user_id.clone(),
         );
         let context = AgentContext {
-            tree_identity: record.tree_identity,
+            tree_identity: if let Some(root) = record.tree_root_session_id {
+                talos_types::SessionTreeIdentity::Subagent {
+                    tree_root_session_id: root,
+                    parent: AgentTurnRef::new("delete-target", "parent-turn"),
+                    path: "/root/child".parse().unwrap(),
+                }
+            } else {
+                talos_types::SessionTreeIdentity::Primary
+            },
             history_cursor: None,
             session,
             turn_id: identity.turn_id,

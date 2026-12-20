@@ -74,6 +74,17 @@ impl Fixture {
     }
 
     async fn finished_turn(&self, session_id: &str, turn_id: &str, input_id: &str) -> Source {
+        self.finished_turn_with_tree(session_id, turn_id, input_id, None)
+            .await
+    }
+
+    async fn finished_turn_with_tree(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        input_id: &str,
+        child: Option<(&str, talos_types::SubagentRef)>,
+    ) -> Source {
         if self
             .product
             .get_session_record(session_id)
@@ -94,12 +105,40 @@ impl Fixture {
             .unwrap()
             .unwrap();
         let identity = AgentTurnRef::new(session_id, turn_id);
-        let context = self
-            .service
-            .sessions
-            .build_agent_context(&record, identity.clone())
-            .await
-            .unwrap();
+        let context = if let Some((root_id, child)) = child {
+            let root = self
+                .service
+                .sessions
+                .load_record(root_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut context = self
+                .service
+                .sessions
+                .build_agent_context(&root, AgentTurnRef::new(root_id, turn_id))
+                .await
+                .unwrap();
+            context.session = AgentSessionContext::from_saved_ids(
+                record.agent_id.clone(),
+                record.id.clone(),
+                record.workspace_id.clone(),
+                record.user_id.clone(),
+            );
+            context.tree_identity = talos_types::SessionTreeIdentity::Subagent {
+                tree_root_session_id: root_id.into(),
+                parent: child.parent,
+                path: child.path,
+            };
+            context.history_cursor = None;
+            context
+        } else {
+            self.service
+                .sessions
+                .build_agent_context(&record, identity.clone())
+                .await
+                .unwrap()
+        };
         let scope = context.session.clone();
         let input = crate::turn::completed_agent_user_input(
             &identity.turn_id,

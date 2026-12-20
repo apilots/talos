@@ -1,6 +1,6 @@
 use super::*;
 use talos_error::ErrorCode;
-use talos_types::{SessionSendInput, SessionSendRequest, SessionTreeIdentity};
+use talos_types::{SessionSendInput, SessionSendRequest};
 
 #[tokio::test]
 async fn send_checks_both_session_owners_and_worker_before_dispatch() {
@@ -22,11 +22,7 @@ async fn send_checks_both_session_owners_and_worker_before_dispatch() {
     store.insert_session_record(&remote).await.unwrap();
     let mut child = target.clone();
     child.id = "child".into();
-    child.tree_identity = SessionTreeIdentity::Subagent {
-        tree_root_session_id: target.id.clone(),
-        parent: AgentTurnRef::new(&target.id, "turn-1"),
-        path: "/root/worker".parse().unwrap(),
-    };
+    child.tree_root_session_id = Some(target.id.clone());
     store.insert_session_record(&child).await.unwrap();
 
     for (destination, source, expected) in [

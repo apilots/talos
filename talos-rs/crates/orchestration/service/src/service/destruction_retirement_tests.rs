@@ -9,26 +9,29 @@ async fn tree(fixture: &Fixture) -> Vec<Source> {
         .await
         .unwrap()
         .unwrap();
-    child.id = "tree-child".into();
-    child.tree_identity = talos_types::SessionTreeIdentity::Subagent {
+    let child_ref = talos_types::SubagentRef {
+        session_id: "tree-child".into(),
         parent: root.identity.clone(),
-        tree_root_session_id: root.identity.session_id.clone(),
         path: "/root/child".parse().unwrap(),
     };
     fixture
-        .service
-        .sessions
-        .save_initial_settings(&child, &child.user_id)
+        .journal
+        .import_subagents(
+            &root.scope,
+            None,
+            vec![agent_protocol::ChildSession {
+                subagent: child_ref,
+                agent_id: child.agent_id.clone(),
+                model_selection: child.conf.model_selection.clone(),
+                created_at: 1,
+                last_activity: 1,
+            }],
+            true,
+        )
         .await
         .unwrap();
-    fixture.product.insert_session_record(&child).await.unwrap();
-    let child_source = fixture.finished_source("tree-child").await;
-    child.id = "tree-grandchild".into();
-    child.tree_identity = talos_types::SessionTreeIdentity::Subagent {
-        parent: child_source.identity.clone(),
-        tree_root_session_id: root.identity.session_id.clone(),
-        path: "/root/child/grandchild".parse().unwrap(),
-    };
+    child.id = "tree-child".into();
+    child.tree_root_session_id = Some(root.identity.session_id.clone());
     fixture
         .service
         .sessions
@@ -36,7 +39,65 @@ async fn tree(fixture: &Fixture) -> Vec<Source> {
         .await
         .unwrap();
     fixture.product.insert_session_record(&child).await.unwrap();
-    let grandchild = fixture.finished_source("tree-grandchild").await;
+    let child_source = fixture
+        .finished_turn_with_tree(
+            "tree-child",
+            "tree-child-turn",
+            "tree-child-input",
+            Some((
+                "tree-root",
+                talos_types::SubagentRef {
+                    session_id: "tree-child".into(),
+                    parent: root.identity.clone(),
+                    path: "/root/child".parse().unwrap(),
+                },
+            )),
+        )
+        .await;
+    fixture
+        .journal
+        .import_subagents(
+            &root.scope,
+            None,
+            vec![agent_protocol::ChildSession {
+                subagent: talos_types::SubagentRef {
+                    session_id: "tree-grandchild".into(),
+                    parent: child_source.identity.clone(),
+                    path: "/root/child/grandchild".parse().unwrap(),
+                },
+                agent_id: child.agent_id.clone(),
+                model_selection: child.conf.model_selection.clone(),
+                created_at: 1,
+                last_activity: 1,
+            }],
+            true,
+        )
+        .await
+        .unwrap();
+    child.id = "tree-grandchild".into();
+    child.tree_root_session_id = Some(root.identity.session_id.clone());
+    fixture
+        .service
+        .sessions
+        .save_initial_settings(&child, &child.user_id)
+        .await
+        .unwrap();
+    fixture.product.insert_session_record(&child).await.unwrap();
+    let grandchild = fixture
+        .finished_turn_with_tree(
+            "tree-grandchild",
+            "tree-grandchild-turn",
+            "tree-grandchild-input",
+            Some((
+                "tree-root",
+                talos_types::SubagentRef {
+                    session_id: "tree-grandchild".into(),
+                    parent: child_source.identity.clone(),
+                    path: "/root/child/grandchild".parse().unwrap(),
+                },
+            )),
+        )
+        .await;
     vec![root, child_source, grandchild]
 }
 

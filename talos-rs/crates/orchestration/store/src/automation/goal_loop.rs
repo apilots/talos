@@ -21,7 +21,7 @@ impl DatabaseAutomationStore {
     ) -> TalosResult<Option<String>> {
         let rows = self.storage.query(
             "SELECT session_key FROM sessions WHERE user_id=? AND execution_node_id=?
-            AND execution_architecture='worker' AND NULLIF(parent_session_id,'') IS NULL AND session_key<>? ORDER BY last_activity DESC,session_key LIMIT 1",
+            AND execution_architecture='worker' AND tree_root_session_id IS NULL AND session_key<>? ORDER BY last_activity DESC,session_key LIMIT 1",
             &[owner, node,excluded.unwrap_or_default()],
         ).await?;
         Ok(rows.first().and_then(|row| row.get_string("session_key")))
@@ -37,7 +37,7 @@ impl DatabaseAutomationStore {
             return Ok(());
         }
         let raw = encode_json(&ids, "automation bindings")?;
-        if self.storage.exists("SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=j.value AND s.user_id=? AND s.execution_node_id=? AND s.execution_architecture='worker' AND NULLIF(s.parent_session_id,'') IS NULL)", &[&raw,owner,node]).await? {
+        if self.storage.exists("SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=j.value AND s.user_id=? AND s.execution_node_id=? AND s.execution_architecture='worker' AND s.tree_root_session_id IS NULL)", &[&raw,owner,node]).await? {
             return Err(TalosError::authorization_denied());
         }
         Ok(())
@@ -55,7 +55,7 @@ impl DatabaseAutomationStore {
                 .execute(
                     "INSERT INTO automation_routes(session_id,due_at)
                 SELECT session_key,? FROM sessions WHERE session_key=? AND execution_node_id=?
-                    AND execution_architecture='worker' AND NULLIF(parent_session_id,'') IS NULL",
+                    AND execution_architecture='worker' AND tree_root_session_id IS NULL",
                     &[&due.to_string(), session_id, node],
                 )
                 .await?;
@@ -77,7 +77,7 @@ impl DatabaseAutomationStore {
              JOIN managed_workers m ON m.node_id=s.execution_node_id
              WHERE r.due_at<=CAST(? AS INTEGER) AND m.desired='idle_sleep'
              AND m.owner_user_id=s.user_id AND s.execution_architecture='worker'
-             AND NULLIF(s.parent_session_id,'') IS NULL ORDER BY r.session_id",
+             AND s.tree_root_session_id IS NULL ORDER BY r.session_id",
                 &[&now.to_string()],
             )
             .await?;

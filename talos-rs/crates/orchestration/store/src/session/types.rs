@@ -14,7 +14,7 @@ pub struct SessionRecord {
     pub session_kind: SessionKind,
     pub agent_id: String,
     pub execution_node_id: String,
-    pub tree_identity: SessionTreeIdentity,
+    pub tree_root_session_id: Option<String>,
     pub workspace_id: String,
     pub title: String,
     pub user_id: String,

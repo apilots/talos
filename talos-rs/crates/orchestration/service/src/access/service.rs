@@ -4,7 +4,7 @@ use std::sync::Arc;
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::ProjectRecord;
-use talos_store::session::{SessionQuery, SessionRecord, SessionTreeIdentity};
+use talos_store::session::{SessionQuery, SessionRecord};
 use talos_types::{
     ModelSelection, ProjectPatch, SessionConf, SessionInfo, SessionListRequest, SessionPatch,
     UserPermissionMode,
@@ -313,7 +313,7 @@ impl ResourceAccessService {
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
         let record = self.visible_record(actor, session_id).await?;
-        if matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
+        if record.tree_root_session_id.is_some() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!("session '{session_id}' is controlled by its parent agent"),
@@ -330,15 +330,13 @@ impl ResourceAccessService {
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
         let record = self.visible_record(actor, session_id).await?;
-        if let SessionTreeIdentity::Subagent {
-            tree_root_session_id,
-            ..
-        } = &record.tree_identity
-        {
+        if let Some(tree_root_session_id) = &record.tree_root_session_id {
             let root = self.visible_record(actor, tree_root_session_id).await?;
-            if !matches!(root.tree_identity, SessionTreeIdentity::Primary)
+            if root.tree_root_session_id.is_some()
+                || root.user_id != record.user_id
                 || root.execution_node_id != record.execution_node_id
                 || root.workspace_id != record.workspace_id
+                || root.project_id != record.project_id
             {
                 return Err(TalosError::authorization_denied());
             }

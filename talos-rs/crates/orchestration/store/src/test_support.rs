@@ -163,7 +163,7 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
         id: session_id.into(),
         agent_id: "default".into(),
         execution_node_id: "embedded".into(),
-        tree_identity: talos_types::SessionTreeIdentity::Primary,
+        tree_root_session_id: None,
         workspace_id: "default".into(),
         title: talos_types::DEFAULT_SESSION_TITLE.into(),
         user_id: "user-1".into(),

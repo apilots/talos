@@ -245,11 +245,12 @@ async fn session_page_lists_only_admitted_children_active_first_with_independent
         row.conf.model_selection.as_ref(),
         Some(&first.data[0].model_selection)
     );
+    assert_eq!(row.tree_root_session_id.as_ref(), Some(&root.id));
     assert_eq!(
-        row.tree_identity,
+        services.sessions.worker_tree_identity(&row).await.unwrap(),
         SessionTreeIdentity::Subagent {
             tree_root_session_id: root.id.clone(),
-            parent: parent.clone(),
+            parent: running.parent.clone(),
             path: running.path
         }
     );

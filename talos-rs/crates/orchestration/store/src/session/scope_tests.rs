@@ -3,7 +3,6 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::project::{ProjectStore, StorageProjectStore};
-use talos_agent_api::AgentTurnRef;
 use talos_storage::Storage;
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf};
@@ -96,30 +95,15 @@ async fn session_binding_roundtrip_excludes_executable_settings() {
 }
 
 #[tokio::test]
-async fn subagent_identity_roundtrips_and_rejects_duplicate_tree_path() {
+async fn subagent_binding_roundtrips() {
     let store = store().await;
-    let parent = AgentTurnRef {
-        session_id: "root-session".to_string(),
-        turn_id: "root-turn".to_string(),
-    };
     let mut child = record("child-1", "user-1", None, None);
-    child.tree_identity = SessionTreeIdentity::Subagent {
-        parent: parent.clone(),
-        tree_root_session_id: "root-session".to_string(),
-        path: "/root/reviewer".parse().unwrap(),
-    };
+    child.tree_root_session_id = Some("root-session".into());
     store.insert_session_record(&child).await.unwrap();
-
-    let loaded = store.get_session_record("child-1").await.unwrap().unwrap();
-    assert_eq!(loaded, child);
-
-    let mut duplicate = record("child-2", "user-1", None, None);
-    duplicate.tree_identity = SessionTreeIdentity::Subagent {
-        parent,
-        tree_root_session_id: "root-session".to_string(),
-        path: "/root/reviewer".parse().unwrap(),
-    };
-    assert!(store.insert_session_record(&duplicate).await.is_err());
+    assert_eq!(
+        store.get_session_record("child-1").await.unwrap().unwrap(),
+        child
+    );
 }
 
 #[tokio::test]
@@ -130,14 +114,7 @@ async fn delete_session_tree_removes_runtime_rows_and_history() {
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     let root = record("root-session", "user-1", None, None);
     let mut child = record("child-session", "user-1", None, None);
-    child.tree_identity = SessionTreeIdentity::Subagent {
-        parent: AgentTurnRef {
-            session_id: root.id.clone(),
-            turn_id: "root-turn".to_string(),
-        },
-        tree_root_session_id: root.id.clone(),
-        path: "/root/reviewer".parse().unwrap(),
-    };
+    child.tree_root_session_id = Some(root.id.clone());
     store.insert_session_record(&root).await.unwrap();
     store.insert_session_record(&child).await.unwrap();
     for session_id in [&root.id, &child.id] {

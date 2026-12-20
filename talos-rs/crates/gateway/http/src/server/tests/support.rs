@@ -13,9 +13,7 @@ use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
 use talos_store::file::DatabaseFileStore;
 use talos_store::project::ProjectStore;
-use talos_store::session::{
-    DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity,
-};
+use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
 use talos_worker::manager::files::FileService;
 
@@ -196,7 +194,7 @@ pub(crate) async fn test_session_store() -> (
             id: "mock-session".to_string(),
             agent_id: "default".to_string(),
             execution_node_id: "embedded".to_string(),
-            tree_identity: SessionTreeIdentity::Primary,
+            tree_root_session_id: None,
             workspace_id: "default".to_string(),
             title: "Untitled Session".to_string(),
             user_id: "static-token".to_string(),

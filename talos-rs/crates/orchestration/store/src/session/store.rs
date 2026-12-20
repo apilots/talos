@@ -3,9 +3,7 @@ use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
 
-use super::{
-    AgentExecutionStore, SessionQuery, SessionRecord, SessionTreeIdentity, SessionTreeScope,
-};
+use super::{AgentExecutionStore, SessionQuery, SessionRecord, SessionTreeScope};
 use crate::sqlite_helpers::{RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
 mod dream;
@@ -120,20 +118,6 @@ impl DatabaseSessionStore {
         workspace_owner: &str,
         fork_cutoff: i64,
     ) -> TalosResult<RowBuilder> {
-        let (parent_session_id, parent_turn_id, tree_root_session_id, agent_path) =
-            match &record.tree_identity {
-                SessionTreeIdentity::Primary => (None, None, None, None),
-                SessionTreeIdentity::Subagent {
-                    parent,
-                    tree_root_session_id,
-                    path,
-                } => (
-                    Some(parent.session_id.clone()),
-                    Some(parent.turn_id.clone()),
-                    Some(tree_root_session_id.clone()),
-                    Some(path.to_string()),
-                ),
-            };
         let mut row = RowBuilder::new();
         row.str("execution_architecture", "worker")
             .str("session_key", &record.id)
@@ -144,10 +128,7 @@ impl DatabaseSessionStore {
             .opt_str("channel_id", record.channel_id.clone())
             .str("agent_id", &record.agent_id)
             .str("execution_node_id", &record.execution_node_id)
-            .opt_str("parent_session_id", parent_session_id)
-            .opt_str("parent_turn_id", parent_turn_id)
-            .opt_str("tree_root_session_id", tree_root_session_id)
-            .opt_str("agent_path", agent_path)
+            .opt_str("tree_root_session_id", record.tree_root_session_id.clone())
             .opt_str("thread_id", record.thread_id.clone())
             .num("created_at", record.created_at)
             .num("last_activity", record.last_activity)
@@ -301,7 +282,7 @@ impl SessionStore for DatabaseSessionStore {
             .query(
                 "SELECT 1 FROM sessions WHERE session_key=? AND user_id=? AND execution_node_id=?
              AND workspace_id=? AND COALESCE(workspace_user_id, user_id)=?
-             AND NULLIF(parent_session_id, '') IS NULL",
+             AND tree_root_session_id IS NULL",
                 &[
                     &root.id,
                     &root.user_id,
@@ -329,19 +310,22 @@ impl SessionStore for DatabaseSessionStore {
             saved.insert(existing.id.clone(), existing);
         }
         for child in children {
-            if !matches!(&child.tree_identity, SessionTreeIdentity::Subagent { tree_root_session_id, parent, .. }
-                if tree_root_session_id == &root.id && parent.session_id != child.id)
+            if child.tree_root_session_id.as_deref() != Some(root.id.as_str())
+                || child.id == root.id
                 || child.user_id != root.user_id
                 || child.execution_node_id != root.execution_node_id
                 || child.workspace_id != root.workspace_id
+                || child.project_id != root.project_id
             {
                 return Err(TalosError::authorization_denied());
             }
             if let Some(existing) = saved.get(&child.id) {
-                if existing.tree_identity != child.tree_identity
+                if existing.tree_root_session_id != child.tree_root_session_id
+                    || existing.agent_id != child.agent_id
                     || existing.user_id != root.user_id
                     || existing.execution_node_id != root.execution_node_id
                     || existing.workspace_id != root.workspace_id
+                    || existing.project_id != root.project_id
                 {
                     return Err(TalosError::authorization_denied());
                 }
@@ -466,7 +450,7 @@ impl SessionStore for DatabaseSessionStore {
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
     let mut clauses = Vec::new();
     match &query.tree_scope {
-        SessionTreeScope::Primary => clauses.push("NULLIF(parent_session_id, '') IS NULL"),
+        SessionTreeScope::Primary => clauses.push("tree_root_session_id IS NULL"),
         SessionTreeScope::SubagentTree {
             tree_root_session_id,
         } => {

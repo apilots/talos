@@ -32,11 +32,7 @@ impl TalosService {
             close_when_idle: request.close_when_idle.unwrap_or(false),
             close_on_terminal: request.close_on_terminal.unwrap_or(false),
         };
-        let subscription = if request.turn_id.is_none()
-            && matches!(
-                session.tree_identity,
-                talos_types::SessionTreeIdentity::Primary
-            ) {
+        let subscription = if request.turn_id.is_none() && session.tree_root_session_id.is_none() {
             let automation = match self.turns.automation.get() {
                 Some(route) if events.event_service().source.is_some() => {
                     Some(route.watch(session, self.turns.clone()).await)
@@ -68,15 +64,12 @@ impl TalosService {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let session = if self.turns.automation.get().is_some()
-            && matches!(
-                session.tree_identity,
-                talos_types::SessionTreeIdentity::Primary
-            ) {
-            self.sessions.resolve_settings(session).await?
-        } else {
-            session
-        };
+        let session =
+            if self.turns.automation.get().is_some() && session.tree_root_session_id.is_none() {
+                self.sessions.resolve_settings(session).await?
+            } else {
+                session
+            };
         let scope = self.prepare_worker_timeline_read(&session).await?;
         Ok((
             session,

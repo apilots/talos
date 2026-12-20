@@ -1,13 +1,13 @@
 //! Read and encode persisted Session records without exposing storage diagnostics to callers.
 
 use super::DatabaseSessionStore;
-use crate::session::{SessionRecord, SessionTreeIdentity};
+use crate::session::SessionRecord;
 use crate::sqlite_helpers::{non_negative_i64_as, StorageQueryExt, StorageRowExt};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
-use talos_types::{AgentPath, DEFAULT_SESSION_TITLE};
+use talos_types::DEFAULT_SESSION_TITLE;
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, user_id, source_type, source_provider, channel_id, thread_id, created_at, last_activity, workspace_id, project_id";
+pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, tree_root_session_id, user_id, source_type, source_provider, channel_id, thread_id, created_at, last_activity, workspace_id, project_id";
 
 impl DatabaseSessionStore {
     #[cfg(test)]
@@ -17,44 +17,10 @@ impl DatabaseSessionStore {
 
     pub(crate) fn parse_session_record(row: &Row) -> TalosResult<SessionRecord> {
         let id = row.get_string("session_key").unwrap_or_default();
-        let agent_path = row
-            .opt_trimmed("agent_path")
-            .map(|path| {
-                path.parse::<AgentPath>().map_err(|error| {
-                    let diagnostic = format!("session '{id}' has invalid agent path: {error}");
-                    TalosError::internal_with_source(
-                        "Session has invalid agent path; technical details were withheld.",
-                        error,
-                    )
-                    .context(diagnostic)
-                })
-            })
-            .transpose()?;
-        let tree_identity = match (
-            row.opt_trimmed("parent_session_id"),
-            row.opt_trimmed("parent_turn_id"),
-            row.opt_trimmed("tree_root_session_id"),
-            agent_path,
-        ) {
-            (None, None, None, None) => SessionTreeIdentity::Primary,
-            (Some(session_id), Some(turn_id), Some(tree_root_session_id), Some(path)) => {
-                SessionTreeIdentity::Subagent {
-                    parent: talos_types::AgentTurnRef {
-                        session_id,
-                        turn_id,
-                    },
-                    tree_root_session_id,
-                    path,
-                }
-            }
-            _ => {
-                return Err(
-                    TalosError::internal("Session has incomplete subagent tree identity.").context(
-                        format!("session '{id}' has incomplete subagent tree identity"),
-                    ),
-                );
-            }
-        };
+        let tree_root_session_id = row.opt_trimmed("tree_root_session_id");
+        if tree_root_session_id.as_deref() == Some(id.as_str()) {
+            return Err(TalosError::internal("Session cannot be its own tree root."));
+        }
         let agent_id = row.opt_trimmed("agent_id").ok_or_else(|| {
             TalosError::internal("Session is missing its agent binding.")
                 .context(format!("session '{id}' is missing its agent binding"))
@@ -73,7 +39,7 @@ impl DatabaseSessionStore {
             session_kind: row.enum_col("session_kind", "session kind")?,
             agent_id,
             execution_node_id,
-            tree_identity,
+            tree_root_session_id,
             workspace_id,
             title: DEFAULT_SESSION_TITLE.to_string(),
             user_id: row.get_string("user_id").unwrap_or_default(),

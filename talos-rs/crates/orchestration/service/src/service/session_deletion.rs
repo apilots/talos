@@ -24,24 +24,26 @@ impl TalosService {
                 .sessions
                 .execution_node_permanently_removed(&session)
                 .await?;
+            let mut depths = std::collections::HashMap::new();
             if !removed {
                 self.connect_selected_computer(actor, &session.execution_node_id)
                     .await?;
-                self.sessions
+                for (child, depth) in self
+                    .sessions
                     .refresh_child_directory(&session, None)
-                    .await?;
+                    .await?
+                {
+                    depths.insert(child.id, depth);
+                }
             }
             let mut tree = self
                 .sessions
                 .list_subagent_tree_records(session_id.into(), None)
                 .await?;
+            // Worker pages supply depth. Previously bound children may already
+            // have been retired, so keep them in the cleanup with depth zero.
             tree.sort_by_key(|record| {
-                std::cmp::Reverse(match &record.tree_identity {
-                    talos_store::session::SessionTreeIdentity::Primary => 0,
-                    talos_store::session::SessionTreeIdentity::Subagent { path, .. } => {
-                        path.depth()
-                    }
-                })
+                std::cmp::Reverse(depths.get(&record.id).copied().unwrap_or_default())
             });
             let mut leases = Vec::new();
             for child in &tree {

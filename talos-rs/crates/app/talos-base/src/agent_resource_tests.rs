@@ -1,7 +1,7 @@
 //! Local resource scope uses the product owner's persisted Session binding.
 use super::*;
 
-use talos_store::session::{DatabaseSessionStore, SessionTreeIdentity};
+use talos_store::session::DatabaseSessionStore;
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{SessionConf, SessionUsage};
 
@@ -40,7 +40,7 @@ pub(crate) fn session_record() -> SessionRecord {
         id: "session-1".into(),
         agent_id: "talos".into(),
         execution_node_id: "laptop-1".into(),
-        tree_identity: SessionTreeIdentity::Primary,
+        tree_root_session_id: None,
         workspace_id: "default".into(),
         title: "Session".into(),
         user_id: "user-1".into(),

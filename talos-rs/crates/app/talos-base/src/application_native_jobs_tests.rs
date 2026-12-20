@@ -10,7 +10,7 @@ use talos_service::automation::native_jobs::NativeJobService;
 use talos_storage::SqliteStorage;
 use talos_store::{
     automation::native_jobs::DatabaseNativeJobControlStore,
-    session::{DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity},
+    session::{DatabaseSessionStore, SessionRecord, SessionStore},
 };
 use talos_types::{
     talos::{SessionSourceProvider, SessionSourceType},
@@ -46,7 +46,7 @@ async fn insert_session(storage: Arc<SqliteStorage>, owner: &str) {
             id: format!("session-{owner}"),
             agent_id: "talos".into(),
             execution_node_id: "embedded".into(),
-            tree_identity: SessionTreeIdentity::Primary,
+            tree_root_session_id: None,
             workspace_id: "default".into(),
             title: "Native maintenance scope".into(),
             user_id: owner.into(),

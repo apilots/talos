@@ -7,9 +7,7 @@ use talos_storage::Storage;
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
-use talos_types::{
-    AgentTurnRef, ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig,
-};
+use talos_types::{ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig};
 
 async fn access_service(
     records: impl IntoIterator<Item = SessionRecord>,
@@ -129,14 +127,7 @@ async fn retired_talo_history_uses_the_owners_current_cloud_access() {
 #[tokio::test]
 async fn child_session_rejects_ordinary_external_access() {
     let mut child = record_for("member-user", "child-1");
-    child.tree_identity = talos_store::session::SessionTreeIdentity::Subagent {
-        parent: AgentTurnRef {
-            session_id: "parent-1".to_string(),
-            turn_id: "turn-parent".to_string(),
-        },
-        tree_root_session_id: "parent-1".to_string(),
-        path: "/root/child_1".parse().unwrap(),
-    };
+    child.tree_root_session_id = Some("parent-1".to_string());
     let root = record_for("member-user", "parent-1");
     let (access, _) = access_service([root, child]).await;
     let actor = Actor::regular("member-user");

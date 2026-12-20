@@ -454,7 +454,7 @@ mod affinity_tests {
             id: "session-1".into(),
             agent_id: "default".into(),
             execution_node_id: "z-laptop".into(),
-            tree_identity: talos_store::session::SessionTreeIdentity::Primary,
+            tree_root_session_id: None,
             title: talos_types::DEFAULT_SESSION_TITLE.into(),
             user_id: "user-1".into(),
             source_type: talos_types::talos::SessionSourceType::System,

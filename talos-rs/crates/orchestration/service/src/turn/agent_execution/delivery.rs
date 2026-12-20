@@ -73,7 +73,7 @@ impl AgentExecutionDriver {
                     if let Some(turns) =
                         self.child_observer.get().and_then(std::sync::Weak::upgrade)
                     {
-                        for child in children {
+                        for (child, _) in children {
                             if started.contains(child.id.as_str())
                                 && !self.has_live_execution(&child.id)
                             {

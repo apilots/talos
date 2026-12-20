@@ -323,7 +323,7 @@ impl SessionService {
         }
         let mut child = binding.clone();
         child.id = child_id.into();
-        child.tree_identity = SessionTreeIdentity::Primary;
+        child.tree_root_session_id = None;
         child.channel_id = None;
         child.thread_id = None;
         child.created_at = chrono::Utc::now()
@@ -430,7 +430,7 @@ impl SessionService {
                 ..Default::default()
             });
         Ok(AgentContext {
-            tree_identity: record.tree_identity.clone(),
+            tree_identity: self.worker_tree_identity(record).await?,
             history_cursor: Some(history_cursor),
             session: session_context,
             turn_id: identity.turn_id,
@@ -519,7 +519,7 @@ impl SessionService {
 
     pub(crate) async fn delete_session(&self, record: SessionRecord) -> TalosResult<bool> {
         let session_id = &record.id;
-        if matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
+        if record.tree_root_session_id.is_some() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!("session '{session_id}' is controlled by its parent agent"),
@@ -531,7 +531,7 @@ impl SessionService {
     #[cfg(test)]
     pub(crate) async fn delete_subagent_session(&self, record: SessionRecord) -> TalosResult<bool> {
         let session_id = &record.id;
-        if !matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
+        if !record.tree_root_session_id.is_some() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!("session '{session_id}' is not a subagent session"),
@@ -640,7 +640,13 @@ impl SessionService {
             id: session_id,
             agent_id: params.target_agent,
             execution_node_id: params.execution_node_id,
-            tree_identity,
+            tree_root_session_id: match tree_identity {
+                SessionTreeIdentity::Primary => None,
+                SessionTreeIdentity::Subagent {
+                    tree_root_session_id,
+                    ..
+                } => Some(tree_root_session_id),
+            },
             workspace_id: params.workspace_id,
             title: DEFAULT_SESSION_TITLE.to_string(),
             user_id: params.user_id,
