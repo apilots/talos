@@ -24,6 +24,7 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
     // A later handoff guard can reject the upgrade. Keep the original schema,
     // data and SQLx ledger together so the previous release can still open it.
     let mut transaction = pool.begin().await.map_err(apply_migration_error)?;
+    crate::handoff::stage(&mut transaction, &migrator).await?;
     migrator
         .run_direct(&mut *transaction)
         .await
@@ -31,7 +32,9 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
     transaction.commit().await.map_err(apply_migration_error)
 }
 
-fn apply_migration_error(error: impl std::error::Error + Send + Sync + 'static) -> TalosError {
+pub(crate) fn apply_migration_error(
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> TalosError {
     TalosError::internal_with_source(
         "apply store migrations; technical details were withheld.",
         error,

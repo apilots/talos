@@ -100,6 +100,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "WorkerEnvironmentContext",
                     "AgentPresentationRequest",
                     "AgentPresentationResult",
+                    "HandoffBatch",
+                    "HandoffReceipt",
                     "SessionDisplayRequest",
                     "SessionDisplay",
                     "SessionTimelineRequest",

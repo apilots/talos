@@ -131,6 +131,15 @@ message ProjectDetails {
   int64 updated_at = 5;
 }
 
+// Upgrade-only batches. The receipt is committed on the destination before acknowledgement.
+message HandoffBatch {
+  string receipt = 1;
+  string kind = 2;
+  string resource_id = 3;
+  string payload = 4;
+}
+message HandoffReceipt { string receipt = 1; }
+
 message EnvironmentCommand {
   oneof command {
     Empty workspace_info = 30;
@@ -158,6 +167,7 @@ message EnvironmentCommand {
     AgentPresentationRequest agent_presentation = 212;
     SessionDisplayRequest session_display = 213;
     SessionTimelineRequest session_timeline = 214;
+    HandoffBatch import_handoff = 215;
   }
 }
 
@@ -188,5 +198,6 @@ message EnvironmentReply {
     AgentPresentationResult agent_presentation = 212;
     SessionDisplay session_display = 213;
     SessionTimeline session_timeline = 214;
+    HandoffReceipt import_handoff = 215;
   }
 }

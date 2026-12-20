@@ -343,11 +343,10 @@ async fn migration_preserves_legacy_archive_until_handoff() {
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
-    assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let body: String = sqlx::query_scalar(
-        "SELECT body FROM session_transfers WHERE session_id='settled-session' AND kind='archive'",
+        "SELECT json_extract(payload,'$.rows') FROM pending_handoffs WHERE resource='settled-session' AND kind='archive'",
     )
     .fetch_one(&pool)
     .await
@@ -464,8 +463,7 @@ async fn migration_adopts_supported_unversioned_schema_without_losing_sessions()
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
-    assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let session_id =
         sqlx::query_scalar::<_, String>("SELECT session_key FROM sessions WHERE session_key = ?")
@@ -475,14 +473,14 @@ async fn migration_adopts_supported_unversioned_schema_without_losing_sessions()
             .unwrap();
     let columns = table_columns(&pool, "sessions").await;
     let latest_turn_seq =
-        sqlx::query_scalar::<_, i64>("SELECT latest_turn_seq FROM sessions WHERE session_key = ?")
+        sqlx::query_scalar::<_, i64>("SELECT json_extract(payload,'$.latest') FROM pending_handoffs WHERE kind='session' AND resource = ?")
             .bind("session-1")
             .fetch_one(&pool)
             .await
             .unwrap();
     assert_eq!(
         (session_id, latest_turn_seq, columns.contains("agent_path")),
-        ("session-1".to_string(), 4, true)
+        ("session-1".to_string(), 4, false)
     );
 }
 
@@ -609,30 +607,18 @@ async fn migration_enforces_file_state_invariants() {
 async fn migration_owns_subagent_session_schema() {
     let storage = in_memory_sqlite().await.unwrap();
     let pool = storage.pool().clone();
-
     let columns = table_columns(&pool, "sessions").await;
-    for column in [
-        "parent_session_id",
-        "parent_turn_id",
-        "tree_root_session_id",
-        "agent_path",
-    ] {
-        assert!(columns.contains(column));
+    assert!(columns.contains("tree_root_session_id"));
+    for column in ["parent_session_id", "parent_turn_id", "agent_path"] {
+        assert!(!columns.contains(column));
     }
-
-    let objects = sqlx::query_scalar::<_, String>(
-        "SELECT name FROM sqlite_master WHERE name IN ('sessions_tree_agent_path_unique', 'sessions_cleanup_after_delete') ORDER BY name",
+    let index = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM sqlite_master WHERE name='sessions_tree_root_binding'",
     )
-    .fetch_all(&pool)
+    .fetch_optional(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        objects,
-        vec![
-            "sessions_cleanup_after_delete".to_string(),
-            "sessions_tree_agent_path_unique".to_string(),
-        ]
-    );
+    assert!(index.is_some());
 }
 
 #[tokio::test]
@@ -667,8 +653,7 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
-    assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     assert_eq!(
         sqlx::query_as::<_, (String, String, String, String, i64, i64)>(session_query)
@@ -680,7 +665,7 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     let receipt:String=sqlx::query_scalar("SELECT request_id FROM agent_command_idempotency WHERE session_id='old-session' AND status='completed'").fetch_one(&pool).await.unwrap();
     assert_eq!(receipt, "old-request");
     let body: String = sqlx::query_scalar(
-        "SELECT body FROM session_transfers WHERE session_id='old-session' AND kind='timeline'",
+        "SELECT json_extract(payload,'$.rows') FROM pending_handoffs WHERE resource='old-session' AND kind='timeline'",
     )
     .fetch_one(&pool)
     .await
@@ -790,20 +775,11 @@ async fn migration_preserves_untransferred_session_memory_progress() {
     .await
     .unwrap();
 
-    assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
-    let cursor: i64 = sqlx::query_scalar(
-        "SELECT memory_processed_until_event_seq FROM sessions WHERE session_key = 'session-1'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap();
+    for _ in 0..2 {
+        run_migrations(pool, &test_migrations_dir()).await.unwrap();
+    }
+    let cursor:i64=sqlx::query_scalar("SELECT json_extract(payload,'$.memory') FROM pending_handoffs WHERE kind='memory' AND resource='session-1'").fetch_one(pool).await.unwrap();
     assert_eq!(cursor, 42);
-
-    sqlx::query("UPDATE sessions SET memory_processed_until_event_seq = 0")
-        .execute(pool)
-        .await
-        .unwrap();
-    run_migrations(pool, &test_migrations_dir()).await.unwrap();
     assert!(!table_columns(pool, "sessions")
         .await
         .contains("memory_processed_until_event_seq"));

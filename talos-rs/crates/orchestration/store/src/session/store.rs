@@ -11,6 +11,14 @@ mod record;
 
 #[async_trait]
 pub trait SessionStore: Send + Sync {
+    fn has_pending_handoffs(&self) -> bool;
+    async fn deliver_handoffs(
+        &self,
+        owner: &str,
+        node: &str,
+        worker: &dyn agent_protocol::WorkerEnvironment,
+    ) -> TalosResult<()>;
+
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()>;
 
     async fn project_child_sessions(
@@ -75,6 +83,7 @@ pub trait SessionStore: Send + Sync {
 }
 
 pub struct DatabaseSessionStore {
+    has_handoffs: bool,
     pub(crate) storage: Arc<dyn Storage>,
 }
 
@@ -117,7 +126,16 @@ impl DatabaseSessionStore {
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
         #[cfg(any(test, feature = "test-support"))]
         crate::test_support::init_journal(storage.as_ref()).await?;
-        Ok(Self { storage })
+        let has_handoffs = storage
+            .exists(
+                "SELECT 1 FROM sqlite_master WHERE name='pending_handoffs'",
+                &[],
+            )
+            .await?;
+        Ok(Self {
+            storage,
+            has_handoffs,
+        })
     }
 
     /// Creates an isolated migrated SQLite `:memory:` Session repository for tests.
@@ -129,6 +147,21 @@ impl DatabaseSessionStore {
 
 #[async_trait]
 impl SessionStore for DatabaseSessionStore {
+    fn has_pending_handoffs(&self) -> bool {
+        self.has_handoffs
+    }
+    async fn deliver_handoffs(
+        &self,
+        owner: &str,
+        node: &str,
+        worker: &dyn agent_protocol::WorkerEnvironment,
+    ) -> TalosResult<()> {
+        if self.has_handoffs {
+            crate::handoff::deliver(self.storage.as_ref(), owner, node, worker).await?;
+        }
+        Ok(())
+    }
+
     async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(

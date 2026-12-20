@@ -12,24 +12,15 @@ async fn event_generation_preserves_unmapped_history_without_reassigning_it() {
     sqlx::query(r#"INSERT INTO agent_events(event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation) VALUES (15,'s','t',1,1,1,'{"type":"turnStarted","data":{}}',7)"#)
         .execute(pool).await.unwrap();
     for _ in 0..2 {
-        assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
+        run_migrations(pool, &test_migrations_dir()).await.unwrap();
     }
-    let original: (i64, String) = sqlx::query_as(
-        "SELECT event_seq,payload_json FROM agent_events WHERE session_id='s' AND history_generation=7",
-    ).fetch_one(pool).await.unwrap();
-    assert_eq!(
-        original,
-        (15, r#"{"type":"turnStarted","data":{}}"#.to_owned())
-    );
-    let applied: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version >= 202612200011")
-            .fetch_one(pool)
-            .await
-            .unwrap();
-    assert_eq!(applied, 0);
-
-    crate::sqlite_helpers::migrate_before(pool, 202612200013).await;
-    let body: String = sqlx::query_scalar("SELECT body FROM session_transfers WHERE session_id='s' AND generation=7 AND kind='timeline'")
+    assert!(sqlx::query("DELETE FROM sessions WHERE session_key='s'")
+        .execute(pool)
+        .await
+        .is_err());
+    let copies:i64=sqlx::query_scalar("SELECT count(*) FROM pending_handoffs WHERE owner='u' AND node='node' AND resource='s' AND kind='timeline'").fetch_one(pool).await.unwrap();
+    assert_eq!(copies, 1);
+    let body: String = sqlx::query_scalar("SELECT json_extract(payload,'$.rows') FROM pending_handoffs WHERE resource='s' AND json_extract(payload,'$.generation')=7 AND kind='timeline'")
         .fetch_one(pool).await.unwrap();
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(value[0]["id"], 15);
@@ -47,23 +38,14 @@ async fn mapped_timeline_is_transferred_only_to_its_bound_worker() {
         .execute(pool).await.unwrap();
     sqlx::query("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,event_fingerprint,execution_purpose) VALUES ('s',7,42,15,'fingerprint','\"turn\"')")
         .execute(pool).await.unwrap();
-    assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
-    crate::sqlite_helpers::migrate_before(pool, 202612200013).await;
-    let (node, body): (String, String) = sqlx::query_as("SELECT node_id,body FROM session_transfers WHERE session_id='s' AND generation=7 AND kind='timeline'").fetch_one(pool).await.unwrap();
+    run_migrations(pool, &test_migrations_dir()).await.unwrap();
+    let (node, body): (String, String) = sqlx::query_as("SELECT node,json_extract(payload,'$.rows') FROM pending_handoffs WHERE resource='s' AND json_extract(payload,'$.generation')=7 AND kind='timeline'").fetch_one(pool).await.unwrap();
     assert_eq!(node, "node");
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(value[0]["id"], 15);
     assert_eq!(value[0]["offset"], 42);
     assert_eq!(value[0]["seq"], 1);
 
-    // Re-run the final migration after the previous release acknowledged this batch.
-    sqlx::query(
-        "DELETE FROM session_transfers WHERE session_id='s' AND generation=7 AND node_id='node'",
-    )
-    .execute(pool)
-    .await
-    .unwrap();
-    run_migrations(pool, &test_migrations_dir()).await.unwrap();
     run_migrations(pool, &test_migrations_dir()).await.unwrap();
     let generation: i64 =
         sqlx::query_scalar("SELECT history_generation FROM sessions WHERE session_key='s'")

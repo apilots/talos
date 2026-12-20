@@ -1,5 +1,6 @@
 pub mod automation;
 pub mod file;
+mod handoff;
 pub mod migration;
 pub mod node;
 pub mod personal_agent;

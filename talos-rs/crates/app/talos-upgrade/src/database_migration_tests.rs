@@ -231,3 +231,107 @@ async fn session_kind_upgrade_preserves_managed_ownership_and_captured_metadata(
         .unwrap();
     assert!(second.applied_versions.is_empty());
 }
+
+#[tokio::test]
+async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_worker() {
+    let migrations =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    let all = sqlx::migrate::Migrator::new(migrations.clone())
+        .await
+        .unwrap();
+    sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all.iter()
+                .filter(|m| m.version < 202612200001)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    }
+    .run(&pool)
+    .await
+    .unwrap();
+    for node in ["online", "offline"] {
+        sqlx::query("INSERT INTO sessions(session_key,user_id,execution_node_id,agent_id,workspace_id,source_type,source_provider,created_at,last_activity,title,pinned,environment_json,conf_json,usage_json)
+          VALUES(?,'owner',?,'agent','ws','http','http',1,2,?,1,'null','{}','{}')")
+          .bind(node).bind(node).bind(format!("private-{node}")).execute(&pool).await.unwrap();
+    }
+    for _ in 0..2 {
+        DatabaseMigrationRunner::new(&pool, &migrations)
+            .run()
+            .await
+            .unwrap();
+    }
+    let jobs:Vec<(String,String,String,String)>=sqlx::query_as("SELECT receipt,kind,resource,payload FROM pending_handoffs WHERE owner='owner' AND node='online'").fetch_all(&pool).await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    let (receipt, kind, resource_id, payload) = jobs.into_iter().next().unwrap();
+    let batch = agent_protocol::HandoffBatch {
+        receipt: receipt.clone(),
+        kind,
+        resource_id,
+        payload,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("execution.db");
+    let worker = talos_agent_store::WorkerExecutionStore::open(&path)
+        .await
+        .unwrap();
+    let request = agent_protocol::SessionDisplayRequest {
+        session_id: "online".into(),
+        agent_id: "agent".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        worker
+            .import_handoff("owner", batch.clone())
+            .await
+            .unwrap()
+            .receipt,
+        receipt
+    );
+    let saved = worker
+        .session_display("owner", request.clone())
+        .await
+        .unwrap();
+    assert_eq!(saved.title, "private-online");
+    assert!(saved.pinned);
+    worker
+        .session_display(
+            "owner",
+            agent_protocol::SessionDisplayRequest {
+                pinned: Some(false),
+                ..request.clone()
+            },
+        )
+        .await
+        .unwrap();
+    drop(worker);
+    // Lose the first reply. Reopening and retrying must not replay over a newer edit.
+    let worker = talos_agent_store::WorkerExecutionStore::open(&path)
+        .await
+        .unwrap();
+    assert!(worker
+        .import_handoff("another", batch.clone())
+        .await
+        .is_err());
+    assert_eq!(
+        worker.import_handoff("owner", batch).await.unwrap().receipt,
+        receipt
+    );
+    assert!(
+        !worker
+            .session_display("owner", request)
+            .await
+            .unwrap()
+            .pinned
+    );
+    assert!(
+        sqlx::query("DELETE FROM sessions WHERE session_key='offline'")
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    let count:i64=sqlx::query_scalar("SELECT count(*) FROM pending_handoffs WHERE node='offline' AND json_extract(payload,'$.title')='private-offline'").fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 1);
+}

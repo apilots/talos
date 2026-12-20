@@ -681,6 +681,18 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
+    fn import_handoff(
+        &self,
+        context: WorkerEnvironmentContext,
+        batch: agent_protocol::HandoffBatch,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::HandoffReceipt>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .import_handoff(&actor(&context)?.user_id, batch)
+                .await
+        })
+    }
+
     fn session_display(
         &self,
         context: WorkerEnvironmentContext,

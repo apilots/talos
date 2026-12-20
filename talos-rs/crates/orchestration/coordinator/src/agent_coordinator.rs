@@ -111,6 +111,12 @@ impl CoordinatorImpl {
                 return Err(remote_unavailable());
             }
         }
+        if self.session_store.has_pending_handoffs() {
+            let worker = self.registry.environment(&record.execution_node_id).await?;
+            self.session_store
+                .deliver_handoffs(&record.user_id, &record.execution_node_id, worker.as_ref())
+                .await?;
+        }
         Ok(record.execution_node_id)
     }
 
@@ -228,7 +234,11 @@ impl AgentCoordinator for CoordinatorImpl {
         user_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
         self.validate_environment_node(node_id, user_id).await?;
-        self.registry.environment(node_id).await
+        let worker = self.registry.environment(node_id).await?;
+        self.session_store
+            .deliver_handoffs(user_id, node_id, worker.as_ref())
+            .await?;
+        Ok(worker)
     }
 
     async fn refresh_worker_inventory(

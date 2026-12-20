@@ -13,6 +13,7 @@ mod automation;
 pub use automation::WorkerAutomationStore;
 mod display;
 mod dream;
+mod handoff;
 mod history;
 mod presentation;
 mod project;
