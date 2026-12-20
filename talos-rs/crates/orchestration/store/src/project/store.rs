@@ -18,7 +18,11 @@ const PROJECT_SELECT: &str = "SELECT p.project_id,p.state,p.user_id,p.execution_
 #[async_trait]
 /// Persist placement and lifecycle only.
 pub trait ProjectStore: Send + Sync {
-    async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>>;
+    async fn list_projects(
+        &self,
+        owner: &str,
+        node: Option<&str>,
+    ) -> TalosResult<Vec<ProjectRecord>>;
 
     async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>>;
 
@@ -96,11 +100,20 @@ impl StorageProjectStore {
 
 #[async_trait]
 impl ProjectStore for StorageProjectStore {
-    async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>> {
-        let sql = format!("{PROJECT_SELECT} WHERE p.state <> 'retiring'
-          AND NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)
-          ORDER BY p.id DESC");
-        let rows = self.storage.query(&sql, &[]).await?;
+    async fn list_projects(
+        &self,
+        owner: &str,
+        node: Option<&str>,
+    ) -> TalosResult<Vec<ProjectRecord>> {
+        let mut sql = format!("{PROJECT_SELECT} WHERE p.user_id=? AND p.state <> 'retiring'
+          AND NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)");
+        let mut params = vec![owner];
+        if let Some(node) = node {
+            sql.push_str(" AND p.execution_node_id=?");
+            params.push(node);
+        }
+        sql.push_str(" ORDER BY p.id DESC");
+        let rows = self.storage.query(&sql, &params).await?;
         Ok(rows.iter().map(Self::parse_project_record).collect())
     }
 

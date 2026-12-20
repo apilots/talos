@@ -259,7 +259,20 @@ async fn test_list_projects_returns_session_count() {
         .await
         .unwrap();
 
-    let projects = project_store.list_projects().await.unwrap();
+    assert!(project_store
+        .list_projects("other", None)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(project_store
+        .list_projects("user-1", Some("other"))
+        .await
+        .unwrap()
+        .is_empty());
+    let projects = project_store
+        .list_projects("user-1", Some("embedded"))
+        .await
+        .unwrap();
 
     assert_eq!(projects[0].session_count, 1);
 }

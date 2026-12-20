@@ -436,20 +436,24 @@ impl ResourceAccessService {
         actor: &Actor,
         selected: Option<&str>,
     ) -> TalosResult<Vec<ProjectRecord>> {
+        if selected.is_some_and(|node| !actor.matches_selected_computer(node)) {
+            return Ok(Vec::new());
+        }
+        let projects = self
+            .projects
+            .list_projects(
+                &actor.user_id,
+                selected.or(actor.selected_computer.as_deref()),
+            )
+            .await?;
         let mut groups = std::collections::BTreeMap::new();
         let mut order = std::collections::HashMap::new();
-        for (position, project) in self
-            .filter_projects(actor, self.projects.list_projects().await?)
-            .into_iter()
-            .enumerate()
-        {
+        for (position, project) in projects.into_iter().enumerate() {
             order.insert(project.project_id.clone(), position);
-            if selected.is_none_or(|node| node == project.execution_node_id) {
-                groups
-                    .entry(project.execution_node_id.clone())
-                    .or_insert_with(Vec::new)
-                    .push(project);
-            }
+            groups
+                .entry(project.execution_node_id.clone())
+                .or_insert_with(Vec::new)
+                .push(project);
         }
         let mut result = Vec::new();
         for (node, bindings) in groups {
@@ -614,13 +618,6 @@ impl ResourceAccessService {
         self.projects
             .delete_project(worker.as_ref(), context, project)
             .await
-    }
-
-    fn filter_projects(&self, actor: &Actor, projects: Vec<ProjectRecord>) -> Vec<ProjectRecord> {
-        projects
-            .into_iter()
-            .filter(|project| self.ensure_project_visibility(actor, project).is_ok())
-            .collect()
     }
 
     fn ensure_session_visibility(&self, actor: &Actor, session: &SessionRecord) -> TalosResult<()> {

@@ -17,8 +17,12 @@ impl ProjectService {
         Self { project_store }
     }
 
-    pub(crate) async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>> {
-        self.project_store.list_projects().await
+    pub(crate) async fn list_projects(
+        &self,
+        owner: &str,
+        node: Option<&str>,
+    ) -> TalosResult<Vec<ProjectRecord>> {
+        self.project_store.list_projects(owner, node).await
     }
 
     pub(crate) async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>> {
