@@ -531,7 +531,7 @@ impl SessionService {
     #[cfg(test)]
     pub(crate) async fn delete_subagent_session(&self, record: SessionRecord) -> TalosResult<bool> {
         let session_id = &record.id;
-        if !record.tree_root_session_id.is_some() {
+        if record.tree_root_session_id.is_none() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!("session '{session_id}' is not a subagent session"),
