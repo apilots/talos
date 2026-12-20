@@ -75,8 +75,8 @@ impl TurnService {
                 // A concurrent reply can have committed before this continuation was rejected.
                 let state = self
                     .committed_action_response(scope, &identity, action_id, &response)
-                    .await;
-                if let Ok(Some(state)) = state {
+                    .await?;
+                if let Some(state) = state {
                     self.release_command(command).await;
                     return Ok(state);
                 }
@@ -123,8 +123,10 @@ impl TurnService {
                             {
                                 if submitted == action_id {
                                     if value != response {
-                                        state = None;
-                                        return Ok(true);
+                                        return Err(TalosError::new(
+                                            talos_error::ErrorCode::IdempotencyConflict,
+                                            "A different response was already committed for this action.",
+                                        ));
                                     }
                                     state = Some(UserActionState::Resuming);
                                 }
