@@ -61,36 +61,9 @@ wait_for_tui_ready() {
 }
 
 read_latest_session_snapshot() {
-  python3 - "${TALOS_HOME}/data/talos.db" "${SESSION_SNAPSHOT}" <<'PY'
-import json
-import sqlite3
-import sys
-from pathlib import Path
-
-db_path = Path(sys.argv[1])
-out_path = Path(sys.argv[2])
-if not db_path.exists():
-    print("{}")
-    raise SystemExit(0)
-
-conn = sqlite3.connect(str(db_path))
-row = conn.execute(
-    "SELECT session_key, current_directory, environment_json, conf_json, message_count FROM sessions ORDER BY created_at DESC LIMIT 1"
-).fetchone()
-if not row:
-    print("{}")
-    raise SystemExit(0)
-
-payload = {
-    "session_id": row[0],
-    "current_directory": row[1],
-    "environment": json.loads(row[2] or "null") or {},
-    "model_selection": json.loads(row[3] or "{}").get("modelSelection"),
-    "message_count": row[4],
-}
-out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-print(json.dumps(payload, ensure_ascii=False))
-PY
+  local session_id
+  session_id="$(tui_latest_session_id "${TALOS_HOME}/data/talos.db")"
+  python3 "${TALOS_E2E_DIR}/scripts/automation_observation.py" "${TALOS_HOME}" "${session_id}" "${SESSION_SNAPSHOT}"
 }
 
 mkdir -p "${TARGET_DIR}"
@@ -169,7 +142,7 @@ environment = payload.get("environment") or {}
 ok = (
     bool(payload.get("model_selection"))
     and payload.get("current_directory")
-    and environment.get("connection_mode") == "embedded"
+    and environment.get("connectionMode") == "CONNECTION_MODE_EMBEDDED"
 )
 raise SystemExit(0 if ok else 1)
 PY

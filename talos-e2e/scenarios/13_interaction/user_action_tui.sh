@@ -9,7 +9,6 @@ source "${SCRIPT_DIR}/../../scripts/tui.sh"
 
 require_command tmux
 require_command python3
-require_command sqlite3
 build_binaries
 
 TEST_TALOS_HOME="$(make_e2e_temp_dir "talos-tui-user-action-home")"
@@ -35,27 +34,21 @@ dump_failure_context() {
 }
 
 latest_action_json() {
-  python3 - "${DATABASE_PATH}" "${session_id:-}" <<'PY'
+  PYTHONPATH="${TALOS_E2E_DIR}/scripts" python3 - "${TALOS_HOME}" "${session_id:-}" <<'PY'
 import json
-import sqlite3
 import sys
-from pathlib import Path
+from automation_observation import events, worker_database
 
-database = Path(sys.argv[1])
+database = worker_database(sys.argv[1])
 session_id = sys.argv[2]
 if not database.exists():
     print("{}")
     raise SystemExit(0)
 
-connection = sqlite3.connect(str(database))
-rows = connection.execute(
-    "SELECT payload_json FROM agent_events WHERE session_id = ? ORDER BY event_seq",
-    (session_id,),
-).fetchall()
 actions = {}
 latest_action_id = None
-for row in rows:
-    payload = json.loads(row[0])
+for event in events(database, session_id):
+    payload = event["payload"]
     payload_type = payload.get("type")
     data = payload.get("data") or {}
     if payload_type == "waitingForInput" and data.get("type") == "userAction":
@@ -90,25 +83,19 @@ wait_for_session_completed() {
   local session_id="$1"
   for _ in $(seq 1 160); do
     local state
-    state="$(python3 - "${DATABASE_PATH}" "${session_id}" <<'PY'
-import json
+    state="$(PYTHONPATH="${TALOS_E2E_DIR}/scripts" python3 - "${TALOS_HOME}" "${session_id}" <<'PY'
 import sqlite3
 import sys
+from automation_observation import events, worker_database
 
-connection = sqlite3.connect(sys.argv[1], timeout=5)
-active = connection.execute(
-    "SELECT state FROM agent_active_turns WHERE session_id = ?",
-    (sys.argv[2],),
-).fetchone()
-if active:
-    print(active[0])
-    raise SystemExit(0)
-terminal = connection.execute(
-    "SELECT json_extract(payload_json, '$.type') FROM agent_events "
-    "WHERE session_id = ? ORDER BY event_seq DESC LIMIT 1",
-    (sys.argv[2],),
-).fetchone()
-print(terminal[0] if terminal else "")
+database = worker_database(sys.argv[1])
+with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
+    active = db.execute("SELECT active_turn_id FROM sessions WHERE session_id=?", (sys.argv[2],)).fetchone()
+if active and active[0]:
+    print("active")
+else:
+    history = events(database, sys.argv[2])
+    print(history[-1]["payload"]["type"] if history else "")
 PY
 )"
     if [[ "${state}" == "turnCompleted" ]]; then
@@ -189,13 +176,14 @@ fi
 # A fresh session starts on Worker default, one row above Ask for approval.
 tmux send-keys -t "${TUI_SESSION_NAME}" Down Enter >/dev/null
 for _ in $(seq 1 80); do
-  effective_mode="$(sqlite3 -cmd ".timeout 5000" "${DATABASE_PATH}" "select json_extract(conf_json, '$.userPermissionMode') from sessions where session_key='${session_id}';")"
-  if [[ "${effective_mode}" == "askForApproval" ]]; then
+  display="$(python3 "${TALOS_E2E_DIR}/scripts/automation_observation.py" "${TALOS_HOME}" "${session_id}")"
+  effective_mode="$(json_get "${display}" "permission_mode")"
+  if [[ "${effective_mode}" == "PERMISSION_MODE_ASK_FOR_APPROVAL" ]]; then
     break
   fi
   sleep 0.25
 done
-if [[ "${effective_mode:-}" != "askForApproval" ]]; then
+if [[ "${effective_mode:-}" != "PERMISSION_MODE_ASK_FOR_APPROVAL" ]]; then
   dump_failure_context
   echo "CASE tui_permissions_mode FAIL mode=${effective_mode:-}"
   exit 1
