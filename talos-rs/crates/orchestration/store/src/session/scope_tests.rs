@@ -95,6 +95,32 @@ async fn session_binding_roundtrip_excludes_executable_settings() {
 }
 
 #[tokio::test]
+async fn binding_scan_uses_creation_time_and_id_across_pages() {
+    let store = store().await;
+    for (id, created_at) in [("b", 2), ("a", 2), ("c", 3), ("d", 1)] {
+        let mut row = record(id, "user-1", None, None);
+        row.created_at = created_at;
+        row.last_activity = 10 - created_at;
+        store.insert_session_record(&row).await.unwrap();
+    }
+    let mut query = SessionQuery {
+        limit: Some(1),
+        worker_execution_only: true,
+        ..Default::default()
+    };
+    for expected in ["c", "a", "b", "d"] {
+        let rows = store.list_session_records(&query).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, expected);
+        query.after = Some(SessionPageCursor {
+            timestamp: rows[0].created_at,
+            session_id: rows[0].id.clone(),
+        });
+    }
+    assert!(store.list_session_records(&query).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn subagent_binding_roundtrips() {
     let store = store().await;
     let mut child = record("child-1", "user-1", None, None);

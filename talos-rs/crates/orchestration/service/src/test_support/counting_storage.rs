@@ -108,7 +108,7 @@ impl Storage for CountingStorage {
     }
 
     async fn query(&self, sql: &str, params: &[&str]) -> TalosResult<Vec<Row>> {
-        if sql.contains("FROM sessions") && sql.contains("ORDER BY last_activity") {
+        if sql.contains("AS namespace,history_generation FROM sessions") {
             *self.session_list_user.lock().unwrap() = sql
                 .split_once("user_id = ?")
                 .and_then(|(before, _)| params.get(before.matches('?').count()))

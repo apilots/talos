@@ -73,9 +73,9 @@ pub struct SessionQuery {
     pub after: Option<SessionPageCursor>,
 }
 
-/// Stable keyset cursor for the session list order.
+/// Creation time for binding scans, Worker activity time for display pages.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionPageCursor {
-    pub last_activity: u64,
+    pub timestamp: u64,
     pub session_id: String,
 }

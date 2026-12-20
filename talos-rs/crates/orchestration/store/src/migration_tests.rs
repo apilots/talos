@@ -649,22 +649,25 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
         .fetch_all(&pool)
         .await
         .unwrap();
-    let session_query =
-        "SELECT session_key,user_id,agent_id,workspace_id,created_at,last_activity FROM sessions";
-    let session_before =
-        sqlx::query_as::<_, (String, String, String, String, i64, i64)>(session_query)
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let session_query = "SELECT session_key,user_id,agent_id,workspace_id,created_at FROM sessions";
+    let session_before = sqlx::query_as::<_, (String, String, String, String, i64)>(session_query)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     assert_eq!(
-        sqlx::query_as::<_, (String, String, String, String, i64, i64)>(session_query)
+        sqlx::query_as::<_, (String, String, String, String, i64)>(session_query)
             .fetch_all(&pool)
             .await
             .unwrap(),
         session_before
     );
+    assert!(!table_columns(&pool, "sessions")
+        .await
+        .contains("last_activity"));
+    let activity: i64 = sqlx::query_scalar("SELECT json_extract(payload,'$.activity') FROM pending_handoffs WHERE kind='session' AND resource='old-session'").fetch_one(&pool).await.unwrap();
+    assert_eq!(activity, 20);
     let receipt:String=sqlx::query_scalar("SELECT request_id FROM agent_command_idempotency WHERE session_id='old-session' AND status='completed'").fetch_one(&pool).await.unwrap();
     assert_eq!(receipt, "old-request");
     let body: String = sqlx::query_scalar(

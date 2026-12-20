@@ -15,7 +15,7 @@ async fn profile_window_uses_the_configured_timezone() {
     let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
     let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     for (owner, id) in [("user-1", "offline"), ("other", "private")] {
-        sqlx::query("INSERT INTO sessions(session_key,agent_id,execution_node_id,workspace_id,user_id,source_type,source_provider,created_at,last_activity) VALUES(?,'agent','offline','ws',?,'http','http',1,1)").bind(id).bind(owner).execute(storage.pool()).await.unwrap();
+        sqlx::query("INSERT INTO sessions(session_key,agent_id,execution_node_id,workspace_id,user_id,source_type,source_provider,created_at) VALUES(?,'agent','offline','ws',?,'http','http',1)").bind(id).bind(owner).execute(storage.pool()).await.unwrap();
         sqlx::query("INSERT INTO profile_message_usage VALUES(?,'turn',2)")
             .bind(id)
             .execute(storage.pool())

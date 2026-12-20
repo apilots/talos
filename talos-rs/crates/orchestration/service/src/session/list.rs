@@ -39,7 +39,7 @@ impl SessionService {
                                 baseline: record.created_at,
                             })
                             .collect(),
-                        after_activity: after.as_ref().map_or(0, |c| c.last_activity),
+                        after_activity: after.as_ref().map_or(0, |c| c.timestamp),
                         after_id: after
                             .as_ref()
                             .map(|c| c.session_id.clone())

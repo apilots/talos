@@ -63,7 +63,7 @@ impl DreamMemoryMaintenance {
                 .last()
                 .filter(|_| more)
                 .map(|record| SessionPageCursor {
-                    last_activity: record.last_activity,
+                    timestamp: record.created_at,
                     session_id: record.id.clone(),
                 });
             for record in records {

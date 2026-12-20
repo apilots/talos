@@ -21,7 +21,7 @@ impl DatabaseAutomationStore {
     ) -> TalosResult<Option<String>> {
         let rows = self.storage.query(
             "SELECT session_key FROM sessions WHERE user_id=? AND execution_node_id=?
-            AND execution_architecture='worker' AND tree_root_session_id IS NULL AND session_key<>? ORDER BY last_activity DESC,session_key LIMIT 1",
+            AND execution_architecture='worker' AND tree_root_session_id IS NULL AND session_key<>? ORDER BY created_at DESC,session_key LIMIT 1",
             &[owner, node,excluded.unwrap_or_default()],
         ).await?;
         Ok(rows.first().and_then(|row| row.get_string("session_key")))

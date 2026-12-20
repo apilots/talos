@@ -118,7 +118,6 @@ impl DatabaseSessionStore {
             .opt_str("tree_root_session_id", record.tree_root_session_id.clone())
             .opt_str("thread_id", record.thread_id.clone())
             .num("created_at", record.created_at)
-            .num("last_activity", record.last_activity)
             .str("workspace_id", &record.workspace_id)
             .opt_str("project_id", record.project_id.clone());
         if workspace_owner != record.user_id {
@@ -351,7 +350,9 @@ impl SessionStore for DatabaseSessionStore {
         let mut sql = format!("SELECT {},COALESCE(workspace_user_id,user_id) AS namespace,history_generation FROM sessions", record::SESSION_COLUMNS);
         let mut params = Vec::new();
         append_session_filters(query, &mut sql, &mut params);
-        sql.push_str(" ORDER BY last_activity DESC, session_key ASC");
+        if query.limit.is_some() || query.offset.is_some() || query.after.is_some() {
+            sql.push_str(" ORDER BY created_at DESC, session_key ASC");
+        }
         if let Some(limit) = query.limit {
             sql.push_str(" LIMIT ?");
             params.push(limit.to_string());
@@ -515,9 +516,9 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
         }
     }
     if let Some(after) = &query.after {
-        clauses.push("(last_activity < ? OR (last_activity = ? AND session_key > ?))");
-        params.push(after.last_activity.to_string());
-        params.push(after.last_activity.to_string());
+        clauses.push("created_at <= ? AND (created_at < ? OR session_key > ?)");
+        params.push(after.timestamp.to_string());
+        params.push(after.timestamp.to_string());
         params.push(after.session_id.clone());
     }
     if !clauses.is_empty() {

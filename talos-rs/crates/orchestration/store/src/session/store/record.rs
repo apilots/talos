@@ -7,7 +7,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
 use talos_types::DEFAULT_SESSION_TITLE;
 
-pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, tree_root_session_id, user_id, source_type, source_provider, channel_id, thread_id, created_at, last_activity, workspace_id, project_id";
+pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, tree_root_session_id, user_id, source_type, source_provider, channel_id, thread_id, created_at, workspace_id, project_id";
 
 impl DatabaseSessionStore {
     #[cfg(test)]
@@ -34,6 +34,7 @@ impl DatabaseSessionStore {
             TalosError::internal("Session is missing its workspace binding.")
                 .context(format!("session '{id}' is missing its workspace binding"))
         })?;
+        let created_at = non_negative_i64_as(row, "created_at");
         Ok(SessionRecord {
             id,
             session_kind: row.enum_col("session_kind", "session kind")?,
@@ -48,8 +49,8 @@ impl DatabaseSessionStore {
             channel_id: row.opt_trimmed("channel_id"),
             thread_id: row.opt_trimmed("thread_id"),
             environment: None,
-            created_at: non_negative_i64_as(row, "created_at"),
-            last_activity: non_negative_i64_as(row, "last_activity"),
+            created_at,
+            last_activity: created_at,
             message_count: 0,
             latest_turn_seq: 0,
             usage: Default::default(),

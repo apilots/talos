@@ -171,7 +171,7 @@ async fn waiting_turn_prevents_deletion_and_failure_restores_worker_admission() 
         )
         .await
         .unwrap();
-    sqlx::query("INSERT INTO sessions(session_key,agent_id,workspace_id,user_id,source_type,source_provider,created_at,last_activity,execution_node_id) VALUES ('history','default','default','owner','http','http',1,1,?)")
+    sqlx::query("INSERT INTO sessions(session_key,agent_id,workspace_id,user_id,source_type,source_provider,created_at,execution_node_id) VALUES ('history','default','default','owner','http','http',1,?)")
         .bind(&auth.node_id).execute(storage.pool()).await.unwrap();
     let owner = Actor::regular("owner");
     let request = DeleteComputerRequest {

@@ -30,7 +30,7 @@ SELECT user_id,execution_node_id,'session',session_key,
  'activation',activation_turn_id,'call',activation_call_id,'pending',pending_turn_id,'cleared',cleared_at IS NOT NULL))
  FROM session_loops WHERE session_id=s.session_key AND NOT EXISTS(SELECT 1 FROM automation_routes r WHERE r.session_id=s.session_key AND r.imported=1)))
 FROM sessions s WHERE legacy_title NOT IN ('','Untitled Session') OR legacy_pinned<>0 OR current_directory IS NOT NULL
- OR environment_json<>'null' OR EXISTS(SELECT 1 FROM json_each(conf_json) WHERE value IS NOT NULL)
+ OR last_activity<>created_at OR environment_json<>'null' OR EXISTS(SELECT 1 FROM json_each(conf_json) WHERE value IS NOT NULL)
  OR message_count<>0 OR latest_turn_seq<>0 OR EXISTS(SELECT 1 FROM json_tree(usage_json) WHERE atom IS NOT NULL AND atom<>0)
  OR EXISTS(SELECT 1 FROM session_goals WHERE session_id=s.session_key)
  OR EXISTS(SELECT 1 FROM session_loops WHERE session_id=s.session_key)
