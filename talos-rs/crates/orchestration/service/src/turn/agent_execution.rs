@@ -418,6 +418,7 @@ impl AgentExecutionDriver {
         let execution = match self
             .coordinator
             .start(AgentRunParams {
+                session_input: None,
                 subagent_limit: None,
                 command: command.as_ref().map(command_identity),
                 automation_origin: None,

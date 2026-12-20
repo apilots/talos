@@ -87,7 +87,7 @@ impl SessionAutomationService {
                         goal_id: goal.id,
                         objective_revision: goal.objective_revision,
                     }),
-                    None,
+                    crate::agent::message_queue::LocalInputSource::Queue(None),
                 )
                 .await
         }

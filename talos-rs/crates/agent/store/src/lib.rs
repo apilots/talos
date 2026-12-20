@@ -6,8 +6,10 @@ mod sqlite_helpers;
 
 pub use execution::WorkerAutomationStore;
 pub use execution::{
-    ExecutionHistoryMessages, ExecutionTitleText, RecordRange, TurnLog, WorkerExecutionStore,
-    WorktreeOperationRecord, WorktreeRemoval, TURN_LOG_SCHEMA_VERSION,
+    ExecutionHistoryMessages, ExecutionTitleText, PrimarySessionEntry, PrimarySessionPage,
+    PrimarySessionState, RecordRange, SessionHistoryState, SessionListQuery, SessionPageCursor,
+    SessionScope, TurnLog, WorkerExecutionStore, WorktreeOperationRecord, WorktreeRemoval,
+    TURN_LOG_SCHEMA_VERSION,
 };
 
 #[cfg(feature = "test-support")]

@@ -55,6 +55,19 @@ actor can read child history, active turn and timeline under the parent's
 access checks. Child sessions remain outside ordinary session management
 and direct turn submission.
 
+## Session messages
+
+Use `session/send` or `POST /v1/sessions/{sessionId}/send` with `sessionId`,
+`clientRequestId` and a tagged `input`. A text input has `type: "text"` and
+`text`. A forward has `type: "forward"`, `turn` and `messageId`. Both Sessions
+must belong to the caller on the same Worker. Reuse the same request ID and
+payload after a lost response. The Worker returns the destination `messageId`
+and `turn` on acceptance. Completion is observed through the usual timeline.
+
+A completed Turn can include multiple `sessionInputs` in `session/history`.
+Each pairs its destination message ID with the original message ID and the
+roles of the author and sender. Source Session and account IDs stay private.
+
 ## Compatibility review
 
 Review affected callers and replay paths for changes to fields, defaults, errors,

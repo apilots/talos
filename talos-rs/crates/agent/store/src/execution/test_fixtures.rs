@@ -31,6 +31,7 @@ pub fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
 pub fn command() -> AgentExecutionCommand {
     AgentExecutionCommand::Input {
         params: Box::new(AgentInputParams {
+            session_input: None,
             command: None,
             agent_id: "agent".into(),
             identity: AgentTurnRef::new("session", "turn"),
@@ -63,6 +64,7 @@ pub fn history_supplement() -> (
         ClockRelation, ClockSegment, SessionHistorySupplement, TrajectoryPayload,
     };
     let mut supplement = SessionHistorySupplement {
+        session_inputs: vec![],
         identity: AgentTurnRef::new("session", "turn"),
         clock_segments: vec![ClockSegment {
             segment_id: "clock".into(),

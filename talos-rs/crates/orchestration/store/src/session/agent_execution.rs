@@ -243,6 +243,14 @@ pub trait AgentExecutionStore: Send + Sync {
         identities: &[AgentTurnRef],
     ) -> TalosResult<Vec<(AgentTurnRef, talos_types::AutomationInputOrigin)>>;
 
+    /// Read redacted send attribution for the returned history page.
+    async fn read_session_inputs(
+        &self,
+        _turns: &[AgentTurnRef],
+    ) -> TalosResult<Vec<(AgentTurnRef, Vec<talos_types::SessionHistoryInput>)>> {
+        Ok(Vec::new())
+    }
+
     /// Whether this existing execution-history owner supports private supplements.
     fn supports_history_supplements(&self) -> bool {
         false

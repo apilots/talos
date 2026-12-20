@@ -20,6 +20,7 @@ pub(crate) fn append_empty(
 ) -> TalosResult<SessionHistorySupplement> {
     append(
         SessionHistorySupplement {
+            session_inputs: vec![],
             identity: value.identity.clone(),
             clock_segments: vec![],
             requests: vec![],

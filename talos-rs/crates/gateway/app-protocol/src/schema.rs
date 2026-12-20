@@ -166,6 +166,7 @@ pub struct AppProtocolSchemaRoot {
     pub session_delete_response: talos_types::SessionDeleteResponse,
     pub session_close_response: talos_types::SessionCloseResponse,
     pub session_compact_response: talos_types::SessionCompactResponse,
+    pub session_send_response: talos_types::SessionSendResponse,
     pub session_clear_response: talos_types::SessionClearResponse,
     pub session_info: talos_types::SessionInfo,
     pub project_create_response: talos_types::ProjectCreateResponse,
@@ -265,6 +266,11 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::SessionCloseResponse>());
     output.push_str(&export::<talos_types::SessionCompactRequest>());
     output.push_str(&export::<talos_types::SessionCompactResponse>());
+    output.push_str(&export::<talos_types::SessionSendInput>());
+    output.push_str(&export::<talos_types::SessionSendRequest>());
+    output.push_str(&export::<talos_types::SessionSendResponse>());
+    output.push_str(&export::<talos_types::SessionHistoryInput>());
+    output.push_str(&export::<talos_types::SessionMessageAuthor>());
     output.push_str(&export::<talos_types::SessionClearRequest>());
     output.push_str(&export::<talos_types::SessionClearResponse>());
     output.push_str(&export::<talos_types::SessionForkRequest>());

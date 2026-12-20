@@ -2,6 +2,21 @@
 use super::*;
 
 impl AgentHarnessRpcAdapter {
+    pub(super) async fn serve_session_send(
+        &self,
+        request: pb::SessionSendRequest,
+    ) -> TalosResult<talos_types::SessionSendResponse> {
+        let auth = node_pb::decode_auth(request.auth)?;
+        self.execution.authorize(&auth)?;
+        let (context, peer, bind) = self.session_command(request.context, request.caller)?;
+        let command = agent_protocol::generated_pb_codecs::decode_session_send_request(
+            request.request.ok_or_else(invalid_request)?,
+        )?;
+        self.execution
+            .session_send(&auth, context, &peer, request.owner, command, bind)
+            .await
+    }
+
     pub(super) async fn serve_queue(
         &self,
         request: pb::MessageQueueRequest,

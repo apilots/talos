@@ -11,6 +11,13 @@ use crate::{
     automation_pb, connection_pb, desktop_pb, generated_pb_codecs, node_pb, LeaseValidity, NodeAuth,
 };
 
+#[test]
+fn session_send_rejects_missing_input() {
+    assert!(
+        generated_pb_codecs::decode_session_send_request(pb::SessionSendParams::default()).is_err()
+    );
+}
+
 fn test_invalid() -> TalosError {
     TalosError::new(ErrorCode::InvalidRequest, "invalid test payload")
 }

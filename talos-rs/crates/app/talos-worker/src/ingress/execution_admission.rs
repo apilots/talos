@@ -498,7 +498,8 @@ impl WorkerExecution {
             && params.intent != agent_protocol::AgentRunIntent::RespondUserAction
         {
             if let Some(current) = &prepared.reservation.execution {
-                self.refresh_automation_context(current).await?;
+                self.refresh_automation_context(current, /*idle_refresh*/ false)
+                    .await?;
             }
         }
         let execution = prepared.harness.start(params).await;

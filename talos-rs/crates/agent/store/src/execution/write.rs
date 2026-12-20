@@ -62,16 +62,29 @@ impl WorkerExecutionStore {
         {
             return Err(conflict());
         }
-        let exists: Option<String> = sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE session_id = ? AND generation = ? AND input_id = ?")
-            .bind(&session.session_id).bind(generation as i64).bind(&input_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
-        let request = encode(command)?;
-        if let Some(original) = exists {
-            return if decode::<AgentExecutionCommand>(&original)? == *command {
-                Err(conflict())
-            } else {
-                Err(TalosError::new(ErrorCode::IdempotencyConflict, "Worker command identity was already admitted with different input or configuration."))
-            };
+        let is_session_send = self
+            .validate_session_send(&mut tx, command, &session.session_id, generation, &input_id)
+            .await?;
+        if !is_session_send {
+            let exists: Option<String> = sqlx::query_scalar(
+                "SELECT request_json FROM turn_admissions
+                 WHERE session_id = ? AND generation = ? AND input_id = ?",
+            )
+            .bind(&session.session_id)
+            .bind(generation as i64)
+            .bind(&input_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            if let Some(original) = exists {
+                return if decode::<AgentExecutionCommand>(&original)? == *command {
+                    Err(conflict())
+                } else {
+                    Err(TalosError::new(ErrorCode::IdempotencyConflict, "Worker command identity was already admitted with different input or configuration."))
+                };
+            }
         }
+        let request = encode(command)?;
         if let AgentExecutionCommand::Run { params } = command {
             if let Some(origin) = &params.automation_origin {
                 super::automation::admit(&mut tx, &identity, origin).await?;
@@ -113,6 +126,18 @@ impl WorkerExecutionStore {
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
+        let event_activity = events
+            .iter()
+            .map(|event| event.occurred_at)
+            .max()
+            .unwrap_or(0);
+        let scope_context = match command {
+            AgentExecutionCommand::Run { params } => Some(&params.context),
+            AgentExecutionCommand::Compaction { context } => Some(context.as_ref()),
+            AgentExecutionCommand::Input { .. } => None,
+        };
+        update_session_scope_on_admit(&mut tx, &session.session_id, scope_context, event_activity)
+            .await?;
         self.commit_index(tx, lease).await
     }
 
@@ -400,6 +425,48 @@ impl WorkerExecutionStore {
         } else {
             1
         };
+        if !retire {
+            let binding_json: String =
+                sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_id = ?")
+                    .bind(&session.session_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+            if super::session_list::extract_stored_session_scope(&binding_json)?.is_none() {
+                if let Some(scope) = super::session_list::resolve_session_scope(
+                    &mut *tx,
+                    &session.session_id,
+                    &binding_json,
+                    generation as i64,
+                    None,
+                )
+                .await?
+                {
+                    sqlx::query("UPDATE sessions SET binding_json = json_set(binding_json, '$._execution_scope', json(?)) WHERE session_id = ?")
+                        .bind(encode(&scope)?)
+                        .bind(&session.session_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(database_error)?;
+                }
+            }
+            // Admissions disappear on clear. Keep only launch settings for ordinary
+            // primary Sessions. An empty generation leaves the prior settings intact.
+            if let Some(context) =
+                super::session_send::latest_context(&mut *tx, &session.session_id, generation)
+                    .await?
+            {
+                sqlx::query(
+                    "UPDATE sessions SET binding_json=json_set(binding_json, '$._cleared_context',
+                        json_remove(?, '$.session', '$.turn_id', '$.history_cursor', '$.model'))
+                     WHERE session_id=?
+                       AND NOT EXISTS (SELECT 1 FROM automation_sessions a WHERE a.session_id=sessions.session_id)
+                       AND NOT EXISTS (SELECT 1 FROM child_sessions c WHERE c.session_id=sessions.session_id)",
+                )
+                .bind(context).bind(&session.session_id)
+                .execute(&mut *tx).await.map_err(database_error)?;
+            }
+        }
         for table in [
             "agent_events",
             "turn_admissions",
@@ -427,6 +494,8 @@ impl WorkerExecutionStore {
             .map_err(database_error)?;
         }
         if retire {
+            sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._cleared_context') WHERE session_id=?")
+                .bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
             sqlx::query("DELETE FROM automation_sessions WHERE session_id=?")
                 .bind(&session.session_id)
                 .execute(&mut *tx)
@@ -537,14 +606,29 @@ async fn append(
             .unwrap_or_default();
         let history_supplement = if event.payload.is_terminal() {
             let stored:Option<String>=sqlx::query_scalar("SELECT supplement_json FROM session_history_supplements WHERE session_id=? AND generation=? AND turn_id=?").bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
-            stored
+            let mut capture = stored
                 .as_deref()
                 .map(decode::<SessionHistorySupplement>)
                 .transpose()?
                 .map(|mut capture| {
                     capture.payloads.clear();
                     capture
-                })
+                });
+            let inputs =
+                super::session_send::read_session_inputs(tx, &event.identity, generation).await?;
+            if !inputs.is_empty() {
+                capture
+                    .get_or_insert_with(|| SessionHistorySupplement {
+                        identity: event.identity.clone(),
+                        clock_segments: vec![],
+                        requests: vec![],
+                        tools: vec![],
+                        payloads: Default::default(),
+                        session_inputs: vec![],
+                    })
+                    .session_inputs = inputs;
+            }
+            capture
         } else {
             None
         };
@@ -626,5 +710,42 @@ async fn write_checkpoint(
     }
     sqlx::query("INSERT INTO turn_checkpoints(session_id,generation,turn_id,last_sequence,metrics_json) VALUES (?,?,?,?,?) ON CONFLICT(session_id,generation,turn_id) DO UPDATE SET last_sequence=excluded.last_sequence,metrics_json=excluded.metrics_json")
         .bind(&identity.session_id).bind(generation as i64).bind(&identity.turn_id).bind(checkpoint.last_sequence as i64).bind(encode(&checkpoint.metrics)?).execute(&mut **tx).await.map_err(database_error)?;
+    Ok(())
+}
+
+async fn update_session_scope_on_admit(
+    tx: &mut Transaction<'_, Sqlite>,
+    session_id: &str,
+    context: Option<&agent_protocol::AgentContext>,
+    event_activity: i64,
+) -> TalosResult<()> {
+    let binding_json: String =
+        sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_id = ?")
+            .bind(session_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(database_error)?;
+    let existing = super::session_list::extract_stored_session_scope(&binding_json)?;
+    let updated = match (existing, context) {
+        (Some(mut prev), _) => {
+            if event_activity <= prev.last_activity && context.is_none() {
+                return Ok(());
+            }
+            prev.last_activity = prev.last_activity.max(event_activity);
+            prev
+        }
+        (None, Some(ctx)) => super::session_list::StoredSessionScope {
+            tree_identity: ctx.tree_identity.clone(),
+            project_id: ctx.project_id.clone(),
+            last_activity: event_activity,
+        },
+        (None, None) => return Ok(()),
+    };
+    sqlx::query("UPDATE sessions SET binding_json = json_set(json_remove(binding_json, '$._cleared_context'), '$._execution_scope', json(?)) WHERE session_id = ?")
+        .bind(encode(&updated)?)
+        .bind(session_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(database_error)?;
     Ok(())
 }

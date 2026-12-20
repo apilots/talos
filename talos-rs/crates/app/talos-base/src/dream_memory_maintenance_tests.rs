@@ -804,6 +804,7 @@ async fn seed_worker_turn(
             &context,
             &agent_protocol::AgentExecutionCommand::Input {
                 params: Box::new(agent_protocol::AgentInputParams {
+                    session_input: None,
                     command: None,
                     agent_id: "dream-agent".into(),
                     identity,

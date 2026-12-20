@@ -666,6 +666,7 @@ async fn seed_worker_fixture(
     };
     let command = agent_protocol::AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            session_input: None,
             subagent_limit: None,
             command: None,
             automation_origin: None,

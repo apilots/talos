@@ -315,6 +315,12 @@ async fn terminal_trajectory_metadata_commits_with_cursor_and_replays_once() {
         }),
     );
     let supplement = SessionHistorySupplement {
+        session_inputs: vec![talos_types::SessionHistoryInput {
+            message_id: "message-1".into(),
+            original_message_id: "original".into(),
+            author: talos_types::SessionMessageAuthor::Agent,
+            sender: talos_types::SessionMessageAuthor::User,
+        }],
         identity: terminal.event.identity.clone(),
         clock_segments: vec![ClockSegment {
             segment_id: "execution-clock".into(),
@@ -333,6 +339,15 @@ async fn terminal_trajectory_metadata_commits_with_cursor_and_replays_once() {
         .await
         .unwrap();
     s.project_worker_events(params(events)).await.unwrap();
+    assert_eq!(
+        s.read_session_inputs(std::slice::from_ref(&supplement.identity))
+            .await
+            .unwrap(),
+        vec![(
+            supplement.identity.clone(),
+            supplement.session_inputs.clone()
+        )]
+    );
     assert_eq!(
         s.read_terminal_history_supplement(&supplement.identity)
             .await
@@ -362,6 +377,7 @@ async fn foreign_trajectory_metadata_rolls_back_the_whole_page() {
         }),
     );
     terminal.history_supplement = Some(SessionHistorySupplement {
+        session_inputs: vec![],
         identity: AgentTurnRef::new("foreign-session", "turn-1"),
         clock_segments: vec![],
         requests: vec![],
@@ -560,6 +576,7 @@ async fn overlap_rejects_changed_business_metadata_and_optional_provenance() {
         }),
     );
     terminal.history_supplement = Some(SessionHistorySupplement {
+        session_inputs: vec![],
         identity: terminal.event.identity.clone(),
         clock_segments: vec![],
         requests: vec![],

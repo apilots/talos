@@ -14,7 +14,7 @@ impl Drop for ResourceGuard {
     }
 }
 
-async fn waiting(execution: AgentRunExecution) -> talos_agent_api::AgentEvent {
+pub(super) async fn waiting(execution: AgentRunExecution) -> talos_agent_api::AgentEvent {
     let mut execution = execution;
     execution.admission.permit.consume().await.unwrap();
     while execution.events.recv().await.is_some() {}

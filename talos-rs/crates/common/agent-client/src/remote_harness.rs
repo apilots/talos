@@ -62,6 +62,44 @@ impl AgentHarness for RemoteAgentClient {
             }
         })
     }
+    fn session_send(
+        &self,
+        context: agent_protocol::AgentContext,
+        owner: String,
+        request: talos_types::SessionSendRequest,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionSendResponse>> {
+        use agent_protocol::generated_pb_codecs::{
+            decode_session_send_response, encode_session_send_request_infallible,
+        };
+        Box::pin(async move {
+            self.check_agent(&context.session.agent_id)?;
+            let caller = self.execution_caller(&context.session, None, context.project_id.clone());
+            let request = pb::SessionSendRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(caller),
+                context: Some(harness_pb::encode_context(context)?),
+                owner,
+                request: Some(encode_session_send_request_infallible(request)),
+            };
+            let wait = Duration::from_secs(30);
+            let response = rpc_response(
+                self.transport.session_send(rpc_request(request, wait)),
+                wait,
+            )
+            .await
+            .map_err(agent_protocol::AgentAdmissionUnconfirmed::wrap)?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::session_send_response::Result::Reply(reply) => {
+                    decode_session_send_response(reply)
+                }
+                pb::session_send_response::Result::Failure(error) => {
+                    Err(error_pb::decode_failure(error)?)
+                }
+            }
+        })
+    }
+
     fn automation(
         &self,
         context: agent_protocol::AgentContext,

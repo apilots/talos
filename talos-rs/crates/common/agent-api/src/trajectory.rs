@@ -351,6 +351,8 @@ pub enum TrajectoryPayloadEncoding {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionHistorySupplement {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session_inputs: Vec<talos_types::SessionHistoryInput>,
     pub identity: AgentTurnRef,
     pub clock_segments: Vec<ClockSegment>,
     pub requests: Vec<TrajectoryReadModelRequestResponse>,

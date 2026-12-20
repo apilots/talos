@@ -21,6 +21,7 @@ mod registration;
 mod resource_binding;
 mod resource_tools;
 mod rpc_host;
+mod session_tool;
 #[cfg(feature = "test-support")]
 pub use ingress::WorkerExecution;
 pub use ingress::{

@@ -26,29 +26,50 @@ impl WorkerExecutionStore {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<(AgentTurnRef, ActiveTurnState)>> {
-        let row: Option<(String, bool)> = sqlx::query_as(
-            "SELECT s.active_turn_id, c.waiting_sequence IS NOT NULL AND c.waiting_sequence = c.last_sequence
+        Ok(self
+            .active_turn_on(&self.pool, session_id)
+            .await?
+            .map(|(_, turn, state)| (turn, state)))
+    }
+
+    pub(super) async fn active_turn_on<'e>(
+        &self,
+        executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+        session_id: &str,
+    ) -> TalosResult<Option<(u64, AgentTurnRef, ActiveTurnState)>> {
+        let row: Option<(i64, String, bool)> = sqlx::query_as(
+            "SELECT s.generation, s.active_turn_id, c.waiting_sequence IS NOT NULL AND c.waiting_sequence = c.last_sequence
              FROM sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id AND c.generation=s.generation
              AND c.turn_id=s.active_turn_id WHERE s.session_id=? AND s.retired=0")
-            .bind(session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
-        Ok(row.map(|(id, waiting)| {
+            .bind(session_id).fetch_optional(executor).await.map_err(database_error)?;
+        Ok(row.map(|(generation, id, waiting)| {
             (
+                generation as u64,
                 AgentTurnRef::new(session_id, &id),
-                if self
-                    .cancellations
-                    .lock()
-                    .expect("Turn cancellation signals")
-                    .get(session_id)
-                    .is_some_and(|(turn, signal)| turn == &id && signal.is_requested())
-                {
-                    ActiveTurnState::Cancelling
-                } else if waiting {
-                    ActiveTurnState::WaitingForInput
-                } else {
-                    ActiveTurnState::Running
-                },
+                self.classify_active_turn(session_id, &id, waiting),
             )
         }))
+    }
+
+    pub(super) fn classify_active_turn(
+        &self,
+        session_id: &str,
+        id: &str,
+        waiting: bool,
+    ) -> ActiveTurnState {
+        if self
+            .cancellations
+            .lock()
+            .expect("Turn cancellation signals")
+            .get(session_id)
+            .is_some_and(|(turn, signal)| turn == id && signal.is_requested())
+        {
+            ActiveTurnState::Cancelling
+        } else if waiting {
+            ActiveTurnState::WaitingForInput
+        } else {
+            ActiveTurnState::Running
+        }
     }
 
     pub async fn turn_started_at(&self, identity: &AgentTurnRef) -> TalosResult<i64> {

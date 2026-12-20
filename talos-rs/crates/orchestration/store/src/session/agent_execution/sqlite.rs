@@ -131,6 +131,13 @@ impl AgentExecutionStore for DatabaseSessionStore {
         self.automation_store().input_origins(identities).await
     }
 
+    async fn read_session_inputs(
+        &self,
+        turns: &[AgentTurnRef],
+    ) -> TalosResult<Vec<(AgentTurnRef, Vec<talos_types::SessionHistoryInput>)>> {
+        super::supplement::read_session_inputs(self, turns).await
+    }
+
     fn supports_history_supplements(&self) -> bool {
         true
     }

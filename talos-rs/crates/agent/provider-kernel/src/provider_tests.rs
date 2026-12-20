@@ -275,6 +275,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
     let context = context(identity, temp_dir.path());
     let execution = harness
         .start(AgentRunParams {
+            session_input: None,
             subagent_limit: None,
             command: None,
             automation_origin: None,
@@ -303,6 +304,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
     });
     let admission = harness
         .submit_input(AgentInputParams {
+            session_input: None,
             command: None,
             agent_id: "agent-1".to_string(),
             identity: AgentTurnRef::new("session-1", "turn-1"),

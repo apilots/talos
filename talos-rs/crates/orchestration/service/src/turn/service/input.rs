@@ -90,6 +90,7 @@ impl TurnService {
                     self.execution
                         .admit_running_input(
                             AgentInputParams {
+                                session_input: None,
                                 command: None,
                                 agent_id: session.agent_id.clone(),
                                 identity: request.identity.clone(),

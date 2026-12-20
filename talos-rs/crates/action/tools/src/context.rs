@@ -105,6 +105,7 @@ pub struct ToolContext {
     kernel_config: Option<Arc<AgentKernelConfig>>,
     agent_control: Option<Arc<dyn AgentControl>>,
     automation_control: Option<Arc<dyn AutomationControl>>,
+    session_control: Option<Arc<dyn crate::SessionControl>>,
     worktree_control: Option<Arc<dyn crate::WorktreeControl>>,
     memory_reader: Option<Arc<dyn MemoryReader>>,
     image_store: Option<Arc<dyn crate::ToolImageStore>>,
@@ -208,6 +209,7 @@ impl ToolContext {
             kernel_config,
             agent_control: None,
             automation_control: None,
+            session_control: None,
             worktree_control: None,
             memory_reader: None,
             image_store: None,
@@ -272,6 +274,7 @@ impl ToolContext {
 
     option_accessors! {
         clone {
+            session_control => with_session_control : Arc<dyn crate::SessionControl>;
             worktree_control => with_worktree_control : Arc<dyn crate::WorktreeControl>;
             /// Attaches the application-owned child Session control port.
             agent_control => with_agent_control : Arc<dyn AgentControl>;

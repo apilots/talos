@@ -40,6 +40,7 @@ impl Capture {
     pub(crate) fn new(identity: AgentTurnRef, resumed: bool, node_id: Option<String>) -> Arc<Self> {
         Arc::new(Self {
             supplement: Mutex::new(SessionHistorySupplement {
+                session_inputs: vec![],
                 identity: identity.clone(),
                 clock_segments: vec![],
                 requests: vec![],
@@ -161,6 +162,7 @@ impl Capture {
     fn take(&self) -> Option<SessionHistorySupplement> {
         let mut stored = self.supplement.lock().ok()?;
         let mut supplement = SessionHistorySupplement {
+            session_inputs: vec![],
             identity: self.identity.clone(),
             clock_segments: vec![],
             requests: std::mem::take(&mut stored.requests),

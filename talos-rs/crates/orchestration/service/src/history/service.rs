@@ -249,11 +249,14 @@ impl SessionHistoryService {
                 .push(event);
         }
         let mut origins = self.event_service.read_input_origins(&identities).await?;
+        let mut inputs = self.event_service.read_session_inputs(&identities).await?;
         for turn in turns {
-            turn.automation_input = origins.remove(&(
+            let key = (
                 turn.identity.session_id.clone(),
                 turn.identity.turn_id.clone(),
-            ));
+            );
+            turn.automation_input = origins.remove(&key);
+            turn.session_inputs = inputs.remove(&key);
             let turn_notices = notices
                 .remove(&(
                     turn.identity.session_id.clone(),
@@ -294,6 +297,7 @@ impl SessionHistoryService {
             }
         };
         Ok(SessionHistoryTurn {
+            session_inputs: None,
             automation_input: None,
             identity: event.identity,
             result,

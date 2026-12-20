@@ -56,6 +56,12 @@ impl WorkerExecutionStore {
 
         let mut snapshot = self.pool.begin().await.map_err(database_error)?;
         let (generation, _) = Self::binding(&mut snapshot, source).await?;
+        let source_binding_json: String =
+            sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_id = ?")
+                .bind(&source.session_id)
+                .fetch_one(&mut *snapshot)
+                .await
+                .map_err(database_error)?;
         let boundary: Option<i64> = sqlx::query_scalar(
             "SELECT event_offset FROM agent_events
              WHERE session_id=? AND generation=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'
@@ -108,7 +114,21 @@ impl WorkerExecutionStore {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        let mut source_scope = super::super::session_list::resolve_session_scope(
+            &mut *snapshot,
+            &source.session_id,
+            &source_binding_json,
+            generation as i64,
+            Some(cutoff),
+        )
+        .await?;
         snapshot.commit().await.map_err(database_error)?;
+        if let (Some(scope), Some(last_range)) = (source_scope.as_mut(), events.last().copied()) {
+            let cutoff_event = self
+                .read_turn_event(&source.session_id, generation, last_range)
+                .await?;
+            scope.last_activity = cutoff_event.occurred_at;
+        }
 
         // Both Session gates are held, but no SQLite transaction spans Provider I/O.
         // A rejected native boundary must not publish a canonical child.
@@ -133,7 +153,10 @@ impl WorkerExecutionStore {
              VALUES (?,?,?,?,?)",
         )
         .bind(&target.session_id)
-        .bind(encode(target)?)
+        .bind(super::super::session_list::attach_stored_session_scope(
+            target,
+            source_scope.as_ref(),
+        )?)
         .bind(&source.session_id)
         .bind(turn)
         .bind(anchors.last().or_else(|| ranges.last()).copied().ok_or_else(conflict)?.end())

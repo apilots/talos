@@ -1,14 +1,16 @@
 # Agent Work and authorized Session communication
 
-**feat-067 · Draft · 2026-12-17** · [Baseline fe665b3](https://github.com/apilots/talos/commit/fe665b32028e0081b29c7415d1072d244ee53031) · [Registry](../REGISTRY.md)
+**feat-067 · Draft · 2026-12-17** · [Baseline 6c349f707](https://github.com/apilots/talos/commit/6c349f707) · [Registry](../REGISTRY.md)
 
-An Agent can delegate work, end its Turn, and later act on a result in the right conversation. The user can still ask unrelated questions, correct the objective or cancel while the other Agent works. No model polls for completion. The design below describes proposed behavior.
+**Current scope · #292.** The default Worker `session` Tool and authenticated client `session/send` share [direct admission](communication.md) on one machine, embedded or standalone. [S1–S5](recovery.md#verification-contract) define acceptance. Agent Work and its persistence are separate future work.
+
+In #295, an Agent can delegate work, end its Turn, and later act on a result in the right conversation. The user can still ask unrelated questions, correct the objective or cancel while the other Agent works. No model polls for completion. The design below describes proposed behavior.
 
 ## Ownership and delivery order
 
 | Issue | Owns | Dependency |
 | --- | --- | --- |
-| [#292 · Session communication](https://github.com/apilots/talos/issues/292) | Discover and read authorized Sessions, send to one existing Session, persist acceptance, recover admission and carry provenance | Extend `TalosService` using `SessionService`, `SessionHistoryService`, `ResourceAccessService` and `TurnService`. Can ship independently. |
+| [#292 · Session communication](https://github.com/apilots/talos/issues/292) | List, read and directly message ordinary primary Sessions on the same account and machine | Worker execution store and existing input and start operations. Ships independently. |
 | [#295 · Agent Work](https://github.com/apilots/talos/issues/295) | Bind independent work Sessions, delegate, decide completion, attribute events, apply outcome rules, report results and route approvals | Uses the Session operations from #292. Does not depend on model Tool availability or Swarm. |
 | [#279 · Swarm](https://github.com/apilots/talos/issues/279) | Team membership, coordination, board visibility, ownership, integration and independent verification | Parallel design. Integration consumes #295 work bindings, events and wake-ups over #292 delivery. |
 
@@ -17,49 +19,29 @@ An Agent can delegate work, end its Turn, and later act on a result in the right
 | Request | Use | Lifetime |
 | --- | --- | --- |
 | Ask in the current conversation or inspect another Session | Ordinary Turn or checked history read | A read produces no target Turn. |
-| Send a bounded input to an existing Session | #292 delivery | Ends at confirmed admission or final non-admission. |
+| Send a bounded input to an existing Session | #292 delivery | Returns on acceptance or reports failure after bounded attempts. |
 | Split the current Turn into child tasks | [SubagentService](../../talos-rs/crates/orchestration/service/src/subagent/service.rs) | The parent Turn owns the subtree. Its children inherit the Agent and environment. |
 | Keep pursuing a Session goal or run periodically | [Goal or Loop](../feat-053-session-goal-loop/design.md) | [`SessionAutomationService`](../../talos-rs/crates/orchestration/service/src/automation/goal_loop.rs) manages the Goal or Loop in that Session. |
 | Delegate an objective that outlives the calling Turn | #295 `WorkRecord` | The work ID survives multiple Turns. A return can be passive. |
 
 Only the last case needs an internal `WorkRecord`. It links an objective to the Agent and Session responsible for the result. A [`WorkOutcomeRule`](outcome-rules.md) can request a new Turn in the delegating Session when a particular outcome occurs. Session and Turn retain their [existing meanings](../../docs/architecture/DOMAIN_MODEL.md).
 
-Start with Agent A delegating to B during Turn A1. First verify that B can return a result after A1 ends without starting another Turn in A. Add a single authorized wake through the same delivery path. Multi-work aggregation is deferred. Configured jobs and external observations are a later integration milestone. The rest of the #292 Tool surface can proceed independently. Swarm owns team workflow.
+Start with Agent A delegating to B during Turn A1. First verify that B can return a result after A1 ends without starting another Turn in A. Add a single authorized wake through the same delivery path. Multi-work aggregation is deferred. Configured jobs and external observations are a later integration milestone. Swarm owns team workflow.
 
 ### Reading guide
 
 | Sub-spec | Questions and diagrams |
 | --- | --- |
-| [1 · Session communication](communication.md) | Who can read or send? Where do client requests, Tool calls and automatic follow-ups meet? How do busy Sessions and lost acknowledgements recover? |
+| [1 · Session communication](communication.md) | Who can read or send? How do both entry points handle active Turns and retries? |
 | [2 · Work triggers and lifecycle events](events.md) | Why did a Turn start? How does an Agent message differ from a rule that wakes the delegating Agent? |
 | [3 · Outcome rules and user decisions](outcome-rules.md) | How does A wake after its Turn ends? What if B needs approval or several Agents finish together? |
 | [4 · Persistence and acceptance](recovery.md) | Who commits each record? Which failure windows, permissions, causal loops and recovery cases must tests cover? |
 
-## Architecture
+## Future architecture for #295
 
-Implement Agent Work in `talos-service`. Expose it through the existing [`TalosService`](../../talos-rs/crates/orchestration/service/src/service/facade.rs) and add `AgentWorkService` as an internal service alongside `SubagentService`. The [Gateway](../../docs/architecture/ARCHITECTURE.md#boundary-ownership) authenticates client requests. The Worker executes Turns. This proposal adds no server process.
+The rest of this document describes Agent Work only. Any durable work intent, delayed wake or dedicated execution Session belongs to #295. Ordinary #292 sends never enter this workflow.
 
-```mermaid
-flowchart TD
-    UI["Client SDK"] --> Gateway["HTTP, App Server or embedded Gateway"]
-    Gateway --> API["TalosService"]
-    Tool["Kernel Tool in talos-worker"] --> Adapter["Tool control in talos-base"]
-    Adapter --> API
-    subgraph Service["talos-service"]
-        API --> Work["AgentWorkService (proposed)"]
-        API --> Comm["Session operations (#292)"]
-        Work -->|"Delegate or wake"| Comm
-        Comm --> Access["ResourceAccessService and operation checks"]
-        Access -->|"Read"| History["SessionHistoryService"]
-        Turn["TurnService"] -->|"Admission and settlement"| Work
-    end
-    Access -->|"Send"| Store["talos-store · pending delivery"]
-    Store --> Turn
-    Turn --> Coordinator["AgentCoordinator"]
-    Coordinator --> Harness["Worker · AgentHarness and AgentProvider"]
-    Harness --> Journal["WorkerExecutionStore"]
-    Journal -->|"Committed events via AgentCoordinator"| Turn
-```
+`AgentWorkService` would run inside `talos-service` behind `TalosService`. The Gateway authenticates clients and the Worker executes Turns.
 
 ### Where the code runs
 
@@ -95,7 +77,7 @@ Use the [Gateway manifest](../../talos-rs/crates/gateway/app-protocol/src/manife
 
 Every mutation takes `clientRequestId`. Except for create, require `workId` and `expectedRevision`. Return the saved result on an identical retry. Reject stale or conflicting writes. Only `revise` with `objective` changes the task and increments `objectiveRevision`. Changing an outcome action keeps the same objective. Request changes via `revise`. Keep [live Turn input](outcome-rules.md#two-different-kinds-of-waiting) on the existing Turn API.
 
-Register two Kernel Tools only when their respective control ports are injected. [`session`](communication.md#session-operations) owns list, read and send. `agent_work` owns list, read, create and objective revision. Outcome edits are client-only. Use the same typed arguments, deriving caller, source Session and request key from the invocation. The model cannot approve or delete work. No Tool accepts a trigger source, execution binding or authorization grant.
+Register two Kernel Tools only when their respective control ports are injected. [`session`](communication.md#discovery-and-history) owns list, search, read and send. `agent_work` owns list, read, create and objective revision. Outcome edits are client-only. Use the same typed arguments, deriving caller, source Session and request key from the invocation. The model cannot approve or delete work. No Tool accepts a trigger source, execution binding or authorization grant.
 
 Publish [`agentWork/changed`](../../talos-rs/crates/gateway/app-protocol/src/notifications.rs) with only `workId` through existing [`TimelineSubscription`](../../talos-rs/crates/orchestration/service/src/timeline/types.rs) streams for authorized source, execution and existing fixed Sessions. Deliver the same invalidation over HTTP Session events, App Server and embedded clients. Recheck visibility before delivery and on refresh. On open and reconnect, call `agentWork/list` by `AgentRef` even if the fixed Session has no row. An uncreated Session has no live subscription.
 

@@ -737,6 +737,21 @@ impl SessionService {
         result
     }
 
+    pub(crate) async fn send_to_worker(
+        &self,
+        record: &SessionRecord,
+        request: talos_types::SessionSendRequest,
+    ) -> TalosResult<talos_types::SessionSendResponse> {
+        let context = self
+            .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
+            .await?;
+        self.coordinator
+            .session_harness(&context.session)
+            .await?
+            .session_send(context, record.user_id.clone(), request)
+            .await
+    }
+
     async fn refresh_worker_binding(&self, record: &SessionRecord) -> TalosResult<()> {
         // Worker checks the actual idle boundary before changing the policy
         // retained by queued messages and autonomous Turns.

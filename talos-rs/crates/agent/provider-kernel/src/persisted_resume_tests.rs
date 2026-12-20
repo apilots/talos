@@ -153,6 +153,7 @@ async fn resume(
     );
     let mut execution = harness
         .start(AgentRunParams {
+            session_input: None,
             subagent_limit: None,
             command: None,
             automation_origin: None,
@@ -194,6 +195,7 @@ async fn persist_first_question(
     let initial_checkpoint = pipeline.checkpoint().await;
     let command = agent_protocol::AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            session_input: None,
             subagent_limit: None,
             command: None,
             automation_origin: None,

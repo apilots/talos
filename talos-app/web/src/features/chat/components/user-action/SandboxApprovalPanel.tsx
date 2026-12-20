@@ -4,6 +4,7 @@ import { ChevronUp, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/shared/ui/Button";
+import { SessionSendApprovalScope } from "./SessionSendApprovalScope";
 
 interface SandboxApprovalPanelProps {
   params: AppProtocol.SandboxApprovalParams;
@@ -69,6 +70,8 @@ export function SandboxApprovalPanel({
 function ApprovalScope({ params }: { params: AppProtocol.SandboxApprovalParams }) {
   const presentation = params.presentation;
   switch (presentation.type) {
+    case "sessionSend":
+      return <SessionSendApprovalScope presentation={presentation} />;
     case "command":
       return (
         <div className="overflow-x-auto rounded-xl border border-border/80 bg-background px-3.5 py-2.5 font-mono text-xs leading-5 text-ink">

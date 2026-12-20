@@ -165,6 +165,7 @@ async fn terminal_pages_preserve_utf8_raw_arguments_scope_and_immutable_position
     }];
     journal
         .append_supplement(SessionHistorySupplement {
+            session_inputs: vec![],
             identity: id.clone(),
             clock_segments: vec![],
             requests: vec![first, request(&id, 2)],

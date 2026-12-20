@@ -68,6 +68,10 @@ impl TuiApp {
                 KeyCode::Down | KeyCode::Char('j') if !action.is_editing_other() => {
                     action.move_selection(1)
                 }
+                KeyCode::PageUp => action.scroll_content(-1),
+                KeyCode::PageDown => action.scroll_content(1),
+                KeyCode::Home => action.scroll_content(i32::MIN),
+                KeyCode::End => action.scroll_content(i32::MAX),
                 KeyCode::Enter => self.submit_pending_user_action(),
                 KeyCode::Backspace => action.backspace(),
                 KeyCode::Char(value)

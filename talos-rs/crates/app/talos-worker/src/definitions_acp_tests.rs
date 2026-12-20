@@ -364,6 +364,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 input.blocks = vec![file];
                 let admission = harness
                     .submit_input(AgentInputParams {
+                        session_input: None,
                         command: None,
                         agent_id: id.into(),
                         identity: params.context.identity(),

@@ -102,6 +102,7 @@ async fn admit(f: &Fixture, origin: Option<AutomationTurnOrigin>) -> TalosResult
     };
     let command = AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            session_input: None,
             context: context(),
             input,
             automation_origin: origin,

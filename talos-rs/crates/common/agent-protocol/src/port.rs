@@ -70,6 +70,20 @@ pub trait AgentHarness: Send + Sync {
             ))
         })
     }
+    fn session_send(
+        &self,
+        _context: AgentContext,
+        _owner: String,
+        _request: talos_types::SessionSendRequest,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionSendResponse>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker Session send is unavailable.",
+            ))
+        })
+    }
+
     fn automation(
         &self,
         _context: AgentContext,

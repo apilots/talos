@@ -98,6 +98,7 @@ impl SessionHistoryReader for WorkerExecutionHistory {
                     _ => return Err(TalosError::internal("Worker terminal history is invalid.")),
                 };
                 let turn = SessionHistoryTurn {
+                    session_inputs: None,
                     automation_input,
                     identity: event.identity,
                     result: turn_result,

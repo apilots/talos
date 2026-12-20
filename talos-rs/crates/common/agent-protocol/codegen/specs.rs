@@ -367,6 +367,8 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("AutomationImport", "crate::AutomationImport", AUTO_INV, false, true),
     StructSpec::new("ImportedLoop", "crate::ImportedLoop", AUTO_INV, false, true),
     StructSpec::new("ImportedOrigin", "crate::ImportedOrigin", AUTO_INV, false, true).rules(&[("loop_decision", FieldRule::Opt)]),
+    StructSpec::new("SessionSendParams", "talos_types::SessionSendRequest", HARNESS_INV, false, true).named("session_send_request"),
+    StructSpec::new("SessionSendReply", "talos_types::SessionSendResponse", HARNESS_INV, false, true).named("session_send_response"),
     StructSpec::new("WorkerAutomationCommand", "crate::WorkerAutomationCommand", AUTO_INV, false, true),
     StructSpec::new("WorkerAutomationReply", "crate::WorkerAutomationReply", AUTO_INV, false, true).rules(&[("result", FieldRule::Opt),("list", FieldRule::Opt)]),
     StructSpec::new("AutomationListRequest", "talos_types::AutomationListRequest", AUTO_INV, false, true),
@@ -580,7 +582,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("AgentMessage", "talos_agent_api::AgentMessage", "crate::harness_pb::invalid", true, true),
     StructSpec::new("AgentCommandIdentity", "crate::AgentCommandIdentity", "crate::harness_pb::invalid", false, true).checks(None, Some("crate::harness_pb::run::validate_command")),
     StructSpec::new("InterruptParams", "crate::AgentInterruptParams", "crate::harness_pb::invalid", false, true).checks(None, Some("crate::harness_pb::run::validate_interrupt_params")),
-    StructSpec::new("InputParams", "crate::AgentInputParams", "crate::harness_pb::invalid", true, true).rules(&[("command", FieldRule::Opt)]).checks(None, Some("crate::harness_pb::run::validate_input_params")),
     StructSpec::new("TurnRef", "talos_types::AgentTurnRef", "crate::harness_pb::invalid", false, true).checks(None, Some("crate::harness_pb::context::validate_turn_ref")),
     StructSpec::new("TokenUsage", "talos_types::TokenUsage", "crate::harness_pb::invalid", false, false),
     StructSpec::new("ContextUsage", "talos_types::ContextUsage", "crate::harness_pb::invalid", false, false),
@@ -617,6 +618,10 @@ const LOOP_ID: VariantShape = VariantShape::Struct {
 pub const ONEOF_SPECS: &[OneofSpec] = &[
     OneofSpec::harness("queued_message_source", "QueuedMessageSource", "talos_types::QueuedMessageSource", &[
         ("loop_task", VariantShape::Struct { rename: Some("Loop"), rules: &[] }),
+    ]),
+    OneofSpec::harness("session_send_input", "SessionSendInput", "talos_types::SessionSendInput", &[
+        ("text", VariantShape::Named("text")),
+        ("forward", VariantShape::Struct { rename: None, rules: &[] }),
     ]),
     OneofSpec::harness("worker_automation_action", "WorkerAutomationAction", "crate::WorkerAutomationAction", &[]),
     OneofSpec::harness("automation_list_entry", "AutomationListEntry", "talos_types::AutomationListEntry", &[("goal",VariantShape::Named("goal")), ("loop_task",VariantShape::RenamedNamed("Loop","loop_task"))]),

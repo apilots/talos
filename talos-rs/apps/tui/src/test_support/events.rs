@@ -50,6 +50,7 @@ pub(crate) fn completed_history_response(
 ) -> SessionHistoryResponse {
     SessionHistoryResponse {
         data: vec![SessionHistoryTurn {
+            session_inputs: None,
             automation_input: None,
             preceding_notices: Vec::new(),
             notices: vec![],
