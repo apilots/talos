@@ -16,7 +16,7 @@ pub(crate) struct StoredSessionScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerSessionScope {
+pub struct SessionScope {
     pub user_id: String,
     pub session_id: Option<String>,
     pub title: Option<String>,
@@ -25,20 +25,20 @@ pub struct WorkerSessionScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerSessionPageCursor {
+pub struct SessionPageCursor {
     pub last_activity: i64,
     pub session_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerSessionListQuery {
-    pub scope: WorkerSessionScope,
-    pub after: Option<WorkerSessionPageCursor>,
+pub struct SessionListQuery {
+    pub scope: SessionScope,
+    pub after: Option<SessionPageCursor>,
     pub limit: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerPrimarySessionEntry {
+pub struct PrimarySessionEntry {
     pub session_id: String,
     pub title: String,
     pub has_active_turn: bool,
@@ -46,20 +46,20 @@ pub struct WorkerPrimarySessionEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerPrimarySessionPage {
-    pub entries: Vec<WorkerPrimarySessionEntry>,
+pub struct PrimarySessionPage {
+    pub entries: Vec<PrimarySessionEntry>,
     pub has_more: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerPrimarySessionState {
+pub struct PrimarySessionState {
     pub binding: AgentSessionContext,
     pub generation: u64,
     pub active_turn_state: Option<talos_agent_api::ActiveTurnState>,
     pub active_turn_id: Option<String>,
 }
 
-pub struct WorkerSessionHistoryState {
+pub struct SessionHistoryState {
     pub generation: u64,
     pub active_turn_id: Option<String>,
     pub completed_until: i64,
@@ -110,7 +110,7 @@ impl WorkerExecutionStore {
         &self,
         session_id: &str,
         user_id: &str,
-    ) -> TalosResult<Option<WorkerPrimarySessionState>> {
+    ) -> TalosResult<Option<PrimarySessionState>> {
         Ok(self
             .lookup_primary_session(session_id, user_id, /* include_history */ false)
             .await?
@@ -121,12 +121,12 @@ impl WorkerExecutionStore {
         &self,
         session_id: &str,
         user_id: &str,
-    ) -> TalosResult<WorkerSessionHistoryState> {
+    ) -> TalosResult<SessionHistoryState> {
         let (state, completed_until) = self
             .lookup_primary_session(session_id, user_id, /* include_history */ true)
             .await?
             .ok_or_else(TalosError::authorization_denied)?;
-        Ok(WorkerSessionHistoryState {
+        Ok(SessionHistoryState {
             generation: state.generation,
             active_turn_id: state.active_turn_id,
             completed_until,
@@ -138,7 +138,7 @@ impl WorkerExecutionStore {
         session_id: &str,
         user_id: &str,
         include_history: bool,
-    ) -> TalosResult<Option<(WorkerPrimarySessionState, i64)>> {
+    ) -> TalosResult<Option<(PrimarySessionState, i64)>> {
         if session_id.trim().is_empty() || user_id.trim().is_empty() {
             return Err(TalosError::authorization_denied());
         }
@@ -181,7 +181,7 @@ impl WorkerExecutionStore {
             .zip(waiting)
             .map(|(id, waiting)| self.classify_active_turn(session_id, id, waiting));
         Ok(Some((
-            WorkerPrimarySessionState {
+            PrimarySessionState {
                 binding,
                 generation: generation as u64,
                 active_turn_id,
@@ -218,8 +218,8 @@ impl WorkerExecutionStore {
 
     pub async fn list_primary_sessions(
         &self,
-        query: &WorkerSessionListQuery,
-    ) -> TalosResult<WorkerPrimarySessionPage> {
+        query: &SessionListQuery,
+    ) -> TalosResult<PrimarySessionPage> {
         let scope = &query.scope;
         if scope.user_id.trim().is_empty()
             || [&scope.project_id, &scope.session_id, &scope.title]
@@ -306,7 +306,7 @@ impl WorkerExecutionStore {
             .into_iter()
             .take(limit)
             .map(
-                |(session_id, has_active_turn, last_activity, title)| WorkerPrimarySessionEntry {
+                |(session_id, has_active_turn, last_activity, title)| PrimarySessionEntry {
                     title,
                     session_id,
                     has_active_turn,
@@ -314,7 +314,7 @@ impl WorkerExecutionStore {
                 },
             )
             .collect();
-        Ok(WorkerPrimarySessionPage { entries, has_more })
+        Ok(PrimarySessionPage { entries, has_more })
     }
 }
 

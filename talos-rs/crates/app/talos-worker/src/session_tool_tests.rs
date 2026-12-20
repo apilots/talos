@@ -67,7 +67,7 @@ async fn setup(path: &std::path::Path) -> (Arc<WorkerExecutionStore>, ToolRegist
     let store = Arc::new(WorkerExecutionStore::open(path).await.unwrap());
     let registry = ToolRegistry::new();
     talos_tools::register_core_local_tools(&registry);
-    registry.set_session_control(Arc::new(WorkerSessionToolControl::for_test(store.clone())));
+    registry.set_session_control(Arc::new(SessionToolControl::for_test(store.clone())));
     (store, registry)
 }
 

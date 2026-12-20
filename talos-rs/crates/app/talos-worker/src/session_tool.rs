@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use talos_agent_store::{
-    WorkerExecutionStore, WorkerPrimarySessionState, WorkerSessionListQuery,
-    WorkerSessionPageCursor, WorkerSessionScope,
+    PrimarySessionState, SessionListQuery, SessionPageCursor, SessionScope, WorkerExecutionStore,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_tools::tools::session::{
@@ -21,13 +20,13 @@ const DEFAULT_SESSION_LIST_LIMIT: usize = 50;
 const MAX_SESSION_LIST_LIMIT: usize = 100;
 const CURSOR_VERSION: u8 = 1;
 
-pub(crate) struct WorkerSessionToolControl {
+pub(crate) struct SessionToolControl {
     pub(crate) store: Arc<WorkerExecutionStore>,
     pub(crate) bindings: crate::resource_binding::ResourceBindings,
 }
 
 #[cfg(test)]
-impl WorkerSessionToolControl {
+impl SessionToolControl {
     pub(crate) fn for_test(store: Arc<WorkerExecutionStore>) -> Self {
         Self {
             bindings: crate::resource_binding::ResourceBindings::new(Arc::new(
@@ -38,7 +37,7 @@ impl WorkerSessionToolControl {
     }
 }
 
-impl SessionControl for WorkerSessionToolControl {
+impl SessionControl for SessionToolControl {
     fn send<'a>(
         &'a self,
         request: talos_types::SessionToolSendRequest,
@@ -71,7 +70,7 @@ async fn running_caller(
     store: &WorkerExecutionStore,
     caller: &talos_types::AgentCaller,
     user_id: &str,
-) -> TalosResult<WorkerPrimarySessionState> {
+) -> TalosResult<PrimarySessionState> {
     if caller.session_id.trim().is_empty()
         || caller.turn_id.trim().is_empty()
         || caller.agent_id.trim().is_empty()
@@ -131,8 +130,8 @@ async fn list_sessions(
         .transpose()?;
 
     let page = store
-        .list_primary_sessions(&WorkerSessionListQuery {
-            scope: WorkerSessionScope {
+        .list_primary_sessions(&SessionListQuery {
+            scope: SessionScope {
                 user_id: request.user_id,
                 project_id: request.requested_project_id,
                 session_id: request.requested_session_id,
@@ -221,7 +220,7 @@ fn encode_cursor(scope_hash: &str, last_activity: i64, session_id: &str) -> Talo
     Ok(URL_SAFE_NO_PAD.encode(payload))
 }
 
-fn decode_cursor(raw: &str, expected_scope_hash: &str) -> TalosResult<WorkerSessionPageCursor> {
+fn decode_cursor(raw: &str, expected_scope_hash: &str) -> TalosResult<SessionPageCursor> {
     let invalid = || {
         TalosError::new(
             ErrorCode::InvalidCursor,
@@ -240,7 +239,7 @@ fn decode_cursor(raw: &str, expected_scope_hash: &str) -> TalosResult<WorkerSess
     {
         return Err(invalid());
     }
-    Ok(WorkerSessionPageCursor {
+    Ok(SessionPageCursor {
         last_activity: payload.last_activity,
         session_id: payload.session_id,
     })

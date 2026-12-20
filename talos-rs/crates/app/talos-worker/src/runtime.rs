@@ -245,12 +245,10 @@ impl TalosWorker {
 
         let resource_bindings =
             crate::resource_binding::ResourceBindings::new(local_history.clone());
-        tool_registry.set_session_control(Arc::new(
-            crate::session_tool::WorkerSessionToolControl {
-                store: execution_store.clone(),
-                bindings: resource_bindings.clone(),
-            },
-        ));
+        tool_registry.set_session_control(Arc::new(crate::session_tool::SessionToolControl {
+            store: execution_store.clone(),
+            bindings: resource_bindings.clone(),
+        }));
         let definition_factory = crate::definition_factory::DefinitionFactory {
             provider_env,
             config: active_config.clone(),

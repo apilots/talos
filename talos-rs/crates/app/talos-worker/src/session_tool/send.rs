@@ -7,7 +7,7 @@ use agent_protocol::{AgentContext, AgentInputParams, NodeAuth, SessionInputOrigi
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 use talos_agent_api::ActiveTurnState;
-use talos_agent_store::{WorkerExecutionStore, WorkerPrimarySessionState};
+use talos_agent_store::{PrimarySessionState, WorkerExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
     AgentTurnRef, AgentUserContent, AgentUserInput, SandboxApprovalDecision, SessionHistoryInput,
@@ -153,7 +153,7 @@ impl PreparedSend {
     async fn recheck(
         &self,
         store: &WorkerExecutionStore,
-    ) -> TalosResult<Option<WorkerPrimarySessionState>> {
+    ) -> TalosResult<Option<PrimarySessionState>> {
         let origin = &self.origin;
         let target = store
             .primary_session_state(&origin.target_session_id, &self.owner)
@@ -180,7 +180,7 @@ impl PreparedSend {
     }
 }
 
-impl super::WorkerSessionToolControl {
+impl super::SessionToolControl {
     pub(super) async fn send_local(
         &self,
         request: SessionToolSendRequest,

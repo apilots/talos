@@ -59,9 +59,9 @@ async fn start(
     binding
 }
 
-fn project_query() -> WorkerSessionListQuery {
-    WorkerSessionListQuery {
-        scope: WorkerSessionScope {
+fn project_query() -> SessionListQuery {
+    SessionListQuery {
+        scope: SessionScope {
             user_id: "alice".into(),
             session_id: None,
             title: None,
@@ -89,14 +89,14 @@ async fn filters_before_paging_and_breaks_activity_ties_by_id() {
         assert_eq!(page.has_more, more);
         assert_eq!(
             page.entries,
-            [WorkerPrimarySessionEntry {
+            [PrimarySessionEntry {
                 session_id: id.into(),
                 title: DEFAULT_SESSION_TITLE.into(),
                 last_activity: activity,
                 has_active_turn: true
             }]
         );
-        query.after = Some(WorkerSessionPageCursor {
+        query.after = Some(SessionPageCursor {
             last_activity: activity,
             session_id: id.into(),
         });
