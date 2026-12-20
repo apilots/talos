@@ -35,6 +35,7 @@ fn turn_request(key: &str, mode: Option<UserPermissionMode>) -> StartTurnRequest
 }
 
 async fn wait_idle(runtime: &TalosApplicationRuntime) {
+    let owner = runtime.worker_rpc.as_ref().unwrap().session_owner();
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let state = runtime
@@ -48,7 +49,11 @@ async fn wait_idle(runtime: &TalosApplicationRuntime) {
                 )
                 .await;
             if let Ok(state) = state {
-                if state.active_turn_id.is_none() {
+                // The journal commits the terminal event before the Worker drops
+                // its admission reservation and finally releases its Session lease.
+                if state.active_turn_id.is_none()
+                    && owner.pin("policy-target").unwrap().can_reconcile()
+                {
                     break;
                 }
             }
