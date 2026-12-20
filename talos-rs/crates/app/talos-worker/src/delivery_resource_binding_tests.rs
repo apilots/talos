@@ -105,7 +105,7 @@ async fn local_delivery_binding_skips_resolvers_validates_context_and_denies_pro
         .unwrap()
         .is_code(ErrorCode::Conflict));
 
-    let resources = resolve(&context).unwrap().unwrap();
+    let resources = resolve(&context).unwrap();
     // Empty attachment slice succeeds for text-only Kernel deliveries without product callback.
     assert!(resources
         .attachment_reader
@@ -196,6 +196,6 @@ async fn local_delivery_binding_skips_resolvers_validates_context_and_denies_pro
         .is_code(ErrorCode::ServiceUnavailable));
 
     drop(guard);
-    assert!(resolve(&context).unwrap().is_none());
+    assert!(matches!(resolve(&context),Err(e) if e.is_code(ErrorCode::PermissionDenied)));
     assert_eq!(resolver_calls.load(Ordering::SeqCst), 0);
 }

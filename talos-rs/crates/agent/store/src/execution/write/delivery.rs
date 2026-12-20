@@ -11,9 +11,7 @@ use super::super::delivery::canonical::{
     verify_prepared_run_params,
 };
 use super::super::delivery::reconciliation::SELECT_ADMISSION_ROW;
-use super::super::delivery::scheduling::{
-    has_pending_delivery_in_tx, is_automatic_admission_blocked_in_tx, is_fifo_head_in_tx,
-};
+use super::super::delivery::scheduling::{has_pending_delivery_in_tx, is_fifo_head_in_tx};
 use super::super::{conflict, database_error, decode, WorkerExecutionStore};
 
 impl WorkerExecutionStore {
@@ -83,9 +81,7 @@ impl WorkerExecutionStore {
             params,
         )
         .await?;
-        if is_automatic_admission_blocked_in_tx(&mut tx, &session.session_id, generation).await?
-            || !is_fifo_head_in_tx(&mut tx, &session.session_id, generation, delivery_id).await?
-        {
+        if !is_fifo_head_in_tx(&mut tx, &session.session_id, generation, delivery_id).await? {
             return Err(conflict());
         }
         tx.commit().await.map_err(database_error)?;
@@ -142,9 +138,7 @@ pub(super) async fn validate_run_delivery_admission(
         }
         validate_delivery_reservation(store, tx, session, generation, turn_id, delivery_id, params)
             .await?;
-        if is_automatic_admission_blocked_in_tx(tx, &session.session_id, generation).await?
-            || !is_fifo_head_in_tx(tx, &session.session_id, generation, delivery_id).await?
-        {
+        if !is_fifo_head_in_tx(tx, &session.session_id, generation, delivery_id).await? {
             return Err(conflict());
         }
     } else {
@@ -162,8 +156,7 @@ pub(super) async fn validate_run_delivery_admission(
             ));
         }
         if params.automation_origin.is_some()
-            && (is_automatic_admission_blocked_in_tx(tx, &session.session_id, generation).await?
-                || has_pending_delivery_in_tx(tx, &session.session_id, generation).await?)
+            && has_pending_delivery_in_tx(tx, &session.session_id, generation).await?
         {
             return Err(conflict());
         }

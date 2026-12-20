@@ -1,9 +1,7 @@
-//! Worker-local busy Session delivery scheduler and per-owner OS lease lifecycle.
+//! Worker-local busy Session delivery scheduler.
 
-mod owner_leases;
 mod scan;
 
-pub(crate) use owner_leases::QueueOwnerLeases;
 pub(crate) use scan::{
     SessionDeliveryDrainState, SessionDeliveryDrainTask, DELIVERY_DRAIN_INTERVAL,
 };

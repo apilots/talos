@@ -10,7 +10,6 @@ use super::canonical::{
 use super::reconciliation::{
     load_or_reconcile_committed_in_tx, mark_rejected_in_tx, ReconciledDeliveryRow,
 };
-use super::scheduling::is_automatic_admission_blocked_in_tx;
 use super::types::{
     WorkerDeliveryContextResolution, WorkerDeliveryPreparationOutcome,
     WorkerDeliveryPreparedSubmission,
@@ -182,13 +181,11 @@ impl WorkerExecutionStore {
                 ),
             };
 
-        // 6. Target busy and User priority/hold/unresolved owner checks
+        // 6. Recheck target activity and handoff readiness
         // (must run after deterministic invalidation checks so stale/revoked heads settle Rejected).
         if target_session.active_turn_id.is_some()
             || session_has_active_turn
             || !session_handoff_ready
-            || is_automatic_admission_blocked_in_tx(&mut tx, &row.target_session_id, target_gen)
-                .await?
         {
             tx.commit().await.map_err(database_error)?;
             return Ok(WorkerDeliveryPreparationOutcome::Pending(

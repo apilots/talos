@@ -16,6 +16,7 @@ struct BoundResources {
     invocation_id: String,
     node_id: String,
     product: TalosWorkerResources,
+    delivery: bool,
 }
 
 struct InvocationHistory {
@@ -99,25 +100,39 @@ impl ResourceBindings {
                 tool_executor: Arc::new(ResourceTools {
                     registry: tools.clone(),
                     images: resources.product.tool_image_store,
-                    control: Some({
-                        Arc::new(crate::agent::subagent::SubagentService {
-                            store: bindings.history.0.clone(),
-                            session: context.clone(),
-                            execution: bindings
-                                .host
-                                .get()
-                                .cloned()
-                                .map(|host| (host, resources.auth.clone())),
-                        }) as Arc<dyn talos_tools::AgentControl>
-                    }),
-                    automation: bindings.host.get().map(|host| {
-                        Arc::new(crate::agent::automation::ModelControl {
-                            host: host.clone(),
-                            auth: resources.auth,
-                            session: context.clone(),
-                            owner: resources.product.session_owner,
-                        }) as Arc<dyn talos_tools::AutomationControl>
-                    }),
+                    control: if resources.delivery {
+                        Some(Arc::new(
+                            crate::delivery_resource_binding::UnavailableProductResources,
+                        ))
+                    } else {
+                        Some({
+                            Arc::new(crate::agent::subagent::SubagentService {
+                                store: bindings.history.0.clone(),
+                                session: context.clone(),
+                                execution: bindings
+                                    .host
+                                    .get()
+                                    .cloned()
+                                    .map(|host| (host, resources.auth.clone())),
+                            }) as Arc<dyn talos_tools::AgentControl>
+                        })
+                    },
+                    automation: if resources.delivery {
+                        Some(
+                            Arc::new(crate::delivery_resource_binding::UnavailableProductResources)
+                                as Arc<dyn talos_tools::AutomationControl>,
+                        )
+                    } else {
+                        bindings.host.get().map(|host| {
+                            Arc::new(crate::agent::automation::ModelControl {
+                                host: host.clone(),
+                                auth: resources.auth,
+                                session: context.clone(),
+                                owner: resources.product.session_owner,
+                            })
+                                as Arc<dyn talos_tools::AutomationControl>
+                        })
+                    },
                 }),
             })
         })
@@ -196,20 +211,21 @@ impl ResourceBindings {
         self.install(auth, child, product)
     }
 
-    pub(crate) fn insert_bound(
-        &self,
-        auth: &NodeAuth,
-        context: &AgentSessionContext,
-        resources: TalosWorkerResources,
-    ) -> TalosResult<Box<dyn Send>> {
-        self.install(auth, context, resources)
-    }
-
     fn install(
         &self,
         auth: &NodeAuth,
         context: &AgentSessionContext,
         resources: TalosWorkerResources,
+    ) -> TalosResult<Box<dyn Send>> {
+        self.insert_bound(auth, context, resources, false)
+    }
+
+    pub(crate) fn insert_bound(
+        &self,
+        auth: &NodeAuth,
+        context: &AgentSessionContext,
+        resources: TalosWorkerResources,
+        delivery: bool,
     ) -> TalosResult<Box<dyn Send>> {
         let key = (context.agent_id.clone(), context.session_id.clone());
         let id = uuid::Uuid::new_v4().to_string();
@@ -227,6 +243,7 @@ impl ResourceBindings {
                 node_id: auth.node_id.clone(),
                 auth: auth.clone(),
                 product: resources,
+                delivery,
             },
         );
         Ok(Box::new(ResourceGuard {

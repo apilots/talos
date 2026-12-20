@@ -189,8 +189,7 @@ fn worker_resources() -> TalosWorkerResources {
     TalosWorkerResources {
         attachment_reader: Arc::new(UnusedFiles),
         tool_image_store: Arc::new(UnusedFiles),
-        agent_control: None,
-        automation_control: None,
+        session_owner: None,
     }
 }
 

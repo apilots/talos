@@ -230,23 +230,13 @@ pub(crate) async fn build_application_runtime_with_policy(
             config.talos_paths().talos_home,
         ))?;
     service.set_coordinator_id(host_id.as_str().into());
-    let session_loop_service = if let Some(rpc) = &worker_rpc {
-        if let Some(worker) = &worker {
-            service.set_embedded_session_delivery_port(Arc::new(EmbeddedWorkerDeliveryPort(
-                worker.clone(),
-            )));
-        }
+    let loop_scan_enabled = if let Some(rpc) = &worker_rpc {
         service.set_session_owner(rpc.session_owner());
         rpc.set_automation_scan_scope(session_ownership.scan_scope);
         service.set_session_scan_scope(session_ownership.scan_scope);
-        if let Err(error) = service.reconcile_session_queue_owner().await {
-            talos_logging::report_error(&error);
-        }
-        Some(Arc::downgrade(&service))
-    } else if node_type == talos_types::NodeType::Managed {
-        Some(Arc::downgrade(&service))
+        service.background_scan_enabled()
     } else {
-        None
+        node_type == talos_types::NodeType::Managed
     };
     service.install_session_automation(session_store_impl.automation_store())?;
     let stores = Arc::new(super::application_host::ApplicationStores {
@@ -333,7 +323,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         config.automation.dream_memory_maintenance.clone(),
         talos_config::parse_timezone(&config.timezone)?,
         initial_paused,
-        session_loop_service,
+        loop_scan_enabled.then(|| Arc::downgrade(&service)),
     )
     .await?;
 
@@ -657,124 +647,6 @@ pub(crate) async fn build_product_runtime(
         auth_service,
         gateway,
     })
-}
-
-/// Direct in-process adapter connecting `TalosService` to its cohosted embedded `TalosWorker`.
-struct EmbeddedWorkerDeliveryPort(TalosWorker);
-
-impl talos_service::EmbeddedSessionDeliveryPort for EmbeddedWorkerDeliveryPort {
-    fn claim_session_queue_owner<'a>(
-        &'a self,
-        owner_id: &'a str,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<u64>> {
-        Box::pin(async move { self.0.claim_session_queue_owner(owner_id).await })
-    }
-
-    fn publish_session_queue_priority<'a>(
-        &'a self,
-        update: agent_protocol::SessionQueuePriorityUpdate,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
-        Box::pin(async move { self.0.publish_session_queue_priority(update).await })
-    }
-
-    fn reconcile_session_queue_owner<'a>(
-        &'a self,
-        reconcile: agent_protocol::SessionQueueOwnerReconcile,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
-        Box::pin(async move { self.0.reconcile_session_queue_owner(reconcile).await })
-    }
-
-    fn release_session_queue_owner<'a>(
-        &'a self,
-        owner_id: &'a str,
-        owner_epoch: u64,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
-        Box::pin(async move {
-            self.0
-                .release_session_queue_owner(owner_id, owner_epoch)
-                .await
-        })
-    }
-
-    fn has_pending_session_delivery<'a>(
-        &'a self,
-        session_id: &'a str,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<bool>> {
-        Box::pin(async move { self.0.has_pending_session_delivery(session_id).await })
-    }
-
-    fn try_acquire_session_delivery_gate(
-        &self,
-        session_id: &str,
-    ) -> Option<talos_service::EmbeddedSessionDeliveryGuard> {
-        self.0.try_acquire_session_delivery_gate(session_id)
-    }
-
-    fn acquire_session_delivery_gate<'a>(
-        &'a self,
-        session_id: &'a str,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, talos_service::EmbeddedSessionDeliveryGuard>
-    {
-        Box::pin(async move { self.0.acquire_session_delivery_gate(session_id).await })
-    }
-
-    fn set_delivery_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
-        self.0.set_delivery_scan_scope(scope);
-    }
-
-    fn select_delivery_scan_session(&self, session_id: &str) {
-        self.0.select_delivery_scan_session(session_id);
-    }
-
-    fn invalidate_delivery_policy<'a>(
-        &'a self,
-        session_id: &'a str,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
-        Box::pin(async move { self.0.invalidate_delivery_policy(session_id).await })
-    }
-
-    fn publish_delivery_policy<'a>(
-        &'a self,
-        context: &'a agent_protocol::AgentContext,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<()>> {
-        Box::pin(async move { self.0.publish_delivery_policy(context).await })
-    }
-
-    fn replay_client_delivery<'a>(
-        &'a self,
-        user_id: &'a str,
-        request: talos_types::SessionSendRequest,
-    ) -> talos_service::EmbeddedDeliveryFuture<
-        'a,
-        TalosResult<Option<talos_types::SessionSendResponse>>,
-    > {
-        Box::pin(async move { self.0.replay_client_delivery(user_id, request).await })
-    }
-
-    fn reserve_client_delivery<'a>(
-        &'a self,
-        user_id: &'a str,
-        request: talos_types::SessionSendRequest,
-        context: &'a agent_protocol::AgentContext,
-    ) -> talos_service::EmbeddedDeliveryFuture<'a, TalosResult<talos_types::SessionSendResponse>>
-    {
-        Box::pin(async move {
-            self.0
-                .reserve_client_delivery(user_id, request, context)
-                .await
-        })
-    }
-
-    fn read_delivery_attribution<'a>(
-        &'a self,
-        delivery_id: &'a str,
-        user_id: &'a str,
-    ) -> talos_service::EmbeddedDeliveryFuture<
-        'a,
-        TalosResult<Option<talos_service::EmbeddedDeliveryAttribution>>,
-    > {
-        Box::pin(async move { self.0.read_delivery_attribution(delivery_id, user_id).await })
-    }
 }
 
 #[cfg(test)]

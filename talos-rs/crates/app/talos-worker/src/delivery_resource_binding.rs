@@ -18,11 +18,11 @@ impl ResourceBindings {
         if context != expected {
             return Err(TalosError::authorization_denied());
         }
-        self.insert_bound(auth, context, restricted_local_resources())
+        self.insert_bound(auth, context, restricted_local_resources(), true)
     }
 }
 
-struct UnavailableProductResources;
+pub(crate) struct UnavailableProductResources;
 
 fn unavailable_product_capability(message: &'static str) -> TalosError {
     TalosError::new(ErrorCode::ServiceUnavailable, message)
@@ -157,8 +157,7 @@ fn restricted_local_resources() -> TalosWorkerResources {
     TalosWorkerResources {
         attachment_reader: unavailable.clone(),
         tool_image_store: unavailable.clone(),
-        agent_control: Some(unavailable.clone()),
-        automation_control: Some(unavailable),
+        session_owner: None,
     }
 }
 

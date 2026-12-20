@@ -49,7 +49,6 @@ pub struct TalosWorker {
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
     pub(crate) delivery_admission: Arc<crate::session_delivery::DeliveryAdmissionRuntime>,
     pub(crate) delivery_drain: Arc<crate::session_delivery_drain::SessionDeliveryDrainState>,
-    pub(crate) queue_owner_leases: Arc<crate::session_delivery_drain::QueueOwnerLeases>,
 }
 
 impl TalosWorker {
@@ -123,13 +122,6 @@ impl TalosWorker {
         delivery_scan_scope: agent_protocol::SessionScanScope,
     ) -> TalosResult<Self> {
         let (execution_namespace, execution_store) = startup.initialize().await?;
-        let queue_owner_leases = Arc::new(crate::session_delivery_drain::QueueOwnerLeases::new(
-            config
-                .talos_paths()
-                .data_dir
-                .join("worker")
-                .join("queue-owners"),
-        ));
         let worktrees = Arc::new(crate::workspace::WorkerWorktreeService::new(
             execution_store.clone(),
             config.talos_paths().talos_home.clone(),
@@ -360,7 +352,6 @@ impl TalosWorker {
             execution_boundary,
             delivery_admission,
             delivery_drain: delivery_drain.clone(),
-            queue_owner_leases,
             background_tasks,
             system_info,
             resource_bindings,
@@ -552,7 +543,6 @@ impl TalosWorker {
     /// Embedded hosts must call this before releasing Plugin resources or the data directory.
     pub async fn shutdown_background_tasks(&self) -> TalosResult<()> {
         self.delivery_drain.begin_stop();
-        self.queue_owner_leases.release_all();
         self.background_tasks.shutdown().await
     }
 }

@@ -1,8 +1,5 @@
 use super::*;
-use agent_protocol::{
-    AgentContext, AgentExecutionCommand, AgentRunIntent, AgentRunParams,
-    SessionQueueOwnerReconcile, SessionQueuePriorityEntry, SessionQueuePriorityUpdate,
-};
+use agent_protocol::{AgentContext, AgentExecutionCommand, AgentRunIntent, AgentRunParams};
 use talos_types::AutomationTurnOrigin;
 
 fn prepared_ctx() -> WorkerDeliveryPreparedContext {
@@ -91,6 +88,24 @@ async fn priority_order_enforced_in_admit_transaction_including_after_async_prep
     let (_dir, store) = open_store().await;
     let target = seed_primary(&store, "target-prio", "agent-a", "t-seed", true).await;
 
+    let store = std::sync::Arc::new(store);
+    let automation = crate::WorkerAutomationStore::new(store.clone());
+    let AgentExecutionCommand::Run { params } =
+        run_command_with_origin(&target, "setup", "setup", "setup", None)
+    else {
+        unreachable!()
+    };
+    automation
+        .register_session("alice", &params.context, false, "local")
+        .await
+        .unwrap();
+    let mut goal = crate::execution::automation::tests::goal("goal-1");
+    goal.session_id.clone_from(&target.session_id);
+    let mut task = crate::execution::automation::tests::task();
+    task.id = "loop-1".into();
+    task.session_id.clone_from(&target.session_id);
+    automation.create_loop(&task).await.unwrap();
+
     // 1. Reserve two deliveries D1, D2 in FIFO order.
     let d1 = store
         .reserve_delivery(
@@ -150,6 +165,10 @@ async fn priority_order_enforced_in_admit_transaction_including_after_async_prep
             },
         ),
     ] {
+        if matches!(origin, AutomationTurnOrigin::Goal { .. }) {
+            automation.clear_loop(&task).await.unwrap();
+            automation.create_goal(&goal, None).await.unwrap();
+        }
         let cmd = run_command_with_origin(
             &target,
             turn_id,
@@ -173,41 +192,7 @@ async fn priority_order_enforced_in_admit_transaction_including_after_async_prep
         assert_eq!(err.error_code(), ErrorCode::Conflict);
     }
 
-    // 3. Claim Worker-allocated epoch and publish User priority marker -> blocks D1 preparation AND admission!
-    let owner1_epoch = store.claim_session_queue_owner("owner-1").await.unwrap();
-    let unblocked = store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "target-prio".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: owner1_epoch,
-            revision: 1,
-            pending_user_count: 1,
-            queue_held: false,
-        })
-        .await
-        .unwrap();
-    assert!(!unblocked);
-    assert_eq!(
-        store
-            .session_queue_priority_state("target-prio", "owner-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .pending_user_count,
-        1
-    );
-
-    let d1_blocked = store
-        .prepare_delivery_admission(&d1.delivery_id, "alice", true, false, Ok(prepared_ctx()))
-        .await
-        .unwrap();
-    assert!(matches!(
-        d1_blocked,
-        WorkerDeliveryPreparationOutcome::Pending(_)
-    ));
-
-    // User turn itself is NOT blocked by the User priority marker or pending deliveries!
+    // A pending delivery never blocks a User Turn.
     let user_cmd = run_command_with_origin(&target, "t-user", "msg-user", "human wins", None);
     let AgentExecutionCommand::Run { params } = &user_cmd else {
         unreachable!()
@@ -223,21 +208,6 @@ async fn priority_order_enforced_in_admit_transaction_including_after_async_prep
         .await
         .unwrap();
     finish_turn(&store, &target, "t-user", 3, vec![]).await;
-
-    // 4. Release User priority -> D1 prepares Ready and admits cleanly!
-    let unblocked = store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "target-prio".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: owner1_epoch,
-            revision: 2,
-            pending_user_count: 0,
-            queue_held: false,
-        })
-        .await
-        .unwrap();
-    assert!(unblocked);
 
     let WorkerDeliveryPreparationOutcome::Ready(prep_d1) = store
         .prepare_delivery_admission(&d1.delivery_id, "alice", true, false, Ok(prepared_ctx()))
@@ -262,7 +232,7 @@ async fn priority_order_enforced_in_admit_transaction_including_after_async_prep
         .unwrap();
     finish_turn(&store, &target, &prep_d1.turn_id, 3, vec![]).await;
 
-    // 5. Now D2 is FIFO head -> admits cleanly!
+    // The previously prepared D2 is now the FIFO head.
     store
         .admit(
             &target,
@@ -274,7 +244,7 @@ async fn priority_order_enforced_in_admit_transaction_including_after_async_prep
         .unwrap();
     finish_turn(&store, &target, &prep_d2.turn_id, 3, vec![]).await;
 
-    // 6. With no pending deliveries and no User priority, Goal now admits cleanly!
+    // The same active Goal can run once the queue drains.
     let goal_cmd = run_command_with_origin(
         &target,
         "t-goal-ok",
@@ -298,271 +268,6 @@ async fn priority_order_enforced_in_admit_transaction_including_after_async_prep
         )
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn owner_epoch_unresolved_fail_closed_and_reconnect_reconciles_abandoned_markers() {
-    let (_dir, store) = open_store().await;
-    seed_primary(&store, "sess-a", "agent-a", "t-seed-a", true).await;
-    seed_primary(&store, "sess-b", "agent-a", "t-seed-b", true).await;
-
-    let d1 = store
-        .reserve_delivery(
-            &client_text_request("alice", "req-a", "sess-a", "delivery a"),
-            WorkerDeliveryLimits::default(),
-        )
-        .await
-        .unwrap();
-    let d2 = store
-        .reserve_delivery(
-            &client_text_request("alice", "req-b", "sess-b", "delivery b"),
-            WorkerDeliveryLimits::default(),
-        )
-        .await
-        .unwrap();
-
-    // Owner 1 claims epoch and publishes hold on sess-a and user priority on sess-b.
-    let epoch1 = store.claim_session_queue_owner("owner-1").await.unwrap();
-    store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "sess-a".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch1,
-            revision: 1,
-            pending_user_count: 0,
-            queue_held: true,
-        })
-        .await
-        .unwrap();
-    store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "sess-b".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch1,
-            revision: 2,
-            pending_user_count: 2,
-            queue_held: false,
-        })
-        .await
-        .unwrap();
-
-    // Unclaimed owner cannot publish.
-    let err = store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "sess-a".into(),
-            generation: 0,
-            owner_id: "owner-unclaimed".into(),
-            owner_epoch: 1,
-            revision: 1,
-            pending_user_count: 0,
-            queue_held: false,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::Conflict);
-
-    // Stale revision under the same epoch cannot clear a newer priority!
-    let err = store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "sess-b".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch1,
-            revision: 1,
-            pending_user_count: 0,
-            queue_held: false,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::Conflict);
-    assert_eq!(
-        store
-            .session_queue_priority_state("sess-b", "owner-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .pending_user_count,
-        2
-    );
-
-    // Disconnect -> fail-closed unresolved blocks automatic admission.
-    store.mark_queue_owner_unresolved("owner-1").await.unwrap();
-    assert!(matches!(
-        store
-            .prepare_delivery_admission(&d1.delivery_id, "alice", true, false, Ok(prepared_ctx()))
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Pending(_)
-    ));
-    // Publishing without reconciling while unresolved fails.
-    let err = store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "sess-a".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch1,
-            revision: 3,
-            pending_user_count: 0,
-            queue_held: false,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::Conflict);
-
-    // Owner 1 reconnects: claims a strictly higher durable monotonic epoch from Worker.
-    let epoch2 = store.claim_session_queue_owner("owner-1").await.unwrap();
-    assert!(epoch2 > epoch1);
-
-    // Stale epoch reconciliation is rejected.
-    let err = store
-        .reconcile_session_queue_owner(&SessionQueueOwnerReconcile {
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch1,
-            revision: 1,
-            entries: vec![],
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::Conflict);
-
-    // Real owner reconciles at epoch2: sess-a's hold is abandoned (absent), sess-b still has 1 user msg.
-    let unblocked = store
-        .reconcile_session_queue_owner(&SessionQueueOwnerReconcile {
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch2,
-            revision: 1,
-            entries: vec![SessionQueuePriorityEntry {
-                session_id: "sess-b".into(),
-                generation: 0,
-                pending_user_count: 1,
-                queue_held: false,
-            }],
-        })
-        .await
-        .unwrap();
-    assert_eq!(unblocked, vec!["sess-a".to_owned()]);
-
-    // Stale release with old epoch1 is rejected and does NOT clear epoch2 markers!
-    let err = store
-        .release_session_queue_owner("owner-1", epoch1)
-        .await
-        .unwrap_err();
-    assert_eq!(err.error_code(), ErrorCode::Conflict);
-
-    // sess-a is now unblocked (Ready); sess-b remains blocked (Pending).
-    assert!(matches!(
-        store
-            .prepare_delivery_admission(&d1.delivery_id, "alice", true, false, Ok(prepared_ctx()))
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
-    assert!(matches!(
-        store
-            .prepare_delivery_admission(&d2.delivery_id, "alice", true, false, Ok(prepared_ctx()))
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Pending(_)
-    ));
-}
-
-#[tokio::test]
-async fn multi_owner_reconcile_and_release_preserve_unrelated_live_priorities_and_monotonic_restart(
-) {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("execution.sqlite");
-    let store = WorkerExecutionStore::open(&db_path).await.unwrap();
-    seed_primary(&store, "sess-1", "agent-a", "t-1", true).await;
-    seed_primary(&store, "sess-2", "agent-a", "t-2", true).await;
-
-    let d1 = store
-        .reserve_delivery(
-            &client_text_request("alice", "req-1", "sess-1", "d1"),
-            WorkerDeliveryLimits::default(),
-        )
-        .await
-        .unwrap();
-
-    // Owner A (live personal process 1) holds User priority on sess-1.
-    let epoch_a = store.claim_session_queue_owner("personal-a").await.unwrap();
-    store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "sess-1".into(),
-            generation: 0,
-            owner_id: "personal-a".into(),
-            owner_epoch: epoch_a,
-            revision: 1,
-            pending_user_count: 1,
-            queue_held: false,
-        })
-        .await
-        .unwrap();
-
-    // Owner B (live personal process 2) claims its own epoch and reconciles an empty snapshot.
-    let epoch_b = store.claim_session_queue_owner("personal-b").await.unwrap();
-    assert!(epoch_b > epoch_a);
-    let unblocked = store
-        .reconcile_session_queue_owner(&SessionQueueOwnerReconcile {
-            owner_id: "personal-b".into(),
-            owner_epoch: epoch_b,
-            revision: 1,
-            entries: vec![],
-        })
-        .await
-        .unwrap();
-    assert!(unblocked.is_empty());
-
-    // Owner A's live priority on sess-1 MUST still block d1!
-    assert!(matches!(
-        store
-            .prepare_delivery_admission(&d1.delivery_id, "alice", true, false, Ok(prepared_ctx()))
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Pending(_)
-    ));
-
-    // Owner B releasing cleanly MUST NOT clear Owner A's priority on sess-1!
-    let unblocked = store
-        .release_session_queue_owner("personal-b", epoch_b)
-        .await
-        .unwrap();
-    assert!(unblocked.is_empty());
-    assert!(matches!(
-        store
-            .prepare_delivery_admission(&d1.delivery_id, "alice", true, false, Ok(prepared_ctx()))
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Pending(_)
-    ));
-
-    // Stable owner restart across store reopen + exclusive maintenance clear keeps monotonic epoch!
-    drop(store);
-    let reopened = WorkerExecutionStore::open(&db_path).await.unwrap();
-    reopened.clear_abandoned_queue_owners().await.unwrap();
-    let epoch_a_restarted = reopened
-        .claim_session_queue_owner("personal-a")
-        .await
-        .unwrap();
-    assert!(epoch_a_restarted > epoch_b);
-    reopened
-        .reconcile_session_queue_owner(&SessionQueueOwnerReconcile {
-            owner_id: "personal-a".into(),
-            owner_epoch: epoch_a_restarted,
-            revision: 1,
-            entries: vec![],
-        })
-        .await
-        .unwrap();
-    // Now sess-1 is unblocked after clean restart!
-    assert!(matches!(
-        reopened
-            .prepare_delivery_admission(&d1.delivery_id, "alice", true, false, Ok(prepared_ctx()))
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
 }
 
 #[tokio::test]
@@ -606,72 +311,6 @@ async fn bounded_pending_delivery_head_scan_paginates_without_starvation() {
         .unwrap();
     assert_eq!(page3.len(), 1);
     assert_eq!(page3[0].target_session_id, "s-5");
-}
-
-#[tokio::test]
-async fn unresolved_owner_blocks_only_its_own_sessions_without_wedging_unrelated_sessions() {
-    let (_dir, store) = open_store().await;
-    seed_primary(&store, "sess-owned", "agent-a", "t-owned", true).await;
-    seed_primary(&store, "sess-other", "agent-a", "t-other", true).await;
-
-    let d_owned = store
-        .reserve_delivery(
-            &client_text_request("alice", "req-owned", "sess-owned", "owned"),
-            WorkerDeliveryLimits::default(),
-        )
-        .await
-        .unwrap();
-    let d_other = store
-        .reserve_delivery(
-            &client_text_request("alice", "req-other", "sess-other", "other"),
-            WorkerDeliveryLimits::default(),
-        )
-        .await
-        .unwrap();
-
-    let epoch = store.claim_session_queue_owner("owner-1").await.unwrap();
-    store
-        .publish_session_queue_priority(&SessionQueuePriorityUpdate {
-            session_id: "sess-owned".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch,
-            revision: 1,
-            pending_user_count: 1,
-            queue_held: false,
-        })
-        .await
-        .unwrap();
-    store.mark_queue_owner_unresolved("owner-1").await.unwrap();
-
-    // Owner-1's recorded session remains fail-closed Pending.
-    assert!(matches!(
-        store
-            .prepare_delivery_admission(
-                &d_owned.delivery_id,
-                "alice",
-                true,
-                false,
-                Ok(prepared_ctx()),
-            )
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Pending(_)
-    ));
-    // Unrelated session has no row from owner-1 and is NOT globally wedged.
-    assert!(matches!(
-        store
-            .prepare_delivery_admission(
-                &d_other.delivery_id,
-                "alice",
-                true,
-                false,
-                Ok(prepared_ctx()),
-            )
-            .await
-            .unwrap(),
-        WorkerDeliveryPreparationOutcome::Ready(_)
-    ));
 }
 
 #[tokio::test]

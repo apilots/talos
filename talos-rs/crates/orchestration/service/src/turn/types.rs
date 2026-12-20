@@ -7,7 +7,6 @@ pub(crate) struct PreparedTurnSubmission {
     pub request_id: String,
     pub turn_id: String,
     pub message_id: String,
-    pub delivery_input: Option<String>,
     pub command: Option<CommandLease>,
 }
 

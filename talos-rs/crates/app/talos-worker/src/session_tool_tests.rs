@@ -764,8 +764,7 @@ async fn isolated_talos_worker_wires_session_tool_without_callbacks() {
         TalosWorkerResources {
             attachment_reader: Arc::new(UnusedFiles),
             tool_image_store: Arc::new(UnusedFiles),
-            agent_control: None,
-            automation_control: None,
+            session_owner: None,
         },
     )
     .await

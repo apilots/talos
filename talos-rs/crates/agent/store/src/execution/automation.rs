@@ -222,5 +222,5 @@ fn conflict() -> TalosError {
 pub(super) use definitions::admit;
 mod receipts;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 pub(super) use receipts::missing_registration;

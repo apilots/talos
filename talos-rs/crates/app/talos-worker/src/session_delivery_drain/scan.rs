@@ -13,8 +13,6 @@ use talos_error::{ErrorCode, TalosResult};
 use crate::session_delivery::DeliveryAdmissionRuntime;
 use crate::{TalosWorker, WorkerAdmitDeliveryRequest};
 
-use super::owner_leases::{prune_all_dead_queue_owners, QueueOwnerLeases};
-
 const DEFAULT_MAX_SESSIONS_PER_SCAN: usize = 32;
 const DEFAULT_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
 const DEFAULT_MAX_BACKOFF: Duration = Duration::from_secs(5);
@@ -274,7 +272,6 @@ pub(crate) struct SessionDeliveryDrainTask {
     admission: Weak<DeliveryAdmissionRuntime>,
     execution_boundary: Weak<Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
     delivery_drain: Weak<SessionDeliveryDrainState>,
-    queue_owner_leases: Weak<QueueOwnerLeases>,
 }
 
 impl SessionDeliveryDrainTask {
@@ -283,7 +280,6 @@ impl SessionDeliveryDrainTask {
             admission: Arc::downgrade(&worker.delivery_admission),
             execution_boundary: Arc::downgrade(&worker.execution_boundary),
             delivery_drain: Arc::downgrade(&worker.delivery_drain),
-            queue_owner_leases: Arc::downgrade(&worker.queue_owner_leases),
         }
     }
 }
@@ -293,11 +289,10 @@ impl talos_guard_task::GuardTask for SessionDeliveryDrainTask {
         if context.is_cancelled() {
             return Ok(());
         }
-        let (Some(admission), Some(execution_boundary), Some(delivery_drain), Some(owner_leases)) = (
+        let (Some(admission), Some(execution_boundary), Some(delivery_drain)) = (
             self.admission.upgrade(),
             self.execution_boundary.upgrade(),
             self.delivery_drain.upgrade(),
-            self.queue_owner_leases.upgrade(),
         ) else {
             return Ok(());
         };
@@ -308,7 +303,6 @@ impl talos_guard_task::GuardTask for SessionDeliveryDrainTask {
             &admission,
             &execution_boundary,
             &delivery_drain,
-            &owner_leases,
             delivery_drain.max_sessions_per_scan(),
         )
         .await
@@ -338,7 +332,6 @@ impl TalosWorker {
             &self.delivery_admission,
             &self.execution_boundary,
             &self.delivery_drain,
-            &self.queue_owner_leases,
             self.delivery_drain.max_sessions_per_scan(),
         )
         .await
@@ -349,7 +342,6 @@ pub(super) async fn drain_pending_deliveries_inner(
     runtime: &DeliveryAdmissionRuntime,
     execution_boundary: &Arc<Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
     delivery_drain: &SessionDeliveryDrainState,
-    owner_leases: &QueueOwnerLeases,
     max_sessions: usize,
 ) -> TalosResult<usize> {
     if delivery_drain.is_stopping() || max_sessions == 0 {
@@ -364,10 +356,6 @@ pub(super) async fn drain_pending_deliveries_inner(
     }) else {
         return Ok(0);
     };
-
-    // Prune crashed sibling queue owners via local OS liveness proof even when no pending
-    // deliveries exist (e.g. a dead sibling blocking only Loop/Goal).
-    let _ = prune_all_dead_queue_owners(runtime, delivery_drain, owner_leases).await?;
 
     let (scope, selected) = delivery_drain.scan_policy_snapshot();
     if scope == SessionScanScope::Disabled {
@@ -487,13 +475,7 @@ pub(super) async fn drain_pending_deliveries_inner(
                     delivery_drain.notify_session_ready(&session_id);
                 }
                 WorkerDeliveryReceiptStatus::Pending => {
-                    let unblocked =
-                        prune_all_dead_queue_owners(runtime, delivery_drain, owner_leases).await?;
-                    if unblocked.iter().any(|id| id == &session_id) {
-                        delivery_drain.notify_session_ready(&session_id);
-                    } else {
-                        delivery_drain.record_backoff(&session_id, now);
-                    }
+                    delivery_drain.record_backoff(&session_id, now);
                 }
             },
             Err(error) => {

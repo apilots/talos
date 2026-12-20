@@ -207,6 +207,7 @@ impl SubagentService {
                     intent: AgentRunIntent::Start,
                     command: None,
                     automation_origin: None,
+                    delivery_input: None,
                 },
                 binder,
             )

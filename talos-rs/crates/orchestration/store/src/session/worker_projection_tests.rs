@@ -733,12 +733,10 @@ async fn delivery_input_projects_internal_identity_separately_and_rejects_misuse
     // 1. Old/no-origin Turn leaves delivery_input absent.
     let ordinary = completed();
     let ordinary_commit = s.project_worker_events(params(ordinary)).await.unwrap();
-    assert!(ordinary_commit.delivery_message_ids.is_empty());
     s.complete_worker_settlement(&ordinary_commit.cursor)
         .await
         .unwrap();
 
-    // 2. Delivery Turn projects internal delivery_input and marks delivery_message_ids.
     let mut delivery_started = fact(20, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
     delivery_started.event.identity.turn_id = "turn-delivery".into();
     let mut delivery_msg = fact(
@@ -769,7 +767,6 @@ async fn delivery_input_projects_internal_identity_separately_and_rejects_misuse
     let mut page = params(delivery_events[..2].to_vec());
     page.after_cursor = Some(ordinary_commit.cursor.clone());
     let running_commit = s.project_worker_events(page).await.unwrap();
-    assert!(running_commit.delivery_message_ids.contains("delivery-1"));
 
     let ordinary_turn = AgentTurnRef::new("session-1", "turn-1");
     let delivery_turn = AgentTurnRef::new("session-1", "turn-delivery");
@@ -1004,136 +1001,4 @@ async fn delivery_input_rejects_non_initial_sequence_in_projection_and_restore()
     fork_page.session_id = "session-fork-seq".into();
     let err = s.project_worker_events(fork_page).await.unwrap_err();
     assert!(err.is_code(ErrorCode::Conflict));
-}
-
-#[tokio::test]
-async fn fork_projection_omits_imported_prefix_from_queue_ack_message_ids() {
-    let (s, _dir) = store().await;
-    let mut child = test_session_record("session-fork-ack");
-    s.insert_session_with_fork_boundary(&child, &child.user_id, 25)
-        .await
-        .unwrap();
-    child.id = "session-fork-ack".into();
-
-    // Imported Turn 1 (ordinary) and Turn 2 (delivery) at offsets <= 25.
-    let mut t1_s = fact(5, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
-    t1_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-imp-1");
-    t1_s.cursor.session_id = "session-fork-ack".into();
-    let mut t1_m = fact(
-        10,
-        2,
-        AgentEventPayload::MessageCompleted(AgentMessage {
-            message_id: "imported-ordinary".into(),
-            turn_id: "turn-imp-1".into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![],
-            created_at: 10,
-            completed_at: Some(10),
-        }),
-    );
-    t1_m.event.identity = t1_s.event.identity.clone();
-    t1_m.cursor.session_id = "session-fork-ack".into();
-    let mut t1_d = fact(
-        15,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    );
-    t1_d.event.identity = t1_s.event.identity.clone();
-    t1_d.cursor.session_id = "session-fork-ack".into();
-
-    let mut t2_s = fact(18, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
-    t2_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-imp-2");
-    t2_s.cursor.session_id = "session-fork-ack".into();
-    let mut t2_m = fact(
-        20,
-        2,
-        AgentEventPayload::MessageCompleted(AgentMessage {
-            message_id: "imported-delivery".into(),
-            turn_id: "turn-imp-2".into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![],
-            created_at: 11,
-            completed_at: Some(11),
-        }),
-    );
-    t2_m.event.identity = t2_s.event.identity.clone();
-    t2_m.cursor.session_id = "session-fork-ack".into();
-    t2_m.delivery_input = Some("imported-delivery".into());
-    let mut t2_d = fact(
-        25,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    );
-    t2_d.event.identity = t2_s.event.identity.clone();
-    t2_d.cursor.session_id = "session-fork-ack".into();
-
-    let mut imported_page = params(vec![t1_s, t1_m, t1_d, t2_s, t2_m, t2_d]);
-    imported_page.session_id = "session-fork-ack".into();
-    let imported_commit = s.project_worker_events(imported_page).await.unwrap();
-    assert!(
-        imported_commit.queue_ack_message_ids.is_empty(),
-        "imported fork prefix must never queue-ack any message: {:?}",
-        imported_commit.queue_ack_message_ids
-    );
-
-    // Live Turn 3 (ordinary) and Turn 4 (delivery) after fork_cutoff = 25.
-    let mut t3_s = fact(30, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
-    t3_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-live-3");
-    t3_s.cursor.session_id = "session-fork-ack".into();
-    let mut t3_m = fact(
-        35,
-        2,
-        AgentEventPayload::MessageCompleted(AgentMessage {
-            message_id: "live-ordinary".into(),
-            turn_id: "turn-live-3".into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![],
-            created_at: 12,
-            completed_at: Some(12),
-        }),
-    );
-    t3_m.event.identity = t3_s.event.identity.clone();
-    t3_m.cursor.session_id = "session-fork-ack".into();
-    let mut t3_d = fact(
-        40,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    );
-    t3_d.event.identity = t3_s.event.identity.clone();
-    t3_d.cursor.session_id = "session-fork-ack".into();
-
-    let mut t4_s = fact(45, 1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
-    t4_s.event.identity = AgentTurnRef::new("session-fork-ack", "turn-live-4");
-    t4_s.cursor.session_id = "session-fork-ack".into();
-    let mut t4_m = fact(
-        50,
-        2,
-        AgentEventPayload::MessageCompleted(AgentMessage {
-            message_id: "live-delivery".into(),
-            turn_id: "turn-live-4".into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![],
-            created_at: 13,
-            completed_at: Some(13),
-        }),
-    );
-    t4_m.event.identity = t4_s.event.identity.clone();
-    t4_m.cursor.session_id = "session-fork-ack".into();
-    t4_m.delivery_input = Some("live-delivery".into());
-
-    let mut live_page = params(vec![t3_s, t3_m, t3_d, t4_s, t4_m]);
-    live_page.session_id = "session-fork-ack".into();
-    live_page.after_cursor = Some(imported_commit.cursor);
-    let live_commit = s.project_worker_events(live_page).await.unwrap();
-    assert_eq!(live_commit.queue_ack_message_ids, vec!["live-ordinary"]);
 }

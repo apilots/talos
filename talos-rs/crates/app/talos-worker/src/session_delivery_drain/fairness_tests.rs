@@ -9,7 +9,6 @@ async fn drain_once_isolated(
         &worker.delivery_admission,
         &worker.execution_boundary,
         local_drain,
-        &worker.queue_owner_leases,
         local_drain.max_sessions_per_scan(),
     )
     .await
@@ -29,19 +28,7 @@ async fn restricted_scan_scope_and_bounded_round_robin_prevent_starvation() {
     }
 
     // Hold s-a so it cannot drain.
-    let epoch1 = worker.claim_session_queue_owner("owner-1").await.unwrap();
-    worker
-        .publish_session_queue_priority(SessionQueuePriorityUpdate {
-            session_id: "s-a".into(),
-            generation: 0,
-            owner_id: "owner-1".into(),
-            owner_epoch: epoch1,
-            revision: 1,
-            pending_user_count: 0,
-            queue_held: true,
-        })
-        .await
-        .unwrap();
+    queue_user(&worker, "s-a").await;
 
     let da = reserve_client_text(&worker.execution_store, "r-a", "s-a", "for a").await;
     let db = reserve_client_text(&worker.execution_store, "r-b", "s-b", "for b").await;
@@ -116,24 +103,8 @@ async fn fair_cursor_progress_under_continuous_urgent_traffic() {
     }
 
     // Hold u-1 and u-2 so they remain Pending whenever notified urgent.
-    let epoch = worker
-        .claim_session_queue_owner("owner-fair")
-        .await
-        .unwrap();
-    for (rev, name) in [(1, "u-1"), (2, "u-2")] {
-        worker
-            .publish_session_queue_priority(SessionQueuePriorityUpdate {
-                session_id: name.into(),
-                generation: 0,
-                owner_id: "owner-fair".into(),
-                owner_epoch: epoch,
-                revision: rev,
-                pending_user_count: 1,
-                queue_held: false,
-            })
-            .await
-            .unwrap();
-    }
+    queue_user(&worker, "u-1").await;
+    queue_user(&worker, "u-2").await;
 
     let _du1 = reserve_client_text(&worker.execution_store, "r-u1", "u-1", "u1").await;
     let _du2 = reserve_client_text(&worker.execution_store, "r-u2", "u-2", "u2").await;

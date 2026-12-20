@@ -468,6 +468,7 @@ pub(crate) async fn seed_journal(
                         input,
                         command: None,
                         automation_origin: origin,
+                        delivery_input: None,
                         intent: agent_protocol::AgentRunIntent::Start,
                     }),
                 },

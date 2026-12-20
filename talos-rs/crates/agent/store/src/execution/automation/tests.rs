@@ -39,7 +39,7 @@ async fn fixture() -> Fixture {
         .unwrap();
     Fixture { dir, automation }
 }
-fn goal(id: &str) -> SessionGoal {
+pub(in crate::execution) fn goal(id: &str) -> SessionGoal {
     SessionGoal {
         id: id.into(),
         session_id: "session".into(),
@@ -56,7 +56,7 @@ fn goal(id: &str) -> SessionGoal {
         updated_at: 1,
     }
 }
-fn task() -> SessionLoop {
+pub(in crate::execution) fn task() -> SessionLoop {
     SessionLoop {
         id: "l".into(),
         session_id: "session".into(),
@@ -105,6 +105,7 @@ async fn admit(f: &Fixture, origin: Option<AutomationTurnOrigin>) -> TalosResult
             context: context(),
             input,
             automation_origin: origin,
+            delivery_input: None,
             command: None,
             subagent_limit: None,
             intent: AgentRunIntent::Start,

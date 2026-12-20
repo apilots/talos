@@ -20,8 +20,8 @@ impl SessionAutomationService {
         // split-page or lagged projection cannot mask delivery or automation origins.
         self.initial_input(&caller.turn_ref()).await?;
         if self
-            .store
-            .delivery_input(&caller.turn_ref())
+            .execution
+            .turn_delivery_input(&caller.turn_ref())
             .await?
             .is_some()
         {
@@ -112,8 +112,8 @@ impl SessionAutomationService {
         if let Some(caller) = caller {
             if self.store.origin(&caller.turn_ref()).await?.is_some()
                 || self
-                    .store
-                    .delivery_input(&caller.turn_ref())
+                    .execution
+                    .turn_delivery_input(&caller.turn_ref())
                     .await?
                     .is_some()
             {

@@ -483,6 +483,7 @@ impl TurnService {
                 subagent_limit: None,
                 command: None,
                 automation_origin: None,
+                delivery_input: None,
                 context,
                 input,
                 intent: submission.intent,

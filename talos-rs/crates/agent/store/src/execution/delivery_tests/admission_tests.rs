@@ -120,6 +120,7 @@ async fn cancel_turn(store: &WorkerExecutionStore, session: &AgentSessionContext
                 metrics: AgentRunMetrics::default(),
             },
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),

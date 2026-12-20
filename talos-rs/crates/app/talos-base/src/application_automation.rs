@@ -108,7 +108,7 @@ pub(super) async fn start_maintenance(
     memory_config: DreamMemoryMaintenanceConfig,
     timezone: TalosTimezone,
     initial_paused: Vec<talos_types::BuiltinJobId>,
-    session_loop_service: Option<std::sync::Weak<talos_service::TalosService>>,
+    loop_service: Option<std::sync::Weak<talos_service::TalosService>>,
 ) -> TalosResult<Automation> {
     let retention = ProfileUsageRetention::new(profiles, profile_config.clone());
     let mut jobs = vec![
@@ -139,7 +139,7 @@ pub(super) async fn start_maintenance(
             run_once: true,
         }),
     ];
-    if let Some(service) = session_loop_service {
+    if let Some(service) = loop_service {
         jobs.push(AutomationJob::cron(
             "managed-automation-wake",
             "*/1 * * * * *",

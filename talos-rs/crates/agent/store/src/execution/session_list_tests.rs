@@ -97,6 +97,7 @@ async fn admit_run(
                 vec![done],
                 &checkpoint(2),
                 Some(AgentExecutionSettlement::Finished {
+                    missing_registration: None,
                     memory_usage: vec![],
                     metrics: AgentRunMetrics::default(),
                 }),
@@ -162,22 +163,6 @@ async fn filters_primary_nonretired_and_known_scope_before_pagination() {
     )
     .await;
 
-    let child = session_ctx("child-1", "alice", "ws-1");
-    admit_run(
-        &store,
-        &child,
-        "t1",
-        Some("proj-1"),
-        SessionTreeIdentity::Subagent {
-            parent: AgentTurnRef::new("s-a", "t1"),
-            tree_root_session_id: "s-a".into(),
-            path: AgentPath::root().join("sub").unwrap(),
-        },
-        96,
-        false,
-    )
-    .await;
-
     let retired = session_ctx("retired-1", "alice", "ws-1");
     admit_run(
         &store,
@@ -228,6 +213,22 @@ async fn filters_primary_nonretired_and_known_scope_before_pagination() {
         SessionTreeIdentity::Primary,
         50,
         true,
+    )
+    .await;
+
+    let child = session_ctx("child-1", "alice", "ws-1");
+    admit_run(
+        &store,
+        &child,
+        "t1",
+        Some("proj-1"),
+        SessionTreeIdentity::Subagent {
+            parent: AgentTurnRef::new("s-a", "t1"),
+            tree_root_session_id: "s-a".into(),
+            path: AgentPath::root().join("sub").unwrap(),
+        },
+        96,
+        false,
     )
     .await;
 
@@ -487,6 +488,7 @@ async fn caller_session_info_tracks_active_turn_and_retirement() {
             vec![done],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),
@@ -578,6 +580,7 @@ async fn legacy_run_and_compaction_fallback_survives_clear_and_fork() {
             vec![input_done],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),
@@ -769,6 +772,7 @@ async fn streaming_append_does_not_update_last_activity_while_subsequent_admit_d
             vec![done],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),

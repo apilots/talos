@@ -28,7 +28,7 @@ async fn legacy_copy(dir: &tempfile::TempDir, version: i64) -> SqliteConnection 
     db.execute("INSERT INTO sessions SELECT * FROM source.sessions;
                 INSERT INTO delivery_chains SELECT chain_root_delivery_id,user_id,turn_root_key,hop_count FROM source.delivery_chains;
                 INSERT INTO agent_events SELECT * FROM source.agent_events;
-                INSERT INTO turn_admissions SELECT session_id,generation,turn_id,input_id,request_json,first_offset,last_offset FROM source.turn_admissions;").await.unwrap();
+                INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) SELECT session_id,generation,turn_id,input_id,request_json,first_offset,last_offset FROM source.turn_admissions;").await.unwrap();
     std::fs::rename(
         dir.path().join("worker.sqlite.history"),
         dir.path().join("copy.sqlite.history"),

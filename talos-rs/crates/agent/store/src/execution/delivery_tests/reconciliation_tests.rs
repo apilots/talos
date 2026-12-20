@@ -354,6 +354,7 @@ async fn stale_caller_source_and_cancellation_after_prepare_fail_at_final_admiss
                 metrics: AgentRunMetrics::default(),
             },
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),

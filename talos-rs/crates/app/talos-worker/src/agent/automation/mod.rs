@@ -118,7 +118,7 @@ impl SessionAutomationService {
         // Ensure initial_input is projected before checking delivery_input so
         // split-page or incomplete projection fails closed.
         let input = self.initial_input(turn).await?;
-        if self.store.delivery_input(turn).await?.is_some() {
+        if self.execution.turn_delivery_input(turn).await?.is_some() {
             return Ok(None);
         }
         explicit_automation_mode(&input)
@@ -448,6 +448,7 @@ impl WorkerExecution {
         params: &mut agent_protocol::AgentRunParams,
     ) -> TalosResult<Option<AutomationMode>> {
         if params.automation_origin.is_some()
+            || params.delivery_input.is_some()
             || params.intent == agent_protocol::AgentRunIntent::RespondUserAction
             || !matches!(params.context.tree_identity, SessionTreeIdentity::Primary)
         {

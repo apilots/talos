@@ -77,7 +77,6 @@ impl WorkerStartup {
                 let store = WorkerExecutionStore::open(&path).await?;
                 store.recover_turn_logs().await?;
                 store.recover_interrupted().await?;
-                store.clear_abandoned_queue_owners().await?;
                 store
             } else {
                 WorkerExecutionStore::open_current(&path).await?

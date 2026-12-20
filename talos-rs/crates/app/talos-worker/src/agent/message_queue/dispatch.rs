@@ -154,6 +154,7 @@ impl WorkerExecution {
                         request_id: request_id.clone(),
                     }),
                     automation_origin: origin,
+                    delivery_input: None,
                     intent: AgentRunIntent::Start,
                 },
                 Arc::new(move |auth, session| binder(auth, session, &target)),

@@ -2,8 +2,7 @@ use crate::rpc_host::tests::UnusedFiles;
 use crate::{TalosWorker, TalosWorkerResources, WorkerAdmitDeliveryRequest};
 use agent_protocol::{
     AgentContext, AgentExecutionCommand, AgentExecutionSettlement, AgentRunCheckpoint,
-    AgentRunIntent, AgentRunParams, AgentSessionContext, SessionQueueOwnerReconcile,
-    SessionQueuePriorityUpdate, SessionScanScope,
+    AgentRunIntent, AgentRunParams, AgentSessionContext, SessionScanScope,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -179,8 +178,7 @@ async fn build_worker(home: &Path, endpoint: &str) -> (TalosWorker, AgentSession
         TalosWorkerResources {
             attachment_reader: Arc::new(UnusedFiles),
             tool_image_store: Arc::new(UnusedFiles),
-            agent_control: None,
-            automation_control: None,
+            session_owner: None,
         },
     )
     .await
@@ -190,8 +188,7 @@ async fn build_worker(home: &Path, endpoint: &str) -> (TalosWorker, AgentSession
             Ok(TalosWorkerResources {
                 attachment_reader: Arc::new(UnusedFiles),
                 tool_image_store: Arc::new(UnusedFiles),
-                agent_control: None,
-                automation_control: None,
+                session_owner: None,
             })
         })
     });
@@ -471,27 +468,36 @@ async fn busy_session_drains_fifo_automatically_on_idle_without_automation() {
     worker.shutdown().await.unwrap();
 }
 
+async fn queue_user(worker: &TalosWorker, id: &str) -> String {
+    let (host, _) = worker
+        .start_local(talos_error::SessionOwnerKind::Server)
+        .await
+        .unwrap();
+    host.execution
+        .message_queue
+        .add(
+            id,
+            talos_types::AgentUserInput {
+                content: vec![talos_types::AgentUserContent::Text {
+                    text: "queued user".into(),
+                }],
+            },
+        )
+        .unwrap()
+        .messages[0]
+        .id
+        .clone()
+}
+
 #[tokio::test]
-async fn queue_hold_unresolved_fail_closed_and_reconcile_wake_drain() {
+async fn pending_user_blocks_delivery_until_withdrawn() {
     let home = tempfile::tempdir().unwrap();
     let mock = MockLlmServer::start().await;
     let (worker, template) = build_worker(home.path(), &mock.endpoint).await;
     let target = session_for(&template, "held-session");
     seed_idle_session(&worker.execution_store, &target, "t-seed").await;
 
-    let epoch1 = worker.claim_session_queue_owner("owner-a").await.unwrap();
-    worker
-        .publish_session_queue_priority(SessionQueuePriorityUpdate {
-            session_id: "held-session".into(),
-            generation: 0,
-            owner_id: "owner-a".into(),
-            owner_epoch: epoch1,
-            revision: 1,
-            pending_user_count: 0,
-            queue_held: true,
-        })
-        .await
-        .unwrap();
+    let message = queue_user(&worker, "held-session").await;
 
     let d1 = reserve_client_text(&worker.execution_store, "req-hold", "held-session", "held").await;
     assert_eq!(worker.drain_pending_deliveries_once().await.unwrap(), 0);
@@ -506,28 +512,15 @@ async fn queue_hold_unresolved_fail_closed_and_reconcile_wake_drain() {
         WorkerDeliveryReceiptStatus::Pending
     );
 
-    // Mark single owner unresolved (disconnect fail-closed): still defers.
-    worker
-        .execution_store
-        .mark_queue_owner_unresolved("owner-a")
+    let (host, _) = worker
+        .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
-    worker.delivery_drain.clear_all_backoff();
-    assert_eq!(worker.drain_pending_deliveries_once().await.unwrap(), 0);
-
-    // Reconcile against real owner with new Worker-allocated epoch -> wakes drain and admits D1!
-    let epoch2 = worker.claim_session_queue_owner("owner-a").await.unwrap();
-    assert!(epoch2 > epoch1);
-    worker
-        .reconcile_session_queue_owner(SessionQueueOwnerReconcile {
-            owner_id: "owner-a".into(),
-            owner_epoch: epoch2,
-            revision: 1,
-            entries: vec![],
-        })
-        .await
+    host.execution
+        .message_queue
+        .delete("held-session", &message)
         .unwrap();
-
+    worker.delivery_drain.notify_session_ready("held-session");
     let status = wait_for_receipt(&worker.execution_store, &d1.delivery_id, |s| {
         matches!(s, WorkerDeliveryReceiptStatus::Admitted { .. })
     })
@@ -728,7 +721,7 @@ async fn shutdown_background_tasks_does_not_hang_on_active_turn_before_stop_exec
 }
 
 #[tokio::test]
-async fn non_embedded_worker_disallows_local_scheduler_and_delivery_admission() {
+async fn standalone_worker_defers_delivery_without_registration_lease() {
     let home = tempfile::tempdir().unwrap();
     let mock = MockLlmServer::start().await;
     let config = worker_config(home.path(), &mock.endpoint);
@@ -738,8 +731,7 @@ async fn non_embedded_worker_disallows_local_scheduler_and_delivery_admission() 
         TalosWorkerResources {
             attachment_reader: Arc::new(UnusedFiles),
             tool_image_store: Arc::new(UnusedFiles),
-            agent_control: None,
-            automation_control: None,
+            session_owner: None,
         },
     )
     .await
@@ -773,7 +765,7 @@ async fn non_embedded_worker_disallows_local_scheduler_and_delivery_admission() 
     )
     .await;
 
-    // Local drain scheduler must NOT scan or admit on non-embedded hosts.
+    // The scheduler must wait for a matching authorization lease.
     assert_eq!(worker.drain_pending_deliveries_once().await.unwrap(), 0);
     assert_eq!(mock.calls.load(Ordering::SeqCst), 0);
 
@@ -794,7 +786,7 @@ async fn non_embedded_worker_disallows_local_scheduler_and_delivery_admission() 
 }
 
 #[tokio::test]
-async fn personal_sibling_startup_preserves_live_owner_and_prunes_dead_owner_lease() {
+async fn personal_sibling_defers_delivery_while_session_lease_is_held() {
     let home = tempfile::tempdir().unwrap();
     let mock = MockLlmServer::start().await;
     let config = worker_config(home.path(), &mock.endpoint);
@@ -802,8 +794,7 @@ async fn personal_sibling_startup_preserves_live_owner_and_prunes_dead_owner_lea
     let make_resources = || TalosWorkerResources {
         attachment_reader: Arc::new(UnusedFiles),
         tool_image_store: Arc::new(UnusedFiles),
-        agent_control: None,
-        automation_control: None,
+        session_owner: None,
     };
 
     // Personal Worker A starts first and claims owner-A with a live User priority on sess-1.
@@ -815,7 +806,7 @@ async fn personal_sibling_startup_preserves_live_owner_and_prunes_dead_owner_lea
     .await
     .unwrap();
     worker_a.use_local_resources(move |_| Box::pin(async move { Ok(make_resources()) }));
-    let _ = worker_a
+    let (host, _) = worker_a
         .start_local(talos_error::SessionOwnerKind::Tui)
         .await
         .unwrap();
@@ -828,22 +819,8 @@ async fn personal_sibling_startup_preserves_live_owner_and_prunes_dead_owner_lea
     };
     seed_idle_session(&worker_a.execution_store, &target, "t-seed").await;
 
-    let epoch_a = worker_a
-        .claim_session_queue_owner("personal-owner-a")
-        .await
-        .unwrap();
-    worker_a
-        .publish_session_queue_priority(SessionQueuePriorityUpdate {
-            session_id: "personal-sess".into(),
-            generation: 0,
-            owner_id: "personal-owner-a".into(),
-            owner_epoch: epoch_a,
-            revision: 1,
-            pending_user_count: 1,
-            queue_held: false,
-        })
-        .await
-        .unwrap();
+    worker_a.set_delivery_scan_scope(SessionScanScope::Disabled);
+    let lease = host.session_owner().pin("personal-sess").unwrap();
     let d1 = reserve_client_text(
         &worker_a.execution_store,
         "r-personal",
@@ -867,21 +844,6 @@ async fn personal_sibling_startup_preserves_live_owner_and_prunes_dead_owner_lea
         .start_local(talos_error::SessionOwnerKind::Desktop)
         .await
         .unwrap();
-    let epoch_b = worker_b
-        .claim_session_queue_owner("personal-owner-b")
-        .await
-        .unwrap();
-    assert!(epoch_b > epoch_a);
-    worker_b
-        .reconcile_session_queue_owner(SessionQueueOwnerReconcile {
-            owner_id: "personal-owner-b".into(),
-            owner_epoch: epoch_b,
-            revision: 1,
-            entries: vec![],
-        })
-        .await
-        .unwrap();
-
     // Still blocked by Worker A's live owner!
     worker_b.set_delivery_scan_scope(SessionScanScope::All);
     assert_eq!(worker_b.drain_pending_deliveries_once().await.unwrap(), 0);
@@ -896,11 +858,8 @@ async fn personal_sibling_startup_preserves_live_owner_and_prunes_dead_owner_lea
         WorkerDeliveryReceiptStatus::Pending
     );
 
-    // Simulate Worker A crashing (releasing its OS file locks without calling release_session_queue_owner).
-    worker_a.queue_owner_leases.release_all();
+    drop(lease);
     worker_a.shutdown().await.unwrap();
-
-    // Worker B probes the dead owner lease, prunes only owner-A, and drains d1!
     worker_b.delivery_drain.clear_all_backoff();
     let _ = worker_b.drain_pending_deliveries_once().await.unwrap();
     let status = wait_for_receipt(&worker_b.execution_store, &d1.delivery_id, |s| {
@@ -911,90 +870,6 @@ async fn personal_sibling_startup_preserves_live_owner_and_prunes_dead_owner_lea
         status,
         WorkerDeliveryReceiptStatus::Admitted { .. }
     ));
-
-    worker_b.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn dead_sibling_owner_blocking_only_loop_without_pending_deliveries_is_pruned() {
-    let home = tempfile::tempdir().unwrap();
-    let mock = MockLlmServer::start().await;
-    let config = worker_config(home.path(), &mock.endpoint);
-    let resolved_ws = config.resolve_workspace("default", "alice").unwrap();
-    let make_resources = || TalosWorkerResources {
-        attachment_reader: Arc::new(UnusedFiles),
-        tool_image_store: Arc::new(UnusedFiles),
-        agent_control: None,
-        automation_control: None,
-    };
-
-    let worker_a = TalosWorker::build_personal(
-        config.clone(),
-        make_resources(),
-        talos_types::BrowserHostKind::Server,
-    )
-    .await
-    .unwrap();
-    worker_a.use_local_resources(move |_| Box::pin(async move { Ok(make_resources()) }));
-    worker_a.set_delivery_scan_scope(SessionScanScope::Disabled);
-    let _ = worker_a
-        .start_local(talos_error::SessionOwnerKind::Tui)
-        .await
-        .unwrap();
-    let agent_id = worker_a.harnesses()[0].0.clone();
-    let ctx = AgentSessionContext {
-        agent_id,
-        session_id: "loop-only".into(),
-        workspace: resolved_ws,
-        definition: None,
-    };
-    seed_idle_session(&worker_a.execution_store, &ctx, "t-loop-seed").await;
-
-    // Owner A blocks `loop-only` with pending User priority (NO pending deliveries exist anywhere!).
-    let epoch_a = worker_a
-        .claim_session_queue_owner("sibling-loop-a")
-        .await
-        .unwrap();
-    worker_a
-        .publish_session_queue_priority(SessionQueuePriorityUpdate {
-            session_id: "loop-only".into(),
-            generation: 0,
-            owner_id: "sibling-loop-a".into(),
-            owner_epoch: epoch_a,
-            revision: 1,
-            pending_user_count: 1,
-            queue_held: false,
-        })
-        .await
-        .unwrap();
-
-    let worker_b = TalosWorker::build_personal(
-        config,
-        make_resources(),
-        talos_types::BrowserHostKind::Server,
-    )
-    .await
-    .unwrap();
-    worker_b.use_local_resources(move |_| Box::pin(async move { Ok(make_resources()) }));
-    worker_b.set_delivery_scan_scope(SessionScanScope::Disabled);
-    let _ = worker_b
-        .start_local(talos_error::SessionOwnerKind::Desktop)
-        .await
-        .unwrap();
-
-    // Simulate Worker A crashing without releasing its queue owner.
-    worker_a.queue_owner_leases.release_all();
-    worker_a.shutdown().await.unwrap();
-
-    // Worker B's drain pass prunes dead owner even with ZERO pending deliveries!
-    worker_b.set_delivery_scan_scope(SessionScanScope::All);
-    assert_eq!(worker_b.drain_pending_deliveries_once().await.unwrap(), 0);
-    assert!(worker_b
-        .execution_store
-        .list_all_queue_owners()
-        .await
-        .unwrap()
-        .is_empty());
 
     worker_b.shutdown().await.unwrap();
 }
