@@ -39,9 +39,6 @@ impl TurnService {
         session: &SessionRecord,
         command: QueueCommand,
     ) -> TalosResult<QueueReply> {
-        if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
-            self.import_before_admission(session).await?;
-        }
         let steer = matches!(command, QueueCommand::Steer { .. });
         let id = &session.id;
         let context = self

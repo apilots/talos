@@ -1,5 +1,5 @@
 //! Authorized transport to the bound automation owner. Product persistence
-//! contains migration acknowledgments and managed wake hints only.
+//! contains only managed wake hints and session bindings.
 use super::*;
 use agent_protocol::{
     AgentContext, AgentHarness, WorkerAutomationAction as Action, WorkerAutomationCommand,
@@ -88,33 +88,9 @@ impl TurnService {
             )
         })
     }
-
-    pub(crate) async fn import_before_admission(&self, session: &SessionRecord) -> TalosResult<()> {
-        if matches!(
-            session.tree_identity,
-            talos_types::SessionTreeIdentity::Primary
-        ) {
-            if let Some(route) = self.automation.get() {
-                route.import_legacy(session).await?;
-            }
-        }
-        Ok(())
-    }
 }
 
 impl AutomationRoute {
-    pub(crate) async fn import_legacy(&self, session: &SessionRecord) -> TalosResult<()> {
-        if let Some(legacy) = self
-            .store
-            .legacy_session(&session.user_id, &session.id)
-            .await?
-        {
-            let target = self.bind(session).await?;
-            self.import(session, &target, legacy).await?;
-        }
-        Ok(())
-    }
-
     async fn bind(&self, session: &SessionRecord) -> TalosResult<Target> {
         self.execution
             .sessions
@@ -136,34 +112,12 @@ impl AutomationRoute {
             owner: session.user_id.clone(),
         })
     }
-    async fn import(
-        &self,
-        session: &SessionRecord,
-        target: &Target,
-        legacy: agent_protocol::AutomationImport,
-    ) -> TalosResult<()> {
-        target.send(Action::Import(legacy)).await?;
-        self.store
-            .acknowledge_import(&session.user_id, &session.id)
-            .await
-    }
-    async fn target(&self, session: &SessionRecord) -> TalosResult<Target> {
-        let target = self.bind(session).await?;
-        if let Some(legacy) = self
-            .store
-            .legacy_session(&session.user_id, &session.id)
-            .await?
-        {
-            self.import(session, &target, legacy).await?;
-        }
-        Ok(target)
-    }
     pub(crate) async fn request(
         &self,
         session: &SessionRecord,
         action: Action,
     ) -> TalosResult<WorkerAutomationReply> {
-        let target = self.target(session).await?;
+        let target = self.bind(session).await?;
         target.send(action).await
     }
 
@@ -177,7 +131,7 @@ impl AutomationRoute {
     ) -> broadcast::Receiver<AutomationChangedNotification> {
         let route = self.clone();
         let (tx, rx) = broadcast::channel(8);
-        let mut target = self.target(&session).await.ok();
+        let mut target = self.bind(&session).await.ok();
         let initial = match &target {
             Some(bound) => bound.send(Action::Snapshot).await.ok(),
             None => None,
@@ -190,7 +144,7 @@ impl AutomationRoute {
                         Some(bound) => bound,
                         None => {
                             tokio::time::sleep(Duration::from_secs(5)).await;
-                            target.insert(route.target(&session).await?)
+                            target.insert(route.bind(&session).await?)
                         }
                     };
                     let action = previous

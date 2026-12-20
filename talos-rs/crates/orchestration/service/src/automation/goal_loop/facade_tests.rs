@@ -73,37 +73,6 @@ fn goal(id: &str, session: &str, status: GoalStatus) -> SessionGoal {
     }
 }
 #[tokio::test]
-async fn queued_input_imports_legacy_paused_goal_before_admission() {
-    let (service, store) = fixture().await;
-    let paused = goal("legacy", "alice", GoalStatus::Paused);
-    let legacy = &service.turns.automation_route().unwrap().store;
-    legacy.create_goal(&paused).await.unwrap();
-    service
-        .add_queued_message(
-            &Actor::regular("alice"),
-            MessageQueueAddRequest {
-                session_id: "alice".into(),
-                input: AgentUserInput {
-                    content: vec![AgentUserContent::Text {
-                        text: "continue".into(),
-                    }],
-                },
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        store.automation_store().goal("legacy").await.unwrap(),
-        paused
-    );
-    assert!(legacy
-        .legacy_session("alice", "alice")
-        .await
-        .unwrap()
-        .is_none());
-}
-
-#[tokio::test]
 async fn paginated_list_and_direct_snapshot_are_actor_scoped() {
     let (service, store) = fixture().await;
     let automation = store.automation_store();

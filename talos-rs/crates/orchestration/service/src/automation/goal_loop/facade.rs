@@ -1,6 +1,5 @@
 //! Authenticate the product request and route it to the Session's Worker.
 use super::*;
-use crate::agent_node::ManagedDispatch;
 use agent_protocol::{WorkerAutomationAction as Action, WorkerAutomationReply};
 use talos_store::automation::goal_loop::DatabaseAutomationStore;
 use talos_types::*;
@@ -66,9 +65,6 @@ impl TalosService {
                     next_cursor: None,
                 });
             };
-            for legacy in route.store.pending_imports(&actor.user_id, node).await? {
-                self.session_automation(actor, &legacy).await?;
-            }
             id
         };
         let scoped = request.session_id.is_some();
@@ -130,32 +126,20 @@ impl TalosService {
         Ok(page)
     }
 
-    /// Wake only managed machines with a due Worker hint. Legacy active
-    /// definitions are also offered once to their original execution owner.
+    /// Wake only managed machines with a due Worker hint.
     pub async fn wake_managed_automation(&self, now: i64) -> ServiceResult<()> {
         let route = self.turns.automation_route()?;
-        for (id, legacy) in route.store.due_sessions(now).await? {
+        for id in route.store.due_sessions(now).await? {
             if !self.turns.includes_session_in_scan(&id) {
                 continue;
             }
             let result: ServiceResult<()> = async {
-                let Some(session) = self.sessions.load_record(&id).await? else {
+                let Some(session) = self.sessions.load_binding(&id).await? else {
                     return Ok(());
                 };
-                let node = &session.execution_node_id;
-                if self.nodes.is_managed_worker_node(node).await?
-                    && !matches!(
-                        self.nodes
-                            .wake_for_managed_dispatch(&session.user_id, node)
-                            .await?,
-                        ManagedDispatch::Proceed
-                    )
-                {
-                    return Ok(());
-                }
-                if legacy {
-                    route.import_legacy(&session).await?;
-                }
+                self.nodes
+                    .wake_for_managed_dispatch(&session.user_id, &session.execution_node_id)
+                    .await?;
                 Ok(())
             }
             .await;

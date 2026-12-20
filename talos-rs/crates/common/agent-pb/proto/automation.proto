@@ -73,12 +73,11 @@ message AutomationLoop {
 }
 message WorkerAutomationCommand { string owner = 1; WorkerAutomationAction action = 2; }
 message WorkerAutomationAction {
-  reserved 6;
+  reserved 4, 6;
   oneof action {
     Empty snapshot = 1;
     AutomationAction execute = 2;
     AutomationListRequest list = 3;
-    AutomationImport import = 4;
     uint64 watch = 5;
     Empty select = 7;
   }
@@ -95,6 +94,3 @@ enum AutomationListScope { AUTOMATION_LIST_SCOPE_UNSPECIFIED = 0; AUTOMATION_LIS
 message AutomationListRequest { optional string session_id = 1; AutomationListScope scope = 2; optional string cursor = 3; optional uint32 limit = 4; }
 message AutomationListResponse { repeated AutomationListEntry data = 1; optional string next_cursor = 2; }
 message AutomationListEntry { oneof entry { AutomationGoal goal = 1; AutomationLoop loop_task = 2; } }
-message AutomationImport { repeated AutomationGoal goals = 1; repeated ImportedLoop loops = 2; repeated ImportedOrigin turns = 3; }
-message ImportedLoop { AutomationLoop definition = 1; optional string activation_turn_id = 2; optional string activation_call_id = 3; optional string pending_turn_id = 4; bool cleared = 5; }
-message ImportedOrigin { string turn_id = 1; AutomationInputOrigin input = 2; uint64 accounted_tokens = 3; AutomationLoopDecision loop_decision = 4; }

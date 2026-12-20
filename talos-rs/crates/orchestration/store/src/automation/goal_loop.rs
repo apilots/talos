@@ -1,18 +1,8 @@
-//! The product directory retains only provenance, migration and wake routing.
-use crate::sqlite_helpers::{
-    decode_json, encode_json, StorageQueryExt, StorageRowExt, StorageTxQueryExt,
-};
-use agent_protocol::{AutomationImport, ImportedLoop, ImportedOrigin};
+//! Product-side bindings and wake hints for Worker-owned automation.
+use crate::sqlite_helpers::{encode_json, StorageQueryExt, StorageRowExt};
 use std::sync::Arc;
-use talos_error::{ErrorCode, TalosError, TalosResult};
-#[cfg(any(test, feature = "test-support"))]
-use talos_storage::StorageTransaction;
-use talos_storage::{Row, Storage};
-use talos_types::{SessionGoal, SessionLoop};
-mod records;
-use records::{goal_from_row, loop_from_row};
-#[cfg(any(test, feature = "test-support"))]
-mod legacy_fixture;
+use talos_error::{TalosError, TalosResult};
+use talos_storage::Storage;
 
 #[derive(Clone)]
 pub struct DatabaseAutomationStore {
@@ -53,141 +43,19 @@ impl DatabaseAutomationStore {
         Ok(())
     }
 
-    pub async fn pending_imports(&self, owner: &str, node: &str) -> TalosResult<Vec<String>> {
-        let rows=self.storage.query("SELECT s.session_key FROM sessions s LEFT JOIN automation_routes r ON s.session_key=r.session_id
-            WHERE s.user_id=? AND s.execution_node_id=? AND COALESCE(r.imported,0)=0 AND s.execution_architecture='worker' AND NULLIF(s.parent_session_id,'') IS NULL
-            AND (EXISTS(SELECT 1 FROM session_goals g WHERE g.session_id=s.session_key)
-              OR EXISTS(SELECT 1 FROM session_loops l WHERE l.session_id=s.session_key)) ORDER BY s.session_key",&[owner,node]).await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| row.get_string("session_key"))
-            .collect())
-    }
-
-    pub async fn legacy_session(
-        &self,
-        owner: &str,
-        session_id: &str,
-    ) -> TalosResult<Option<AutomationImport>> {
-        let mut tx = self.storage.begin_read_transaction().await?;
-        if !tx.exists("SELECT 1 FROM sessions s LEFT JOIN automation_routes r ON s.session_key=r.session_id
-            WHERE s.session_key=? AND s.user_id=? AND COALESCE(r.imported,0)=0 AND s.execution_architecture='worker' AND NULLIF(s.parent_session_id,'') IS NULL
-            AND (EXISTS(SELECT 1 FROM session_goals g WHERE g.session_id=s.session_key)
-              OR EXISTS(SELECT 1 FROM session_loops l WHERE l.session_id=s.session_key))", &[session_id,owner]).await? {
-            return Ok(None);
-        }
-        let goals = tx
-            .query(
-                "SELECT * FROM session_goals WHERE session_id=? ORDER BY created_at,id",
-                &[session_id],
-            )
-            .await?
-            .iter()
-            .map(goal_from_row)
-            .collect::<TalosResult<Vec<_>>>()?;
-        let loops = tx
-            .query(
-                "SELECT * FROM session_loops WHERE session_id=? ORDER BY created_at,id",
-                &[session_id],
-            )
-            .await?
-            .iter()
-            .map(|row| {
-                Ok(ImportedLoop {
-                    definition: loop_from_row(row)?,
-                    activation_turn_id: row.get_string("activation_turn_id"),
-                    activation_call_id: row.get_string("activation_call_id"),
-                    pending_turn_id: row.get_string("pending_turn_id"),
-                    cleared: row.get_i64("cleared_at").is_some(),
-                })
-            })
-            .collect::<TalosResult<Vec<_>>>()?;
-        // Never transfer the event stream. Only unresolved settlement metadata
-        // is needed by active definitions, since settled history stays readable.
-        let rows=tx.query("SELECT value->>'$.turn' AS turn_id,value->>'$.origin' AS automation_origin_json,
-            value->>'$.message' AS automation_input_message_id,value->>'$.tokens' AS automation_accounted_tokens,
-            value->>'$.decision' AS automation_loop_decision_json
-            FROM session_transfers x JOIN sessions s ON s.session_key=x.session_id AND s.execution_node_id=x.node_id
-            AND s.history_generation=x.generation,json_each(x.body)
-            WHERE x.kind='automation' AND x.session_id=?",&[session_id]).await?;
-        let turns = rows
-            .iter()
-            .map(|row| {
-                Ok(ImportedOrigin {
-                    turn_id: row.req_str("turn_id", "Invalid automation Turn.")?,
-                    input: talos_types::AutomationInputOrigin {
-                        message_id: row
-                            .req_str("automation_input_message_id", "Invalid automation Input.")?,
-                        origin: decode_json(
-                            &row.get_string("automation_origin_json")
-                                .ok_or_else(missing)?,
-                            "automation origin",
-                        )?,
-                    },
-                    accounted_tokens: row
-                        .req_u64("automation_accounted_tokens", "Invalid automation usage.")?,
-                    loop_decision: row
-                        .get_string("automation_loop_decision_json")
-                        .as_deref()
-                        .map(|value| decode_json(value, "Loop wake decision"))
-                        .transpose()?,
-                })
-            })
-            .collect::<TalosResult<_>>()?;
-        tx.rollback().await?;
-        Ok(Some(AutomationImport {
-            goals,
-            loops,
-            turns,
-        }))
-    }
-
-    pub async fn acknowledge_import(&self, owner: &str, session_id: &str) -> TalosResult<()> {
-        let mut tx = self.storage.begin_transaction().await?;
-        let changed = tx
-            .execute(
-                "INSERT INTO automation_routes(session_id,imported)
-            SELECT session_key,1 FROM sessions WHERE session_key=? AND user_id=?
-                AND execution_architecture='worker' AND NULLIF(parent_session_id,'') IS NULL
-            ON CONFLICT(session_id) DO UPDATE SET imported=1",
-                &[session_id, owner],
-            )
-            .await?;
-        if changed != 1 {
-            return Err(TalosError::authorization_denied());
-        }
-        tx.execute(
-            "DELETE FROM session_transfers WHERE session_id=? AND kind='automation'",
-            &[session_id],
-        )
-        .await?;
-        tx.execute(
-            "DELETE FROM session_goals WHERE session_id=?",
-            &[session_id],
-        )
-        .await?;
-        tx.execute(
-            "DELETE FROM session_loops WHERE session_id=?",
-            &[session_id],
-        )
-        .await?;
-        tx.commit().await
-    }
-
     pub async fn replace_wake_hint(
         &self,
         node: &str,
         hint: Option<(&str, i64)>,
     ) -> TalosResult<()> {
         let mut tx = self.storage.begin_transaction().await?;
-        tx.execute("UPDATE automation_routes SET due_at=NULL WHERE due_at IS NOT NULL AND session_id IN (SELECT session_key FROM sessions WHERE execution_node_id=?)",&[node]).await?;
+        tx.execute("DELETE FROM automation_routes WHERE session_id IN (SELECT session_key FROM sessions WHERE execution_node_id=?)",&[node]).await?;
         if let Some((session_id, due)) = hint {
             let changed = tx
                 .execute(
                     "INSERT INTO automation_routes(session_id,due_at)
                 SELECT session_key,? FROM sessions WHERE session_key=? AND execution_node_id=?
-                    AND execution_architecture='worker' AND NULLIF(parent_session_id,'') IS NULL
-                ON CONFLICT(session_id) DO UPDATE SET due_at=excluded.due_at",
+                    AND execution_architecture='worker' AND NULLIF(parent_session_id,'') IS NULL",
                     &[&due.to_string(), session_id, node],
                 )
                 .await?;
@@ -200,53 +68,23 @@ impl DatabaseAutomationStore {
         Ok(())
     }
 
-    pub async fn due_sessions(&self, now: i64) -> TalosResult<Vec<(String, bool)>> {
-        // An online Worker can accept all pending imports. Only an actual due
-        // definition may wake a sleeping one. A Loop with no deadline cannot.
-        let rows = self.storage.query(
-            "WITH candidates(session_id, legacy, due_at) AS (
-                SELECT session_id, 0, due_at FROM automation_routes WHERE due_at<=?
-                UNION ALL
-                SELECT session_id, 1, CASE WHEN latest_turn_id IS NULL
-                    THEN created_at + CAST(? AS INTEGER) ELSE CAST(? AS INTEGER) END
-                FROM session_goals WHERE status='active'
-                UNION ALL
-                SELECT session_id, 1, next_due_at FROM session_loops
-                WHERE status='active' AND cleared_at IS NULL
-             )
-             SELECT c.session_id, MAX(c.legacy) AS legacy FROM candidates c
-             JOIN sessions s ON s.session_key=c.session_id
-             LEFT JOIN managed_workers m ON m.node_id=s.execution_node_id
-             WHERE s.execution_architecture='worker' AND NULLIF(s.parent_session_id,'') IS NULL
-               AND (m.node_id IS NULL OR m.owner_user_id=s.user_id)
-               AND (c.legacy=0 OR NOT EXISTS(
-                    SELECT 1 FROM automation_routes r WHERE r.session_id=c.session_id AND r.imported=1))
-               AND ((m.desired='idle_sleep' AND c.due_at<=CAST(? AS INTEGER))
-                    OR (c.legacy=1 AND (m.node_id IS NULL OR m.desired='running')))
-             GROUP BY c.session_id ORDER BY c.session_id",
-            &[&now.to_string(), &talos_types::AUTOMATION_INITIAL_DELAY_SECONDS.to_string(), &now.to_string(), &now.to_string()],
-        ).await?;
+    pub async fn due_sessions(&self, now: i64) -> TalosResult<Vec<String>> {
+        let rows = self
+            .storage
+            .query(
+                "SELECT r.session_id FROM automation_routes r
+             JOIN sessions s ON s.session_key=r.session_id
+             JOIN managed_workers m ON m.node_id=s.execution_node_id
+             WHERE r.due_at<=CAST(? AS INTEGER) AND m.desired='idle_sleep'
+             AND m.owner_user_id=s.user_id AND s.execution_architecture='worker'
+             AND NULLIF(s.parent_session_id,'') IS NULL ORDER BY r.session_id",
+                &[&now.to_string()],
+            )
+            .await?;
         rows.into_iter()
-            .map(|row| {
-                Ok((
-                    row.req_str("session_id", "Invalid automation Session")?,
-                    row.get_i64("legacy") == Some(1),
-                ))
-            })
+            .map(|row| row.req_str("session_id", "Invalid automation Session"))
             .collect()
     }
-}
-fn missing() -> TalosError {
-    TalosError::new(
-        ErrorCode::ResourceNotFound,
-        "Automation object or Turn was not found.",
-    )
-}
-fn conflict() -> TalosError {
-    TalosError::new(
-        ErrorCode::Conflict,
-        "Session automation changed or conflicts with its current mode.",
-    )
 }
 
 #[cfg(test)]

@@ -186,18 +186,10 @@ async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
         };
         automation
             .store
-            .import_session(
-                owner,
-                &context,
-                &agent_protocol::AutomationImport {
-                    goals: vec![goal],
-                    ..Default::default()
-                },
-                true,
-                &uuid::Uuid::new_v4().to_string(),
-            )
+            .register_session(owner, &context, true, &uuid::Uuid::new_v4().to_string())
             .await
             .unwrap();
+        automation.store.create_goal(&goal, None).await.unwrap();
     }
     let goal = automation.store.goal("goal-first").await.unwrap();
     let mut due = goal.clone();

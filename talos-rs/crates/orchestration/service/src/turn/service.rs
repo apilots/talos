@@ -367,13 +367,7 @@ impl TurnService {
         submission: TurnSubmission,
         prepared: PreparedTurnSubmission,
     ) -> TalosResult<StartTurnResponse> {
-        let ownership = async {
-            let ownership = self.pin_session(&session.id)?;
-            self.import_before_admission(&session).await?;
-            Ok(ownership)
-        }
-        .await;
-        let ownership = match ownership {
+        let ownership = match self.pin_session(&session.id) {
             Ok(ownership) => ownership,
             Err(error) => {
                 self.release_start_turn(prepared).await;

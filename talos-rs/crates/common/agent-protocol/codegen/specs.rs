@@ -364,9 +364,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("ListNodesRequest", "crate::ListNodesRequest", NODE_REQ_INV, false, false).named("node_list_request").rules(&[("owner_only", FieldRule::Skip)]),
     StructSpec::new("UpdateNodeRequest", "crate::UpdateNodeRequest", NODE_REQ_INV, false, true).named("node_update_request"),
     // Automation (automation_pb.rs / facts.rs)
-    StructSpec::new("AutomationImport", "crate::AutomationImport", AUTO_INV, false, true),
-    StructSpec::new("ImportedLoop", "crate::ImportedLoop", AUTO_INV, false, true),
-    StructSpec::new("ImportedOrigin", "crate::ImportedOrigin", AUTO_INV, false, true).rules(&[("loop_decision", FieldRule::Opt)]),
     StructSpec::new("SessionSendParams", "talos_types::SessionSendRequest", HARNESS_INV, false, true).named("session_send_request"),
     StructSpec::new("SessionSendReply", "talos_types::SessionSendResponse", HARNESS_INV, false, true).named("session_send_response"),
     StructSpec::new("WorkerAutomationCommand", "crate::WorkerAutomationCommand", AUTO_INV, false, true),

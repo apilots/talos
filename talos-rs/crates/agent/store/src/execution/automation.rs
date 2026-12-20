@@ -14,7 +14,6 @@ use talos_types::{
 };
 mod definitions;
 mod facts;
-mod legacy;
 
 #[derive(Clone)]
 pub struct WorkerAutomationStore {
@@ -153,10 +152,6 @@ impl WorkerAutomationStore {
         let rows:Vec<String>=sqlx::query_scalar("SELECT body FROM automation_definitions WHERE session_id=? AND kind=? AND cleared=0 ORDER BY created_at,id")
             .bind(id).bind(kind).fetch_all(&self.history.pool).await.map_err(database_error)?;
         rows.iter().map(|body| decode(body)).collect()
-    }
-    #[cfg(test)]
-    async fn goals(&self, id: &str) -> TalosResult<Vec<SessionGoal>> {
-        self.definitions(id, "goal").await
     }
     pub async fn loops(&self, id: &str) -> TalosResult<Vec<SessionLoop>> {
         self.definitions(id, "loop").await

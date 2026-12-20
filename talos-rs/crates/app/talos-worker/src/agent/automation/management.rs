@@ -15,7 +15,7 @@ impl WorkerExecution {
         let WorkerAutomationCommand { owner, action } = command;
         // Sleep takes the exclusive guard while collecting a wake deadline.
         // Watches and snapshots cannot delay it.
-        let _mutation = if matches!(action, Action::Execute(_) | Action::Import(_)) {
+        let _mutation = if matches!(action, Action::Execute(_)) {
             Some(self.automation_mutations.read().await)
         } else {
             None
@@ -70,13 +70,6 @@ impl WorkerExecution {
                     return Err(TalosError::authorization_denied());
                 }
                 list = Some(policy.store.list(&owner, remote, &request).await?);
-            }
-            Action::Import(data) => {
-                let _guard = policy.lock(id).await;
-                policy
-                    .store
-                    .import_session(&owner, &context, &data, remote, peer)
-                    .await?;
             }
             Action::Execute(action) if self.management_agents.is_some() => {
                 if !matches!(

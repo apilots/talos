@@ -213,15 +213,7 @@ fn desktop_skills_automation_and_node_codecs_round_trip_and_validate() {
 
     let command = crate::WorkerAutomationCommand {
         owner: "owner".into(),
-        action: crate::WorkerAutomationAction::Import(crate::AutomationImport {
-            turns: vec![crate::ImportedOrigin {
-                turn_id: "turn".into(),
-                input: origin,
-                accounted_tokens: u64::MAX,
-                loop_decision: None,
-            }],
-            ..Default::default()
-        }),
+        action: crate::WorkerAutomationAction::Snapshot,
     };
     let encoded = generated_pb_codecs::encode_worker_automation_command_infallible(command.clone());
     assert_eq!(
