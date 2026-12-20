@@ -222,7 +222,7 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
         .unwrap();
     service
         .execution
-        .project_worker(&context.session)
+        .deliver_events(&context.session)
         .await
         .unwrap();
     let identity = start_running(&service).await;

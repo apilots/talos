@@ -8,11 +8,11 @@ use agent_protocol::{AgentExecutionPurpose, AgentSessionEventCursor};
 use talos_storage::SqliteStorage;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{DatabaseSessionStore, SessionStore, WorkerSettlementRecord};
+use talos_store::session::{DatabaseSessionStore, SessionStore, SettlementReceipt};
 use talos_types::{ModelRef, TalosConfig, TokenUsage};
 
-fn compaction_fact(execution_model: Option<ModelRef>) -> WorkerSettlementRecord {
-    WorkerSettlementRecord {
+fn compaction_fact(execution_model: Option<ModelRef>) -> SettlementReceipt {
+    SettlementReceipt {
         execution_purpose: AgentExecutionPurpose::Compaction,
         cursor: AgentSessionEventCursor {
             session_id: "s1".to_string(),

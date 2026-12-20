@@ -14,7 +14,7 @@ impl DatabaseSessionStore {
         cleared_at: u64,
     ) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        super::super::worker_projection::ensure_settled(&mut *transaction, &[session_id]).await?;
+        super::super::delivery::ensure_settled(&mut *transaction, &[session_id]).await?;
 
         transaction
             .execute(

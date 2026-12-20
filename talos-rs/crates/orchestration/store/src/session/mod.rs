@@ -1,8 +1,6 @@
+mod delivery;
 mod transfer;
-mod worker_projection;
-pub use worker_projection::{
-    WorkerProjectionCommit, WorkerProjectionParams, WorkerSettlementRecord,
-};
+pub use delivery::{DeliveryCommit, DeliveryParams, SettlementReceipt};
 pub mod agent_execution;
 #[path = "store/local_registration.rs"]
 mod local_registration;

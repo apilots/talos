@@ -120,7 +120,7 @@ pub enum IdempotencyReservation {
     InProgress,
 }
 
-/// Product projections and management state for committed Worker execution facts.
+/// Command leases and settlement receipts for committed Worker facts.
 #[async_trait]
 pub trait AgentExecutionStore: Send + Sync {
     async fn pending_timeline_batch(
@@ -136,34 +136,34 @@ pub trait AgentExecutionStore: Send + Sync {
         generation: u64,
         batch: i64,
     ) -> TalosResult<()>;
-    async fn worker_event_cursor(
+    async fn delivery_cursor(
         &self,
         _session_id: &str,
     ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
         Err(TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker event materialization is unavailable",
+            "Worker event delivery is unavailable",
         ))
     }
 
-    /// Atomically materialize committed Worker facts and their contiguous source position.
-    async fn project_worker_events(
+    /// Advance the delivery checkpoint together with unacknowledged settlement receipts.
+    async fn commit_delivery(
         &self,
-        _params: super::WorkerProjectionParams,
-    ) -> TalosResult<super::WorkerProjectionCommit> {
+        _params: super::DeliveryParams,
+    ) -> TalosResult<super::DeliveryCommit> {
         Err(TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker event materialization is unavailable",
+            "Worker event delivery is unavailable",
         ))
     }
 
     async fn pending_worker_settlements(
         &self,
         _session_id: &str,
-    ) -> TalosResult<Vec<super::WorkerSettlementRecord>> {
+    ) -> TalosResult<Vec<super::SettlementReceipt>> {
         Err(TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker settlement materialization is unavailable",
+            "Worker settlement delivery is unavailable",
         ))
     }
 
@@ -173,7 +173,7 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<()> {
         Err(TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
-            "Worker settlement materialization is unavailable",
+            "Worker settlement delivery is unavailable",
         ))
     }
 

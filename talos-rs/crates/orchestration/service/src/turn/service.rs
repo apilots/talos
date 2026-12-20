@@ -87,9 +87,7 @@ impl TurnService {
             .sessions
             .build_agent_session_context(child)
             .await?;
-        self.execution
-            .project_worker_through(&context, Some(cutoff))
-            .await
+        self.execution.deliver_through(&context, Some(cutoff)).await
     }
 
     /// The journal reader may discover Worker-started children. Keep the link

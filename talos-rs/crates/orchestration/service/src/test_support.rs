@@ -3,8 +3,8 @@ pub(crate) mod recording_provider;
 
 use std::path::Path;
 pub(crate) use talos_store::test_support::{
-    last_projected_event, test_session_record, ProjectTestWorkerEvents, TestWorkerEvents,
-    WorkerProjectionCommit,
+    last_projected_event, test_session_record, DeliveryCommit, ProjectTestWorkerEvents,
+    TestWorkerEvents,
 };
 
 use agent_protocol::{
@@ -69,7 +69,7 @@ pub(crate) async fn admit_empty_user_turn(
     store: &talos_store::session::DatabaseSessionStore,
     identity: &talos_agent_api::AgentTurnRef,
     message_id: &str,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     let message = AgentMessage {
         message_id: message_id.to_string(),
         turn_id: identity.turn_id.clone(),
@@ -87,7 +87,7 @@ pub(crate) async fn complete_test_turn(
     identity: &talos_agent_api::AgentTurnRef,
     sequence: u64,
     occurred_at: i64,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     let event = canonical_event(
         identity.clone(),
         sequence,
@@ -201,7 +201,7 @@ pub(crate) async fn commit_test_running_turn(
     store: &talos_store::session::DatabaseSessionStore,
     identity: talos_agent_api::AgentTurnRef,
     message: AgentMessage,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     if store
         .get_session_record(&identity.session_id)
         .await

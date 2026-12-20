@@ -40,17 +40,17 @@ impl AgentExecutionStore for DatabaseSessionStore {
         self.storage.execute("DELETE FROM session_transfers WHERE session_id=? AND node_id=? AND generation=? AND kind='timeline' AND batch=?", &[id,node,&generation.to_string(),&batch.to_string()]).await?;
         Ok(())
     }
-    async fn worker_event_cursor(
+    async fn delivery_cursor(
         &self,
         session_id: &str,
     ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
-        super::super::worker_projection::cursor(self, session_id).await
+        super::super::delivery::cursor(self, session_id).await
     }
-    async fn project_worker_events(
+    async fn commit_delivery(
         &self,
-        params: super::super::WorkerProjectionParams,
-    ) -> TalosResult<super::super::WorkerProjectionCommit> {
-        let commit = super::super::worker_projection::project(self, params).await?;
+        params: super::super::DeliveryParams,
+    ) -> TalosResult<super::super::DeliveryCommit> {
+        let commit = super::super::delivery::commit(self, params).await?;
         #[cfg(any(test, feature = "test-support"))]
         let commit = {
             let mut commit = commit;
@@ -62,8 +62,8 @@ impl AgentExecutionStore for DatabaseSessionStore {
     async fn pending_worker_settlements(
         &self,
         session_id: &str,
-    ) -> TalosResult<Vec<super::super::WorkerSettlementRecord>> {
-        super::super::worker_projection::pending(self, session_id).await
+    ) -> TalosResult<Vec<super::super::SettlementReceipt>> {
+        super::super::delivery::pending(self, session_id).await
     }
 
     async fn complete_worker_settlement(

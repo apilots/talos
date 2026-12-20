@@ -71,8 +71,8 @@ fn completed() -> Vec<AgentCommittedEvent> {
     events
 }
 
-fn params(events: Vec<AgentCommittedEvent>) -> WorkerProjectionParams {
-    WorkerProjectionParams {
+fn params(events: Vec<AgentCommittedEvent>) -> DeliveryParams {
+    DeliveryParams {
         execution_node_id: "embedded".into(),
         session_id: "session-1".into(),
         after_cursor: None,
@@ -87,12 +87,12 @@ fn params(events: Vec<AgentCommittedEvent>) -> WorkerProjectionParams {
 #[tokio::test]
 async fn cursor_and_facts_commit_together_and_replay_deduplicates() {
     let (s, _dir) = store().await;
-    let first = s.project_worker_events(params(admission())).await.unwrap();
+    let first = s.commit_delivery(params(admission())).await.unwrap();
     assert_eq!(first.cursor.offset, 9);
-    let replay = s.project_worker_events(params(admission())).await.unwrap();
+    let replay = s.commit_delivery(params(admission())).await.unwrap();
     assert_eq!(replay.cursor, first.cursor);
     assert_eq!(
-        s.worker_event_cursor("session-1")
+        s.delivery_cursor("session-1")
             .await
             .unwrap()
             .unwrap()
@@ -104,16 +104,14 @@ async fn cursor_and_facts_commit_together_and_replay_deduplicates() {
 async fn terminal_settlement_is_recoverable_until_applied() {
     let (s, _dir) = store().await;
     let events = completed();
-    s.project_worker_events(params(events.clone()))
-        .await
-        .unwrap();
+    s.commit_delivery(params(events.clone())).await.unwrap();
     let pending = s.pending_worker_settlements("session-1").await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].usage, talos_types::TokenUsage::default());
     s.complete_worker_settlement(&pending[0].cursor)
         .await
         .unwrap();
-    s.project_worker_events(params(events)).await.unwrap();
+    s.commit_delivery(params(events)).await.unwrap();
     assert!(s
         .pending_worker_settlements("session-1")
         .await
@@ -124,23 +122,23 @@ async fn terminal_settlement_is_recoverable_until_applied() {
 async fn stale_generation_cannot_restore_cleared_history() {
     let (s, _dir) = store().await;
     s.clear_session_history("session-1", 20).await.unwrap();
-    assert!(s.project_worker_events(params(admission())).await.is_err());
-    assert!(s.worker_event_cursor("session-1").await.unwrap().is_none());
+    assert!(s.commit_delivery(params(admission())).await.is_err());
+    assert!(s.delivery_cursor("session-1").await.unwrap().is_none());
 }
 #[tokio::test]
 async fn another_worker_cannot_project_into_bound_session() {
     let (s, _dir) = store().await;
     let mut p = params(admission());
     p.execution_node_id = "foreign-worker".into();
-    assert!(s.project_worker_events(p).await.is_err());
-    assert!(s.worker_event_cursor("session-1").await.unwrap().is_none());
+    assert!(s.commit_delivery(p).await.is_err());
+    assert!(s.delivery_cursor("session-1").await.unwrap().is_none());
 }
 
 #[tokio::test]
 async fn clearing_resets_projection_source_and_keeps_old_settlements_hidden() {
     let (s, _dir) = store().await;
     let old = completed();
-    s.project_worker_events(params(old)).await.unwrap();
+    s.commit_delivery(params(old)).await.unwrap();
     let receipt = s.pending_worker_settlements("session-1").await.unwrap();
     s.complete_worker_settlement(&receipt[0].cursor)
         .await
@@ -159,7 +157,7 @@ async fn clearing_resets_projection_source_and_keeps_old_settlements_hidden() {
             m.turn_id = "turn-2".into();
         }
     }
-    let commit = s.project_worker_events(params(new)).await.unwrap();
+    let commit = s.commit_delivery(params(new)).await.unwrap();
     assert_eq!(commit.cursor.generation, 1);
 }
 
@@ -173,7 +171,7 @@ async fn destructive_store_operations_retain_unapplied_settlements() {
     for operation in [Operation::Clear, Operation::Delete, Operation::DeleteTree] {
         let (s, _dir) = store().await;
         let events = completed();
-        s.project_worker_events(params(events)).await.unwrap();
+        s.commit_delivery(params(events)).await.unwrap();
         let before = s.pending_worker_settlements("session-1").await.unwrap();
         assert_eq!(before.len(), 1);
         let error = match operation {
@@ -217,7 +215,7 @@ async fn deleting_a_tree_preserves_a_descendants_pending_settlement() {
     }
     let mut projection = params(events);
     projection.session_id = child.id.clone();
-    s.project_worker_events(projection).await.unwrap();
+    s.commit_delivery(projection).await.unwrap();
     assert!(s
         .delete_session_tree("session-1")
         .await
@@ -255,10 +253,8 @@ async fn compaction_usage_and_original_purpose_project_once_without_counting_a_t
         ..Default::default()
     };
     let events = vec![started, terminal];
-    s.project_worker_events(params(events.clone()))
-        .await
-        .unwrap();
-    s.project_worker_events(params(events)).await.unwrap();
+    s.commit_delivery(params(events.clone())).await.unwrap();
+    s.commit_delivery(params(events)).await.unwrap();
     assert_eq!(
         s.pending_worker_settlements("session-1").await.unwrap()[0]
             .usage

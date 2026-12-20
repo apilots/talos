@@ -2,7 +2,7 @@ use super::*;
 use talos_worker::agent::automation::AutomationSkillResolver;
 #[path = "fixture.rs"]
 mod fixture;
-use crate::test_support::{TestWorkerEvents, WorkerProjectionCommit};
+use crate::test_support::{DeliveryCommit, TestWorkerEvents};
 use fixture::{fixture_with_skills, AutomationStore};
 use talos_types::*;
 struct TestSkills;
@@ -235,7 +235,7 @@ async fn admitted(
     store: &AutomationStore,
     origin: Option<AutomationTurnOrigin>,
     input: AgentUserInput,
-) -> (AgentTurnRef, WorkerProjectionCommit) {
+) -> (AgentTurnRef, DeliveryCommit) {
     let identity = AgentTurnRef::new("alice", format!("test-turn-{}", uuid::Uuid::new_v4()));
     let message = crate::turn::completed_agent_user_input(
         &identity.turn_id,
@@ -261,7 +261,7 @@ async fn admitted(
 async fn normal_end(
     store: &AutomationStore,
     identity: AgentTurnRef,
-    commit: WorkerProjectionCommit,
+    commit: DeliveryCommit,
 ) -> CanonicalAgentEvent {
     let event = CanonicalAgentEvent {
         identity,

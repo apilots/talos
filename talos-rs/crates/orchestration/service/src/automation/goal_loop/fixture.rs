@@ -36,7 +36,7 @@ impl AutomationStore {
     pub(super) async fn project_test_events(
         &self,
         batch: TestWorkerEvents,
-    ) -> TalosResult<WorkerProjectionCommit> {
+    ) -> TalosResult<DeliveryCommit> {
         let id = batch.events[0].identity.session_id.clone();
         let events = crate::test_worker::seed_worker_events_with_origin(
             &self.service.sessions,
@@ -47,10 +47,10 @@ impl AutomationStore {
             batch.automation_origin,
         )
         .await;
-        Ok(WorkerProjectionCommit {
+        Ok(DeliveryCommit {
             events,
             active_turn: self.product.get_agent_active_turn(&id).await?,
-            cursor: self.product.worker_event_cursor(&id).await?.unwrap(),
+            cursor: self.product.delivery_cursor(&id).await?.unwrap(),
         })
     }
 }

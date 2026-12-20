@@ -100,7 +100,7 @@ impl TalosService {
             {
                 self.turns.observe_worker(session, u64::MAX);
             } else if state.is_some() {
-                self.turns.settle_projected(&session.id);
+                self.turns.settle_delivered(&session.id);
             }
         }
         Ok(scope)

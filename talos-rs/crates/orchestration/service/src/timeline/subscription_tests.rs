@@ -9,7 +9,7 @@ use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
 use super::TimelineSubscriptionService;
 use crate::test_support::{
     admit_empty_user_turn, complete_test_turn, run_test_migrations, timeline_fixture,
-    WorkerProjectionCommit,
+    DeliveryCommit,
 };
 use crate::timeline::TimelineEventId;
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
 async fn finish(
     store: &DatabaseSessionStore,
     identity: &AgentTurnRef,
-    admission: WorkerProjectionCommit,
+    admission: DeliveryCommit,
     occurred_at: i64,
 ) -> talos_store::session::AgentEventRecord {
     let tail = last_projected_event(admission).event;

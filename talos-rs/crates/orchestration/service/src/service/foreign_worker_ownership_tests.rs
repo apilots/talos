@@ -10,12 +10,7 @@ const A: &str = "session-a";
 async fn backlog(fixture: &Fixture) -> AgentSessionEventCursor {
     let first = fixture.finished_source(A).await;
     fixture.project(&first).await;
-    let projected = fixture
-        .product
-        .worker_event_cursor(A)
-        .await
-        .unwrap()
-        .unwrap();
+    let projected = fixture.product.delivery_cursor(A).await.unwrap().unwrap();
     fixture
         .finished_turn(A, "second-turn", "second-input")
         .await;
@@ -24,12 +19,7 @@ async fn backlog(fixture: &Fixture) -> AgentSessionEventCursor {
 
 async fn assert_backlog_untouched(fixture: &Fixture, projected: &AgentSessionEventCursor) {
     assert_eq!(
-        fixture
-            .product
-            .worker_event_cursor(A)
-            .await
-            .unwrap()
-            .as_ref(),
+        fixture.product.delivery_cursor(A).await.unwrap().as_ref(),
         Some(projected)
     );
     let pending = fixture.product.pending_worker_settlements(A).await.unwrap();

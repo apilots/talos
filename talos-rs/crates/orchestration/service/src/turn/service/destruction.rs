@@ -20,7 +20,7 @@ impl TurnService {
             .product_history_generation(&session.id)
             .await?;
         if source.history_generation == generation {
-            self.execution.project_worker(&context).await?;
+            self.execution.deliver_events(&context).await?;
         } else if !source.is_cleared_successor_of(generation) {
             return Err(TalosError::new(
                 ErrorCode::EventCursorExpired,

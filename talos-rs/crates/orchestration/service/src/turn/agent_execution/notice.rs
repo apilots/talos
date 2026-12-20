@@ -26,7 +26,7 @@ impl AgentExecutionDriver {
 
     pub(in crate::turn) async fn report_settlement_warning(
         &self,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &talos_store::session::SettlementReceipt,
         error: TalosError,
     ) -> TalosResult<()> {
         if self
@@ -40,7 +40,7 @@ impl AgentExecutionDriver {
 
     pub(in crate::turn) async fn publish_settlement_warning(
         &self,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &talos_store::session::SettlementReceipt,
         error: talos_error::ApiError,
     ) -> TalosResult<bool> {
         self.event_service

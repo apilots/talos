@@ -19,7 +19,7 @@ impl TurnService {
                 _ = observation_stop.cancelled() => return,
                 completed = completion => completed,
             };
-            let needs_projection = match completed {
+            let needs_delivery = match completed {
                 Ok(Ok(settlement)) => {
                     if let AgentRunSettlement::Finished {
                         result: Err(error), ..
@@ -53,7 +53,7 @@ impl TurnService {
             turn_service
                 .observe_queued_successor(&identity.session_id)
                 .await;
-            if !needs_projection {
+            if !needs_delivery {
                 match turn_service
                     .finish_pending_delivery(&identity.session_id)
                     .await
@@ -74,12 +74,12 @@ impl TurnService {
             drop(ownership);
 
             turn_service
-                .retry_worker_delivery(&identity.session_id, needs_projection)
+                .retry_worker_delivery(&identity.session_id, needs_delivery)
                 .await;
         });
     }
 
-    pub(super) async fn retry_worker_delivery(&self, session_id: &str, mut needs_projection: bool) {
+    pub(super) async fn retry_worker_delivery(&self, session_id: &str, mut needs_delivery: bool) {
         let retry_stop = self.execution.delivery_stop();
         // Only failed deliveries reach this loop. Release admission during backoff.
         let mut delay = std::time::Duration::from_secs(1);
@@ -108,10 +108,10 @@ impl TurnService {
             if self.execution.has_live_execution(session_id) {
                 continue;
             }
-            if needs_projection {
+            if needs_delivery {
                 match self.execution.sessions.load_record(session_id).await {
                     Ok(Some(session)) => match self.refresh_worker_state(&session).await {
-                        Ok(_) => needs_projection = false,
+                        Ok(_) => needs_delivery = false,
                         Err(error) => {
                             talos_logging::report_error(&error);
                             continue;
@@ -174,7 +174,7 @@ impl TurnService {
             .coordinator
             .read_session_execution_state(context.clone())
             .await?;
-        self.execution.project_worker(&context).await?;
+        self.execution.deliver_events(&context).await?;
         Ok((context, state))
     }
 
@@ -277,7 +277,7 @@ impl TurnService {
     async fn record_worker_compaction_usage(
         &self,
         session: &SessionRecord,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &talos_store::session::SettlementReceipt,
     ) -> TalosResult<()> {
         if fact.waiting {
             return Err(TalosError::internal(
@@ -351,7 +351,7 @@ impl TurnService {
     async fn record_profile_turn_usage(
         &self,
         session: &SessionRecord,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &talos_store::session::SettlementReceipt,
     ) -> TalosResult<()> {
         // A Provider can manage its own model without reporting its identity.
         // Keep Session metrics, but never attribute them to a guessed model.
@@ -406,7 +406,7 @@ impl TurnService {
     async fn finish_turn(
         &self,
         session: &SessionRecord,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &talos_store::session::SettlementReceipt,
     ) -> TalosResult<Option<TalosError>> {
         if let Some(nodes) = &self.nodes {
             if let Err(error) = nodes

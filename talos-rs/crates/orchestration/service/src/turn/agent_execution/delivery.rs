@@ -3,14 +3,14 @@ use super::AgentExecutionDriver;
 use agent_protocol::{AgentSessionContext, AgentSessionEventsParams};
 use talos_agent_api::AgentEventPayload;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::WorkerProjectionParams;
+use talos_store::session::DeliveryParams;
 
 impl AgentExecutionDriver {
-    pub(crate) async fn project_worker(&self, session: &AgentSessionContext) -> TalosResult<()> {
-        self.project_worker_through(session, None).await
+    pub(crate) async fn deliver_events(&self, session: &AgentSessionContext) -> TalosResult<()> {
+        self.deliver_through(session, None).await
     }
 
-    pub(crate) async fn project_worker_through(
+    pub(crate) async fn deliver_through(
         &self,
         session: &AgentSessionContext,
         cutoff: Option<i64>,
@@ -25,7 +25,7 @@ impl AgentExecutionDriver {
         loop {
             let after = self
                 .execution_store
-                .worker_event_cursor(&session.session_id)
+                .delivery_cursor(&session.session_id)
                 .await?;
             if cutoff.is_some_and(|end| after.as_ref().map_or(0, |cursor| cursor.offset) >= end) {
                 return Ok(());
@@ -106,7 +106,7 @@ impl AgentExecutionDriver {
             };
             let mut commit = self
                 .execution_store
-                .project_worker_events(WorkerProjectionParams {
+                .commit_delivery(DeliveryParams {
                     execution_node_id: record.execution_node_id.clone(),
                     session_id: session.session_id.clone(),
                     after_cursor: after,

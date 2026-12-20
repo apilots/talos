@@ -5,7 +5,7 @@ impl TurnService {
     pub(super) async fn generate_worker_title(
         &self,
         session: &SessionRecord,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &talos_store::session::SettlementReceipt,
     ) -> TalosResult<()> {
         let Some(session) = self.execution.sessions.load_record(&session.id).await? else {
             return Ok(());

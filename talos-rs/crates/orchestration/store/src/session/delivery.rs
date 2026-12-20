@@ -10,10 +10,9 @@ use talos_storage::StorageTransaction;
 
 use crate::sqlite_helpers::{encode_json, StorageRowExt, StorageTxQueryExt};
 
-#[path = "worker_projection_metadata.rs"]
-mod metadata;
+mod admission;
 
-pub struct WorkerProjectionParams {
+pub struct DeliveryParams {
     pub execution_node_id: String,
     pub session_id: String,
     pub after_cursor: Option<AgentSessionEventCursor>,
@@ -21,14 +20,14 @@ pub struct WorkerProjectionParams {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct WorkerProjectionCommit {
+pub struct DeliveryCommit {
     pub events: Vec<AgentEventRecord>,
     #[cfg(any(test, feature = "test-support"))]
     pub active_turn: Option<super::AgentActiveTurnRecord>,
     pub cursor: AgentSessionEventCursor,
 }
 
-pub struct WorkerSettlementRecord {
+pub struct SettlementReceipt {
     pub execution_purpose: agent_protocol::AgentExecutionPurpose,
     pub cursor: AgentSessionEventCursor,
     pub identity: talos_agent_api::AgentTurnRef,
@@ -60,10 +59,10 @@ pub(super) async fn cursor(
         .transpose()
 }
 
-pub(super) async fn project(
+pub(super) async fn commit(
     store: &DatabaseSessionStore,
-    params: WorkerProjectionParams,
-) -> TalosResult<WorkerProjectionCommit> {
+    params: DeliveryParams,
+) -> TalosResult<DeliveryCommit> {
     params
         .page
         .validate(&params.session_id, params.after_cursor.as_ref())?;
@@ -74,10 +73,10 @@ pub(super) async fn project(
         // An unchanged source still receives identical ownership/generation
         // checks, but local replay must not wait on a concurrent Sync writer.
         let mut snapshot = store.storage.begin_read_transaction().await?;
-        let (generation, current, _) = projection_state(snapshot.as_mut(), &params).await?;
+        let (generation, current, _) = delivery_state(snapshot.as_mut(), &params).await?;
 
         snapshot.commit().await?;
-        return Ok(WorkerProjectionCommit {
+        return Ok(DeliveryCommit {
             events: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             active_turn: None,
@@ -89,7 +88,7 @@ pub(super) async fn project(
         });
     }
     let mut tx = store.storage.begin_transaction().await?;
-    let (generation, current, fork_cutoff) = projection_state(tx.as_mut(), &params).await?;
+    let (generation, current, fork_cutoff) = delivery_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
     let mut dream_ready = 0;
     for fact in params.page.events {
@@ -97,7 +96,7 @@ pub(super) async fn project(
             continue;
         }
         if fact.cursor.offset > fork_cutoff {
-            metadata::project(tx.as_mut(), &fact).await?;
+            admission::complete(tx.as_mut(), &fact).await?;
             if let Some(settlement) = &fact.settlement {
                 if matches!(settlement, AgentExecutionSettlement::Finished { .. })
                     && fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Turn
@@ -116,7 +115,7 @@ pub(super) async fn project(
     let offset = current.max(params.page.next_cursor.offset);
     tx.execute("UPDATE sessions SET delivered_offset=?, dream_ready_offset=MAX(dream_ready_offset,CAST(? AS INTEGER)) WHERE session_key=?", &[&offset.to_string(),&dream_ready.to_string(),&params.session_id]).await?;
     tx.commit().await?;
-    Ok(WorkerProjectionCommit {
+    Ok(DeliveryCommit {
         events: output,
         #[cfg(any(test, feature = "test-support"))]
         active_turn: None,
@@ -155,13 +154,13 @@ async fn record_settlement(
     tx.execute("INSERT INTO settlement_receipts(session_id,history_generation,worker_offset,turn_id,occurred_at,execution_purpose,execution_model_json,stop_reason,settlement_kind,usage_json,memory_usage_json,registration_warning)
         VALUES(?,?,?,?,?,?,NULLIF(?,'null'),json_extract(?,'$'),?,?,NULLIF(?,'null'),NULLIF(?,'null'))",
         &[&fact.cursor.session_id,&fact.cursor.generation.to_string(),&fact.cursor.offset.to_string(),&fact.event.identity.turn_id,&fact.event.occurred_at.to_string(),
-        &encode_json(&fact.execution_purpose,PROJECTION_LABEL)?,&encode_json(&fact.execution_model,PROJECTION_LABEL)?,&encode_json(&reason,PROJECTION_LABEL)?,kind,&encode_json(usage,PROJECTION_LABEL)?,&encode_json(&memory,PROJECTION_LABEL)?,&encode_json(&warning,PROJECTION_LABEL)?]).await?;
+        &encode_json(&fact.execution_purpose,RECEIPT_LABEL)?,&encode_json(&fact.execution_model,RECEIPT_LABEL)?,&encode_json(&reason,RECEIPT_LABEL)?,kind,&encode_json(usage,RECEIPT_LABEL)?,&encode_json(&memory,RECEIPT_LABEL)?,&encode_json(&warning,RECEIPT_LABEL)?]).await?;
     Ok(())
 }
 
-async fn projection_state(
+async fn delivery_state(
     tx: &mut dyn StorageTransaction,
-    params: &WorkerProjectionParams,
+    params: &DeliveryParams,
 ) -> TalosResult<(u64, i64, i64)> {
     let sessions = tx
         .query(
@@ -206,7 +205,7 @@ async fn projection_state(
 pub(super) async fn pending(
     store: &DatabaseSessionStore,
     session_id: &str,
-) -> TalosResult<Vec<WorkerSettlementRecord>> {
+) -> TalosResult<Vec<SettlementReceipt>> {
     let rows = store.storage.query(
         "SELECT history_generation,worker_offset,turn_id,occurred_at,execution_purpose,
                 execution_model_json,stop_reason,settlement_kind,usage_json,memory_usage_json,
@@ -219,26 +218,26 @@ pub(super) async fn pending(
     ).await?;
     rows.iter()
         .map(|row| {
-            Ok(WorkerSettlementRecord {
-                execution_purpose: row.json_col("execution_purpose", PROJECTION_LABEL)?,
+            Ok(SettlementReceipt {
+                execution_purpose: row.json_col("execution_purpose", RECEIPT_LABEL)?,
                 cursor: AgentSessionEventCursor {
                     session_id: session_id.into(),
-                    generation: row.req_u64("history_generation", PROJECTION_CORRUPT)?,
-                    offset: row.req_i64("worker_offset", PROJECTION_CORRUPT)?,
+                    generation: row.req_u64("history_generation", INVALID_RECEIPT)?,
+                    offset: row.req_i64("worker_offset", INVALID_RECEIPT)?,
                 },
                 identity: talos_agent_api::AgentTurnRef::new(
                     session_id,
-                    row.req_str("turn_id", PROJECTION_CORRUPT)?,
+                    row.req_str("turn_id", INVALID_RECEIPT)?,
                 ),
-                occurred_at: row.req_i64("occurred_at", PROJECTION_CORRUPT)?,
-                waiting: row.req_str("settlement_kind", PROJECTION_CORRUPT)? == "waitingForInput",
-                stop_reason: row.opt_enum_col("stop_reason", PROJECTION_LABEL)?,
-                usage: row.json_col("usage_json", PROJECTION_LABEL)?,
+                occurred_at: row.req_i64("occurred_at", INVALID_RECEIPT)?,
+                waiting: row.req_str("settlement_kind", INVALID_RECEIPT)? == "waitingForInput",
+                stop_reason: row.opt_enum_col("stop_reason", RECEIPT_LABEL)?,
+                usage: row.json_col("usage_json", RECEIPT_LABEL)?,
                 memory_usage: row
-                    .opt_json_col("memory_usage_json", PROJECTION_LABEL)?
+                    .opt_json_col("memory_usage_json", RECEIPT_LABEL)?
                     .unwrap_or_default(),
-                registration_warning: row.opt_json_col("registration_warning", PROJECTION_LABEL)?,
-                execution_model: row.opt_json_col("execution_model_json", PROJECTION_LABEL)?,
+                registration_warning: row.opt_json_col("registration_warning", RECEIPT_LABEL)?,
+                execution_model: row.opt_json_col("execution_model_json", RECEIPT_LABEL)?,
             })
         })
         .collect()
@@ -272,15 +271,15 @@ pub(super) async fn ensure_settled(
     Ok(())
 }
 
-pub(super) const PROJECTION_LABEL: &str = "Worker delivery receipt";
-const PROJECTION_CORRUPT: &str = "Worker delivery receipt is invalid";
+pub(super) const RECEIPT_LABEL: &str = "Worker delivery receipt";
+const INVALID_RECEIPT: &str = "Worker delivery receipt is invalid";
 fn corrupt() -> TalosError {
-    TalosError::internal(PROJECTION_CORRUPT)
+    TalosError::internal(INVALID_RECEIPT)
 }
 fn conflict(message: &'static str) -> TalosError {
     TalosError::new(ErrorCode::Conflict, message)
 }
 
 #[cfg(test)]
-#[path = "worker_projection_tests.rs"]
+#[path = "delivery_tests.rs"]
 mod tests;

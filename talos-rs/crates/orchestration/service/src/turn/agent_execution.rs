@@ -12,10 +12,10 @@ use tokio::sync::{oneshot, watch};
 
 use crate::timeline::TimelineEventService;
 
+mod delivery;
 mod execution_task;
 mod notice;
 mod timeline_writer;
-mod worker_projection;
 
 #[derive(Clone)]
 struct ActiveTimelineStream {
@@ -63,8 +63,8 @@ impl Drop for SessionMaintenanceGuard {
     }
 }
 
-/// Product execution projection driver. The Worker commits execution facts
-/// before admission returns; this driver materializes them for product policy.
+/// Worker event delivery driver. The Worker commits execution facts
+/// before admission returns. This driver publishes them and settles usage.
 #[derive(Clone)]
 pub(crate) struct AgentExecutionDriver {
     // Shared only with the sibling turn policy; assembly owns their identity.
@@ -182,7 +182,7 @@ impl AgentExecutionDriver {
                 TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")
             })?;
         let scope = self.sessions.build_agent_session_context(&record).await?;
-        self.project_worker(&scope).await?;
+        self.deliver_events(&scope).await?;
         let current = self.execution_store.reserve_command(params).await?;
         if matches!(
             reservation,
@@ -333,7 +333,7 @@ impl AgentExecutionDriver {
             .permit
             .consume()
             .await?;
-        if let Err(error) = self.project_worker(&scope).await {
+        if let Err(error) = self.deliver_events(&scope).await {
             self.report_warning(&identity, error).await;
         }
         Ok(())

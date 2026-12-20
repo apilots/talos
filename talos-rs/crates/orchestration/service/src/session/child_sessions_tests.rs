@@ -361,7 +361,7 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         Default::default(),
     )
     .shared();
-    driver.project_worker(&scope).await.unwrap();
+    driver.deliver_events(&scope).await.unwrap();
     let row = services.record(&child.session_id).await;
     assert_eq!(row.agent_id, scope.agent_id);
     tokio::time::timeout(

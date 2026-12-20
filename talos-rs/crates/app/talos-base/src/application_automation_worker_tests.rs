@@ -287,7 +287,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
             .host
             .stores
             .sessions
-            .worker_event_cursor(&session)
+            .delivery_cursor(&session)
             .await
             .unwrap();
         let source = talos_storage::SqliteStorage::new_with_max_connections(
@@ -343,7 +343,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
                 .host
                 .stores
                 .sessions
-                .worker_event_cursor(&session)
+                .delivery_cursor(&session)
                 .await
                 .unwrap(),
             cursor

@@ -41,7 +41,7 @@ impl AgentExecutionDriver {
             .sequence;
         let identity = identity.clone();
         admission.permit.consume().await?;
-        if let Err(error) = self.project_worker(&session).await {
+        if let Err(error) = self.deliver_events(&session).await {
             self.report_warning(&identity, error).await;
         }
         let (completion_tx, completion_rx) = oneshot::channel();

@@ -467,7 +467,7 @@ impl SessionStore for DatabaseSessionStore {
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        super::worker_projection::ensure_settled(&mut *transaction, &[session_id]).await?;
+        super::delivery::ensure_settled(&mut *transaction, &[session_id]).await?;
         let affected = transaction
             .execute("DELETE FROM sessions WHERE session_key = ?", &[session_id])
             .await?;
@@ -493,7 +493,7 @@ impl SessionStore for DatabaseSessionStore {
             .iter()
             .map(|row| row.get_string("session_key").expect("persisted Session ID"))
             .collect();
-        super::worker_projection::ensure_settled(
+        super::delivery::ensure_settled(
             &mut *transaction,
             &session_ids.iter().map(String::as_str).collect::<Vec<_>>(),
         )

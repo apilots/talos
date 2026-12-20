@@ -1,4 +1,4 @@
-//! Live delivery only wakes the single cursor-based product projection path.
+//! Live notifications wake the same delivery loop used for reconnects.
 use super::{ActiveTimelineStream, AgentExecutionDriver};
 use agent_protocol::{
     AgentExecutionSettlement, AgentProgressEventReceiver, AgentRunSettlement,
@@ -23,7 +23,7 @@ impl AgentExecutionDriver {
                 count = events.recv_many(&mut batch, 64) => {
                     if count == 0 { break; }
                     batch.clear();
-                    if let Err(error) = self.project_worker(&active.session).await {
+                    if let Err(error) = self.deliver_events(&active.session).await {
                         self.report_warning(&active.identity, error).await;
                     }
                 }
@@ -43,7 +43,7 @@ impl AgentExecutionDriver {
                     .map(Some)
             }
         };
-        self.project_worker(&active.session).await?;
+        self.deliver_events(&active.session).await?;
         Ok(Some(settlement))
     }
 
@@ -78,7 +78,7 @@ impl AgentExecutionDriver {
                 let Some(settlement) = fact.settlement else {
                     continue;
                 };
-                self.project_worker(&active.session).await?;
+                self.deliver_events(&active.session).await?;
                 return Ok(match settlement {
                     AgentExecutionSettlement::WaitingForInput { metrics } => {
                         agent_protocol::AgentRunSettlement::WaitingForInput { event, metrics }

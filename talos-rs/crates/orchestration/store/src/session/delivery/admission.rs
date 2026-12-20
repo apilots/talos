@@ -5,7 +5,7 @@ use talos_agent_api::{AgentEventPayload, AgentMessageRole};
 use talos_error::TalosResult;
 use talos_storage::StorageTransaction;
 
-pub(super) async fn project(
+pub(super) async fn complete(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
 ) -> TalosResult<()> {

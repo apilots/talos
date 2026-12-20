@@ -400,10 +400,7 @@ pub(crate) async fn seed_worker_events_with_origin(
     };
     let scope = seed_journal(journal, context, events, continuation, origin).await;
     let mut projected = Vec::new();
-    let mut after = product
-        .worker_event_cursor(&identity.session_id)
-        .await
-        .unwrap();
+    let mut after = product.delivery_cursor(&identity.session_id).await.unwrap();
     loop {
         let page = journal
             .read_events(AgentSessionEventsParams {
@@ -415,7 +412,7 @@ pub(crate) async fn seed_worker_events_with_origin(
             .unwrap();
         let more = page.has_more;
         let commit = product
-            .project_worker_events(talos_store::session::WorkerProjectionParams {
+            .commit_delivery(talos_store::session::DeliveryParams {
                 execution_node_id: session.execution_node_id.clone(),
                 session_id: identity.session_id.clone(),
                 after_cursor: after,

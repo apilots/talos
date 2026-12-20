@@ -89,17 +89,14 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
     )
     .await;
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
-    let projected = store.worker_event_cursor("s1").await.unwrap().unwrap();
+    let projected = store.delivery_cursor("s1").await.unwrap().unwrap();
     // Leave a terminal in the Worker journal, beyond the product's active-turn cursor.
     fail_worker_fixture(execution.as_ref(), ErrorCode::InternalError).await;
     service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
     let failure = service.reconcile_worker_events("s1").await.unwrap_err();
     assert_eq!(failure.error_code(), ErrorCode::SessionHeld);
-    assert_eq!(
-        store.worker_event_cursor("s1").await.unwrap(),
-        Some(projected)
-    );
+    assert_eq!(store.delivery_cursor("s1").await.unwrap(), Some(projected));
     assert_eq!(
         store.get_agent_active_turn("s1").await.unwrap(),
         Some(active)

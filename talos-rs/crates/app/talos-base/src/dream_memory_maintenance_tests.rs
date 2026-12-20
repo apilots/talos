@@ -845,7 +845,7 @@ async fn seed_worker_turn(
         .await
         .unwrap();
     product
-        .project_worker_events(talos_store::session::WorkerProjectionParams {
+        .commit_delivery(talos_store::session::DeliveryParams {
             execution_node_id: "embedded".into(),
             session_id: session_id.into(),
             after_cursor: None,

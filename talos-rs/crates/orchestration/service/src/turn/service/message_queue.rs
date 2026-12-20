@@ -59,21 +59,21 @@ impl TurnService {
         self.message_queue.publish(id, reply.queue.revision);
         let observe = reply.started.is_some() || (reply.active && !reply.queue.messages.is_empty());
         if steer || observe {
-            let projection = self.execution.project_worker(&scope).await;
+            let delivery = self.execution.deliver_events(&scope).await;
             if observe {
                 self.observe_worker(session, reply.revision);
             }
-            // A projection outage cannot undo acceptance or authorize a second enqueue.
+            // A delivery outage cannot undo acceptance or authorize a second enqueue.
             if steer {
-                projection.map_err(agent_protocol::AgentAdmissionUnconfirmed::wrap)?;
-            } else if let Err(error) = projection {
+                delivery.map_err(agent_protocol::AgentAdmissionUnconfirmed::wrap)?;
+            } else if let Err(error) = delivery {
                 talos_logging::report_error(&error);
             }
         }
         Ok(reply)
     }
 
-    pub(crate) fn settle_projected(&self, id: &str) {
+    pub(crate) fn settle_delivered(&self, id: &str) {
         let service = self.clone();
         let id = id.to_owned();
         self.execution.spawn_delivery(async move {
@@ -87,7 +87,7 @@ impl TurnService {
         self.execution.has_live_execution(id)
     }
 
-    // An admission arriving during the last projection must rearm the reader
+    // An admission arriving during the last delivery must rearm the reader
     // before it releases the Session. The Worker alone chooses and starts work.
     pub(crate) fn observe_worker(&self, session: &SessionRecord, version: u64) {
         let id = session.id.clone();
@@ -160,8 +160,8 @@ impl TurnService {
             };
             self.message_queue.publish(id, reply.queue.revision);
             revision = reply.revision;
-            let projected = self.execution.project_worker(&scope).await;
-            if let Err(error) = projected {
+            let delivered = self.execution.deliver_events(&scope).await;
+            if let Err(error) = delivered {
                 talos_logging::report_error(&error);
                 self.retry_worker_delivery(id, true).await;
                 return Ok(());

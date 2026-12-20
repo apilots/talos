@@ -371,7 +371,7 @@ impl TimelineEventService {
 
     pub(crate) async fn publish_settlement_warning(
         &self,
-        fact: &talos_store::session::WorkerSettlementRecord,
+        fact: &talos_store::session::SettlementReceipt,
         warning: talos_agent_api::AgentSystemNotice,
     ) -> TalosResult<bool> {
         if self.history_generation(&fact.identity.session_id).await? != Some(fact.cursor.generation)

@@ -2,7 +2,7 @@
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use talos_agent_store::WorkerExecutionStore;
-use talos_store::session::WorkerProjectionParams;
+use talos_store::session::DeliveryParams;
 
 #[path = "foreign_worker_ownership_tests.rs"]
 mod foreign_worker_ownership;
@@ -185,7 +185,7 @@ impl Fixture {
             .await
             .unwrap();
         self.product
-            .project_worker_events(WorkerProjectionParams {
+            .commit_delivery(DeliveryParams {
                 execution_node_id: "embedded".into(),
                 session_id: source.identity.session_id.clone(),
                 after_cursor: None,
@@ -274,7 +274,7 @@ async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting(
         assert!(page.has_more);
         fixture
             .product
-            .project_worker_events(WorkerProjectionParams {
+            .commit_delivery(DeliveryParams {
                 execution_node_id: "embedded".into(),
                 session_id: id.into(),
                 after_cursor: None,
@@ -526,7 +526,7 @@ async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting(
         let source = fixture.finished_source("unseen-terminal").await;
         assert!(fixture
             .product
-            .worker_event_cursor(&source.identity.session_id)
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()
             .is_none());

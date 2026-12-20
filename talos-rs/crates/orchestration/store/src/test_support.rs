@@ -1,6 +1,6 @@
 //! Shared synthetic Worker facts for product-side projection tests.
 use crate::session::{
-    AgentExecutionStore, CommandLease, DatabaseSessionStore, SessionStore, WorkerProjectionParams,
+    AgentExecutionStore, CommandLease, DatabaseSessionStore, DeliveryParams, SessionStore,
 };
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor,
@@ -32,9 +32,9 @@ impl TestWorkerEvents {
     }
 }
 
-pub use crate::session::WorkerProjectionCommit;
+pub use crate::session::DeliveryCommit;
 
-pub fn last_projected_event(commit: WorkerProjectionCommit) -> crate::session::AgentEventRecord {
+pub fn last_projected_event(commit: DeliveryCommit) -> crate::session::AgentEventRecord {
     commit
         .events
         .into_iter()
@@ -47,24 +47,18 @@ pub trait ProjectTestWorkerEvents {
     fn seed_legacy_events(
         &self,
         batch: TestWorkerEvents,
-    ) -> impl std::future::Future<Output = TalosResult<WorkerProjectionCommit>> + Send;
+    ) -> impl std::future::Future<Output = TalosResult<DeliveryCommit>> + Send;
     fn project_test_events(
         &self,
         batch: TestWorkerEvents,
-    ) -> impl std::future::Future<Output = TalosResult<WorkerProjectionCommit>> + Send;
+    ) -> impl std::future::Future<Output = TalosResult<DeliveryCommit>> + Send;
 }
 impl ProjectTestWorkerEvents for DatabaseSessionStore {
-    async fn seed_legacy_events(
-        &self,
-        batch: TestWorkerEvents,
-    ) -> TalosResult<WorkerProjectionCommit> {
+    async fn seed_legacy_events(&self, batch: TestWorkerEvents) -> TalosResult<DeliveryCommit> {
         self.project_test_events(batch).await
     }
 
-    async fn project_test_events(
-        &self,
-        batch: TestWorkerEvents,
-    ) -> TalosResult<WorkerProjectionCommit> {
+    async fn project_test_events(&self, batch: TestWorkerEvents) -> TalosResult<DeliveryCommit> {
         let first = batch
             .events
             .first()
@@ -76,7 +70,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             .ok_or_else(|| TalosError::internal("Worker fixture needs a product Session"))?;
         let after_cursor = match batch.after_cursor {
             Some(cursor) => cursor,
-            None => self.worker_event_cursor(&session_id).await?,
+            None => self.delivery_cursor(&session_id).await?,
         };
         let generation = self
             .history_generation(&session_id)
@@ -154,7 +148,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             .cursor
             .clone();
         let commit = self
-            .project_worker_events(WorkerProjectionParams {
+            .commit_delivery(DeliveryParams {
                 execution_node_id: session.execution_node_id,
                 session_id,
                 after_cursor,
@@ -227,7 +221,7 @@ pub(crate) async fn init_journal(storage: &dyn talos_storage::Storage) -> TalosR
 /// Store synthetic Worker facts for tests that have no Worker journal.
 pub(crate) async fn record_fixture(
     store: &DatabaseSessionStore,
-    commit: &mut WorkerProjectionCommit,
+    commit: &mut DeliveryCommit,
 ) -> TalosResult<()> {
     use crate::sqlite_helpers::{encode_json, StorageRowExt, StorageTxQueryExt};
     if commit.events.is_empty() {

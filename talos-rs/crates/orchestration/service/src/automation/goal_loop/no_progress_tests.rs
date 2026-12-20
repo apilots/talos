@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{TestWorkerEvents, WorkerProjectionCommit};
+use crate::test_support::{DeliveryCommit, TestWorkerEvents};
 use talos_agent_api::{
     AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentToolCall, AgentToolCallArguments,
@@ -8,9 +8,9 @@ use talos_agent_api::{
 async fn append_tool_call(
     store: &AutomationStore,
     identity: &AgentTurnRef,
-    mut commit: WorkerProjectionCommit,
+    mut commit: DeliveryCommit,
     name: &str,
-) -> WorkerProjectionCommit {
+) -> DeliveryCommit {
     let message = AgentMessage {
         message_id: format!(
             "tool-message-{}",
@@ -62,7 +62,7 @@ async fn settle_with_tools(
     service: &TalosService,
     store: &AutomationStore,
     identity: AgentTurnRef,
-    commit: WorkerProjectionCommit,
+    commit: DeliveryCommit,
     tool_calls: u32,
 ) {
     let event = normal_end(store, identity, commit).await;
@@ -81,7 +81,7 @@ async fn settle_with_tools(
 async fn active_goal_turn(
     service: &TalosService,
     store: &AutomationStore,
-) -> (AgentTurnRef, WorkerProjectionCommit) {
+) -> (AgentTurnRef, DeliveryCommit) {
     store
         .automation_store()
         .create_goal(&goal("g", "alice", GoalStatus::Active), None)
