@@ -83,7 +83,7 @@ async fn direct_creation_after_old_cancel_starts_only_its_due_work() {
         let active = store.active_turn().await.unwrap();
         let origin = store
             .automation_store()
-            .origin(&active.identity)
+            .origin(&active)
             .await
             .unwrap()
             .unwrap();

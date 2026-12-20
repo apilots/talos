@@ -14,7 +14,7 @@ async fn append_tool_call(
     let message = AgentMessage {
         message_id: format!(
             "tool-message-{}",
-            commit.active_turn.as_ref().unwrap().last_event_seq
+            commit.events.last().unwrap().event.sequence
         ),
         turn_id: identity.turn_id.clone(),
         role: AgentMessageRole::Agent,

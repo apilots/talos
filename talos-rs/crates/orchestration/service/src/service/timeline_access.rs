@@ -88,8 +88,15 @@ impl TalosService {
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> ServiceResult<agent_protocol::AgentSessionContext> {
-        let _refresh_lease = self.turns.pin_session(&session.id)?;
         self.sessions.ensure_session_source(session).await?;
+        let _refresh_lease = match self.turns.pin_session(&session.id) {
+            Ok(lease) => lease,
+            // Peers may read the authorized journal but must not drive delivery or automation.
+            Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => {
+                return self.sessions.build_agent_session_context(session).await;
+            }
+            Err(error) => return Err(error),
+        };
         let (scope, state) = self.turns.refresh_worker_state(session).await?;
         self.turns.select_automation_session(session).await;
         self.turns.select_session_for_scan(&session.id);

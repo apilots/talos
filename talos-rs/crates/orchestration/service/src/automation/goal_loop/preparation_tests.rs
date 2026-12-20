@@ -51,7 +51,7 @@ async fn goal_continuation_does_not_jump_user_queued_during_skill_resolution() {
     );
     service.automation_worker().dispatch("alice").await.unwrap();
     let active = store.active_turn().await.unwrap();
-    assert_eq!(db.origin(&active.identity).await.unwrap(), None);
+    assert_eq!(db.origin(&active).await.unwrap(), None);
 }
 #[tokio::test]
 async fn loop_reservation_yields_to_user_queued_during_skill_resolution() {
@@ -82,7 +82,7 @@ async fn loop_reservation_yields_to_user_queued_during_skill_resolution() {
     assert_eq!(db.loop_task("l").await.unwrap().status, LoopStatus::Active);
     service.automation_worker().dispatch("alice").await.unwrap();
     let active = store.active_turn().await.unwrap();
-    assert_eq!(db.origin(&active.identity).await.unwrap(), None);
+    assert_eq!(db.origin(&active).await.unwrap(), None);
     assert_eq!(
         service.message_queue.list("alice").unwrap().messages.len(),
         1

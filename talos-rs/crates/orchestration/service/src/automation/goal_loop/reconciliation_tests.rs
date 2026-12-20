@@ -43,10 +43,19 @@ async fn read_goal(service: &TalosService, entry: ReadEntry) -> talos_error::Tal
     Ok(())
 }
 async fn started_turns(store: &AutomationStore) -> usize {
+    let Some(session) = store.journal.session_scope("alice").await.unwrap() else {
+        return 0;
+    };
     store
-        .list_agent_events_after("alice", None, 100)
+        .journal
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session,
+            after_cursor: None,
+            limit: 100,
+        })
         .await
         .unwrap()
+        .events
         .iter()
         .filter(|event| matches!(event.event.payload, AgentEventPayload::TurnStarted(_)))
         .count()
@@ -70,10 +79,7 @@ async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
     let automation = store.automation_store();
     automation.create_goal(&original, None).await.unwrap();
     for entry in ENTRIES {
-        assert!(read_goal(&service, entry)
-            .await
-            .unwrap_err()
-            .is_code(talos_error::ErrorCode::SessionHeld));
+        read_goal(&service, entry).await.unwrap();
         worker
             .scan_all(chrono::Utc::now().timestamp())
             .await
@@ -117,25 +123,21 @@ async fn concurrent_reads_leave_idle_goal_to_one_worker_admission() {
             .await
             .expect("known idle Goal should resume work");
         assert_eq!(
-            store
-                .automation_store()
-                .origin(&first.identity)
-                .await
-                .unwrap(),
+            store.automation_store().origin(&first).await.unwrap(),
             Some(AutomationTurnOrigin::Goal {
                 goal_id: "g".into(),
                 objective_revision: 1,
             })
         );
         worker.scan_all(due + 1).await.unwrap();
-        assert_eq!(store.active_turn().await.unwrap().identity, first.identity);
+        assert_eq!(store.active_turn().await.unwrap(), first);
         for again in ENTRIES {
             read_goal(&service, again).await.unwrap();
-            assert_eq!(store.active_turn().await.unwrap().identity, first.identity);
+            assert_eq!(store.active_turn().await.unwrap(), first);
         }
         assert_eq!(started_turns(&store).await, 1);
         let active = db.goal("g").await.unwrap();
         assert_eq!(active.status, GoalStatus::Active);
-        assert_eq!(active.latest_turn_id, Some(first.identity.turn_id));
+        assert_eq!(active.latest_turn_id, Some(first.turn_id));
     }
 }

@@ -25,13 +25,17 @@ impl AutomationStore {
     pub(super) fn automation_store(&self) -> talos_agent_store::WorkerAutomationStore {
         self.service.automation_worker().store()
     }
-    pub(super) async fn active_turn(&self) -> Option<talos_store::session::AgentActiveTurnRecord> {
+    pub(super) async fn active_turn(&self) -> Option<AgentTurnRef> {
         self.service
             .turns
             .reconcile_worker_events("alice")
             .await
             .unwrap();
-        self.product.get_agent_active_turn("alice").await.unwrap()
+        self.journal
+            .active_turn_state("alice")
+            .await
+            .unwrap()
+            .map(|(id, _)| id)
     }
     pub(super) async fn project_test_events(
         &self,
@@ -49,7 +53,7 @@ impl AutomationStore {
         .await;
         Ok(DeliveryCommit {
             events,
-            active_turn: self.product.get_agent_active_turn(&id).await?,
+            active_turn: None,
             cursor: self.product.delivery_cursor(&id).await?.unwrap(),
         })
     }
