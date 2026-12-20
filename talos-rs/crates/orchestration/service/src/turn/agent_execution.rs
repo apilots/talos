@@ -352,7 +352,7 @@ impl AgentExecutionDriver {
                 }
                 _ => None,
             });
-        if let Some((previous, session)) = previous {
+        if let Some((previous, session)) = previous.filter(|(turn, _)| turn != &identity) {
             if self
                 .coordinator
                 .read_session_execution_state(session)

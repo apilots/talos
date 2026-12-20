@@ -17,6 +17,21 @@ impl TurnService {
             .sessions
             .build_agent_context(&session, identity.clone())
             .await?;
+        // A completed response has no live admission to promote on replay.
+        if context
+            .history_cursor
+            .as_ref()
+            .and_then(|c| c.completed_turn_id.as_deref())
+            == Some(turn_id)
+        {
+            if let Some(state) = self
+                .committed_action_response(context.session.clone(), &identity, action_id, &response)
+                .await?
+            {
+                self.release_command(command).await;
+                return Ok(state);
+            }
+        }
         let message = crate::turn::completed_user_action_message(
             turn_id,
             &format!("msg_action_{action_id}"),

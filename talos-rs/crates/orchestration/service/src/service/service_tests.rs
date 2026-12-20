@@ -920,21 +920,19 @@ async fn assert_session_creation_rolled_back(
     idempotency_key: Option<&str>,
 ) {
     assert_session_absent(store, session_id).await;
-    let recovery = service
+    let recovery_error = service
         .events
         .recover_timeline(session_id, None, 32)
         .await
-        .expect("recovery should succeed");
-    assert!(recovery.replay.events.is_empty());
-    assert_eq!(recovery.active_turn, None);
-    assert!(service
+        .expect_err("a missing binding must reject timeline recovery");
+    assert!(recovery_error.is_code(talos_error::ErrorCode::EventCursorExpired));
+    let active_error = service
         .events
         .event_service()
         .read_active_turn(session_id)
         .await
-        .expect("active turn lookup should succeed")
-        .active_turn
-        .is_none());
+        .expect_err("a missing binding must reject active turn lookup");
+    assert!(active_error.is_code(talos_error::ErrorCode::EventCursorExpired));
     if let Some(key) = idempotency_key {
         let reservation = store
             .reserve_command(turn_submission_reservation(

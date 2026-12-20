@@ -589,13 +589,8 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
     f.finished_turn(id, "first", "one").await;
     f.finished_turn(id, "second", "two").await;
     f.service.turns.reconcile_worker_events(id).await.unwrap();
-    let copies: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM agent_events WHERE session_id=? AND payload_json LIKE '%committed work%'",
-    ).bind(id).fetch_one(f.storage.pool()).await.unwrap();
-    assert_eq!(copies, 0);
-    let messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_events WHERE session_id=? AND json_extract(payload_json,'$.type')='messageCompleted'")
-        .bind(id).fetch_one(f.storage.pool()).await.unwrap();
-    assert_eq!(messages, 0);
+    let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('agent_events','agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
+    assert_eq!(indexes, 0);
     let replay = f
         .service
         .recover_timeline(

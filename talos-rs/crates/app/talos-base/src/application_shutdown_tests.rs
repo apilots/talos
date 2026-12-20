@@ -31,8 +31,10 @@ async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
 
 #[tokio::test]
 async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() {
-    use talos_store::session::AgentExecutionStore;
     use talos_types::{AgentUserContent, AgentUserInput, StartTurnRequest, UserPermissionMode};
+    let active_request = || talos_types::SessionActiveTurnRequest {
+        session_id: "shutdown-running-turn".into(),
+    };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let (entered, running) = oneshot::channel();
@@ -91,12 +93,11 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         .unwrap()
         .unwrap();
     assert!(runtime
-        .host
-        .stores
-        .sessions
-        .get_agent_active_turn(session_id)
+        .gateway
+        .get_active_turn(&talos_auth::Actor::auth_disabled(), active_request())
         .await
         .unwrap()
+        .active_turn
         .is_some());
     let stopped = tokio::time::timeout(Duration::from_secs(5), runtime.shutdown()).await;
     upstream.abort();
@@ -117,21 +118,14 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         matches!(&terminal[0].1.payload, talos_agent_api::AgentEventPayload::TurnFailed(failure) if failure.error.code == talos_error::ErrorCode::Cancelled)
     );
     assert!(runtime
-        .host
-        .stores
-        .sessions
-        .get_agent_active_turn(session_id)
+        .worker
+        .as_ref()
+        .unwrap()
+        .execution_store()
+        .active_turn_state(session_id)
         .await
         .unwrap()
         .is_none());
-    assert!(runtime
-        .host
-        .stores
-        .sessions
-        .pending_worker_settlements(session_id)
-        .await
-        .unwrap()
-        .is_empty());
     runtime.shutdown_host().await.unwrap();
     runtime.auth_service.shutdown().await;
     drop(runtime);

@@ -111,8 +111,11 @@ impl TimelineEventService {
     ) -> TalosResult<(talos_agent_api::TimelineEvent, bool)> {
         #[cfg(test)]
         if self.sessions.is_none() {
-            let record = self.execution_store.append_timeline_notice(notice).await?;
-            return Ok((super::mapping::map_timeline_record(record), true));
+            let (record, inserted) = self
+                .execution_store
+                .append_timeline_notice(notice, key)
+                .await?;
+            return Ok((super::mapping::map_timeline_record(record), inserted));
         }
         let request = SessionTimelineRequest {
             notice_key: key,

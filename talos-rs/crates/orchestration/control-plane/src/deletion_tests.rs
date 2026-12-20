@@ -63,6 +63,36 @@ async fn offline_deletion_is_owner_only_retryable_and_revokes_credentials() {
     };
     service.authenticate_registration(&auth).await.unwrap();
     let owner = Actor::regular("owner");
+    assert!(service
+        .delete_computer(&owner, request.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
+    let principal = service.authenticate_registration(&auth).await.unwrap();
+    let lease = service
+        .register(
+            &principal,
+            agent_protocol::RegisterParams {
+                node_type: talos_types::NodeType::Managed,
+                system_info: None,
+                deployments: vec![agent_protocol::Deployment {
+                    agent_id: "default".into(),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .mark_registration_published(
+            &agent_protocol::NodeAuth {
+                node_id: auth.node_id.clone(),
+                token: lease.lease_token,
+            },
+            Arc::new(|| Box::pin(async {})),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+        )
+        .await
+        .unwrap();
     let response = service
         .delete_computer(&owner, request.clone())
         .await
@@ -143,6 +173,8 @@ async fn waiting_turn_prevents_deletion_and_failure_restores_worker_admission() 
         .unwrap();
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = calls.clone();
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let worker_busy = busy.clone();
     service
         .mark_registration_published(
             &agent_protocol::NodeAuth {
@@ -155,14 +187,22 @@ async fn waiting_turn_prevents_deletion_and_failure_restores_worker_admission() 
                     .lock()
                     .unwrap()
                     .push(blocked == agent_protocol::RegistrationAdmission::Block);
-                Box::pin(async { Ok(()) })
+                let busy = worker_busy.load(std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async move {
+                    if blocked == agent_protocol::RegistrationAdmission::Block && busy {
+                        Err(TalosError::localized(
+                            talos_error::ErrorLocalization::ComputerDeletionActive,
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                })
             }),
         )
         .await
         .unwrap();
     sqlx::query("INSERT INTO sessions(session_key,agent_id,workspace_id,user_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,execution_node_id) VALUES ('history','default','default','owner','http','http','null','{}','{}',1,1,?)")
         .bind(&auth.node_id).execute(storage.pool()).await.unwrap();
-    sqlx::query("INSERT INTO agent_active_turns(session_id,turn_id,state,last_event_seq,updated_at) VALUES ('history','turn-1','waiting_for_input',1,1)").execute(storage.pool()).await.unwrap();
     let owner = Actor::regular("owner");
     let request = DeleteComputerRequest {
         node_id: auth.node_id.clone(),
@@ -177,10 +217,7 @@ async fn waiting_turn_prevents_deletion_and_failure_restores_worker_admission() 
     );
     assert_eq!(*calls.lock().unwrap(), vec![true, false]);
     service.authenticate_registration(&auth).await.unwrap();
-    sqlx::query("DELETE FROM agent_active_turns")
-        .execute(storage.pool())
-        .await
-        .unwrap();
+    busy.store(false, std::sync::atomic::Ordering::SeqCst);
     service.delete_computer(&owner, request).await.unwrap();
     assert!(service
         .authenticate_lease(&agent_protocol::NodeAuth {
@@ -198,7 +235,7 @@ async fn waiting_turn_prevents_deletion_and_failure_restores_worker_admission() 
 }
 
 #[tokio::test]
-async fn expired_unreachable_publication_can_be_removed_but_busy_worker_cannot() {
+async fn expired_publication_still_requires_worker_proof() {
     let (storage, service, created, _home) = fixture().await;
     let principal = service
         .authenticate_registration(&agent_protocol::NodeAuth {
@@ -281,5 +318,9 @@ async fn expired_unreachable_publication_can_be_removed_but_busy_worker_cannot()
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
     busy.store(false, std::sync::atomic::Ordering::SeqCst);
-    service.delete_computer(&owner, request).await.unwrap();
+    assert!(service
+        .delete_computer(&owner, request)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ServiceUnavailable));
 }

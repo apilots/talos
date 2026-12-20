@@ -63,7 +63,7 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     )
     .await;
     create_test_session_record(store).await;
-    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM agent_events WHERE json_extract(payload_json, '$.type') = 'turnCompleted' ORDER BY event_seq LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
+    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM settlement_receipts WHERE settlement_kind='finished' ORDER BY worker_offset LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
         .execute(storage.pool()).await.unwrap();
     queue.add("s1", test_user_input("first")).unwrap();
     queue.add("s1", test_user_input("next")).unwrap();
@@ -700,7 +700,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     )
     .await;
     create_test_session_record(store.clone()).await;
-    sqlx::query("CREATE TRIGGER reject_projection BEFORE INSERT ON agent_events BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(storage.pool()).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(storage.pool()).await.unwrap();
     *execution.hold_running_turn.lock().unwrap() = true;
     let request = StartTurnRequest {
         agent_id: None,

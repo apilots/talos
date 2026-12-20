@@ -548,9 +548,6 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
             .file,
         foreign
     );
-    let payload = serde_json::json!({"type":"messageBlockCompleted","data":{"block":{"content":{"type":"userContent","data":[{"fileId":foreign.file_id},{"fileId":local.file_id}]}}}});
-    sqlx::query("INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES ('library','turn',1,1,1,?)")
-        .bind(payload.to_string()).execute(storage.pool()).await.unwrap();
     let page = |cursor| talos_types::FileListRequest {
         session_id: Some("library".into()),
         limit: Some(1),
@@ -564,6 +561,9 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
     let first = service.files.list(&actor, page(None)).await.unwrap();
-    assert_eq!(first.data, vec![local]);
+    assert!(
+        first.data.is_empty(),
+        "Unreferenced uploads are outside the session library"
+    );
     assert!(first.next_cursor.is_none());
 }

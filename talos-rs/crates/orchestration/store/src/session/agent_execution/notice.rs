@@ -87,23 +87,13 @@ pub(super) async fn unadmitted_placements(
 pub(super) async fn append(
     store: &DatabaseSessionStore,
     notice: TimelineSystemNotice,
-) -> TalosResult<TimelineEventRecord> {
+    key: Option<String>,
+) -> TalosResult<(TimelineEventRecord, bool)> {
     let persisted_at = chrono::Utc::now().timestamp().to_string();
     let occurred_at = notice.occurred_at.to_string();
     // Existence and insertion share one statement, including concurrent Session deletion.
     let mut transaction = store.storage.begin_transaction().await?;
-    let stage = match &notice.notice.content {
-        talos_agent_api::SystemNoticeContent::GitPlacement(placement) => {
-            Some(match placement.status {
-                talos_agent_api::GitPlacementStatus::Started => "started",
-                talos_agent_api::GitPlacementStatus::Succeeded { .. }
-                | talos_agent_api::GitPlacementStatus::Failed { .. } => "finished",
-            })
-        }
-        talos_agent_api::SystemNoticeContent::Text(_)
-        | talos_agent_api::SystemNoticeContent::Error(_)
-        | talos_agent_api::SystemNoticeContent::PromptWarning(_) => None,
-    };
+    let stage = key.as_deref();
     if let Some(stage) = stage {
         let query = format!(
             "SELECT {VISIBLE_EVENT_COLUMNS} FROM fixture_visible WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3"
@@ -117,14 +107,14 @@ pub(super) async fn append(
         {
             let entry = parse(&entry)?;
             transaction.commit().await?;
-            return Ok(entry);
+            return Ok((entry, false));
         }
     }
     let raw = encode_json(&notice.notice, "session notice")?;
     let insert_sql = format!(
         "INSERT INTO fixture_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation, placement_stage)
          SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation, NULLIF(?6, '') FROM sessions WHERE session_key = ?1
-         AND (?6 <> '' OR EXISTS (
+         AND (?6 LIKE 'placement-%' OR EXISTS (
             SELECT 1 FROM fixture_visible WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
          ))
          RETURNING {VISIBLE_EVENT_COLUMNS}"
@@ -156,7 +146,7 @@ pub(super) async fn append(
         })
         .and_then(parse)?;
     transaction.commit().await?;
-    Ok(result)
+    Ok((result, true))
 }
 
 pub(crate) fn parse(row: &Row) -> TalosResult<TimelineEventRecord> {

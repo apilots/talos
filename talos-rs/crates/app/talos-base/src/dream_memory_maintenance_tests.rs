@@ -561,24 +561,23 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     sessions.insert_session_record(&empty).await.unwrap();
     assert!(!sessions.has_pending_dream_memory(&empty.id).await.unwrap());
     assert!(!maintenance.process_session(empty).await.unwrap());
+    assert!(!sessions.has_pending_dream_memory("s2").await.unwrap());
     storage
         .execute(
-            "DELETE FROM worker_event_projection WHERE session_id=?",
+            "UPDATE sessions SET dream_ready_offset=COALESCE((SELECT covered_until_source_seq FROM session_dream_cursors WHERE session_id='s2'),0)+1 WHERE session_key=?",
             &["s2"],
         )
         .await
         .unwrap();
+    assert!(sessions.has_pending_dream_memory("s2").await.unwrap());
     storage
         .execute(
-            "DELETE FROM worker_projection_cursors WHERE session_id=?",
+            "UPDATE sessions SET dream_ready_offset=0 WHERE session_key=?",
             &["s2"],
         )
         .await
         .unwrap();
-    assert!(
-        sessions.has_pending_dream_memory("s2").await.unwrap(),
-        "missing product projections must remain conservative wake candidates"
-    );
+    assert!(!sessions.has_pending_dream_memory("s2").await.unwrap());
     // Reuse the same real Worker/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
         definition: None,

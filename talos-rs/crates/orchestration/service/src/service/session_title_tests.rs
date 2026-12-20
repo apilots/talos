@@ -96,7 +96,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         journal
             .save_session_title(
                 &agent_protocol::AgentSessionTitleParams {
-                    session: scope,
+                    session: scope.clone(),
                     identity: identity.clone(),
                     mode: agent_protocol::AgentSessionTitleMode::Generate,
                 },
@@ -117,10 +117,15 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             .await
             .unwrap();
         if existing_title {
-            storage
-                .execute(
-                    "UPDATE sessions SET legacy_title='User title' WHERE session_key=?",
-                    &[session_id],
+            journal
+                .session_display(
+                    &scope.workspace.user_id,
+                    agent_protocol::SessionDisplayRequest {
+                        session_id: session_id.into(),
+                        agent_id: scope.agent_id.clone(),
+                        legacy_title: "User title".into(),
+                        ..Default::default()
+                    },
                 )
                 .await
                 .unwrap();
@@ -182,12 +187,19 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             .await
             .unwrap();
         if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = &outcome {
-            let notices = store
-                .list_turn_notices(&[identity], i64::MAX)
+            let replay = service
+                .recover_timeline(
+                    &actor,
+                    talos_types::RecoverTimelineRequest {
+                        session_id: session_id.into(),
+                        after_event_id: None,
+                        replay_limit: Some(64),
+                    },
+                )
                 .await
                 .unwrap();
             let expected = talos_agent_api::SystemNoticeContent::Error(error.clone());
-            let matching = notices.iter().filter(|n| {
+            let matching = replay.replay.events.iter().filter(|n| {
                 matches!(
                     &n.event, talos_agent_api::TimelineEventPayload::SystemNotice(notice)
                         if notice.notice.content == expected

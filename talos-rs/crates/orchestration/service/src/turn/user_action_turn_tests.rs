@@ -48,17 +48,6 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         pending_dynamic_action_events(Some("tool-original")),
     )
     .await;
-    // A legacy Server cancellation marker cannot veto a Worker-owned action.
-    assert_eq!(
-        sqlx::query(
-            "UPDATE agent_active_turns SET cancellation_request_id='legacy' WHERE session_id='s1'"
-        )
-        .execute(storage.pool())
-        .await
-        .unwrap()
-        .rows_affected(),
-        1
-    );
     // An execution-side waiting fact is sufficient; no product Provider state is required.
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_continuation_bindings'")
@@ -215,7 +204,24 @@ async fn cancel_pending_action(
         .await
         .expect("cancel response should be accepted once");
     assert_eq!(accepted, UserActionState::Resuming);
-    wait_for_canonical_terminal(store.as_ref()).await;
+    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    let identity = AgentTurnRef::new("s1", "turn-original");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if journal
+                .turn_events(&identity)
+                .await
+                .unwrap()
+                .last()
+                .is_some_and(|event| event.payload.is_terminal())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Worker must commit the terminal response");
 
     let replay = service
         .submit_user_action(test_session(), "turn-original", "action-1", response, None)
@@ -223,11 +229,7 @@ async fn cancel_pending_action(
         .expect("same canonical response should be idempotent");
     assert_eq!(replay, UserActionState::Cancelled);
 
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    journal
-        .turn_events(&AgentTurnRef::new("s1", "turn-original"))
-        .await
-        .unwrap()
+    journal.turn_events(&identity).await.unwrap()
 }
 
 #[tokio::test]

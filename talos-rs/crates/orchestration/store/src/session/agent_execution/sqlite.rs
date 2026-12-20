@@ -99,8 +99,9 @@ impl AgentExecutionStore for DatabaseSessionStore {
     async fn append_timeline_notice(
         &self,
         notice: talos_agent_api::TimelineSystemNotice,
-    ) -> TalosResult<super::TimelineEventRecord> {
-        super::notice::append(self, notice).await
+        key: Option<String>,
+    ) -> TalosResult<(super::TimelineEventRecord, bool)> {
+        super::notice::append(self, notice, key).await
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -56,17 +56,20 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
         })
         .await
         .unwrap();
-    let notice = store
-        .append_timeline_notice(talos_agent_api::TimelineSystemNotice {
-            identity: identity.clone(),
-            occurred_at: 11,
-            notice: talos_agent_api::AgentSystemNotice {
-                level: talos_types::TalosTimelineNoticeLevel::Warning,
-                content: talos_agent_api::SystemNoticeContent::Text(
-                    "Usage is delayed.".to_string(),
-                ),
+    let (notice, _) = store
+        .append_timeline_notice(
+            talos_agent_api::TimelineSystemNotice {
+                identity: identity.clone(),
+                occurred_at: 11,
+                notice: talos_agent_api::AgentSystemNotice {
+                    level: talos_types::TalosTimelineNoticeLevel::Warning,
+                    content: talos_agent_api::SystemNoticeContent::Text(
+                        "Usage is delayed.".to_string(),
+                    ),
+                },
             },
-        })
+            None,
+        )
         .await
         .unwrap();
     let progress = store
