@@ -145,6 +145,7 @@ fn isolated_test_config() -> (talos_types::TalosConfig, std::path::PathBuf) {
 struct TestStateConfig {
     timeline_events: Vec<CanonicalAgentEvent>,
     project_store: Option<Arc<dyn talos_store::project::ProjectStore>>,
+    worker_projects: Vec<(String, agent_protocol::ProjectDetails)>,
     base_config: talos_types::TalosConfig,
     auth_disabled: bool,
     lifecycle: Arc<ServerLifecycle>,
@@ -159,6 +160,7 @@ impl Default for TestStateConfig {
         Self {
             timeline_events: Vec::new(),
             project_store: None,
+            worker_projects: Vec::new(),
             base_config: test_config(),
             auth_disabled: false,
             lifecycle: Arc::new(ServerLifecycle::new()),
@@ -175,8 +177,19 @@ async fn build_test_state(config: TestStateConfig) -> Arc<HttpApiState> {
 }
 
 async fn state_with_store(
-    mut config: TestStateConfig,
+    config: TestStateConfig,
 ) -> (Arc<HttpApiState>, Arc<DatabaseSessionStore>) {
+    let (state, store, _) = state_with_journal(config).await;
+    (state, store)
+}
+
+async fn state_with_journal(
+    mut config: TestStateConfig,
+) -> (
+    Arc<HttpApiState>,
+    Arc<DatabaseSessionStore>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
+) {
     let (auth_service, user_service) = test_auth_services();
     let (store, nodes, profile_store) = test_session_store().await;
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
@@ -222,13 +235,25 @@ async fn state_with_store(
         .await
         .unwrap(),
     );
+    for (user, project) in config.worker_projects {
+        worker_store.import_project(&user, project).await.unwrap();
+    }
     worker_store
         .session_display(
             "static-token",
             agent_protocol::SessionDisplayRequest {
                 session_id: "mock-session".into(),
                 agent_id: "default".into(),
-                legacy_title: "Untitled Session".into(),
+                initial_title: talos_types::DEFAULT_SESSION_TITLE.into(),
+                settings: Some(agent_protocol::SessionSettings {
+                    model_selection: Some(agent_protocol::harness_pb::encode_model_selection(
+                        talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+                            provider: "bailian".into(),
+                            id: "qwen-plus".into(),
+                        }),
+                    )),
+                    ..Default::default()
+                }),
                 initial_statistics: Some(agent_protocol::SessionStatistics {
                     tokens: Some(
                         agent_protocol::generated_pb_codecs::encode_token_usage_infallible(
@@ -326,6 +351,7 @@ async fn state_with_store(
             config.lifecycle,
         )),
         store,
+        worker_store,
     )
 }
 
@@ -772,33 +798,6 @@ async fn seed_timeline_fixture(
         })
         .await
         .unwrap();
-    let imports = page
-        .events
-        .iter()
-        .enumerate()
-        .map(|(index, fact)| agent_protocol::TimelineImport {
-            event_seq: (index + 1) as i64,
-            persisted_at: fact.event.occurred_at,
-            worker_offset: Some(fact.cursor.offset),
-            turn_id: fact.event.identity.turn_id.clone(),
-            sequence: Some(fact.event.sequence),
-            terminal: fact.event.payload.is_terminal(),
-            notice_json: None,
-        })
-        .collect();
-    worker
-        .session_timeline(
-            "static-token",
-            agent_protocol::SessionTimelineRequest {
-                session_id: session.session_id.clone(),
-                agent_id: session.agent_id.clone(),
-                generation: 0,
-                imports,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
     product
         .commit_delivery(talos_store::session::DeliveryParams {
             execution_node_id: "embedded".into(),
@@ -871,6 +870,15 @@ async fn seed_worker_fixture(
                 .await
                 .unwrap();
             Some(agent_protocol::AgentExecutionSettlement::WaitingForInput {
+                metrics: reducer.checkpoint().metrics.clone(),
+            })
+        } else if events
+            .last()
+            .is_some_and(|event| event.payload.is_terminal())
+        {
+            Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
+                memory_usage: vec![],
                 metrics: reducer.checkpoint().metrics.clone(),
             })
         } else {

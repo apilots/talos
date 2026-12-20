@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn test_start_turn_handler_reuses_idempotent_response() {
-    let (state, event_store) = state_with_store(Default::default()).await;
+    let (state, _event_store, journal) = state_with_journal(Default::default()).await;
     let mut events = state.event_service.subscribe_live_events();
     let app = test_router(state);
     let body = serde_json::json!({
@@ -39,12 +39,14 @@ async fn test_start_turn_handler_reuses_idempotent_response() {
     })
     .await
     .expect("the first turn must settle before checking idempotency");
-    let recorded_before = event_store
-        .list_agent_events_after("mock-session", None, 100)
-        .await
-        .unwrap();
+    let identity = AgentTurnRef::new(
+        "mock-session",
+        first_payload["data"]["turnId"].as_str().unwrap(),
+    );
+    let recorded_before = journal.turn_events(&identity).await.unwrap();
+    assert!(!recorded_before.is_empty());
 
-    let second = post_json(app, "/v1/turns/start", body, Some("idem-1")).await;
+    let second = post_json(app.clone(), "/v1/turns/start", body, Some("idem-1")).await;
     assert_eq!(second.status(), StatusCode::ACCEPTED);
     let second_body = axum::body::to_bytes(second.into_body(), usize::MAX)
         .await
@@ -63,17 +65,14 @@ async fn test_start_turn_handler_reuses_idempotent_response() {
         second_payload["data"]["messageId"]
     );
     assert_eq!(
-        event_store
-            .list_agent_events_after("mock-session", None, 100)
-            .await
-            .unwrap(),
+        journal.turn_events(&identity).await.unwrap(),
         recorded_before
     );
 }
 
 #[tokio::test]
 async fn test_start_turn_handler_accepts_shared_request() {
-    let (state, event_store) = state_with_store(Default::default()).await;
+    let (state, _event_store, journal) = state_with_journal(Default::default()).await;
     let app = test_router(state);
     let body = serde_json::json!({
         "sessionId": "mock-session",
@@ -95,29 +94,22 @@ async fn test_start_turn_handler_accepts_shared_request() {
         .expect("message_id should be a string");
     assert!(message_id.starts_with("msg_"));
 
-    let recorded = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+    let turn_id = payload["data"]["turnId"].as_str().unwrap();
+    let identity = AgentTurnRef::new("mock-session", turn_id);
+    let recorded = tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            let recorded = event_store
-                .list_agent_events_after("mock-session", None, 100)
-                .await
-                .unwrap();
-            if !recorded.is_empty() {
+            let recorded = journal.turn_events(&identity).await.unwrap();
+            if recorded.iter().any(|event| matches!(&event.payload,
+                CanonicalAgentEventPayload::MessageCompleted(message) if message.message_id == message_id)) {
                 break recorded;
             }
             tokio::task::yield_now().await;
         }
-    })
-    .await
-    .expect("accepted Turn should reach the Timeline projection");
+    }).await.expect("accepted Turn should reach the Worker journal");
     assert!(matches!(
-        recorded[0].event.payload,
+        recorded[0].payload,
         CanonicalAgentEventPayload::TurnStarted(_)
     ));
-    assert!(recorded.iter().any(|record| matches!(
-        &record.event.payload,
-        CanonicalAgentEventPayload::MessageCompleted(message)
-            if message.message_id == message_id
-    )));
 }
 
 #[tokio::test]

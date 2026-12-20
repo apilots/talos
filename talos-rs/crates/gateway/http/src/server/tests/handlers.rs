@@ -18,7 +18,30 @@ async fn session_change<T: serde::de::DeserializeOwned>(
             Body::from(body.to_string())
         })
         .unwrap();
-    let http = test_router(test_state(false).await)
+    async fn initial_state(compact: bool) -> Arc<HttpApiState> {
+        if !compact {
+            return test_state(false).await;
+        }
+        let mut fixture = running_agent_events("mock-session", "initial-turn").await;
+        let last = fixture.events.last().unwrap();
+        fixture.events.push(CanonicalAgentEvent {
+            identity: last.identity.clone(),
+            sequence: last.sequence + 1,
+            occurred_at: 2,
+            payload: CanonicalAgentEventPayload::TurnCompleted(
+                talos_agent_api::AgentTurnCompleted {
+                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+                },
+            ),
+        });
+        build_test_state(TestStateConfig {
+            worker_fixture: Some(fixture),
+            ..Default::default()
+        })
+        .await
+    }
+    let compact = matches!(&method, ClientMethod::SessionCompact);
+    let http = test_router(initial_state(compact).await)
         .oneshot(request)
         .await
         .unwrap();
@@ -28,7 +51,7 @@ async fn session_change<T: serde::de::DeserializeOwned>(
         .unwrap()
         .params;
     let rpc = rpc_body(
-        test_state(false).await.as_ref(),
+        initial_state(compact).await.as_ref(),
         &talos_service::Actor::regular("static-token"),
         params,
     )
@@ -345,8 +368,8 @@ async fn test_compact_session_handler_returns_session_payload() {
     .await
     {
         assert_eq!(data.session.id, "mock-session");
-        // Compaction does not create a message in an empty Worker journal.
-        assert_eq!(data.session.message_count, 0);
+        // The existing Worker turn remains visible after compaction.
+        assert_eq!(data.session.message_count, 2);
     }
 }
 
@@ -811,7 +834,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         .create_project_on_node("other-project", &directory, &other.user_id, "embedded")
         .await
         .unwrap();
-    projects
+    let remote = projects
         .create_project_on_node(
             "remote-project",
             &directory,
@@ -820,8 +843,25 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         )
         .await
         .unwrap();
+    let worker_projects = [(&owner.user_id, &local), (&other.user_id, &other_proj)]
+        .into_iter()
+        .map(|(user, project)| {
+            (
+                user.clone(),
+                agent_protocol::ProjectDetails {
+                    project_id: project.project_id.clone(),
+                    name: project.name.clone(),
+                    directory: project.directory.to_string_lossy().into_owned(),
+                    created_at: project.created_at,
+                    updated_at: project.updated_at,
+                },
+            )
+        })
+        .collect();
+    assert_ne!(remote.project_id, local.project_id);
     let state = build_test_state(TestStateConfig {
         project_store: Some(Arc::new(projects)),
+        worker_projects,
         ..Default::default()
     })
     .await;
