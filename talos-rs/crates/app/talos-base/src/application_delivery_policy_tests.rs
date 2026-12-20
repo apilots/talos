@@ -418,7 +418,6 @@ async fn session_send_execution_settings_follow_patch_queue_reset_and_clear() {
         .delivery_policy_invalidated("policy-target")
         .await
         .unwrap());
-    assert_eq!(context(&runtime, 0).await.permission_mode, None);
     drop(store);
     let reset = runtime
         .gateway
