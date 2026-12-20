@@ -102,7 +102,7 @@ impl WorkerExecution {
         peer: &str,
     ) -> TalosResult<impl Send> {
         let cursor = self.durable_state(session).await?.into_idle_cursor()?;
-        self.session_gate.maintenance(session, peer, &cursor)
+        self.session_gate.binding_update(session, peer, cursor)
     }
 
     pub(super) async fn maintain_session(

@@ -57,6 +57,7 @@ pub(super) enum RunAdmission {
 }
 enum Maintenance {
     Idle(SessionHistoryCursor),
+    Binding(SessionHistoryCursor),
     ForkTarget,
     Reflection,
 }
@@ -104,7 +105,11 @@ impl Reservation {
     }
 }
 impl super::WorkerExecution {
-    // A rejected idle edit must not invalidate the dispatch permit of queued work.
+    pub(crate) fn queue_binding(&self, id: &str) -> Option<Arc<super::BoundSession>> {
+        self.session_gate.active_binding(id).ok()
+    }
+
+    // Restore only our own candidate. A concurrent replacement must win.
     pub(crate) fn restore_queue_binding(
         &self,
         rejected: &Arc<super::BoundSession>,
@@ -676,6 +681,15 @@ impl SessionGate {
             Maintenance::Idle(expected_history_cursor.clone()),
         )
     }
+    pub(super) fn binding_update(
+        &self,
+        context: &AgentSessionContext,
+        peer: &str,
+        expected: SessionHistoryCursor,
+    ) -> TalosResult<Reservation> {
+        self.reserve_maintenance(context, peer, Maintenance::Binding(expected))
+    }
+
     pub(super) fn fork_target(
         &self,
         context: &AgentSessionContext,
@@ -708,7 +722,9 @@ impl SessionGate {
             .unwrap_or_else(|| Marker {
                 binding: Binding::from(context),
                 history_cursor: match &operation {
-                    Maintenance::Idle(expected) => expected.clone(),
+                    Maintenance::Idle(expected) | Maintenance::Binding(expected) => {
+                        expected.clone()
+                    }
                     Maintenance::Reflection | Maintenance::ForkTarget => Default::default(),
                 },
                 coordinator_id: peer.into(),
@@ -716,7 +732,7 @@ impl SessionGate {
                 cleanup_confirmed: true,
             });
         binding(&marker, context)?;
-        if let Maintenance::Idle(expected) = &operation {
+        if let Maintenance::Idle(expected) | Maintenance::Binding(expected) = &operation {
             if marker.history_cursor != *expected {
                 return Err(conflict());
             }
@@ -727,7 +743,7 @@ impl SessionGate {
         {
             return Err(busy());
         }
-        if !matches!(operation, Maintenance::Reflection) {
+        if matches!(operation, Maintenance::Idle(_) | Maintenance::ForkTarget) {
             state.bindings.remove(&context.session_id);
         }
         // A rejected fork must not create a durable binding for a fresh target.

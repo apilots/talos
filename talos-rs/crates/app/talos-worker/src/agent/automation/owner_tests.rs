@@ -400,6 +400,14 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
         .is_code(ErrorCode::Conflict));
     assert!(host.execution.current_queue_binding(&binding));
 
+    // A rejected queue command must leave both the gate and the pending dispatch untouched.
+    assert!(client
+        .message_queue(initial.clone(), QueueCommand::Delete("missing".into()))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
+    assert!(host.execution.current_queue_binding(&binding));
+
     // Fail a plain refresh after the idle gate has installed the candidate binding.
     let db = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new().filename(home.path().join("worker.sqlite")),
@@ -413,6 +421,29 @@ async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
     .execute(&db)
     .await
     .unwrap();
+    assert!(client
+        .message_queue(initial.clone(), QueueCommand::RefreshBinding)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InternalError));
+    assert!(host.execution.current_queue_binding(&binding));
+
+    // An automation can retain a live binding when the user queue is empty.
+    let queued = host.execution.message_queue.list("patch").unwrap();
+    let reply = client
+        .message_queue(
+            binding.context().clone(),
+            QueueCommand::Delete(queued.messages[0].id.clone()),
+        )
+        .await
+        .unwrap();
+    assert!(reply.queue.messages.is_empty());
+    assert!(host.execution.current_queue_binding(&binding));
+    assert!(patch(UserPermissionMode::FullAccess, false)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(host.execution.current_queue_binding(&binding));
     assert!(client
         .message_queue(initial.clone(), QueueCommand::RefreshBinding)
         .await

@@ -126,21 +126,26 @@ impl WorkerExecution {
                     } else {
                         None
                     };
+                    let previous = worker.queue_binding(&id);
                     let binding = worker.bind_session(&auth, context.clone(), &peer)?;
-                    if refresh {
-                        pinned = worker
-                            .update_queue_binding(&binding, &command)
+                    let mut candidate = Pending {
+                        source: Some((binding.clone(), bind)),
+                    };
+                    started = async {
+                        if refresh {
+                            pinned = worker.update_queue_binding(&binding, &command).await?;
+                        }
+                        worker
+                            .apply_queue(&auth, &id, &mut candidate, command)
                             .await
-                            .inspect_err(|_| {
-                                if let Some((previous, _)) = &pending.source {
-                                    worker.restore_queue_binding(&binding, previous);
-                                }
-                            })?;
                     }
-                    pending.source = Some((binding, bind));
-                    started = worker
-                        .apply_queue(&auth, &id, &mut pending, command)
-                        .await?;
+                    .await
+                    .inspect_err(|_| {
+                        if let Some(previous) = &previous {
+                            worker.restore_queue_binding(&binding, previous);
+                        }
+                    })?;
+                    *pending = candidate;
                 }
                 let queue = worker.message_queue.list(&id)?;
                 if queue.messages.is_empty() {
