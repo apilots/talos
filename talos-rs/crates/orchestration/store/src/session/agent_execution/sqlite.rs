@@ -25,19 +25,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
-        super::super::worker_projection::cursor(self, session_id, None).await
-    }
-    async fn cursor_before_event(
-        &self,
-        identity: &AgentTurnRef,
-        sequence: u64,
-    ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
-        super::super::worker_projection::cursor(
-            self,
-            &identity.session_id,
-            Some((&identity.turn_id, sequence)),
-        )
-        .await
+        super::super::worker_projection::cursor(self, session_id).await
     }
     async fn project_worker_events(
         &self,
@@ -64,7 +52,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
     ) -> TalosResult<()> {
-        self.storage.execute("UPDATE worker_event_projection SET usage_json=NULL,memory_usage_json=NULL,registration_warning=NULL,settlement_applied_at=? WHERE session_id=? AND history_generation=? AND worker_offset=? AND settlement_kind IS NOT NULL", &[&chrono::Utc::now().timestamp().to_string(), &cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string()]).await?;
+        self.storage.execute("DELETE FROM settlement_receipts WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string()]).await?;
         Ok(())
     }
 
@@ -95,13 +83,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
                     })
             })
             .transpose()
-    }
-
-    async fn read_automation_input_origins(
-        &self,
-        identities: &[AgentTurnRef],
-    ) -> TalosResult<Vec<(AgentTurnRef, talos_types::AutomationInputOrigin)>> {
-        self.automation_store().input_origins(identities).await
     }
 
     async fn append_timeline_notice(

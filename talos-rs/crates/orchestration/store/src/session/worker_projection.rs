@@ -1,12 +1,10 @@
-//! Product projections of committed Worker facts, with one transactional source cursor.
-use super::agent_execution::record::{load_active_turn, write_event};
-use super::{AgentActiveTurnRecord, AgentEventRecord, DatabaseSessionStore};
+//! Consume a contiguous Worker page once. Only unacknowledged accounting survives delivery.
+use super::{AgentEventRecord, DatabaseSessionStore};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionSettlement, AgentSessionEventCursor,
     AgentSessionEventsResult,
 };
-use sha2::{Digest, Sha256};
-use talos_agent_api::{AgentEventPayload, AgentMessageRole};
+use talos_agent_api::AgentEventPayload;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::StorageTransaction;
 
@@ -25,7 +23,8 @@ pub struct WorkerProjectionParams {
 #[derive(Debug, PartialEq)]
 pub struct WorkerProjectionCommit {
     pub events: Vec<AgentEventRecord>,
-    pub active_turn: Option<AgentActiveTurnRecord>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub active_turn: Option<super::AgentActiveTurnRecord>,
     pub cursor: AgentSessionEventCursor,
 }
 
@@ -45,20 +44,8 @@ pub struct WorkerSettlementRecord {
 pub(super) async fn cursor(
     store: &DatabaseSessionStore,
     session_id: &str,
-    before_event: Option<(&str, u64)>,
 ) -> TalosResult<Option<AgentSessionEventCursor>> {
-    let rows = if let Some((turn_id, sequence)) = before_event {
-        store.storage.query(
-            "SELECT p.history_generation, COALESCE((SELECT MAX(worker_offset) FROM worker_event_projection
-              WHERE session_id=p.session_id AND history_generation=p.history_generation AND worker_offset<p.worker_offset),0) AS worker_offset
-             FROM visible_agent_events e JOIN worker_event_projection p ON p.product_event_seq=e.event_seq
-             AND p.session_id=e.session_id AND p.history_generation=e.history_generation
-             WHERE e.session_id=? AND e.turn_id=? AND e.sequence=?",
-            &[session_id, turn_id, &sequence.to_string()],
-        ).await?
-    } else {
-        store.storage.query("SELECT history_generation, worker_offset FROM worker_projection_cursors WHERE session_id=?", &[session_id]).await?
-    };
+    let rows=store.storage.query("SELECT history_generation, delivered_offset AS worker_offset FROM sessions WHERE session_key=? AND delivered_offset>0", &[session_id]).await?;
     rows.first()
         .map(|row| {
             Ok(AgentSessionEventCursor {
@@ -88,11 +75,12 @@ pub(super) async fn project(
         // checks, but local replay must not wait on a concurrent Sync writer.
         let mut snapshot = store.storage.begin_read_transaction().await?;
         let (generation, current, _) = projection_state(snapshot.as_mut(), &params).await?;
-        let active_turn = load_active_turn(snapshot.as_mut(), &params.session_id).await?;
+
         snapshot.commit().await?;
         return Ok(WorkerProjectionCommit {
             events: Vec::new(),
-            active_turn,
+            #[cfg(any(test, feature = "test-support"))]
+            active_turn: None,
             cursor: AgentSessionEventCursor {
                 session_id: params.session_id,
                 generation,
@@ -103,36 +91,35 @@ pub(super) async fn project(
     let mut tx = store.storage.begin_transaction().await?;
     let (generation, current, fork_cutoff) = projection_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
-    for fact in &params.page.events {
-        let previous = tx.query("SELECT event_fingerprint FROM worker_event_projection WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&params.session_id, &generation.to_string(), &fact.cursor.offset.to_string()]).await?;
-        if let Some(row) = previous.first() {
-            if row.get_string("event_fingerprint").as_deref() != Some(&fingerprint(fact)?) {
-                return Err(conflict("An already committed Worker event changed"));
-            }
+    let mut dream_ready = 0;
+    for fact in params.page.events {
+        if fact.cursor.offset <= current {
             continue;
         }
-        if fact.cursor.offset <= current {
-            return Err(conflict(
-                "Worker source mapping has a gap before the product cursor",
-            ));
+        if fact.cursor.offset > fork_cutoff {
+            metadata::project(tx.as_mut(), &fact).await?;
+            if let Some(settlement) = &fact.settlement {
+                if matches!(settlement, AgentExecutionSettlement::Finished { .. })
+                    && fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Turn
+                {
+                    dream_ready = fact.cursor.offset;
+                }
+                record_settlement(tx.as_mut(), &fact, settlement).await?;
+            }
         }
-        let imported = fact.cursor.offset <= fork_cutoff;
-        let event = project_event(tx.as_mut(), fact).await?;
-        if imported {
-            metadata::restore(tx.as_mut(), fact).await?;
-        } else {
-            metadata::project(tx.as_mut(), fact, &event).await?;
-        }
-        map_event(tx.as_mut(), fact, &event, imported, &fingerprint(fact)?).await?;
-        output.push(event);
+        output.push(AgentEventRecord {
+            event_seq: fact.cursor.offset,
+            persisted_at: fact.event.occurred_at,
+            event: fact.event,
+        });
     }
     let offset = current.max(params.page.next_cursor.offset);
-    tx.execute("INSERT INTO worker_projection_cursors(session_id,execution_node_id,history_generation,worker_offset) VALUES (?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET worker_offset=excluded.worker_offset", &[&params.session_id,&params.execution_node_id,&generation.to_string(),&offset.to_string()]).await?;
-    let active_turn = load_active_turn(tx.as_mut(), &params.session_id).await?;
+    tx.execute("UPDATE sessions SET delivered_offset=?, dream_ready_offset=MAX(dream_ready_offset,CAST(? AS INTEGER)) WHERE session_key=?", &[&offset.to_string(),&dream_ready.to_string(),&params.session_id]).await?;
     tx.commit().await?;
     Ok(WorkerProjectionCommit {
         events: output,
-        active_turn,
+        #[cfg(any(test, feature = "test-support"))]
+        active_turn: None,
         cursor: AgentSessionEventCursor {
             session_id: params.session_id,
             generation,
@@ -141,46 +128,34 @@ pub(super) async fn project(
     })
 }
 
-fn fingerprint(fact: &AgentCommittedEvent) -> TalosResult<String> {
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(encode_json(fact, PROJECTION_LABEL)?.as_bytes())
-    ))
-}
-
-async fn map_event(
+async fn record_settlement(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
-    event: &AgentEventRecord,
-    imported: bool,
-    fingerprint: &str,
+    settlement: &AgentExecutionSettlement,
 ) -> TalosResult<()> {
-    let (kind, usage, memory, warning) = match &fact.settlement {
-        Some(AgentExecutionSettlement::WaitingForInput { metrics }) => {
-            ("waitingForInput", Some(&metrics.usage), None, None)
+    let (kind, usage, memory, warning) = match settlement {
+        AgentExecutionSettlement::WaitingForInput { metrics } => {
+            ("waitingForInput", &metrics.usage, None, None)
         }
-        Some(AgentExecutionSettlement::Finished {
+        AgentExecutionSettlement::Finished {
             metrics,
             memory_usage,
             missing_registration,
-        }) => (
+        } => (
             "finished",
-            Some(&metrics.usage),
+            &metrics.usage,
             Some(memory_usage).filter(|v| !v.is_empty()),
             missing_registration.as_ref(),
         ),
-        None => ("", None, None, None),
     };
-    let model = fact.execution_model.as_ref();
-    let settlement_applied_at = if imported && fact.settlement.is_some() {
-        event.persisted_at.to_string()
-    } else {
-        String::new()
+    let reason = match &fact.event.payload {
+        AgentEventPayload::TurnCompleted(outcome) => Some(outcome.stop_reason),
+        _ => None,
     };
-    tx.execute("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,product_persisted_at,event_fingerprint,settlement_kind,execution_purpose,settlement_applied_at,usage_json,memory_usage_json,registration_warning,execution_model_json)
-        VALUES (?,?,?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,'null'),NULLIF(?,'null'),NULLIF(?,'null'),NULLIF(?,'null'))",
-        &[&fact.cursor.session_id, &fact.cursor.generation.to_string(), &fact.cursor.offset.to_string(), &event.event_seq.to_string(), &event.persisted_at.to_string(), fingerprint, kind, &encode_json(&fact.execution_purpose, PROJECTION_LABEL)?,&settlement_applied_at,
-          &encode_json(&usage.filter(|_| !imported),PROJECTION_LABEL)?,&encode_json(&memory.filter(|_| !imported),PROJECTION_LABEL)?,&encode_json(&warning.filter(|_| !imported),PROJECTION_LABEL)?,&encode_json(&model.filter(|_| !imported),PROJECTION_LABEL)?]).await?;
+    tx.execute("INSERT INTO settlement_receipts(session_id,history_generation,worker_offset,turn_id,occurred_at,execution_purpose,execution_model_json,stop_reason,settlement_kind,usage_json,memory_usage_json,registration_warning)
+        VALUES(?,?,?,?,?,?,NULLIF(?,'null'),json_extract(?,'$'),?,?,NULLIF(?,'null'),NULLIF(?,'null'))",
+        &[&fact.cursor.session_id,&fact.cursor.generation.to_string(),&fact.cursor.offset.to_string(),&fact.event.identity.turn_id,&fact.event.occurred_at.to_string(),
+        &encode_json(&fact.execution_purpose,PROJECTION_LABEL)?,&encode_json(&fact.execution_model,PROJECTION_LABEL)?,&encode_json(&reason,PROJECTION_LABEL)?,kind,&encode_json(usage,PROJECTION_LABEL)?,&encode_json(&memory,PROJECTION_LABEL)?,&encode_json(&warning,PROJECTION_LABEL)?]).await?;
     Ok(())
 }
 
@@ -190,7 +165,7 @@ async fn projection_state(
 ) -> TalosResult<(u64, i64, i64)> {
     let sessions = tx
         .query(
-            "SELECT execution_node_id, history_generation, fork_copied_through FROM sessions WHERE session_key=?",
+            "SELECT execution_node_id, history_generation, delivered_offset, fork_copied_through FROM sessions WHERE session_key=?",
             &[&params.session_id],
         )
         .await?;
@@ -213,20 +188,7 @@ async fn projection_state(
             "Worker events belong to another Session history generation",
         ));
     }
-    let rows = tx.query("SELECT execution_node_id, history_generation, worker_offset FROM worker_projection_cursors WHERE session_id=?", &[&params.session_id]).await?;
-    let current = match rows.first() {
-        Some(row) => {
-            if row.get_string("execution_node_id").as_deref() != Some(&params.execution_node_id)
-                || row.get_i64("history_generation") != Some(generation as i64)
-            {
-                return Err(conflict(
-                    "Product source cursor does not match the Worker binding",
-                ));
-            }
-            row.get_i64("worker_offset").ok_or_else(corrupt)?
-        }
-        None => 0,
-    };
+    let current = session.get_i64("delivered_offset").ok_or_else(corrupt)?;
     let requested = params.after_cursor.as_ref().map_or(0, |c| c.offset);
     if requested > current {
         return Err(conflict(
@@ -241,63 +203,20 @@ async fn projection_state(
     Ok((generation, current, fork_cutoff))
 }
 
-async fn project_event(
-    tx: &mut dyn StorageTransaction,
-    fact: &AgentCommittedEvent,
-) -> TalosResult<AgentEventRecord> {
-    let event = &fact.event;
-    // Projection validates this Session in the same transaction.
-    // Its current generation excludes the orphan-history branch of the visibility view.
-    let rows = tx
-        .query(
-            "SELECT sequence AS tail FROM committed_agent_events
-             WHERE session_id=?1 AND history_generation=(
-                 SELECT history_generation FROM sessions WHERE session_key=?1
-             ) AND turn_id=?2
-             ORDER BY sequence DESC LIMIT 1",
-            &[&event.identity.session_id, &event.identity.turn_id],
-        )
-        .await?;
-    let tail = rows
-        .first()
-        .and_then(|row| row.get_i64("tail"))
-        .unwrap_or(0);
-    if event.sequence != (tail as u64).saturating_add(1) {
-        return Err(conflict("Worker Turn event sequence has a gap"));
-    }
-    if (tail == 0) != matches!(event.payload, AgentEventPayload::TurnStarted(_)) {
-        return Err(conflict("Worker Turn has an invalid start boundary"));
-    }
-    let record = write_event(tx, event).await?;
-    if event.payload.is_terminal() {
-        tx.execute(
-            "DELETE FROM agent_active_turns WHERE session_id=?",
-            &[&event.identity.session_id],
-        )
-        .await?;
-    } else {
-        let (state, action_id) = match &event.payload {
-            AgentEventPayload::WaitingForInput(input) => ("waiting_for_input", input.action_id()),
-            _ => ("running", ""),
-        };
-        let message_id = match &event.payload {
-            AgentEventPayload::MessageCompleted(message)
-                if message.role == AgentMessageRole::User =>
-            {
-                message.message_id.as_str()
-            }
-            _ => "",
-        };
-        tx.execute("INSERT INTO agent_active_turns(session_id,turn_id,initial_message_id,state,current_action_id,last_event_seq,updated_at) VALUES (?,?,NULLIF(?,''),?,NULLIF(?,''),?,?) ON CONFLICT(session_id) DO UPDATE SET turn_id=excluded.turn_id,state=excluded.state,current_action_id=excluded.current_action_id,last_event_seq=excluded.last_event_seq,updated_at=excluded.updated_at,initial_message_id=CASE WHEN agent_active_turns.turn_id=excluded.turn_id THEN COALESCE(agent_active_turns.initial_message_id,excluded.initial_message_id) ELSE excluded.initial_message_id END,cancellation_request_id=NULL", &[&event.identity.session_id,&event.identity.turn_id,message_id,state,action_id,&record.event_seq.to_string(),&record.persisted_at.to_string()]).await?;
-    }
-    Ok(record)
-}
-
 pub(super) async fn pending(
     store: &DatabaseSessionStore,
     session_id: &str,
 ) -> TalosResult<Vec<WorkerSettlementRecord>> {
-    let rows = store.storage.query("SELECT p.history_generation,p.worker_offset,p.usage_json,p.memory_usage_json,p.registration_warning,p.execution_purpose,p.settlement_kind,e.turn_id,e.occurred_at,json_extract(e.payload_json,'$.data.stopReason') AS stop_reason, (SELECT first.execution_model_json FROM worker_event_projection first JOIN visible_agent_events input ON input.event_seq=first.product_event_seq WHERE first.session_id=p.session_id AND first.history_generation=p.history_generation AND input.turn_id=e.turn_id AND first.execution_model_json <> 'null' ORDER BY first.worker_offset LIMIT 1) AS original_model FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq WHERE p.session_id=? AND p.history_generation=(SELECT history_generation FROM sessions WHERE session_key=p.session_id) AND p.settlement_kind IS NOT NULL AND p.settlement_applied_at IS NULL ORDER BY p.worker_offset LIMIT 256", &[session_id]).await?;
+    let rows = store.storage.query(
+        "SELECT history_generation,worker_offset,turn_id,occurred_at,execution_purpose,
+                execution_model_json,stop_reason,settlement_kind,usage_json,memory_usage_json,
+                registration_warning
+         FROM settlement_receipts
+         WHERE session_id=?
+           AND history_generation=(SELECT history_generation FROM sessions WHERE session_key=settlement_receipts.session_id)
+         ORDER BY worker_offset LIMIT 256",
+        &[session_id],
+    ).await?;
     rows.iter()
         .map(|row| {
             Ok(WorkerSettlementRecord {
@@ -319,7 +238,7 @@ pub(super) async fn pending(
                     .opt_json_col("memory_usage_json", PROJECTION_LABEL)?
                     .unwrap_or_default(),
                 registration_warning: row.opt_json_col("registration_warning", PROJECTION_LABEL)?,
-                execution_model: row.opt_json_col("original_model", PROJECTION_LABEL)?,
+                execution_model: row.opt_json_col("execution_model_json", PROJECTION_LABEL)?,
             })
         })
         .collect()
@@ -332,13 +251,10 @@ pub(super) async fn ensure_settled(
 ) -> TalosResult<()> {
     for ids in session_ids.chunks(256) {
         let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        if tx
-            .exists(
-                &format!("SELECT 1 FROM worker_event_projection WHERE session_id IN ({placeholders}) AND settlement_kind IS NOT NULL AND settlement_applied_at IS NULL LIMIT 1"),
-                ids,
-            )
-            .await?
-        {
+        if tx.exists(
+            &format!("SELECT 1 FROM settlement_receipts WHERE session_id IN ({placeholders}) LIMIT 1"),
+            ids,
+        ).await? {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Session product settlement must finish before clearing or deleting its history.",
@@ -348,8 +264,8 @@ pub(super) async fn ensure_settled(
     Ok(())
 }
 
-pub(super) const PROJECTION_LABEL: &str = "Worker product projection";
-const PROJECTION_CORRUPT: &str = "Worker product projection is invalid";
+pub(super) const PROJECTION_LABEL: &str = "Worker delivery receipt";
+const PROJECTION_CORRUPT: &str = "Worker delivery receipt is invalid";
 fn corrupt() -> TalosError {
     TalosError::internal(PROJECTION_CORRUPT)
 }

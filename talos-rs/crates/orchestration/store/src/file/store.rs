@@ -276,15 +276,9 @@ impl FileStore for DatabaseFileStore {
                 .push(" AND file_id IN (SELECT value FROM json_each(")
                 .push_bind(encode_json(ids, "Session file references")?)
                 .push("))");
-        } else if let Some(session_id) = &query.session_id {
-            if self.standalone {
-                return Ok(Vec::new());
-            }
-            builder.push(" AND EXISTS (SELECT 1 FROM agent_events e JOIN sessions s ON s.session_key=e.session_id JOIN json_tree(e.payload_json) j WHERE e.session_id=");
-            builder.push_bind(session_id);
-            builder.push(
-                " AND s.user_id=files.owner_user_id AND j.key='fileId' AND j.value=files.file_id)",
-            );
+        } else if query.session_id.is_some() {
+            // A Session filter requires references supplied by the owning Worker.
+            return Ok(Vec::new());
         }
         match query.scope {
             None => {}

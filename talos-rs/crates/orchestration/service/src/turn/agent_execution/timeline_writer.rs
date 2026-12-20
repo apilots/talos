@@ -55,7 +55,7 @@ impl AgentExecutionDriver {
         error: &TalosError,
     ) -> TalosResult<AgentRunSettlement> {
         let mut after_cursor = self
-            .execution_store
+            .event_service
             .cursor_before_event(&active.identity, active.admitted_through.max(1))
             .await?;
         let mut attempts = 0;

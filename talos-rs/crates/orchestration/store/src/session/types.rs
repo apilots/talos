@@ -72,7 +72,6 @@ pub struct SessionQuery {
     pub project_id: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
-    pub memory_pending_only: bool,
     pub after: Option<SessionPageCursor>,
 }
 

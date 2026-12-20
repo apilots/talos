@@ -241,6 +241,8 @@ fn command_metadata(
                 (matches!(
                     event.payload,
                     talos_agent_api::AgentEventPayload::TurnStarted(_)
+                        | talos_agent_api::AgentEventPayload::TurnCompleted(_)
+                        | talos_agent_api::AgentEventPayload::TurnFailed(_)
                 ) && !context.model_selection.model_ref.id.is_empty())
                 .then(|| context.model_selection.model_ref.clone()),
             )
@@ -249,6 +251,13 @@ fn command_metadata(
     if matches!(&event.payload, talos_agent_api::AgentEventPayload::MessageCompleted(message) if &message.message_id == message_id)
     {
         (identity, origin, model)
+    } else if event.payload.is_terminal()
+        || matches!(
+            event.payload,
+            talos_agent_api::AgentEventPayload::WaitingForInput(_)
+        )
+    {
+        (None, None, model)
     } else {
         (None, None, None)
     }

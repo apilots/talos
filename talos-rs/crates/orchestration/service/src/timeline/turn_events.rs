@@ -44,7 +44,36 @@ pub(super) async fn scan_turn_events_through(
 }
 
 impl super::TimelineEventService {
-    /// The retained position is only a seek hint. A new Turn may have no mapping yet.
+    pub(crate) async fn cursor_before_event(
+        &self,
+        first: &AgentTurnRef,
+        sequence: u64,
+    ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
+        #[cfg(test)]
+        if self.sessions.is_none() {
+            return Ok(None);
+        }
+
+        let page = self
+            .timeline(
+                &first.session_id,
+                agent_protocol::SessionTimelineRequest {
+                    turn_id: Some(first.turn_id.clone()),
+                    sequence: Some(sequence),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        Ok(page
+            .previous_offset
+            .map(|offset| agent_protocol::AgentSessionEventCursor {
+                session_id: first.session_id.clone(),
+                generation: page.generation,
+                offset,
+            }))
+    }
+
     pub(crate) async fn scan_history(
         &self,
         (coordinator, scope): (
@@ -58,29 +87,7 @@ impl super::TimelineEventService {
         if first.session_id != scope.session_id {
             return Err(TalosError::authorization_denied());
         }
-        let mut after_cursor = if self.sessions.is_some() {
-            let page = self
-                .timeline(
-                    &scope.session_id,
-                    agent_protocol::SessionTimelineRequest {
-                        turn_id: Some(first.turn_id.clone()),
-                        sequence: Some(sequence),
-                        limit: Some(1),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-            page.previous_offset
-                .map(|offset| agent_protocol::AgentSessionEventCursor {
-                    session_id: scope.session_id.clone(),
-                    generation: page.generation,
-                    offset,
-                })
-        } else {
-            self.execution_store
-                .cursor_before_event(first, sequence)
-                .await?
-        };
+        let mut after_cursor = self.cursor_before_event(first, sequence).await?;
         loop {
             let page = coordinator
                 .read_session_events(agent_protocol::AgentSessionEventsParams {

@@ -8,9 +8,9 @@ use talos_agent_api::AgentTurnRef;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{Row, Storage, StorageTransaction};
 use talos_types::{AutomationTurnOrigin, SessionGoal, SessionLoop};
+#[cfg(any(test, feature = "test-support"))]
 mod admission;
 mod records;
-pub(crate) use admission::bind_replayed_admission_origin;
 use records::{goal_from_row, loop_from_row};
 #[cfg(any(test, feature = "test-support"))]
 mod legacy_fixture;
@@ -216,39 +216,6 @@ impl DatabaseAutomationStore {
                 Ok((
                     row.req_str("session_id", "Invalid automation Session")?,
                     row.get_i64("legacy") == Some(1),
-                ))
-            })
-            .collect()
-    }
-    pub async fn input_origins(
-        &self,
-        turns: &[AgentTurnRef],
-    ) -> TalosResult<Vec<(AgentTurnRef, talos_types::AutomationInputOrigin)>> {
-        if turns.len() > 1000 {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Automation origin queries cannot exceed 1,000 Turns.",
-            ));
-        }
-        let requested = encode_json(&turns, "automation data")?;
-        let rows=self.storage.query("SELECT session_id,turn_id,automation_input_message_id,automation_origin_json FROM visible_agent_events WHERE sequence=1 AND automation_origin_json IS NOT NULL AND (session_id,turn_id) IN (SELECT json_extract(value,'$.sessionId'),json_extract(value,'$.turnId') FROM json_each(?))", &[&requested]).await?;
-        rows.iter()
-            .map(|row| {
-                Ok((
-                    AgentTurnRef::new(
-                        row.get_string("session_id").ok_or_else(missing)?,
-                        row.get_string("turn_id").ok_or_else(missing)?,
-                    ),
-                    talos_types::AutomationInputOrigin {
-                        message_id: row
-                            .get_string("automation_input_message_id")
-                            .ok_or_else(missing)?,
-                        origin: decode_json(
-                            &row.get_string("automation_origin_json")
-                                .ok_or_else(missing)?,
-                            "automation data",
-                        )?,
-                    },
                 ))
             })
             .collect()

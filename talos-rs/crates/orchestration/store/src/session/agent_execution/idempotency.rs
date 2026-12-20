@@ -123,26 +123,6 @@ pub(super) async fn reserve(
         return Ok(IdempotencyReservation::InProgress);
     }
 
-    if existing.record.command == IdempotentCommand::TurnSubmission {
-        if let Some(committed_event_seq) = committed_admission(
-            transaction.as_mut(),
-            &existing.record.session_id,
-            &existing.record.turn_id,
-        )
-        .await?
-        {
-            let repaired = repair_completed(
-                transaction.as_mut(),
-                existing.record,
-                committed_event_seq,
-                requested.now,
-            )
-            .await?;
-            transaction.commit().await?;
-            return Ok(IdempotencyReservation::Completed(repaired));
-        }
-    }
-
     let lease = reclaim(
         transaction.as_mut(),
         existing,
@@ -209,68 +189,6 @@ async fn insert_reservation(
         )
         .await?;
     Ok(())
-}
-
-async fn committed_admission(
-    transaction: &mut dyn StorageTransaction,
-    session_id: &str,
-    turn_id: &str,
-) -> TalosResult<Option<i64>> {
-    let rows = transaction
-        .query(
-            r#"
-            SELECT event_seq FROM visible_agent_events
-            WHERE session_id = ? AND turn_id = ? AND sequence = 1
-            "#,
-            &[session_id, turn_id],
-        )
-        .await?;
-    Ok(rows.first().and_then(|row| row.get_i64("event_seq")))
-}
-
-async fn repair_completed(
-    transaction: &mut dyn StorageTransaction,
-    mut record: IdempotencyRecord,
-    committed_event_seq: i64,
-    updated_at: i64,
-) -> TalosResult<IdempotencyRecord> {
-    let committed_event_seq_param = committed_event_seq.to_string();
-    let updated_at_param = updated_at.to_string();
-    let affected = transaction
-        .execute(
-            r#"
-            UPDATE agent_command_idempotency
-            SET status = 'completed', outcome = 'accepted', committed_event_seq = ?,
-                lease_id = NULL, lease_expires_at = NULL, updated_at = ?
-            WHERE session_id = ? AND command = ? AND idempotency_key = ?
-              AND status = 'reserved'
-            "#,
-            &[
-                committed_event_seq_param.as_str(),
-                updated_at_param.as_str(),
-                record.session_id.as_str(),
-                record.command.as_str(),
-                record.idempotency_key.as_str(),
-            ],
-        )
-        .await?;
-    if affected != 1 {
-        return Err(execution_conflict(
-            "expired idempotency reservation changed during fact repair",
-        ));
-    }
-    record.outcome = Some(TurnCommandStatus::Accepted);
-    record.committed_event_seq = Some(committed_event_seq);
-    record.lease_expires_at = None;
-    record.updated_at = updated_at;
-    record_completion(
-        transaction,
-        &record.session_id,
-        record.command,
-        &record.idempotency_key,
-    )
-    .await?;
-    Ok(record)
 }
 
 pub(crate) async fn record_completion(

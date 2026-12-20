@@ -1,5 +1,4 @@
 use super::*;
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 
 fn reservation(
     request_hash: &str,
@@ -31,6 +30,24 @@ fn expect_lease(reservation: IdempotencyReservation) -> CommandLease {
     lease
 }
 
+async fn complete(store: &DatabaseSessionStore, lease: &CommandLease) {
+    // Simulate the durable receipt received from the owning Worker.
+    let mut tx = store.storage.begin_transaction().await.unwrap();
+    tx.execute(
+        "UPDATE agent_command_idempotency SET status='completed',outcome='accepted',committed_event_seq=12,lease_id=NULL,lease_expires_at=NULL WHERE session_id=? AND command=? AND idempotency_key=? AND lease_id=?",
+        &[&lease.session_id, lease.command.as_str(), &lease.idempotency_key, &lease.lease_id],
+    ).await.unwrap();
+    crate::session::agent_execution::idempotency::record_completion(
+        tx.as_mut(),
+        &lease.session_id,
+        lease.command,
+        &lease.idempotency_key,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn turn_admission_atomically_completes_its_idempotency_record() {
     let store = store().await;
@@ -49,13 +66,7 @@ async fn turn_admission_atomically_completes_its_idempotency_record() {
             .unwrap(),
     );
 
-    let commit = store
-        .project_test_events(TestWorkerEvents {
-            command: Some(lease),
-            ..TestWorkerEvents::new(admission())
-        })
-        .await
-        .unwrap();
+    complete(&store, &lease).await;
     let replay = store
         .reserve_command(reservation(
             "hash-1",
@@ -84,7 +95,7 @@ async fn turn_admission_atomically_completes_its_idempotency_record() {
             "turn-1",
             Some("message-1"),
             Some(talos_types::TurnCommandStatus::Accepted),
-            Some(commit.events.last().unwrap().event_seq),
+            Some(12),
         )
     );
     assert!(record.updated_at >= record.created_at);
@@ -106,13 +117,7 @@ async fn expired_completed_record_releases_its_key_for_a_new_command() {
             .await
             .unwrap(),
     );
-    store
-        .project_test_events(TestWorkerEvents {
-            command: Some(lease),
-            ..TestWorkerEvents::new(admission())
-        })
-        .await
-        .unwrap();
+    complete(&store, &lease).await;
 
     let next = expect_lease(
         store
@@ -204,46 +209,6 @@ async fn expired_reservation_without_a_fact_reclaims_the_existing_identity() {
             lease.lease_id.as_str(),
         ),
         ("request-1", "turn-1", "message-1", "lease-2")
-    );
-}
-
-#[tokio::test]
-async fn expired_reservation_repairs_an_existing_canonical_admission() {
-    let store = store().await;
-    store
-        .reserve_command(reservation(
-            "hash-1",
-            "request-1",
-            "turn-1",
-            "message-1",
-            "lease-1",
-            10,
-        ))
-        .await
-        .unwrap();
-    let commit = store.admit_turn().await;
-
-    let repaired = store
-        .reserve_command(reservation(
-            "hash-1",
-            "request-2",
-            "turn-2",
-            "message-2",
-            "lease-2",
-            21,
-        ))
-        .await
-        .unwrap();
-    let IdempotencyReservation::Completed(record) = repaired else {
-        panic!("canonical admission must repair the expired reservation");
-    };
-
-    assert_eq!(
-        (record.outcome, record.committed_event_seq),
-        (
-            Some(talos_types::TurnCommandStatus::Accepted),
-            Some(commit.events[0].event_seq),
-        )
     );
 }
 

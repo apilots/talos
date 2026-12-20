@@ -19,12 +19,3 @@ pub(super) async fn bind_input(
     tx.execute("UPDATE agent_events SET automation_origin_json=?,automation_input_message_id=? WHERE event_seq=(SELECT event_seq FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=1 AND automation_origin_json IS NULL)", &[&encode_json(origin, "automation data")?, message, &turn.session_id, &turn.turn_id]).await?;
     Ok(())
 }
-/// Replay records accepted versions without re-admitting work or undoing newer controls.
-pub(crate) async fn bind_replayed_admission_origin(
-    tx: &mut dyn StorageTransaction,
-    turn: &AgentTurnRef,
-    origin: &AutomationTurnOrigin,
-    message_id: &str,
-) -> TalosResult<()> {
-    bind_input(tx, turn, origin, message_id).await
-}

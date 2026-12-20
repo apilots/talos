@@ -132,13 +132,6 @@ pub trait AgentExecutionStore: Send + Sync {
         ))
     }
 
-    /// Seek to the last Worker fact before an event. Unmapped Turns replay from the beginning.
-    async fn cursor_before_event(
-        &self,
-        identity: &AgentTurnRef,
-        sequence: u64,
-    ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>>;
-
     /// Atomically materialize committed Worker facts and their contiguous source position.
     async fn project_worker_events(
         &self,
@@ -196,13 +189,6 @@ pub trait AgentExecutionStore: Send + Sync {
     async fn history_generation(&self, _session_id: &str) -> TalosResult<Option<u64>> {
         Ok(None)
     }
-
-    /// Read exact original Input metadata for at most 1,000 Turn identities.
-    /// No rows means those Turns have no automation binding; never infer from prompts.
-    async fn read_automation_input_origins(
-        &self,
-        identities: &[AgentTurnRef],
-    ) -> TalosResult<Vec<(AgentTurnRef, talos_types::AutomationInputOrigin)>>;
 
     /// Append a product notice for an existing Turn without mutating its lifecycle.
     async fn append_timeline_notice(
