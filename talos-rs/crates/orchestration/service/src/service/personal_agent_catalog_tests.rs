@@ -7,6 +7,42 @@ use talos_types::{
     AgentProviderKind, AgentRef, CreateNodeRequest, GetNodeRequest, NodeType,
 };
 
+#[test]
+fn cursor_compares_the_local_alias_with_remote_computers() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let agent = |node: &str| talos_types::AgentSummary {
+        agent_ref: AgentRef {
+            node_id: node.into(),
+            agent_id: "same".into(),
+        },
+        activity: None,
+        conversation_session_id: None,
+        name: "Writer".into(),
+        enabled: true,
+        provider_kind: AgentProviderKind::Kernel,
+        definition_revision: 1,
+        system: false,
+        metadata: None,
+        available: true,
+    };
+    let local = personal_agent_catalog::public_node_id("embedded", Some("z-local"));
+    let page = personal_agent_catalog::catalog_page(
+        vec![
+            (10, agent(local)),
+            (10, agent("remote")),
+            (9, agent("older")),
+        ],
+        2,
+    )
+    .unwrap();
+    assert_eq!(page.data, vec![agent("remote"), agent("z-local")]);
+    let cursor = URL_SAFE_NO_PAD.decode(page.next_cursor.unwrap()).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&cursor).unwrap(),
+        serde_json::json!({"node_id":"z-local","last_activity":10,"agent_id":"same"})
+    );
+}
+
 #[tokio::test]
 async fn offline_catalog_source_blocks_global_reads_but_not_another_computer() {
     let (_home, worker, _, mut service, storage) = catalog_worker().await;

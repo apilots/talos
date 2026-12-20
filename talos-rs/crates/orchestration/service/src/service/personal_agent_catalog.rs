@@ -108,7 +108,7 @@ impl TalosService {
                 .await?;
             // Routing uses the internal binding. The merge and its cursor use the
             // same Computer ID that clients receive in each Agent reference.
-            let id = public_node_id(id, alias.as_deref());
+            let public_id = public_node_id(&id, alias.as_deref());
             let page = environment
                 .list_agent_catalog(
                     crate::access::worker_environment_context(actor),
@@ -121,7 +121,9 @@ impl TalosService {
                             .as_ref()
                             .map(|c| c.agent_id.clone())
                             .unwrap_or_default(),
-                        node_order: after.as_ref().map_or(0, |c| id.cmp(&c.node_id) as i32),
+                        node_order: after
+                            .as_ref()
+                            .map_or(0, |c| public_id.cmp(&c.node_id) as i32),
                     },
                 )
                 .await?;
@@ -140,14 +142,10 @@ impl TalosService {
                     })
                     .ok_or_else(TalosError::authorization_denied)?;
                 let agent_ref = AgentRef {
-                    node_id: id.clone(),
+                    node_id: public_id.to_owned(),
                     agent_id: definition.agent_id.clone(),
                 };
-                let sort = (
-                    std::cmp::Reverse(entry.activity.unwrap_or(binding.created_at)),
-                    id.clone(),
-                    definition.agent_id.clone(),
-                );
+                let order = entry.activity.unwrap_or(binding.created_at);
                 let activity = entry.activity.map(|ms| AgentActivity {
                     last_activity_at: (ms / 1000) as i64,
                 });
@@ -156,7 +154,7 @@ impl TalosService {
                     .map(|v| Self::decode_presentation(&agent_ref, v))
                     .transpose()?;
                 rows.push((
-                    sort,
+                    order,
                     AgentSummary {
                         activity,
                         conversation_session_id: binding.conversation_session_id,
@@ -172,44 +170,47 @@ impl TalosService {
                 ));
             }
         }
-        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        let next_cursor = rows
-            .last()
-            .filter(|_| more)
-            .map(
-                |((std::cmp::Reverse(last_activity), node_id, agent_id), _)| AgentCatalogCursor {
-                    last_activity: *last_activity,
-                    node_id: node_id.clone(),
-                    agent_id: agent_id.clone(),
-                },
-            )
-            .map(|cursor| {
-                serde_json::to_vec(&cursor)
-                    .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-                    .map_err(|error| {
-                        TalosError::internal_with_source("Encode Agent catalog cursor.", error)
-                    })
-            })
-            .transpose()?;
-        let data = rows.into_iter().map(|(_, row)| row).collect();
-        Ok(AgentListResponse { data, next_cursor })
-    }
-}
-fn public_node_id(id: String, alias: Option<&str>) -> String {
-    match (id.as_str(), alias) {
-        ("embedded", Some(alias)) => alias.to_owned(),
-        _ => id,
+        catalog_page(rows, limit)
     }
 }
 
-#[test]
-fn cursor_compares_the_local_alias_with_remote_computers() {
-    let local = public_node_id("embedded".into(), Some("z-local"));
-    let remote = public_node_id("remote".into(), Some("z-local"));
-    assert!(local > remote);
-    assert_eq!(public_node_id("embedded".into(), None), "embedded");
+pub(super) fn catalog_page(
+    mut rows: Vec<(u64, AgentSummary)>,
+    limit: u32,
+) -> TalosResult<AgentListResponse> {
+    rows.sort_unstable_by(|(at, a), (bt, b)| {
+        bt.cmp(at)
+            .then_with(|| a.agent_ref.node_id.cmp(&b.agent_ref.node_id))
+            .then_with(|| a.agent_ref.agent_id.cmp(&b.agent_ref.agent_id))
+    });
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .map(|(activity, summary)| AgentCatalogCursor {
+            last_activity: *activity,
+            node_id: summary.agent_ref.node_id.clone(),
+            agent_id: summary.agent_ref.agent_id.clone(),
+        })
+        .map(|cursor| {
+            serde_json::to_vec(&cursor)
+                .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+                .map_err(|error| {
+                    TalosError::internal_with_source("Encode Agent catalog cursor.", error)
+                })
+        })
+        .transpose()?;
+    let data = rows.into_iter().map(|(_, row)| row).collect();
+    Ok(AgentListResponse { data, next_cursor })
+}
+
+pub(super) fn public_node_id<'a>(id: &'a str, alias: Option<&'a str>) -> &'a str {
+    if id == "embedded" {
+        alias.unwrap_or(id)
+    } else {
+        id
+    }
 }
 
 fn invalid_cursor() -> TalosError {
