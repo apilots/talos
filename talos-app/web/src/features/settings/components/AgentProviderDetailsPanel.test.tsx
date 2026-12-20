@@ -9,6 +9,26 @@ import { AgentProviderDetailsPanel } from "./AgentProviderDetailsPanel";
 afterEach(cleanup);
 
 describe("AgentProviderDetailsPanel", () => {
+  it("omits account cards when the provider reports no accounts", () => {
+    render(<AgentProviderDetailsPanel accounts={[]} models={[]} />);
+    expect(screen.queryByText(i18n.getFixedT(null, "agents")("accountUsage"))).not.toBeInTheDocument();
+  });
+
+  it("renders one card per named account without a redundant anonymous card", () => {
+    const status = { authentication: "authenticated", quota: null } as const;
+    const accounts: AppProtocol.AgentProviderAccount[] = [
+      { label: "DeepSeek", status: { ...status, billingMode: "apiKey" } },
+      { label: "Google AI Ultra", status: { ...status, billingMode: "subscription" } },
+    ];
+    render(<AgentProviderDetailsPanel accounts={accounts} models={[]} />);
+    const t = i18n.getFixedT(null, "agents");
+    expect(screen.getByText("DeepSeek").parentElement).toHaveTextContent(t("billingMode.apiKey"));
+    expect(screen.getByText("Google AI Ultra").parentElement).toHaveTextContent(t("billingMode.subscription"));
+    expect(screen.queryByText(t("accountUsage"))).not.toBeInTheDocument();
+    expect(screen.getByText(t("apiModeNoQuota"))).toBeInTheDocument();
+    expect(screen.getByText(t("quotaUnsupported"))).toBeInTheDocument();
+  });
+
   it("shows the two billing modes in Simplified Chinese when the active provider changes", async () => {
     const previous = i18n.language;
     try {
@@ -18,10 +38,10 @@ describe("AgentProviderDetailsPanel", () => {
         billingMode: "subscription",
         quota: null,
       };
-      const { rerender } = render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+      const { rerender } = render(<AgentProviderDetailsPanel accounts={[{ label: null, status }]} models={[]} />);
       expect(screen.getByText("官方订阅")).toBeInTheDocument();
 
-      rerender(<AgentProviderDetailsPanel accountStatus={{ ...status, billingMode: "apiKey" }} models={[]} />);
+      rerender(<AgentProviderDetailsPanel accounts={[{ label: null, status: { ...status, billingMode: "apiKey" } }]} models={[]} />);
       expect(screen.getByText("API 模式")).toBeInTheDocument();
       expect(screen.queryByText("官方订阅")).not.toBeInTheDocument();
     } finally {
@@ -66,7 +86,7 @@ describe("AgentProviderDetailsPanel", () => {
       ],
     };
 
-    render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+    render(<AgentProviderDetailsPanel accounts={[{ label: null, status }]} models={[]} />);
 
     expect(screen.getByText("Weekly limit")).toBeInTheDocument();
     expect(screen.getByText("25% left")).toBeInTheDocument();
@@ -107,7 +127,7 @@ describe("AgentProviderDetailsPanel", () => {
       ],
     };
 
-    render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+    render(<AgentProviderDetailsPanel accounts={[{ label: null, status }]} models={[]} />);
 
     expect(screen.getByText("Claude and GPT models")).toBeInTheDocument();
     expect(screen.getByText("0% left")).toBeInTheDocument();
@@ -137,7 +157,7 @@ describe("AgentProviderDetailsPanel", () => {
       ],
     };
 
-    render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+    render(<AgentProviderDetailsPanel accounts={[{ label: null, status }]} models={[]} />);
 
     expect(screen.getByText("90% left")).toBeInTheDocument();
     expect(screen.queryByText(/Resets in/i)).not.toBeInTheDocument();

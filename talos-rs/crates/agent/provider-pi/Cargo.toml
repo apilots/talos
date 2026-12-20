@@ -8,8 +8,14 @@ repository.workspace = true
 description = "Pi ACP launch profile for Talos"
 
 [dependencies]
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 talos-agent-provider-acp.workspace = true
 talos-error.workspace = true
+talos-fs.workspace = true
+talos-types.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

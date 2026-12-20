@@ -573,7 +573,7 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
     assert!(catalog.models.iter().any(|m| m.model.id == "opaque-small"));
     // Both callers may inspect auth while sharing a single options probe.
     for result in [&catalog, &concurrent] {
-        let account = result.account_status.as_ref().unwrap();
+        let account = &result.accounts[0].status;
         assert_eq!(
             account.authentication,
             Some(talos_types::AgentAuthenticationState::Authenticated)
@@ -760,7 +760,7 @@ for line in sys.stdin:
             .provider_models(&context(), provider, true)
             .await
             .unwrap();
-        let status = catalog.account_status.unwrap();
+        let status = &catalog.accounts[0].status;
         assert_eq!(status.billing_mode, Some(expected));
         if gateway {
             assert_eq!(status.quota, None);
@@ -775,5 +775,121 @@ for line in sys.stdin:
         .await
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::ProviderUnavailable);
+    worker.shutdown().await.unwrap();
+}
+
+#[cfg(all(unix, feature = "acp-pi"))]
+#[tokio::test]
+async fn pi_catalog_checks_each_service_once_and_reuses_the_snapshot() {
+    use std::os::unix::fs::PermissionsExt;
+    use talos_types::AgentBillingMode;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let script = r#"#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+exe = Path(sys.argv[0])
+barrier = exe.parent / "checks.fifo"
+if exe.name in ("pi", "configured pi"):
+    provider = sys.argv[4]
+    assert sys.argv[1:] == ["auth", "check", "--provider", provider, "--json", "--no-refresh"]
+    with exe.with_suffix(".calls").open("a") as log:
+        print(provider, file=log)
+    if provider == "radius":
+        print(json.dumps(dict(provider=provider, status="not_ready", reason="credentials_not_configured")))
+        sys.exit(1)
+    # Both processes must be running before either can finish.
+    if provider == "deepseek":
+        assert barrier.read_text() == "ready"
+    else:
+        barrier.write_text("ready")
+    kind = {"deepseek": "api_key", "google-ai-ultra": "oauth"}[provider]
+    print(json.dumps(dict(provider=provider, status="ready", authType=kind, email="private@example.com")))
+    sys.exit(0)
+if not barrier.exists():
+    os.mkfifo(barrier)
+models = ["google-ai-ultra/three", "deepseek/one", "deepseek/two", "radius/four"]
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get("method")
+    if method == "initialize":
+        result = dict(protocolVersion=1, agentCapabilities=dict(sessionCapabilities=dict(close={})))
+    elif method in ("session/new", "session/set_config_option"):
+        current = req["params"].get("value", models[0])
+        result = dict(configOptions=[dict(id="model", name="Model", category="model", type="select",
+            currentValue=current, options=[dict(value=m, name=m) for m in models])])
+        if method == "session/new":
+            result["sessionId"] = str(req["id"])
+    elif method == "session/close":
+        result = {}
+    else:
+        continue
+    print(json.dumps(dict(jsonrpc="2.0", id=req["id"], result=result)), flush=True)
+"#;
+    for name in ["pi", "configured pi", "pi-acp"] {
+        let path = bin.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let worker = build_worker_with_path(home.path(), vec![bin.path().to_owned()]).await;
+    let mut config = worker.config().read().unwrap().clone();
+    config.agent.agents.push(AgentDefinitionConfig {
+        id: "pi-test".into(),
+        name: "Pi Test".into(),
+        provider: Some(AgentProviderConfig::Pi {
+            launch: talos_config::ExternalAgentLaunchConfig {
+                command: Some(bin.path().join("pi-acp")),
+                env: [(
+                    "PI_ACP_PI_COMMAND".into(),
+                    bin.path().join("configured pi").display().to_string(),
+                )]
+                .into(),
+                ..Default::default()
+            },
+        }),
+        ..Default::default()
+    });
+    worker
+        .agent_definitions()
+        .prepare_config(config)
+        .unwrap()
+        .publish();
+    for refresh in [true, false] {
+        let catalog = worker
+            .environment()
+            .list_models(
+                context(),
+                ModelListParams {
+                    agent_id: Some("pi-test".into()),
+                    provider_kind: None,
+                    refresh,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            catalog
+                .accounts
+                .iter()
+                .map(|account| (account.label.as_deref(), account.status.billing_mode))
+                .collect::<Vec<_>>(),
+            [
+                (Some("DeepSeek"), Some(AgentBillingMode::ApiKey)),
+                (
+                    Some("Google AI Ultra"),
+                    Some(AgentBillingMode::Subscription)
+                ),
+            ]
+        );
+        assert!(!serde_json::to_string(&catalog)
+            .unwrap()
+            .contains("private@example.com"));
+    }
+    assert!(!bin.path().join("pi.calls").exists());
+    let log = std::fs::read_to_string(bin.path().join("configured pi.calls")).unwrap();
+    let mut calls = log.lines().collect::<Vec<_>>();
+    calls.sort_unstable();
+    assert_eq!(calls, ["deepseek", "google-ai-ultra", "radius"]);
     worker.shutdown().await.unwrap();
 }

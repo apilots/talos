@@ -1,5 +1,9 @@
 //! Pi launch defaults for the shared ACP Provider.
 
+mod inspect;
+
+use std::sync::Arc;
+
 use talos_agent_provider_acp::{AcpProvider, AcpProviderParams, PermissionMapping};
 use talos_error::TalosResult;
 
@@ -16,6 +20,9 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
         params.command = DEFAULT_COMMAND.into();
     }
     let permissions = PermissionMapping::FixedFullAccess;
-    AcpProvider::with_compatibility_negotiation(params, permissions)
-        .map(AcpProvider::discover_on_new)
+    AcpProvider::with_compatibility_negotiation(params, permissions).map(|provider| {
+        provider
+            .discover_on_new()
+            .with_inspector(Arc::new(inspect::PiInspector))
+    })
 }

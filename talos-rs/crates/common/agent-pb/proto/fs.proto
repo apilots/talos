@@ -76,6 +76,10 @@ message AgentQuotaMeter {
   optional string unit = 7;
   optional bool disabled = 8;
 }
+message AgentProviderAccount {
+  optional string label = 1;
+  AgentAccountStatus status = 2;
+}
 message ModelCatalog {
   repeated ModelInfo models = 1;
   ModelSelection default_model_selection = 2;
@@ -84,8 +88,9 @@ message ModelCatalog {
   AgentSessionCapabilities agent_capabilities = 5;
   optional PermissionMode default_permission_mode = 6;
   repeated PermissionMode permission_modes = 7;
-  optional AgentAccountStatus account_status = 8;
+  reserved 8;
   optional int64 refreshed_at = 9;
+  repeated AgentProviderAccount accounts = 10;
 }
 message PreviewOpenParams { string root = 1; string path = 2; int64 expires_at = 3; }
 message PreviewReadParams { string handle = 1; string path = 2; uint64 offset = 3; uint32 limit = 4; }

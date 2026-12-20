@@ -35,6 +35,14 @@ pub struct ModelListRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct AgentProviderAccount {
+    /// Public service name, never a user identifier.
+    pub label: Option<String>,
+    pub status: crate::AgentAccountStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelListResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<crate::UserPermissionMode>>", optional)]
@@ -56,10 +64,10 @@ pub struct ModelListResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
     pub agent_options: Vec<AgentConfigOption>,
-    /// Provider-reported authentication, billing mode, and subscription quota pools.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub account_status: Option<crate::AgentAccountStatus>,
+    /// Provider-reported authentication, billing mode, and quota for each service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<AgentProviderAccount>>", optional)]
+    pub accounts: Vec<AgentProviderAccount>,
     /// Epoch milliseconds when this Provider observation snapshot was last refreshed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -152,7 +160,7 @@ impl ModelListResponse {
             agent_capabilities: None,
             agent_input: Vec::new(),
             agent_options: Vec::new(),
-            account_status: None,
+            accounts: Vec::new(),
             refreshed_at: None,
             models: resolve_model_catalog(&config.llm),
             default_model_selection,
