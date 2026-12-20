@@ -80,7 +80,8 @@ pub(crate) fn needs_worker_management(command: &Commands) -> bool {
         Commands::Goal(_)
             | Commands::Loop(_)
             | Commands::Automation(_)
-            | Commands::Session(types::SessionCommands::SetModel { .. })
+            | Commands::Session(_)
+            | Commands::Status
     )
 }
 
