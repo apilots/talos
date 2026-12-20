@@ -5,6 +5,8 @@ use talos_types::ProjectStatus;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ProjectRecord {
     pub execution_node_id: String,
+    pub pending: bool,
+    pub retiring: bool,
     pub project_id: String,
     pub name: String,
     pub user_id: String,

@@ -125,12 +125,6 @@ pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
         .is_some_and(|database| database.is_unique_violation())
 }
 
-pub(crate) fn talos_error_is_unique_violation(error: &TalosError) -> bool {
-    std::error::Error::source(error)
-        .and_then(|source| source.downcast_ref::<sqlx::Error>())
-        .is_some_and(is_unique_violation)
-}
-
 pub(crate) fn validate_positive_limit(limit: usize, label: &str) -> TalosResult<i64> {
     if limit == 0 {
         return Err(TalosError::new(

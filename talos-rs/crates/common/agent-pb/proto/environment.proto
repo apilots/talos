@@ -42,6 +42,16 @@ message SessionActivityResult {
   }
 }
 
+message ProjectKey { string project_id = 1; }
+message ProjectRename { string project_id = 1; string name = 2; }
+message ProjectDetails {
+  string project_id = 1;
+  string name = 2;
+  string directory = 3;
+  int64 created_at = 4;
+  int64 updated_at = 5;
+}
+
 message EnvironmentCommand {
   oneof command {
     Empty workspace_info = 30;
@@ -62,6 +72,10 @@ message EnvironmentCommand {
     AgentDefinitionDeleteParams delete_agent_definition = 205;
     Empty list_agent_providers = 206;
     SessionActivityParams session_activity = 207;
+    ProjectDetails import_project = 208;
+    ProjectKey read_project = 209;
+    ProjectRename rename_project = 210;
+    ProjectKey retire_project = 211;
   }
 }
 
@@ -85,5 +99,9 @@ message EnvironmentReply {
     Empty delete_agent_definition = 205;
     AgentProviderList list_agent_providers = 206;
     SessionActivityResult session_activity = 207;
+    ProjectDetails import_project = 208;
+    ProjectDetails read_project = 209;
+    ProjectDetails rename_project = 210;
+    Empty retire_project = 211;
   }
 }

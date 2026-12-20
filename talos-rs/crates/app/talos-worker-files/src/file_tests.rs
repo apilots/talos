@@ -482,7 +482,7 @@ async fn project_file_relation_is_preserved_by_store_writes() {
 
     let conflict = files
         .project_store
-        .delete_project(&project.project_id)
+        .begin_retirement(&project.project_id)
         .await
         .unwrap_err();
     assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
@@ -495,6 +495,11 @@ async fn project_file_relation_is_preserved_by_store_writes() {
                 file_id: record.file_id.clone(),
             },
         )
+        .await
+        .unwrap();
+    files
+        .project_store
+        .begin_retirement(&project.project_id)
         .await
         .unwrap();
     files

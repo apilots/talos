@@ -154,7 +154,7 @@ impl FileGateway {
         actor: &Actor,
         project_id: &str,
     ) -> TalosResult<()> {
-        let project = self.access.get_project(actor, project_id).await?;
+        let project = self.access.ensure_project_access(actor, project_id).await?;
         self.worker(actor, &project.execution_node_id)
             .await?
             .check_project_files(

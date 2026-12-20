@@ -179,7 +179,7 @@ impl FileStore for DatabaseFileStore {
                     )
                     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     FROM projects
-                    WHERE project_id = ?
+                    WHERE project_id = ? AND state='active'
                     "#,
                 )
             } else {

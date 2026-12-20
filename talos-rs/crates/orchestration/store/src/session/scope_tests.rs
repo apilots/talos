@@ -123,7 +123,7 @@ fn test_normalized_optional_string_treats_blank_as_none() {
 
 #[tokio::test]
 async fn test_insert_and_get_session_record_roundtrip() {
-    let store = store().await;
+    let store = with_projects("laptop-1").await;
     let mut record = record(
         "session-1",
         "user-1",
@@ -323,7 +323,7 @@ async fn incompatible_typed_conf_is_rejected_on_read() {
 
 #[tokio::test]
 async fn session_patch_updates_only_settings_owned_columns() {
-    let store = store().await;
+    let store = with_projects("embedded").await;
     let record = record("session-1", "user-1", Some("project-1".to_string()), None);
     store.insert_session_record(&record).await.unwrap();
     let terminal_event_seq = commit_completed_turn(&store, "session-1", "turn-1", 30).await;
@@ -478,7 +478,7 @@ async fn test_delete_session_record_removes_session() {
 
 #[tokio::test]
 async fn test_list_session_records_filters_by_project_id() {
-    let store = store().await;
+    let store = with_projects("embedded").await;
     store
         .insert_session_record(&record(
             "session-1",
@@ -639,7 +639,7 @@ async fn test_list_projects_returns_session_count() {
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     let project_store = StorageProjectStore::new(storage).await.unwrap();
     let project = project_store
-        .create_project("repo", &PathBuf::from("/repo"))
+        .create_project_for_owner("repo", &PathBuf::from("/repo"), "user-1")
         .await
         .unwrap();
     store
@@ -746,4 +746,14 @@ async fn legacy_history_remains_readable_but_cannot_become_worker_execution() {
             .collect::<Vec<_>>(),
         vec!["new"]
     );
+}
+
+async fn with_projects(node: &str) -> DatabaseSessionStore {
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
+        .await
+        .unwrap();
+    let mut tx = storage.begin_transaction().await.unwrap();
+    tx.execute("INSERT INTO projects(project_id,user_id,execution_node_id) VALUES('project-1','user-1',?),('project-2','user-1',?)",&[node,node]).await.unwrap();
+    tx.commit().await.unwrap();
+    DatabaseSessionStore::new(storage).await.unwrap()
 }

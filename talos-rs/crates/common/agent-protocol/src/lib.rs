@@ -8,6 +8,7 @@ pub mod generated_pb_codecs {
 }
 include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 
+pub use agent_pb::{ProjectDetails, ProjectKey, ProjectRename};
 mod automation;
 pub use automation::*;
 mod queue;

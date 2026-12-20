@@ -1,19 +1,22 @@
-use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "test-support"))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, Storage};
-use talos_types::{ProjectPatch, ProjectStatus};
+use talos_types::ProjectStatus;
 
 use super::ProjectRecord;
-use crate::sqlite_helpers::{talos_error_is_unique_violation, StorageQueryExt, StorageRowExt};
+use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
-const PROJECT_SELECT: &str = "SELECT p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at, COUNT(s.session_key) AS session_count FROM projects p LEFT JOIN sessions s ON s.project_id = p.project_id";
-const PROJECT_GROUP_BY: &str = "GROUP BY p.project_id, p.name, p.user_id, p.execution_node_id, p.directory, p.created_at, p.updated_at";
+const PROJECT_SELECT: &str = "SELECT p.project_id,p.state,p.user_id,p.execution_node_id,d.name,d.directory,d.created_at,d.updated_at,
+    (SELECT COUNT(*) FROM sessions s WHERE s.project_id=p.project_id) AS session_count
+    FROM projects p LEFT JOIN legacy_project_details d USING(project_id)";
 
 #[async_trait]
-/// Persist project records; callers lend paths and implementations own stored copies.
+/// Persist placement and lifecycle only. Details are read once for legacy transfer.
 pub trait ProjectStore: Send + Sync {
     async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>>;
 
@@ -22,8 +25,10 @@ pub trait ProjectStore: Send + Sync {
     /// Returns the current number of projects owned by one user.
     async fn count_projects_for_owner(&self, user_id: &str) -> TalosResult<u64>;
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn create_project(&self, name: &str, directory: &Path) -> TalosResult<ProjectRecord>;
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn create_project_for_owner(
         &self,
         name: &str,
@@ -31,7 +36,7 @@ pub trait ProjectStore: Send + Sync {
         user_id: &str,
     ) -> TalosResult<ProjectRecord>;
 
-    /// Create one immutable owner/node/directory binding after Worker path validation.
+    #[cfg(any(test, feature = "test-support"))]
     async fn create_project_on_node(
         &self,
         name: &str,
@@ -40,11 +45,9 @@ pub trait ProjectStore: Send + Sync {
         node_id: &str,
     ) -> TalosResult<ProjectRecord>;
 
-    async fn patch_project(
-        &self,
-        project_id: &str,
-        patch: &ProjectPatch,
-    ) -> TalosResult<Option<ProjectRecord>>;
+    async fn reserve_project(&self, id: &str, user: &str, node: &str) -> TalosResult<()>;
+    async fn confirm_project(&self, project: &ProjectRecord) -> TalosResult<()>;
+    async fn begin_retirement(&self, project_id: &str) -> TalosResult<()>;
 
     async fn delete_project(&self, project_id: &str) -> TalosResult<()>;
 }
@@ -66,6 +69,8 @@ impl StorageProjectStore {
 
     fn parse_project_record(row: &Row) -> ProjectRecord {
         ProjectRecord {
+            pending: row.get_string("state").as_deref() == Some("pending"),
+            retiring: row.get_string("state").as_deref() == Some("retiring"),
             execution_node_id: row.get_string("execution_node_id").unwrap_or_default(),
             project_id: row.get_string("project_id").unwrap_or_default(),
             name: row.get_string("name").unwrap_or_default(),
@@ -95,13 +100,13 @@ impl StorageProjectStore {
 #[async_trait]
 impl ProjectStore for StorageProjectStore {
     async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>> {
-        let sql = format!("{PROJECT_SELECT} {PROJECT_GROUP_BY} ORDER BY p.created_at DESC");
+        let sql = format!("{PROJECT_SELECT} WHERE p.state <> 'retiring' ORDER BY p.id DESC");
         let rows = self.storage.query(&sql, &[]).await?;
         Ok(rows.iter().map(Self::parse_project_record).collect())
     }
 
     async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>> {
-        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ? {PROJECT_GROUP_BY}");
+        let sql = format!("{PROJECT_SELECT} WHERE p.project_id = ?");
         Ok(self
             .storage
             .query_opt(&sql, &[project_id])
@@ -121,10 +126,12 @@ impl ProjectStore for StorageProjectStore {
         row.req_u64("project_count", "count projects returned an invalid total")
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn create_project(&self, name: &str, directory: &Path) -> TalosResult<ProjectRecord> {
         self.create_project_for_owner(name, directory, "").await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn create_project_for_owner(
         &self,
         name: &str,
@@ -135,6 +142,7 @@ impl ProjectStore for StorageProjectStore {
             .await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn create_project_on_node(
         &self,
         name: &str,
@@ -144,6 +152,8 @@ impl ProjectStore for StorageProjectStore {
     ) -> TalosResult<ProjectRecord> {
         let now = chrono::Utc::now().timestamp_millis();
         let record = ProjectRecord {
+            pending: false,
+            retiring: false,
             execution_node_id: node_id.to_owned(),
             project_id: uuid::Uuid::now_v7().to_string(),
             name: name.to_string(),
@@ -156,54 +166,62 @@ impl ProjectStore for StorageProjectStore {
         };
         let directory = record.directory.to_string_lossy().into_owned();
         let now_str = now.to_string();
-        let params: [&str; 7] = [
-            &record.project_id,
-            &record.name,
-            &record.user_id,
-            &record.execution_node_id,
-            &directory,
-            &now_str,
-            &now_str,
-        ];
-        let mut transaction = self.storage.begin_transaction().await?;
-        transaction
-            .execute("INSERT INTO projects(project_id, name, user_id, execution_node_id, directory, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", &params)
-            .await
-            .map_err(|error| {
-                if talos_error_is_unique_violation(&error) {
-                    TalosError::from_source(talos_error::ErrorCode::Conflict, "Project directory already exists for this user and Worker", error)
-                } else {
-                    error
-                }
-            })?;
-        transaction.commit().await?;
+        if self.list_projects().await?.iter().any(|p| {
+            p.user_id == user_id
+                && p.execution_node_id == node_id
+                && p.directory == record.directory
+        }) {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "Duplicate legacy project.",
+            ));
+        }
+        let mut tx = self.storage.begin_transaction().await?;
+        tx.execute(
+            "INSERT INTO projects(project_id,user_id,execution_node_id) VALUES(?,?,?)",
+            &[&record.project_id, user_id, node_id],
+        )
+        .await?;
+        tx.execute(
+            "INSERT INTO legacy_project_details VALUES(?,?,?,?,?)",
+            &[&record.project_id, name, &directory, &now_str, &now_str],
+        )
+        .await?;
+        tx.commit().await?;
         Ok(record)
     }
 
-    async fn patch_project(
-        &self,
-        project_id: &str,
-        patch: &ProjectPatch,
-    ) -> TalosResult<Option<ProjectRecord>> {
-        let Some(mut record) = self.get_project(project_id).await? else {
-            return Ok(None);
-        };
-        if let Some(name) = patch.name.as_ref() {
-            record.name = name.clone();
-        }
-        record.updated_at = chrono::Utc::now().timestamp_millis();
-        let mut transaction = self.storage.begin_transaction().await?;
-        transaction
-            .execute(
-                "UPDATE projects SET name = ?, updated_at = ? WHERE project_id = ?",
-                &[&record.name, &record.updated_at.to_string(), project_id],
-            )
-            .await?;
-        transaction.commit().await?;
-        Ok(Some(record))
+    async fn reserve_project(&self, id: &str, user: &str, node: &str) -> TalosResult<()> {
+        let mut tx = self.storage.begin_transaction().await?;
+        tx.execute("INSERT INTO projects(project_id,user_id,execution_node_id,state) VALUES(?,?,?,'pending')",&[id,user,node]).await?;
+        tx.commit().await
     }
 
-    async fn delete_project(&self, project_id: &str) -> TalosResult<()> {
+    async fn confirm_project(&self, p: &ProjectRecord) -> TalosResult<()> {
+        let mut tx = self.storage.begin_transaction().await?;
+        if tx.execute("UPDATE projects SET state='active' WHERE project_id=? AND user_id=? AND execution_node_id=? AND state<>'retiring'", &[&p.project_id,&p.user_id,&p.execution_node_id]).await?==0 {
+            tx.rollback().await?;
+            return Err(TalosError::new(talos_error::ErrorCode::Conflict,"Project binding changed during import."));
+        }
+        tx.execute(
+            "DELETE FROM legacy_project_details WHERE project_id=?",
+            &[&p.project_id],
+        )
+        .await?;
+        tx.commit().await
+    }
+
+    async fn delete_project(&self, id: &str) -> TalosResult<()> {
+        let mut tx = self.storage.begin_transaction().await?;
+        tx.execute(
+            "DELETE FROM projects WHERE project_id=? AND state IN ('retiring','pending')",
+            &[id],
+        )
+        .await?;
+        tx.commit().await
+    }
+
+    async fn begin_retirement(&self, project_id: &str) -> TalosResult<()> {
         let bound_count = self.count_sessions_bound_to_project(project_id).await?;
         if bound_count > 0 {
             return Err(talos_error::TalosError::new(
@@ -214,7 +232,7 @@ impl ProjectStore for StorageProjectStore {
         let mut transaction = self.storage.begin_transaction().await?;
         let deleted = transaction
             .execute(
-                "DELETE FROM projects WHERE project_id = ?
+                "UPDATE projects SET state='retiring' WHERE project_id = ?
                   AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)
                   AND (projects.execution_node_id <> 'embedded' OR NOT EXISTS (
                       SELECT 1 FROM files WHERE files.project_id = projects.project_id AND files.storage_id IS NOT NULL
@@ -223,7 +241,7 @@ impl ProjectStore for StorageProjectStore {
             )
             .await?;
         transaction.commit().await?;
-        if deleted == 0 && self.get_project(project_id).await?.is_some() {
+        if deleted == 0 {
             return Err(TalosError::new(
                 talos_error::ErrorCode::Conflict,
                 format!("project {project_id} still has bound sessions or files"),

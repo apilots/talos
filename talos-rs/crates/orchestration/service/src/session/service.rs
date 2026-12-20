@@ -145,24 +145,38 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<PathBuf>> {
-        let project_directory = if let Some(project_id) = record.project_id.as_deref() {
-            Some(
-                self.project_store
-                    .get_project(project_id)
-                    .await?
-                    .ok_or_else(|| {
-                        TalosError::new(
-                            talos_error::ErrorCode::ResourceNotFound,
-                            format!("Project {} was not found.", project_id),
-                        )
-                    })?
-                    .directory,
-            )
-        } else {
-            None
-        };
-        if project_directory.is_some() {
-            return Ok(project_directory);
+        if let Some(id) = record.project_id.as_deref() {
+            let p = self
+                .project_store
+                .get_project(id)
+                .await?
+                .filter(|p| {
+                    p.user_id == record.user_id
+                        && p.execution_node_id == record.execution_node_id
+                        && !p.retiring
+                        && !p.pending
+                })
+                .ok_or_else(|| {
+                    TalosError::new(
+                        talos_error::ErrorCode::ResourceNotFound,
+                        "Project not found.",
+                    )
+                })?;
+            let worker = self
+                .coordinator
+                .worker_environment(&record.execution_node_id, &record.user_id)
+                .await?;
+            return Ok(Some(
+                crate::project::ProjectService::resolve(
+                    self.project_store.as_ref(),
+                    worker.as_ref(),
+                    Self::environment_context(&record.user_id, None),
+                    p,
+                    None,
+                )
+                .await?
+                .directory,
+            ));
         }
         if record.current_directory.is_some() {
             return Ok(record.current_directory.clone());
@@ -181,7 +195,7 @@ impl SessionService {
             .project_store
             .get_project(project_id)
             .await?
-            .filter(|project| project.user_id == user_id)
+            .filter(|project| project.user_id == user_id && !project.retiring && !project.pending)
             .ok_or_else(|| {
                 TalosError::new(
                     talos_error::ErrorCode::ResourceNotFound,

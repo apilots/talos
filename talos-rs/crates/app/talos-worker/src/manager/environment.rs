@@ -681,6 +681,54 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.workspace.worktree(context, request)
     }
+    fn import_project(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::ProjectDetails,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .import_project(&actor(&context)?.user_id, params)
+                .await
+        })
+    }
+
+    fn read_project(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::ProjectKey,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .read_project(&actor(&context)?.user_id, &params.project_id)
+                .await
+        })
+    }
+
+    fn rename_project(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::ProjectRename,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetails>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .rename_project(&actor(&context)?.user_id, &params.project_id, &params.name)
+                .await
+        })
+    }
+
+    fn retire_project(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::ProjectKey,
+    ) -> AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .retire_project(&actor(&context)?.user_id, &params.project_id)
+                .await
+        })
+    }
+
     fn project_status(
         &self,
         context: WorkerEnvironmentContext,

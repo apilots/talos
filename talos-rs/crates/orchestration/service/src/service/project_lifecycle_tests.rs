@@ -107,7 +107,7 @@ pub(super) async fn registered_node(
 }
 
 #[tokio::test]
-async fn offline_project_keeps_metadata_until_worker_confirms_no_files() {
+async fn offline_remote_project_keeps_legacy_metadata() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
@@ -121,60 +121,164 @@ async fn offline_project_keeps_metadata_until_worker_confirms_no_files() {
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
     let remote = registered_node(&service, &actor, talos_types::NodeType::Managed).await;
-    for node in ["embedded", remote.as_str()] {
-        // Ownership is registered, while no execution transport or directory is available.
-        let project = projects
-            .create_project_on_node(
-                "Retained project",
-                &directory.path().join(node),
-                &actor.user_id,
-                node,
-            )
-            .await
-            .unwrap();
-        let other = Actor::regular("other-user");
-        assert!(service
-            .delete_project(&other, &project.project_id)
-            .await
-            .is_err());
-        let info = service
+    let project = projects
+        .create_project_on_node(
+            "Retained project",
+            directory.path(),
+            &actor.user_id,
+            &remote,
+        )
+        .await
+        .unwrap();
+    let unavailable = talos_error::ErrorCode::ServiceUnavailable;
+    assert!(service
+        .get_project(&actor, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(unavailable));
+    assert!(service
+        .list_projects(
+            &actor,
+            talos_types::ProjectListRequest {
+                node_id: Some(remote)
+            }
+        )
+        .await
+        .unwrap_err()
+        .is_code(unavailable));
+    assert!(service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(unavailable));
+    let retained = projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.name, project.name);
+    assert_eq!(retained.directory, project.directory);
+}
+
+#[tokio::test]
+async fn embedded_legacy_project_moves_metadata_to_worker() {
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+        None,
+        storage.clone(),
+    )
+    .await;
+    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let actor = Actor::regular("member-user");
+    let directory = tempfile::tempdir().unwrap();
+    let project = projects
+        .create_project_on_node("Legacy", directory.path(), &actor.user_id, "embedded")
+        .await
+        .unwrap();
+    let first = service
+        .get_project(&actor, &project.project_id)
+        .await
+        .unwrap();
+    assert_eq!(first.name, "Legacy");
+    assert_eq!(first.directory, directory.path());
+    let binding = projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(binding.name.is_empty());
+    assert!(binding.directory.as_os_str().is_empty());
+    let renamed = service
+        .patch_project(
+            &actor,
+            &project.project_id,
+            talos_types::ProjectPatch {
+                name: Some("Updated".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "Updated");
+    assert_eq!(renamed.directory, directory.path());
+    assert_eq!(
+        service
             .get_project(&actor, &project.project_id)
             .await
-            .unwrap();
-        assert_eq!(info.directory, project.directory);
-        let listed = service
+            .unwrap(),
+        renamed
+    );
+    assert_eq!(
+        service
             .list_projects(
                 &actor,
                 talos_types::ProjectListRequest {
-                    node_id: Some(node.into()),
-                },
+                    node_id: Some("embedded".into()),
+                }
             )
             .await
-            .unwrap();
-        assert_eq!(listed, vec![info]);
-        if node != "embedded" {
-            assert!(service
-                .delete_project(&actor, &project.project_id)
-                .await
-                .unwrap_err()
-                .is_code(talos_error::ErrorCode::ServiceUnavailable));
-            assert!(projects
-                .get_project(&project.project_id)
-                .await
-                .unwrap()
-                .is_some());
-            continue;
-        }
-        service
-            .delete_project(&actor, &project.project_id)
-            .await
-            .unwrap();
-        assert!(projects
-            .get_project(&project.project_id)
-            .await
-            .unwrap()
-            .is_none());
-    }
+            .unwrap(),
+        vec![renamed]
+    );
+    assert!(service
+        .delete_project(&Actor::regular("other-user"), &project.project_id)
+        .await
+        .is_err());
+    service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap();
+    assert!(projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn new_project_keeps_only_binding_and_directory_can_be_reused_after_deletion() {
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+        None,
+        storage.clone(),
+    )
+    .await;
+    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let actor = Actor::regular("member-user");
+    let directory = tempfile::tempdir().unwrap();
+    let request = talos_types::ProjectCreateRequest {
+        node_id: None,
+        name: "Project".into(),
+        directory: directory.path().to_owned(),
+    };
+    let project = service
+        .create_project(&actor, request.clone())
+        .await
+        .unwrap();
+    let binding = projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(binding.name.is_empty());
+    assert!(binding.directory.as_os_str().is_empty());
+    assert!(service
+        .create_project(&actor, request.clone())
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap();
+    let replacement = service.create_project(&actor, request).await.unwrap();
+    assert_ne!(replacement.project_id, project.project_id);
+    assert_eq!(replacement.directory, project.directory);
 }
 
 #[tokio::test]
@@ -224,6 +328,11 @@ async fn remote_files() -> (
         Arc::new(std::sync::RwLock::new(config.clone())),
         Some(home.path().into()),
     )
+    .with_execution_history(Arc::new(
+        talos_agent_store::WorkerExecutionStore::open(&home.path().join("history.sqlite"))
+            .await
+            .unwrap(),
+    ))
     .with_files(Some(catalog));
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(

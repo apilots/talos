@@ -10,9 +10,7 @@ use super::{
 async fn store() -> DatabaseFileStore {
     let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
     let pool = storage.pool().clone();
-    sqlx::query(
-        "INSERT INTO projects (project_id, name, user_id, directory, created_at, updated_at) VALUES ('project-1', 'Project 1', 'user-1', '/project-1', 1, 1)",
-    )
+    sqlx::query("INSERT INTO projects (project_id,user_id) VALUES ('project-1','user-1')")
         .execute(&pool)
         .await
         .unwrap();

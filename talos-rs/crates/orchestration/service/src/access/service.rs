@@ -436,7 +436,7 @@ impl ResourceAccessService {
     ) -> TalosResult<ProjectRecord> {
         let project = self.get_project_record(project_id).await?;
         self.ensure_project_visibility(actor, &project)?;
-        Ok(project)
+        self.resolve_project(actor, project, None).await
     }
 
     /// Authorizes the original NodeMedia path independently of product ownership.
@@ -494,16 +494,31 @@ impl ResourceAccessService {
         request: talos_types::ProjectCreateRequest,
     ) -> TalosResult<ProjectRecord> {
         let node_id = request.node_id.unwrap_or_else(|| "embedded".to_owned());
-        let directory = self
-            .worker_environment(actor, &node_id)
-            .await?
-            .validate_project_directory(
-                crate::access::worker_environment_context(actor),
-                request.directory,
-            )
+        let worker = self.worker_environment(actor, &node_id).await?;
+        let context = crate::access::worker_environment_context(actor);
+        let directory = worker
+            .validate_project_directory(context.clone(), request.directory)
             .await?;
         self.projects
-            .create_project(request.name, directory, actor.user_id.clone(), node_id)
+            .create_project(worker.as_ref(), context, request.name, directory, node_id)
+            .await
+    }
+
+    pub(crate) async fn resolve_project(
+        &self,
+        actor: &Actor,
+        p: ProjectRecord,
+        rename: Option<String>,
+    ) -> TalosResult<ProjectRecord> {
+        self.ensure_project_visibility(actor, &p)?;
+        let worker = self.worker_environment(actor, &p.execution_node_id).await?;
+        self.projects
+            .details(
+                worker.as_ref(),
+                crate::access::worker_environment_context(actor),
+                p,
+                rename,
+            )
             .await
     }
 
@@ -513,23 +528,24 @@ impl ResourceAccessService {
         project_id: &str,
         patch: ProjectPatch,
     ) -> TalosResult<ProjectRecord> {
-        let _project = self.get_project(actor, project_id).await?;
-        let project = self
-            .projects
-            .patch_project(project_id, patch)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Project {} was not found.", project_id),
-                )
-            })?;
-        Ok(project)
+        self.resolve_project(
+            actor,
+            self.get_project_record(project_id).await?,
+            patch.name,
+        )
+        .await
     }
 
     pub(crate) async fn delete_project(&self, actor: &Actor, project_id: &str) -> TalosResult<()> {
-        let _project = self.get_project(actor, project_id).await?;
-        self.projects.delete_project(project_id).await
+        let p = self.ensure_project_access(actor, project_id).await?;
+        let worker = self.worker_environment(actor, &p.execution_node_id).await?;
+        self.projects
+            .delete_project(
+                worker.as_ref(),
+                crate::access::worker_environment_context(actor),
+                p,
+            )
+            .await
     }
 
     fn filter_projects(&self, actor: &Actor, projects: Vec<ProjectRecord>) -> Vec<ProjectRecord> {
@@ -563,7 +579,7 @@ impl ResourceAccessService {
         ))
     }
 
-    async fn ensure_project_access(
+    pub(crate) async fn ensure_project_access(
         &self,
         actor: &Actor,
         project_id: &str,

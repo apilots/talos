@@ -8,7 +8,9 @@ use super::{
     AccumulateSessionUsageParams, AgentExecutionStore, PatchSessionParams, SessionQuery,
     SessionRecord, SessionSummary, SessionTreeIdentity, SessionTreeScope,
 };
-use crate::sqlite_helpers::{encode_json, RowBuilder, StorageQueryExt, StorageRowExt};
+use crate::sqlite_helpers::{
+    encode_json, RowBuilder, StorageQueryExt, StorageRowExt, StorageTxQueryExt,
+};
 
 mod dream;
 mod patch;
@@ -385,6 +387,12 @@ impl SessionStore for DatabaseSessionStore {
         let row = Self::session_row(record, workspace_owner, fork_cutoff)?;
         let (sql, params) = row.build_insert("sessions", " ON CONFLICT(session_key) DO NOTHING");
         let mut transaction = self.storage.begin_transaction().await?;
+        if let Some(id) = record.project_id.as_deref() {
+            if !transaction.exists("SELECT 1 FROM projects WHERE project_id=? AND user_id=? AND execution_node_id=? AND state='active'", &[id,&record.user_id,&record.execution_node_id]).await? {
+                transaction.rollback().await?;
+                return Err(TalosError::new(talos_error::ErrorCode::ResourceNotFound,"Project binding unavailable."));
+            }
+        }
         let inserted = transaction.execute(&sql, &params).await?;
         if inserted == 0 {
             return Err(TalosError::new(

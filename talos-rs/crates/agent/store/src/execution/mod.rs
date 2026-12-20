@@ -13,6 +13,7 @@ mod automation;
 pub use automation::WorkerAutomationStore;
 mod dream;
 mod history;
+mod project;
 mod read;
 mod recovery;
 mod schema;

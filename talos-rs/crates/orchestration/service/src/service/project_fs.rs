@@ -67,9 +67,19 @@ impl TalosService {
                 .as_ref()
                 .is_none_or(|node_id| node_id == &project.execution_node_id)
             {
+                let pending = project.pending;
+                let project = match self.access.resolve_project(actor, project, None).await {
+                    Err(error)
+                        if pending && error.is_code(talos_error::ErrorCode::ResourceNotFound) =>
+                    {
+                        continue
+                    }
+                    other => other?,
+                };
                 result.push(self.project_metadata_for_client(actor, project).await?);
             }
         }
+        result.sort_by_key(|p| std::cmp::Reverse(p.created_at));
         Ok(result)
     }
     pub async fn get_project(&self, actor: &Actor, project_id: &str) -> ServiceResult<ProjectInfo> {
