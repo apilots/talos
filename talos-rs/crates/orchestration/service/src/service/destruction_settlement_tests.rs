@@ -686,3 +686,32 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
         assert!(cursor.is_none());
     }
 }
+
+#[tokio::test]
+async fn first_history_page_observes_worker_clear_before_server_acknowledgement() {
+    let f = Fixture::new(coordinator()).await;
+    let id = "clear-before-ack";
+    f.finished_turn(id, "first", "one").await;
+    let source = f.finished_turn(id, "second", "two").await;
+    let page = |cursor| {
+        f.service.get_session_history(
+            &f.actor,
+            talos_types::SessionHistoryRequest {
+                session_id: id.into(),
+                sort: None,
+                cursor,
+                limit: Some(1),
+            },
+        )
+    };
+    let cursor = page(None).await.unwrap().next_cursor.unwrap();
+    f.journal.clear(&source.scope, 0).await.unwrap();
+    let fresh = page(None).await.unwrap();
+    assert!(fresh.data.is_empty());
+    assert!(fresh.next_cursor.is_none());
+    assert!(fresh.last_stable_event_id.is_none());
+    assert!(page(Some(cursor))
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::EventCursorExpired));
+}

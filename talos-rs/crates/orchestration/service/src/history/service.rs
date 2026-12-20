@@ -49,13 +49,30 @@ impl SessionHistoryService {
         for _ in 0..MAX_HISTORY_READ_ATTEMPTS {
             let generation = self.event_service.history_generation(session_id).await?;
             let result = self.read_page(session_id, cursor, limit, sort).await;
-            if generation == self.event_service.history_generation(session_id).await? {
+            if generation != self.event_service.history_generation(session_id).await? {
+                if cursor.is_some() {
+                    return Err(invalid_history_cursor());
+                }
+                continue;
+            }
+            // Clear commits on the Worker before the Server advances its generation.
+            // Only a fresh read can follow that reset. Old cursors must still expire.
+            let (None, Some(previous), Err(error)) = (cursor, generation, &result) else {
+                return result;
+            };
+            if !error.is_code(ErrorCode::EventCursorExpired) && !error.is_code(ErrorCode::Conflict)
+            {
                 return result;
             }
-            // A cursor belongs to its original generation and cannot restart at a new cut.
-            if cursor.is_some() {
-                return Err(invalid_history_cursor());
+            let (worker, scope) = self.event_service.history_source(session_id).await?;
+            let state = worker.read_session_execution_state(scope).await?;
+            if state.is_some_and(|state| {
+                state.active_turn.is_none()
+                    && state.history_cursor.is_cleared_successor_of(previous)
+            }) {
+                return Ok(empty_page());
             }
+            return result;
         }
         Err(history_changed())
     }
@@ -91,11 +108,7 @@ impl SessionHistoryService {
             return Err(invalid_history_cursor());
         }
         if high_water_event_seq == 0 {
-            return Ok(SessionHistoryResponse {
-                data: Vec::new(),
-                next_cursor: None,
-                last_stable_event_id: None,
-            });
+            return Ok(empty_page());
         }
         if after_event_seq > 0 {
             self.validate_cursor_event(session_id, after_event_seq, true)
@@ -323,6 +336,14 @@ fn parse_history_cursor(cursor: &str, sort: SessionHistorySort) -> TalosResult<(
         return Err(invalid_history_cursor());
     }
     Ok((high_water, after))
+}
+
+fn empty_page() -> SessionHistoryResponse {
+    SessionHistoryResponse {
+        data: Vec::new(),
+        next_cursor: None,
+        last_stable_event_id: None,
+    }
 }
 
 fn history_changed() -> TalosError {
