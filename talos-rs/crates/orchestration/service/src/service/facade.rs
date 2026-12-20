@@ -196,6 +196,8 @@ impl TalosService {
         } else {
             sessions
         });
+        let mut event_service = event_service;
+        Arc::make_mut(&mut event_service).sessions = Some(sessions.clone());
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
         let turns = TurnService::new(

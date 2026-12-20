@@ -4,7 +4,7 @@ use super::*;
 async fn timeline_recovery_does_not_settle_this_process_admission() {
     let reached = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (service, store) = test_application_mode(TestAgentExecutionMode::AdmissionBlocked {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::AdmissionBlocked {
         reached: reached.clone(),
         release: release.clone(),
     })
@@ -38,17 +38,13 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
         .await
         .expect("recovery should reuse the live admission owner");
 
-    let active_before = store
-        .get_agent_active_turn(session_id)
+    let active_before = service
+        .get_active_turn(&actor, session_id)
         .await
         .unwrap()
-        .expect("recovery must project the Worker admission while delivery remains blocked");
-    assert_eq!(
-        recovered.active_turn,
-        Some(crate::timeline::mapping::map_timeline_active_turn(
-            active_before
-        ))
-    );
+        .active_turn
+        .expect("the Worker admission remains active while delivery is blocked");
+    assert_eq!(recovered.active_turn, Some(active_before.active_turn));
     assert!(recovered.replay.events.iter().all(|event| !matches!(
         event.event.agent_event().unwrap().payload,
         CanonicalAgentEventPayload::TurnFailed(_)

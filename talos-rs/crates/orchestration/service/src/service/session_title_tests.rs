@@ -142,10 +142,22 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             outcome,
             agent_protocol::AgentSessionTitleOutcome::Failed { .. }
         ) {
-            storage.execute(
-                "CREATE TRIGGER reject_warning BEFORE INSERT ON agent_events WHEN NEW.sequence IS NULL
-                 BEGIN SELECT RAISE(FAIL,'warning unavailable'); END", &[],
-            ).await.unwrap();
+            let worker_storage = SqliteStorage::new(
+                crate::test_worker::worker_database_path(&journal)
+                    .to_str()
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            worker_storage
+                .execute(
+                    "CREATE TRIGGER reject_warning BEFORE INSERT ON timeline
+                 WHEN json_extract(NEW.notice_json, '$.notice.content.type') = 'error'
+                 BEGIN SELECT RAISE(FAIL,'warning unavailable'); END",
+                    &[],
+                )
+                .await
+                .unwrap();
             service
                 .turns
                 .recover_worker_settlements(session_id)
@@ -159,7 +171,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                     .len(),
                 1
             );
-            storage
+            worker_storage
                 .execute("DROP TRIGGER reject_warning", &[])
                 .await
                 .unwrap();

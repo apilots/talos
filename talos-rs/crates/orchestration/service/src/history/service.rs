@@ -201,27 +201,17 @@ impl SessionHistoryService {
             return Err(history_changed());
             #[cfg(test)]
             {
-                let identities: Vec<_> = terminals
-                    .iter()
-                    .map(|terminal| terminal.identity.clone())
-                    .collect();
-                let mut origins = self.event_service.read_input_origins(&identities).await?;
-
                 for terminal in terminals {
                     let checkpoint = self
                         .event_service
                         .turn_checkpoint(&terminal.identity, terminal.event_seq)
                         .await?;
-                    let key = (
-                        terminal.identity.session_id.clone(),
-                        terminal.identity.turn_id.clone(),
-                    );
                     let turn = SessionHistoryTurn::from_terminal(
                         self.event_service.fixture_event(terminal.event_seq).await?,
                         terminal.event_seq,
                         checkpoint.messages,
                         checkpoint.metrics,
-                        origins.remove(&key),
+                        None,
                     )?;
 
                     data.push(turn);

@@ -89,6 +89,7 @@ message SessionTimelineRequest {
   repeated string turn_ids = 18;
   optional int64 after_worker_offset = 19;
   optional int64 through_worker_offset = 20;
+  optional int64 high_water = 21;
 }
 message SessionTimeline {
   repeated TimelineImport positions = 1;

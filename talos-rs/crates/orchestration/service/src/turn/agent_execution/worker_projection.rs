@@ -75,7 +75,36 @@ impl AgentExecutionDriver {
                 }
             }
             let more = page.has_more;
-            let commit = self
+            let positions = if self.event_service.sessions.is_some() && !page.events.is_empty() {
+                let rows = self
+                    .event_service
+                    .timeline(
+                        &session.session_id,
+                        agent_protocol::SessionTimelineRequest {
+                            after_worker_offset: Some(after.as_ref().map_or(0, |c| c.offset)),
+                            through_worker_offset: Some(page.next_cursor.offset),
+                            ..Default::default()
+                        },
+                    )
+                    .await?
+                    .positions;
+                if rows.len() != page.events.len()
+                    || rows.iter().zip(&page.events).any(|(row, f)| {
+                        row.worker_offset != Some(f.cursor.offset)
+                            || row.turn_id != f.event.identity.turn_id
+                            || row.sequence != Some(f.event.sequence)
+                    })
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::EventCursorExpired,
+                        "Timeline changed during delivery.",
+                    ));
+                }
+                Some(rows)
+            } else {
+                None
+            };
+            let mut commit = self
                 .execution_store
                 .project_worker_events(WorkerProjectionParams {
                     execution_node_id: record.execution_node_id.clone(),
@@ -84,6 +113,12 @@ impl AgentExecutionDriver {
                     page,
                 })
                 .await?;
+            if let Some(rows) = positions {
+                for (event, row) in commit.events.iter_mut().rev().zip(rows.iter().rev()) {
+                    event.event_seq = row.event_seq;
+                    event.persisted_at = row.persisted_at;
+                }
+            }
             let changed = !commit.events.is_empty();
             let identity = commit
                 .events

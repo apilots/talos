@@ -48,7 +48,7 @@ pub(super) async fn positions(
         query.push(" AND t.notice_json IS NOT NULL");
     }
     if request.unadmitted_only {
-        query.push(" AND NOT EXISTS (SELECT 1 FROM agent_events a WHERE a.session_id=t.session_id AND a.generation=t.generation AND a.turn_id=t.turn_id AND a.sequence=1)");
+        query.push(" AND NOT EXISTS (SELECT 1 FROM timeline a WHERE a.session_id=t.session_id AND a.generation=t.generation AND a.turn_id=t.turn_id AND a.worker_offset IS NOT NULL AND COALESCE(a.legacy_seq,a.event_seq)<=").push_bind(request.high_water.unwrap_or(i64::MAX)).push(")");
     }
     if let Some(after) = request.after_worker_offset {
         query.push(" AND t.worker_offset>").push_bind(after);

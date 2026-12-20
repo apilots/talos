@@ -58,10 +58,29 @@ impl super::TimelineEventService {
         if first.session_id != scope.session_id {
             return Err(TalosError::authorization_denied());
         }
-        let mut after_cursor = self
-            .execution_store
-            .cursor_before_event(first, sequence)
-            .await?;
+        let mut after_cursor = if self.sessions.is_some() {
+            let page = self
+                .timeline(
+                    &scope.session_id,
+                    agent_protocol::SessionTimelineRequest {
+                        turn_id: Some(first.turn_id.clone()),
+                        sequence: Some(sequence),
+                        limit: Some(1),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            page.previous_offset
+                .map(|offset| agent_protocol::AgentSessionEventCursor {
+                    session_id: scope.session_id.clone(),
+                    generation: page.generation,
+                    offset,
+                })
+        } else {
+            self.execution_store
+                .cursor_before_event(first, sequence)
+                .await?
+        };
         loop {
             let page = coordinator
                 .read_session_events(agent_protocol::AgentSessionEventsParams {

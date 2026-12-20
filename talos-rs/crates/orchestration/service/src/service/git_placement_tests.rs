@@ -405,19 +405,33 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
         let config = configured_test_config()
             .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-        let (service, _) = test_application_with_storage(
+        let (service, _, journal) = test_application_with_worker_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             config,
             None,
             storage.clone(),
+            None,
         )
         .await;
-        storage
+        let worker_storage = SqliteStorage::new(
+            crate::test_worker::worker_database_path(&journal)
+                .to_str()
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let status = if stage == "finished" {
+            "succeeded"
+        } else {
+            "started"
+        };
+        worker_storage
             .execute(
                 &format!(
-                    "CREATE TRIGGER fail_placement_result BEFORE INSERT ON agent_events
-         WHEN NEW.placement_stage = '{stage}'
+                    "CREATE TRIGGER fail_placement_result BEFORE INSERT ON timeline
+         WHEN json_extract(NEW.notice_json, '$.notice.content.type') = 'gitPlacement'
+          AND json_extract(NEW.notice_json, '$.notice.content.data.status.kind') = '{status}'
          BEGIN SELECT RAISE(FAIL, 'placement result unavailable'); END"
                 ),
                 &[],
@@ -446,7 +460,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             .start_turn(&actor, request_source(), request.clone(), Some(key.into()))
             .await
             .unwrap_err();
-        storage
+        worker_storage
             .execute("DROP TRIGGER fail_placement_result", &[])
             .await
             .unwrap();

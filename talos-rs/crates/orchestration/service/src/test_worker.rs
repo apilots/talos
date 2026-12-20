@@ -21,6 +21,19 @@ pub(crate) type WorkerHandle =
     std::sync::OnceLock<talos_worker::agent::automation::test_support::AutomationWorker>;
 pub(crate) type WorkerSlot = Arc<WorkerHandle>;
 
+fn worker_paths() -> &'static Mutex<std::collections::HashMap<usize, std::path::PathBuf>> {
+    static PATHS: std::sync::OnceLock<Mutex<std::collections::HashMap<usize, std::path::PathBuf>>> =
+        std::sync::OnceLock::new();
+    PATHS.get_or_init(Default::default)
+}
+
+/// Locate the durable test database for fault injection.
+pub(crate) fn worker_database_path(
+    store: &Arc<talos_agent_store::WorkerExecutionStore>,
+) -> std::path::PathBuf {
+    worker_paths().lock().unwrap()[&(Arc::as_ptr(store) as usize)].clone()
+}
+
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
     worker: WorkerSlot,
     delegate: Arc<dyn AgentCoordinator>,
@@ -30,6 +43,14 @@ struct DurableCoordinator<P: talos_agent::AgentProvider> {
     directory: tempfile::TempDir,
     queue: Option<(SessionMessageQueueService, talos_config::Config)>,
     admission_fault: Arc<Mutex<AdmissionFault>>,
+}
+impl<P: talos_agent::AgentProvider> Drop for DurableCoordinator<P> {
+    fn drop(&mut self) {
+        worker_paths()
+            .lock()
+            .unwrap()
+            .remove(&(Arc::as_ptr(&self.store) as usize));
+    }
 }
 impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
     fn harness(&self, agent_id: &str) -> Arc<dyn AgentHarness> {
@@ -295,6 +316,10 @@ async fn durable_worker<P: talos_agent::AgentProvider>(
         talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
+    );
+    worker_paths().lock().unwrap().insert(
+        Arc::as_ptr(&store) as usize,
+        directory.path().join("worker.sqlite"),
     );
     (
         Arc::new(DurableCoordinator {
