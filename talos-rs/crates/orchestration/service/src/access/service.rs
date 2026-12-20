@@ -263,7 +263,7 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         request: SessionListRequest,
-    ) -> TalosResult<Vec<SessionInfo>> {
+    ) -> TalosResult<Vec<talos_types::SessionListEntry>> {
         if request
             .node_id
             .as_ref()

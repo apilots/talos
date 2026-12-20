@@ -307,22 +307,11 @@ impl TalosService {
         if let Some(node) = request.node_id.take() {
             request.node_id = Some(self.resolve_computer_metadata_node(actor, &node).await?);
         }
-        let mut result = Vec::new();
-        for info in self.access.list_sessions(actor, request).await? {
-            result.push(self.session_for_client(actor, info).await?);
+        let mut sessions = Vec::new();
+        for mut entry in self.access.list_sessions(actor, request).await? {
+            entry.session = self.session_for_client(actor, entry.session).await?;
+            sessions.push(entry);
         }
-        let ids = result
-            .iter()
-            .map(|session| session.id.clone())
-            .collect::<Vec<_>>();
-        let active_session_ids = self.sessions.active_session_ids(&ids).await?;
-        let sessions = result
-            .into_iter()
-            .map(|session| talos_types::SessionListEntry {
-                has_active_turn: active_session_ids.contains(&session.id),
-                session,
-            })
-            .collect();
         Ok(talos_types::SessionListResponse { sessions })
     }
 

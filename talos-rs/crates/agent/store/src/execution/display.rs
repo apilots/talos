@@ -66,12 +66,12 @@ impl WorkerExecutionStore {
             .await
             .map_err(database_error)?;
         }
-        let result:Option<(String,bool,Option<Vec<u8>>)>=sqlx::query_as("SELECT COALESCE(
+        let result:Option<(String,bool,Option<Vec<u8>>,bool)>=sqlx::query_as("SELECT COALESCE(
             CASE WHEN d.generation=?4 THEN d.title END,
             (SELECT json_extract(t.result_json,'$.outcome.title') FROM session_title_results t
              WHERE t.session_id=s.session_id AND t.generation=s.generation
              AND json_extract(t.result_json,'$.outcome.type')='generated' ORDER BY t.rowid LIMIT 1),?5),
-            COALESCE(d.pinned,0),d.settings
+            COALESCE(d.pinned,0),d.settings,s.active_turn_id IS NOT NULL
             FROM (SELECT ?1 AS session_id) b
             LEFT JOIN sessions s USING(session_id)
             LEFT JOIN session_display d USING(session_id)
@@ -80,7 +80,7 @@ impl WorkerExecutionStore {
               AND (d.session_id IS NULL OR (d.user_id=?2 AND d.agent_id=?3 AND d.generation<=?4))")
             .bind(&session_id).bind(user).bind(&agent_id).bind(generation).bind(DEFAULT_SESSION_TITLE)
             .fetch_optional(&mut *tx).await.map_err(database_error)?;
-        let (title, pinned, stored_settings) = result.ok_or_else(|| {
+        let (title, pinned, stored_settings, has_active_turn) = result.ok_or_else(|| {
             TalosError::new(
                 ErrorCode::SessionNotFound,
                 "Session binding is unavailable.",
@@ -137,6 +137,7 @@ impl WorkerExecutionStore {
             pinned,
             settings: stored_settings,
             statistics: Some(statistics),
+            has_active_turn,
         })
     }
 }

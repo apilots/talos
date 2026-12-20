@@ -325,36 +325,35 @@ impl SessionService {
         Ok((child, copied_through))
     }
 
-    pub(crate) async fn active_session_ids(
-        &self,
-        session_ids: &[String],
-    ) -> TalosResult<std::collections::BTreeSet<String>> {
-        self.session_store.active_session_ids(session_ids).await
-    }
-
     pub(crate) async fn list_sessions(
         &self,
         query: SessionQuery,
         include_agent_identity: bool,
-    ) -> TalosResult<Vec<SessionInfo>> {
+    ) -> TalosResult<Vec<talos_types::SessionListEntry>> {
         let mut query = query;
         let limit = query.limit.take().unwrap_or(usize::MAX);
         let offset = query.offset.take().unwrap_or_default();
         let records = self.session_store.list_session_records(&query).await?;
         let mut sessions = Vec::with_capacity(records.len());
         for record in records {
-            let record = self.resolve_settings(record).await?;
+            let display = self.read_or_change_settings(&record, None, None).await?;
+            let has_active_turn = display.has_active_turn;
+            let record = Self::apply_display(record, display)?;
             SessionConfigOverridePolicy::validate_conf(&record.conf)?;
             let mut info = self.session_info(&record).await?;
             if include_agent_identity {
                 info.agent_id = Some(record.agent_id.clone());
             }
-            sessions.push(info);
+            sessions.push(talos_types::SessionListEntry {
+                session: info,
+                has_active_turn,
+            });
         }
         sessions.sort_unstable_by(|a, b| {
-            b.last_activity
-                .cmp(&a.last_activity)
-                .then_with(|| a.id.cmp(&b.id))
+            b.session
+                .last_activity
+                .cmp(&a.session.last_activity)
+                .then_with(|| a.session.id.cmp(&b.session.id))
         });
         Ok(sessions.into_iter().skip(offset).take(limit).collect())
     }

@@ -52,14 +52,26 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         .list_sessions(SessionQuery::default(), false)
         .await
         .unwrap();
-    assert_eq!(listed, vec![ordinary.clone()]);
+    assert_eq!(
+        listed,
+        vec![talos_types::SessionListEntry {
+            session: ordinary.clone(),
+            has_active_turn: false
+        }]
+    );
     let listed_with_identity = service
         .list_sessions(SessionQuery::default(), true)
         .await
         .unwrap();
     let mut expected = ordinary;
     expected.agent_id = Some(target.agent_id);
-    assert_eq!(listed_with_identity, vec![expected]);
+    assert_eq!(
+        listed_with_identity,
+        vec![talos_types::SessionListEntry {
+            session: expected,
+            has_active_turn: false
+        }]
+    );
 }
 
 #[test]

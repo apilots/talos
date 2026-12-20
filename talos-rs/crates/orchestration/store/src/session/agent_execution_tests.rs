@@ -428,19 +428,7 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
     let store = store_with_record(session_record()).await;
     store.wait_for_input().await;
 
-    let listed_ids = ["session-1".into()];
-    assert!(store
-        .active_session_ids(&listed_ids)
-        .await
-        .unwrap()
-        .contains("session-1"));
-
     let terminal = store.complete_turn(4, AgentRunMetrics::default()).await;
-    assert!(store
-        .active_session_ids(&listed_ids)
-        .await
-        .unwrap()
-        .is_empty());
     assert_eq!(
         (
             terminal.event.sequence,

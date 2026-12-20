@@ -2,8 +2,7 @@
 
 use super::DatabaseSessionStore;
 use crate::session::{SessionRecord, SessionTreeIdentity};
-use crate::sqlite_helpers::{decode_json, non_negative_i64_as, StorageQueryExt, StorageRowExt};
-use talos_agent_api::AgentEventPayload;
+use crate::sqlite_helpers::{non_negative_i64_as, StorageQueryExt, StorageRowExt};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
 use talos_types::{AgentPath, DEFAULT_SESSION_TITLE};
@@ -110,53 +109,6 @@ impl DatabaseSessionStore {
                 .map(std::path::PathBuf::from),
             pinned: row.bool_col("legacy_pinned"),
         })
-    }
-
-    pub(super) async fn read_active_session_ids(
-        &self,
-        session_ids: &[String],
-    ) -> TalosResult<std::collections::BTreeSet<String>> {
-        let mut ids = std::collections::BTreeSet::new();
-        if session_ids.is_empty() {
-            return Ok(ids);
-        }
-        let mut tx = self.storage.begin_read_transaction().await?;
-        // Stay below SQLite's bind limit; all batches share one committed cut.
-        for batch in session_ids.chunks(500) {
-            let placeholders = vec!["?"; batch.len()].join(", ");
-            let sql = format!(
-                r#"
-                SELECT s.session_key, a.session_id AS local_session_id, e.payload_json
-                FROM sessions s
-                LEFT JOIN agent_active_turns a ON a.session_id = s.session_key
-                LEFT JOIN visible_agent_events e ON a.session_id IS NULL
-                    AND s.execution_node_id != 'embedded' AND e.event_seq = (
-                        SELECT event_seq FROM visible_agent_events
-                        WHERE session_id = s.session_key AND sequence IS NOT NULL
-                        ORDER BY event_seq DESC LIMIT 1
-                    )
-                WHERE s.session_key IN ({placeholders})
-            "#
-            );
-            let params = batch.iter().map(String::as_str).collect::<Vec<_>>();
-            for row in tx.query(&sql, &params).await? {
-                let id = row.req_str("session_key", "Session activity identity is unavailable.")?;
-                let active = if row.get_string("local_session_id").is_some() {
-                    true
-                } else if let Some(raw) = row.get_string("payload_json") {
-                    raw == "null"
-                        || !decode_json::<AgentEventPayload>(&raw, "Session activity fact")?
-                            .is_terminal()
-                } else {
-                    false
-                };
-                if active {
-                    ids.insert(id);
-                }
-            }
-        }
-        tx.commit().await?;
-        Ok(ids)
     }
 
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {

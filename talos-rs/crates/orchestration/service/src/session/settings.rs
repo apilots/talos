@@ -143,9 +143,16 @@ impl SessionService {
 
     pub(crate) async fn resolve_settings(
         &self,
-        mut record: SessionRecord,
+        record: SessionRecord,
     ) -> TalosResult<SessionRecord> {
         let display = self.read_or_change_settings(&record, None, None).await?;
+        Self::apply_display(record, display)
+    }
+
+    pub(super) fn apply_display(
+        mut record: SessionRecord,
+        display: SessionDisplay,
+    ) -> TalosResult<SessionRecord> {
         if let Some(saved) = display.settings {
             record.conf.model_selection = saved
                 .model_selection

@@ -74,7 +74,7 @@ impl ProfileService {
 
         Ok(ProfileReadResponse {
             session_count: sessions.len() as u64,
-            message_count: sessions.iter().map(|s| s.message_count).sum(),
+            message_count: sessions.iter().map(|s| s.session.message_count).sum(),
             project_count,
             usage: usage.usage,
             usage_available: usage.usage_available,

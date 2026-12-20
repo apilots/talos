@@ -66,7 +66,7 @@ message SessionStatistics {
   uint64 created_at = 4;
   uint64 last_activity = 5;
 }
-message SessionDisplay { string title = 1; bool pinned = 2; SessionSettings settings = 3; SessionStatistics statistics = 4; }
+message SessionDisplay { string title = 1; bool pinned = 2; SessionSettings settings = 3; SessionStatistics statistics = 4; bool has_active_turn = 5; }
 message AgentPresentation {
   string shape = 1;
   string color = 2;

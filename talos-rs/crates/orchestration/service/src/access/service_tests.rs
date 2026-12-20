@@ -85,7 +85,7 @@ async fn list_sessions_scopes_query_to_actor() {
         .expect("list_sessions should succeed");
 
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].user_id, "member-user");
+    assert_eq!(sessions[0].session.user_id, "member-user");
     assert_eq!(
         storage.session_list_user.lock().unwrap().as_deref(),
         Some("member-user")
@@ -169,7 +169,7 @@ async fn open_mode_actor_only_sees_anonymous_sessions() {
         .expect("list should succeed");
 
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].id, "session-anonymous");
+    assert_eq!(sessions[0].session.id, "session-anonymous");
 }
 
 #[tokio::test]
