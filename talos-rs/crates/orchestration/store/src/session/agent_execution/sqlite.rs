@@ -317,6 +317,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         rows.iter().map(parse_event_record).collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_agent_events_after(
         &self,
         session_id: &str,
@@ -340,6 +341,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         rows.iter().map(parse_event_record).collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn get_agent_event(&self, event_seq: i64) -> TalosResult<Option<AgentEventRecord>> {
         let event_seq = event_seq.to_string();
         let sql = format!(

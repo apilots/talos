@@ -7,14 +7,10 @@ impl TurnService {
         session: &SessionRecord,
         fact: &talos_store::session::WorkerSettlementRecord,
     ) -> TalosResult<()> {
-        let event = &fact.record.event;
         let Some(session) = self.execution.sessions.load_record(&session.id).await? else {
             return Ok(());
         };
-        if !matches!(
-            event.payload,
-            talos_agent_api::AgentEventPayload::TurnCompleted(_)
-        ) {
+        if fact.stop_reason.is_none() {
             return Ok(());
         }
         let context = self
@@ -38,7 +34,7 @@ impl TurnService {
                     agent_protocol::AgentSessionTitleMode::ReadRetained
                 },
                 session: context,
-                identity: event.identity.clone(),
+                identity: fact.identity.clone(),
             })
             .await;
         let result = match result {

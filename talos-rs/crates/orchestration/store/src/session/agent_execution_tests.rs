@@ -351,7 +351,7 @@ async fn waiting_input_projection_replays_the_same_worker_facts() {
     assert_eq!(retry.active_turn, first.active_turn);
     assert_eq!(
         store
-            .list_agent_turn_events(&first.active_turn.as_ref().unwrap().identity, 10)
+            .timeline_positions(Some("session-1"), 0, 10)
             .await
             .unwrap()
             .len(),
@@ -418,7 +418,7 @@ async fn changed_worker_input_facts_cannot_append_a_duplicate() {
         })
         .await;
     let event_count = store
-        .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
+        .timeline_positions(Some("session-1"), 0, 10)
         .await
         .unwrap()
         .len();

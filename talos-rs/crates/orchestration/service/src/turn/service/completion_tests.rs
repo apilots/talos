@@ -5,13 +5,10 @@ use crate::test_support::recording_provider::{
 use crate::test_support::{run_test_migrations, test_session_record};
 use crate::TimelineEventService;
 use agent_protocol::{AgentExecutionPurpose, AgentSessionEventCursor};
-use talos_agent_api::{AgentEvent, AgentTurnCompleted};
 use talos_storage::SqliteStorage;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{
-    AgentEventRecord, DatabaseSessionStore, SessionStore, WorkerSettlementRecord,
-};
+use talos_store::session::{DatabaseSessionStore, SessionStore, WorkerSettlementRecord};
 use talos_types::{ModelRef, TalosConfig, TokenUsage};
 
 fn compaction_fact(execution_model: Option<ModelRef>) -> WorkerSettlementRecord {
@@ -22,18 +19,10 @@ fn compaction_fact(execution_model: Option<ModelRef>) -> WorkerSettlementRecord 
             generation: 0,
             offset: 1,
         },
-        record: AgentEventRecord {
-            event_seq: 1,
-            persisted_at: 10,
-            event: AgentEvent {
-                identity: AgentTurnRef::new("s1", "turn-compact"),
-                sequence: 1,
-                occurred_at: 10,
-                payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: AgentStopReason::EndTurn,
-                }),
-            },
-        },
+        identity: AgentTurnRef::new("s1", "turn-compact"),
+        occurred_at: 10,
+        waiting: false,
+        stop_reason: Some(AgentStopReason::EndTurn),
         usage: TokenUsage {
             input_tokens: 4,
             output_tokens: 2,

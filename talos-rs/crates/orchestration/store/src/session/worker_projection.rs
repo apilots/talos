@@ -43,7 +43,10 @@ pub struct WorkerProjectionCommit {
 pub struct WorkerSettlementRecord {
     pub execution_purpose: agent_protocol::AgentExecutionPurpose,
     pub cursor: AgentSessionEventCursor,
-    pub record: AgentEventRecord,
+    pub identity: talos_agent_api::AgentTurnRef,
+    pub occurred_at: i64,
+    pub waiting: bool,
+    pub stop_reason: Option<talos_agent_api::AgentStopReason>,
     pub usage: talos_types::TokenUsage,
     pub memory_usage: Vec<agent_protocol::AgentMemoryModelUsage>,
     pub registration_warning: Option<talos_types::AutomationMode>,
@@ -203,21 +206,19 @@ async fn validate_replayed_fact(
     tx: &mut dyn StorageTransaction,
     mapping: &talos_storage::Row,
     fact: &AgentCommittedEvent,
-    fingerprint: &str,
+    digest: &str,
 ) -> TalosResult<()> {
-    if mapping.get_string("event_fingerprint").as_deref() == Some(fingerprint) {
-        return Ok(());
-    }
-    if !matches!(fact.event.payload, AgentEventPayload::WaitingForInput(_)) {
-        return Err(conflict("An already committed Worker event changed"));
-    }
-    if fact.command.is_some()
-        || fact.automation_input.is_some()
-        || fact.history_supplement.is_some()
+    let matches = mapping.get_string("event_fingerprint").as_deref() == Some(digest);
+    if !matches!(fact.event.payload, AgentEventPayload::WaitingForInput(_))
+        || mapping
+            .get_string("settlement_json")
+            .is_none_or(|value| value == "null")
     {
-        return Err(conflict(
-            "Waiting Worker facts cannot carry Input or terminal metadata",
-        ));
+        return if matches {
+            Ok(())
+        } else {
+            Err(conflict("An already committed Worker event changed"))
+        };
     }
     let product_seq = mapping.req_i64("product_event_seq", PROJECTION_CORRUPT)?;
     let sql = format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM agent_events WHERE event_seq=?");
@@ -244,9 +245,16 @@ async fn validate_replayed_fact(
         history_supplement: None,
         automation_input: None,
     };
-    if saved != *fact {
+    if fingerprint(&saved)? != digest {
         return Err(conflict("An already committed Worker event changed"));
     }
+    // Once the canonical replay matches, remove the last private-format receipt.
+    tx.execute("UPDATE worker_event_projection SET event_fingerprint=?,settlement_json=NULL WHERE product_event_seq=?", &[digest,&product_seq.to_string()]).await?;
+    tx.execute(
+        "UPDATE agent_events SET payload_json='null' WHERE event_seq=?",
+        &[&product_seq.to_string()],
+    )
+    .await?;
     Ok(())
 }
 
@@ -415,10 +423,9 @@ async fn project_event(
         )
         .await?;
     } else {
-        let state = if matches!(event.payload, AgentEventPayload::WaitingForInput(_)) {
-            "waiting_for_input"
-        } else {
-            "running"
+        let (state, action_id) = match &event.payload {
+            AgentEventPayload::WaitingForInput(input) => ("waiting_for_input", input.action_id()),
+            _ => ("running", ""),
         };
         let message_id = match &event.payload {
             AgentEventPayload::MessageCompleted(message)
@@ -428,7 +435,7 @@ async fn project_event(
             }
             _ => "",
         };
-        tx.execute("INSERT INTO agent_active_turns(session_id,turn_id,initial_message_id,state,last_event_seq,updated_at) VALUES (?,?,NULLIF(?,''),?,?,?) ON CONFLICT(session_id) DO UPDATE SET state=excluded.state,last_event_seq=excluded.last_event_seq,updated_at=excluded.updated_at,initial_message_id=COALESCE(agent_active_turns.initial_message_id,excluded.initial_message_id)", &[&event.identity.session_id,&event.identity.turn_id,message_id,state,&record.event_seq.to_string(),&record.persisted_at.to_string()]).await?;
+        tx.execute("INSERT INTO agent_active_turns(session_id,turn_id,initial_message_id,state,current_action_id,last_event_seq,updated_at) VALUES (?,?,NULLIF(?,''),?,NULLIF(?,''),?,?) ON CONFLICT(session_id) DO UPDATE SET state=excluded.state,current_action_id=excluded.current_action_id,last_event_seq=excluded.last_event_seq,updated_at=excluded.updated_at,initial_message_id=COALESCE(agent_active_turns.initial_message_id,excluded.initial_message_id)", &[&event.identity.session_id,&event.identity.turn_id,message_id,state,action_id,&record.event_seq.to_string(),&record.persisted_at.to_string()]).await?;
     }
     Ok(record)
 }
@@ -437,7 +444,7 @@ pub(super) async fn pending(
     store: &DatabaseSessionStore,
     session_id: &str,
 ) -> TalosResult<Vec<WorkerSettlementRecord>> {
-    let rows = store.storage.query("SELECT p.history_generation,p.worker_offset,p.usage_json,p.memory_usage_json,p.registration_warning,p.execution_purpose,e.event_seq,e.session_id,e.turn_id,e.sequence,e.occurred_at,e.persisted_at,e.payload_json, (SELECT first.execution_model_json FROM worker_event_projection first JOIN visible_agent_events input ON input.event_seq=first.product_event_seq WHERE first.session_id=p.session_id AND first.history_generation=p.history_generation AND input.turn_id=e.turn_id AND first.execution_model_json <> 'null' ORDER BY first.worker_offset LIMIT 1) AS original_model FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq WHERE p.session_id=? AND p.history_generation=(SELECT history_generation FROM sessions WHERE session_key=p.session_id) AND p.settlement_kind IS NOT NULL AND p.settlement_applied_at IS NULL ORDER BY p.worker_offset LIMIT 256", &[session_id]).await?;
+    let rows = store.storage.query("SELECT p.history_generation,p.worker_offset,p.usage_json,p.memory_usage_json,p.registration_warning,p.execution_purpose,p.settlement_kind,e.turn_id,e.occurred_at,json_extract(e.payload_json,'$.data.stopReason') AS stop_reason, (SELECT first.execution_model_json FROM worker_event_projection first JOIN visible_agent_events input ON input.event_seq=first.product_event_seq WHERE first.session_id=p.session_id AND first.history_generation=p.history_generation AND input.turn_id=e.turn_id AND first.execution_model_json <> 'null' ORDER BY first.worker_offset LIMIT 1) AS original_model FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq WHERE p.session_id=? AND p.history_generation=(SELECT history_generation FROM sessions WHERE session_key=p.session_id) AND p.settlement_kind IS NOT NULL AND p.settlement_applied_at IS NULL ORDER BY p.worker_offset LIMIT 256", &[session_id]).await?;
     rows.iter()
         .map(|row| {
             Ok(WorkerSettlementRecord {
@@ -447,7 +454,13 @@ pub(super) async fn pending(
                     generation: row.req_u64("history_generation", PROJECTION_CORRUPT)?,
                     offset: row.req_i64("worker_offset", PROJECTION_CORRUPT)?,
                 },
-                record: parse_event_record(row)?,
+                identity: talos_agent_api::AgentTurnRef::new(
+                    session_id,
+                    row.req_str("turn_id", PROJECTION_CORRUPT)?,
+                ),
+                occurred_at: row.req_i64("occurred_at", PROJECTION_CORRUPT)?,
+                waiting: row.req_str("settlement_kind", PROJECTION_CORRUPT)? == "waitingForInput",
+                stop_reason: row.opt_enum_col("stop_reason", PROJECTION_LABEL)?,
                 usage: row.json_col("usage_json", PROJECTION_LABEL)?,
                 memory_usage: row
                     .opt_json_col("memory_usage_json", PROJECTION_LABEL)?

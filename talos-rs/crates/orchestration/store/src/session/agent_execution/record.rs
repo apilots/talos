@@ -3,9 +3,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, StorageTransaction};
 
 use super::{AgentActiveTurnRecord, AgentEventRecord};
-use crate::sqlite_helpers::{
-    decode_json, encode_json, sqlite_str_enum, StorageRowExt, StorageTxQueryExt,
-};
+use crate::sqlite_helpers::{encode_json, sqlite_str_enum, StorageRowExt, StorageTxQueryExt};
 
 pub(in crate::session) const VISIBLE_EVENT_COLUMNS: &str =
     "event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json";
@@ -42,7 +40,9 @@ pub(crate) async fn write_event(
         | AgentEventPayload::MessageBlockDelta(_)
         | AgentEventPayload::MessageBlockCompleted(_)
         | AgentEventPayload::MessageSnapshot(_) => "null".into(),
-        AgentEventPayload::MessageStarted(_) => "null".into(),
+        AgentEventPayload::WaitingForInput(_) | AgentEventPayload::MessageStarted(_) => {
+            "null".into()
+        }
         AgentEventPayload::MessageCompleted(message)
             if message.role != talos_agent_api::AgentMessageRole::User =>
         {
@@ -97,8 +97,9 @@ pub(crate) async fn write_event(
 pub(super) const ACTIVE_TURN_QUERY: &str = "
     SELECT active.session_id, active.turn_id, active.initial_message_id,
            active.state, active.cancellation_request_id, active.last_event_seq,
-           (SELECT event.payload_json FROM visible_agent_events AS event
-            WHERE event.event_seq = active.last_event_seq) AS active_payload_json,
+           (SELECT active.current_action_id FROM visible_agent_events event
+            WHERE event.event_seq=active.last_event_seq AND event.session_id=active.session_id
+              AND event.turn_id=active.turn_id) AS current_action_id,
            active.updated_at
     FROM agent_active_turns AS active
     WHERE active.session_id = ?";
@@ -148,17 +149,7 @@ pub(crate) fn parse_active_turn(row: &Row) -> TalosResult<AgentActiveTurnRecord>
         cancellation_requested: row.get_string("cancellation_request_id").is_some(),
         last_event_seq: row.req_i64("last_event_seq", ERR_EXECUTION_RECORD)?,
         current_action_id: if state == ActiveTurnState::WaitingForInput {
-            let raw = row.get_string("active_payload_json").ok_or_else(|| {
-                TalosError::internal("Waiting product projection has no committed event")
-            })?;
-            match decode_json::<AgentEventPayload>(&raw, "waiting product event")? {
-                AgentEventPayload::WaitingForInput(input) => Some(input.action_id().to_owned()),
-                _ => {
-                    return Err(TalosError::internal(
-                        "Waiting product projection has no waiting event",
-                    ))
-                }
-            }
+            Some(row.req_str("current_action_id", ERR_EXECUTION_RECORD)?)
         } else {
             None
         },

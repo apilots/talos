@@ -499,6 +499,16 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     let mut tx = db.begin_transaction().await.unwrap();
     for fact in &events {
         let record = write_event(tx.as_mut(), &fact.event, None).await.unwrap();
+        // Seed the pre-cutover event representation, including the waiting prompt.
+        tx.execute(
+            "UPDATE agent_events SET payload_json=? WHERE event_seq=?",
+            &[
+                &serde_json::to_string(&fact.event.payload).unwrap(),
+                &record.event_seq.to_string(),
+            ],
+        )
+        .await
+        .unwrap();
         let legacy = fact
             .settlement
             .as_ref()
@@ -557,13 +567,14 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     assert_eq!(pending[0].usage, metrics.usage);
     assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM pragma_table_info('worker_event_projection') WHERE name='command_json'").fetch_one(db.pool()).await.unwrap(),0);
     assert_eq!(pending[0].execution_model, Some(model));
-    let scalar_str = |sql| sqlx::query_scalar::<_, String>(sql).fetch_one(db.pool());
     let scalar_i64 = |sql| sqlx::query_scalar::<_, i64>(sql).fetch_one(db.pool());
-    let receipt =
-        scalar_str("SELECT settlement_json FROM worker_event_projection WHERE worker_offset=14")
-            .await
-            .unwrap();
-    assert!(!receipt.contains("continuation") && !receipt.contains("legacy-provider-secret"));
+    assert_eq!(scalar_i64("SELECT count(*) FROM worker_event_projection p JOIN agent_events e ON e.event_seq=p.product_event_seq WHERE p.worker_offset=14 AND p.settlement_json IS NULL AND e.payload_json='null'").await.unwrap(),1);
+    assert!(s
+        .project_worker_events(params(events))
+        .await
+        .unwrap()
+        .events
+        .is_empty());
     assert_eq!(
         scalar_i64("SELECT COUNT(*) FROM sqlite_master WHERE name='agent_continuation_bindings'")
             .await

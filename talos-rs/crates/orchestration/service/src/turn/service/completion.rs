@@ -207,7 +207,6 @@ impl TurnService {
                 )
             })?;
         for fact in pending {
-            let event = &fact.record.event;
             let mut completion_notice = None;
             if fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Compaction {
                 self.record_worker_compaction_usage(&session, &fact).await?;
@@ -251,8 +250,8 @@ impl TurnService {
                     .complete_worker_settlement_with_notice(
                         &fact.cursor,
                         talos_agent_api::TimelineSystemNotice {
-                            identity: event.identity.clone(),
-                            occurred_at: event.occurred_at,
+                            identity: fact.identity.clone(),
+                            occurred_at: fact.occurred_at,
                             notice: talos_agent_api::AgentSystemNotice {
                                 level: talos_types::TalosTimelineNoticeLevel::Warning,
                                 content: talos_agent_api::SystemNoticeContent::Error(
@@ -280,7 +279,7 @@ impl TurnService {
         session: &SessionRecord,
         fact: &talos_store::session::WorkerSettlementRecord,
     ) -> TalosResult<()> {
-        if !fact.record.event.payload.is_terminal() {
+        if fact.waiting {
             return Err(TalosError::internal(
                 "Compaction cannot wait for user input.",
             ));
@@ -288,7 +287,7 @@ impl TurnService {
         let Some(model_ref) = &fact.execution_model else {
             return Ok(());
         };
-        let completed_at = chrono::DateTime::from_timestamp(fact.record.event.occurred_at, 0)
+        let completed_at = chrono::DateTime::from_timestamp(fact.occurred_at, 0)
             .ok_or_else(|| TalosError::internal("Worker compaction timestamp is invalid."))?;
         let timezone_name = self.execution.sessions.kernel_timezone();
         let timezone = talos_config::parse_timezone(&timezone_name)?;
@@ -359,28 +358,20 @@ impl TurnService {
         let Some(model_ref) = &fact.execution_model else {
             return Ok(());
         };
-        let event = &fact.record.event;
-        let stop_reason = match &event.payload {
-            CanonicalAgentEventPayload::WaitingForInput(_) => {
-                talos_types::talos::StopReason::WaitingUserAction
+        let stop_reason = if fact.waiting {
+            if fact.usage == talos_types::TokenUsage::default() {
+                return Ok(());
             }
-            CanonicalAgentEventPayload::TurnCompleted(completed) => {
-                profile_stop_reason(completed.stop_reason)
-            }
-            _ => return Ok(()),
-        };
-        let completed_at_ms = event.occurred_at.checked_mul(1_000).ok_or_else(|| {
-            TalosError::internal("Profile usage timestamp exceeds the supported range.")
-                .context(event.occurred_at)
-        })?;
-        if fact.usage == talos_types::TokenUsage::default()
-            && matches!(
-                event.payload,
-                CanonicalAgentEventPayload::WaitingForInput(_)
-            )
-        {
+            talos_types::talos::StopReason::WaitingUserAction
+        } else if let Some(reason) = fact.stop_reason {
+            profile_stop_reason(reason)
+        } else {
             return Ok(());
-        }
+        };
+        let completed_at_ms = fact.occurred_at.checked_mul(1_000).ok_or_else(|| {
+            TalosError::internal("Profile usage timestamp exceeds the supported range.")
+                .context(fact.occurred_at)
+        })?;
         let timezone_name = &self.base_config.agent.kernel.timezone;
         let timezone = talos_config::parse_timezone(timezone_name)?;
         let usage_date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
@@ -394,8 +385,8 @@ impl TurnService {
         self.profile_store
             .record_turn_usage(TurnUsageUpdate {
                 user_id: session.user_id.clone(),
-                session_id: event.identity.session_id.clone(),
-                turn_id: event.identity.turn_id.clone(),
+                session_id: fact.identity.session_id.clone(),
+                turn_id: fact.identity.turn_id.clone(),
                 request_id: format!(
                     "worker:{}:{}:{}",
                     fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
@@ -427,10 +418,9 @@ impl TurnService {
                     .await?;
             }
         }
-        let event = &fact.record.event;
-        if matches!(event.payload, CanonicalAgentEventPayload::TurnFailed(_)) {
+        if !fact.waiting && fact.stop_reason.is_none() {
             self.profile_store
-                .discard_turn_usage(&event.identity.session_id, &event.identity.turn_id)
+                .discard_turn_usage(&fact.identity.session_id, &fact.identity.turn_id)
                 .await?;
         }
         let Some(mode) = fact.registration_warning else {

@@ -1,7 +1,7 @@
 use super::*;
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_agent_api::{ActiveTurnState, AgentPendingInput};
+use talos_agent_api::ActiveTurnState;
 
 async fn query_store() -> (DatabaseSessionStore, Arc<SqliteStorage>, tempfile::TempDir) {
     file_backed_session_store(
@@ -59,7 +59,7 @@ async fn add_turn_events(storage: &SqliteStorage, first: u64, last: u64) {
 }
 
 #[tokio::test]
-async fn active_payload_reads_do_not_scan_turn_history() {
+async fn active_action_reads_do_not_scan_turn_history() {
     let (store, storage, _directory) = query_store().await;
     let committed = store
         .project_worker_events(params(admission()))
@@ -122,12 +122,21 @@ async fn exec(storage: &SqliteStorage, sql: &str) {
 }
 
 #[tokio::test]
-async fn active_payload_point_reads_preserve_visibility_and_missing_payload_errors() {
+async fn active_action_point_reads_preserve_visibility_and_missing_position_errors() {
     let (store, storage, _directory) = query_store().await;
     assert_active(&store, None).await;
     let mut events = admission();
     events.push(waiting_fact(AgentRunMetrics::default()));
     let committed = store.project_worker_events(params(events)).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT payload_json FROM agent_events WHERE session_id='session-1' AND sequence=3"
+        )
+        .fetch_one(storage.pool())
+        .await
+        .unwrap(),
+        "null"
+    );
     let expected = committed.active_turn.unwrap();
     assert_eq!(expected.current_action_id.as_deref(), Some("action-1"));
     assert_active(&store, Some(&expected)).await;
@@ -216,21 +225,14 @@ async fn projection_tail_ignores_other_generations_turns_and_unpublished_imports
 }
 
 #[tokio::test]
-async fn active_payload_point_reads_preserve_orphan_retention_visibility() {
+async fn active_action_point_reads_preserve_orphan_retention_visibility() {
     let (store, storage, _directory) = query_store().await;
     storage
         .execute("DELETE FROM sessions WHERE session_key='session-1'", &[])
         .await
         .unwrap();
-    let payload = serde_json::to_string(&AgentEventPayload::WaitingForInput(
-        AgentPendingInput::Message {
-            action_id: "retained-action".into(),
-            prompt: "Continue?".into(),
-        },
-    ))
-    .unwrap();
-    storage.execute("INSERT INTO agent_events(event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES (1,'session-1','turn-1',1,10,10,?)", &[&payload]).await.unwrap();
-    storage.execute("INSERT INTO agent_active_turns(session_id,turn_id,state,last_event_seq,updated_at) VALUES ('session-1','turn-1','waiting_for_input',1,10)", &[]).await.unwrap();
+    exec(&storage,"INSERT INTO agent_events(event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES (1,'session-1','turn-1',1,10,10,'null')").await;
+    exec(&storage,"INSERT INTO agent_active_turns(session_id,turn_id,state,last_event_seq,updated_at,current_action_id) VALUES ('session-1','turn-1','waiting_for_input',1,10,'retained-action')").await;
     for result in active_reads(&store).await {
         assert_eq!(
             result.unwrap().unwrap().current_action_id.as_deref(),

@@ -230,7 +230,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .await
         .unwrap()
         .into_iter()
-        .find(|receipt| receipt.record.event.identity == identity)
+        .find(|receipt| receipt.identity == identity)
         .expect("failed product effect must retain its receipt");
     assert_eq!(receipt.cursor, original_cursor);
     // The same failed write stays retryable without republishing its warning.
@@ -642,7 +642,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
             .await
             .unwrap()
             .iter()
-            .all(|fact| fact.record.event.identity.turn_id != first.turn_id));
+            .all(|fact| fact.identity.turn_id != first.turn_id));
 
         let history = queue_history(&service, timeline.clone())
             .await

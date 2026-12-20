@@ -655,16 +655,16 @@ impl SessionStore for DatabaseSessionStore {
                     "memory cursor exceeds canonical event sequence range",
                 )
             })?;
-            let source = AgentExecutionStore::get_agent_event(self, next_event_seq)
+            let source = AgentExecutionStore::timeline_positions(self, None, next_event_seq, 1)
                 .await?
+                .pop()
                 .ok_or_else(|| {
                     TalosError::new(
                         talos_error::ErrorCode::InvalidRequest,
                         "memory cursor source event does not exist",
                     )
                 })?;
-            if source.event.identity.session_id != session_id || !source.event.payload.is_terminal()
-            {
+            if source.identity.session_id != session_id || !source.terminal {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
                     "memory cursor must reference a terminal event from the same Session",

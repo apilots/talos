@@ -334,6 +334,7 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<()>;
 
     /// Read the ordered canonical facts for one logical Turn.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_agent_turn_events(
         &self,
         identity: &AgentTurnRef,
@@ -353,6 +354,7 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<Vec<AgentEventRecord>>;
 
     /// Read canonical Session facts strictly after one Store-global sequence.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_agent_events_after(
         &self,
         session_id: &str,
@@ -361,9 +363,11 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<Vec<AgentEventRecord>>;
 
     /// Resolve one Store-global sequence for cursor ownership validation.
+    #[cfg(any(test, feature = "test-support"))]
     async fn get_agent_event(&self, event_seq: i64) -> TalosResult<Option<AgentEventRecord>>;
 
     /// Read the newest durable terminal fact for one Session.
+    #[cfg(any(test, feature = "test-support"))]
     async fn get_latest_agent_terminal_event(
         &self,
         session_id: &str,
