@@ -86,11 +86,8 @@ pub trait SessionStore: Send + Sync {
         ))
     }
 
-    /// Canonical completed Agent sequence; no source DB cursor or execution claim.
-    async fn get_history_cursor(
-        &self,
-        _session_id: &str,
-    ) -> TalosResult<Option<talos_types::SessionHistoryCursor>> {
+    /// Product history generation, independent of Worker event projection.
+    async fn get_history_generation(&self, _session_id: &str) -> TalosResult<Option<u64>> {
         Ok(None)
     }
 
@@ -256,35 +253,8 @@ impl SessionStore for DatabaseSessionStore {
         dream::advance_cursor(self, session_id, expected, next, covers_until_seq).await
     }
 
-    async fn get_history_cursor(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<talos_types::SessionHistoryCursor>> {
-        let mut tx = self.storage.begin_read_transaction().await?;
-        let rows = tx
-            .query(
-                "SELECT history_generation FROM sessions WHERE session_key = ?",
-                &[session_id],
-            )
-            .await?;
-        let Some(row) = rows.first() else {
-            tx.commit().await?;
-            return Ok(None);
-        };
-        let generation = row
-            .get_i64("history_generation")
-            .ok_or_else(|| TalosError::internal("Session history generation is unavailable."))?;
-        let rows = tx.query("SELECT turn_id, sequence FROM committed_agent_events WHERE session_id = ? AND history_generation = ? AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed') ORDER BY event_seq DESC LIMIT 1", &[session_id, &generation.to_string()]).await?;
-        let history_cursor = talos_types::SessionHistoryCursor {
-            history_generation: generation as u64,
-            completed_turn_id: rows.first().and_then(|r| r.get_string("turn_id")),
-            completed_event_sequence: rows
-                .first()
-                .and_then(|r| r.get_i64("sequence"))
-                .unwrap_or(0) as u64,
-        };
-        tx.commit().await?;
-        Ok(Some(history_cursor))
+    async fn get_history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
+        AgentExecutionStore::history_generation(self, session_id).await
     }
 
     async fn get_workspace_user_id(&self, session_id: &str) -> TalosResult<Option<String>> {

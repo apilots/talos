@@ -51,10 +51,9 @@ impl SessionService {
     pub(crate) async fn product_history_generation(&self, session_id: &str) -> TalosResult<u64> {
         Ok(self
             .session_store
-            .get_history_cursor(session_id)
+            .get_history_generation(session_id)
             .await?
-            .unwrap_or_default()
-            .history_generation)
+            .unwrap_or_default())
     }
 
     pub(crate) async fn ensure_execution_supported(&self, session_id: &str) -> TalosResult<()> {

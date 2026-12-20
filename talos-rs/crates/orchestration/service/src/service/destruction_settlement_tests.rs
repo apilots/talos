@@ -487,11 +487,10 @@ async fn profile_failure_blocks_destruction(delete: bool) {
         assert_eq!(
             fixture
                 .product
-                .get_history_cursor(&source.identity.session_id)
+                .get_history_generation(&source.identity.session_id)
                 .await
                 .unwrap()
-                .unwrap()
-                .history_generation,
+                .unwrap(),
             1
         );
         assert!(fixture

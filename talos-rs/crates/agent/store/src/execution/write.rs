@@ -471,6 +471,7 @@ impl WorkerExecutionStore {
             }
         }
         for table in [
+            "timeline",
             "agent_events",
             "turn_admissions",
             "turn_checkpoints",

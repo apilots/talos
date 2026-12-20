@@ -88,9 +88,10 @@ async fn fixture() -> (
         .unwrap();
     complete_test_turn(&store, &turn, cursor.completed_event_sequence, 12).await;
     assert_eq!(
-        store.get_history_cursor(&record.id).await.unwrap(),
-        Some(cursor)
+        store.get_history_generation(&record.id).await.unwrap(),
+        Some(0)
     );
+    assert_eq!(coordinator.state.lock().unwrap().history_cursor, cursor);
     (service, record, coordinator, home)
 }
 

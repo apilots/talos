@@ -693,6 +693,18 @@ impl WorkerEnvironment for Manager {
         })
     }
 
+    fn session_timeline(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::SessionTimelineRequest,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::SessionTimeline>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .session_timeline(&actor(&context)?.user_id, params)
+                .await
+        })
+    }
+
     fn agent_presentation(
         &self,
         context: WorkerEnvironmentContext,

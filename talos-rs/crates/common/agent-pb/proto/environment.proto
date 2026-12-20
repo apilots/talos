@@ -59,6 +59,44 @@ message SessionDisplayRequest {
   SessionSettings expected_settings = 8;
   SessionStatistics initial_statistics = 9;
 }
+message TimelineImport {
+  int64 event_seq = 1;
+  int64 persisted_at = 2;
+  optional int64 worker_offset = 3;
+  optional string notice_json = 4;
+  string turn_id = 5;
+  optional uint64 sequence = 6;
+  bool terminal = 7;
+}
+message SessionTimelineRequest {
+  string session_id = 1;
+  string agent_id = 2;
+  uint64 generation = 3;
+  optional int64 after = 4;
+  optional int64 through = 5;
+  optional uint32 limit = 6;
+  bool descending = 7;
+  bool terminals_only = 8;
+  optional string turn_id = 9;
+  optional uint64 sequence = 10;
+  optional string notice_json = 11;
+  optional string notice_key = 12;
+  repeated TimelineImport imports = 13;
+  bool latest = 14;
+  bool active = 15;
+  bool notices_only = 16;
+  bool unadmitted_only = 17;
+  repeated string turn_ids = 18;
+  optional int64 after_worker_offset = 19;
+  optional int64 through_worker_offset = 20;
+}
+message SessionTimeline {
+  repeated TimelineImport positions = 1;
+  optional string active_json = 2;
+  bool inserted = 3;
+  optional int64 previous_offset = 4;
+  uint64 generation = 5;
+}
 message SessionStatistics {
   TokenUsage tokens = 1;
   ContextUsage context = 2;
@@ -118,6 +156,7 @@ message EnvironmentCommand {
     ProjectKey retire_project = 211;
     AgentPresentationRequest agent_presentation = 212;
     SessionDisplayRequest session_display = 213;
+    SessionTimelineRequest session_timeline = 214;
   }
 }
 
@@ -147,5 +186,6 @@ message EnvironmentReply {
     Empty retire_project = 211;
     AgentPresentationResult agent_presentation = 212;
     SessionDisplay session_display = 213;
+    SessionTimeline session_timeline = 214;
   }
 }

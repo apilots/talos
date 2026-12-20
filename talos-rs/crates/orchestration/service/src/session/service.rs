@@ -401,9 +401,19 @@ impl SessionService {
         };
         let model_selection = Self::persisted_model_selection(record)?.clone();
         let session_context = self.build_agent_session_context(record).await?;
+        let generation = self.product_history_generation(&record.id).await?;
+        let history_cursor = self
+            .coordinator
+            .read_session_execution_state(session_context.clone())
+            .await?
+            .map(|state| state.history_cursor)
+            .unwrap_or(talos_types::SessionHistoryCursor {
+                history_generation: generation,
+                ..Default::default()
+            });
         Ok(AgentContext {
             tree_identity: record.tree_identity.clone(),
-            history_cursor: self.session_store.get_history_cursor(&record.id).await?,
+            history_cursor: Some(history_cursor),
             session: session_context,
             turn_id: identity.turn_id,
             project_id: record.project_id.clone(),

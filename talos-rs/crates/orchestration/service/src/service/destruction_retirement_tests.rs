@@ -147,11 +147,10 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
     assert_eq!(
         fixture
             .product
-            .get_history_cursor(&source.identity.session_id)
+            .get_history_generation(&source.identity.session_id)
             .await
             .unwrap()
-            .unwrap()
-            .history_generation,
+            .unwrap(),
         0
     );
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
@@ -174,11 +173,10 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
     assert_eq!(
         fixture
             .product
-            .get_history_cursor(&source.identity.session_id)
+            .get_history_generation(&source.identity.session_id)
             .await
             .unwrap()
-            .unwrap()
-            .history_generation,
+            .unwrap(),
         1
     );
     fixture
