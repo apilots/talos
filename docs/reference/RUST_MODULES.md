@@ -25,7 +25,11 @@
 - `crates/agent/harness/`: Provider SPI, Harness lifecycle and event consistency.
 - `crates/agent/kernel/`: private model-driven execution engine.
 - `crates/agent/provider-kernel/`: SPI-to-Kernel adaptation.
-- `crates/agent/store/`: Worker execution journal, recovery and private Memory index.
+- `crates/agent/store/`: Worker persistence and recovery. Under `src/execution/`,
+  `catalog/` owns Project, Agent and Session details and scoped paging,
+  `timeline/` owns event positions, notices and active Turn reads, and
+  `tree.rs`, `dream.rs` and `automation` own child Sessions, Dream progress
+  and automation state. The execution journal and private Memory index stay local.
 
 ## Infrastructure and capabilities
 
@@ -33,15 +37,17 @@
 - `crates/infra/system-info/`: bounded Linux/macOS hardware collection for Worker registration; exposes `collect()` using sysinfo and wgpu. Identity, authorization, and heartbeat remain with their existing owners.
 - `crates/perception/channels/`: external channel adapters.
 - `crates/cognition/memory/`: typed memory documents and reader/writer ports;
-  Service owns product policy and Store owns Dream Memory persistence/indexing.
+  Worker owns Dream formation and progress. Host maintenance schedules work and settles usage.
 - `crates/action/`: tools, Skills, plugins, MCP, permission policy, and sandbox execution.
 
 ## Orchestration and gateways
 
-- `crates/orchestration/store/`: management/product Store interfaces and durable Worker fact projections.
-- `crates/orchestration/service/`: product-facing application service facade and cursor-based materialization of Worker facts.
+- `crates/orchestration/store/`: Server accounts, Computer registration and heartbeat data,
+  routing, resource bindings, Agent name claims and usage accounting.
+- `crates/orchestration/service/`: authorizes requests, routes to the owning Computer
+  and merges scoped pages. Session lists and timeline delivery read through the Worker API.
 - `crates/orchestration/control-plane/`: account-authorized node registration, leases, directory publication, shared admission protection and managed Worker lifecycle.
-- `crates/gateway/relay-server/`: optional, bounded personal-product HTTP transport over outbound WSS. Cloud products enter their Server services directly; the Relay retains no product database.
+- `crates/gateway/relay-server/`: independent Talos Relay Server for bounded HTTP forwarding over outbound WSS. It has no feature-specific logic or product database.
 - `crates/orchestration/router/` and `coordinator/`: Agent binding and dispatch.
 - `crates/gateway/`: shared Gateway API, HTTP, JSON-RPC app-server, and protocol definitions.
 - `crates/gateway/sdk/`: Rust client for Gateway and App Server.
@@ -49,7 +55,9 @@
 ## Composition and entry points
 
 - `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates channel orchestration and cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
-- `crates/app/talos-worker/`: Worker Agent/Manager/Metrics APIs, instance composition and shared RPC/Lib ingress for embedded and standalone hosts.
+- `crates/app/talos-worker/`: shared RPC and library entry points. `src/agent/` handles
+  Session lifecycle, input queues, subagents and automation. `src/manager/`
+  handles definitions, workspace and catalog access. Metrics reports local observations.
 - `crates/app/talos-upgrade/`: release upgrade capability.
 - `apps/sdk-embedded/`: in-process Rust SDK.
 - `apps/tui/`: the `talos` terminal product.
