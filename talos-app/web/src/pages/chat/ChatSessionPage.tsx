@@ -9,6 +9,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   ChatComposer,
+  sessionReadErrorMessage,
   isModelNotConfigured,
   SessionClearConfirmationDialog,
   UserActionDock,
@@ -31,6 +32,7 @@ import { isDesktopRuntime } from "@/shared/api/desktop-client";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { AttachmentSessionContext } from "@/shared/api/attachment-session";
 import { ForkTurnAction } from "./ForkTurnAction";
+import { ChatSessionErrorPanel } from "./ChatSessionStatusPanels";
 import { ChatSessionTimeline } from "./ChatSessionTimeline";
 import { ChatTurnNavigation } from "./ChatTurnNavigation";
 import { useChatSessionAutoScroll } from "./useChatSessionAutoScroll";
@@ -51,7 +53,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   sessionId: string;
   talo?: AppProtocol.ManagedWorkerInfo;
 }) {
-  const { t: tracingText } = useTranslation("tracing");
+  const { t } = useTranslation(["tracing", "errors", "common"]);
   const [view, setView] = useState<"conversation" | "tracing">("conversation");
   const [tracingOpened, setTracingOpened] = useState(false);
   const [taloAction, setTaloAction] = useState<TaloConsoleActionRequest | null>(null);
@@ -176,23 +178,22 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   const content = (
     <div className="flex h-full w-full flex-col overflow-hidden">
       {sessionQuery.error && !firstTaloTurn ? (
-        <p role="alert" className="px-7 py-3 text-sm text-danger">
-          {userVisibleErrorMessage(
-            sessionQuery.error,
-            "Unable to load this session.",
-          )}
-        </p>
+        <ChatSessionErrorPanel
+          title={sessionReadErrorMessage(sessionQuery.error, t("errors:sessionLoadFailed"))}
+          onRetry={() => void sessionQuery.refetch()}
+          retrying={sessionQuery.isFetching}
+        />
       ) : null}
       {talo || agentRef ? null : <TraceTabs
         className="session-view-tabs"
-        label={tracingText("title")}
+        label={t("title")}
         value={view}
         onValueChange={changeView}
         tabs={(["conversation", "tracing"] as const).map((tab) => ({
           value: tab,
           id: `session-view-${tab}`,
           controls: `session-panel-${tab}`,
-          label: tracingText(tab === "conversation" ? "conversation" : "tab"),
+          label: t(tab === "conversation" ? "conversation" : "tab"),
         }))}
       />}
       <div
@@ -205,6 +206,9 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
       >
         {workerPhase != null && instance ? (
           <TaloConsole initialInstance={instance} sessionId={sessionId} actionRequest={taloAction} />
+        ) : null}
+        {!blocks.length && !firstTaloTurn && (sessionQuery.isLoading || (session && sessionHistoryQuery.isLoading)) ? (
+          <p role="status" className="px-7 py-3 text-sm text-muted">{t("common:loading")}</p>
         ) : null}
         <ChatSessionTimeline
           blocks={blocks}
@@ -234,6 +238,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           onRetryStream={retryStream}
           onScroll={autoScroll.handleScroll}
           onStopResponse={stopResponse}
+          onRetryHistory={() => void sessionHistoryQuery.refetch()}
           sessionHistoryError={session ? sessionHistoryError : undefined}
           showMessageList={shouldShowMessageList}
           showReconnectControls={showReconnectControls}
@@ -267,10 +272,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}
             error={
               submitUserAction.error
-                ? userVisibleErrorMessage(
-                    submitUserAction.error,
-                    "Failed to submit the response.",
-                  )
+                ? userVisibleErrorMessage(submitUserAction.error, "Failed to submit the response.")
                 : undefined
             }
             onSubmit={(response) => {

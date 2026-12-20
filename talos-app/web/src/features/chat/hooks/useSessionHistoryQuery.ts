@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { retrySessionRead } from "../session-read";
 import type { SessionHistoryResponse } from "@talos/sdk-browser";
 import { sessionRouteComputer } from "@/shared/api/session-route";
 import { getSessionHistory } from "../api";
@@ -16,7 +17,7 @@ export function useSessionHistoryQuery(sessionId: string, enabled = true, comput
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     enabled: Boolean(sessionId) && enabled,
-    retry: false,
+    retry: retrySessionRead,
   });
   const older = useMutation({
     mutationFn: (request: { sessionId: string; computerId: string | undefined; cursor: string; history: SessionHistoryResponse; queryKey: typeof queryKey }) =>

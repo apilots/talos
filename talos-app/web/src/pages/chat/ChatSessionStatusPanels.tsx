@@ -29,15 +29,25 @@ export function ChatSessionMessageActions({
 
 export function ChatSessionErrorPanel({
   detail,
+  onRetry,
+  retrying,
   title,
 }: {
   detail?: string;
+  onRetry?: () => void;
+  retrying?: boolean;
   title: string;
 }) {
+  const { t } = useTranslation("common");
   return (
     <Panel className="rounded-[var(--radius-panel)] border-danger/30 bg-danger/5 p-4">
-      <div className="text-sm font-medium text-danger">{title}</div>
+      <div role="alert" className="text-sm font-medium text-danger">{title}</div>
       {detail ? <div className="mt-1 text-xs leading-5 text-muted">{detail}</div> : null}
+      {onRetry ? (
+        <Button className="mt-2" disabled={retrying} onClick={onRetry} variant="secondary">
+          {t("retryNow")}
+        </Button>
+      ) : null}
     </Panel>
   );
 }

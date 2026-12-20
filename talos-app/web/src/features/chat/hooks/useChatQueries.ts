@@ -1,4 +1,5 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { retrySessionRead } from "../session-read";
 import type {
   ModelSelection,
   SessionInfo,
@@ -15,7 +16,6 @@ import {
   deleteProject,
   deleteSession,
   getActiveTurn,
-  isSessionNotFound,
   submitTurnInput,
   getSession,
   listModels,
@@ -100,7 +100,7 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
       : chatKeys.session(connectionKey, sessionId, computerId),
     queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
     // A bound Agent has no stored Session until the first Turn.
-    ...(includeAgentIdentity && { retry: (count, error) => count < 1 && !isSessionNotFound(error) }),
+    ...(includeAgentIdentity && { retry: retrySessionRead }),
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
   });

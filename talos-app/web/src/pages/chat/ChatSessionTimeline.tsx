@@ -1,4 +1,4 @@
-import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { sessionReadErrorMessage } from "@/features/chat";
 import { useRef, type ComponentProps, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -26,6 +26,7 @@ interface ChatSessionTimelineProps {
   onScroll: (element: HTMLDivElement) => void;
   onStopResponse: () => Promise<void> | void;
   sessionHistoryError?: unknown;
+  onRetryHistory: () => void;
   showMessageList: boolean;
   showReconnectControls: boolean;
   streamError?: string;
@@ -53,6 +54,7 @@ export function ChatSessionTimeline({
   onScroll,
   onStopResponse,
   sessionHistoryError,
+  onRetryHistory,
   showMessageList,
   showReconnectControls,
   streamError,
@@ -96,7 +98,9 @@ export function ChatSessionTimeline({
         {streamError ? <ChatSessionErrorPanel title={streamError} /> : null}
         {sessionHistoryError ? (
           <ChatSessionErrorPanel
-            detail={userVisibleErrorMessage(sessionHistoryError, t("unknownSessionHistoryError"))}
+            onRetry={onRetryHistory}
+            retrying={isLoadingOlderHistory}
+            detail={sessionReadErrorMessage(sessionHistoryError, t("unknownSessionHistoryError"))}
             title={t("sessionHistoryFailed")}
           />
         ) : null}

@@ -1,5 +1,7 @@
 export const errorResources = {
   en: {
+    sessionLoadFailed: "Unable to load this session.",
+    activeTurnFailed: "Unable to load the current turn.",
     browserCapability: { nativeHost: "This Computer does not share its native desktop.", notBundled: "The required browser runtime is not bundled on this Computer.", hostPolicy: "The host policy does not allow this browser operation.", unsupportedVersion: "This browser runtime version does not support this operation.", clientMismatch: "Open the browser from its own Desktop host." },
     detail: {
       computerDeletionActive: "Finish or stop this Computer's active tasks before removing its registration.",
@@ -11,6 +13,8 @@ export const errorResources = {
     },
   },
   zh: {
+    sessionLoadFailed: "会话加载失败。",
+    activeTurnFailed: "无法加载当前回合。",
     browserCapability: { nativeHost: "这台 Computer 不共享本机桌面。", notBundled: "这台 Computer 未内置所需的浏览器运行环境。", hostPolicy: "宿主策略不允许这项浏览器操作。", unsupportedVersion: "当前浏览器运行环境版本不支持这项操作。", clientMismatch: "请在浏览器所属的 Desktop 客户端打开。" },
     detail: {
       computerDeletionActive: "此 Computer 还有未结束的任务，请先完成或停止任务，再移除注册。",

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
-import "@/shared/i18n/setup";
+import { i18n } from "@/shared/i18n/setup";
 import { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
 import { ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";
@@ -97,6 +97,35 @@ describe("ChatSessionPage automation admission", () => {
       nodeId: "personal-talo", skillSelection: { name: "loop", path: "" },
     }));
     expect(apiMocks.list).not.toHaveBeenCalled();
+  });
+
+  it("localizes storage failures and retries only the failed session read", async () => {
+    mocks.session = undefined;
+    mocks.sessionError = new TalosApiError({ code: "internalError", message: "Access Worker execution storage.", localization: null });
+    await i18n.changeLanguage("zh-CN");
+    try {
+      renderSessionPage();
+      expect(screen.getByRole("alert").textContent).toBe("会话加载失败。");
+      fireEvent.click(screen.getByRole("button", { name: "立即重试" }));
+      expect(mocks.refetchSession).toHaveBeenCalledOnce();
+      expect(mocks.refetchHistory).not.toHaveBeenCalled();
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
+  });
+
+  it("shows history errors instead of the empty ready state", () => {
+    mocks.sessionHistoryError = new Error("history parse failed");
+    mocks.sessionHistoryIsSuccess = false;
+
+    renderSessionPage();
+
+    expect(screen.getByText("Session history failed to load.")).toBeTruthy();
+    expect(screen.getByText("history parse failed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    expect(mocks.refetchHistory).toHaveBeenCalledOnce();
+    expect(mocks.refetchSession).not.toHaveBeenCalled();
+    expect(screen.queryByText("This chat is ready.")).toBeNull();
   });
 
   it("resumes a deep-linked conversation when its metadata becomes available", async () => {

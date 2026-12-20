@@ -3,7 +3,7 @@ import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { SessionHistoryResponse } from "@talos/sdk-browser";
+import { TalosApiError, type SessionHistoryResponse } from "@talos/sdk-browser";
 import { appendHistoryTurn } from "../session-history-pages";
 import { chatKeys, useSessionHistoryQuery, useConnectionKey } from "./useChatQueries";
 import { sessionHistory } from "../__tests__/streaming-fixtures";
@@ -15,7 +15,7 @@ vi.mock("@/shared/store/app-store", () => ({
 }));
 afterEach(() => { cleanup(); mocks.read.mockReset(); });
 function harness() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
   return createQueryWrapper(client);
 }
 function page(seq: number, nextCursor: string | null): SessionHistoryResponse {
@@ -24,6 +24,31 @@ function page(seq: number, nextCursor: string | null): SessionHistoryResponse {
   value.data[0].identity.turnId = `turn-${seq}`;
   return { ...value, nextCursor, lastStableEventId: `ev_${seq}` };
 }
+it("recovers the initial live replay cursor after a transient timeout", async () => {
+  mocks.read.mockRejectedValueOnce(new TalosApiError({ code: "timeout", message: "Timeout", localization: null }))
+    .mockResolvedValueOnce(page(10, null));
+  const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(result.current.data?.lastStableEventId).toBe("ev_10");
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+});
+
+it("stops after a single retry when the computer stays unavailable", async () => {
+  const error = new TalosApiError({ code: "serviceUnavailable", message: "Unavailable", localization: null });
+  mocks.read.mockRejectedValue(error);
+  const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
+  await waitFor(() => expect(result.current.error).toBe(error));
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+});
+
+it("preserves permission failures without retrying", async () => {
+  const error = new TalosApiError({ code: "permissionDenied", message: "Denied", localization: null });
+  mocks.read.mockRejectedValue(error);
+  const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
+  await waitFor(() => expect(result.current.error).toBe(error));
+  expect(mocks.read).toHaveBeenCalledOnce();
+});
+
 it("loads the latest page first and prepends older Turns without rewinding live replay", async () => {
   mocks.read.mockResolvedValueOnce(page(20, "older")).mockResolvedValueOnce(page(10, null));
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });

@@ -131,7 +131,7 @@ export const resources = {
       emptyReadyDetail:
         "Ask Talos to inspect code, run tools, or summarize context. The Web UI follows the same shared API path as the TUI.",
       sessionHistoryFailed: "Session history failed to load.",
-      unknownSessionHistoryError: "Unknown session history error.",
+      unknownSessionHistoryError: "Try loading the history again.",
       reconnecting: "Reconnecting",
       connectionLost: "Connection lost",
       refreshingSessionHistory: "Refreshing session history…",
@@ -627,7 +627,7 @@ export const resources = {
       emptyReadyTitle: "当前会话已就绪。",
       emptyReadyDetail: "让 Talos 查看代码、运行工具或总结上下文。Web UI 与 TUI 共用同一套 API 路径。",
       sessionHistoryFailed: "会话历史加载失败。",
-      unknownSessionHistoryError: "未知会话历史错误。",
+      unknownSessionHistoryError: "请重试加载会话历史。",
       reconnecting: "重新连接中",
       connectionLost: "连接已断开",
       refreshingSessionHistory: "正在刷新会话历史…",

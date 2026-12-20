@@ -26,6 +26,7 @@ export {
   reasoningLevelForModel,
 } from "./model-selection";
 export { SidebarContainer } from "./components/SidebarContainer";
+export { sessionReadErrorMessage } from "./session-read";
 export { useChatSession } from "./hooks/useChatSession";
 export { useConfiguredSessionModelSelection } from "./hooks/useConfiguredSessionModelSelection";
 export {

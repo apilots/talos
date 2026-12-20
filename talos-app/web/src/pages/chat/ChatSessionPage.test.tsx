@@ -292,17 +292,6 @@ describe("ChatSessionPage", () => {
     );
   });
 
-  it("shows history errors instead of the empty ready state", () => {
-    mocks.sessionHistoryError = new Error("history parse failed");
-    mocks.sessionHistoryIsSuccess = false;
-
-    renderSessionPage();
-
-    expect(screen.getByText("Session history failed to load.")).toBeTruthy();
-    expect(screen.getByText("history parse failed")).toBeTruthy();
-    expect(screen.queryByText("This chat is ready.")).toBeNull();
-  });
-
   it("shows the empty ready state after history loads successfully with no blocks", () => {
     renderSessionPage();
 

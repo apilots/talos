@@ -9,6 +9,8 @@ const mocks = {
   sendTurn: vi.fn(),
   setDraft: vi.fn(),
   refetchProjects: vi.fn(),
+  refetchSession: vi.fn(),
+  refetchHistory: vi.fn(),
   catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | undefined>(),
   mutateModel: vi.fn(),
   mutatePermissionMode: vi.fn(),
@@ -90,6 +92,7 @@ export async function createChatFeatureMock(
       },
       sessionHistoryQuery: {
         error: mocks.sessionHistoryError,
+        refetch: mocks.refetchHistory,
         isError: Boolean(mocks.sessionHistoryError),
         isLoading: false,
         isSuccess: mocks.sessionHistoryIsSuccess,
@@ -131,7 +134,7 @@ export async function createChatFeatureMock(
     useSessionQuery: (sessionId: string, enabled?: boolean, options?: { includeAgentIdentity?: boolean }) => {
       mocks.sessionQueryEnabled = enabled;
       if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled, options);
-      return { data: mocks.session, error: mocks.sessionError };
+      return { data: mocks.session, error: mocks.sessionError, refetch: mocks.refetchSession };
     },
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),
     useUpdateSessionPermissionModeMutation: () => ({
@@ -182,6 +185,8 @@ export function resetChatSessionPageMocks() {
   mocks.sendTurn.mockReset();
   mocks.sendTurn.mockResolvedValue(undefined);
   mocks.sessionError = undefined;
+  mocks.refetchHistory.mockReset();
+  mocks.refetchSession.mockReset();
   mocks.sessionHistoryError = undefined;
   mocks.sessionHistoryIsSuccess = true;
   mocks.isStreaming = false;
