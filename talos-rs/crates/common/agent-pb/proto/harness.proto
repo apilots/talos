@@ -6,6 +6,7 @@ import "common/auth.proto";
 import "common/execution_types.proto";
 import "memory.proto";
 import "automation.proto";
+import "environment.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
@@ -188,7 +189,14 @@ message QueueCommand {
     QueueSteer steer = 7;
     uint64 watch = 11;
     Empty refresh_binding = 13;
+    QueuePatchBinding patch_binding = 14;
   }
+}
+message QueuePatchBinding {
+  SessionSettings expected = 1;
+  SessionSettings settings = 2;
+  uint64 generation = 3;
+  optional bool pinned = 4;
 }
 message QueueInput { repeated UserContent content = 1; }
 message QueueUpdate { string message_id = 1; QueueInput input = 2; }
@@ -202,6 +210,7 @@ message QueueReply {
   uint64 revision = 4;
   bool active = 5;
   bool waiting_for_input = 6;
+  optional bool pinned = 7;
 }
 message MessageQueue { uint64 revision = 1; uint32 max_messages = 2; repeated QueuedMessage messages = 3; }
 message QueuedMessage { string id = 1; QueueInput input = 2; QueuedMessageSource source = 3; }

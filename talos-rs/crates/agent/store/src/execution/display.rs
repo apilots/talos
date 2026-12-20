@@ -10,6 +10,59 @@ impl WorkerExecutionStore {
         user: &str,
         request: SessionDisplayRequest,
     ) -> TalosResult<SessionDisplay> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let display = Self::display_in(&mut tx, user, request).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(display)
+    }
+
+    pub async fn patch_binding(
+        &self,
+        context: &agent_protocol::AgentContext,
+        owner: Option<&str>,
+        peer: &str,
+        request: SessionDisplayRequest,
+    ) -> TalosResult<bool> {
+        let session = &context.session;
+        let user = &session.workspace.user_id;
+        if request.session_id != session.session_id
+            || request.agent_id != session.agent_id
+            || request.expected_settings.is_none()
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let display = Self::display_in(&mut tx, user, request).await?;
+        if matches!(
+            context.tree_identity,
+            talos_types::SessionTreeIdentity::Primary
+        ) && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=?1)
+                 OR EXISTS(SELECT 1 FROM automation_sessions WHERE session_id=?1)",
+        )
+        .bind(&session.session_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?
+        {
+            WorkerAutomationStore::register_in(
+                &mut tx,
+                owner.unwrap_or(user),
+                context,
+                owner.is_some(),
+                peer,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(display.pinned)
+    }
+
+    async fn display_in(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        user: &str,
+        request: SessionDisplayRequest,
+    ) -> TalosResult<SessionDisplay> {
         let SessionDisplayRequest {
             session_id,
             agent_id,
@@ -27,7 +80,6 @@ impl WorkerExecutionStore {
         if user.is_empty() || session_id.is_empty() || agent_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
         if expected_settings.is_some() && settings.is_none() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -61,7 +113,7 @@ impl WorkerExecutionStore {
             .bind(pinned)
 
             .bind(initial_settings).bind(initial_statistics.map(|v| v.encode_to_vec()))
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await
             .map_err(database_error)?;
         }
@@ -78,7 +130,7 @@ impl WorkerExecutionStore {
               AND json_extract(s.binding_json,'$.workspace.user_id')=?2 AND json_extract(s.binding_json,'$.agent_id')=?3))
               AND (d.session_id IS NULL OR (d.user_id=?2 AND d.agent_id=?3 AND d.generation<=?4))")
             .bind(&session_id).bind(user).bind(&agent_id).bind(generation).bind(DEFAULT_SESSION_TITLE)
-            .fetch_optional(&mut *tx).await.map_err(database_error)?;
+            .fetch_optional(&mut **tx).await.map_err(database_error)?;
         let (title, pinned, stored_settings, has_active_turn) = result.ok_or_else(|| {
             TalosError::new(
                 ErrorCode::SessionNotFound,
@@ -102,7 +154,7 @@ impl WorkerExecutionStore {
                     .bind(&session_id)
                     .bind(user)
                     .bind(&agent_id)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await
                     .map_err(database_error)?;
                 stored_settings = Some(settings);
@@ -113,7 +165,7 @@ impl WorkerExecutionStore {
         )
         .bind(&session_id)
         .bind(generation)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(database_error)?
         .flatten();
@@ -123,14 +175,13 @@ impl WorkerExecutionStore {
             .map_err(|error| TalosError::internal_with_source("Decode Session statistics.", error))?
             .unwrap_or_default();
         let (usage, messages, activity, has_history) =
-            session_usage(&mut tx, &session_id, generation).await?;
+            session_usage(tx, &session_id, generation).await?;
         statistics.last_activity = statistics.last_activity.max(activity);
         if has_history {
             statistics.tokens = Some(pb::encode_token_usage_infallible(usage.tokens));
             statistics.context = usage.context.map(pb::encode_context_usage_infallible);
             statistics.message_count = messages;
         }
-        tx.commit().await.map_err(database_error)?;
         Ok(SessionDisplay {
             title,
             pinned,

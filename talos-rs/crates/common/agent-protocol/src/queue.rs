@@ -1,7 +1,7 @@
 //! Commands executed by the Session's Worker.
 use talos_types::{AgentUserInput, MessageQueue, StartTurnResponse};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum QueueCommand {
     List,
     Add(AgentUserInput),
@@ -23,6 +23,12 @@ pub enum QueueCommand {
     },
     Watch(u64),
     RefreshBinding,
+    PatchBinding {
+        expected: Box<crate::SessionSettings>,
+        settings: Box<crate::SessionSettings>,
+        generation: u64,
+        pinned: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,4 +38,5 @@ pub struct QueueReply {
     pub revision: u64,
     pub active: bool,
     pub waiting_for_input: bool,
+    pub pinned: Option<bool>,
 }

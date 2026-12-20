@@ -32,6 +32,18 @@ impl WorkerAutomationStore {
         remote: bool,
         peer: &str,
     ) -> TalosResult<()> {
+        let mut tx = self.history.pool.begin().await.map_err(database_error)?;
+        Self::register_in(&mut tx, owner, context, remote, peer).await?;
+        tx.commit().await.map_err(database_error)
+    }
+
+    pub(super) async fn register_in(
+        tx: &mut Transaction<'_, Sqlite>,
+        owner: &str,
+        context: &AgentContext,
+        remote: bool,
+        peer: &str,
+    ) -> TalosResult<()> {
         if owner.trim().is_empty()
             || context.session.session_id.is_empty()
             || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
@@ -52,7 +64,7 @@ impl WorkerAutomationStore {
             AND json_extract(context_json,'$.session.workspace.workspace_id')=json_extract(excluded.context_json,'$.session.workspace.workspace_id')
             AND json_extract(context_json,'$.session.workspace.user_id')=json_extract(excluded.context_json,'$.session.workspace.user_id')")
             .bind(id).bind(owner).bind(encode(&saved)?).bind(remote).bind(peer).bind(id).bind(id)
-            .execute(&self.history.pool).await.map_err(database_error)?;
+            .execute(&mut **tx).await.map_err(database_error)?;
         if result.rows_affected() != 1 {
             return Err(TalosError::authorization_denied());
         }

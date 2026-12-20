@@ -626,6 +626,10 @@ pub const ONEOF_SPECS: &[OneofSpec] = &[
         ("update", VariantShape::Struct { rename: None, rules: &[] }),
         ("reorder", VariantShape::Struct { rename: None, rules: &[] }),
         ("start", VariantShape::Struct { rename: None, rules: &[] }),
+        ("patch_binding", VariantShape::Struct { rename: None, rules: &[
+            ("expected", FieldRule::Expr { enc: "Some(*expected)", dec: "Box::new(value.expected.ok_or_else(crate::harness_pb::invalid)?)" }),
+            ("settings", FieldRule::Expr { enc: "Some(*settings)", dec: "Box::new(value.settings.ok_or_else(crate::harness_pb::invalid)?)" }),
+        ] }),
         ("steer", VariantShape::Struct { rename: None, rules: &[("command", FieldRule::Opt)] }),
     ]),
     OneofSpec { fn_stem: "session_activity_result", pb_msg: "SessionActivityResult", domain_ty: "talos_types::SessionActivityResponse", invalid_fn: ENV_INV, enc_fallible: true, dec_fallible: true,

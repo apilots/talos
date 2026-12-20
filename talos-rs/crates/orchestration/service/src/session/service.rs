@@ -736,14 +736,16 @@ impl SessionService {
             previous_conf != record.conf || previous_directory != record.current_directory;
         if changed {
             self.ensure_execution_product_binding(&record).await?;
-            self.refresh_worker_binding(&record).await?;
+            record.pinned = self
+                .patch_worker_binding(&record, expected, patch.pinned)
+                .await?;
         } else {
             self.ensure_worker_idle(&record).await?;
+            record.pinned = self
+                .read_or_change_settings(&record, patch.pinned, Some(expected))
+                .await?
+                .pinned;
         }
-        record.pinned = self
-            .read_or_change_settings(&record, patch.pinned, Some(expected))
-            .await?
-            .pinned;
         Ok(Some(record))
     }
 
@@ -762,18 +764,30 @@ impl SessionService {
             .await
     }
 
-    async fn refresh_worker_binding(&self, record: &SessionRecord) -> TalosResult<()> {
+    async fn patch_worker_binding(
+        &self,
+        record: &SessionRecord,
+        expected: agent_protocol::SessionSettings,
+        pinned: Option<bool>,
+    ) -> TalosResult<bool> {
         // Worker checks the actual idle boundary before changing the policy
         // retained by queued messages and autonomous Turns.
         let context = self
             .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
             .await?;
+        let command = agent_protocol::QueueCommand::PatchBinding {
+            expected: Box::new(expected),
+            settings: Box::new(settings::settings(record)?),
+            generation: self.product_history_generation(&record.id).await?,
+            pinned,
+        };
         self.coordinator
             .session_harness(&context.session)
             .await?
-            .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
-            .await?;
-        Ok(())
+            .message_queue(context, command)
+            .await?
+            .pinned
+            .ok_or_else(|| TalosError::internal("Missing Session patch confirmation."))
     }
 }
 

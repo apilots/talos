@@ -89,7 +89,10 @@ impl WorkerExecution {
         // Keep mutations and permit acknowledgement together on caller cancellation.
         tokio::spawn(async move {
             let reading = matches!(command, QueueCommand::List);
-            let refresh = matches!(command, QueueCommand::RefreshBinding);
+            let refresh = matches!(
+                command,
+                QueueCommand::RefreshBinding | QueueCommand::PatchBinding { .. }
+            );
             let result: TalosResult<QueueReply> = async {
                 let _refresh = if refresh {
                     Some(worker.automation_mutations.write().await)
@@ -111,6 +114,7 @@ impl WorkerExecution {
                 }
                 let before = worker.message_queue.list(&id)?.revision;
                 let mut started = None;
+                let mut pinned = None;
                 if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
                     let _ownership = worker.session_owner().pin(&id)?;
                     let _reservation = if refresh {
@@ -123,7 +127,38 @@ impl WorkerExecution {
                         None
                     };
                     let binding = worker.bind_session(&auth, context.clone(), &peer)?;
-                    if refresh {
+                    if let QueueCommand::PatchBinding {
+                        expected,
+                        settings,
+                        generation,
+                        pinned: pin,
+                    } = &command
+                    {
+                        let store = worker.execution_store.as_ref().ok_or_else(|| {
+                            TalosError::new(
+                                ErrorCode::ServiceUnavailable,
+                                "Worker journal unavailable.",
+                            )
+                        })?;
+                        pinned = Some(
+                            store
+                                .patch_binding(
+                                    binding.context(),
+                                    binding.owner.as_deref(),
+                                    &peer,
+                                    agent_protocol::SessionDisplayRequest {
+                                        session_id: id.clone(),
+                                        agent_id: context.session.agent_id.clone(),
+                                        expected_settings: Some(*expected.clone()),
+                                        settings: Some(*settings.clone()),
+                                        generation: *generation,
+                                        pinned: *pin,
+                                        ..Default::default()
+                                    },
+                                )
+                                .await?,
+                        );
+                    } else if refresh {
                         worker
                             .refresh_automation_context(&binding, /*idle_refresh*/ true)
                             .await?;
@@ -159,6 +194,7 @@ impl WorkerExecution {
                     _ => false,
                 };
                 Ok(QueueReply {
+                    pinned,
                     waiting_for_input,
                     queue,
                     started,
@@ -243,7 +279,7 @@ impl WorkerExecution {
                 self.steer_queued_message(auth, binding, &message_id, &turn_id, command)
                     .await?;
             }
-            RefreshBinding => {}
+            RefreshBinding | PatchBinding { .. } => {}
             List | Watch(_) => unreachable!(),
         }
         Ok(None)

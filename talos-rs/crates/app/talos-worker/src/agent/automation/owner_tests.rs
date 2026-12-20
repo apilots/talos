@@ -326,3 +326,77 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
         .snapshot;
     assert_eq!(snapshot.goal.unwrap().status, GoalStatus::Paused);
 }
+
+#[tokio::test]
+async fn conflicting_patch_keeps_committed_automation_binding_and_pin() {
+    use agent_protocol::{QueueCommand, SessionDisplayRequest, SessionSettings};
+    use talos_types::UserPermissionMode;
+    let home = tempfile::tempdir().unwrap();
+    let store = open_journal(home.path()).await;
+    let (host, _) = worker(&home, store.clone(), TEST_AGENT_ID);
+    let client = host
+        .execution
+        .local_harness(
+            TEST_AGENT_ID.into(),
+            embedded_auth(),
+            uuid::Uuid::new_v4().to_string(),
+            host.local_resources(),
+        )
+        .unwrap();
+    let initial = context(AgentTurnRef::new("patch", ""));
+    client
+        .automation(initial.clone(), create_goal())
+        .await
+        .unwrap();
+    let request = SessionDisplayRequest {
+        session_id: initial.session.session_id.clone(),
+        agent_id: initial.session.agent_id.clone(),
+        settings: Some(SessionSettings::default()),
+        ..Default::default()
+    };
+    let user = &initial.session.workspace.user_id;
+    store.session_display(user, request.clone()).await.unwrap();
+    let patch = |mode, pin| {
+        let mut changed = initial.clone();
+        changed.permission_mode = Some(mode);
+        client.message_queue(
+            changed,
+            QueueCommand::PatchBinding {
+                expected: Box::default(),
+                settings: Box::new(SessionSettings {
+                    permission_mode: Some(
+                        agent_protocol::generated_pb_codecs::encode_permission_mode(mode),
+                    ),
+                    ..Default::default()
+                }),
+                generation: 0,
+                pinned: Some(pin),
+            },
+        )
+    };
+    let winner = UserPermissionMode::AskForApproval;
+    assert_eq!(patch(winner, true).await.unwrap().pinned, Some(true));
+    assert!(patch(UserPermissionMode::FullAccess, false)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    let saved = host
+        .execution
+        .automation_service()
+        .unwrap()
+        .store
+        .binding("patch")
+        .await
+        .unwrap()
+        .unwrap()
+        .1;
+    assert_eq!(saved.permission_mode, Some(winner));
+    let display = store.session_display(user, request).await.unwrap();
+    assert!(display.pinned);
+    assert_eq!(
+        display.settings.unwrap().permission_mode,
+        Some(agent_protocol::generated_pb_codecs::encode_permission_mode(
+            winner
+        ))
+    );
+}

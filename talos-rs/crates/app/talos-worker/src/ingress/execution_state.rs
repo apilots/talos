@@ -326,7 +326,11 @@ impl AgentHarness for LocalAgentHarness {
         Box::pin(async move {
             context.session = self.management_session(context.session)?;
             if self.host.management_agents.is_some()
-                && !matches!(command, agent_protocol::QueueCommand::RefreshBinding)
+                && !matches!(
+                    command,
+                    agent_protocol::QueueCommand::RefreshBinding
+                        | agent_protocol::QueueCommand::PatchBinding { .. }
+                )
             {
                 return Err(TalosError::authorization_denied());
             }
