@@ -56,8 +56,6 @@ impl TalosService {
                     .acquire_running_managed_dispatch(&session.user_id, &session.execution_node_id)
                     .await
                 {
-                    // Personal Computers schedule their own maintenance.
-                    Ok(None) if session.execution_node_id != "embedded" => return Ok(None),
                     Ok(activity) => activity,
                     Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {
                         return Ok(None)
@@ -65,6 +63,18 @@ impl TalosService {
                     Err(error) => return Err(error),
                 };
                 self.sessions.ensure_execution_supported(session_id).await?;
+                // Independently registered Workers have no managed process lease.
+                // Check the binding before fetching details from a different authority.
+                if let Err(error) = self
+                    .sessions
+                    .ensure_execution_product_binding(&session)
+                    .await
+                {
+                    if error.is_code(talos_error::ErrorCode::PermissionDenied) {
+                        return Ok(None);
+                    }
+                    return Err(error);
+                }
                 let current = self
                     .sessions
                     .load_record(session_id)
