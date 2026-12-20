@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from http.server import ThreadingHTTPServer
 import json
 import os
-import sqlite3
 from pathlib import Path
 import sys
 import tempfile
@@ -144,20 +143,14 @@ async def check_subscription(proc, subscription_id):
     raise AssertionError('app-server exited before subscription closed')
 
 
-async def check_peer_loop_stop(one, two, second_process, home, session):
-    loop_id = str(uuid4())
-    now = int(time.time())
-    database = Path(home) / 'data/talos.db'
-    timeline_tail = 'SELECT MAX(event_seq) FROM agent_events WHERE session_id=?'
-    with sqlite3.connect(database) as db:
-        before = db.execute(timeline_tail, (session,)).fetchone()
-        db.execute(
-            """INSERT INTO session_loops
-            (id,session_id,prompt,schedule_type,minutes,config_revision,status,next_due_at,created_at,updated_at)
-            VALUES (?,?,'Idle Loop','fixedInterval',60,1,'active',?,?,?)""",
-            (loop_id, session, now + 3600, now, now))
+async def check_peer_loop_stop(one, two, second_process, session):
+    before = await one('timeline/recover', {'sessionId': session})
+    await one('automation/execute', {'sessionId': session, 'action': {
+        'target': 'loop', 'action': {'type': 'create', 'prompt': 'Idle Loop',
+                                    'schedule': {'type': 'fixedInterval', 'minutes': 60}}}})
     snapshot = await two('automation/read', {'sessionId': session})
-    assert len(snapshot['loops']) == 1, snapshot
+    [loop] = snapshot['loops']
+    loop_id = loop['id']
     await two('event/subscribe', {'sessionId': session})
     await one('automation/execute', {'sessionId': session, 'action': {
         'target': 'loop', 'action': {'type': 'stop', 'loopId': loop_id}}})
@@ -173,8 +166,8 @@ async def check_peer_loop_stop(one, two, second_process, home, session):
     await asyncio.wait_for(wait_for_change(), TIMEOUT)
     snapshot = await two('automation/read', {'sessionId': session})
     assert not snapshot['loops'], snapshot
-    with sqlite3.connect(database) as db:
-        assert db.execute(timeline_tail, (session,)).fetchone() == before
+    after = await two('timeline/recover', {'sessionId': session})
+    assert after == before, (before, after)
     print('PASS observing process receives idle Loop stop without a new Timeline event', flush=True)
 
 
@@ -225,7 +218,7 @@ async def exercise(binary, env, fixture):
             print('PASS both opened live A; sessionHeld, no extra message; B completed before A release; '
                   'second client reused A; exact history visible on both')
 
-            await check_peer_loop_stop(one, two, second_process, env['HOME'], b)
+            await check_peer_loop_stop(one, two, second_process, b)
 
             fixture.entered.clear()
             fixture.release.clear()
