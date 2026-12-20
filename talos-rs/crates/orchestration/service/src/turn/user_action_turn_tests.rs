@@ -1,5 +1,4 @@
 use super::*;
-use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use talos_agent_api::{AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest};
 
 #[tokio::test]
@@ -49,6 +48,17 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         pending_dynamic_action_events(Some("tool-original")),
     )
     .await;
+    // A legacy Server cancellation marker cannot veto a Worker-owned action.
+    assert_eq!(
+        sqlx::query(
+            "UPDATE agent_active_turns SET cancellation_request_id='legacy' WHERE session_id='s1'"
+        )
+        .execute(storage.pool())
+        .await
+        .unwrap()
+        .rows_affected(),
+        1
+    );
     // An execution-side waiting fact is sufficient; no product Provider state is required.
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_continuation_bindings'")
@@ -72,6 +82,21 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         .await
         .expect("dynamic Tool response should resume the waiting Turn");
     wait_for_canonical_terminal(store.as_ref()).await;
+
+    let conflict = service
+        .submit_user_action(
+            test_session(),
+            "turn-original",
+            "action-1",
+            UserActionResponse::DynamicToolResult(DynamicToolResult {
+                output: "changed".into(),
+                success: true,
+            }),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(conflict.is_code(talos_error::ErrorCode::IdempotencyConflict));
 
     let request = agent_execution
         .stream_requests
@@ -205,8 +230,24 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
     create_test_session_record(store.clone()).await;
-    insert_pending_dynamic_action(store.as_ref(), Some("tool-original")).await;
-    settle_pending_turn(store.as_ref()).await;
+    seed_worker_fixture(
+        &service,
+        &store,
+        &agent_execution,
+        pending_dynamic_action_events(Some("tool-original")),
+    )
+    .await;
+    service
+        .execution
+        .coordinator
+        .interrupt(agent_protocol::AgentInterruptParams {
+            agent_id: test_session().agent_id,
+            identity: AgentTurnRef::new("s1", "turn-original"),
+        })
+        .await
+        .unwrap();
+    // The stale product view still invites a reply, but the Worker has closed the Turn.
+    assert!(store.get_agent_active_turn("s1").await.unwrap().is_some());
 
     let error = service
         .submit_user_action(
@@ -224,33 +265,4 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
 
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
     assert!(agent_execution.stream_requests.lock().unwrap().is_empty());
-}
-
-async fn settle_pending_turn(store: &DatabaseSessionStore) {
-    let identity = AgentTurnRef::new("s1", "turn-original");
-    let _active = store
-        .get_agent_active_turn("s1")
-        .await
-        .unwrap()
-        .expect("waiting canonical Turn should exist");
-    let events = store.list_agent_turn_events(&identity, 64).await.unwrap();
-    store
-        .project_test_events(TestWorkerEvents::new(vec![
-            crate::test_support::canonical_event(
-                identity,
-                events.last().unwrap().event.sequence.saturating_add(1),
-                10,
-                CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
-                    error: talos_error::ApiError {
-                        code: talos_error::ErrorCode::Cancelled,
-                        message: "settled before response".to_string(),
-                        localization: None,
-                    },
-                    retryable: false,
-                }),
-            ),
-        ]))
-        .await
-        .map(last_projected_event)
-        .expect("terminal canonical fact should commit");
 }

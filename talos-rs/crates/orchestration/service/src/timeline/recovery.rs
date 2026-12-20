@@ -3,6 +3,62 @@ use super::TimelineEventId;
 use talos_agent_api::{RecoverTimelineResponse, TimelineCursorStatus, TimelineReplay};
 use talos_error::TalosResult;
 
+impl super::TimelineEventService {
+    /// Keep public event IDs and notices. Replay canonical bodies from the bound Worker.
+    pub(super) async fn read_replay_bodies(
+        &self,
+        source: (
+            &dyn talos_coordinator::AgentCoordinator,
+            &agent_protocol::AgentSessionContext,
+        ),
+        rows: Vec<talos_store::session::agent_execution::TimelinePosition>,
+    ) -> TalosResult<Vec<talos_agent_api::TimelineEvent>> {
+        use super::mapping::map_timeline_record;
+        let mut events = Vec::with_capacity(rows.len());
+        let mut rows = rows.into_iter().peekable();
+        let mut advance = |events: &mut Vec<_>| {
+            while let Some(row) = rows.next_if(|row| row.notice.is_some()) {
+                if let Some(notice) = row.notice {
+                    events.push(map_timeline_record(notice));
+                }
+            }
+            rows.next()
+        };
+        let mut next = advance(&mut events);
+        if let Some(first) = next.as_ref() {
+            let identity = first.identity.clone();
+            let sequence = first
+                .sequence
+                .ok_or_else(super::event_log::expired_cursor_error)?;
+            let complete = self
+                .scan_history(source, &identity, sequence, |fact| {
+                    let row = next
+                        .take()
+                        .ok_or_else(super::event_log::expired_cursor_error)?;
+                    if row.identity != fact.event.identity
+                        || row.sequence != Some(fact.event.sequence)
+                    {
+                        return Err(super::event_log::expired_cursor_error());
+                    }
+                    events.push(map_timeline_record(
+                        talos_store::session::AgentEventRecord {
+                            event_seq: row.event_seq,
+                            persisted_at: row.persisted_at,
+                            event: fact.event,
+                        },
+                    ));
+                    next = advance(&mut events);
+                    Ok(next.is_none())
+                })
+                .await?;
+            if !complete {
+                return Err(super::event_log::expired_cursor_error());
+            }
+        }
+        Ok(events)
+    }
+}
+
 impl TimelineSubscriptionService {
     pub async fn replay_after(
         &self,

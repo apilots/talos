@@ -62,7 +62,7 @@ impl TalosService {
         _actor: &Actor,
     ) -> TalosResult<TrajectoryCapabilitiesResponse> {
         Ok(TrajectoryCapabilitiesResponse {
-            supported: self.history.supports_history_supplements(),
+            supported: self.events.event_service().supports_history_supplements(),
         })
     }
     async fn terminal_supplement(
@@ -70,7 +70,8 @@ impl TalosService {
         actor: &Actor,
         identity: &AgentTurnRef,
     ) -> TalosResult<Option<SessionHistorySupplement>> {
-        self.access
+        let session = self
+            .access
             .load_session(actor, &identity.session_id)
             .await?;
         if identity.turn_id.trim().is_empty() {
@@ -79,9 +80,36 @@ impl TalosService {
                 "Turn ID is required.",
             ));
         }
-        self.history
-            .read_terminal_history_supplement(identity)
-            .await
+        if !self.sessions.supports_worker_execution(&session.id).await? {
+            return self
+                .events
+                .event_service()
+                .read_terminal_history_supplement(identity)
+                .await;
+        }
+        self.sessions.ensure_session_source(&session).await?;
+        let scope = self.sessions.build_agent_session_context(&session).await?;
+        let mut supplement = None;
+        let found = self
+            .events
+            .event_service()
+            .scan_history(
+                (self.sessions.coordinator.as_ref(), &scope),
+                identity,
+                1,
+                |fact| {
+                    if fact.event.identity != *identity || !fact.event.payload.is_terminal() {
+                        return Ok(false);
+                    }
+                    supplement = fact.history_supplement;
+                    Ok(true)
+                },
+            )
+            .await?;
+        if !found {
+            return Err(not_found());
+        }
+        Ok(supplement)
     }
     pub async fn read_turn_trajectory(
         &self,
@@ -190,6 +218,7 @@ impl TalosService {
             .await?;
         match self.sessions.ensure_execution_supported(&session.id).await {
             Ok(()) => {
+                self.sessions.ensure_session_source(&session).await?;
                 let start = offset(
                     request.cursor.as_deref(),
                     &request.identity,
@@ -198,6 +227,7 @@ impl TalosService {
                 let scope = self.sessions.build_agent_session_context(&session).await?;
                 let chunk = self
                     .sessions
+                    .coordinator
                     .read_execution_payload(agent_protocol::AgentExecutionPayloadParams {
                         session: scope,
                         identity: request.identity.clone(),
@@ -234,7 +264,8 @@ impl TalosService {
             Err(error) => return Err(error),
         }
         let body = self
-            .history
+            .events
+            .event_service()
             .read_execution_payload(&request.identity, &request.payload_id)
             .await?
             .ok_or_else(not_found)?;

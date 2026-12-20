@@ -180,8 +180,7 @@ async fn projection_tail_ignores_other_generations_turns_and_unpublished_imports
     storage.execute("INSERT INTO sync_import_stages(id,hub_id,account_id,session_id,version_json,base_generation,base_event_seq) VALUES (1,'hub','account','session-1','{}',0,0)", &[]).await.unwrap();
     storage.execute("INSERT INTO agent_events(session_id,history_generation,turn_id,sequence,occurred_at,persisted_at,payload_json,import_id) VALUES ('session-1',1,'turn-1',99,10,10,'{}',0),('session-1',0,'other-turn',99,10,10,'{}',0),('session-1',0,'turn-1',99,10,10,'{}',1)", &[]).await.unwrap();
     let identity = &initial.events[0].event.identity;
-    let tail = store.agent_turn_tail(identity).await.unwrap().unwrap();
-    assert_eq!(tail, initial.events[1].event_seq);
+    let tail = initial.events[1].event_seq;
     let committed = store
         .project_worker_events(params(vec![fact(
             14,

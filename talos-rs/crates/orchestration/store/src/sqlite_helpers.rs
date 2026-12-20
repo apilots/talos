@@ -9,7 +9,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, SqliteStorage, SqliteWriteTransaction, Storage, StorageTransaction};
 
 pub(crate) use talos_storage::{
-    decode_json, encode_json, opt_encode_json, sqlite_str_enum, storage_error, SqliteRowExt,
+    decode_json, encode_json, sqlite_str_enum, storage_error, SqliteRowExt,
 };
 
 #[cfg(test)]

@@ -2,7 +2,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AgentRunResult, AgentTurnRef};
+use crate::{AgentEventPayload, AgentRunFailure, AgentRunOutput, AgentRunResult, AgentTurnRef};
+use talos_error::{TalosError, TalosResult};
 
 /// One terminal Turn in canonical Session history.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
@@ -25,6 +26,46 @@ pub struct SessionHistoryTurn {
     pub completed_event_seq: i64,
     #[ts(type = "number")]
     pub completed_at: i64,
+}
+
+impl SessionHistoryTurn {
+    pub fn from_terminal(
+        event: crate::AgentEvent,
+        event_seq: i64,
+        messages: Vec<crate::AgentMessage>,
+        metrics: crate::AgentRunMetrics,
+        automation_input: Option<talos_types::AutomationInputOrigin>,
+    ) -> TalosResult<Self> {
+        let result = match event.payload {
+            AgentEventPayload::TurnCompleted(completion) => {
+                AgentRunResult::Completed(AgentRunOutput {
+                    messages,
+                    metrics,
+                    completion,
+                })
+            }
+            AgentEventPayload::TurnFailed(failure) => AgentRunResult::Failed(AgentRunFailure {
+                messages,
+                metrics,
+                failure,
+            }),
+            _ => {
+                return Err(TalosError::internal(
+                    "history terminal event is not terminal",
+                ))
+            }
+        };
+        Ok(Self {
+            session_inputs: None,
+            automation_input,
+            identity: event.identity,
+            result,
+            preceding_notices: Vec::new(),
+            notices: Vec::new(),
+            completed_event_seq: event_seq,
+            completed_at: event.occurred_at,
+        })
+    }
 }
 
 /// Bounded canonical Session history shared by every transport and SDK.

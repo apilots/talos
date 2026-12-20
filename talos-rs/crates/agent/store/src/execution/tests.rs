@@ -525,6 +525,15 @@ async fn overflowing_message_snapshot_keeps_last_safe_checkpoint_for_terminal_fa
 
 #[tokio::test]
 async fn waiting_private_reference_requires_its_exact_committed_fact_and_survives_restart() {
+    verify_waiting_restart(false).await;
+}
+
+#[tokio::test]
+async fn waiting_cancellation_survives_restart_and_settles_once() {
+    verify_waiting_restart(true).await;
+}
+
+async fn verify_waiting_restart(cancel: bool) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("execution.sqlite");
     let store = WorkerExecutionStore::open(&path).await.unwrap();
@@ -602,7 +611,33 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
     let public_json = serde_json::to_string(&page).unwrap();
     assert!(!public_json.contains("private-worker-reference"));
     assert!(!public_json.contains("continuation"));
-    finish_turn(&store, &session(), "turn", 3).await;
+    // Ordinary waiting survives restart. Only a cancellation for this exact Turn
+    // makes the checkpoint recoverable after a crash before cleanup.
+    store
+        .request_cancellation(&AgentTurnRef::new("session", "other"))
+        .await
+        .unwrap();
+    assert!(!store.is_interrupted_turn(&waiting.identity).await.unwrap());
+    let store = if cancel {
+        store.request_cancellation(&waiting.identity).await.unwrap();
+        store.request_cancellation(&waiting.identity).await.unwrap();
+        store.pool.close().await;
+        let store = WorkerExecutionStore::open(&path).await.unwrap();
+        assert!(store.is_interrupted_turn(&waiting.identity).await.unwrap());
+        store.recover_interrupted().await.unwrap();
+        store.recover_interrupted().await.unwrap();
+        let page = read_page(&store, &session(), None, 10).await;
+        assert_eq!(page.events.len(), 3);
+        assert!(
+            matches!(&page.events[2].event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled)
+        );
+        store
+    } else {
+        finish_turn(&store, &session(), "turn", 3).await;
+        store.request_cancellation(&waiting.identity).await.unwrap();
+        assert!(!store.is_interrupted_turn(&waiting.identity).await.unwrap());
+        store
+    };
     let private: (Option<i64>, Option<String>) = sqlx::query_as("SELECT waiting_sequence,provider_continuation_json FROM turn_checkpoints WHERE session_id='session' AND generation=0 AND turn_id='turn'").fetch_one(&store.pool).await.unwrap();
     assert_eq!(private, (None, None));
     assert!(store

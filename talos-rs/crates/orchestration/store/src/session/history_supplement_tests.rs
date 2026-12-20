@@ -123,22 +123,11 @@ async fn sealed_worker_metadata_preserves_waiting_history_and_rejects_changed_re
     project_supplement(&store, sealed.clone(), None, terminal.clone())
         .await
         .unwrap();
-    let saved = store
+    assert!(store
         .read_terminal_history_supplement(&identity)
         .await
         .unwrap()
-        .unwrap();
-    assert_eq!(saved, sealed);
-    assert_eq!(
-        saved
-            .requests
-            .iter()
-            .map(|request| request.request.ordinal)
-            .collect::<Vec<_>>(),
-        vec![1, 2]
-    );
-    assert!(saved.payloads.is_empty());
-    assert_eq!(saved.requests[0].tools, saved.requests[1].tools);
+        .is_none());
     let replay = project_supplement(
         &store,
         sealed.clone(),

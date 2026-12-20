@@ -201,6 +201,7 @@ message QueueReply {
   reserved 3;
   uint64 revision = 4;
   bool active = 5;
+  bool waiting_for_input = 6;
 }
 message MessageQueue { uint64 revision = 1; uint32 max_messages = 2; repeated QueuedMessage messages = 3; }
 message QueuedMessage { string id = 1; QueueInput input = 2; QueuedMessageSource source = 3; }

@@ -13,7 +13,7 @@ use super::*;
 use crate::test_support::{
     admit_empty_user_turn, commit_test_running_turn, complete_test_turn, timeline_fixture,
 };
-use crate::{TimelineSubscribeCommand, TimelineSubscriptionMessage};
+use crate::{TimelineSubscribeCommand, TimelineSubscriptionMessage, TimelineSubscriptionService};
 
 struct Fixture {
     store: Arc<DatabaseSessionStore>,
@@ -53,7 +53,7 @@ impl Fixture {
         self.sequence += 1;
         let committed = self
             .store
-            .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
+            .seed_legacy_events(TestWorkerEvents::new(vec![AgentEvent {
                 identity: self.active.identity.clone(),
                 sequence: self.sequence,
                 occurred_at: 11,
@@ -397,7 +397,7 @@ async fn completed_history_keeps_the_exact_input_binding_after_later_user_steer(
     });
     let admitted = f
         .store
-        .project_test_events(TestWorkerEvents::new(
+        .seed_legacy_events(TestWorkerEvents::new(
             crate::test_support::canonical_user_admission(
                 f.active.identity.clone(),
                 later,

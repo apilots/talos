@@ -9,13 +9,31 @@ const INTERRUPTED: &str = "
     SELECT s.binding_json, s.active_turn_id FROM sessions s
     JOIN turn_checkpoints c ON c.session_id=s.session_id
         AND c.generation=s.generation AND c.turn_id=s.active_turn_id
-    WHERE s.active_turn_id IS NOT NULL AND COALESCE((
+    WHERE s.active_turn_id IS NOT NULL AND (c.cancellation_requested = 1 OR COALESCE((
         SELECT json_extract(e.settlement_json, '$.type') FROM agent_events e
         WHERE e.session_id=s.session_id AND e.generation=s.generation AND e.turn_id=s.active_turn_id
         ORDER BY e.event_offset DESC LIMIT 1
-    ), '') <> 'waitingForInput'";
+    ), '') <> 'waitingForInput')";
 
 impl WorkerExecutionStore {
+    /// Persist intent under the Harness admission gate. A terminal commit wins the race.
+    pub async fn request_cancellation(&self, identity: &AgentTurnRef) -> TalosResult<()> {
+        sqlx::query(
+            "UPDATE turn_checkpoints SET cancellation_requested=1
+             WHERE session_id=? AND turn_id=? AND generation=(
+                 SELECT generation FROM sessions WHERE session_id=? AND active_turn_id=?
+             )",
+        )
+        .bind(&identity.session_id)
+        .bind(&identity.turn_id)
+        .bind(&identity.session_id)
+        .bind(&identity.turn_id)
+        .execute(&self.pool)
+        .await
+        .map_err(database_error)?;
+        Ok(())
+    }
+
     pub async fn is_interrupted_turn(&self, turn: &AgentTurnRef) -> TalosResult<bool> {
         sqlx::query_scalar(&format!(
             "SELECT EXISTS({INTERRUPTED} AND s.session_id=? AND s.active_turn_id=?)"

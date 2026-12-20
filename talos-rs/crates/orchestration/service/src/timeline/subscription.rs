@@ -26,6 +26,16 @@ impl TimelineSubscriptionService {
         }
     }
 
+    pub(crate) fn for_session(
+        &self,
+        coordinator: &Arc<dyn talos_coordinator::AgentCoordinator>,
+        scope: agent_protocol::AgentSessionContext,
+    ) -> Self {
+        let mut events = self.clone();
+        Arc::make_mut(&mut events.inner).source = Some((coordinator.clone(), scope));
+        events
+    }
+
     pub(crate) fn set_shared_home(&mut self, shared_home: bool) {
         self.shared_home = shared_home;
     }
@@ -151,7 +161,7 @@ impl TimelineSubscriptionService {
             .find_map(|record| cleanup_error(&record.event).cloned()))
     }
 
-    pub(super) fn event_service(&self) -> &TimelineEventService {
+    pub(crate) fn event_service(&self) -> &Arc<TimelineEventService> {
         &self.inner
     }
 }

@@ -46,7 +46,9 @@ pub(in crate::session) async fn stage_rebuild(
     request_id: &str,
     params: WorkerProjectionParams,
 ) -> TalosResult<()> {
-    validate(&params)?;
+    params
+        .page
+        .validate(&params.session_id, params.after_cursor.as_ref())?;
     let mut tx = store.storage.begin_transaction().await?;
     let rows = tx.query("SELECT session_id,execution_node_id,history_generation,worker_offset,complete FROM worker_projection_rebuilds WHERE request_id=?", &[request_id]).await?;
     let row = rows
@@ -68,8 +70,15 @@ pub(in crate::session) async fn stage_rebuild(
             "Execution view rebuild page does not follow its source position",
         ));
     }
-    for fact in &params.page.events {
-        tx.execute("INSERT INTO worker_projection_rebuild_events(request_id,worker_offset,fact_json) VALUES (?,?,?)", &[request_id,&fact.cursor.offset.to_string(),&encode_json(fact, PROJECTION_LABEL)?]).await?;
+    for mut fact in params.page.events {
+        // Keep the immutable receipt for replay checks, never stage trajectory content.
+        let original = fingerprint(&fact)?;
+        fact.history_supplement = None;
+        discard_message_blocks(&mut fact.event);
+        let staged = fingerprint(&fact)?;
+        let receipt = (original != staged).then_some((original, staged));
+        let offset = fact.cursor.offset.to_string();
+        tx.execute("INSERT INTO worker_projection_rebuild_events(request_id,worker_offset,fact_json) VALUES (?,?,?)", &[request_id,&offset,&encode_json(&(fact,receipt), PROJECTION_LABEL)?]).await?;
     }
     tx.execute(
         "UPDATE worker_projection_rebuilds SET worker_offset=?,complete=? WHERE request_id=?",
@@ -205,7 +214,7 @@ pub(in crate::session) async fn finish_rebuild(
         return Err(conflict("Execution source mapping does not identify a canonical product event"));
     }
     let mut after = 0;
-    while let Some((fact, mapping)) = next_fact(
+    while let Some(((fact, digest), mapping)) = next_fact(
         tx.as_mut(),
         request_id,
         &session_id,
@@ -228,7 +237,7 @@ pub(in crate::session) async fn finish_rebuild(
             ).await?.is_empty() {
                 return Err(conflict("Execution view rebuilding requires the original Turn business metadata"));
             }
-            validate_replayed_fact(tx.as_mut(), &mapping, &fact).await?;
+            validate_replayed_fact(tx.as_mut(), &mapping, &fact, &digest).await?;
         } else if fact.cursor.offset <= current {
             return Err(conflict(
                 "Execution view rebuilding cannot reconstruct a missing product receipt",
@@ -252,7 +261,7 @@ pub(in crate::session) async fn finish_rebuild(
              SELECT 1 FROM worker_event_projection p JOIN worker_projection_rebuild_events r
              ON r.request_id=?3 AND r.worker_offset=p.worker_offset
              WHERE p.session_id=?1 AND p.history_generation=?2 AND p.product_event_seq=agent_events.event_seq
-               AND json_extract(r.fact_json,'$.event.sequence')=1
+               AND agent_events.sequence=1
          )",
         &[&session_id, &generation_text, request_id],
     ).await?;
@@ -271,7 +280,7 @@ pub(in crate::session) async fn finish_rebuild(
     .await?;
     let mut count = 0;
     after = 0;
-    while let Some((fact, mapping)) = next_fact(
+    while let Some(((fact, digest), mapping)) = next_fact(
         tx.as_mut(),
         request_id,
         &session_id,
@@ -330,7 +339,7 @@ pub(in crate::session) async fn finish_rebuild(
             metadata::project(tx.as_mut(), &fact, &record).await?;
         }
         if mapping.is_none() {
-            map_event(tx.as_mut(), &fact, &record, imported).await?;
+            map_event(tx.as_mut(), &fact, &record, imported, &digest).await?;
         }
         after = fact.cursor.offset;
         count += 1;
@@ -360,7 +369,7 @@ async fn next_fact(
     session_id: &str,
     generation: &str,
     after: i64,
-) -> TalosResult<Option<(AgentCommittedEvent, Option<talos_storage::Row>)>> {
+) -> TalosResult<Option<((AgentCommittedEvent, String), Option<talos_storage::Row>)>> {
     let rows = tx.query(
         "SELECT r.fact_json,p.* FROM worker_projection_rebuild_events r LEFT JOIN worker_event_projection p
          ON p.session_id=?1 AND p.history_generation=?2 AND p.worker_offset=r.worker_offset
@@ -370,9 +379,16 @@ async fn next_fact(
     let Some(row) = rows.into_iter().next() else {
         return Ok(None);
     };
-    let fact = row.json_col("fact_json", PROJECTION_LABEL)?;
+    let (fact, receipt): (AgentCommittedEvent, Option<(String, String)>) =
+        row.json_col("fact_json", PROJECTION_LABEL)?;
+    let digest = fingerprint(&fact)?;
+    let digest = match receipt {
+        Some((original, staged)) if staged == digest => original,
+        Some(_) => return Err(corrupt()),
+        None => digest,
+    };
     let mapping = row.get_i64("product_event_seq").is_some().then_some(row);
-    Ok(Some((fact, mapping)))
+    Ok(Some(((fact, digest), mapping)))
 }
 
 async fn restore_start(
@@ -381,9 +397,9 @@ async fn restore_start(
     saved: &talos_storage::Row,
 ) -> TalosResult<()> {
     tx.execute(
-        "UPDATE agent_events SET execution_capture_json=NULLIF(?,''),automation_origin_json=NULLIF(?,''),
+        "UPDATE agent_events SET automation_origin_json=NULLIF(?,''),
          automation_input_message_id=NULLIF(?,''),automation_accounted_tokens=?,automation_loop_decision_json=NULLIF(?,'') WHERE event_seq=?",
-        &[&saved.get_string("execution_capture_json").unwrap_or_default(), &saved.get_string("automation_origin_json").unwrap_or_default(),
+        &[&saved.get_string("automation_origin_json").unwrap_or_default(),
           &saved.get_string("automation_input_message_id").unwrap_or_default(), &saved.get_i64("automation_accounted_tokens").ok_or_else(corrupt)?.to_string(),
           &saved.get_string("automation_loop_decision_json").unwrap_or_default(), &event.event_seq.to_string()],
     ).await?;

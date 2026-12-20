@@ -17,6 +17,28 @@ impl talos_worker::agent::automation::AutomationSkillResolver for TestAutomation
     }
 }
 
+async fn queue_history(
+    service: &TurnService,
+    timeline: Arc<crate::TimelineEventService>,
+) -> crate::SessionHistoryService {
+    let session = service
+        .execution
+        .sessions
+        .load_record("s1")
+        .await
+        .unwrap()
+        .unwrap();
+    let scope = service
+        .execution
+        .sessions
+        .build_agent_session_context(&session)
+        .await
+        .unwrap();
+    let events = crate::TimelineSubscriptionService::new(timeline)
+        .for_session(&service.execution.coordinator, scope);
+    crate::SessionHistoryService::new(events.event_service().clone())
+}
+
 fn log_dispatch(path: &std::path::Path) -> tracing::Dispatch {
     tracing::Dispatch::new(
         tracing_subscriber::fmt()
@@ -84,7 +106,8 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
         }
         assert_eq!(delivered.as_ref(), Some(notice));
     }
-    let history = crate::SessionHistoryService::new(timeline.clone())
+    let history = queue_history(&service, timeline.clone())
+        .await
         .read("s1", None, None)
         .await
         .unwrap();
@@ -184,11 +207,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .unwrap()
         .next_cursor;
     *execution.hold_running_turn.lock().unwrap() = true;
-    let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
-    service
-        .recover_active_turn(test_session(), active)
-        .await
-        .unwrap();
+    service.reconcile_worker_events("s1").await.unwrap();
     // The fixture seeded a terminal receipt without an in-process invocation.
     // Recovery projects that fact. A new enqueue runs at the Worker itself.
     assert!(execution.stream_requests.lock().unwrap().is_empty());
@@ -325,13 +344,13 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
         queue.add("s1", test_user_input("next")).unwrap();
         let first = start_next_queued(&service).await.unwrap();
         wait_for_stream_requests(execution.as_ref(), 2).await;
-        let events = store
-            .list_agent_turn_events(&AgentTurnRef::new("s1", first.turn_id), 64)
+        let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+        let events = journal
+            .turn_events(&AgentTurnRef::new("s1", first.turn_id))
             .await
             .unwrap();
         let terminal = events
             .iter()
-            .map(|record| &record.event)
             .filter(|event| event.payload.is_terminal())
             .collect::<Vec<_>>();
         assert!(
@@ -341,7 +360,7 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
         );
         assert!(events
             .windows(2)
-            .all(|pair| pair[1].event.sequence == pair[0].event.sequence + 1));
+            .all(|pair| pair[1].sequence == pair[0].sequence + 1));
         assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
         drop(subscriber);
         drop(dispatch);
@@ -524,11 +543,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
         .scan_all(chrono::Utc::now().timestamp())
         .await
         .unwrap();
-    let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
-    service
-        .recover_active_turn(test_session(), active)
-        .await
-        .unwrap();
+    service.reconcile_worker_events("s1").await.unwrap();
     assert_eq!(
         automation
             .pending_settlements(Some("s1"))
@@ -629,7 +644,8 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
             .iter()
             .all(|fact| fact.record.event.identity.turn_id != first.turn_id));
 
-        let history = crate::SessionHistoryService::new(timeline.clone())
+        let history = queue_history(&service, timeline.clone())
+            .await
             .read("s1", None, None)
             .await
             .unwrap();

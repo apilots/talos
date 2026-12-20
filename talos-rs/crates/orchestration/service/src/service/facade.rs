@@ -102,7 +102,6 @@ pub struct TalosService {
     pub profile: ProfileService,
     turns: Arc<TurnService>,
     pub events: TimelineSubscriptionService,
-    history: SessionHistoryService,
     #[cfg(test)]
     message_queue: crate::SessionMessageQueueService,
     #[cfg(test)]
@@ -212,7 +211,6 @@ impl TalosService {
         )
         .with_managed_workers(nodes.clone())
         .shared();
-        let history = SessionHistoryService::new(event_service.clone());
         let access = ResourceAccessService::with_services(
             coordinator.clone(),
             sessions.clone(),
@@ -257,7 +255,6 @@ impl TalosService {
                 base_config.agent.kernel.timezone.clone(),
             ),
             events: TimelineSubscriptionService::new(event_service.clone()),
-            history,
             #[cfg(test)]
             message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
             #[cfg(test)]
@@ -297,7 +294,6 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
-        self.turns.preflight_projected_turn(&session).await?;
         let updated = self.access.patch_session(session, patch).await?;
         self.session_for_client(actor, self.sessions.session_info(&updated).await?)
             .await
@@ -355,6 +351,9 @@ impl TalosService {
         request: talos_types::SessionGetRequest,
     ) -> ServiceResult<SessionInfo> {
         let record = self.access.load_session(actor, &request.session_id).await?;
+        if self.sessions.supports_worker_execution(&record.id).await? {
+            self.sessions.ensure_session_source(&record).await?;
+        }
         let mut info = self.sessions.session_info(&record).await?;
         if request.include_agent_identity {
             info.agent_id = Some(record.agent_id);
@@ -402,22 +401,15 @@ impl TalosService {
         self.sessions.session_subagents(&root, request).await
     }
 
-    async fn prepare_history_read(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
-        let session = self.access.load_history_session(actor, session_id).await?;
-        if self.sessions.supports_worker_execution(&session.id).await? {
-            self.prepare_worker_timeline_read(&session).await?;
-        }
-        Ok(())
-    }
-
     pub async fn get_session_history(
         &self,
         actor: &Actor,
         request: talos_types::SessionHistoryRequest,
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        self.prepare_history_read(actor, &request.session_id)
+        let (_, events) = self
+            .prepare_history_read(actor, &request.session_id)
             .await?;
-        self.history
+        SessionHistoryService::new(events.event_service().clone())
             .read_sorted(
                 &request.session_id,
                 request.cursor.as_deref(),
@@ -432,8 +424,12 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        self.prepare_history_read(actor, session_id).await?;
-        self.events.read_active_turn(session_id).await
+        self.prepare_history_read(actor, session_id)
+            .await?
+            .1
+            .event_service()
+            .read_active_turn(session_id)
+            .await
     }
 
     async fn submit_start_turn(
@@ -594,9 +590,6 @@ impl TalosService {
         if patch == SessionPatch::default() {
             return Ok(session);
         }
-        if self.turns.session_owner().is_some() {
-            self.turns.recover_if_orphan(&session).await?;
-        }
         self.access.patch_session(session, patch).await
     }
 
@@ -724,7 +717,6 @@ impl TalosService {
     ) -> ServiceResult<SessionInfo> {
         let session = self.access.load_session(actor, session_id).await?;
         let ownership = self.turns.pin_session(session_id)?;
-        self.ensure_session_write_allowed(&session).await?;
         let operation_id = uuid::Uuid::new_v4().simple().to_string();
         self.turns
             .compact_session(
@@ -747,7 +739,6 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
-        self.ensure_session_write_allowed(&session).await?;
         let cursor = self.turns.prepare_session_destruction(&session).await?;
         self.access.clear_session(session, cursor).await
     }
@@ -760,25 +751,7 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
-        self.ensure_session_write_allowed(&session).await?;
         self.access.close_session(session).await
-    }
-
-    async fn ensure_session_write_allowed(&self, session: &SessionRecord) -> ServiceResult<()> {
-        self.turns.preflight_projected_turn(session).await?;
-        let session_id = &session.id;
-        if self
-            .turns
-            .canonical_active_turn(session_id)
-            .await?
-            .is_some()
-        {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ActiveTurnRunning,
-                format!("session `{session_id}` already has an active turn"),
-            ));
-        }
-        Ok(())
     }
 
     pub async fn submit_turn_input(

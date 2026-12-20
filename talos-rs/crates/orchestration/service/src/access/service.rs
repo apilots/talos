@@ -403,8 +403,7 @@ impl ResourceAccessService {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let expected_history_cursor = self.sessions.ensure_worker_idle(&session).await?;
-        let context = self.sessions.build_agent_session_context(&session).await?;
+        let (context, expected_history_cursor) = self.sessions.ensure_worker_idle(&session).await?;
         self.coordinator
             .close_session(context, expected_history_cursor)
             .await?;

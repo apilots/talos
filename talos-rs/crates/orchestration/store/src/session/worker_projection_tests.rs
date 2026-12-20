@@ -177,9 +177,12 @@ async fn terminal_settlement_is_recoverable_until_applied() {
         .is_none());
     let pending = s.pending_worker_settlements("session-1").await.unwrap();
     assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].usage, talos_types::TokenUsage::default());
+    assert!(s.storage.query("SELECT 1 FROM worker_event_projection WHERE settlement_json IS NOT NULL OR execution_model_json IS NOT NULL", &[]).await.unwrap().is_empty());
     s.complete_worker_settlement(&pending[0].cursor)
         .await
         .unwrap();
+    assert!(s.storage.query("SELECT 1 FROM worker_event_projection WHERE usage_json IS NOT NULL OR memory_usage_json IS NOT NULL OR registration_warning IS NOT NULL", &[]).await.unwrap().is_empty());
     s.project_worker_events(params(events)).await.unwrap();
     assert!(s
         .pending_worker_settlements("session-1")
@@ -303,7 +306,7 @@ async fn deleting_a_tree_preserves_a_descendants_pending_settlement() {
 }
 
 #[tokio::test]
-async fn terminal_trajectory_metadata_commits_with_cursor_and_replays_once() {
+async fn trajectory_metadata_stays_on_worker_during_projection_replay_and_rebuild() {
     use talos_agent_api::trajectory::{ClockRelation, ClockSegment, SessionHistorySupplement};
     let (s, _dir) = store().await;
     let mut events = admission();
@@ -338,22 +341,51 @@ async fn terminal_trajectory_metadata_commits_with_cursor_and_replays_once() {
     s.project_worker_events(params(events.clone()))
         .await
         .unwrap();
+    s.project_worker_events(params(events.clone()))
+        .await
+        .unwrap();
+    assert!(s
+        .read_session_inputs(std::slice::from_ref(&supplement.identity))
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(s
+        .read_terminal_history_supplement(&supplement.identity)
+        .await
+        .unwrap()
+        .is_none());
+    let id = s
+        .begin_worker_projection_rebuild(WorkerProjectionRebuildParams {
+            session_id: "session-1".into(),
+            execution_node_id: "embedded".into(),
+            history_generation: 0,
+        })
+        .await
+        .unwrap();
+    s.stage_worker_projection_rebuild(&id, params(events.clone()))
+        .await
+        .unwrap();
+    assert!(s.storage.query("SELECT 1 FROM worker_projection_rebuild_events WHERE fact_json LIKE '%execution-clock%' OR fact_json LIKE '%original%'", &[]).await.unwrap().is_empty());
+    // A stored receipt cannot make a modified staged event valid.
+    for (from, to) in [("turn-1", "tampered"), ("tampered", "turn-1")] {
+        let mut tx = s.storage.begin_transaction().await.unwrap();
+        tx.execute("UPDATE worker_projection_rebuild_events SET fact_json=replace(fact_json,?,?) WHERE request_id=? AND worker_offset=14", &[from, to, &id]).await.unwrap();
+        tx.commit().await.unwrap();
+        if to == "tampered" {
+            assert!(s.finish_worker_projection_rebuild(&id).await.is_err());
+        }
+    }
+    s.finish_worker_projection_rebuild(&id).await.unwrap();
     s.project_worker_events(params(events)).await.unwrap();
-    assert_eq!(
-        s.read_session_inputs(std::slice::from_ref(&supplement.identity))
-            .await
-            .unwrap(),
-        vec![(
-            supplement.identity.clone(),
-            supplement.session_inputs.clone()
-        )]
-    );
-    assert_eq!(
-        s.read_terminal_history_supplement(&supplement.identity)
-            .await
-            .unwrap(),
-        Some(supplement)
-    );
+    assert!(s
+        .storage
+        .query(
+            "SELECT 1 FROM agent_events WHERE execution_capture_json IS NOT NULL",
+            &[]
+        )
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         s.worker_event_cursor("session-1")
             .await
@@ -519,8 +551,11 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     assert_eq!(commit.cursor, events.last().unwrap().cursor);
     let pending = s.pending_worker_settlements("session-1").await.unwrap();
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].settlement, events[2].settlement.clone().unwrap());
-    assert_eq!(pending[0].command, Some(command));
+    let Some(AgentExecutionSettlement::WaitingForInput { metrics }) = &events[2].settlement else {
+        panic!()
+    };
+    assert_eq!(pending[0].usage, metrics.usage);
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM pragma_table_info('worker_event_projection') WHERE name='command_json'").fetch_one(db.pool()).await.unwrap(),0);
     assert_eq!(pending[0].execution_model, Some(model));
     let scalar_str = |sql| sqlx::query_scalar::<_, String>(sql).fetch_one(db.pool());
     let scalar_i64 = |sql| sqlx::query_scalar::<_, i64>(sql).fetch_one(db.pool());

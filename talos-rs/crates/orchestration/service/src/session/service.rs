@@ -32,7 +32,7 @@ pub(crate) struct SessionService {
     session_store: Arc<dyn SessionStore>,
     project_store: Arc<dyn ProjectStore>,
     base_config: Arc<RwLock<TalosConfig>>,
-    coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
+    pub(crate) coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     embedded_admin_auth: Option<Arc<dyn talos_auth::AuthService>>,
     managed_nodes: Option<crate::ProductNodeAccess>,
@@ -388,22 +388,6 @@ impl SessionService {
         })
     }
 
-    pub(crate) async fn read_execution_payload(
-        &self,
-        params: agent_protocol::AgentExecutionPayloadParams,
-    ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
-        self.coordinator.read_execution_payload(params).await
-    }
-
-    pub(crate) async fn ensure_worker_execution_session(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<()> {
-        self.session_store
-            .ensure_worker_execution_session(session_id)
-            .await
-    }
-
     pub(crate) async fn load_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
         self.session_store.get_session_record(session_id).await
     }
@@ -651,7 +635,8 @@ impl SessionService {
         mut record: SessionRecord,
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
-        let previous = record.clone();
+        let previous_conf = record.conf.clone();
+        let previous_directory = record.current_directory.clone();
         if patch.reset_permission_mode {
             if patch
                 .conf
@@ -709,16 +694,19 @@ impl SessionService {
             }
         }
         let changed =
-            previous.conf != record.conf || previous.current_directory != record.current_directory;
+            previous_conf != record.conf || previous_directory != record.current_directory;
         if changed {
+            self.ensure_execution_product_binding(&record).await?;
             self.refresh_worker_binding(&record).await?;
+        } else {
+            self.ensure_worker_idle(&record).await?;
         }
         let last_activity = chrono::Utc::now()
             .timestamp_millis()
             .try_into()
             .unwrap_or_default();
-        let result = self
-            .session_store
+        // A failed projection must never overwrite a committed Worker binding.
+        self.session_store
             .patch_session(PatchSessionParams {
                 session_id: record.id,
                 change: SessionRecordPatch::Settings {
@@ -728,13 +716,7 @@ impl SessionService {
                 },
                 last_activity,
             })
-            .await;
-        if changed && !matches!(result, Ok(Some(_))) {
-            if let Err(error) = self.refresh_worker_binding(&previous).await {
-                talos_logging::report_error(&error);
-            }
-        }
-        result
+            .await
     }
 
     pub(crate) async fn send_to_worker(

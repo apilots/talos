@@ -1,22 +1,10 @@
 //! Bounded-page scans of one Turn's canonical facts at a fixed durable tail.
 
-use talos_agent_api::{AgentEvent, AgentTurnRef};
+use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
 use talos_store::session::{AgentEventRecord, AgentExecutionStore};
 
 const TURN_EVENT_PAGE_SIZE: usize = 2048;
-
-/// Scan canonical events at the current Session tail without building wire objects.
-pub(crate) async fn scan_turn_events(
-    store: &dyn AgentExecutionStore,
-    identity: &AgentTurnRef,
-    mut visit: impl FnMut(AgentEvent) -> TalosResult<()> + Send,
-) -> TalosResult<()> {
-    let Some(tail) = store.agent_turn_tail(identity).await? else {
-        return Ok(());
-    };
-    scan_turn_events_through(store, identity, tail, |record| visit(record.event)).await
-}
 
 /// Visit complete Turn history without treating a page limit as a Turn limit.
 /// Callers retain only their required projection; this does not collect a transcript.
@@ -48,6 +36,47 @@ pub(super) async fn scan_turn_events_through(
             if at_tail {
                 return Ok(());
             }
+        }
+    }
+}
+
+impl super::TimelineEventService {
+    /// The retained position is only a seek hint. A new Turn may have no mapping yet.
+    pub(crate) async fn scan_history(
+        &self,
+        (coordinator, scope): (
+            &dyn talos_coordinator::AgentCoordinator,
+            &agent_protocol::AgentSessionContext,
+        ),
+        first: &AgentTurnRef,
+        sequence: u64,
+        mut visit: impl FnMut(agent_protocol::AgentCommittedEvent) -> TalosResult<bool> + Send,
+    ) -> TalosResult<bool> {
+        if first.session_id != scope.session_id {
+            return Err(TalosError::authorization_denied());
+        }
+        let mut after_cursor = self
+            .execution_store
+            .cursor_before_event(first, sequence)
+            .await?;
+        loop {
+            let page = coordinator
+                .read_session_events(agent_protocol::AgentSessionEventsParams {
+                    session: scope.clone(),
+                    after_cursor: after_cursor.clone(),
+                    limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+                })
+                .await?;
+            page.validate(&scope.session_id, after_cursor.as_ref())?;
+            for fact in page.events {
+                if visit(fact)? {
+                    return Ok(true);
+                }
+            }
+            if !page.has_more {
+                return Ok(false);
+            }
+            after_cursor = Some(page.next_cursor);
         }
     }
 }

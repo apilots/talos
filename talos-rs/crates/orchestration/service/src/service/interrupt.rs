@@ -1,7 +1,6 @@
 use super::TalosService;
 use crate::{Actor, ServiceResult};
 use talos_agent_api::{AgentInterruptOutcome, InterruptTurnRequest, InterruptTurnResponse};
-use talos_error::TalosError;
 
 impl TalosService {
     pub async fn cancel_active_turn(
@@ -15,17 +14,6 @@ impl TalosService {
             .ensure_execution_supported(&session.id)
             .await?;
 
-        if self
-            .turns
-            .canonical_active_turn(session_id)
-            .await?
-            .is_some_and(|active| active.identity.turn_id != turn_id)
-        {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                format!("active turn `{turn_id}` for session `{session_id}`"),
-            ));
-        }
         self.turns.interrupt_canonical_turn(&session, turn_id).await
     }
 

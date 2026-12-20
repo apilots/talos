@@ -20,17 +20,9 @@ impl TalosService {
         actor: &Actor,
         request: SubscribeTimelineRequest,
     ) -> ServiceResult<TimelineSubscription> {
-        let session = self
-            .access
-            .load_history_session(actor, &request.session_id)
+        let (session, events) = self
+            .prepare_history_read(actor, &request.session_id)
             .await?;
-        let worker = self
-            .sessions
-            .supports_worker_execution(&request.session_id)
-            .await?;
-        if worker {
-            self.prepare_worker_timeline_read(&session).await?;
-        }
         let after_event_id = parse_timeline_event_id(request.since_event_id)?;
         let command = TimelineSubscribeCommand {
             session_id: request.session_id,
@@ -46,10 +38,12 @@ impl TalosService {
                 talos_types::SessionTreeIdentity::Primary
             ) {
             let automation = match self.turns.automation.get() {
-                Some(route) if worker => Some(route.watch(session, self.turns.clone()).await),
+                Some(route) if events.event_service().source.is_some() => {
+                    Some(route.watch(session, self.turns.clone()).await)
+                }
                 _ => None,
             };
-            self.events
+            events
                 .subscribe_with_changes(
                     command,
                     self.turns.message_queue.subscribe_changed(),
@@ -57,44 +51,39 @@ impl TalosService {
                 )
                 .await?
         } else {
-            self.events.subscribe(command).await?
+            events.subscribe(command).await?
         };
         Ok(subscription)
     }
 
-    pub(super) async fn prepare_worker_timeline_read(
+    pub(super) async fn prepare_history_read(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> ServiceResult<(
+        talos_store::session::SessionRecord,
+        crate::timeline::TimelineSubscriptionService,
+    )> {
+        let session = self.access.load_history_session(actor, session_id).await?;
+        if !self.sessions.supports_worker_execution(&session.id).await? {
+            return Ok((session, self.events.clone()));
+        }
+        let scope = self.prepare_worker_timeline_read(&session).await?;
+        Ok((
+            session,
+            self.events.for_session(&self.sessions.coordinator, scope),
+        ))
+    }
+
+    async fn prepare_worker_timeline_read(
         &self,
         session: &talos_store::session::SessionRecord,
-    ) -> ServiceResult<()> {
+    ) -> ServiceResult<agent_protocol::AgentSessionContext> {
+        let _refresh_lease = self.turns.pin_session(&session.id)?;
+        self.sessions.ensure_session_source(session).await?;
+        let (scope, state) = self.turns.refresh_worker_state(session).await?;
         self.turns.select_automation_session(session).await;
         self.turns.select_session_for_scan(&session.id);
-        let _refresh_lease = if let Some(owner) = self.turns.session_owner() {
-            match owner.pin(&session.id) {
-                Ok(lease) => Some(lease),
-                Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => return Ok(()),
-                Err(error) => return Err(error),
-            }
-        } else {
-            None
-        };
-        if self
-            .sessions
-            .execution_node_permanently_removed(session)
-            .await?
-        {
-            return Ok(());
-        }
-        let state = match self.turns.refresh_worker_state(session).await {
-            Ok(state) => state,
-            Err(error)
-                if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
-                    || error.is_code(talos_error::ErrorCode::Timeout) =>
-            {
-                talos_logging::report_error(&error);
-                return Ok(());
-            }
-            Err(error) => return Err(error),
-        };
         if !self.turns.has_local_delivery(&session.id) {
             if state
                 .as_ref()
@@ -105,15 +94,7 @@ impl TalosService {
                 self.turns.settle_projected(&session.id);
             }
         }
-        if let Some(active) = self.turns.canonical_active_turn(&session.id).await? {
-            if state.as_ref().and_then(|s| s.active_turn.as_ref()) != Some(&active.identity)
-                && !self.turns.is_turn_execution_active(&active.identity)
-            {
-                // The Worker and its projection may have advanced between reads.
-                self.turns.observe_active_turn(session).await?;
-            }
-        }
-        Ok(())
+        Ok(scope)
     }
 
     pub async fn recover_timeline(
@@ -121,19 +102,11 @@ impl TalosService {
         actor: &Actor,
         request: RecoverTimelineRequest,
     ) -> ServiceResult<talos_agent_api::RecoverTimelineResponse> {
-        let session = self
-            .access
-            .load_history_session(actor, &request.session_id)
+        let (_, events) = self
+            .prepare_history_read(actor, &request.session_id)
             .await?;
-        if self
-            .sessions
-            .supports_worker_execution(&request.session_id)
-            .await?
-        {
-            self.prepare_worker_timeline_read(&session).await?;
-        }
         let after_event_id = parse_timeline_event_id(request.after_event_id)?;
-        self.events
+        events
             .recover_timeline(
                 &request.session_id,
                 after_event_id.as_ref(),

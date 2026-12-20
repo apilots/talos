@@ -62,8 +62,13 @@ async fn unresponsive_worker_verification_or_cleanup_cannot_hang_or_delete_the_s
 }
 
 #[tokio::test]
-async fn worker_reported_active_turn_rejects_deletion_with_records_preserved() {
+async fn worker_reported_active_turn_rejects_clear_and_deletion_with_records_preserved() {
     let (service, store) = deletion_fixture(TestAgentExecutionMode::WorkerStateActive).await;
+    let error = service
+        .clear_session(&Actor::regular("member-user"), "delete-target")
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ActiveTurnRunning));
     let error = service
         .delete_session(&Actor::regular("member-user"), "delete-target")
         .await
@@ -80,9 +85,10 @@ async fn worker_reported_active_turn_rejects_deletion_with_records_preserved() {
 }
 
 #[tokio::test]
-async fn locally_known_parent_or_child_activity_rejects_deletion_before_worker_verification() {
+async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verification() {
     for active_child in [false, true] {
-        let (service, store) = deletion_fixture(TestAgentExecutionMode::WorkerStateBlocked).await;
+        let (service, store) =
+            deletion_fixture(TestAgentExecutionMode::WorkerStateUnavailable).await;
         let active_session = if active_child {
             let mut child = store
                 .get_session_record("delete-target")
@@ -116,17 +122,11 @@ async fn locally_known_parent_or_child_activity_rejects_deletion_before_worker_v
         )
         .unwrap();
         crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
-        let error = tokio::time::timeout(
-            Duration::from_secs(1),
-            service.delete_session(&Actor::regular("member-user"), "delete-target"),
-        )
-        .await
-        .expect("known activity must reject without waiting for Worker")
-        .unwrap_err();
-        assert_eq!(
-            error.error_code(),
-            talos_error::ErrorCode::ActiveTurnRunning
-        );
+        let error = service
+            .delete_session(&Actor::regular("member-user"), "delete-target")
+            .await
+            .unwrap_err();
+        assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
         assert!(store
             .get_session_record("delete-target")
             .await

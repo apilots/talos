@@ -89,8 +89,14 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
         .unwrap()
         .is::<std::io::Error>());
     let recovery = service
-        .events
-        .recover_timeline("compact-failed", None, 16)
+        .recover_timeline(
+            &actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: "compact-failed".into(),
+                after_event_id: None,
+                replay_limit: Some(16),
+            },
+        )
         .await
         .unwrap();
     assert!(matches!(
@@ -205,8 +211,14 @@ async fn explicit_compaction_persists_one_canonical_lifecycle() {
     assert_eq!(session.message_count, 0);
 
     let recovery = service
-        .events
-        .recover_timeline("session-compact-events", None, 16)
+        .recover_timeline(
+            &actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: "session-compact-events".into(),
+                after_event_id: None,
+                replay_limit: Some(16),
+            },
+        )
         .await
         .expect("compaction timeline should be recoverable");
     let events = recovery.replay.events;

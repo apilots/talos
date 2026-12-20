@@ -12,7 +12,6 @@ pub use cursor::TimelineEventId;
 pub use event_log::TimelineEventService;
 pub use subscription::TimelineSubscriptionService;
 pub use talos_agent_api::TimelineCursorStatus;
-pub(crate) use turn_events::scan_turn_events;
 pub use types::{
     TimelineEventStream, TimelineSubscribeCommand, TimelineSubscription,
     TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,

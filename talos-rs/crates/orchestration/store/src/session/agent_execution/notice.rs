@@ -172,7 +172,7 @@ pub(super) async fn append_settlement_warning(
          SELECT e.session_id,e.turn_id,NULL,e.occurred_at,?4,?5,e.history_generation,p.worker_offset
          FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq
          WHERE p.session_id=?1 AND p.history_generation=?2 AND p.worker_offset=?3
-           AND p.settlement_applied_at IS NULL AND p.settlement_json <> 'null'
+           AND p.settlement_applied_at IS NULL AND p.settlement_kind IS NOT NULL
          ON CONFLICT(session_id,history_generation,settlement_worker_offset,payload_json)
            WHERE settlement_worker_offset IS NOT NULL DO NOTHING
          RETURNING {VISIBLE_EVENT_COLUMNS}"
@@ -210,7 +210,7 @@ pub(super) async fn complete_worker_settlement(
         "SELECT e.turn_id FROM worker_event_projection p
          JOIN visible_agent_events e ON e.event_seq=p.product_event_seq
          JOIN sessions s ON s.session_key=p.session_id AND s.history_generation=p.history_generation
-         WHERE p.session_id=? AND p.history_generation=? AND p.worker_offset=? AND p.settlement_json <> 'null'",
+         WHERE p.session_id=? AND p.history_generation=? AND p.worker_offset=? AND p.settlement_kind IS NOT NULL",
         &[&cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string()],
     ).await?;
     let receipt = receipt.first().ok_or_else(|| {
@@ -227,9 +227,9 @@ pub(super) async fn complete_worker_settlement(
     }
     let now = chrono::Utc::now().timestamp().to_string();
     let claimed = transaction.query(
-        "UPDATE worker_event_projection SET settlement_applied_at=?1
+        "UPDATE worker_event_projection SET usage_json=NULL,memory_usage_json=NULL,registration_warning=NULL,settlement_applied_at=?1
          WHERE session_id=?2 AND history_generation=?3 AND worker_offset=?4
-           AND settlement_json <> 'null' AND settlement_applied_at IS NULL
+           AND settlement_kind IS NOT NULL AND settlement_applied_at IS NULL
            AND history_generation=(SELECT history_generation FROM sessions WHERE session_key=?2)
            AND EXISTS (SELECT 1 FROM visible_agent_events e WHERE e.event_seq=product_event_seq AND e.session_id=?2 AND e.turn_id=?5)
          RETURNING product_event_seq",

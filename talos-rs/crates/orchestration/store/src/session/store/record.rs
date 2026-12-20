@@ -144,7 +144,9 @@ impl DatabaseSessionStore {
                 let active = if row.get_string("local_session_id").is_some() {
                     true
                 } else if let Some(raw) = row.get_string("payload_json") {
-                    !decode_json::<AgentEventPayload>(&raw, "Session activity fact")?.is_terminal()
+                    raw == "null"
+                        || !decode_json::<AgentEventPayload>(&raw, "Session activity fact")?
+                            .is_terminal()
                 } else {
                     false
                 };

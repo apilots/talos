@@ -57,3 +57,25 @@ async fn timeline_recovery_does_not_settle_this_process_admission() {
     release.notify_one();
     start.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn unavailable_worker_cannot_serve_projected_timeline_or_active_turn() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateUnavailable).await;
+    let actor = Actor::regular("member-user");
+    let id = "offline-history";
+    service.create_http_session(&actor, id).await.unwrap();
+    let error = service.get_active_turn(&actor, id).await.unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    let error = service
+        .recover_timeline(
+            &actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: id.into(),
+                after_event_id: None,
+                replay_limit: Some(32),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+}

@@ -242,7 +242,7 @@ async fn progress_projection_requires_the_exact_source_facts() {
     assert_eq!(commit.active_turn.as_ref().unwrap().last_event_seq, 3);
     assert_eq!(
         store
-            .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
+            .timeline_positions(Some("session-1"), 0, 10)
             .await
             .unwrap()
             .len(),
@@ -294,7 +294,7 @@ async fn progress_batch_rejects_gaps_atomically_and_preserves_input_admission_or
     assert_eq!(input.events.first().unwrap().event.sequence, 5);
     assert_eq!(
         store
-            .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
+            .timeline_positions(Some("session-1"), 0, 10)
             .await
             .unwrap()
             .len(),
@@ -466,18 +466,10 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
                 .await
                 .unwrap()
                 .map(|record| record.event.payload),
-            store
-                .get_agent_terminal_event_by_initial_message("session-1", "message-1")
-                .await
-                .unwrap()
-                .map(|record| record.event.payload),
             store.get_agent_active_turn("session-1").await.unwrap(),
         ),
         (
             4,
-            Some(AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            })),
             Some(AgentEventPayload::TurnCompleted(AgentTurnCompleted {
                 stop_reason: AgentStopReason::EndTurn,
             })),
@@ -647,32 +639,20 @@ async fn session_clear_hides_history_retains_pending_facts_and_resets_summary() 
 }
 
 #[tokio::test]
-async fn session_clear_rejects_an_active_turn_without_changing_canonical_facts() {
-    let original = session_record();
-    let store = store_with_record(original.clone()).await;
-    let admission = store.admit_turn().await;
-
-    let error = store
-        .clear_session_history("session-1", 200)
+async fn confirmed_clear_removes_stale_activity_with_the_old_generation() {
+    let store = store().await;
+    store.admit_turn().await;
+    assert!(store.clear_session_history("session-1", 200).await.unwrap());
+    assert!(store
+        .get_agent_active_turn("session-1")
         .await
-        .unwrap_err();
-
-    assert!(error.is_code(talos_error::ErrorCode::ActiveTurnRunning));
-    assert_eq!(
-        store.get_session_record("session-1").await.unwrap(),
-        Some(original)
-    );
-    assert_eq!(
-        store
-            .list_agent_events_after("session-1", None, 10)
-            .await
-            .unwrap(),
-        admission.events
-    );
-    assert_eq!(
-        store.get_agent_active_turn("session-1").await.unwrap(),
-        admission.active_turn
-    );
+        .unwrap()
+        .is_none());
+    assert!(store
+        .list_agent_events_after("session-1", None, 10)
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

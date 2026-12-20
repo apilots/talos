@@ -36,7 +36,25 @@ pub(crate) async fn write_event(
     event: &AgentEvent,
     position: Option<PreservedEventPosition>,
 ) -> TalosResult<AgentEventRecord> {
-    let payload_json = encode_json(&event.payload, "Agent event")?;
+    let payload_json = match &event.payload {
+        AgentEventPayload::MetricsUpdated(_)
+        | AgentEventPayload::MessageBlockStarted(_)
+        | AgentEventPayload::MessageBlockDelta(_)
+        | AgentEventPayload::MessageBlockCompleted(_)
+        | AgentEventPayload::MessageSnapshot(_) => "null".into(),
+        AgentEventPayload::MessageStarted(_) => "null".into(),
+        AgentEventPayload::MessageCompleted(message)
+            if message.role != talos_agent_api::AgentMessageRole::User =>
+        {
+            "null".into()
+        }
+        AgentEventPayload::MessageCompleted(_) => {
+            let mut admission = event.clone();
+            super::super::worker_projection::discard_message_blocks(&mut admission);
+            encode_json(&admission.payload, "Agent event")?
+        }
+        _ => encode_json(&event.payload, "Agent event")?,
+    };
     let sequence = event.sequence.to_string();
     let occurred_at = event.occurred_at.to_string();
     let persisted_at_param = position
@@ -45,18 +63,16 @@ pub(crate) async fn write_event(
             |position| position.persisted_at,
         )
         .to_string();
-    let sql = format!(
-        "INSERT INTO agent_events (
+    let sql = "INSERT INTO agent_events (
             event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json,
             history_generation
         )
         VALUES (NULLIF(?1, ''), ?2, ?3, ?4, ?5, ?6, ?7,
                 COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?2), 0))
-        RETURNING {VISIBLE_EVENT_COLUMNS}"
-    );
+        RETURNING event_seq,persisted_at";
     let row = transaction
         .query_opt(
-            &sql,
+            sql,
             &[
                 &position
                     .map(|position| position.event_seq.to_string())
@@ -71,7 +87,11 @@ pub(crate) async fn write_event(
         )
         .await?
         .ok_or_else(|| TalosError::internal("Agent event insert returned no record"))?;
-    parse_event_record(&row)
+    Ok(AgentEventRecord {
+        event_seq: row.req_i64("event_seq", ERR_EXECUTION_RECORD)?,
+        persisted_at: row.req_i64("persisted_at", ERR_EXECUTION_RECORD)?,
+        event: event.clone(),
+    })
 }
 
 pub(super) const ACTIVE_TURN_QUERY: &str = "

@@ -214,7 +214,7 @@ pub(crate) async fn commit_test_running_turn(
             .unwrap();
     }
     store
-        .project_test_events(TestWorkerEvents::new(canonical_user_admission(
+        .seed_legacy_events(TestWorkerEvents::new(canonical_user_admission(
             identity, message, 1, true,
         )))
         .await
@@ -350,6 +350,7 @@ pub(crate) async fn with_environment(
                 std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
+            .with_execution_history(store.clone())
             .with_worktrees(std::sync::Arc::new(
                 talos_worker::workspace::WorkerWorktreeService::new(
                     store,

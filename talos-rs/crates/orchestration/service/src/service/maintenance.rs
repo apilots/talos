@@ -18,9 +18,7 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
-        self.sessions
-            .ensure_worker_execution_session(session_id)
-            .await?;
+        self.sessions.ensure_execution_supported(session_id).await?;
         self.sessions
             .ensure_execution_product_binding(&session)
             .await?;
@@ -28,8 +26,8 @@ impl TalosService {
         self.get_session(actor, session_id).await
     }
 
-    /// Qualify idle maintenance before waking a managed Worker and retain activity
-    /// through execution and product settlement. Dispatch honors manual-stop intent.
+    /// Exclude local admissions before wake, then verify idleness on the owning Worker.
+    /// Retain activity through settlement and respect manual-stop intent.
     /// Resolve the saved Workspace and namespace through that Worker before the
     /// operation; product-host filesystem configuration never supplies execution paths.
     pub async fn run_idle_worker_maintenance<T, F, Fut>(
@@ -43,9 +41,7 @@ impl TalosService {
     {
         self.turns
             .run_when_session_idle(session_id, || async {
-                self.sessions
-                    .ensure_worker_execution_session(session_id)
-                    .await?;
+                self.sessions.ensure_execution_supported(session_id).await?;
                 let session = self
                     .sessions
                     .load_record(session_id)
@@ -60,9 +56,7 @@ impl TalosService {
                     .nodes
                     .acquire_managed_dispatch(&session.user_id, &session.execution_node_id)
                     .await?;
-                self.sessions
-                    .ensure_worker_execution_session(session_id)
-                    .await?;
+                self.sessions.ensure_execution_supported(session_id).await?;
                 let current = self
                     .sessions
                     .load_record(session_id)
@@ -83,24 +77,20 @@ impl TalosService {
                         "Dream Memory Session binding changed while waiting for its Worker.",
                     ));
                 }
-                if self
-                    .turns
-                    .canonical_active_turn(session_id)
-                    .await?
-                    .is_some()
-                {
-                    return Err(TalosError::new(
-                        talos_error::ErrorCode::ActiveTurnRunning,
-                        "Dream Memory requires an idle Session.",
-                    ));
-                }
-                let context = self.sessions.build_agent_session_context(&current).await?;
+                let context = match self.sessions.ensure_worker_idle(&current).await {
+                    Ok((context, _)) => context,
+                    Err(error) if error.is_code(talos_error::ErrorCode::ActiveTurnRunning) => {
+                        return Ok(None)
+                    }
+                    Err(error) => return Err(error),
+                };
                 let result = operation(context).await;
                 self.nodes
                     .record_managed_activity(&session.execution_node_id)
                     .await?;
-                result
+                result.map(Some)
             })
             .await
+            .map(Option::flatten)
     }
 }

@@ -14,9 +14,9 @@ mod types;
 mod scope_tests;
 
 pub use agent_execution::{
-    AgentActiveTurnRecord, AgentCancellationAdmission, AgentEventRecord, AgentExecutionStore,
-    CommandLease, CommandRelease, CommandReservation, IdempotencyRecord, IdempotencyReservation,
-    IdempotentCommand, TimelineEventRecord,
+    AgentActiveTurnRecord, AgentEventRecord, AgentExecutionStore, CommandLease, CommandRelease,
+    CommandReservation, IdempotencyRecord, IdempotencyReservation, IdempotentCommand,
+    TimelineEventRecord,
 };
 pub use store::{DatabaseSessionStore, SessionStore};
 pub use types::{

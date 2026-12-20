@@ -142,8 +142,8 @@ impl TurnService {
             .is_empty())
     }
 
-    /// The caller holds admission for this Session through projection and settlement.
     pub(crate) async fn reconcile_worker_events(&self, session_id: &str) -> TalosResult<()> {
+        let _ownership = self.pin_session(session_id)?;
         let Some(record) = self.execution.sessions.load_record(session_id).await? else {
             return Ok(());
         };
@@ -156,7 +156,10 @@ impl TurnService {
     pub(crate) async fn refresh_worker_state(
         &self,
         record: &SessionRecord,
-    ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
+    ) -> TalosResult<(
+        agent_protocol::AgentSessionContext,
+        Option<agent_protocol::SessionExecutionState>,
+    )> {
         self.execution
             .sessions
             .ensure_execution_supported(&record.id)
@@ -172,7 +175,7 @@ impl TurnService {
             .read_session_execution_state(context.clone())
             .await?;
         self.execution.project_worker(&context).await?;
-        Ok(state)
+        Ok((context, state))
     }
 
     pub(crate) async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
@@ -209,12 +212,6 @@ impl TurnService {
             if fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Compaction {
                 self.record_worker_compaction_usage(&session, &fact).await?;
             } else {
-                let metrics = match &fact.settlement {
-                    agent_protocol::AgentExecutionSettlement::WaitingForInput {
-                        metrics, ..
-                    }
-                    | agent_protocol::AgentExecutionSettlement::Finished { metrics, .. } => metrics,
-                };
                 if fact.execution_model.is_none()
                     && session
                         .conf
@@ -226,11 +223,9 @@ impl TurnService {
                         "Worker normal Turn is missing its admitted model selection.",
                     ));
                 }
-                let profile_result = self
-                    .record_profile_turn_usage(&session, &fact, metrics)
-                    .await;
+                let profile_result = self.record_profile_turn_usage(&session, &fact).await;
                 let memory_result = self
-                    .record_worker_memory_usage(&session, &fact.settlement)
+                    .record_worker_memory_usage(&session, &fact.memory_usage)
                     .await;
                 let title_result = self.generate_worker_title(&session, &fact).await;
                 let finish_result = self.finish_turn(&session, &fact).await;
@@ -285,12 +280,11 @@ impl TurnService {
         session: &SessionRecord,
         fact: &talos_store::session::WorkerSettlementRecord,
     ) -> TalosResult<()> {
-        let agent_protocol::AgentExecutionSettlement::Finished { metrics, .. } = &fact.settlement
-        else {
+        if !fact.record.event.payload.is_terminal() {
             return Err(TalosError::internal(
                 "Compaction cannot wait for user input.",
             ));
-        };
+        }
         let Some(model_ref) = &fact.execution_model else {
             return Ok(());
         };
@@ -308,8 +302,8 @@ impl TurnService {
                 ),
                 kind: ModelUsageKind::Compact,
                 model_ref: model_ref.clone(),
-                usage: metrics.usage.clone(),
-                usage_available: metrics.usage.is_available(),
+                usage: fact.usage.clone(),
+                usage_available: fact.usage.is_available(),
                 timezone: timezone_name,
                 completed_at_ms: completed_at.timestamp_millis(),
                 usage_date: completed_at
@@ -324,12 +318,8 @@ impl TurnService {
     async fn record_worker_memory_usage(
         &self,
         session: &SessionRecord,
-        settlement: &agent_protocol::AgentExecutionSettlement,
+        memory_usage: &[agent_protocol::AgentMemoryModelUsage],
     ) -> TalosResult<()> {
-        let agent_protocol::AgentExecutionSettlement::Finished { memory_usage, .. } = settlement
-        else {
-            return Ok(());
-        };
         for call in memory_usage {
             let completed_at_ms = call.completed_at.checked_mul(1_000).ok_or_else(|| {
                 TalosError::internal("Worker Memory usage timestamp exceeds supported range.")
@@ -363,7 +353,6 @@ impl TurnService {
         &self,
         session: &SessionRecord,
         fact: &talos_store::session::WorkerSettlementRecord,
-        metrics: &AgentRunMetrics,
     ) -> TalosResult<()> {
         // A Provider can manage its own model without reporting its identity.
         // Keep Session metrics, but never attribute them to a guessed model.
@@ -384,7 +373,7 @@ impl TurnService {
             TalosError::internal("Profile usage timestamp exceeds the supported range.")
                 .context(event.occurred_at)
         })?;
-        if metrics.usage == talos_types::TokenUsage::default()
+        if fact.usage == talos_types::TokenUsage::default()
             && matches!(
                 event.payload,
                 CanonicalAgentEventPayload::WaitingForInput(_)
@@ -412,8 +401,8 @@ impl TurnService {
                     fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
                 ),
                 model_ref: model_ref.clone(),
-                usage: metrics.usage.clone(),
-                usage_available: metrics.usage.is_available(),
+                usage: fact.usage.clone(),
+                usage_available: fact.usage.is_available(),
                 stop_reason,
                 timezone: timezone_name.clone(),
                 completed_at_ms,
@@ -444,11 +433,7 @@ impl TurnService {
                 .discard_turn_usage(&event.identity.session_id, &event.identity.turn_id)
                 .await?;
         }
-        let agent_protocol::AgentExecutionSettlement::Finished {
-            missing_registration: Some(mode),
-            ..
-        } = &fact.settlement
-        else {
+        let Some(mode) = fact.registration_warning else {
             return Ok(None);
         };
         Ok(Some(TalosError::new(

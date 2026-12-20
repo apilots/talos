@@ -147,7 +147,19 @@ impl WorkerExecution {
                     .active_turn
                     .is_some()
                     || state.dispatching.load(std::sync::atomic::Ordering::Acquire) > 0;
+                let waiting_for_input = match &worker.execution_store {
+                    Some(store) if active => {
+                        store
+                            .active_turn_state(&id)
+                            .await?
+                            .is_some_and(|(_, state)| {
+                                state == talos_agent_api::ActiveTurnState::WaitingForInput
+                            })
+                    }
+                    _ => false,
+                };
                 Ok(QueueReply {
+                    waiting_for_input,
                     queue,
                     started,
                     revision,

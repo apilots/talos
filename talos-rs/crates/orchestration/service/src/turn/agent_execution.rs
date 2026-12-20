@@ -2,16 +2,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use agent_protocol::{
-    AgentAdmissionPermit, AgentContext, AgentInputParams, AgentRunExecution, AgentRunParams,
-    AgentRunSettlement,
+    AgentContext, AgentInputParams, AgentRunExecution, AgentRunParams, AgentRunSettlement,
 };
-use talos_agent_api::{
-    AgentEventPayload, AgentMessage, AgentMessageBlockContent, AgentTurnRef, AgentUserContent,
-};
+use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::{AgentExecutionStore, CommandLease};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 
 use crate::timeline::TimelineEventService;
 
@@ -25,7 +22,6 @@ struct ActiveTimelineStream {
     admitted_through: u64,
     identity: AgentTurnRef,
     session: agent_protocol::AgentSessionContext,
-    input_tx: mpsc::Sender<RunningInputCommit>,
     terminal_commit_tx: watch::Sender<bool>,
 }
 
@@ -67,23 +63,6 @@ impl Drop for SessionMaintenanceGuard {
     }
 }
 
-struct RunningInputCommit {
-    permit: AgentAdmissionPermit,
-
-    result_tx: oneshot::Sender<TalosResult<()>>,
-}
-
-enum ExecutionPurpose {
-    Turn,
-    Compaction,
-}
-
-impl ExecutionPurpose {
-    fn is_compaction(&self) -> bool {
-        matches!(self, Self::Compaction)
-    }
-}
-
 /// Product execution projection driver. The Worker commits execution facts
 /// before admission returns; this driver materializes them for product policy.
 #[derive(Clone)]
@@ -91,7 +70,7 @@ pub(crate) struct AgentExecutionDriver {
     // Shared only with the sibling turn policy; assembly owns their identity.
     pub(super) coordinator: Arc<dyn AgentCoordinator>,
     pub(super) execution_store: Arc<dyn AgentExecutionStore>,
-    event_service: Arc<TimelineEventService>,
+    pub(super) event_service: Arc<TimelineEventService>,
     pub(super) sessions: Arc<crate::session::SessionService>,
     active: Arc<Mutex<HashMap<String, LiveExecution>>>,
     delivery_tasks: tokio_util::task::TaskTracker,
@@ -222,6 +201,7 @@ impl AgentExecutionDriver {
     pub(crate) async fn start(
         &self,
         identity: AgentTurnRef,
+        execution_node_id: &str,
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
         command: Option<CommandLease>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
@@ -234,12 +214,6 @@ impl AgentExecutionDriver {
             }
         };
         params.command = command.as_ref().map(command_identity);
-        if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
-            self.remove_live_execution(&identity);
-            return Err(TalosError::internal(
-                "fresh Agent execution requires a start intent",
-            ));
-        }
         let scope = params.context.session.clone();
         let execution = match self.coordinator.start(params).await {
             Ok(execution) => execution,
@@ -248,14 +222,18 @@ impl AgentExecutionDriver {
                 return Err(error);
             }
         };
-        self.ingest_admission(identity, execution, scope, ExecutionPurpose::Turn)
+        self.ingest_admission(identity, execution_node_id, execution, scope)
             .await
     }
 
     /// Run one Provider Session maintenance operation through the canonical
     /// Service commit and publication path. The outer result is delivery;
     /// a delivered terminal failure still needs product settlement.
-    pub(crate) async fn compact(&self, context: AgentContext) -> TalosResult<TalosResult<()>> {
+    pub(crate) async fn compact(
+        &self,
+        execution_node_id: &str,
+        context: AgentContext,
+    ) -> TalosResult<TalosResult<()>> {
         let identity = context.identity();
         self.begin_admission(identity.clone()).await?;
         let execution = match self.coordinator.compact_session(context.clone()).await {
@@ -274,9 +252,9 @@ impl AgentExecutionDriver {
         let completion = self
             .ingest_admission(
                 identity,
+                execution_node_id,
                 execution,
                 context.session.clone(),
-                ExecutionPurpose::Compaction,
             )
             .await?;
         let settlement = completion.await.map_err(|error| {
@@ -294,8 +272,9 @@ impl AgentExecutionDriver {
                     "Agent compaction settled with a nonterminal event",
                 )),
             },
-            AgentRunSettlement::WaitingForInput { .. } => Err(TalosError::internal(
-                "Agent compaction cannot wait for input",
+            AgentRunSettlement::WaitingForInput { .. } => Err(TalosError::new(
+                ErrorCode::ContextCompactionFailed,
+                "Agent compaction cannot wait for User input.",
             )),
         }
     }
@@ -318,6 +297,7 @@ impl AgentExecutionDriver {
             })
     }
 
+    #[cfg(test)]
     pub(crate) fn has_active_turn(&self, identity: &AgentTurnRef) -> bool {
         self.active
             .lock()
@@ -341,101 +321,25 @@ impl AgentExecutionDriver {
         }
     }
 
-    /// Persist and schedule delivery of one direct running input.
+    /// The Worker checks the exact running Turn for both autonomous and client starts.
     pub(crate) async fn admit_running_input(
         &self,
+        session: &talos_store::session::SessionRecord,
         params: AgentInputParams,
-        command: Option<CommandLease>,
     ) -> TalosResult<()> {
         self.ensure_accepting()?;
+        let scope = self.sessions.build_agent_session_context(session).await?;
         let identity = params.identity.clone();
-        let active = self
-            .active
-            .lock()
-            .expect("active Timeline stream lock")
-            .get(&identity.session_id)
-            .and_then(|execution| match execution {
-                LiveExecution::Running(active) if active.identity == identity => {
-                    Some((**active).clone())
-                }
-                LiveExecution::Admitting(_)
-                | LiveExecution::Running(_)
-                | LiveExecution::Maintenance { .. } => None,
-            });
-        let mut params = params;
-        params.command = command.as_ref().map(command_identity);
-        let admission = self.coordinator.submit_input(params).await?;
-        let Some(active) = active else {
-            // Autonomous Turns have a Worker journal, but no product Start stream.
-            // SubmitInput has already checked the exact running identity.
-            admission.permit.consume().await?;
-            if let Some(session) = self.sessions.load_record(&identity.session_id).await? {
-                let scope = self.sessions.build_agent_session_context(&session).await?;
-                if let Err(error) = self.project_worker(&scope).await {
-                    self.report_warning(&identity, error).await;
-                }
-            }
-            return Ok(());
-        };
-        let (result_tx, result_rx) = oneshot::channel();
-        active
-            .input_tx
-            .send(RunningInputCommit {
-                permit: admission.permit,
-
-                result_tx,
-            })
-            .await
-            .map_err(|_| {
-                TalosError::new(
-                    ErrorCode::Conflict,
-                    "Agent Turn ended before input admission could be committed",
-                )
-            })?;
-        result_rx.await.map_err(|_| {
-            TalosError::new(
-                ErrorCode::Conflict,
-                "Agent Turn ended while input admission was being committed",
-            )
-        })??;
+        self.coordinator
+            .submit_input(params)
+            .await?
+            .permit
+            .consume()
+            .await?;
+        if let Err(error) = self.project_worker(&scope).await {
+            self.report_warning(&identity, error).await;
+        }
         Ok(())
-    }
-
-    pub(crate) async fn resume_waiting_input(
-        &self,
-        context: AgentContext,
-        input: AgentMessage,
-        command: Option<CommandLease>,
-    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        let identity = context.identity();
-        user_action_response(&input).ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::InvalidRequest,
-                "waiting Agent continuation requires one UserAction response",
-            )
-        })?;
-        self.begin_admission(identity.clone()).await?;
-        let execution = match self
-            .coordinator
-            .start(AgentRunParams {
-                session_input: None,
-                subagent_limit: None,
-                command: command.as_ref().map(command_identity),
-                automation_origin: None,
-                context: context.clone(),
-                input,
-                intent: agent_protocol::AgentRunIntent::RespondUserAction,
-            })
-            .await
-        {
-            Ok(execution) => execution,
-            Err(error) => {
-                self.remove_live_execution(&identity);
-                return Err(error);
-            }
-        };
-        self.ingest_admission(identity, execution, context.session, ExecutionPurpose::Turn)
-            .await
     }
 
     async fn begin_admission(&self, identity: AgentTurnRef) -> TalosResult<()> {
@@ -446,18 +350,23 @@ impl AgentExecutionDriver {
             .expect("active Timeline stream lock")
             .get(&identity.session_id)
             .and_then(|execution| match execution {
-                LiveExecution::Running(stream) => Some(stream.identity.clone()),
+                LiveExecution::Running(stream) => {
+                    Some((stream.identity.clone(), stream.session.clone()))
+                }
                 _ => None,
             });
-        if let Some(previous) = previous {
+        if let Some((previous, session)) = previous {
             if self
-                .execution_store
-                .get_latest_agent_terminal_event(&identity.session_id)
+                .coordinator
+                .read_session_execution_state(session)
                 .await?
-                .is_some_and(|record| record.event.identity == previous)
+                .is_some_and(|state| {
+                    state.handoff_ready
+                        && state.active_turn.is_none()
+                        && state.history_cursor.completed_turn_id.as_deref()
+                            == Some(&previous.turn_id)
+                })
             {
-                // A projected Worker terminal proves execution exited even while product
-                // title/usage side effects are still completing on the previous writer.
                 self.remove_live_execution(&previous);
             }
         }
@@ -531,20 +440,6 @@ impl AgentExecutionDriver {
             active.remove(&identity.session_id);
         }
     }
-}
-
-fn user_action_response(input: &AgentMessage) -> Option<(&str, &talos_types::UserActionResponse)> {
-    if input.blocks.len() != 1 {
-        return None;
-    }
-    let AgentMessageBlockContent::UserContent(AgentUserContent::UserActionResponse {
-        action_id,
-        response,
-    }) = &input.blocks[0].content
-    else {
-        return None;
-    };
-    Some((action_id, response))
 }
 
 pub(super) fn command_identity(lease: &CommandLease) -> agent_protocol::AgentCommandIdentity {

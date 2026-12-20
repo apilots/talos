@@ -1,7 +1,7 @@
 //! One product ingestion path for both live delivery and cursor recovery.
 use super::AgentExecutionDriver;
-use agent_protocol::{AgentExecutionSettlement, AgentSessionContext, AgentSessionEventsParams};
-use talos_agent_api::{AgentEventPayload, AgentTurnRef};
+use agent_protocol::{AgentSessionContext, AgentSessionEventsParams};
+use talos_agent_api::AgentEventPayload;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::WorkerProjectionParams;
 
@@ -107,66 +107,6 @@ impl AgentExecutionDriver {
                 return Ok(());
             }
         }
-    }
-
-    /// A continuation must not recover a prior waiting receipt on the same Turn.
-    /// An interrupt without a live admission requires a terminal receipt.
-    pub(in crate::turn) async fn recovered_worker_settlement(
-        &self,
-        identity: &AgentTurnRef,
-        admitted_through: Option<u64>,
-        original: &TalosError,
-    ) -> TalosResult<agent_protocol::AgentRunSettlement> {
-        let record = self
-            .sessions
-            .load_record(&identity.session_id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")
-            })?;
-        let session = self.sessions.build_agent_session_context(&record).await?;
-        for _ in 0..50 {
-            self.project_worker(&session).await?;
-            for fact in self
-                .execution_store
-                .pending_worker_settlements(&identity.session_id)
-                .await?
-                .into_iter()
-                .rev()
-            {
-                let event = fact.record.event;
-                if event.identity != *identity
-                    || match admitted_through {
-                        Some(sequence) => event.sequence <= sequence,
-                        None => !event.payload.is_terminal(),
-                    }
-                {
-                    continue;
-                }
-                return Ok(match fact.settlement {
-                    AgentExecutionSettlement::WaitingForInput { metrics } => {
-                        agent_protocol::AgentRunSettlement::WaitingForInput { event, metrics }
-                    }
-                    AgentExecutionSettlement::Finished { metrics, .. } => {
-                        let result = match &event.payload {
-                            AgentEventPayload::TurnFailed(failed) => {
-                                Err(failed.error.clone().into())
-                            }
-                            _ => Ok(()),
-                        };
-                        agent_protocol::AgentRunSettlement::Finished {
-                            event,
-                            metrics,
-                            result,
-                        }
-                    }
-                });
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        Err(original
-            .clone()
-            .context("Worker execution has not yet published a settlement"))
     }
 }
 

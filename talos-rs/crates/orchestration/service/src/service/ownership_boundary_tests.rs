@@ -107,7 +107,11 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         .is_err());
     record.execution_node_id = created.node.node_id;
     store.insert_session_record(&record).await.unwrap();
-    assert!(service.get_session(&actor, &record.id).await.is_ok());
+    assert!(service
+        .get_session(&actor, &record.id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
     assert!(service
         .session_activity(
             &actor,
@@ -128,7 +132,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
 }
 
 #[tokio::test]
-async fn permanently_removed_cloud_worker_retains_idle_product_history_and_cleanup() {
+async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanup() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, store) = test_application_with_remote_worker(storage).await;
     let actor = Actor::regular("member-user");
@@ -198,10 +202,11 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
         )
         .await
         .unwrap();
-    assert_eq!(
-        service.get_session(&actor, &session.id).await.unwrap().id,
-        session.id
-    );
+    assert!(service
+        .get_session(&actor, &session.id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
     assert!(service
         .get_session_history(
             &actor,
@@ -213,7 +218,8 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
             }
         )
         .await
-        .is_ok());
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
     assert!(service
         .recover_timeline(
             &actor,
@@ -224,7 +230,8 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
             }
         )
         .await
-        .is_ok());
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ServiceUnavailable));
     assert!(service.delete_session(&actor, &session.id).await.unwrap());
     assert!(store
         .get_session_record(&session.id)

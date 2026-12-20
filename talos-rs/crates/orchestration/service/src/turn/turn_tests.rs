@@ -3,7 +3,6 @@ use crate::test_support::recording_provider::{
     wait_for_stream_requests, RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
 };
 use crate::test_support::{canonical_user_admission, run_test_migrations, test_user_input};
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 use crate::{SessionMessageQueueService, TimelineEventService};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -199,15 +198,6 @@ async fn test_service_with_storage(
         Arc::new(agent_protocol::NodeAdmissionGates::default()),
     );
     (service, event_service, store, message_queue)
-}
-
-async fn insert_pending_dynamic_action(store: &DatabaseSessionStore, item_id: Option<&str>) {
-    store
-        .project_test_events(TestWorkerEvents::new(pending_dynamic_action_events(
-            item_id,
-        )))
-        .await
-        .unwrap();
 }
 
 fn pending_dynamic_action_events(item_id: Option<&str>) -> Vec<CanonicalAgentEvent> {

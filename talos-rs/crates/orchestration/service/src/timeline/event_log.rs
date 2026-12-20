@@ -17,6 +17,10 @@ const MAX_TIMELINE_READ_LIMIT: usize = 10_000;
 /// `TimelineEvent` without another business-event envelope.
 #[derive(Clone)]
 pub struct TimelineEventService {
+    pub(crate) source: Option<(
+        Arc<dyn talos_coordinator::AgentCoordinator>,
+        agent_protocol::AgentSessionContext,
+    )>,
     pub(super) execution_store: Arc<dyn AgentExecutionStore>,
     live_tx: broadcast::Sender<TimelineEvent>,
     pub(super) active_tx: broadcast::Sender<talos_agent_api::SessionActiveTurnChangedNotification>,
@@ -50,6 +54,7 @@ impl TimelineEventService {
     }
     pub fn new(execution_store: Arc<dyn AgentExecutionStore>) -> Self {
         Self {
+            source: None,
             execution_store,
             live_tx: broadcast::channel(1_024).0,
             active_tx: broadcast::channel(128).0,
@@ -66,11 +71,10 @@ impl TimelineEventService {
             Some(event_id) => {
                 let event_seq = event_id.event_seq()?;
                 let cursor_event = self
-                    .execution_store
-                    .get_timeline_event(event_seq)
+                    .get_event(event_seq)
                     .await?
                     .ok_or_else(expired_cursor_error)?;
-                if cursor_event.event.identity().session_id != session_id {
+                if cursor_event.identity.session_id != session_id {
                     return Err(TalosError::new(
                         ErrorCode::InvalidCursor,
                         "timeline cursor belongs to another Session",
@@ -90,14 +94,23 @@ impl TimelineEventService {
         consumed: i64,
         limit: usize,
     ) -> TalosResult<Vec<TimelineEvent>> {
-        self.execution_store
-            .list_timeline_events_after(
-                session_id,
-                consumed,
-                limit.clamp(1, MAX_TIMELINE_READ_LIMIT),
-            )
-            .await
-            .map(|records| records.into_iter().map(map_timeline_record).collect())
+        let limit = limit.clamp(1, MAX_TIMELINE_READ_LIMIT);
+        if let Some((coordinator, scope)) = &self.source {
+            let positions = self
+                .execution_store
+                .timeline_positions(Some(session_id), consumed, limit)
+                .await?;
+            return self
+                .read_replay_bodies((coordinator.as_ref(), scope), positions)
+                .await;
+        }
+        Ok(self
+            .execution_store
+            .list_timeline_events_after(session_id, consumed, limit)
+            .await?
+            .into_iter()
+            .map(map_timeline_record)
+            .collect())
     }
 
     /// Reduce canonical facts through an exact durable Turn tail for history or recovery.
@@ -122,20 +135,44 @@ impl TimelineEventService {
     )> {
         let mut pending_input = None;
         let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
-        super::turn_events::scan_turn_events_through(
-            self.execution_store.as_ref(),
-            identity,
-            through_event_seq,
-            |record| {
-                if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) =
-                    &record.event.payload
-                {
-                    pending_input = Some(pending.clone());
-                }
-                reducer.apply(record.event)
-            },
-        )
-        .await?;
+        let mut apply = |event: talos_agent_api::AgentEvent| {
+            if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) = &event.payload {
+                pending_input = Some(pending.clone());
+            }
+            reducer.apply(event)
+        };
+        if let Some((coordinator, scope)) = &self.source {
+            let sequence = self
+                .get_event(through_event_seq)
+                .await?
+                .filter(|row| &row.identity == identity)
+                .and_then(|row| row.sequence)
+                .ok_or_else(|| TalosError::internal("Active Turn position is missing."))?;
+            let complete = self
+                .scan_history((coordinator.as_ref(), scope), identity, 1, |fact| {
+                    if fact.event.identity != *identity {
+                        return Ok(false);
+                    }
+                    let at_tail = fact.event.sequence == sequence;
+                    apply(fact.event)?;
+                    Ok(at_tail)
+                })
+                .await?;
+            if !complete {
+                return Err(TalosError::new(
+                    ErrorCode::EventCursorExpired,
+                    "Active Turn is no longer available.",
+                ));
+            }
+        } else {
+            super::turn_events::scan_turn_events_through(
+                self.execution_store.as_ref(),
+                identity,
+                through_event_seq,
+                |record| apply(record.event),
+            )
+            .await?;
+        }
         Ok((reducer.into_checkpoint(), pending_input))
     }
 
@@ -175,11 +212,15 @@ impl TimelineEventService {
             .map(|records| records.into_iter().map(map_timeline_record).collect())
     }
 
-    pub(crate) async fn get_event(&self, event_seq: i64) -> TalosResult<Option<TimelineEvent>> {
-        self.execution_store
-            .get_timeline_event(event_seq)
-            .await
-            .map(|record| record.map(map_timeline_record))
+    pub(crate) async fn get_event(
+        &self,
+        event_seq: i64,
+    ) -> TalosResult<Option<talos_store::session::agent_execution::TimelinePosition>> {
+        Ok(self
+            .execution_store
+            .timeline_positions(None, event_seq, 1)
+            .await?
+            .pop())
     }
 
     pub fn subscribe_live_events(&self) -> broadcast::Receiver<TimelineEvent> {
@@ -346,7 +387,7 @@ impl TimelineEventService {
     }
 }
 
-fn expired_cursor_error() -> TalosError {
+pub(super) fn expired_cursor_error() -> TalosError {
     TalosError::new(
         ErrorCode::EventCursorExpired,
         "timeline cursor is not available in canonical Agent history",

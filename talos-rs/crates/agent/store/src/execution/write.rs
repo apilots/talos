@@ -114,8 +114,11 @@ impl WorkerExecutionStore {
         let (first_offset, last_offset) =
             append(&mut tx, generation, &events, &ranges, None, Some(command)).await?;
         write_checkpoint(&mut tx, generation, &identity, checkpoint).await?;
-        sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=?")
+        let updated = sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=? AND cancellation_requested=0")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
+        if updated.rows_affected() != 1 {
+            return Err(conflict());
+        }
         sqlx::query("INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES (?,?,?,?,?,?,?)")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).bind(input_id).bind(request).bind(first_offset).bind(last_offset)
             .execute(&mut *tx).await.map_err(database_error)?;

@@ -154,13 +154,28 @@ async fn patch_session_updates_permission_mode_when_idle() {
 }
 
 #[tokio::test]
-async fn patch_session_rejects_running_active_turn() {
+async fn patch_session_uses_worker_activity_without_a_projection() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateActive).await;
+    let actor = Actor::regular("member-user");
+    service
+        .create_http_session(&actor, "session-patch-active")
+        .await
+        .unwrap();
+    let error = service
+        .patch_session(&actor, "session-patch-active", SessionPatch::default())
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::ActiveTurnRunning));
+}
+
+#[tokio::test]
+async fn stale_server_activity_cannot_veto_a_worker_binding_update() {
     let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     service
         .create_http_session(&actor, "session-patch-active")
         .await
-        .expect("session should be created");
+        .unwrap();
     let identity = talos_agent_api::AgentTurnRef::new("session-patch-active", "turn-existing");
     let message = crate::turn::completed_agent_user_input(
         &identity.turn_id,
@@ -171,12 +186,22 @@ async fn patch_session_rejects_running_active_turn() {
     .expect("canonical User message should be valid");
     crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
 
-    let error = service
-        .patch_session(&actor, "session-patch-active", SessionPatch::default())
+    let mode = talos_types::UserPermissionMode::AskForApproval;
+    let updated = service
+        .patch_session(
+            &actor,
+            "session-patch-active",
+            SessionPatch {
+                conf: Some(talos_types::SessionConf {
+                    user_permission_mode: Some(mode),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
         .await
-        .expect_err("active session patch should be rejected");
-
-    assert!(error.is_code(talos_error::ErrorCode::ActiveTurnRunning));
+        .unwrap();
+    assert_eq!(updated.effective_mode, Some(mode));
 }
 
 #[tokio::test]

@@ -31,4 +31,5 @@ pub struct QueueReply {
     pub started: Option<StartTurnResponse>,
     pub revision: u64,
     pub active: bool,
+    pub waiting_for_input: bool,
 }

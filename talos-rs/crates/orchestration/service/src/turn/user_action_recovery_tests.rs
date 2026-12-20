@@ -14,11 +14,7 @@ async fn waiting_continuation_survives_manager_restart_without_reissuing_input()
         pending_dynamic_action_events(Some("tool-original")),
     )
     .await;
-    let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
-    service
-        .recover_active_turn(test_session(), active)
-        .await
-        .unwrap();
+    service.reconcile_worker_events("s1").await.unwrap();
     assert!(execution.stream_requests.lock().unwrap().is_empty());
     assert_eq!(
         store
@@ -57,10 +53,7 @@ async fn restarted_manager() -> (
 #[tokio::test]
 async fn manager_restart_observes_running_worker_without_interrupting_or_resubmitting() {
     let (service, execution, store, active) = restarted_manager().await;
-    service
-        .recover_active_turn(test_session(), active.clone())
-        .await
-        .unwrap();
+    service.reconcile_worker_events("s1").await.unwrap();
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
     assert_eq!(
         store
@@ -101,10 +94,7 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
     fail_worker_fixture(execution.as_ref(), ErrorCode::InternalError).await;
     service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
-    let failure = service
-        .recover_active_turn(test_session(), active.clone())
-        .await
-        .unwrap_err();
+    let failure = service.reconcile_worker_events("s1").await.unwrap_err();
     assert_eq!(failure.error_code(), ErrorCode::SessionHeld);
     assert_eq!(
         store.worker_event_cursor("s1").await.unwrap(),
@@ -134,11 +124,8 @@ async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
         1,
     )
     .unwrap();
-    let admitted = commit_test_running_turn(store.as_ref(), identity.clone(), input).await;
-    let failure = service
-        .recover_active_turn(test_session(), admitted.active_turn.unwrap())
-        .await
-        .unwrap_err();
+    commit_test_running_turn(store.as_ref(), identity.clone(), input).await;
+    let failure = service.reconcile_worker_events("s1").await.unwrap_err();
     // The Worker rejects a product cursor that has no matching execution facts.
     assert_eq!(failure.error_code(), talos_error::ErrorCode::InvalidCursor);
     assert!(store
@@ -151,16 +138,13 @@ async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
 
 #[tokio::test]
 async fn released_node_type_lock_does_not_terminate_a_running_worker() {
-    let (service, _, store, active) = restarted_manager().await;
+    let (service, _, store, _) = restarted_manager().await;
     let directory = tempfile::tempdir().unwrap();
     service.set_session_owner(talos_run_control::SessionOwner::new(
         directory.path(),
         talos_error::SessionOwnerKind::Tui,
     ));
-    service
-        .recover_active_turn(test_session(), active)
-        .await
-        .unwrap();
+    service.reconcile_worker_events("s1").await.unwrap();
     assert!(store
         .get_latest_agent_terminal_event("s1")
         .await

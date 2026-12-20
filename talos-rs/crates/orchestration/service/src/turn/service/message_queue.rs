@@ -173,11 +173,7 @@ impl TurnService {
                 idle_with_pending = true;
                 continue;
             }
-            if reply.active
-                && self.canonical_active_turn(id).await?.is_some_and(|turn| {
-                    turn.state == talos_agent_api::ActiveTurnState::WaitingForInput
-                })
-            {
+            if reply.waiting_for_input {
                 return Ok(());
             }
             if !reply.active {

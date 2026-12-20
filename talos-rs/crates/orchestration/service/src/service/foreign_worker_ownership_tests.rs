@@ -45,7 +45,7 @@ fn hold_a(service: &TalosService, locks: &std::path::Path) -> SessionLease {
 }
 
 #[tokio::test]
-async fn foreign_timeline_recovery_and_subscription_replay_only_projected_events() {
+async fn foreign_timeline_reads_report_session_held_without_replaying_stale_events() {
     let fixture = Fixture::new(coordinator()).await;
     let projected = backlog(&fixture).await;
     let locks = tempfile::tempdir().unwrap();
@@ -62,13 +62,8 @@ async fn foreign_timeline_recovery_and_subscription_replay_only_projected_events
             },
         )
         .await
-        .unwrap();
-    assert!(history.replay.events.iter().any(|row| matches!(&row.event,
-        talos_agent_api::TimelineEventPayload::Agent(event) if matches!(event.payload, CanonicalAgentEventPayload::TurnCompleted(_))
-    )));
-    assert!(!history.replay.events.iter().any(|row| matches!(&row.event,
-        talos_agent_api::TimelineEventPayload::Agent(event) if event.identity.turn_id == "second-turn"
-    )));
+        .unwrap_err();
+    assert!(history.is_code(talos_error::ErrorCode::SessionHeld));
     assert_backlog_untouched(&fixture, &projected).await;
 
     let subscription = fixture
@@ -85,7 +80,8 @@ async fn foreign_timeline_recovery_and_subscription_replay_only_projected_events
             },
         )
         .await
-        .unwrap();
-    assert_eq!(subscription.replay, history.replay);
+        .err()
+        .expect("foreign owner must prevent stale replay");
+    assert!(subscription.is_code(talos_error::ErrorCode::SessionHeld));
     assert_backlog_untouched(&fixture, &projected).await;
 }

@@ -6,44 +6,33 @@ use super::record::{
     parse_active_turn, parse_event_record, ACTIVE_TURN_QUERY, VISIBLE_EVENT_COLUMNS,
 };
 use super::{
-    AgentActiveTurnRecord, AgentCancellationAdmission, AgentEventRecord, AgentExecutionStore,
-    CommandLease, CommandReservation, IdempotencyReservation,
+    AgentActiveTurnRecord, AgentEventRecord, AgentExecutionStore, CommandLease, CommandReservation,
+    IdempotencyReservation,
 };
 use crate::session::DatabaseSessionStore;
-use crate::sqlite_helpers::StorageQueryExt;
+use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
 const MAX_EVENT_READ_LIMIT: usize = 10_000;
 
 #[async_trait]
 impl AgentExecutionStore for DatabaseSessionStore {
-    async fn get_agent_event_by_sequence(
-        &self,
-        identity: &AgentTurnRef,
-        sequence: u64,
-    ) -> TalosResult<Option<AgentEventRecord>> {
-        let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?"
-        );
-        self.storage
-            .query_opt(
-                &sql,
-                &[
-                    &identity.session_id,
-                    &identity.turn_id,
-                    &sequence.to_string(),
-                ],
-            )
-            .await?
-            .as_ref()
-            .map(parse_event_record)
-            .transpose()
-    }
-
     async fn worker_event_cursor(
         &self,
         session_id: &str,
     ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
-        super::super::worker_projection::cursor(self, session_id).await
+        super::super::worker_projection::cursor(self, session_id, None).await
+    }
+    async fn cursor_before_event(
+        &self,
+        identity: &AgentTurnRef,
+        sequence: u64,
+    ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
+        super::super::worker_projection::cursor(
+            self,
+            &identity.session_id,
+            Some((&identity.turn_id, sequence)),
+        )
+        .await
     }
     async fn project_worker_events(
         &self,
@@ -91,7 +80,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
     ) -> TalosResult<()> {
-        self.storage.execute("UPDATE worker_event_projection SET settlement_applied_at=? WHERE session_id=? AND history_generation=? AND worker_offset=? AND settlement_json <> 'null'", &[&chrono::Utc::now().timestamp().to_string(), &cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string()]).await?;
+        self.storage.execute("UPDATE worker_event_projection SET usage_json=NULL,memory_usage_json=NULL,registration_warning=NULL,settlement_applied_at=? WHERE session_id=? AND history_generation=? AND worker_offset=? AND settlement_kind IS NOT NULL", &[&chrono::Utc::now().timestamp().to_string(), &cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string()]).await?;
         Ok(())
     }
 
@@ -173,7 +162,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let after = after_event_seq.to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id = ? AND event_seq > ? ORDER BY event_seq ASC LIMIT ?"
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id = ? AND event_seq > ? AND payload_json <> 'null' ORDER BY event_seq ASC LIMIT ?"
         );
         self.storage
             .query(&sql, &[session_id, &after, &limit])
@@ -183,12 +172,62 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .collect()
     }
 
+    async fn timeline_positions(
+        &self,
+        session_id: Option<&str>,
+        after: i64,
+        limit: usize,
+    ) -> TalosResult<Vec<super::TimelinePosition>> {
+        let predicate = if session_id.is_some() {
+            "session_id=?1 AND event_seq>?2"
+        } else {
+            "event_seq=?2"
+        };
+        let sql = format!(
+            "SELECT event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,
+            CASE WHEN sequence IS NULL THEN payload_json END AS payload_json,
+            json_extract(payload_json,'$.type') IN ('turnCompleted','turnFailed') AS terminal
+            FROM visible_agent_events WHERE {predicate} ORDER BY event_seq LIMIT ?3"
+        );
+        let rows = self
+            .storage
+            .query(
+                &sql,
+                &[
+                    session_id.unwrap_or(""),
+                    &after.to_string(),
+                    &limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string(),
+                ],
+            )
+            .await?;
+        const ERR: &str = "Invalid Timeline position.";
+        rows.iter()
+            .map(|row| {
+                let sequence = row.get_i64("sequence");
+                Ok(super::TimelinePosition {
+                    identity: AgentTurnRef::new(
+                        row.req_str("session_id", ERR)?,
+                        row.req_str("turn_id", ERR)?,
+                    ),
+                    sequence: sequence.map(|_| row.req_u64("sequence", ERR)).transpose()?,
+                    terminal: row.bool_col("terminal"),
+                    notice: sequence
+                        .is_none()
+                        .then(|| super::notice::parse(row))
+                        .transpose()?,
+                    event_seq: row.req_i64("event_seq", ERR)?,
+                    persisted_at: row.req_i64("persisted_at", ERR)?,
+                })
+            })
+            .collect()
+    }
+
     async fn get_timeline_event(
         &self,
         event_seq: i64,
     ) -> TalosResult<Option<super::TimelineEventRecord>> {
         let sql =
-            format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE event_seq = ?");
+            format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE event_seq = ? AND payload_json <> 'null'");
         self.storage
             .query_opt(&sql, &[&event_seq.to_string()])
             .await?
@@ -249,33 +288,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::idempotency::release(self, lease, disposition).await
     }
 
-    async fn begin_cancellation(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> TalosResult<AgentCancellationAdmission> {
-        super::cancellation::begin(self, identity).await
-    }
-
-    async fn restore_cancellation(
-        &self,
-        admission: AgentCancellationAdmission,
-    ) -> TalosResult<AgentActiveTurnRecord> {
-        super::cancellation::restore(self, admission).await
-    }
-
-    async fn agent_turn_tail(&self, identity: &AgentTurnRef) -> TalosResult<Option<i64>> {
-        let rows = self
-            .storage
-            .query(
-                "SELECT event_seq FROM visible_agent_events
-             WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL
-             ORDER BY sequence DESC LIMIT 1",
-                &[&identity.session_id, &identity.turn_id],
-            )
-            .await?;
-        Ok(rows.first().and_then(|row| row.get_i64("event_seq")))
-    }
-
     async fn list_agent_turn_events_through(
         &self,
         identity: &AgentTurnRef,
@@ -286,7 +298,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let sql = format!(
             "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
-             WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ?
+             WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ? AND payload_json <> 'null'
              ORDER BY sequence ASC LIMIT ?"
         );
         let rows = self
@@ -315,7 +327,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let sql = format!(
             "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
-             WHERE session_id = ? AND event_seq > ? AND sequence IS NOT NULL
+             WHERE session_id = ? AND event_seq > ? AND sequence IS NOT NULL AND payload_json <> 'null'
              ORDER BY event_seq ASC LIMIT ?"
         );
         let rows = self
@@ -332,7 +344,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let event_seq = event_seq.to_string();
         let sql = format!(
             "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
-             WHERE event_seq = ? AND sequence IS NOT NULL"
+             WHERE event_seq = ? AND sequence IS NOT NULL AND payload_json <> 'null'"
         );
         self.storage
             .query_opt(&sql, &[event_seq.as_str()])
@@ -396,54 +408,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .iter()
             .map(parse_event_record)
             .collect()
-    }
-
-    async fn get_agent_terminal_event_by_initial_message(
-        &self,
-        session_id: &str,
-        message_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>> {
-        let rows = self
-            .storage
-            .query(
-                r#"
-                WITH initial_turn AS (
-                    SELECT message.turn_id
-                    FROM visible_agent_events AS message
-                    WHERE message.session_id = ?
-                      AND json_extract(message.payload_json, '$.type') = 'messageCompleted'
-                      AND json_extract(message.payload_json, '$.data.messageId') = ?
-                      AND json_extract(message.payload_json, '$.data.role') = 'user'
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM visible_agent_events AS earlier
-                          WHERE earlier.session_id = message.session_id
-                            AND earlier.turn_id = message.turn_id
-                            AND earlier.sequence < message.sequence
-                            AND json_extract(earlier.payload_json, '$.type') = 'messageCompleted'
-                            AND json_extract(earlier.payload_json, '$.data.role') = 'user'
-                      )
-                )
-                SELECT terminal.event_seq, terminal.session_id, terminal.turn_id,
-                       terminal.sequence, terminal.occurred_at, terminal.persisted_at,
-                       terminal.payload_json
-                FROM visible_agent_events AS terminal
-                JOIN initial_turn ON initial_turn.turn_id = terminal.turn_id
-                WHERE terminal.session_id = ?
-                  AND json_extract(terminal.payload_json, '$.type')
-                      IN ('turnCompleted', 'turnFailed')
-                ORDER BY terminal.event_seq DESC
-                LIMIT 2
-                "#,
-                &[session_id, message_id, session_id],
-            )
-            .await?;
-        if rows.len() > 1 {
-            return Err(talos_error::TalosError::internal(
-                "initial Agent message resolves to multiple terminal Turns",
-            ));
-        }
-        rows.first().map(parse_event_record).transpose()
     }
 
     async fn get_agent_active_turn(

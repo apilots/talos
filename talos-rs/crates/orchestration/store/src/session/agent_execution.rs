@@ -4,7 +4,6 @@ use talos_error::{TalosError, TalosResult};
 pub use talos_types::IdempotentCommand;
 use talos_types::TurnCommandStatus;
 
-mod cancellation;
 pub(crate) mod idempotency;
 pub(crate) mod notice;
 pub(crate) mod record;
@@ -18,6 +17,16 @@ pub struct TimelineEventRecord<E = TimelineEventPayload> {
     pub event_seq: i64,
     pub persisted_at: i64,
     pub event: E,
+}
+
+/// Public cursor metadata. Only Server notices carry a body on this path.
+pub struct TimelinePosition {
+    pub identity: AgentTurnRef,
+    pub sequence: Option<u64>,
+    pub terminal: bool,
+    pub notice: Option<TimelineEventRecord>,
+    pub event_seq: i64,
+    pub persisted_at: i64,
 }
 
 /// Agent-only reads never include product notices.
@@ -39,19 +48,12 @@ pub struct AgentActiveTurnRecord {
     pub identity: AgentTurnRef,
     pub initial_message_id: Option<String>,
     pub state: ActiveTurnState,
-    /// A product cancellation request is pending independently of observed execution state.
+    /// Legacy cancellation metadata retained for reads during upgrade.
     pub cancellation_requested: bool,
     pub last_event_seq: i64,
     /// Public action identity derived from the committed waiting event.
     pub current_action_id: Option<String>,
     pub updated_at: i64,
-}
-
-/// Result of atomically admitting cancellation for one exact active Turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentCancellationAdmission {
-    pub active_turn: AgentActiveTurnRecord,
-    pub request_id: String,
 }
 
 /// Stable identities allocated before one idempotent command reaches the Agent runtime.
@@ -122,18 +124,6 @@ pub enum IdempotencyReservation {
 /// Product projections and management state for committed Worker execution facts.
 #[async_trait]
 pub trait AgentExecutionStore: Send + Sync {
-    async fn get_agent_event_by_sequence(
-        &self,
-        _identity: &AgentTurnRef,
-        _sequence: u64,
-    ) -> TalosResult<Option<AgentEventRecord>> {
-        Err(talos_error::TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Execution event lookup is unavailable.",
-        ))
-    }
-
-    /// Product materialization position; product notices never advance this cursor.
     async fn worker_event_cursor(
         &self,
         _session_id: &str,
@@ -143,6 +133,13 @@ pub trait AgentExecutionStore: Send + Sync {
             "Worker event materialization is unavailable",
         ))
     }
+
+    /// Seek to the last Worker fact before an event. Unmapped Turns replay from the beginning.
+    async fn cursor_before_event(
+        &self,
+        identity: &AgentTurnRef,
+        sequence: u64,
+    ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>>;
 
     /// Atomically materialize committed Worker facts and their contiguous source position.
     async fn project_worker_events(
@@ -293,6 +290,13 @@ pub trait AgentExecutionStore: Send + Sync {
         limit: usize,
     ) -> TalosResult<Vec<TimelineEventRecord>>;
 
+    async fn timeline_positions(
+        &self,
+        session_id: Option<&str>,
+        after: i64,
+        limit: usize,
+    ) -> TalosResult<Vec<TimelinePosition>>;
+
     /// Resolve either kind of fact for cursor ownership checks.
     async fn get_timeline_event(&self, event_seq: i64) -> TalosResult<Option<TimelineEventRecord>>;
 
@@ -329,18 +333,6 @@ pub trait AgentExecutionStore: Send + Sync {
         disposition: CommandRelease,
     ) -> TalosResult<()>;
 
-    /// Record one cancellation request for an exact observed active Turn.
-    async fn begin_cancellation(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> TalosResult<AgentCancellationAdmission>;
-
-    /// Clear only this request when runtime interruption is rejected.
-    async fn restore_cancellation(
-        &self,
-        admission: AgentCancellationAdmission,
-    ) -> TalosResult<AgentActiveTurnRecord>;
-
     /// Read the ordered canonical facts for one logical Turn.
     async fn list_agent_turn_events(
         &self,
@@ -350,9 +342,6 @@ pub trait AgentExecutionStore: Send + Sync {
         self.list_agent_turn_events_through(identity, 0, i64::MAX, limit)
             .await
     }
-
-    /// Capture a visible Turn tail. Store event IDs never repeat across generations.
-    async fn agent_turn_tail(&self, identity: &AgentTurnRef) -> TalosResult<Option<i64>>;
 
     /// Page by Turn sequence, bounded by the captured Store event ID.
     async fn list_agent_turn_events_through(
@@ -405,13 +394,6 @@ pub trait AgentExecutionStore: Send + Sync {
         through_event_seq: Option<i64>,
         limit: usize,
     ) -> TalosResult<Vec<AgentEventRecord>>;
-
-    /// Read the terminal fact for the Turn started by one exact User message.
-    async fn get_agent_terminal_event_by_initial_message(
-        &self,
-        session_id: &str,
-        message_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>>;
 
     /// Read the current nonterminal index for one Session.
     async fn get_agent_active_turn(

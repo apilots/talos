@@ -212,6 +212,10 @@ where
                         .execution_store
                         .waiting_continuation(&session, &identity, event.sequence)
                         .await?;
+                    self.inner
+                        .execution_store
+                        .request_cancellation(&identity)
+                        .await?;
                     if self.has_live_continuation(&identity.session_id, &continuation)? {
                         self.run_session_operation(
                             session.clone(),
@@ -280,6 +284,10 @@ where
         if let Some(task_count) = cleanup_pending {
             return Ok(AgentInterruptOutcome::CleanupUnconfirmed { task_count });
         }
+        self.inner
+            .execution_store
+            .request_cancellation(&identity)
+            .await?;
         let settlement = control
             .settle(RunTermination::Cancelled {
                 policy: RUN_CANCELLATION_POLICY,

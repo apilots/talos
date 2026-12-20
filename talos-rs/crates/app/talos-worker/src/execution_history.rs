@@ -4,9 +4,7 @@ use talos_agent::{
     AgentFuture, AgentResult, SessionHistoryReadParams, SessionHistoryReadTurn,
     SessionHistoryReader, SessionHistoryWindow,
 };
-use talos_agent_api::{
-    AgentEventPayload, AgentRunFailure, AgentRunOutput, AgentRunResult, SessionHistoryTurn,
-};
+use talos_agent_api::SessionHistoryTurn;
 use talos_agent_provider_kernel::KernelMemoryProgressStore;
 use talos_agent_store::WorkerExecutionStore;
 use talos_error::TalosError;
@@ -80,33 +78,13 @@ impl SessionHistoryReader for WorkerExecutionHistory {
                     offset
                 };
                 let has_more_messages = page.has_more;
-                let turn_result = match event.payload {
-                    AgentEventPayload::TurnCompleted(completion) => {
-                        AgentRunResult::Completed(AgentRunOutput {
-                            messages: page.messages,
-                            metrics,
-                            completion,
-                        })
-                    }
-                    AgentEventPayload::TurnFailed(failure) => {
-                        AgentRunResult::Failed(AgentRunFailure {
-                            messages: page.messages,
-                            metrics,
-                            failure,
-                        })
-                    }
-                    _ => return Err(TalosError::internal("Worker terminal history is invalid.")),
-                };
-                let turn = SessionHistoryTurn {
-                    session_inputs: None,
+                let turn = SessionHistoryTurn::from_terminal(
+                    event,
+                    offset,
+                    page.messages,
+                    metrics,
                     automation_input,
-                    identity: event.identity,
-                    result: turn_result,
-                    preceding_notices: Vec::new(),
-                    notices: Vec::new(),
-                    completed_event_seq: offset,
-                    completed_at: event.occurred_at,
-                };
+                )?;
                 bytes += page.bytes + metadata_budget;
                 result.push(SessionHistoryReadTurn {
                     turn,

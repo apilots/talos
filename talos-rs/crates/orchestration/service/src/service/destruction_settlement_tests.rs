@@ -545,3 +545,105 @@ async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting(
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     }
 }
+
+#[tokio::test]
+async fn failed_session_projection_does_not_roll_back_worker_policy() {
+    let fixture = Fixture::new(coordinator()).await;
+    let id = "binding-update";
+    let source = fixture.finished_source(id).await;
+    fixture.project(&source).await;
+    sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF conf_json ON sessions BEGIN SELECT RAISE(ABORT, 'projection rejected'); END")
+        .execute(fixture.storage.pool()).await.unwrap();
+    let mode = talos_types::UserPermissionMode::AskForApproval;
+    fixture
+        .service
+        .patch_session(
+            &fixture.actor,
+            id,
+            SessionPatch {
+                conf: Some(talos_types::SessionConf {
+                    user_permission_mode: Some(mode),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    let automation = talos_agent_store::WorkerAutomationStore::new(fixture.journal);
+    let (_, committed, _, _) = automation.binding(id).await.unwrap().unwrap();
+    assert_eq!(committed.permission_mode, Some(mode));
+    let projected = fixture
+        .product
+        .get_session_record(id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(projected.conf.user_permission_mode, Some(mode));
+}
+
+#[tokio::test]
+async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
+    let f = Fixture::new(coordinator()).await;
+    let id = "history-source";
+    f.finished_turn(id, "first", "one").await;
+    f.finished_turn(id, "second", "two").await;
+    f.service.turns.reconcile_worker_events(id).await.unwrap();
+    let copies: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM agent_events WHERE session_id=? AND payload_json LIKE '%committed work%'",
+    ).bind(id).fetch_one(f.storage.pool()).await.unwrap();
+    assert_eq!(copies, 0);
+    // A pre-upgrade message might still be present. Public reads must ignore its contents.
+    let altered = sqlx::query("UPDATE agent_events SET payload_json=json_set(payload_json,'$.data.messageId','stale copy') WHERE session_id=? AND json_extract(payload_json,'$.type')='messageCompleted'")
+        .bind(id).execute(f.storage.pool()).await.unwrap();
+    assert_eq!(altered.rows_affected(), 2);
+    let replay = f
+        .service
+        .recover_timeline(
+            &f.actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: id.into(),
+                after_event_id: None,
+                replay_limit: Some(2),
+            },
+        )
+        .await
+        .unwrap();
+    let next = f
+        .service
+        .recover_timeline(
+            &f.actor,
+            talos_types::RecoverTimelineRequest {
+                session_id: id.into(),
+                after_event_id: Some(replay.replay.next_cursor.unwrap()),
+                replay_limit: Some(64),
+            },
+        )
+        .await
+        .unwrap();
+    let body = serde_json::to_string(&next.replay.events).unwrap();
+    assert!(body.contains("committed work") && !body.contains("stale copy"));
+    use talos_types::SessionHistorySort::{Asc, Desc};
+    let page = |cursor, sort| {
+        f.service.get_session_history(
+            &f.actor,
+            talos_types::SessionHistoryRequest {
+                session_id: id.into(),
+                sort: Some(sort),
+                cursor,
+                limit: Some(1),
+            },
+        )
+    };
+    for (sort, expected) in [(Asc, ["first", "second"]), (Desc, ["second", "first"])] {
+        let mut cursor = None;
+        for turn_id in expected {
+            let result = page(cursor, sort).await.unwrap();
+            assert_eq!(result.data[0].identity.turn_id, turn_id);
+            let body = serde_json::to_string(&result.data).unwrap();
+            assert!(body.contains("committed work") && !body.contains("stale copy"));
+            cursor = result.next_cursor;
+        }
+        assert!(cursor.is_none());
+    }
+}

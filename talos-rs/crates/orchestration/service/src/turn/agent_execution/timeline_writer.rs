@@ -1,66 +1,33 @@
 //! Live delivery only wakes the single cursor-based product projection path.
-use super::{ActiveTimelineStream, AgentExecutionDriver, ExecutionPurpose, RunningInputCommit};
-use agent_protocol::{AgentProgressEventReceiver, AgentRunSettlement, AgentRunSettlementReceiver};
-use talos_error::{ErrorCode, TalosError, TalosResult};
-use tokio::sync::mpsc;
+use super::{ActiveTimelineStream, AgentExecutionDriver};
+use agent_protocol::{
+    AgentExecutionSettlement, AgentProgressEventReceiver, AgentRunSettlement,
+    AgentRunSettlementReceiver, AgentSessionEventsParams,
+};
+use talos_agent_api::AgentEventPayload;
+use talos_error::{TalosError, TalosResult};
 
 impl AgentExecutionDriver {
     pub(super) async fn drive(
         &self,
         active: ActiveTimelineStream,
         mut events: AgentProgressEventReceiver,
-        mut inputs: mpsc::Receiver<RunningInputCommit>,
         settlement: AgentRunSettlementReceiver,
         observation_stop: tokio_util::sync::CancellationToken,
     ) -> TalosResult<Option<AgentRunSettlement>> {
-        if let Err(error) = self.project_worker(&active.session).await {
-            return self
-                .recover_failed_execution(&active, &error)
-                .await
-                .map(Some);
-        }
         let mut batch = Vec::with_capacity(64);
-        let mut inputs_open = true;
-        let mut deliveries = tokio::task::JoinSet::new();
-        let mut detached = false;
         loop {
             tokio::select! {
                 biased;
-                _ = observation_stop.cancelled() => { detached = true; break; }
+                _ = observation_stop.cancelled() => return Ok(None),
                 count = events.recv_many(&mut batch, 64) => {
-                    batch.clear();
                     if count == 0 { break; }
-                    if let Err(error) = self.project_worker(&active.session).await { return self.recover_failed_execution(&active, &error).await.map(Some); }
-                }
-                input = inputs.recv(), if inputs_open => match input {
-                    Some(input) => {
-                        let driver = self.clone();
-                        let session = active.session.clone();
-                        let identity = active.identity.clone();
-                        deliveries.spawn(async move {
-                            let result = async {
-                                input.permit.consume().await?;
-                                if let Err(error)=driver.project_worker(&session).await {driver.report_warning(&identity,error).await;}
-                                Ok(())
-                            }.await;
-                            let _ = input.result_tx.send(result.clone());
-                            if result.as_ref().err().is_some_and(agent_protocol::AgentAdmissionUnconfirmed::contains) {Ok(())} else {result}
-                        });
+                    batch.clear();
+                    if let Err(error) = self.project_worker(&active.session).await {
+                        self.report_warning(&active.identity, error).await;
                     }
-                    None => inputs_open = false,
-                },
-                result = deliveries.join_next(), if !deliveries.is_empty() => {
-                    if let Some(result) = result { result.map_err(|error| TalosError::internal_with_source("Product input projection task failed.", error))??; }
                 }
             }
-        }
-        while let Some(result) = deliveries.join_next().await {
-            result.map_err(|error| {
-                TalosError::internal_with_source("Product input projection task failed.", error)
-            })??;
-        }
-        if detached {
-            return Ok(None);
         }
         let received = tokio::select! {
             biased;
@@ -80,23 +47,6 @@ impl AgentExecutionDriver {
         Ok(Some(settlement))
     }
 
-    /// The same writer acknowledges live or recovered settlement delivery.
-    pub(super) fn finish_product_delivery(
-        active: &ActiveTimelineStream,
-        settlement: &AgentRunSettlement,
-        purpose: &ExecutionPurpose,
-    ) -> TalosResult<()> {
-        if let AgentRunSettlement::Finished { .. } = settlement {
-            active.terminal_commit_tx.send_replace(true);
-        } else if purpose.is_compaction() {
-            return Err(TalosError::new(
-                ErrorCode::ContextCompactionFailed,
-                "Agent compaction cannot wait for User input.",
-            ));
-        }
-        Ok(())
-    }
-
     /// A product/transport failure does not interrupt an admitted Worker or
     /// manufacture its terminal outcome. Recovery observes its durable facts.
     pub(super) async fn recover_failed_execution(
@@ -104,7 +54,58 @@ impl AgentExecutionDriver {
         active: &ActiveTimelineStream,
         error: &TalosError,
     ) -> TalosResult<AgentRunSettlement> {
-        self.recovered_worker_settlement(&active.identity, Some(active.admitted_through), error)
-            .await
+        let mut after_cursor = self
+            .execution_store
+            .cursor_before_event(&active.identity, active.admitted_through.max(1))
+            .await?;
+        let mut attempts = 0;
+        while attempts < 50 {
+            let page = self
+                .coordinator
+                .read_session_events(AgentSessionEventsParams {
+                    session: active.session.clone(),
+                    after_cursor: after_cursor.clone(),
+                    limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+                })
+                .await?;
+            page.validate(&active.identity.session_id, after_cursor.as_ref())?;
+            for fact in page.events {
+                let event = fact.event;
+                // A continuation cannot reuse an earlier waiting receipt on the same Turn.
+                if event.identity != active.identity || event.sequence <= active.admitted_through {
+                    continue;
+                }
+                let Some(settlement) = fact.settlement else {
+                    continue;
+                };
+                self.project_worker(&active.session).await?;
+                return Ok(match settlement {
+                    AgentExecutionSettlement::WaitingForInput { metrics } => {
+                        agent_protocol::AgentRunSettlement::WaitingForInput { event, metrics }
+                    }
+                    AgentExecutionSettlement::Finished { metrics, .. } => {
+                        let result = match &event.payload {
+                            AgentEventPayload::TurnFailed(failed) => {
+                                Err(failed.error.clone().into())
+                            }
+                            _ => Ok(()),
+                        };
+                        agent_protocol::AgentRunSettlement::Finished {
+                            event,
+                            metrics,
+                            result,
+                        }
+                    }
+                });
+            }
+            after_cursor = Some(page.next_cursor);
+            if !page.has_more {
+                attempts += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+        Err(error
+            .clone()
+            .context("Worker execution has not yet published a settlement"))
     }
 }

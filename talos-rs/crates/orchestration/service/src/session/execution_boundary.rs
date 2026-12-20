@@ -117,18 +117,33 @@ impl SessionService {
         }
     }
 
+    pub(crate) async fn ensure_session_source(&self, record: &SessionRecord) -> TalosResult<()> {
+        if self.execution_node_permanently_removed(record).await? {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "The Computer owning this Session has been removed.",
+            ));
+        }
+        self.ensure_execution_product_binding(record).await
+    }
+
     pub(crate) async fn ensure_worker_idle(
         &self,
         record: &SessionRecord,
-    ) -> TalosResult<talos_types::SessionHistoryCursor> {
+    ) -> TalosResult<(
+        agent_protocol::AgentSessionContext,
+        talos_types::SessionHistoryCursor,
+    )> {
         self.ensure_execution_product_binding(record).await?;
         let session = self.build_agent_session_context(record).await?;
-        self.coordinator
-            .read_session_execution_state(session)
+        let cursor = self
+            .coordinator
+            .read_session_execution_state(session.clone())
             .await?
             .map(agent_protocol::SessionExecutionState::into_idle_cursor)
-            .transpose()
-            .map(Option::unwrap_or_default)
+            .transpose()?
+            .unwrap_or_default();
+        Ok((session, cursor))
     }
 
     pub(crate) fn set_coordinator_id(&self, peer_id: String) {

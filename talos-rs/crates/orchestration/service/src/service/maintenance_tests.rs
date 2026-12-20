@@ -61,3 +61,20 @@ async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
         .await
         .expect("Harness admits the Turn after maintenance");
 }
+
+#[tokio::test]
+async fn idle_maintenance_skips_worker_activity_missing_from_the_server() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::WorkerStateActive).await;
+    let id = "maintenance-worker-running";
+    service
+        .create_http_session(&Actor::regular("member-user"), id)
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .run_idle_worker_maintenance(id, |_| async { Ok(()) })
+            .await
+            .unwrap(),
+        None
+    );
+}

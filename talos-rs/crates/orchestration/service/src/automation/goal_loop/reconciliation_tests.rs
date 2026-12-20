@@ -8,7 +8,7 @@ enum ReadEntry {
 }
 const ENTRIES: [ReadEntry; 2] = [ReadEntry::Subscribe, ReadEntry::Recover];
 
-async fn read_goal(service: &TalosService, entry: ReadEntry) {
+async fn read_goal(service: &TalosService, entry: ReadEntry) -> talos_error::TalosResult<()> {
     let actor = Actor::regular("alice");
     match entry {
         ReadEntry::Subscribe => {
@@ -24,8 +24,7 @@ async fn read_goal(service: &TalosService, entry: ReadEntry) {
                         close_on_terminal: Some(false),
                     },
                 )
-                .await
-                .expect("metadata reconciliation must not make subscription fail");
+                .await?;
             drop(subscription);
         }
         ReadEntry::Recover => {
@@ -38,10 +37,10 @@ async fn read_goal(service: &TalosService, entry: ReadEntry) {
                         replay_limit: Some(20),
                     },
                 )
-                .await
-                .expect("metadata reconciliation must not make recovery reads fail");
+                .await?;
         }
     }
+    Ok(())
 }
 async fn started_turns(store: &AutomationStore) -> usize {
     store
@@ -71,7 +70,10 @@ async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
     let automation = store.automation_store();
     automation.create_goal(&original, None).await.unwrap();
     for entry in ENTRIES {
-        read_goal(&service, entry).await;
+        assert!(read_goal(&service, entry)
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::SessionHeld));
         worker
             .scan_all(chrono::Utc::now().timestamp())
             .await
@@ -80,7 +82,7 @@ async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
         assert_eq!(automation.goal("g").await.unwrap(), original);
     }
     drop(lease);
-    read_goal(&service, ReadEntry::Recover).await;
+    read_goal(&service, ReadEntry::Recover).await.unwrap();
     assert_eq!(started_turns(&store).await, 0);
     worker
         .scan_all(chrono::Utc::now().timestamp())
@@ -107,7 +109,7 @@ async fn concurrent_reads_leave_idle_goal_to_one_worker_admission() {
         assert!(store.active_turn().await.is_none());
         // Two reconnect requests can observe the same idle boundary; original
         // admission still owns the single durable Turn.
-        tokio::join!(read_goal(&service, entry), read_goal(&service, entry));
+        tokio::try_join!(read_goal(&service, entry), read_goal(&service, entry)).unwrap();
         assert!(store.active_turn().await.is_none());
         worker.scan_all(due).await.unwrap();
         let first = store
@@ -128,7 +130,7 @@ async fn concurrent_reads_leave_idle_goal_to_one_worker_admission() {
         worker.scan_all(due + 1).await.unwrap();
         assert_eq!(store.active_turn().await.unwrap().identity, first.identity);
         for again in ENTRIES {
-            read_goal(&service, again).await;
+            read_goal(&service, again).await.unwrap();
             assert_eq!(store.active_turn().await.unwrap().identity, first.identity);
         }
         assert_eq!(started_turns(&store).await, 1);

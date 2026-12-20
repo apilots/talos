@@ -4,9 +4,9 @@ use agent_protocol::{
     AgentSessionContext,
 };
 use talos_agent_api::{
-    AgentEvent, AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
-    AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentStopReason, AgentTurnCompleted,
-    AgentTurnRef, AgentTurnStarted, AgentUserContent,
+    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlock, AgentMessageBlockContent,
+    AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentRunResult,
+    AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted, AgentUserContent,
 };
 use talos_error::ErrorCode;
 

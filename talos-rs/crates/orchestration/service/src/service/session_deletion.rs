@@ -7,15 +7,12 @@ const UNCONFIRMED_DELETION_MESSAGE: &str =
 const DELETION_PREFLIGHT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl TalosService {
-    /// Reject known activity locally, then bound Worker verification and cleanup.
+    /// Bound Worker verification and cleanup for the entire Session tree.
     /// An unavailable Worker never proves idleness. Only a successful preflight
     /// permits the original Store deletion and transactional Sync capture.
     pub async fn delete_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<bool> {
         let session = self.access.load_session(actor, session_id).await?;
-        let ownership = self.turns.pin_session(session_id)?;
-        if ownership.is_none() {
-            self.ensure_deletion_idle(session_id).await?;
-        }
+        let _ownership = self.turns.pin_session(session_id)?;
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self
                 .execution_gate
@@ -51,13 +48,8 @@ impl TalosService {
                 leases.extend(self.turns.pin_session(&child.id)?);
             }
             tree.push(session.clone());
-            if !removed && ownership.is_some() {
-                for record in &tree {
-                    self.turns.preflight_projected_turn(record).await?;
-                }
-            }
-            self.ensure_deletion_idle(session_id).await?;
             if removed {
+                self.ensure_deletion_idle(session_id).await?;
                 // Permanent CP revocation fences all future access to this deleted node.
                 // Only its idle product projection is removed; ordinary offline nodes still
                 // require the Worker retirement preflight below.

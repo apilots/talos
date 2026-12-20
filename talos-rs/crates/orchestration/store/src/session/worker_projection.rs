@@ -16,7 +16,7 @@ use talos_agent_api::{AgentEventPayload, AgentMessageRole};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::StorageTransaction;
 
-use crate::sqlite_helpers::{encode_json, opt_encode_json, StorageRowExt, StorageTxQueryExt};
+use crate::sqlite_helpers::{encode_json, StorageRowExt, StorageTxQueryExt};
 
 #[path = "worker_projection_metadata.rs"]
 mod metadata;
@@ -44,16 +44,29 @@ pub struct WorkerSettlementRecord {
     pub execution_purpose: agent_protocol::AgentExecutionPurpose,
     pub cursor: AgentSessionEventCursor,
     pub record: AgentEventRecord,
-    pub settlement: AgentExecutionSettlement,
-    pub command: Option<agent_protocol::AgentCommandIdentity>,
+    pub usage: talos_types::TokenUsage,
+    pub memory_usage: Vec<agent_protocol::AgentMemoryModelUsage>,
+    pub registration_warning: Option<talos_types::AutomationMode>,
     pub execution_model: Option<talos_types::ModelRef>,
 }
 
 pub(super) async fn cursor(
     store: &DatabaseSessionStore,
     session_id: &str,
+    before_event: Option<(&str, u64)>,
 ) -> TalosResult<Option<AgentSessionEventCursor>> {
-    let rows = store.storage.query("SELECT history_generation, worker_offset FROM worker_projection_cursors WHERE session_id=?", &[session_id]).await?;
+    let rows = if let Some((turn_id, sequence)) = before_event {
+        store.storage.query(
+            "SELECT p.history_generation, COALESCE((SELECT MAX(worker_offset) FROM worker_event_projection
+              WHERE session_id=p.session_id AND history_generation=p.history_generation AND worker_offset<p.worker_offset),0) AS worker_offset
+             FROM visible_agent_events e JOIN worker_event_projection p ON p.product_event_seq=e.event_seq
+             AND p.session_id=e.session_id AND p.history_generation=e.history_generation
+             WHERE e.session_id=? AND e.turn_id=? AND e.sequence=?",
+            &[session_id, turn_id, &sequence.to_string()],
+        ).await?
+    } else {
+        store.storage.query("SELECT history_generation, worker_offset FROM worker_projection_cursors WHERE session_id=?", &[session_id]).await?
+    };
     rows.first()
         .map(|row| {
             Ok(AgentSessionEventCursor {
@@ -72,7 +85,9 @@ pub(super) async fn project(
     store: &DatabaseSessionStore,
     params: WorkerProjectionParams,
 ) -> TalosResult<WorkerProjectionCommit> {
-    validate(&params)?;
+    params
+        .page
+        .validate(&params.session_id, params.after_cursor.as_ref())?;
     if params.page.events.is_empty()
         && !params.page.has_more
         && params.after_cursor.as_ref() == Some(&params.page.next_cursor)
@@ -97,9 +112,9 @@ pub(super) async fn project(
     let (generation, current, fork_cutoff) = projection_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
     for fact in &params.page.events {
-        let previous = tx.query("SELECT product_event_seq,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose FROM worker_event_projection WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&params.session_id, &generation.to_string(), &fact.cursor.offset.to_string()]).await?;
+        let previous = tx.query("SELECT product_event_seq,event_fingerprint,settlement_json,execution_model_json,execution_purpose FROM worker_event_projection WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&params.session_id, &generation.to_string(), &fact.cursor.offset.to_string()]).await?;
         if let Some(row) = previous.first() {
-            validate_replayed_fact(tx.as_mut(), row, fact).await?;
+            validate_replayed_fact(tx.as_mut(), row, fact, &fingerprint(fact)?).await?;
             continue;
         }
         if fact.cursor.offset <= current {
@@ -120,7 +135,7 @@ pub(super) async fn project(
         } else {
             metadata::project(tx.as_mut(), fact, &event).await?;
         }
-        map_event(tx.as_mut(), fact, &event, imported).await?;
+        map_event(tx.as_mut(), fact, &event, imported, &fingerprint(fact)?).await?;
         output.push(event);
     }
     let offset = current.max(params.page.next_cursor.offset);
@@ -138,25 +153,46 @@ pub(super) async fn project(
     })
 }
 
+fn fingerprint(fact: &AgentCommittedEvent) -> TalosResult<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(encode_json(fact, PROJECTION_LABEL)?.as_bytes())
+    ))
+}
+
 async fn map_event(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
     event: &AgentEventRecord,
     imported: bool,
+    fingerprint: &str,
 ) -> TalosResult<()> {
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(encode_json(fact, PROJECTION_LABEL)?.as_bytes())
-    );
-    let settlement = opt_encode_json(fact.settlement.as_ref(), PROJECTION_LABEL)?;
-    let command = opt_encode_json(fact.command.as_ref(), PROJECTION_LABEL)?;
-    let execution_model = opt_encode_json(fact.execution_model.as_ref(), PROJECTION_LABEL)?;
+    let (kind, usage, memory, warning) = match &fact.settlement {
+        Some(AgentExecutionSettlement::WaitingForInput { metrics }) => {
+            ("waitingForInput", Some(&metrics.usage), None, None)
+        }
+        Some(AgentExecutionSettlement::Finished {
+            metrics,
+            memory_usage,
+            missing_registration,
+        }) => (
+            "finished",
+            Some(&metrics.usage),
+            Some(memory_usage).filter(|v| !v.is_empty()),
+            missing_registration.as_ref(),
+        ),
+        None => ("", None, None, None),
+    };
+    let model = fact.execution_model.as_ref();
     let settlement_applied_at = if imported && fact.settlement.is_some() {
         event.persisted_at.to_string()
     } else {
         String::new()
     };
-    tx.execute("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,product_persisted_at,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose,settlement_applied_at) VALUES (?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))", &[&fact.cursor.session_id, &fact.cursor.generation.to_string(), &fact.cursor.offset.to_string(), &event.event_seq.to_string(), &event.persisted_at.to_string(), &fingerprint, settlement.as_deref().unwrap_or("null"), command.as_deref().unwrap_or("null"), execution_model.as_deref().unwrap_or("null"), &encode_json(&fact.execution_purpose, PROJECTION_LABEL)?,&settlement_applied_at]).await?;
+    tx.execute("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,product_persisted_at,event_fingerprint,settlement_kind,execution_purpose,settlement_applied_at,usage_json,memory_usage_json,registration_warning,execution_model_json)
+        VALUES (?,?,?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,'null'),NULLIF(?,'null'),NULLIF(?,'null'),NULLIF(?,'null'))",
+        &[&fact.cursor.session_id, &fact.cursor.generation.to_string(), &fact.cursor.offset.to_string(), &event.event_seq.to_string(), &event.persisted_at.to_string(), fingerprint, kind, &encode_json(&fact.execution_purpose, PROJECTION_LABEL)?,&settlement_applied_at,
+          &encode_json(&usage.filter(|_| !imported),PROJECTION_LABEL)?,&encode_json(&memory.filter(|_| !imported),PROJECTION_LABEL)?,&encode_json(&warning.filter(|_| !imported),PROJECTION_LABEL)?,&encode_json(&model.filter(|_| !imported),PROJECTION_LABEL)?]).await?;
     Ok(())
 }
 
@@ -167,12 +203,9 @@ async fn validate_replayed_fact(
     tx: &mut dyn StorageTransaction,
     mapping: &talos_storage::Row,
     fact: &AgentCommittedEvent,
+    fingerprint: &str,
 ) -> TalosResult<()> {
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(encode_json(fact, PROJECTION_LABEL)?.as_bytes())
-    );
-    if mapping.get_string("event_fingerprint").as_deref() == Some(&fingerprint) {
+    if mapping.get_string("event_fingerprint").as_deref() == Some(fingerprint) {
         return Ok(());
     }
     if !matches!(fact.event.payload, AgentEventPayload::WaitingForInput(_)) {
@@ -200,12 +233,7 @@ async fn validate_replayed_fact(
         settlement: mapping
             .opt_json_col::<Option<AgentExecutionSettlement>>("settlement_json", PROJECTION_LABEL)?
             .flatten(),
-        command: mapping
-            .opt_json_col::<Option<agent_protocol::AgentCommandIdentity>>(
-                "command_json",
-                PROJECTION_LABEL,
-            )?
-            .flatten(),
+        command: None,
         execution_model: mapping
             .opt_json_col::<Option<talos_types::ModelRef>>(
                 "execution_model_json",
@@ -277,6 +305,17 @@ async fn projection_state(
         0
     };
     Ok((generation, current, fork_cutoff))
+}
+
+// Only the admission identity and role are used for command and automation checks.
+// The live notification still carries the original message from the Worker.
+pub(super) fn discard_message_blocks(event: &mut talos_agent_api::AgentEvent) {
+    match &mut event.payload {
+        AgentEventPayload::MessageStarted(start) => start.message.blocks.clear(),
+        AgentEventPayload::MessageCompleted(message)
+        | AgentEventPayload::MessageSnapshot(message) => message.blocks.clear(),
+        _ => {}
+    }
 }
 
 async fn project_event(
@@ -394,78 +433,11 @@ async fn project_event(
     Ok(record)
 }
 
-fn validate(params: &WorkerProjectionParams) -> TalosResult<()> {
-    let last = &params.page.next_cursor;
-    if last.session_id != params.session_id
-        || last.offset < 0
-        || params.page.events.len() > agent_protocol::MAX_EXECUTION_PAGE_EVENTS
-    {
-        return Err(conflict("Worker event page has an invalid source position"));
-    }
-    let mut offset = if let Some(after) = &params.after_cursor {
-        if after.session_id != params.session_id
-            || after.generation != last.generation
-            || after.offset < 0
-        {
-            return Err(conflict(
-                "Worker event page has a mismatched starting cursor",
-            ));
-        }
-        after.offset
-    } else {
-        0
-    };
-    let mut bytes = 0usize;
-    for fact in &params.page.events {
-        let size = encode_json(fact, PROJECTION_LABEL)?.len();
-        bytes = bytes.saturating_add(size);
-        if size > agent_protocol::MAX_EXECUTION_EVENT_BYTES
-            || bytes > agent_protocol::MAX_EXECUTION_PAGE_BYTES
-            || fact.cursor.session_id != params.session_id
-            || fact.event.identity.session_id != params.session_id
-            || fact.cursor.generation != last.generation
-            || fact.cursor.offset <= offset
-            || fact.event.sequence == 0
-        {
-            return Err(conflict(
-                "Worker event page is oversized or not in source order",
-            ));
-        }
-        match (&fact.event.payload, &fact.settlement) {
-            (
-                AgentEventPayload::WaitingForInput(_),
-                Some(AgentExecutionSettlement::WaitingForInput { .. }),
-            ) => {}
-            (
-                AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_),
-                Some(AgentExecutionSettlement::Finished { .. }),
-            ) => {}
-            (
-                AgentEventPayload::WaitingForInput(_)
-                | AgentEventPayload::TurnCompleted(_)
-                | AgentEventPayload::TurnFailed(_),
-                _,
-            ) => {
-                return Err(conflict(
-                    "Worker settlement metadata is missing or inconsistent",
-                ))
-            }
-            (_, Some(_)) => return Err(conflict("Worker progress cannot carry a settlement")),
-            (_, None) => {}
-        }
-        offset = fact.cursor.offset;
-    }
-    if offset != last.offset || (params.page.events.is_empty() && params.page.has_more) {
-        return Err(conflict("Worker page cursor skips facts"));
-    }
-    Ok(())
-}
-
 pub(super) async fn pending(
     store: &DatabaseSessionStore,
     session_id: &str,
 ) -> TalosResult<Vec<WorkerSettlementRecord>> {
-    let rows = store.storage.query("SELECT p.history_generation,p.worker_offset,p.settlement_json,p.execution_purpose,e.event_seq,e.session_id,e.turn_id,e.sequence,e.occurred_at,e.persisted_at,e.payload_json, (SELECT first.command_json FROM worker_event_projection first JOIN visible_agent_events input ON input.event_seq=first.product_event_seq WHERE first.session_id=p.session_id AND first.history_generation=p.history_generation AND input.turn_id=e.turn_id AND first.command_json <> 'null' ORDER BY first.worker_offset LIMIT 1) AS original_command, (SELECT first.execution_model_json FROM worker_event_projection first JOIN visible_agent_events input ON input.event_seq=first.product_event_seq WHERE first.session_id=p.session_id AND first.history_generation=p.history_generation AND input.turn_id=e.turn_id AND first.execution_model_json <> 'null' ORDER BY first.worker_offset LIMIT 1) AS original_model FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq WHERE p.session_id=? AND p.history_generation=(SELECT history_generation FROM sessions WHERE session_key=p.session_id) AND p.settlement_json <> 'null' AND p.settlement_applied_at IS NULL ORDER BY p.worker_offset LIMIT 256", &[session_id]).await?;
+    let rows = store.storage.query("SELECT p.history_generation,p.worker_offset,p.usage_json,p.memory_usage_json,p.registration_warning,p.execution_purpose,e.event_seq,e.session_id,e.turn_id,e.sequence,e.occurred_at,e.persisted_at,e.payload_json, (SELECT first.execution_model_json FROM worker_event_projection first JOIN visible_agent_events input ON input.event_seq=first.product_event_seq WHERE first.session_id=p.session_id AND first.history_generation=p.history_generation AND input.turn_id=e.turn_id AND first.execution_model_json <> 'null' ORDER BY first.worker_offset LIMIT 1) AS original_model FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq WHERE p.session_id=? AND p.history_generation=(SELECT history_generation FROM sessions WHERE session_key=p.session_id) AND p.settlement_kind IS NOT NULL AND p.settlement_applied_at IS NULL ORDER BY p.worker_offset LIMIT 256", &[session_id]).await?;
     rows.iter()
         .map(|row| {
             Ok(WorkerSettlementRecord {
@@ -476,8 +448,11 @@ pub(super) async fn pending(
                     offset: row.req_i64("worker_offset", PROJECTION_CORRUPT)?,
                 },
                 record: parse_event_record(row)?,
-                settlement: row.json_col("settlement_json", PROJECTION_LABEL)?,
-                command: row.opt_json_col("original_command", PROJECTION_LABEL)?,
+                usage: row.json_col("usage_json", PROJECTION_LABEL)?,
+                memory_usage: row
+                    .opt_json_col("memory_usage_json", PROJECTION_LABEL)?
+                    .unwrap_or_default(),
+                registration_warning: row.opt_json_col("registration_warning", PROJECTION_LABEL)?,
                 execution_model: row.opt_json_col("original_model", PROJECTION_LABEL)?,
             })
         })
@@ -493,7 +468,7 @@ pub(super) async fn ensure_settled(
         let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
         if tx
             .exists(
-                &format!("SELECT 1 FROM worker_event_projection WHERE session_id IN ({placeholders}) AND settlement_json <> 'null' AND settlement_applied_at IS NULL LIMIT 1"),
+                &format!("SELECT 1 FROM worker_event_projection WHERE session_id IN ({placeholders}) AND settlement_kind IS NOT NULL AND settlement_applied_at IS NULL LIMIT 1"),
                 ids,
             )
             .await?

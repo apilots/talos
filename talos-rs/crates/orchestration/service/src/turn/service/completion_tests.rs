@@ -4,7 +4,7 @@ use crate::test_support::recording_provider::{
 };
 use crate::test_support::{run_test_migrations, test_session_record};
 use crate::TimelineEventService;
-use agent_protocol::{AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor};
+use agent_protocol::{AgentExecutionPurpose, AgentSessionEventCursor};
 use talos_agent_api::{AgentEvent, AgentTurnCompleted};
 use talos_storage::SqliteStorage;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
@@ -34,20 +34,14 @@ fn compaction_fact(execution_model: Option<ModelRef>) -> WorkerSettlementRecord 
                 }),
             },
         },
-        settlement: AgentExecutionSettlement::Finished {
-            missing_registration: None,
-            metrics: AgentRunMetrics {
-                usage: TokenUsage {
-                    input_tokens: 4,
-                    output_tokens: 2,
-                    total_tokens: 6,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            memory_usage: Vec::new(),
+        usage: TokenUsage {
+            input_tokens: 4,
+            output_tokens: 2,
+            total_tokens: 6,
+            ..Default::default()
         },
-        command: None,
+        memory_usage: Vec::new(),
+        registration_warning: None,
         execution_model,
     }
 }

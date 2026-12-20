@@ -15,10 +15,6 @@ pub(crate) enum AdmissionFault {
     BeforeCommit,
     AfterCommit,
     TitleDeliveryBusy(talos_error::ErrorCode),
-    OnStateRead {
-        session_id: String,
-        effect: AgentFuture<'static, ()>,
-    },
 }
 
 pub(crate) type WorkerHandle =
@@ -160,18 +156,6 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
         &self,
         params: AgentSessionContext,
     ) -> TalosResult<Option<SessionExecutionState>> {
-        let effect = {
-            let mut fault = self.admission_fault.lock().unwrap();
-            if matches!(&*fault, AdmissionFault::OnStateRead { session_id, .. } if *session_id == params.session_id)
-            {
-                Some(std::mem::take(&mut *fault))
-            } else {
-                None
-            }
-        };
-        if let Some(AdmissionFault::OnStateRead { effect, .. }) = effect {
-            effect.await;
-        }
         self.harness(&params.agent_id)
             .read_session_execution_state(params)
             .await
@@ -184,7 +168,7 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
         let fault = std::mem::take(&mut *self.admission_fault.lock().unwrap());
         match fault {
             AdmissionFault::None => {}
-            fault @ (AdmissionFault::TitleDeliveryBusy(_) | AdmissionFault::OnStateRead { .. }) => {
+            fault @ AdmissionFault::TitleDeliveryBusy(_) => {
                 *self.admission_fault.lock().unwrap() = fault;
             }
             AdmissionFault::BeforeCommit => {

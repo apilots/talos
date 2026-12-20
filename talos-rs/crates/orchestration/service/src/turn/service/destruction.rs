@@ -13,18 +13,13 @@ impl TurnService {
             .sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        let source = self.execution.sessions.ensure_worker_idle(session).await?;
+        let (context, source) = self.execution.sessions.ensure_worker_idle(session).await?;
         let generation = self
             .execution
             .sessions
             .product_history_generation(&session.id)
             .await?;
         if source.history_generation == generation {
-            let context = self
-                .execution
-                .sessions
-                .build_agent_session_context(session)
-                .await?;
             self.execution.project_worker(&context).await?;
         } else if !source.is_cleared_successor_of(generation) {
             return Err(TalosError::new(

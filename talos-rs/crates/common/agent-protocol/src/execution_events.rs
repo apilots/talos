@@ -68,6 +68,95 @@ pub struct AgentSessionEventsResult {
     pub active_turn: Option<AgentTurnRef>,
 }
 
+impl AgentSessionEventsResult {
+    /// Validate the entire page before consuming even a prefix of its facts.
+    pub fn validate(
+        &self,
+        session_id: &str,
+        after_cursor: Option<&AgentSessionEventCursor>,
+    ) -> talos_error::TalosResult<()> {
+        use talos_agent_api::AgentEventPayload;
+        use talos_error::{ErrorCode, TalosError};
+        let conflict = |message: &'static str| TalosError::new(ErrorCode::Conflict, message);
+        let last = &self.next_cursor;
+        if last.session_id != session_id
+            || last.offset < 0
+            || self.events.len() > MAX_EXECUTION_PAGE_EVENTS
+        {
+            return Err(conflict("Worker event page has an invalid source position"));
+        }
+        let mut offset = if let Some(after) = after_cursor {
+            if after.session_id != session_id
+                || after.generation != last.generation
+                || after.offset < 0
+            {
+                return Err(conflict(
+                    "Worker event page has a mismatched starting cursor",
+                ));
+            }
+            after.offset
+        } else {
+            0
+        };
+        let mut bytes = 0usize;
+        for fact in &self.events {
+            let size = serde_json::to_vec(fact)
+                .map_err(|err| TalosError::internal_with_source("Measure execution event.", err))?
+                .len();
+            bytes = bytes.saturating_add(size);
+            if size > MAX_EXECUTION_EVENT_BYTES
+                || bytes > MAX_EXECUTION_PAGE_BYTES
+                || fact.cursor.session_id != session_id
+                || fact.event.identity.session_id != session_id
+                || fact.cursor.generation != last.generation
+                || fact.cursor.offset <= offset
+                || fact.event.sequence == 0
+            {
+                return Err(conflict(
+                    "Worker event page is oversized or not in source order",
+                ));
+            }
+            if let Some(supplement) = &fact.history_supplement {
+                if !fact.event.payload.is_terminal()
+                    || supplement.identity != fact.event.identity
+                    || !supplement.payloads.is_empty()
+                {
+                    return Err(conflict(
+                        "Worker trajectory metadata must belong to its completed Turn",
+                    ));
+                }
+            }
+            match (&fact.event.payload, &fact.settlement) {
+                (
+                    AgentEventPayload::WaitingForInput(_),
+                    Some(AgentExecutionSettlement::WaitingForInput { .. }),
+                ) => {}
+                (
+                    AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_),
+                    Some(AgentExecutionSettlement::Finished { .. }),
+                ) => {}
+                (
+                    AgentEventPayload::WaitingForInput(_)
+                    | AgentEventPayload::TurnCompleted(_)
+                    | AgentEventPayload::TurnFailed(_),
+                    _,
+                ) => {
+                    return Err(conflict(
+                        "Worker settlement metadata is missing or inconsistent",
+                    ))
+                }
+                (_, Some(_)) => return Err(conflict("Worker progress cannot carry a settlement")),
+                (_, None) => {}
+            }
+            offset = fact.cursor.offset;
+        }
+        if offset != last.offset || (self.events.is_empty() && self.has_more) {
+            return Err(conflict("Worker page cursor skips facts"));
+        }
+        Ok(())
+    }
+}
+
 pub const MAX_EXECUTION_CAPTURE_BYTES: usize = 1024 * 1024;
 pub const MAX_EXECUTION_PAGE_BYTES: usize = 2 * 1024 * 1024;
 // Reserve the page envelope so every admitted event can advance its replay cursor.

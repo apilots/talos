@@ -1,6 +1,6 @@
 //! Patch persisted Session records atomically in SQLite.
 
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_types::{SessionUsage, DEFAULT_SESSION_TITLE};
 
 use super::DatabaseSessionStore;
@@ -14,22 +14,15 @@ impl DatabaseSessionStore {
         cleared_at: u64,
     ) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        let active = transaction
-            .query(
-                "SELECT 1 AS active FROM agent_active_turns WHERE session_id = ? LIMIT 1",
+        super::super::worker_projection::ensure_settled(&mut *transaction, &[session_id]).await?;
+
+        // Worker has already cleared the generation. Drop any lagging activity marker.
+        transaction
+            .execute(
+                "DELETE FROM agent_active_turns WHERE session_id = ?",
                 &[session_id],
             )
             .await?;
-        if !active.is_empty() {
-            transaction.rollback().await?;
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ActiveTurnRunning,
-                "cannot clear a Session with an active Agent Turn",
-            ));
-        }
-
-        super::super::worker_projection::ensure_settled(&mut *transaction, &[session_id]).await?;
-
         transaction
             .execute(
                 "DELETE FROM agent_command_idempotency WHERE session_id = ?",
@@ -81,22 +74,6 @@ impl DatabaseSessionStore {
         params: PatchSessionParams,
     ) -> TalosResult<Option<SessionRecord>> {
         let mut transaction = self.storage.begin_transaction().await?;
-        if !matches!(params.change, SessionRecordPatch::Pinned(_)) {
-            let active = transaction
-                .query(
-                    "SELECT 1 AS active FROM agent_active_turns WHERE session_id = ? LIMIT 1",
-                    &[params.session_id.as_str()],
-                )
-                .await?;
-            if !active.is_empty() {
-                transaction.rollback().await?;
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::ActiveTurnRunning,
-                    format!("session `{}` already has an active turn", params.session_id),
-                ));
-            }
-        }
-
         let last_activity = params.last_activity.to_string();
         let affected = match params.change {
             SessionRecordPatch::Settings {

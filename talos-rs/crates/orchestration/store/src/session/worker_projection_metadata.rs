@@ -13,25 +13,6 @@ pub(super) async fn project(
     record: &AgentEventRecord,
 ) -> TalosResult<()> {
     let event = &fact.event;
-    if let Some(supplement) = &fact.history_supplement {
-        if !event.payload.is_terminal()
-            || supplement.identity != event.identity
-            || !supplement.payloads.is_empty()
-        {
-            return Err(conflict(
-                "Worker trajectory metadata must belong to its completed Turn",
-            ));
-        }
-        // The Worker seals this metadata with its terminal fact. Large payloads stay
-        // in the execution store and use the bounded Worker payload read contract.
-        let affected = tx.execute(
-            "UPDATE agent_events SET execution_capture_json=? WHERE session_id=? AND turn_id=? AND sequence=1 AND json_extract(payload_json,'$.type')='turnStarted'",
-            &[&encode_json(supplement, PROJECTION_LABEL)?, &event.identity.session_id, &event.identity.turn_id],
-        ).await?;
-        if affected != 1 {
-            return Err(conflict("Worker trajectory metadata has no original Turn"));
-        }
-    }
     if let Some(origin) = &fact.automation_input {
         if !matches!(&event.payload, AgentEventPayload::MessageCompleted(message) if message.role==AgentMessageRole::User && message.message_id==origin.message_id)
         {
@@ -75,9 +56,6 @@ pub(super) async fn restore(
     fact: &AgentCommittedEvent,
 ) -> TalosResult<()> {
     let identity = &fact.event.identity;
-    if let Some(supplement) = &fact.history_supplement {
-        tx.execute("UPDATE agent_events SET execution_capture_json=COALESCE(execution_capture_json,?) WHERE session_id=? AND turn_id=? AND sequence=1 AND history_generation=?", &[&encode_json(supplement, PROJECTION_LABEL)?, &identity.session_id, &identity.turn_id, &fact.cursor.generation.to_string()]).await?;
-    }
     if let Some(input) = &fact.automation_input {
         tx.execute("UPDATE agent_events SET automation_origin_json=COALESCE(automation_origin_json,?),automation_input_message_id=COALESCE(automation_input_message_id,?) WHERE session_id=? AND turn_id=? AND sequence=1 AND history_generation=?", &[&encode_json(&input.origin, PROJECTION_LABEL)?, &input.message_id, &identity.session_id, &identity.turn_id, &fact.cursor.generation.to_string()]).await?;
     }

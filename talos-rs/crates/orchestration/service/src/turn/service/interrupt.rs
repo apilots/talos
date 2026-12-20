@@ -3,16 +3,6 @@ use agent_protocol::AgentInterruptParams;
 use talos_agent_api::AgentInterruptOutcome;
 
 impl TurnService {
-    pub(crate) async fn canonical_active_turn(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<talos_store::session::AgentActiveTurnRecord>> {
-        self.execution
-            .execution_store
-            .get_agent_active_turn(session_id)
-            .await
-    }
-
     pub(crate) async fn interrupt_canonical_turn(
         &self,
         session: &talos_store::session::SessionRecord,
@@ -20,51 +10,7 @@ impl TurnService {
     ) -> TalosResult<AgentInterruptOutcome> {
         let _ownership = self.pin_session(&session.id)?;
         let identity = AgentTurnRef::new(&session.id, turn_id);
-        let scope = self
-            .execution
-            .sessions
-            .build_agent_session_context(session)
-            .await?;
-        self.execution.project_worker(&scope).await?;
-        let Some(active) = self
-            .execution
-            .execution_store
-            .get_agent_active_turn(&identity.session_id)
-            .await?
-        else {
-            return self.completed_or_missing_interrupt(&identity).await;
-        };
-        if active.identity != identity {
-            return Err(missing_active_turn(&identity));
-        }
         let terminal_waiter = self.execution.terminal_commit_waiter(&identity);
-        let recovery_owner = match &terminal_waiter {
-            Some(_) => None,
-            None => Some(
-                self.execution
-                    .begin_session_maintenance(&identity.session_id)?,
-            ),
-        };
-
-        let cancellation = if active.cancellation_requested {
-            None
-        } else {
-            match self
-                .execution
-                .execution_store
-                .begin_cancellation(&identity)
-                .await
-            {
-                Ok(admission) => Some(admission),
-                Err(error) if error.is_code(talos_error::ErrorCode::Conflict) => {
-                    return self.completed_or_missing_interrupt(&identity).await;
-                }
-                Err(error) => return Err(error),
-            }
-        };
-        self.execution
-            .publish_active_turn(&identity.session_id)
-            .await?;
         let cleanup = match self
             .execution
             .coordinator
@@ -75,28 +21,45 @@ impl TurnService {
             .await
         {
             Ok(outcome) => outcome,
-            Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => {
-                AgentInterruptOutcome::Cancelled
-            }
-            Err(error) => {
-                if let Some(cancellation) = cancellation {
-                    if let Err(restore_error) = self
-                        .execution
-                        .execution_store
-                        .restore_cancellation(cancellation)
-                        .await
+            Err(error)
+                if matches!(
+                    error.error_code(),
+                    talos_error::ErrorCode::Conflict
+                        | talos_error::ErrorCode::ResourceNotFound
+                        | talos_error::ErrorCode::RunCleanupUnconfirmed
+                ) =>
+            {
+                // Distinguish a stale target from an unconfirmed cleanup using the owner.
+                let scope = self
+                    .execution
+                    .sessions
+                    .build_agent_session_context(session)
+                    .await?;
+                if let Some(state) = self
+                    .execution
+                    .coordinator
+                    .read_session_execution_state(scope)
+                    .await?
+                {
+                    if state.active_turn.as_ref() == Some(&identity) {
+                        return Err(error);
+                    }
+                    if state.active_turn.is_none()
+                        && state.handoff_ready
+                        && state.history_cursor.completed_turn_id.as_deref() == Some(turn_id)
                     {
-                        if self.has_terminal_fact(&identity).await? {
-                            return Ok(AgentInterruptOutcome::Completed);
+                        if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed) {
+                            return Err(error);
                         }
-                        return Err(restore_error);
+                        return Ok(AgentInterruptOutcome::Completed);
+                    }
+                    if state.active_turn.is_some() || state.handoff_ready {
+                        return Err(missing_active_turn(&identity));
                     }
                 }
-                self.execution
-                    .publish_active_turn(&identity.session_id)
-                    .await?;
                 return Err(error);
             }
+            Err(error) => return Err(error),
         };
         if matches!(cleanup, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
             return Ok(cleanup);
@@ -105,54 +68,17 @@ impl TurnService {
             AgentExecutionDriver::wait_for_terminal_commit(waiter).await?;
             return Ok(cleanup);
         }
-        // Keep the maintenance guard until the terminal fact is durable. Release
-        // it before the receipt consumer can dispatch another Turn.
-        let settlement = self
-            .execution
-            .recovered_worker_settlement(
-                &identity,
-                None,
-                &TalosError::new(
-                    talos_error::ErrorCode::Cancelled,
-                    "Agent Turn was interrupted",
-                ),
-            )
-            .await?;
-        drop(recovery_owner);
-        if let AgentRunSettlement::Finished {
-            result: Err(error), ..
-        } = settlement
-        {
-            talos_logging::report_error(&error);
+        // Waiting and autonomous Turns do not have a local delivery task.
+        if let Err(error) = self.reconcile_worker_events(&identity.session_id).await {
+            self.execution.report_warning(&identity, error).await;
+            let service = self.clone();
+            self.execution.spawn_delivery(async move {
+                service
+                    .retry_worker_delivery(&identity.session_id, true)
+                    .await;
+            });
         }
-        self.recover_worker_settlements(&identity.session_id)
-            .await?;
         Ok(cleanup)
-    }
-
-    async fn completed_or_missing_interrupt(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> TalosResult<AgentInterruptOutcome> {
-        if self.has_terminal_fact(identity).await? {
-            Ok(AgentInterruptOutcome::Completed)
-        } else {
-            Err(missing_active_turn(identity))
-        }
-    }
-
-    async fn has_terminal_fact(&self, identity: &AgentTurnRef) -> TalosResult<bool> {
-        let mut terminal = false;
-        crate::timeline::scan_turn_events(
-            self.execution.execution_store.as_ref(),
-            identity,
-            |event| {
-                terminal = event.payload.is_terminal();
-                Ok(())
-            },
-        )
-        .await?;
-        Ok(terminal)
     }
 }
 

@@ -43,12 +43,50 @@ pub fn last_projected_event(commit: WorkerProjectionCommit) -> crate::session::A
 }
 
 pub trait ProjectTestWorkerEvents {
+    /// Reproduce a pre-cutover SQL history for tests of the legacy reader.
+    fn seed_legacy_events(
+        &self,
+        batch: TestWorkerEvents,
+    ) -> impl std::future::Future<Output = TalosResult<WorkerProjectionCommit>> + Send;
     fn project_test_events(
         &self,
         batch: TestWorkerEvents,
     ) -> impl std::future::Future<Output = TalosResult<WorkerProjectionCommit>> + Send;
 }
 impl ProjectTestWorkerEvents for DatabaseSessionStore {
+    async fn seed_legacy_events(
+        &self,
+        batch: TestWorkerEvents,
+    ) -> TalosResult<WorkerProjectionCommit> {
+        let commit = self.project_test_events(batch).await?;
+        for record in &commit.events {
+            if matches!(
+                record.event.payload,
+                AgentEventPayload::MetricsUpdated(_)
+                    | AgentEventPayload::MessageStarted(_)
+                    | AgentEventPayload::MessageBlockStarted(_)
+                    | AgentEventPayload::MessageBlockDelta(_)
+                    | AgentEventPayload::MessageBlockCompleted(_)
+                    | AgentEventPayload::MessageCompleted(_)
+                    | AgentEventPayload::MessageSnapshot(_)
+            ) {
+                self.storage
+                    .execute(
+                        "UPDATE agent_events SET payload_json=? WHERE event_seq=?",
+                        &[
+                            &crate::sqlite_helpers::encode_json(
+                                &record.event.payload,
+                                "Legacy fixture",
+                            )?,
+                            &record.event_seq.to_string(),
+                        ],
+                    )
+                    .await?;
+            }
+        }
+        Ok(commit)
+    }
+
     async fn project_test_events(
         &self,
         batch: TestWorkerEvents,

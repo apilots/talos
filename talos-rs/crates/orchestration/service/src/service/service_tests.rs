@@ -588,6 +588,7 @@ async fn test_application_with_worker_storage(
                     Some(std::env::temp_dir()),
                 )
                 .with_files(Some(files))
+                .with_execution_history(journal.clone())
                 .with_worktrees(Arc::new(
                     talos_worker::workspace::WorkerWorktreeService::new(
                         journal.clone(),
@@ -930,6 +931,7 @@ async fn assert_session_creation_rolled_back(
     assert_eq!(recovery.active_turn, None);
     assert!(service
         .events
+        .event_service()
         .read_active_turn(session_id)
         .await
         .expect("active turn lookup should succeed")

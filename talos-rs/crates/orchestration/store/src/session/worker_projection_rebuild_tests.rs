@@ -264,7 +264,8 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
             .unwrap();
         let identity = AgentTurnRef::new("session-1", "turn-1");
         if cancel {
-            s.begin_cancellation(&identity).await.unwrap();
+            // Simulate the marker left by a pre-upgrade product.
+            s.storage.execute("UPDATE agent_active_turns SET cancellation_request_id='legacy' WHERE session_id='session-1'", &[]).await.unwrap();
         }
         let active_cancel = || async {
             s.storage
