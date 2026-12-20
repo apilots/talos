@@ -7,7 +7,7 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
     let execution = Arc::new(RecordingAgentExecution::default());
     execution.hold_provider.store(true, Ordering::SeqCst);
     let (service, _, store, _) = test_service(execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let request_owner = tokio::spawn({
         let service = service.clone();
         async move {
@@ -24,7 +24,7 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
     request_owner.abort();
     let _ = request_owner.await;
     execution.provider_release.notify_one();
-    wait_for_canonical_terminal(store.as_ref()).await;
+    wait_for_canonical_terminal(&execution).await;
     let identity = execution
         .stream_requests
         .lock()
@@ -43,7 +43,10 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
     assert_eq!(
         (
             service.is_turn_execution_active(&identity),
-            store.get_agent_active_turn("s1").await.unwrap()
+            worker_journal(&execution)
+                .active_turn_state("s1")
+                .await
+                .unwrap()
         ),
         (false, None),
     );
@@ -70,7 +73,7 @@ async fn running_turn() -> (
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.hold_running_turn.lock().unwrap() = true;
     let (service, _, store, queue) = test_service(execution.clone()).await;
-    create_test_session_record(store).await;
+    create_test_session_record(&service, store).await;
     let identity = start_running(&service).await;
     (service, execution, queue, identity)
 }
@@ -184,7 +187,7 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
     *agent_execution.hold_running_turn.lock().unwrap() = true;
     let (service, _event_service, store, message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let mut other = test_session();
     other.id = "other-session".into();
     store.insert_session_record(&other).await.unwrap();

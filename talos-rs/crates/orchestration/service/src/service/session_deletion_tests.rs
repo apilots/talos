@@ -87,8 +87,16 @@ async fn worker_reported_active_turn_rejects_clear_and_deletion_with_records_pre
 #[tokio::test]
 async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verification() {
     for active_child in [false, true] {
-        let (service, store) =
-            deletion_fixture(TestAgentExecutionMode::WorkerStateUnavailable).await;
+        let (service, store, journal) = test_application_with_worker(
+            TestAgentExecution::fixture(TestAgentExecutionMode::WorkerStateUnavailable),
+            Arc::new(TestAgentCoordinator {}),
+            configured_test_config(),
+        )
+        .await;
+        service
+            .create_http_session(&Actor::regular("member-user"), "delete-target")
+            .await
+            .unwrap();
         let active_session = if active_child {
             let mut child = store
                 .get_session_record("delete-target")
@@ -121,7 +129,81 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
             1,
         )
         .unwrap();
-        crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
+        let events =
+            crate::test_support::canonical_user_admission(identity.clone(), message, 1, true);
+        let record = store
+            .get_session_record(&active_session)
+            .await
+            .unwrap()
+            .unwrap();
+        let config = configured_test_config();
+        let session = AgentSessionContext::from_saved_ids(
+            record.agent_id.clone(),
+            record.id.clone(),
+            record.workspace_id.clone(),
+            record.user_id.clone(),
+        );
+        let context = AgentContext {
+            tree_identity: record.tree_identity,
+            history_cursor: None,
+            session,
+            turn_id: identity.turn_id,
+            project_id: None,
+            working_directory: None,
+            environment: None,
+            model: None,
+            model_selection: talos_types::ModelSelection::without_reasoning(
+                talos_types::ModelRef {
+                    provider: config.llm.provider,
+                    id: config.llm.model,
+                },
+            ),
+            permission_mode: None,
+        };
+        if active_child {
+            let root_record = store
+                .get_session_record("delete-target")
+                .await
+                .unwrap()
+                .unwrap();
+            let root_id = AgentTurnRef::new("delete-target", "parent-turn");
+            let mut root_context = context.clone();
+            root_context.tree_identity = talos_types::SessionTreeIdentity::Primary;
+            root_context.turn_id = root_id.turn_id.clone();
+            root_context.session = AgentSessionContext::from_saved_ids(
+                root_record.agent_id,
+                root_record.id,
+                root_record.workspace_id,
+                root_record.user_id,
+            );
+            let input = crate::turn::completed_agent_user_input(
+                &root_id.turn_id,
+                "root-input",
+                crate::test_support::test_user_input("root"),
+                1,
+            )
+            .unwrap();
+            let mut root_events =
+                crate::test_support::canonical_user_admission(root_id.clone(), input, 1, true);
+            root_events.push(CanonicalAgentEvent {
+                identity: root_id,
+                sequence: root_events.last().unwrap().sequence + 1,
+                occurred_at: 2,
+                payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+                }),
+            });
+            crate::test_worker::seed_journal(
+                journal.as_ref(),
+                async { root_context },
+                root_events,
+                None,
+                None,
+            )
+            .await;
+        }
+        crate::test_worker::seed_journal(journal.as_ref(), async { context }, events, None, None)
+            .await;
         let error = service
             .delete_session(&Actor::regular("member-user"), "delete-target")
             .await
@@ -132,8 +214,8 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
             .await
             .unwrap()
             .is_some());
-        assert!(store
-            .get_agent_active_turn(&active_session)
+        assert!(journal
+            .active_turn_state(&active_session)
             .await
             .unwrap()
             .is_some());

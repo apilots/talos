@@ -6,7 +6,7 @@ async fn submit_start_turn_records_completed_turn_progress() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
 
     submit_test_start(
         &service,
@@ -63,7 +63,7 @@ async fn cancelled_turn_does_not_advance_session_progress() {
         .replace(StopReason::Cancelled);
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
 
     submit_test_start(
         &service,

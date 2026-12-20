@@ -5,7 +5,7 @@ async fn retry_accepts_the_exact_initial_message_of_a_failed_canonical_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     commit_terminal_source(
         &service,
         &agent_execution,
@@ -49,7 +49,7 @@ async fn retry_rejects_a_completed_canonical_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     commit_terminal_source(
         &service,
         &agent_execution,
@@ -97,7 +97,7 @@ async fn retry_uses_worker_terminal_while_product_still_shows_running() {
         locks.path(),
         talos_error::SessionOwnerKind::Server,
     ));
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let identity = talos_agent_api::AgentTurnRef::new("s1", "original");
     let message =
         completed_agent_user_input("original", "initial", test_user_input("work"), 1).unwrap();
@@ -120,8 +120,14 @@ async fn retry_uses_worker_terminal_while_product_still_shows_running() {
         .await
         .unwrap_err();
     assert!(err.is_code(talos_error::ErrorCode::ActiveTurnRunning));
+    let cursor = store.delivery_cursor("s1").await.unwrap().unwrap();
     fail_worker_fixture(&execution, talos_error::ErrorCode::InternalError).await;
-    assert!(store.get_agent_active_turn("s1").await.unwrap().is_some());
+    assert!(worker_journal(&execution)
+        .active_turn_state("s1")
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.delivery_cursor("s1").await.unwrap(), Some(cursor));
     let response = service
         .submit_retry(&actor, test_session(), retry())
         .await

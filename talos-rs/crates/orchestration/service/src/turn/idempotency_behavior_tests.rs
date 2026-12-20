@@ -6,7 +6,7 @@ async fn concurrent_idempotent_submission_does_not_start_a_second_execution() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let request = start_turn_request("s1", "hello");
     let request_hash = start_turn_hash(&request).unwrap();
     let now = chrono::Utc::now().timestamp_millis();

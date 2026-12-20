@@ -62,7 +62,7 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
         storage.clone(),
     )
     .await;
-    create_test_session_record(store).await;
+    create_test_session_record(&service, store).await;
     sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM settlement_receipts WHERE settlement_kind='finished' ORDER BY worker_offset LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
         .execute(storage.pool()).await.unwrap();
     queue.add("s1", test_user_input("first")).unwrap();
@@ -180,7 +180,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         storage.clone(),
     )
     .await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let identity = AgentTurnRef::new("s1", "failed-turn");
     let input = completed_agent_user_input("failed-turn", "message-1", test_user_input("first"), 1)
         .unwrap();
@@ -329,7 +329,7 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
         let coordinator = Arc::new(RecordingAgentCoordinator);
         let (service, _, store, queue) =
             test_service_with_storage(execution.clone(), coordinator, storage.clone()).await;
-        create_test_session_record(store.clone()).await;
+        create_test_session_record(&service, store.clone()).await;
         *execution.provider_error.lock().unwrap() = Some(TalosError::new(
             talos_error::ErrorCode::InternalError,
             "injected Provider failure",
@@ -386,7 +386,7 @@ async fn queued_messages_auto_dispatch_in_fifo_order_after_fast_completion() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     message_queue.add("s1", test_user_input("first")).unwrap();
     message_queue.add("s1", test_user_input("second")).unwrap();
 
@@ -399,18 +399,18 @@ async fn queued_messages_auto_dispatch_in_fifo_order_after_fast_completion() {
         .context
         .identity();
     tokio::time::timeout(Duration::from_secs(3), async {
-        while !store
-            .list_agent_turn_events(&second, 64)
+        while !worker_journal(&agent_execution)
+            .turn_events(&second)
             .await
             .unwrap()
             .iter()
-            .any(|record| record.event.payload.is_terminal())
+            .any(|record| record.payload.is_terminal())
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("the Worker successor must reach the product journal without another request");
+    .expect("the Worker successor must settle on the Worker without another request");
     let request_texts = agent_execution
         .stream_requests
         .lock()
@@ -442,7 +442,7 @@ async fn queued_messages_continue_after_a_failed_turn() {
     });
     let (service, _event_service, store, message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store).await;
+    create_test_session_record(&service, store).await;
     message_queue.add("s1", test_user_input("fails")).unwrap();
     message_queue
         .add("s1", test_user_input("continues"))
@@ -480,7 +480,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     service
         .install_automation(store.automation_store())
         .unwrap();
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let identity = AgentTurnRef::new("s1", "recovered-turn");
     let mut original = test_user_input("Original work");
     original.content.push(AgentUserContent::SkillSelection {
@@ -489,6 +489,13 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     });
     let input =
         completed_agent_user_input(&identity.turn_id, "input-original", original, 1).unwrap();
+    let session = test_session();
+    let context = service
+        .execution
+        .sessions
+        .build_agent_context(&session, identity.clone())
+        .await
+        .unwrap();
     seed_worker_fixture(
         &service,
         &store,
@@ -500,13 +507,6 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     // cleanup must retry independently when the Worker receipt write fails.
     let slot = execution.worker.lock().unwrap().upgrade().unwrap();
     let worker = slot.get().unwrap();
-    let session = test_session();
-    let context = service
-        .execution
-        .sessions
-        .build_agent_context(&session, identity.clone())
-        .await
-        .unwrap();
     worker
         .store()
         .register_session(&session.user_id, &context, false, worker.coordinator_id())
@@ -607,7 +607,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
         service
             .install_automation(store.automation_store())
             .unwrap();
-        create_test_session_record(store.clone()).await;
+        create_test_session_record(&service, store.clone()).await;
         let mut input = test_user_input("Register this task");
         input.content.push(AgentUserContent::SkillSelection {
             name: mode.skill_name().into(),
@@ -699,7 +699,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
         storage.clone(),
     )
     .await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(storage.pool()).await.unwrap();
     *execution.hold_running_turn.lock().unwrap() = true;
     let request = StartTurnRequest {
@@ -775,7 +775,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
         .await
         .unwrap();
     wait_for_stream_requests(execution.as_ref(), 2).await;
-    wait_for_canonical_terminal(store.as_ref()).await;
+    wait_for_canonical_terminal(&execution).await;
     sqlx::query("DROP TRIGGER reject_usage")
         .execute(storage.pool())
         .await
@@ -826,7 +826,7 @@ async fn disconnected_dispatch(fault: crate::test_worker::AdmissionFault) {
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.admission_fault.lock().unwrap() = fault;
     let (service, _, store, queue) = test_service(execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let first = queue
         .add("s1", test_user_input("original queued input"))
         .unwrap()
@@ -903,7 +903,7 @@ async fn expired_unknown_command_replays_worker_admission_before_rebuilding_inpu
     )
     .await;
     *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::AfterCommit;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     let request = StartTurnRequest {
         agent_id: None,
         git_placement: None,

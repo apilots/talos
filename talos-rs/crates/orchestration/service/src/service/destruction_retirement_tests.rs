@@ -15,6 +15,12 @@ async fn tree(fixture: &Fixture) -> Vec<Source> {
         tree_root_session_id: root.identity.session_id.clone(),
         path: "/root/child".parse().unwrap(),
     };
+    fixture
+        .service
+        .sessions
+        .save_initial_settings(&child, &child.user_id)
+        .await
+        .unwrap();
     fixture.product.insert_session_record(&child).await.unwrap();
     let child_source = fixture.finished_source("tree-child").await;
     child.id = "tree-grandchild".into();
@@ -23,6 +29,12 @@ async fn tree(fixture: &Fixture) -> Vec<Source> {
         tree_root_session_id: root.identity.session_id.clone(),
         path: "/root/child/grandchild".parse().unwrap(),
     };
+    fixture
+        .service
+        .sessions
+        .save_initial_settings(&child, &child.user_id)
+        .await
+        .unwrap();
     fixture.product.insert_session_record(&child).await.unwrap();
     let grandchild = fixture.finished_source("tree-grandchild").await;
     vec![root, child_source, grandchild]
@@ -94,12 +106,12 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
             .await
             .unwrap()
             .is_some());
-        assert!(!fixture
+        assert!(fixture
             .product
-            .list_agent_turn_events(&source.identity, 100)
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()
-            .is_empty());
+            .is_some());
         if is_retired {
             assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
         }
@@ -125,9 +137,10 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
     fixture.project(&source).await;
     let projected = fixture
         .product
-        .list_agent_turn_events(&source.identity, 100)
+        .delivery_cursor(&source.identity.session_id)
         .await
         .unwrap();
+    assert!(projected.is_some());
     sqlx::query("CREATE TRIGGER reject_product_clear BEFORE UPDATE OF history_generation ON sessions WHEN OLD.session_key='clear-commit-failure' AND NEW.history_generation<>OLD.history_generation BEGIN SELECT RAISE(FAIL,'product-clear-unavailable'); END")
         .execute(fixture.storage.pool()).await.unwrap();
     fixture
@@ -139,7 +152,7 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
     assert_eq!(
         fixture
             .product
-            .list_agent_turn_events(&source.identity, 100)
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap(),
         projected

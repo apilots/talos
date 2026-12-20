@@ -272,6 +272,7 @@ async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting(
             .await
             .unwrap();
         assert!(page.has_more);
+        let cursor = page.next_cursor.clone();
         fixture
             .product
             .commit_delivery(DeliveryParams {
@@ -282,12 +283,16 @@ async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting(
             })
             .await
             .unwrap();
+        assert_eq!(
+            fixture.product.delivery_cursor(id).await.unwrap(),
+            Some(cursor)
+        );
         assert!(fixture
-            .product
-            .get_agent_active_turn(id)
+            .journal
+            .active_turn_state(id)
             .await
             .unwrap()
-            .is_some());
+            .is_none());
         let locks = tempfile::tempdir().unwrap();
         fixture
             .service
@@ -420,11 +425,12 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("pending-billing").await;
     fixture.project(&source).await;
-    let events = fixture
+    let cursor = fixture
         .product
-        .list_agent_turn_events(&source.identity, 100)
+        .delivery_cursor(&source.identity.session_id)
         .await
         .unwrap();
+    assert!(cursor.is_some());
     let checkpoint = fixture.journal.checkpoint(&source.identity).await.unwrap();
     let source_events = fixture.journal.turn_events(&source.identity).await.unwrap();
     sqlx::query("CREATE TRIGGER reject_destruction_profile BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'profile-unavailable'); END")
@@ -451,10 +457,10 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     assert_eq!(
         fixture
             .product
-            .list_agent_turn_events(&source.identity, 100)
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap(),
-        events
+        cursor
     );
     assert_eq!(
         fixture
@@ -495,10 +501,10 @@ async fn profile_failure_blocks_destruction(delete: bool) {
         );
         assert!(fixture
             .product
-            .list_agent_turn_events(&source.identity, 100)
+            .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()
-            .is_empty());
+            .is_none());
     }
     fixture
         .service

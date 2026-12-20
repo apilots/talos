@@ -6,7 +6,7 @@ async fn waiting_input_replays_the_committed_response_without_claiming_twice() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     seed_worker_fixture(
         &service,
         store.as_ref(),
@@ -40,7 +40,7 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         storage.clone(),
     )
     .await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     seed_worker_fixture(
         &service,
         store.as_ref(),
@@ -70,7 +70,7 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         )
         .await
         .expect("dynamic Tool response should resume the waiting Turn");
-    wait_for_canonical_terminal(store.as_ref()).await;
+    wait_for_canonical_terminal(&agent_execution).await;
 
     let conflict = service
         .submit_user_action(
@@ -191,7 +191,7 @@ async fn cancel_pending_action(
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.turn_errors_remaining.lock().unwrap() = 1;
     let (service, _, store, _) = test_service(execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     seed_worker_fixture(&service, &store, &execution, events).await;
     let accepted = service
         .submit_user_action(
@@ -237,7 +237,7 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     seed_worker_fixture(
         &service,
         &store,
@@ -254,8 +254,11 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
         })
         .await
         .unwrap();
-    // The stale product view still invites a reply, but the Worker has closed the Turn.
-    assert!(store.get_agent_active_turn("s1").await.unwrap().is_some());
+    assert!(worker_journal(&agent_execution)
+        .active_turn_state("s1")
+        .await
+        .unwrap()
+        .is_none());
 
     let error = service
         .submit_user_action(

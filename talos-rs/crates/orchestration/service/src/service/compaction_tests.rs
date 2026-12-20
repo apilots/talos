@@ -6,10 +6,14 @@ use talos_run_control::SessionOwner;
 async fn dropped_compaction_request_holds_session_until_background_work_settles() {
     let reached = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (service, store) = test_application_mode(TestAgentExecutionMode::AdmissionBlocked {
-        reached: reached.clone(),
-        release: release.clone(),
-    })
+    let (service, _, journal) = test_application_with_worker(
+        TestAgentExecution::fixture(TestAgentExecutionMode::AdmissionBlocked {
+            reached: reached.clone(),
+            release: release.clone(),
+        }),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+    )
     .await;
     let actor = Actor::regular("member-user");
     let session_id = "dropped-compaction";
@@ -41,12 +45,16 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
         .await
         .expect("background compaction must settle");
     peer.pin(session_id).expect("drain releases the lease");
-    let terminal = store
-        .get_latest_agent_terminal_event(session_id)
+    let terminal = journal
+        .terminal_events(session_id, None, 1)
         .await
         .unwrap()
+        .pop()
         .expect("compaction must have committed a terminal event");
-    assert!(terminal.terminal);
+    assert!(matches!(
+        terminal.1.payload,
+        CanonicalAgentEventPayload::TurnCompleted(_)
+    ));
 }
 
 #[tokio::test]
@@ -142,6 +150,136 @@ async fn explicit_compaction_records_worker_usage_and_accounting() {
     assert_eq!(profile.usage, compaction_usage);
     assert_eq!(profile.usage_session_count, 0);
     assert_eq!(profile.model_usage[0].turn_count, 0);
+}
+
+#[tokio::test]
+async fn compaction_preserves_measured_context_and_accumulates_existing_usage() {
+    for initial in [
+        TokenUsage {
+            input_tokens: 10,
+            output_tokens: 4,
+            total_tokens: 14,
+            ..Default::default()
+        },
+        TokenUsage::default(),
+    ] {
+        let compaction_usage = TokenUsage {
+            input_tokens: 3,
+            output_tokens: 2,
+            total_tokens: 5,
+            ..Default::default()
+        };
+        let (service, _, journal) = test_application_with_worker(
+            TestAgentExecution::fixture(TestAgentExecutionMode::Compaction {
+                usage: compaction_usage.clone(),
+                error: None,
+            }),
+            Arc::new(TestAgentCoordinator {}),
+            configured_test_config(),
+        )
+        .await;
+        let actor = Actor::regular("member-user");
+        let session_id = "compaction-context";
+        service
+            .create_http_session(&actor, session_id)
+            .await
+            .unwrap();
+        let record = service
+            .sessions
+            .load_record(session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let identity = AgentTurnRef::new(session_id, "initial-turn");
+        let context = service
+            .sessions
+            .build_agent_context(&record, identity.clone())
+            .await
+            .unwrap();
+        let scope = context.session.clone();
+        let input = crate::turn::completed_agent_user_input(
+            &identity.turn_id,
+            "initial-input",
+            crate::test_support::test_user_input("initial work"),
+            1,
+        )
+        .unwrap();
+        let admission =
+            crate::test_support::canonical_user_admission(identity.clone(), input.clone(), 1, true);
+        let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
+        for event in &admission {
+            reducer.apply(event.clone()).unwrap();
+        }
+        journal
+            .admit(
+                &scope,
+                &agent_protocol::AgentExecutionCommand::Run {
+                    params: Box::new(AgentRunParams {
+                        context,
+                        input,
+                        session_input: None,
+                        subagent_limit: None,
+                        command: None,
+                        automation_origin: None,
+                        intent: agent_protocol::AgentRunIntent::Start,
+                    }),
+                },
+                admission,
+                &reducer.checkpoint(),
+            )
+            .await
+            .unwrap();
+        let measured = talos_types::ContextUsage::new(20, 100, 80, 1).unwrap();
+        let metrics = AgentRunMetrics {
+            usage: initial.clone(),
+            context: Some(measured.clone()),
+            ..Default::default()
+        };
+        let mut terminal = Vec::new();
+        for payload in [
+            CanonicalAgentEventPayload::MetricsUpdated(metrics.clone()),
+            CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+            }),
+        ] {
+            let event = CanonicalAgentEvent {
+                identity: identity.clone(),
+                sequence: reducer.next_sequence(),
+                occurred_at: 2,
+                payload,
+            };
+            reducer.apply(event.clone()).unwrap();
+            terminal.push(event);
+        }
+        journal
+            .append(
+                &scope,
+                terminal,
+                &reducer.checkpoint(),
+                Some(agent_protocol::AgentExecutionSettlement::Finished {
+                    missing_registration: None,
+                    memory_usage: vec![],
+                    metrics,
+                }),
+            )
+            .await
+            .unwrap();
+        service
+            .turns
+            .reconcile_worker_events(session_id)
+            .await
+            .unwrap();
+        let before = service.get_session(&actor, session_id).await.unwrap();
+        assert_eq!(before.usage.tokens, initial.clone());
+        assert_eq!(before.usage.context, Some(measured.clone()));
+        let compacted = service.compact_session(&actor, session_id).await.unwrap();
+        let reloaded = service.get_session(&actor, session_id).await.unwrap();
+        let mut expected = initial;
+        expected.accumulate(&compaction_usage);
+        assert_eq!(compacted.usage.tokens, expected);
+        assert_eq!(compacted.usage.context, Some(measured));
+        assert_eq!(reloaded.usage, compacted.usage);
+    }
 }
 
 #[tokio::test]

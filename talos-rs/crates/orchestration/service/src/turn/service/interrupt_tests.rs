@@ -10,7 +10,7 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         storage.clone(),
     )
     .await;
-    create_test_session_record(store.clone()).await;
+    create_test_session_record(&service, store.clone()).await;
     seed_worker_fixture(
         &service,
         store.as_ref(),
@@ -59,5 +59,9 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         ),
         (AgentInterruptOutcome::Cancelled, 0, 1, 0),
     );
-    assert!(store.get_agent_active_turn("s1").await.unwrap().is_none());
+    assert!(worker_journal(&execution)
+        .active_turn_state("s1")
+        .await
+        .unwrap()
+        .is_none());
 }

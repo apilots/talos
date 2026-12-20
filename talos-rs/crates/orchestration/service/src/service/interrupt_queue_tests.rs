@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_start() {
-    let (service, store, _journal) = test_application_with_worker(
+    let (service, _store, journal) = test_application_with_worker(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
@@ -44,8 +44,8 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
         )
         .await
         .expect("current turn interrupt should be accepted");
-    assert!(store
-        .get_agent_active_turn("session-interrupt-queue")
+    assert!(journal
+        .active_turn_state("session-interrupt-queue")
         .await
         .expect("active turn should load after interrupt")
         .is_none());
@@ -188,8 +188,8 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         .unwrap();
 
     // The persisted waiting settlement proves there is no live Provider to cancel.
-    assert!(store
-        .get_agent_active_turn("session-waiting-cancel")
+    assert!(journal
+        .active_turn_state("session-waiting-cancel")
         .await
         .unwrap()
         .is_none());

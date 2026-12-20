@@ -293,12 +293,13 @@ async fn newly_created_session_keeps_accepted_worker_after_lost_confirmation() {
         .unwrap();
     assert_eq!(replay.turn_id, original.turn_id);
     assert_eq!(
-        product
-            .get_agent_active_turn(&original.session_id)
+        journal
+            .execution_state(&scope)
             .await
             .unwrap()
             .unwrap()
-            .identity,
+            .active_turn
+            .unwrap(),
         original
     );
     assert!(journal

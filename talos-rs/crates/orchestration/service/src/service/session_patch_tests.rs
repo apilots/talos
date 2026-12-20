@@ -169,22 +169,23 @@ async fn patch_session_uses_worker_activity_without_a_projection() {
 }
 
 #[tokio::test]
-async fn stale_server_activity_cannot_veto_a_worker_binding_update() {
-    let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
+async fn idle_worker_allows_binding_update() {
+    let (service, _store, journal) = test_application_with_worker(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+    )
+    .await;
     let actor = Actor::regular("member-user");
     service
         .create_http_session(&actor, "session-patch-active")
         .await
         .unwrap();
-    let identity = talos_agent_api::AgentTurnRef::new("session-patch-active", "turn-existing");
-    let message = crate::turn::completed_agent_user_input(
-        &identity.turn_id,
-        "message-existing",
-        crate::test_support::test_user_input("active"),
-        1,
-    )
-    .expect("canonical User message should be valid");
-    crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
+    assert!(journal
+        .active_turn_state("session-patch-active")
+        .await
+        .unwrap()
+        .is_none());
 
     let mode = talos_types::UserPermissionMode::AskForApproval;
     let updated = service
@@ -207,7 +208,12 @@ async fn stale_server_activity_cannot_veto_a_worker_binding_update() {
 #[tokio::test]
 async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updating_last_activity()
 {
-    let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
+    let (service, store, journal) = test_application_with_worker(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+    )
+    .await;
     let actor = Actor::regular("member-user");
     let created = service
         .create_http_session(&actor, "session-pin-active")
@@ -223,7 +229,17 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
         1,
     )
     .expect("canonical User message should be valid");
-    crate::test_support::commit_test_running_turn(store.as_ref(), identity, message).await;
+    let events = crate::test_support::canonical_user_admission(identity.clone(), message, 1, true);
+    seed_worker_fixture(&service, store.as_ref(), journal.as_ref(), events, None).await;
+    assert_eq!(
+        journal
+            .active_turn_state(&identity.session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .0,
+        identity
+    );
 
     let pinned = service
         .patch_session(
