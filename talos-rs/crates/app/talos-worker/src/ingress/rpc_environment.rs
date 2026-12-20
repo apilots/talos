@@ -65,12 +65,20 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
         let result: TalosResult<pb::talos_response::Result> = async {
             let (lease, context, environment) = self.environment_context(request.header)?;
             let payload = request.payload.ok_or_else(wire::invalid)?;
-            if matches!(&payload, pb::talos_request::Payload::Files(_))
-                && lease
-                    .account()
-                    .is_some_and(|owner| owner != context.user_id)
-            {
-                return Err(TalosError::authorization_denied());
+            if let Some(owner) = lease.account() {
+                match &payload {
+                    pb::talos_request::Payload::Files(_) if owner != context.user_id => {
+                        return Err(TalosError::authorization_denied());
+                    }
+                    pb::talos_request::Payload::Environment(command) => {
+                        if let Some(pb::environment_command::Command::ImportHandoff(batch)) =
+                            command.command.as_ref()
+                        {
+                            validate_remote_handoff(owner, &context.user_id, batch)?;
+                        }
+                    }
+                    _ => {}
+                }
             }
             let execution = &self.execution;
             agent_protocol::for_each_submit_rpc!(
@@ -133,4 +141,37 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
         });
         Ok(Response::new(Box::pin(output)))
     }
+}
+
+fn validate_remote_handoff(
+    owner: &str,
+    actor: &str,
+    batch: &agent_protocol::HandoffBatch,
+) -> TalosResult<()> {
+    if owner != actor {
+        return Err(TalosError::authorization_denied());
+    }
+    let data: serde_json::Value =
+        serde_json::from_str(&batch.payload).map_err(|_| wire::invalid())?;
+    if !matches!(batch.kind.as_str(), "project" | "agent") && data["user"].as_str() != Some(owner) {
+        return Err(TalosError::authorization_denied());
+    }
+    if matches!(batch.kind.as_str(), "session" | "tree") && data["remote"].as_i64() != Some(1) {
+        return Err(TalosError::authorization_denied());
+    }
+    Ok(())
+}
+
+#[test]
+fn remote_handoff_cannot_substitute_an_account_or_a_local_namespace() {
+    let mut batch = agent_protocol::HandoffBatch {
+        kind: "session".into(),
+        payload: r#"{"user":"alice","remote":1}"#.into(),
+        ..Default::default()
+    };
+    assert!(validate_remote_handoff("alice", "alice", &batch).is_ok());
+    assert!(validate_remote_handoff("alice", "bob", &batch).is_err());
+    assert!(validate_remote_handoff("bob", "bob", &batch).is_err());
+    batch.payload = r#"{"user":"alice","remote":0}"#.into();
+    assert!(validate_remote_handoff("alice", "alice", &batch).is_err());
 }

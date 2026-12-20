@@ -37,10 +37,16 @@ FROM sessions s WHERE legacy_title NOT IN ('','Untitled Session') OR legacy_pinn
  OR EXISTS(SELECT 1 FROM session_transfers WHERE session_id=s.session_key);
 
 INSERT INTO pending_handoffs(owner,node,kind,resource,payload)
-SELECT coalesce(s.user_id,''),t.node_id,t.kind,t.session_id,
+SELECT s.user_id,t.node_id,t.kind,t.session_id,
  json_object('generation',t.generation,'agent',s.agent_id,'user',coalesce(s.workspace_user_id,s.user_id),'rows',json(t.body))
-FROM session_transfers t LEFT JOIN sessions s ON s.session_key=t.session_id ORDER BY t.session_id,t.batch;
-DELETE FROM session_transfers;
+FROM session_transfers t JOIN sessions s ON s.session_key=t.session_id AND s.execution_node_id=t.node_id
+ AND s.history_generation=t.generation
+WHERE t.kind IN ('timeline','automation') AND t.node_id<>'' AND s.user_id<>'' ORDER BY t.session_id,t.batch;
+-- No active binding can vouch for orphan or pre-journal archives. Leave these
+-- for the immutable handoff guard so the transaction retains the original DB.
+DELETE FROM session_transfers AS t WHERE t.kind IN ('timeline','automation') AND t.node_id<>''
+ AND EXISTS(SELECT 1 FROM sessions s WHERE s.session_key=t.session_id AND s.execution_node_id=t.node_id
+ AND s.history_generation=t.generation AND s.user_id<>'');
 DELETE FROM session_goals WHERE session_id IN (SELECT session_key FROM sessions);
 DELETE FROM session_loops WHERE session_id IN (SELECT session_key FROM sessions);
 UPDATE sessions SET legacy_title='',legacy_pinned=0,current_directory=NULL,environment_json='null',

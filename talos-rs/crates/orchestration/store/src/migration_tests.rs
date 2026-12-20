@@ -343,19 +343,22 @@ async fn migration_preserves_legacy_archive_until_handoff() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
-
-    let body: String = sqlx::query_scalar(
-        "SELECT json_extract(payload,'$.rows') FROM pending_handoffs WHERE resource='settled-session' AND kind='archive'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let archived: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(archived[0]["id"], 1);
-    assert_eq!(archived[0]["turn"], "turn-1");
-    assert_eq!(archived[0]["type"], "turn_started");
-    assert_eq!(archived[0]["payload"], "{}");
+    for _ in 0..2 {
+        assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
+    }
+    let archived: (String,String,String,i64) = sqlx::query_as(
+        "SELECT turn_id,event_type,payload_json,created_at_ms FROM timeline_events WHERE session_id='settled-session'",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        archived,
+        ("turn-1".into(), "turn_started".into(), "{}".into(), 10)
+    );
+    let applied: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version>=202608300003")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(applied, 0);
 }
 
 #[tokio::test]
