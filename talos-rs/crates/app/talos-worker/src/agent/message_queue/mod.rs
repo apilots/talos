@@ -444,18 +444,8 @@ impl WorkerExecution {
         drop(pending);
         let prepared = policy.prepare_loop(session, loop_id, occurrence_id).await;
         let mut pending = state.pending.lock().await;
-        // A User message or a durable delivery may have arrived while the Skill loaded.
-        // Release the occurrence without stopping this Loop or losing its identity.
-        let ready: TalosResult<bool> = async {
-            Ok(!self.message_queue.has_user_priority(id)?
-                && policy.can_dispatch_automation(id, &object).await?)
-        }
-        .await;
-        if !matches!(ready, Ok(true)) {
-            self.message_queue.release(reserved)?;
-            state.notify();
-            return ready.map(|_| ());
-        }
+        // Final admission rechecks User priority, deliveries and cancellation
+        // under this lock. Propagate its conflict and release the reservation.
         let result = match prepared {
             Ok(Some((input, origin))) => {
                 self.submit_local_input(
