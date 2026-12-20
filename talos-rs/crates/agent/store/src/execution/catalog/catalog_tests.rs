@@ -43,6 +43,44 @@ async fn display_pages_use_worker_activity_before_the_cursor_and_limit() {
 }
 
 #[tokio::test]
+async fn activity_uses_initial_display_only_when_no_execution_binding_exists() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    let session = crate::execution::test_fixtures::session();
+    let keys = [("session", "agent", None)];
+    let before = chrono::Utc::now().timestamp_millis() as u64;
+    store.clear(&session, 0).await.unwrap();
+    let cleared = store.binding_activity("alice", &keys).await.unwrap()[0];
+    assert!(cleared >= before);
+    store.clear(&session, 0).await.unwrap();
+    assert_eq!(
+        store.binding_activity("alice", &keys).await.unwrap(),
+        [cleared]
+    );
+    store.retire(&session).await.unwrap();
+    for id in ["new", "session"] {
+        sqlx::query("INSERT INTO session_display(session_id,user_id,agent_id,generation,pinned,initial_statistics) VALUES(?,'alice','agent',3,0,?)")
+            .bind(id).bind(prost::Message::encode_to_vec(&agent_protocol::SessionStatistics{last_activity:1234,..Default::default()}))
+            .execute(&store.pool).await.unwrap();
+    }
+    let ids = [
+        ("new", "agent", None),
+        ("new", "other", None),
+        ("session", "agent", None),
+    ];
+    assert_eq!(
+        store.binding_activity("alice", &ids).await.unwrap(),
+        [1234, 0, 0]
+    );
+    assert_eq!(
+        store.binding_activity("bob", &ids).await.unwrap(),
+        [0, 0, 0]
+    );
+}
+
+#[tokio::test]
 async fn agent_pages_follow_conversation_activity_and_user_scope() {
     let directory = tempfile::tempdir().unwrap();
     let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))

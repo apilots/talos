@@ -35,7 +35,9 @@ impl WorkerExecutionStore {
             .collect();
         let activity = self.binding_activity(user, &ids).await?;
         for (key, time) in keys.iter_mut().zip(activity) {
-            key.baseline = key.baseline.max(time);
+            if time != 0 {
+                key.baseline = time;
+            }
         }
         keys.retain(|key| {
             query.after_id.is_empty()

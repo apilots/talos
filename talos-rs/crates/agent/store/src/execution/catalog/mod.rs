@@ -6,8 +6,8 @@ mod session;
 pub(super) use session::initial_statistics;
 
 impl WorkerExecutionStore {
-    // A catalog binding has no Server generation. Match only the active local
-    // conversation owned by this user and Agent, never a retired display.
+    // A display can precede execution. Only fall back to it when there is no
+    // execution row at all, never when a retired or foreign row failed the join.
     async fn binding_activity(
         &self,
         user: &str,
@@ -19,7 +19,10 @@ impl WorkerExecutionStore {
              FROM bindings b
              LEFT JOIN sessions s ON s.session_id=b.id AND s.retired=0 AND (b.generation IS NULL OR s.generation=b.generation)
                AND json_extract(s.binding_json,'$.workspace.user_id')=? AND json_extract(s.binding_json,'$.agent_id')=b.agent
-             LEFT JOIN session_display d ON d.session_id=b.id AND d.generation=COALESCE(b.generation,s.generation) AND d.user_id=? AND d.agent_id=b.agent
+             LEFT JOIN session_display d ON d.session_id=b.id AND d.user_id=? AND d.agent_id=b.agent
+               AND (d.generation=s.generation OR (
+                    NOT EXISTS (SELECT 1 FROM sessions WHERE session_id=b.id)
+                    AND (b.generation IS NULL OR d.generation=b.generation)))
              ORDER BY b.idx")
             .bind(super::encode(&ids)?).bind(user).bind(user).fetch_all(&self.pool).await.map_err(database_error)?;
         rows.into_iter()

@@ -444,13 +444,17 @@ impl WorkerExecutionStore {
                 last_activity: now.timestamp_millis() as u64,
                 ..Default::default()
             };
-            sqlx::query("UPDATE session_display SET title=NULL, generation=?, initial_statistics=? WHERE session_id=?")
-                .bind(generation as i64+1)
-                .bind(statistics.encode_to_vec())
-                .bind(&session.session_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(database_error)?;
+            let saved = sqlx::query(
+                "INSERT INTO session_display(session_id,user_id,agent_id,generation,pinned,initial_statistics)
+                 VALUES(?,?,?,?,0,?) ON CONFLICT(session_id) DO UPDATE SET
+                 title=NULL,generation=excluded.generation,initial_statistics=excluded.initial_statistics
+                 WHERE session_display.user_id=excluded.user_id AND session_display.agent_id=excluded.agent_id")
+                .bind(&session.session_id).bind(&session.workspace.user_id).bind(&session.agent_id)
+                .bind(generation as i64 + 1).bind(statistics.encode_to_vec())
+                .execute(&mut *tx).await.map_err(database_error)?;
+            if saved.rows_affected() != 1 {
+                return Err(TalosError::authorization_denied());
+            }
             if let Some(mut scope) = super::session_list::resolve_session_scope(
                 &mut *tx,
                 &session.session_id,
