@@ -10,6 +10,10 @@ include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 
 mod automation;
 pub use automation::*;
+mod delivery;
+pub use delivery::{
+    DeliveryAttribution, DeliveryCommand, DeliveryReply, DeliveryScope, DELIVERY_ATTRIBUTION_PAGE,
+};
 mod queue;
 pub use queue::{QueueCommand, QueueReply};
 mod child_session;
@@ -149,7 +153,3 @@ mod desktop_transport;
 pub use desktop_transport::DesktopTransport;
 mod session_scan_scope;
 pub use session_scan_scope::SessionScanScope;
-mod session_queue_priority;
-pub use session_queue_priority::{
-    SessionQueueOwnerReconcile, SessionQueuePriorityEntry, SessionQueuePriorityUpdate,
-};

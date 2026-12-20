@@ -83,6 +83,20 @@ pub trait AgentHarness: Send + Sync {
         })
     }
 
+    fn session_delivery(
+        &self,
+        _scope: crate::DeliveryScope,
+        _owner: String,
+        _command: crate::DeliveryCommand,
+    ) -> AgentFuture<'_, AgentResult<crate::DeliveryReply>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker Session delivery is unavailable.",
+            ))
+        })
+    }
+
     fn message_queue(
         &self,
         _context: AgentContext,

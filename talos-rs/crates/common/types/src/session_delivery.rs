@@ -123,19 +123,3 @@ pub struct SessionDeliveryInput {
 #[cfg(test)]
 #[path = "session_delivery_tests.rs"]
 mod tests;
-
-/// Authorized local attribution metadata exchanged by the embedded Worker and product service.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmbeddedDeliveryAttribution {
-    pub delivery_id: String,
-    pub target_session_id: String,
-    pub target_generation: u64,
-    pub admitted_turn_id: Option<String>,
-    pub trigger_source: SessionDeliveryTriggerSource,
-    pub message_id: String,
-    pub author: SessionDeliveryAuthor,
-    pub forward_source_turn: Option<AgentTurnRef>,
-    pub forward_source_generation: Option<u64>,
-    pub author_source_turn: Option<AgentTurnRef>,
-    pub author_source_generation: Option<u64>,
-}

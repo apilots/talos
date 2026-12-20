@@ -10,6 +10,7 @@ import "automation.proto";
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
   rpc Automation(AutomationRequest) returns (AutomationResponse);
+  rpc SessionDelivery(SessionDeliveryRequest) returns (SessionDeliveryResponse);
   rpc MessageQueue(MessageQueueRequest) returns (MessageQueueResponse);
   rpc ImportSubagents(ImportSubagentsRequest) returns (EmptyResponse);
   rpc SessionSubagents(SessionSubagentsRequest) returns (SessionSubagentsResponse);
@@ -158,6 +159,37 @@ message AutomationRequest {
   WorkerAutomationCommand command = 4;
 }
 message AutomationResponse { oneof result { WorkerAutomationReply reply = 1; Failure failure = 2; } }
+message SessionDeliveryRequest {
+  NodeAuth auth = 1;
+  CoordinatorCallContext caller = 2;
+  string owner = 3;
+  oneof scope { SessionContext saved = 4; AgentContext prepared = 5; }
+  DeliveryCommand command = 6;
+}
+message SessionDeliveryResponse { oneof result { DeliveryReply reply = 1; Failure failure = 2; } }
+message DeliveryCommand {
+  oneof command { SessionSendRequest replay = 1; SessionSendRequest reserve = 2; DeliveryAttributionPage attribution = 3; }
+}
+message SessionSendRequest { string client_request_id = 1; string session_id = 2; SessionSendInput input = 3; }
+message SessionSendResponse { string delivery_id = 1; string message_id = 2; SessionDeliveryStatus status = 3; }
+message SessionDeliveryStatus { oneof status { Empty pending = 1; TurnRef admitted = 2; string rejected = 3; } }
+message DeliveryReply { SessionSendResponse receipt = 1; repeated DeliveryAttribution attributions = 2; }
+message DeliveryAttributionPage { repeated string delivery_ids = 1; }
+message DeliveryAttribution {
+  string delivery_id = 1;
+  string target_session_id = 2;
+  uint64 target_generation = 3;
+  optional string admitted_turn_id = 4;
+  SessionDeliveryAuthor trigger_source = 5;
+  string message_id = 6;
+  SessionDeliveryAuthor author = 7;
+  TurnRef forward_source_turn = 8;
+  optional uint64 forward_source_generation = 9;
+  TurnRef author_source_turn = 10;
+  optional uint64 author_source_generation = 11;
+}
+message SessionDeliveryAuthor { oneof author { string user = 1; string agent = 2; } }
+
 message MessageQueueRequest {
   NodeAuth auth = 1;
   AgentContext context = 2;

@@ -1,135 +1,125 @@
-//! Embedded client Session delivery reservation and authorized attribution lookup on `TalosWorker`.
+//! Client Session delivery reservation and authorized attribution on the selected Worker.
 
+use crate::ingress::WorkerExecution;
+use agent_protocol::{
+    DeliveryAttribution, DeliveryCommand, DeliveryReply, DeliveryScope, NodeAuth,
+};
 use talos_agent_store::{
     WorkerDeliveryAttributionRequester, WorkerDeliveryAuthor, WorkerDeliveryInput,
     WorkerDeliveryReceipt, WorkerDeliveryReceiptStatus, WorkerDeliveryRequester,
     WorkerDeliveryReservationRequest,
 };
-use talos_error::TalosResult;
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
-    AgentRef, EmbeddedDeliveryAttribution, SessionDeliveryAuthor, SessionDeliveryStatus,
-    SessionDeliveryTriggerSource, SessionSendInput, SessionSendRequest, SessionSendResponse,
+    SessionDeliveryAuthor, SessionDeliveryStatus, SessionSendInput, SessionSendRequest,
+    SessionSendResponse,
 };
 
-use crate::TalosWorker;
-
-impl TalosWorker {
-    /// Invalidate trusted execution settings before the product owner mutates them.
-    pub async fn invalidate_delivery_policy(&self, session_id: &str) -> TalosResult<()> {
-        self.execution_store
-            .invalidate_delivery_policy(session_id)
-            .await
-    }
-
-    /// Publish current settings while the product owner holds Session ownership and delivery gate.
-    pub async fn publish_delivery_policy(
+impl WorkerExecution {
+    pub(crate) async fn session_delivery(
         &self,
-        context: &agent_protocol::AgentContext,
-    ) -> TalosResult<()> {
-        let context = self.resolve_delivery_policy_binding(context)?;
-        self.execution_store.publish_delivery_policy(&context).await
-    }
-
-    /// Return an existing authorized receipt before building or changing execution settings.
-    pub async fn replay_client_delivery(
-        &self,
-        user_id: &str,
-        request: SessionSendRequest,
-    ) -> TalosResult<Option<SessionSendResponse>> {
-        self.execution_store
-            .replay_delivery(&client_request(user_id, request))
-            .await
-            .map(|receipt| receipt.map(receipt_to_send_response))
-    }
-
-    /// Atomically publish execution settings with a newly accepted client request.
-    pub async fn reserve_client_delivery(
-        &self,
-        user_id: &str,
-        request: SessionSendRequest,
-        context: &agent_protocol::AgentContext,
-    ) -> TalosResult<SessionSendResponse> {
-        let worker_request = client_request(user_id, request);
-        let context = self.resolve_delivery_policy_binding(context)?;
-        let limits = self
-            .delivery_admission
-            .config
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .agent
-            .session_delivery;
-        let receipt = self
-            .execution_store
-            .reserve_delivery_with_policy(&worker_request, limits, Some(&context))
-            .await?;
-        if matches!(receipt.status, WorkerDeliveryReceiptStatus::Pending) {
-            self.delivery_drain
-                .notify_session_ready(&receipt.target_session_id);
+        auth: &NodeAuth,
+        scope: DeliveryScope,
+        peer: &str,
+        owner: &str,
+        command: DeliveryCommand,
+    ) -> TalosResult<DeliveryReply> {
+        let session = scope.session();
+        let account = self.authorize_queue(auth, session)?;
+        if owner.trim().is_empty()
+            || account.as_deref().is_some_and(|user| user != owner)
+            || self.management_agents.is_some()
+        {
+            return Err(TalosError::authorization_denied());
         }
-        Ok(receipt_to_send_response(receipt))
-    }
-
-    fn resolve_delivery_policy_binding(
-        &self,
-        context: &agent_protocol::AgentContext,
-    ) -> TalosResult<agent_protocol::AgentContext> {
-        let mut context = context.clone();
-        context.session.workspace = self
-            .delivery_admission
-            .config
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .resolve_workspace(
-                &context.session.workspace.workspace_id,
-                &context.session.workspace.user_id,
-            )?;
-        Ok(context)
-    }
-
-    /// Read authorized Worker-local delivery attribution metadata for `session/history`.
-    pub async fn read_delivery_attribution(
-        &self,
-        delivery_id: &str,
-        user_id: &str,
-    ) -> TalosResult<Option<EmbeddedDeliveryAttribution>> {
-        let attribution = self
-            .execution_store
-            .delivery_attribution(delivery_id, user_id)
-            .await?;
-        Ok(attribution.map(|item| {
-            let trigger_source = match item.requester {
-                WorkerDeliveryAttributionRequester::User { user_id } => {
-                    SessionDeliveryTriggerSource::User { user_id }
-                }
-                WorkerDeliveryAttributionRequester::Agent { agent_id } => {
-                    SessionDeliveryTriggerSource::Agent {
-                        agent: AgentRef {
-                            node_id: "embedded".to_owned(),
-                            agent_id,
-                        },
-                    }
-                }
-            };
-            let author = match item.author {
-                WorkerDeliveryAuthor::User { user_id } => SessionDeliveryAuthor::User { user_id },
-                WorkerDeliveryAuthor::Agent { agent_id } => {
-                    SessionDeliveryAuthor::Agent { agent_id }
-                }
-            };
-            EmbeddedDeliveryAttribution {
-                delivery_id: item.delivery_id,
-                target_session_id: item.target_session_id,
-                target_generation: item.target_generation,
-                admitted_turn_id: item.admitted_turn_id,
-                trigger_source,
-                message_id: item.message_id,
-                author,
-                forward_source_turn: item.forward_source_turn,
-                forward_source_generation: item.forward_source_generation,
-                author_source_turn: item.author_source_turn,
-                author_source_generation: item.author_source_generation,
+        let store = self.execution_store.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker Session delivery is unavailable.",
+            )
+        })?;
+        let mut reply = DeliveryReply::default();
+        match (&scope, command) {
+            (DeliveryScope::Saved(_), DeliveryCommand::Replay(request))
+                if request.session_id == session.session_id =>
+            {
+                reply.receipt = store
+                    .replay_delivery(&client_request(owner, request))
+                    .await?
+                    .map(receipt_to_send_response);
             }
-        }))
+            (DeliveryScope::Prepared(context), DeliveryCommand::Reserve(request))
+                if request.session_id == session.session_id
+                    && matches!(
+                        context.tree_identity,
+                        talos_types::SessionTreeIdentity::Primary
+                    ) =>
+            {
+                let _policy = self.automation_mutations.read().await;
+                let _ownership = self.session_owner().pin(&session.session_id)?;
+                let binding = self.automation_binding(auth, (**context).clone(), peer)?;
+                let mut policy = binding.context().clone();
+                policy.history_cursor = context.history_cursor.clone();
+                let receipt = store
+                    .reserve_delivery_with_policy(
+                        &client_request(owner, request),
+                        self.delivery_limits(),
+                        Some(&policy),
+                    )
+                    .await?;
+                if matches!(receipt.status, WorkerDeliveryReceiptStatus::Pending) {
+                    self.notify_session_idle(&receipt.target_session_id);
+                }
+                reply.receipt = Some(receipt_to_send_response(receipt));
+            }
+            (DeliveryScope::Saved(_), DeliveryCommand::Attribution { delivery_ids })
+                if delivery_ids.len() <= agent_protocol::DELIVERY_ATTRIBUTION_PAGE =>
+            {
+                // Forked history may reference an original target on this Worker. The
+                // Server rechecks that target's access and generation before disclosure.
+                store
+                    .primary_session_history_state(&session.session_id, owner)
+                    .await?;
+                for delivery_id in delivery_ids {
+                    reply.attributions.extend(
+                        store
+                            .delivery_attribution(&delivery_id, owner)
+                            .await?
+                            .map(delivery_attribution),
+                    );
+                }
+            }
+            _ => return Err(TalosError::authorization_denied()),
+        }
+        Ok(reply)
+    }
+}
+
+fn delivery_attribution(item: talos_agent_store::WorkerDeliveryAttribution) -> DeliveryAttribution {
+    let trigger_source = match item.requester {
+        WorkerDeliveryAttributionRequester::User { user_id } => {
+            SessionDeliveryAuthor::User { user_id }
+        }
+        WorkerDeliveryAttributionRequester::Agent { agent_id } => {
+            SessionDeliveryAuthor::Agent { agent_id }
+        }
+    };
+    let author = match item.author {
+        WorkerDeliveryAuthor::User { user_id } => SessionDeliveryAuthor::User { user_id },
+        WorkerDeliveryAuthor::Agent { agent_id } => SessionDeliveryAuthor::Agent { agent_id },
+    };
+    DeliveryAttribution {
+        delivery_id: item.delivery_id,
+        target_session_id: item.target_session_id,
+        target_generation: item.target_generation,
+        admitted_turn_id: item.admitted_turn_id,
+        trigger_source,
+        message_id: item.message_id,
+        author,
+        forward_source_turn: item.forward_source_turn,
+        forward_source_generation: item.forward_source_generation,
+        author_source_turn: item.author_source_turn,
+        author_source_generation: item.author_source_generation,
     }
 }
 

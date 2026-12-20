@@ -2,6 +2,40 @@
 use super::*;
 
 impl AgentHarnessRpcAdapter {
+    pub(super) async fn serve_delivery(
+        &self,
+        request: pb::SessionDeliveryRequest,
+    ) -> TalosResult<agent_protocol::DeliveryReply> {
+        use agent_protocol::DeliveryScope;
+        use pb::session_delivery_request::Scope;
+        let auth = node_pb::decode_auth(request.auth)?;
+        self.execution.authorize(&auth)?;
+        let (scope, peer) = match request.scope.ok_or_else(invalid_request)? {
+            Scope::Saved(session) => {
+                let session = harness_pb::decode_session_context(
+                    Some(*session),
+                    &self.execution.config.read().expect("Worker config lock"),
+                )?;
+                let caller = request.caller.ok_or_else(invalid_request)?;
+                if caller.turn_id.is_some() || caller.project_id.is_some() {
+                    return Err(invalid_request());
+                }
+                let peer = self.coordinator_id(Some(&caller), &session)?.to_owned();
+                (DeliveryScope::Saved(session), peer)
+            }
+            Scope::Prepared(context) => {
+                let (context, peer, _) = self.session_command(Some(*context), request.caller)?;
+                (DeliveryScope::Prepared(Box::new(context)), peer)
+            }
+        };
+        let command = agent_protocol::generated_pb_codecs::decode_delivery_command(
+            request.command.ok_or_else(invalid_request)?,
+        )?;
+        self.execution
+            .session_delivery(&auth, scope, &peer, &request.owner, command)
+            .await
+    }
+
     pub(super) async fn serve_queue(
         &self,
         request: pb::MessageQueueRequest,

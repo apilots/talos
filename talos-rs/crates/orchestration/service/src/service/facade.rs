@@ -62,6 +62,8 @@ mod plugins;
 mod project_fs;
 #[path = "session_deletion.rs"]
 mod session_deletion;
+#[path = "session_send.rs"]
+mod session_send;
 
 #[path = "file_preview.rs"]
 mod file_preview;
@@ -400,29 +402,16 @@ impl TalosService {
         self.sessions.session_subagents(&root, request).await
     }
 
-    async fn prepare_history_read(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
+    async fn prepare_history_read(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> ServiceResult<SessionRecord> {
         let session = self.access.load_history_session(actor, session_id).await?;
         if self.sessions.supports_worker_execution(&session.id).await? {
             self.prepare_worker_timeline_read(&session).await?;
         }
-        Ok(())
-    }
-
-    pub async fn get_session_history(
-        &self,
-        actor: &Actor,
-        request: talos_types::SessionHistoryRequest,
-    ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        self.prepare_history_read(actor, &request.session_id)
-            .await?;
-        self.history
-            .read_sorted(
-                &request.session_id,
-                request.cursor.as_deref(),
-                request.limit,
-                request.sort.unwrap_or_default(),
-            )
-            .await
+        Ok(session)
     }
 
     pub async fn get_active_turn(

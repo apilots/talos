@@ -95,6 +95,49 @@ impl AgentHarness for RemoteAgentClient {
         })
     }
 
+    fn session_delivery(
+        &self,
+        scope: agent_protocol::DeliveryScope,
+        owner: String,
+        command: agent_protocol::DeliveryCommand,
+    ) -> AgentFuture<'_, AgentResult<agent_protocol::DeliveryReply>> {
+        use agent_protocol::{
+            generated_pb_codecs::{decode_delivery_reply, encode_delivery_command_infallible},
+            DeliveryScope,
+        };
+        use pb::{session_delivery_request::Scope, session_delivery_response::Result};
+        Box::pin(async move {
+            self.check_agent(&scope.session().agent_id)?;
+            let (caller, scope) = match scope {
+                DeliveryScope::Saved(session) => (
+                    self.execution_caller(&session, None, None),
+                    Scope::Saved(Box::new(harness_pb::encode_session_context(session))),
+                ),
+                DeliveryScope::Prepared(context) => (
+                    self.execution_caller(&context.session, None, context.project_id.clone()),
+                    Scope::Prepared(Box::new(harness_pb::encode_context(*context)?)),
+                ),
+            };
+            let request = pb::SessionDeliveryRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(caller),
+                owner,
+                scope: Some(scope),
+                command: Some(encode_delivery_command_infallible(command)),
+            };
+            let wait = Duration::from_secs(30);
+            let response = rpc_response(
+                self.transport.session_delivery(rpc_request(request, wait)),
+                wait,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                Result::Reply(reply) => decode_delivery_reply(*reply),
+                Result::Failure(error) => Err(error_pb::decode_failure(*error)?),
+            }
+        })
+    }
     fn message_queue(
         &self,
         context: agent_protocol::AgentContext,

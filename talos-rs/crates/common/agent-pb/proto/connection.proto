@@ -66,6 +66,7 @@ message WorkerRpcCall {
   oneof request {
     TalosRequest talos = 200;
     AutomationRequest automation = 139;
+    SessionDeliveryRequest session_delivery = 141;
     MessageQueueRequest message_queue = 135;
     ImportSubagentsRequest import_subagents = 136;
     SessionSubagentsRequest session_subagents = 138;
@@ -112,6 +113,7 @@ message WorkerRpcResult {
     TalosResponse talos = 200;
     AutomationResponse automation = 139;
     SetRegistrationAdmissionResponse set_registration_admission = 140;
+    SessionDeliveryResponse session_delivery = 141;
     MessageQueueResponse message_queue = 135;
     SessionSubagentsResponse subagent_page = 138;
     ForkSessionHistoryResponse session_fork = 134;

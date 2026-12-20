@@ -2,24 +2,21 @@
 
 use std::collections::HashMap;
 
+use agent_protocol::{DeliveryCommand, DeliveryScope};
 use talos_agent_api::SessionHistoryTurn;
 use talos_error::{ErrorCode, TalosError};
 use talos_store::session::SessionRecord;
 use talos_types::{
-    SessionDeliveryInput, SessionSendInput, SessionSendRequest, SessionSendResponse,
+    AgentRef, AgentTurnRef, SessionDeliveryAuthor, SessionDeliveryInput,
+    SessionDeliveryTriggerSource, SessionSendInput, SessionSendRequest, SessionSendResponse,
     SessionTreeIdentity,
 };
 
 use super::TalosService;
 use crate::{Actor, ServiceResult};
 
-const EMBEDDED_NODE_ID: &str = "embedded";
-
 impl TalosService {
-    /// Reserve or replay an authenticated client Session delivery on the embedded local Worker.
-    ///
-    /// Target and forward source Sessions are verified on every call including replays, and
-    /// unsupported Worker routes are rejected before any durable reservation occurs.
+    /// Authorize both ends before waking the selected Worker, including on replay.
     pub async fn send_session_message(
         &self,
         actor: &Actor,
@@ -31,61 +28,62 @@ impl TalosService {
                 "Session delivery requires an authenticated actor.",
             ));
         }
-
         let target = self.access.load_session(actor, &request.session_id).await?;
-        if target.execution_node_id != EMBEDDED_NODE_ID {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Session delivery is supported only for Sessions on the embedded local Worker.",
-            ));
-        }
-        self.access
-            .ensure_worker_access(actor, &target.execution_node_id)
-            .await?;
-
+        let node = &target.execution_node_id;
+        self.access.ensure_worker_access(actor, node).await?;
         if let SessionSendInput::Forward { turn, .. } = &request.input {
             let source = self.access.load_session(actor, &turn.session_id).await?;
-            if source.execution_node_id != EMBEDDED_NODE_ID {
+            if source.execution_node_id != *node {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
-                    "Forwarding is supported only from Sessions on the embedded local Worker.",
+                    "Forwarding requires Sessions on the same Worker.",
                 ));
             }
-            self.access
-                .ensure_worker_access(actor, &source.execution_node_id)
-                .await?;
-        }
-
-        let port = self.turns.embedded_session_delivery_port().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Embedded local Worker is unavailable for Session delivery.",
-            )
-        })?;
-        if let Some(receipt) = port
-            .replay_client_delivery(&actor.user_id, request.clone())
-            .await?
-        {
-            return Ok(receipt);
         }
         let _ownership = self.turns.pin_session(&request.session_id)?;
-        let _delivery_gate = self
-            .acquire_delivery_policy_gate(port.as_ref(), &request.session_id)
-            .await;
-        let _execution_guard = self.execution_gate.for_node("embedded").read_owned().await;
+        let _admission = self.nodes.acquire_managed_worker(actor, node).await?;
+        let _guard = self.execution_gate.for_node(node).read_owned().await;
         let target = self.access.load_session(actor, &request.session_id).await?;
-        let context = match self.delivery_policy_context(&target).await {
+        if target.execution_node_id != *node {
+            return Err(TalosError::authorization_denied());
+        }
+        self.sessions.ensure_execution_supported(&target.id).await?;
+        let prepared = async {
+            self.turns.import_before_admission(&target).await?;
+            self.sessions
+                .build_prepared_agent_context(&target, AgentTurnRef::new(&target.id, ""), None)
+                .await
+        }
+        .await;
+        let context = match prepared {
             Ok(context) => context,
             Err(error) => {
-                // A concurrent identical send may have committed while we awaited its gate.
-                return match port.replay_client_delivery(&actor.user_id, request).await? {
-                    Some(receipt) => Ok(receipt),
-                    None => Err(error),
-                };
+                // A receipt outlives its model or checkout. Normal reservation replays atomically.
+                let scope = self.sessions.build_agent_session_context(&target).await?;
+                return self
+                    .sessions
+                    .delivery_command(
+                        DeliveryScope::Saved(scope),
+                        &actor.user_id,
+                        DeliveryCommand::Replay(request),
+                    )
+                    .await?
+                    .receipt
+                    .ok_or(error);
             }
         };
-        port.reserve_client_delivery(&actor.user_id, request, &context)
-            .await
+        let receipt = self
+            .sessions
+            .delivery_command(
+                DeliveryScope::Prepared(Box::new(context)),
+                &actor.user_id,
+                DeliveryCommand::Reserve(request),
+            )
+            .await?
+            .receipt
+            .ok_or_else(|| TalosError::internal("Missing Worker delivery receipt"))?;
+        self.turns.observe_worker(&target, u64::MAX);
+        Ok(receipt)
     }
 
     pub async fn get_session_history(
@@ -94,10 +92,8 @@ impl TalosService {
         request: talos_types::SessionHistoryRequest,
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
         let session = self
-            .access
-            .load_history_session(actor, &request.session_id)
+            .prepare_history_read(actor, &request.session_id)
             .await?;
-        self.refresh_embedded_history_projection(&session).await;
         let mut response = self
             .history
             .read_sorted(
@@ -114,31 +110,9 @@ impl TalosService {
         Ok(response)
     }
 
-    /// Project any newly committed embedded Worker events before reading canonical history so
-    /// Worker-drained delivery Turns appear without Worker-to-Server callbacks.
-    pub(super) async fn refresh_embedded_history_projection(&self, session: &SessionRecord) {
-        if session.execution_node_id != EMBEDDED_NODE_ID
-            || self.turns.embedded_session_delivery_port().is_none()
-        {
-            return;
-        }
-        let Ok(true) = self.sessions.supports_worker_execution(&session.id).await else {
-            return;
-        };
-        if let Err(error) = self.turns.refresh_active_turn(session).await {
-            if !error.is_code(ErrorCode::ServiceUnavailable)
-                && !error.is_code(ErrorCode::Timeout)
-                && !error.is_code(ErrorCode::SessionNotFound)
-                && !error.is_code(ErrorCode::SessionHeld)
-            {
-                talos_logging::report_error(&error);
-            }
-        }
-    }
-
     /// Resolve authorized `SessionHistoryTurn.deliveryInput` attribution for returned Turns,
     /// redacting any details whose owning delivery or forward source is inaccessible.
-    pub(super) async fn resolve_history_delivery_inputs(
+    async fn resolve_history_delivery_inputs(
         &self,
         actor: &Actor,
         session: &SessionRecord,
@@ -152,10 +126,48 @@ impl TalosService {
         if delivery_ids.is_empty() {
             return Ok(());
         }
-        let embedded_port = (session.execution_node_id == EMBEDDED_NODE_ID)
-            .then(|| self.turns.embedded_session_delivery_port())
-            .flatten();
-        let mut session_access: HashMap<(String, Option<u64>), bool> = HashMap::new();
+        let node = &session.execution_node_id;
+        let mut attributions = HashMap::new();
+        if !actor.user_id.trim().is_empty()
+            && self.access.ensure_worker_access(actor, node).await.is_ok()
+            && !self
+                .sessions
+                .execution_node_permanently_removed(session)
+                .await?
+        {
+            let scope = self.sessions.build_agent_session_context(session).await?;
+            let ids: Vec<_> = delivery_ids.values().cloned().collect();
+            for page in ids.chunks(agent_protocol::DELIVERY_ATTRIBUTION_PAGE) {
+                match self
+                    .sessions
+                    .delivery_command(
+                        DeliveryScope::Saved(scope.clone()),
+                        &actor.user_id,
+                        DeliveryCommand::Attribution {
+                            delivery_ids: page.to_vec(),
+                        },
+                    )
+                    .await
+                {
+                    Ok(reply) => attributions.extend(
+                        reply
+                            .attributions
+                            .into_iter()
+                            .map(|item| (item.delivery_id.clone(), item)),
+                    ),
+                    Err(error)
+                        if error.is_code(ErrorCode::ServiceUnavailable)
+                            || error.is_code(ErrorCode::Timeout)
+                            || error.is_code(ErrorCode::PermissionDenied)
+                            || error.is_code(ErrorCode::SessionNotFound) =>
+                    {
+                        break
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let mut session_access: HashMap<(String, u64), bool> = HashMap::new();
 
         for turn in turns {
             let key = (
@@ -165,19 +177,15 @@ impl TalosService {
             let Some(delivery_id) = delivery_ids.get(&key).cloned() else {
                 continue;
             };
-            let attribution = match (&embedded_port, !actor.user_id.trim().is_empty()) {
-                (Some(port), true) => {
-                    port.read_delivery_attribution(&delivery_id, &actor.user_id)
-                        .await?
-                }
-                _ => None,
-            };
+            let attribution = attributions.remove(&delivery_id);
             let attribution = match attribution {
                 Some(attribution)
-                    if attribution.admitted_turn_id.as_deref()
-                        == Some(turn.identity.turn_id.as_str())
+                    if attribution.delivery_id == delivery_id
+                        && attribution.admitted_turn_id.as_deref()
+                            == Some(turn.identity.turn_id.as_str())
                         && self
                             .can_disclose_delivery_session(
+                                node,
                                 actor,
                                 &attribution.target_session_id,
                                 Some(attribution.target_generation),
@@ -205,6 +213,7 @@ impl TalosService {
                 Some(source_turn) => {
                     let allowed = self
                         .can_disclose_delivery_session(
+                            node,
                             actor,
                             &source_turn.session_id,
                             attribution.forward_source_generation,
@@ -217,6 +226,7 @@ impl TalosService {
             let author_source_allowed = match attribution.author_source_turn.as_ref() {
                 Some(source) => {
                     self.can_disclose_delivery_session(
+                        node,
                         actor,
                         &source.session_id,
                         attribution.author_source_generation,
@@ -229,7 +239,19 @@ impl TalosService {
             let source_turn = source_turn.filter(|_| author_source_allowed);
             turn.delivery_input = Some(SessionDeliveryInput {
                 delivery_id,
-                trigger_source: Some(attribution.trigger_source),
+                trigger_source: Some(match attribution.trigger_source {
+                    SessionDeliveryAuthor::User { user_id } => {
+                        SessionDeliveryTriggerSource::User { user_id }
+                    }
+                    SessionDeliveryAuthor::Agent { agent_id } => {
+                        SessionDeliveryTriggerSource::Agent {
+                            agent: AgentRef {
+                                node_id: node.clone(),
+                                agent_id,
+                            },
+                        }
+                    }
+                }),
                 message_id: (author_source_allowed && (!is_forward || source_turn.is_some()))
                     .then_some(attribution.message_id),
                 author: (author_source_allowed && (!is_forward || source_turn.is_some()))
@@ -242,11 +264,15 @@ impl TalosService {
 
     async fn can_disclose_delivery_session(
         &self,
+        node: &str,
         actor: &Actor,
         source_session_id: &str,
         expected_generation: Option<u64>,
-        cache: &mut HashMap<(String, Option<u64>), bool>,
+        cache: &mut HashMap<(String, u64), bool>,
     ) -> bool {
+        let Some(expected_generation) = expected_generation else {
+            return false;
+        };
         let key = (source_session_id.to_owned(), expected_generation);
         if let Some(allowed) = cache.get(&key) {
             return *allowed;
@@ -259,7 +285,7 @@ impl TalosService {
             else {
                 return false;
             };
-            if source.execution_node_id != EMBEDDED_NODE_ID
+            if source.execution_node_id != node
                 || !matches!(source.tree_identity, SessionTreeIdentity::Primary)
             {
                 return false;
@@ -272,17 +298,10 @@ impl TalosService {
             {
                 return false;
             }
-            if let Some(expected_generation) = expected_generation {
-                let Ok(current_generation) =
-                    self.sessions.product_history_generation(&source.id).await
-                else {
-                    return false;
-                };
-                if current_generation != expected_generation {
-                    return false;
-                }
-            }
-            true
+            self.sessions
+                .product_history_generation(&source.id)
+                .await
+                .is_ok_and(|generation| generation == expected_generation)
         }
         .await;
         cache.insert(key, allowed);

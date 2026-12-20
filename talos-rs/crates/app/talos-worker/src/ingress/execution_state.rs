@@ -316,6 +316,27 @@ impl AgentHarness for LocalAgentHarness {
         })
     }
 
+    fn session_delivery(
+        &self,
+        scope: agent_protocol::DeliveryScope,
+        owner: String,
+        command: agent_protocol::DeliveryCommand,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::DeliveryReply>> {
+        use agent_protocol::DeliveryScope;
+        Box::pin(async move {
+            let scope = match scope {
+                DeliveryScope::Saved(session) => DeliveryScope::Saved(self.session(session)?),
+                DeliveryScope::Prepared(mut context) => {
+                    context.session = self.session(context.session)?;
+                    DeliveryScope::Prepared(context)
+                }
+            };
+            self.host
+                .session_delivery(&self.auth, scope, &self.coordinator_id, &owner, command)
+                .await
+        })
+    }
+
     fn message_queue(
         &self,
         mut context: agent_protocol::AgentContext,

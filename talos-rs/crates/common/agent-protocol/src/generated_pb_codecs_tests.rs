@@ -109,6 +109,10 @@ fn connection_auth_extracts_auth_across_boxed_and_present_requests() {
             }),
             params: None,
         })),
+        Call::SessionDelivery(Box::new(pb::SessionDeliveryRequest {
+            auth: Some(auth.clone()),
+            ..Default::default()
+        })),
         Call::MessageQueue(Box::new(pb::MessageQueueRequest {
             auth: Some(auth.clone()),
             ..Default::default()

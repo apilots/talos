@@ -5,7 +5,7 @@ use talos_types::{
 };
 
 #[tokio::test]
-async fn client_session_send_rejects_unauthenticated_foreign_subagent_and_remote_without_worker() {
+async fn client_session_send_rejects_unauthenticated_foreign_subagent_and_cross_worker_forward() {
     let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
 
     let alice = Actor::regular("alice");
@@ -125,20 +125,7 @@ async fn client_session_send_rejects_unauthenticated_foreign_subagent_and_remote
         .unwrap_err();
     assert!(err.is_code(ErrorCode::InvalidRequest));
 
-    // 5. Unsupported remote Worker target and remote forward source rejected before reservation.
-    let err = service
-        .send_session_message(
-            &alice,
-            SessionSendRequest {
-                client_request_id: "req-remote-target".into(),
-                session_id: remote_session.id.clone(),
-                input: SessionSendInput::Text { text: "hi".into() },
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(err.is_code(ErrorCode::InvalidRequest));
-
+    // Source and target must belong to the same Worker.
     let err = service
         .send_session_message(
             &alice,
@@ -170,27 +157,4 @@ async fn client_session_send_rejects_unauthenticated_foreign_subagent_and_remote
         .await
         .unwrap();
     assert!(remote_history.data.is_empty());
-
-    // Without embedded Worker port attached, embedded send fails safely with ServiceUnavailable.
-    let (no_port_service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
-    let s = no_port_service
-        .access
-        .create_session(
-            &alice,
-            create_session_params("s-noport", request_source(), None),
-        )
-        .await
-        .unwrap();
-    let err = no_port_service
-        .send_session_message(
-            &alice,
-            SessionSendRequest {
-                client_request_id: "req-noport".into(),
-                session_id: s.id,
-                input: SessionSendInput::Text { text: "hi".into() },
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(err.is_code(ErrorCode::ServiceUnavailable));
 }

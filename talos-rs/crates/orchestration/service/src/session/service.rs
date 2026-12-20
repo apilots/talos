@@ -732,6 +732,19 @@ impl SessionService {
         result
     }
 
+    pub(crate) async fn delivery_command(
+        &self,
+        scope: agent_protocol::DeliveryScope,
+        owner: &str,
+        command: agent_protocol::DeliveryCommand,
+    ) -> TalosResult<agent_protocol::DeliveryReply> {
+        self.coordinator
+            .session_harness(scope.session())
+            .await?
+            .session_delivery(scope, owner.to_owned(), command)
+            .await
+    }
+
     async fn refresh_worker_binding(&self, record: &SessionRecord) -> TalosResult<()> {
         // Worker checks the actual idle boundary before changing the policy
         // retained by queued messages and autonomous Turns.

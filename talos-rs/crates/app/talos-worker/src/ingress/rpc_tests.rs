@@ -1140,3 +1140,6 @@ mod files;
 
 #[path = "../agent/automation/owner_tests.rs"]
 mod automation_owner;
+
+#[path = "rpc_delivery_tests.rs"]
+mod delivery;

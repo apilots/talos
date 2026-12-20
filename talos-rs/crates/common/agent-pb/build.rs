@@ -23,6 +23,8 @@ const BOXED_PATHS: &[&str] = &[
     ".talos.agent.v1.WorkerRpcCall.request",
     ".talos.agent.v1.WorkerRpcResult.response",
     // Keep the typed automation receipt from inflating its result enum.
+    ".talos.agent.v1.SessionDeliveryResponse.result",
+    ".talos.agent.v1.SessionDeliveryRequest.scope",
     ".talos.agent.v1.AutomationResponse.result",
     // Keep protocol oneof carriers small without changing their wire representation.
     ".talos.agent.v1.CompactSessionParams.body",
