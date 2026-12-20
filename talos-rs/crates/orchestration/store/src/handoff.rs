@@ -61,6 +61,9 @@ pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosRes
                 .map_err(apply_migration_error)?;
         }
     }
+    sqlx::query("DELETE FROM pending_handoffs WHERE kind='agent' AND EXISTS(
+        SELECT 1 FROM computer_deletions WHERE owner_user_id=pending_handoffs.owner AND node_id=pending_handoffs.node)")
+        .execute(&mut *db).await.map_err(apply_migration_error)?;
     let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_handoffs)")
         .fetch_one(&mut *db)
         .await

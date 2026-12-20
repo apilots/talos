@@ -98,11 +98,28 @@ async fn session_binding_roundtrip_excludes_executable_settings() {
 async fn subagent_binding_roundtrips() {
     let store = store().await;
     let mut child = record("child-1", "user-1", None, None);
+    child.execution_node_id = "retired".into();
     child.tree_root_session_id = Some("root-session".into());
     store.insert_session_record(&child).await.unwrap();
     assert_eq!(
         store.get_session_record("child-1").await.unwrap().unwrap(),
         child
+    );
+    store.storage.execute("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('retired','user-1',1)", &[]).await.unwrap();
+    assert!(store
+        .list_session_records(&SessionQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+    let tree = SessionQuery {
+        tree_scope: SessionTreeScope::SubagentTree {
+            tree_root_session_id: "root-session".into(),
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        store.list_session_records(&tree).await.unwrap(),
+        vec![child]
     );
 }
 

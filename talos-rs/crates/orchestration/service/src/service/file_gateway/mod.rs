@@ -149,23 +149,6 @@ impl FileGateway {
             .await
     }
 
-    pub async fn ensure_project_has_no_files(
-        &self,
-        actor: &Actor,
-        project_id: &str,
-    ) -> TalosResult<()> {
-        let project = self.access.ensure_project_access(actor, project_id).await?;
-        self.worker(actor, &project.execution_node_id)
-            .await?
-            .check_project_files(
-                context(actor),
-                ManagedFileProject {
-                    project_id: project_id.to_owned(),
-                },
-            )
-            .await
-    }
-
     pub async fn read_preview_range(
         &self,
         actor: &Actor,

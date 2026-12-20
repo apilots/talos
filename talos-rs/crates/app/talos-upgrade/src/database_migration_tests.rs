@@ -339,7 +339,19 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
     );
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM pending_handoffs WHERE node='offline' AND json_extract(payload,'$.title')='private-offline'").fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
+    sqlx::query("INSERT INTO projects(project_id,user_id,execution_node_id,state) VALUES('p','owner','offline','active');
+        INSERT INTO pending_handoffs(owner,node,kind,resource,payload) VALUES
+        ('owner','offline','agent','a','{}'), ('owner','offline','project','p','{}')")
+        .execute(&pool).await.unwrap();
+    assert!(
+        sqlx::query("UPDATE projects SET state='retiring' WHERE project_id='p'")
+            .execute(&pool)
+            .await
+            .is_err()
+    );
     sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('offline','owner',1)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("UPDATE projects SET state='retiring' WHERE project_id='p'; DELETE FROM projects WHERE project_id='p'")
         .execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM sessions WHERE session_key='offline'")
         .execute(&pool)
