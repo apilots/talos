@@ -132,11 +132,14 @@ impl WorkerExecutionStore {
                 "Dream Memory requires an idle Worker Session.",
             ));
         }
-        let retired: bool = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_id=?")
-            .bind(&session.session_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        let (retired, child): (bool, bool) = sqlx::query_as(
+            "SELECT retired, EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_id)
+             FROM sessions s WHERE session_id=?",
+        )
+        .bind(&session.session_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
         if retired {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
@@ -153,6 +156,14 @@ impl WorkerExecutionStore {
             Some(_) => return Err(conflict()),
             None => (None, 0),
         };
+        if child
+            || session.definition.as_ref().is_some_and(|definition| {
+                definition.provider_kind != talos_types::AgentProviderKind::Kernel
+            })
+        {
+            tx.commit().await.map_err(database_error)?;
+            return Ok((cursor, false));
+        }
         let settings: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT settings FROM session_display WHERE session_id=?")
                 .bind(&session.session_id)
@@ -250,10 +261,10 @@ impl WorkerExecutionStore {
     /// Find pending Dream work for a managed owner and its root routing binding.
     pub async fn pending_dream_root(&self, owner: &str) -> TalosResult<Option<String>> {
         let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT s.binding_json,COALESCE(c.root_id,s.session_id)
-             FROM sessions s LEFT JOIN child_sessions c ON c.session_id=s.session_id
+            "SELECT s.binding_json,s.session_id FROM sessions s
              LEFT JOIN session_dream_cursors d ON d.session_id=s.session_id AND d.generation=s.generation
-             WHERE s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?
+             WHERE s.retired=0 AND NOT EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_id)
+               AND json_extract(s.binding_json,'$.workspace.user_id')=?
                AND (s.dream_ready_offset>COALESCE(d.covered_until_source_seq,0)
                  OR EXISTS(SELECT 1 FROM dream_formations f WHERE f.session_id=s.session_id
                     AND f.generation=s.generation AND f.formation_offset>COALESCE(d.formation_offset,0)))

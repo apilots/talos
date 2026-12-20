@@ -164,3 +164,41 @@ async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
         (None, false)
     );
 }
+
+#[tokio::test]
+async fn direct_acp_turn_without_display_does_not_wake_for_dream() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    let mut scope = session();
+    scope.definition = Some(talos_types::AgentDefinitionInfo {
+        conversation_session_id: None,
+        agent_id: scope.agent_id.clone(),
+        name: "Direct".into(),
+        enabled: true,
+        description: String::new(),
+        provider_kind: talos_types::AgentProviderKind::Codex,
+        provider_available: true,
+        definition_revision: 1,
+        system: false,
+    });
+    store
+        .admit(
+            &scope,
+            &command(),
+            vec![event(
+                1,
+                AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+            )],
+            &checkpoint(1),
+        )
+        .await
+        .unwrap();
+    finish_turn(&store, &scope, "turn", 2).await;
+    assert_eq!(
+        store.dream_consumption(&scope).await.unwrap(),
+        (None, false)
+    );
+    assert_eq!(store.pending_dream_root("alice").await.unwrap(), None);
+}
