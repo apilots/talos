@@ -11,8 +11,6 @@ use runner::UpgradeRunner;
 mod database_migration;
 mod dream_memory;
 mod execution_history;
-mod execution_metrics;
-mod history_repair_0_1_8;
 mod preparation;
 mod runner;
 mod workspace_layout;
@@ -67,7 +65,6 @@ async fn run_startup_upgrades_for_version(
         migration_dir = %params.database_migration_dir.display(),
         "startup upgrade sequence started"
     );
-    history_repair_0_1_8::backup_database(params.config, params.storage.pool()).await?;
     let database_started_at = Instant::now();
     let database = database_migration::DatabaseMigrationRunner::new(
         params.storage.pool(),
@@ -104,8 +101,6 @@ async fn run_startup_upgrades_for_version(
     let tasks = [
         dream_memory::upgrade_task(),
         workspace_layout::upgrade_task(),
-        history_repair_0_1_8::upgrade_task(),
-        execution_metrics::upgrade_task(),
     ];
     let paths = params.config.talos_paths();
     let context = runner::UpgradeContext {
