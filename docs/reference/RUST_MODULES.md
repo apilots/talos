@@ -52,6 +52,15 @@
 - `crates/gateway/`: shared Gateway API, HTTP, JSON-RPC app-server, and protocol definitions.
 - `crates/gateway/sdk/`: Rust client for Gateway and App Server.
 
+### Upgrade-only transfer
+
+`orchestration/store/src/handoff.rs` stages pre-`202612200017` bindings for
+`agent/store/src/execution/handoff.rs`. Only the bound Computer imports them.
+The last acknowledged import removes the staging table and guards. Normal reads
+never consult pending payloads. Retire the export, import RPC and receipt code
+together once supported upgrades all start at or after that schema and no
+installation can resume an unfinished transfer.
+
 ## Composition and entry points
 
 - `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates channel orchestration and cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
