@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use agent_client_protocol::v2::schema as v2;
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{AgentAccountStatus, AgentConfigOption};
+use talos_types::{AgentAccountStatus, AgentConfigOption, AgentProviderAccount};
 
 use crate::configuration::ObservedThought;
 use crate::connection::{Handle, NativeSession, Session};
@@ -117,6 +117,25 @@ impl<'a> AcpInspectContext<'a> {
         args: &[&str],
         timeout: Duration,
     ) -> AgentResult<String> {
+        let (status, stdout) = self
+            .cli_output_with_status(executable, args, timeout)
+            .await?;
+        if !status.success() {
+            return Err(TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                format!("The {} account check failed ({status}).", self.provider_id),
+            ));
+        }
+        Ok(stdout)
+    }
+
+    /// For commands whose documented exit codes distinguish account states.
+    pub async fn cli_output_with_status(
+        &self,
+        executable: &Path,
+        args: &[&str],
+        timeout: Duration,
+    ) -> AgentResult<(std::process::ExitStatus, String)> {
         let provider = self.provider_id;
         let mut cmd = tokio::process::Command::new(executable);
         cmd.args(args)
@@ -140,13 +159,10 @@ impl<'a> AcpInspectContext<'a> {
                     error,
                 )
             })?;
-        if !output.status.success() {
-            return Err(TalosError::new(
-                ErrorCode::ProviderUnavailable,
-                format!("The {provider} account check failed ({}).", output.status),
-            ));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok((
+            output.status,
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        ))
     }
 
     pub fn supports_acp_account_status(&self) -> bool {
@@ -191,7 +207,9 @@ impl<'a> AcpInspectContext<'a> {
         let deadline = Instant::now() + TOTAL_PROBE_BUDGET;
         let provider = self.provider_id;
         let native = tokio::time::timeout(
-            PER_MODEL_PROBE_TIMEOUT,
+            self.inspector
+                .probe_session_timeout()
+                .min(TOTAL_PROBE_BUDGET),
             self.handle
                 .create(self.workspace_root, Default::default(), None),
         )
@@ -274,6 +292,29 @@ pub trait AcpProviderInspector: Send + Sync + 'static {
         ctx: &'a AcpInspectContext<'a>,
     ) -> InspectFuture<'a, AgentResult<Option<AgentAccountStatus>>> {
         Box::pin(async move { ctx.acp_account_status().await })
+    }
+
+    /// Catalogs default to the same account as a live Session.
+    fn catalog_accounts<'a>(
+        &'a self,
+        ctx: &'a AcpInspectContext<'a>,
+    ) -> InspectFuture<'a, AgentResult<Vec<AgentProviderAccount>>> {
+        Box::pin(async move {
+            Ok(self
+                .account_status(ctx)
+                .await?
+                .into_iter()
+                .map(|status| AgentProviderAccount {
+                    label: None,
+                    status,
+                })
+                .collect())
+        })
+    }
+
+    /// Time allowed to open the temporary model inspection session.
+    fn probe_session_timeout(&self) -> Duration {
+        Duration::from_secs(4)
     }
 
     /// Discover per-model reasoning efforts for models not active in the initial ACP snapshot.

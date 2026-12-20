@@ -1526,6 +1526,24 @@
         }
       ]
     },
+    "AgentProviderAccount": {
+      "properties": {
+        "label": {
+          "description": "Public service name, never a user identifier.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/AgentAccountStatus"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
     "AgentProviderAvailability": {
       "additionalProperties": false,
       "description": "Provider execution support on the selected Worker, independent of account state.",
@@ -13288,16 +13306,12 @@
     },
     "ModelListResponse": {
       "properties": {
-        "accountStatus": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/AgentAccountStatus"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Provider-reported authentication, billing mode, and subscription quota pools."
+        "accounts": {
+          "description": "Provider-reported authentication, billing mode, and quota for each service.",
+          "items": {
+            "$ref": "#/definitions/AgentProviderAccount"
+          },
+          "type": "array"
         },
         "agentCapabilities": {
           "anyOf": [

@@ -371,18 +371,18 @@ impl AgentProvider for AcpProvider {
         }
         let (models, reasoning_effort) =
             configuration::models_for(&self.inner, workspace, &agent_options, &agent_input);
-        let account_status = if session_id.is_none() {
-            match self.inspector.account_status(&inspect_ctx).await {
-                Ok(status) => status,
+        let accounts = if session_id.is_none() {
+            match self.inspector.catalog_accounts(&inspect_ctx).await {
+                Ok(accounts) => accounts,
                 Err(error) if refresh => return Err(error),
                 Err(error) => {
                     // Ordinary model reads can still use the catalog without account data.
                     talos_logging::report_error(&error);
-                    None
+                    Vec::new()
                 }
             }
         } else {
-            None
+            Vec::new()
         };
         let refreshed_at = snapshot::now_millis();
         let response = talos_types::ModelListResponse {
@@ -400,7 +400,7 @@ impl AgentProvider for AcpProvider {
                 agent_options: Some(BTreeMap::new()),
             },
             agent_options,
-            account_status,
+            accounts,
             refreshed_at,
         };
         if session_id.is_none() {

@@ -21,6 +21,7 @@ fn declarations() -> Vec<(String, String)> {
         talos_types::AgentMetadata,
         talos_types::AgentActivity,
         talos_types::AgentAccountStatus,
+        talos_types::AgentProviderAccount,
         talos_types::AgentAuthenticationState,
         talos_types::AgentBillingMode,
         talos_types::AgentQuotaPool,

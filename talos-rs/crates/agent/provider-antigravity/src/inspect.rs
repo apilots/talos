@@ -20,6 +20,10 @@ const USAGE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct AntigravityInspector;
 
 impl AcpProviderInspector for AntigravityInspector {
+    fn probe_session_timeout(&self) -> Duration {
+        Duration::from_secs(10)
+    }
+
     fn account_status<'a>(
         &'a self,
         ctx: &'a AcpInspectContext<'a>,
@@ -175,6 +179,18 @@ pub(crate) fn parse_usage_json(raw: &str) -> Option<AgentAccountStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allows_more_time_only_for_opening_the_probe_session() {
+        assert_eq!(
+            AntigravityInspector.probe_session_timeout(),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            talos_agent_provider_acp::DefaultAcpInspector.probe_session_timeout(),
+            Duration::from_secs(4)
+        );
+    }
 
     #[test]
     fn parses_agy_usage_json_with_disabled_bucket() {

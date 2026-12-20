@@ -148,7 +148,7 @@ fn test_model_catalog_uses_explicit_default_instead_of_first_entry() {
         agent_capabilities: None,
         agent_input: vec![],
         agent_options: vec![],
-        account_status: None,
+        accounts: Vec::new(),
         refreshed_at: None,
         models: vec![first, default],
         default_model_selection: talos_sdk::ModelSelection::without_reasoning(

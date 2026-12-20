@@ -38,6 +38,12 @@ billingMode?: AgentBillingMode,
  */
 quota: Array<AgentQuotaPool> | null, };
 
+export type AgentProviderAccount = {
+/**
+ * Public service name, never a user identifier.
+ */
+label: string | null, status: AgentAccountStatus, };
+
 export type AgentAuthenticationState = "authenticated" | "unauthenticated" | "notRequired" | "unknown";
 
 export type AgentBillingMode = "subscription" | "apiKey" | "unknown";
@@ -136,9 +142,9 @@ agentCapabilities?: AgentSessionCapabilities,
  */
 agentInput?: Array<ModelInputKind>, models: Array<ModelInfo>, defaultModelSelection: ModelSelection, agentOptions?: Array<AgentConfigOption>,
 /**
- * Provider-reported authentication, billing mode, and subscription quota pools.
+ * Provider-reported authentication, billing mode, and quota for each service.
  */
-accountStatus?: AgentAccountStatus,
+accounts?: Array<AgentProviderAccount>,
 /**
  * Epoch milliseconds when this Provider observation snapshot was last refreshed.
  */

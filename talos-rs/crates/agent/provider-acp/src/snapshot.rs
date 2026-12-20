@@ -33,7 +33,7 @@ fn snapshot_path(state_root: &Path, provider_id: &str, scope: [u8; 32]) -> PathB
     state_root
         .join("acp")
         .join(safe_provider)
-        .join(format!("catalog-{hex}.json"))
+        .join(format!("catalog-v2-{hex}.json"))
 }
 
 pub(crate) fn now_millis() -> Option<i64> {
@@ -131,7 +131,7 @@ mod tests {
                 agent_options: None,
             },
             agent_options: Vec::new(),
-            account_status: None,
+            accounts: Vec::new(),
             refreshed_at,
         }
     }

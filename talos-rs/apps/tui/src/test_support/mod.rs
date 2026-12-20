@@ -199,7 +199,7 @@ impl GatewayClient for MockGatewayClient {
             agent_capabilities: None,
             agent_input: vec![],
             agent_options: vec![],
-            account_status: None,
+            accounts: Vec::new(),
             refreshed_at: None,
             models: state.models.clone(),
             default_model_selection: talos_sdk::ModelSelection::from_model(

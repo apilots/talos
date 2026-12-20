@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { AppProtocol } from "@talos/sdk-core";
 import { quotaWindowLabel } from "@/features/agents/quotaFormat";
 
-type AgentAccountStatus = AppProtocol.AgentAccountStatus;
+type AgentProviderAccount = AppProtocol.AgentProviderAccount;
 type AgentQuotaMeter = AppProtocol.AgentQuotaMeter;
 type ModelInfo = AppProtocol.ModelInfo;
 
@@ -76,28 +76,18 @@ function effortLabel(effort: string): string {
   return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
-export function AgentProviderDetailsPanel({
-  accountStatus,
-  models,
-}: {
-  accountStatus?: AgentAccountStatus | null;
-  models: ModelInfo[];
-}) {
+function AccountCard({ label, status }: AgentProviderAccount) {
   const { t, i18n } = useTranslation("agents");
   const locale = i18n.language;
-  const auth = accountStatus?.authentication ?? null;
-  const billing = accountStatus?.billingMode ?? null;
-  const rawPools = accountStatus?.quota ?? null;
-  const visiblePools = rawPools
-    ? rawPools
-      .map(pool => ({ ...pool, meters: pool.meters.filter(isDisplayableMeter) }))
-      .filter(pool => pool.meters.length > 0 || Boolean(pool.name))
-    : null;
+  const { authentication: auth, billingMode: billing, quota } = status;
+  const visiblePools = quota
+    ?.map(pool => ({ ...pool, meters: pool.meters.filter(isDisplayableMeter) }))
+    .filter(pool => pool.meters.length > 0 || Boolean(pool.name));
 
-  return <div className="space-y-4">
+  return (
     <div className="rounded-xl border border-border bg-card p-4 text-sm space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-ink">{t("accountUsage")}</span>
+        <span className="font-medium text-ink">{label ?? t("accountUsage")}</span>
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {billing && <span className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-ink">
             {t(`billingMode.${billing}`)}
@@ -108,11 +98,11 @@ export function AgentProviderDetailsPanel({
         </div>
       </div>
 
-      {billing === "apiKey" && (!visiblePools || visiblePools.length === 0) ? (
+      {billing === "apiKey" && !visiblePools?.length ? (
         <p className="text-xs text-muted">{t("apiModeNoQuota")}</p>
-      ) : rawPools === null ? (
+      ) : quota === null ? (
         <p className="text-xs text-muted">{t("quotaUnsupported")}</p>
-      ) : !visiblePools || visiblePools.length === 0 ? (
+      ) : !visiblePools?.length ? (
         <p className="text-xs text-muted">{t("noQuota")}</p>
       ) : (
         <div className="space-y-3">
@@ -167,6 +157,21 @@ export function AgentProviderDetailsPanel({
         </div>
       )}
     </div>
+  );
+}
+
+export function AgentProviderDetailsPanel({
+  accounts,
+  models,
+}: {
+  accounts?: AgentProviderAccount[];
+  models: ModelInfo[];
+}) {
+  const { t } = useTranslation("agents");
+  return <div className="space-y-4">
+    {accounts?.map((account, index) => (
+      <AccountCard key={account.label ?? index} {...account} />
+    ))}
 
     {models.length > 0 && (
       <div className="rounded-xl border border-border bg-card p-4 text-sm space-y-2.5">

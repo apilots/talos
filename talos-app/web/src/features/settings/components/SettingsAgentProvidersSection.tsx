@@ -91,7 +91,10 @@ export function SettingsAgentProvidersSection() {
       <Defaults key={JSON.stringify([queryKey, kind, config.data.config])} scope={scope} queryKey={queryKey}
         nodeId={selectedId} kind={kind} config={config.data.config} catalog={available && !catalog.error ? catalog.data : undefined} />}
     {available && catalog.data && !catalog.error && kind !== "kernel" && (
-      <AgentProviderDetailsPanel accountStatus={catalog.data.accountStatus} models={catalog.data.models} />
+      <AgentProviderDetailsPanel
+        accounts={catalog.data.accounts}
+        models={catalog.data.models}
+      />
     )}
   </section>;
 }
