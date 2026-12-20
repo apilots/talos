@@ -699,7 +699,16 @@ async fn model_selection_change_preserves_usage() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(record.usage, session.usage);
+    assert_eq!(record.usage, Default::default());
+    assert_eq!(
+        service
+            .load_record(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .usage,
+        session.usage
+    );
 }
 
 #[tokio::test]

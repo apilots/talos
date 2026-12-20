@@ -13,10 +13,7 @@ use talos_types::{ContextUsage, TokenUsage};
 
 use super::*;
 use crate::migration::{run_migrations, test_migrations_dir};
-use crate::session::{
-    AccumulateSessionUsageParams, DatabaseSessionStore, SessionRecord, SessionStore,
-    WorkerProjectionParams,
-};
+use crate::session::{DatabaseSessionStore, SessionRecord, SessionStore, WorkerProjectionParams};
 
 #[path = "agent_execution_cancellation_tests.rs"]
 mod cancellation_tests;
@@ -428,9 +425,7 @@ async fn changed_worker_input_facts_cannot_append_a_duplicate() {
 
 #[tokio::test]
 async fn terminal_settlement_removes_nonterminal_indexes() {
-    let mut original = session_record();
-    original.usage.context = ContextUsage::new(7, 100, 80, 1);
-    let store = store_with_record(original.clone()).await;
+    let store = store_with_record(session_record()).await;
     store.wait_for_input().await;
 
     let listed_ids = ["session-1".into()];
@@ -446,18 +441,6 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
         .await
         .unwrap()
         .is_empty());
-    let _identity = AgentTurnRef::new("session-1", "turn-1");
-    assert_eq!(
-        store
-            .get_session_record("session-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .usage
-            .context,
-        original.usage.context,
-    );
-
     assert_eq!(
         (
             terminal.event.sequence,
@@ -523,47 +506,19 @@ async fn reserve_turn_cmd(
 }
 
 #[tokio::test]
-async fn terminal_settlement_and_compaction_usage_update_disjoint_session_state() {
-    let mut original = session_record();
-    original.usage.context = ContextUsage::new(7, 100, 80, 1);
-    let store = store_with_record(original.clone()).await;
+async fn terminal_settlement_retains_usage_for_accounting() {
+    let store = store_with_record(session_record()).await;
     store.admit_turn().await;
-    assert_eq!(
-        store
-            .get_session_record("session-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .usage
-            .context,
-        original.usage.context,
-    );
     let metrics = metrics_3_2();
     store.complete_turn(3, metrics.clone()).await;
-    store
-        .accumulate_session_usage(AccumulateSessionUsageParams {
-            session_id: "session-1".to_string(),
-            tokens: tokens(1, 1),
-            last_activity: 20,
-        })
-        .await
-        .unwrap();
-
-    let session = store
-        .get_session_record("session-1")
+    let pending = store.pending_worker_settlements("session-1").await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].usage, metrics.usage);
+    assert!(store
+        .get_agent_active_turn("session-1")
         .await
         .unwrap()
-        .unwrap();
-    assert_eq!(
-        (
-            session.message_count,
-            session.latest_turn_seq,
-            session.usage.tokens,
-            session.usage.context,
-            store.get_agent_active_turn("session-1").await.unwrap(),
-        ),
-        (2, 1, tokens(4, 3), metrics.context, None)
-    );
+        .is_none());
 }
 
 #[tokio::test]

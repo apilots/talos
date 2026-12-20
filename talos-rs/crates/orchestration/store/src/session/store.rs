@@ -2,15 +2,12 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
-use talos_types::{ContextUsage, DEFAULT_SESSION_TITLE};
+use talos_types::DEFAULT_SESSION_TITLE;
 
 use super::{
-    AccumulateSessionUsageParams, AgentExecutionStore, SessionQuery, SessionRecord, SessionSummary,
-    SessionTreeIdentity, SessionTreeScope,
+    AgentExecutionStore, SessionQuery, SessionRecord, SessionTreeIdentity, SessionTreeScope,
 };
-use crate::sqlite_helpers::{
-    encode_json, RowBuilder, StorageQueryExt, StorageRowExt, StorageTxQueryExt,
-};
+use crate::sqlite_helpers::{encode_json, RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
 mod dream;
 mod patch;
@@ -120,30 +117,14 @@ pub trait SessionStore: Send + Sync {
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
 
-    /// Returns current Session and Message counts for one owner.
-    async fn summarize_sessions(&self, user_id: &str) -> TalosResult<SessionSummary>;
-
     /// Returns whether one Session tree contains a non-terminal child Turn.
     async fn has_active_subagent_turn(&self, tree_root_session_id: &str) -> TalosResult<bool>;
 
     /// Returns whether any Session currently owns a non-terminal Agent Turn.
     async fn has_nonterminal_turns(&self, node_id: Option<&str>) -> TalosResult<bool>;
 
-    /// Atomically accumulates one token delta without replacing other Session summaries.
-    async fn accumulate_session_usage(
-        &self,
-        params: AccumulateSessionUsageParams,
-    ) -> TalosResult<Option<SessionRecord>>;
-
     /// Atomically removes canonical conversation facts and resets one idle Session summary.
     async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool>;
-
-    /// Atomically replaces the latest context snapshot without overwriting other Session fields.
-    async fn update_context_usage(
-        &self,
-        session_id: &str,
-        context_usage: &ContextUsage,
-    ) -> TalosResult<bool>;
 
     /// Advances the contiguous session range already processed into long-term memory.
     async fn advance_memory_processed_until_event_seq(
@@ -329,8 +310,8 @@ impl SessionStore for DatabaseSessionStore {
         record: &SessionRecord,
         generation: u64,
     ) -> TalosResult<()> {
-        self.storage.execute("UPDATE sessions SET legacy_title=?,legacy_pinned=0,conf_json='{}',current_directory=NULL,environment_json='null' WHERE session_key=? AND user_id=? AND execution_node_id=? AND agent_id=? AND history_generation=?",
-            &[DEFAULT_SESSION_TITLE,&record.id,&record.user_id,&record.execution_node_id,&record.agent_id,&generation.to_string()]).await?;
+        self.storage.execute("UPDATE sessions SET legacy_title=?,legacy_pinned=0,conf_json='{}',current_directory=NULL,environment_json='null',message_count=0,latest_turn_seq=0,usage_json=? WHERE session_key=? AND user_id=? AND execution_node_id=? AND agent_id=? AND history_generation=?",
+            &[DEFAULT_SESSION_TITLE,&encode_json(&talos_types::SessionUsage::default(),"session usage")?,&record.id,&record.user_id,&record.execution_node_id,&record.agent_id,&generation.to_string()]).await?;
         Ok(())
     }
 
@@ -534,27 +515,6 @@ impl SessionStore for DatabaseSessionStore {
             .max(0) as usize)
     }
 
-    async fn summarize_sessions(&self, user_id: &str) -> TalosResult<SessionSummary> {
-        let row = self
-            .storage
-            .query_opt(
-                "SELECT COUNT(*) AS session_count, COALESCE(SUM(message_count), 0) AS message_count FROM sessions WHERE user_id = ? AND NULLIF(parent_session_id, '') IS NULL",
-                &[user_id],
-            )
-            .await?
-            .ok_or_else(|| TalosError::internal("summarize sessions returned no aggregate row"))?;
-        Ok(SessionSummary {
-            session_count: row.req_u64(
-                "session_count",
-                "summarize sessions returned an invalid session count",
-            )?,
-            message_count: row.req_u64(
-                "message_count",
-                "summarize sessions returned an invalid message count",
-            )?,
-        })
-    }
-
     async fn has_active_subagent_turn(&self, tree_root_session_id: &str) -> TalosResult<bool> {
         self.storage
             .exists(
@@ -573,56 +533,9 @@ impl SessionStore for DatabaseSessionStore {
         }
     }
 
-    async fn accumulate_session_usage(
-        &self,
-        params: AccumulateSessionUsageParams,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let mut transaction = self.storage.begin_transaction().await?;
-        let Some(mut record) =
-            Self::fetch_session_in_transaction(transaction.as_mut(), params.session_id.as_str())
-                .await?
-        else {
-            transaction.rollback().await?;
-            return Ok(None);
-        };
-        record.usage.tokens.accumulate(&params.tokens);
-        record.last_activity = params.last_activity;
-        let usage_json = encode_json(&record.usage, "session state")?;
-        let last_activity = params.last_activity.to_string();
-        transaction
-            .execute(
-                "UPDATE sessions SET usage_json = ?, last_activity = ? WHERE session_key = ?",
-                &[
-                    usage_json.as_str(),
-                    last_activity.as_str(),
-                    params.session_id.as_str(),
-                ],
-            )
-            .await?;
-        transaction.commit().await?;
-        Ok(Some(record))
-    }
-
     async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool> {
         self.clear_session_history_record(session_id, cleared_at)
             .await
-    }
-
-    async fn update_context_usage(
-        &self,
-        session_id: &str,
-        context_usage: &ContextUsage,
-    ) -> TalosResult<bool> {
-        let context_usage_json = encode_json(context_usage, "session state")?;
-        let mut transaction = self.storage.begin_transaction().await?;
-        let affected = transaction
-            .execute(
-                "UPDATE sessions SET usage_json = json_set(usage_json, '$.context', json(?)) WHERE session_key = ?",
-                &[context_usage_json.as_str(), session_id],
-            )
-            .await?;
-        transaction.commit().await?;
-        Ok(affected > 0)
     }
 
     async fn advance_memory_processed_until_event_seq(

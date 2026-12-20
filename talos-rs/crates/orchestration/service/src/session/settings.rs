@@ -32,6 +32,21 @@ pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
     })
 }
 
+fn statistics(record: &SessionRecord) -> agent_protocol::SessionStatistics {
+    agent_protocol::SessionStatistics {
+        tokens: Some(pb::encode_token_usage_infallible(
+            record.usage.tokens.clone(),
+        )),
+        context: record
+            .usage
+            .context
+            .clone()
+            .map(pb::encode_context_usage_infallible),
+        message_count: record.message_count,
+        created_at: record.created_at,
+        last_activity: record.last_activity,
+    }
+}
 impl SessionService {
     pub(crate) async fn load_binding(&self, id: &str) -> TalosResult<Option<SessionRecord>> {
         self.session_store.get_session_record(id).await
@@ -49,6 +64,7 @@ impl SessionService {
             session_id: record.id.clone(),
             agent_id: record.agent_id.clone(),
             settings: Some(settings(record)?),
+            initial_statistics: Some(statistics(record)),
             ..Default::default()
         };
         let saved = worker
@@ -67,6 +83,9 @@ impl SessionService {
         binding.conf = Default::default();
         binding.current_directory = None;
         binding.environment = None;
+        binding.message_count = 0;
+        binding.latest_turn_seq = 0;
+        binding.usage = Default::default();
         Ok(binding)
     }
 
@@ -101,6 +120,8 @@ impl SessionService {
                     .then(|| settings(record))
                     .transpose()?,
                     expected_settings: expected,
+                    initial_statistics: (importing && record.conf.model_selection.is_some())
+                        .then(|| statistics(record)),
                 },
             )
             .await?;
@@ -143,6 +164,19 @@ impl SessionService {
                 .map(pb::decode_session_environment)
                 .transpose()?;
             record.current_directory = saved.current_directory.map(PathBuf::from);
+        }
+        if let Some(stats) = display.statistics {
+            record.message_count = stats.message_count;
+            record.latest_turn_seq = stats.message_count / 2;
+            record.usage.tokens = stats
+                .tokens
+                .map(pb::decode_token_usage_infallible)
+                .unwrap_or_default();
+            record.usage.context = stats.context.map(pb::decode_context_usage_infallible);
+            if stats.created_at != 0 {
+                record.created_at = stats.created_at;
+            }
+            record.last_activity = record.last_activity.max(stats.last_activity);
         }
         record.title = display.title;
         record.pinned = display.pinned;

@@ -12,9 +12,17 @@ use crate::Actor;
 async fn profile_window_uses_the_configured_timezone() {
     let storage = talos_store::in_memory_storage().await.unwrap();
     let profile_store = DatabaseProfileStore::new(&storage);
+    let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
     let service = ProfileService::new(
-        Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
-        Arc::new(StorageProjectStore::new(storage).await.unwrap()),
+        Arc::new(
+            crate::test_support::session_service(
+                Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
+                projects.clone(),
+                Default::default(),
+            )
+            .await,
+        ),
+        projects,
         Arc::new(profile_store),
         "Asia/Shanghai".to_string(),
     );

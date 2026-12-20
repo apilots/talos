@@ -7,7 +7,6 @@ use talos_types::TurnCommandStatus;
 pub(crate) mod idempotency;
 pub(crate) mod notice;
 pub(crate) mod record;
-pub(crate) mod settlement;
 mod sqlite;
 mod supplement;
 

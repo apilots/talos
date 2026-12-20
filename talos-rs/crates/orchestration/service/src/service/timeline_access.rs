@@ -68,6 +68,15 @@ impl TalosService {
         if !self.sessions.supports_worker_execution(&session.id).await? {
             return Ok((session, self.events.clone()));
         }
+        let session = if self.turns.automation.get().is_some()
+            && matches!(
+                session.tree_identity,
+                talos_types::SessionTreeIdentity::Primary
+            ) {
+            self.sessions.resolve_settings(session).await?
+        } else {
+            session
+        };
         let scope = self.prepare_worker_timeline_read(&session).await?;
         Ok((
             session,

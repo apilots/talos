@@ -11,6 +11,7 @@ include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 pub use agent_pb::{
     AgentPresentation, AgentPresentationRequest, AgentPresentationResult, ProjectDetails,
     ProjectKey, ProjectRename, SessionDisplay, SessionDisplayRequest, SessionSettings,
+    SessionStatistics,
 };
 mod automation;
 pub use automation::*;

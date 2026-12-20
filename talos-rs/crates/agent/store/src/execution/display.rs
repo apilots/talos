@@ -1,4 +1,5 @@
 use super::*;
+use agent_protocol::{generated_pb_codecs as pb, SessionStatistics};
 use agent_protocol::{SessionDisplay, SessionDisplayRequest, SessionSettings};
 use prost::Message;
 use talos_types::DEFAULT_SESSION_TITLE;
@@ -18,6 +19,7 @@ impl WorkerExecutionStore {
             pinned,
             settings,
             expected_settings,
+            initial_statistics,
         } = request;
         let generation = i64::try_from(generation).map_err(|_| {
             TalosError::new(ErrorCode::InvalidRequest, "Invalid Session generation.")
@@ -44,9 +46,10 @@ impl WorkerExecutionStore {
             || expected_settings.is_some()
         {
             sqlx::query(
-                "INSERT INTO session_display(session_id,user_id,agent_id,generation,title,pinned,settings)
-                VALUES(?1,?2,?3,?4,NULLIF(?5,''),COALESCE(?6,?7),?8)
+                "INSERT INTO session_display(session_id,user_id,agent_id,generation,title,pinned,settings,initial_statistics)
+                VALUES(?1,?2,?3,?4,NULLIF(?5,''),COALESCE(?6,?7),?8,?9)
                 ON CONFLICT(session_id) DO UPDATE SET pinned=COALESCE(?6,session_display.pinned),
+                    initial_statistics=COALESCE(session_display.initial_statistics,excluded.initial_statistics),
                     title=COALESCE(session_display.title,excluded.title),
                     settings=COALESCE(session_display.settings,excluded.settings)
                 WHERE session_display.user_id=?2 AND session_display.agent_id=?3",
@@ -58,7 +61,7 @@ impl WorkerExecutionStore {
             .bind(legacy_title)
             .bind(pinned)
             .bind(legacy_pinned)
-            .bind(imported_settings)
+            .bind(imported_settings).bind(initial_statistics.map(|v| v.encode_to_vec()))
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
@@ -106,14 +109,94 @@ impl WorkerExecutionStore {
                 stored_settings = Some(settings);
             }
         }
+        let initial: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT initial_statistics FROM session_display WHERE session_id=? AND generation=?",
+        )
+        .bind(&session_id)
+        .bind(generation)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .flatten();
+        let mut statistics = initial
+            .map(|bytes| SessionStatistics::decode(bytes.as_slice()))
+            .transpose()
+            .map_err(|error| TalosError::internal_with_source("Decode Session statistics.", error))?
+            .unwrap_or_default();
+        let (usage, messages, activity, has_history) =
+            session_usage(&mut tx, &session_id, generation).await?;
+        statistics.last_activity = statistics.last_activity.max(activity);
+        if has_history {
+            statistics.tokens = Some(pb::encode_token_usage_infallible(usage.tokens));
+            statistics.context = usage.context.map(pb::encode_context_usage_infallible);
+            statistics.message_count = messages;
+        }
         tx.commit().await.map_err(database_error)?;
         Ok(SessionDisplay {
             title,
             pinned,
             settings: stored_settings,
+            statistics: Some(statistics),
         })
     }
 }
+
+async fn session_usage(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: &str,
+    generation: i64,
+) -> TalosResult<(talos_types::SessionUsage, u64, u64, bool)> {
+    let scope: Option<(i64, Option<i64>)> = sqlx::query_as(
+        "SELECT COALESCE(json_extract(s.binding_json,'$._execution_scope.last_activity'),0),
+            (SELECT MAX(e.event_offset) FROM agent_events e
+             WHERE e.session_id=s.session_id AND e.generation=0 AND e.turn_id=s.forked_at_turn_id
+               AND e.event_kind='turnCompleted')
+         FROM sessions s WHERE s.session_id=? AND s.generation=?",
+    )
+    .bind(id)
+    .bind(generation)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    let (activity, inherited) = scope.unwrap_or_default();
+    let rows: Vec<(i64, String, bool)> = sqlx::query_as(
+        "SELECT e.event_offset,json_extract(e.settlement_json,'$.metrics'),
+          EXISTS(SELECT 1 FROM agent_events u WHERE u.session_id=e.session_id
+            AND u.generation=e.generation AND u.turn_id=e.turn_id
+            AND u.event_kind='messageCompleted' AND u.message_role='user'
+            AND u.event_offset<e.event_offset)
+         FROM agent_events e WHERE e.session_id=? AND e.generation=?
+           AND e.event_kind='turnCompleted' AND json_extract(e.settlement_json,'$.type')='finished'
+         ORDER BY e.event_offset",
+    )
+    .bind(id)
+    .bind(generation)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    let mut usage = talos_types::SessionUsage::default();
+    let has_history = !rows.is_empty();
+    let mut messages = 0;
+    for (offset, metrics, user_turn) in rows {
+        let metrics: talos_agent_api::AgentRunMetrics = decode(&metrics)?;
+        if generation != 0 || inherited.is_none_or(|cutoff| offset > cutoff) {
+            usage.tokens.accumulate(&metrics.usage);
+        }
+        if let Some(context) = metrics.context {
+            usage.context = Some(context);
+        }
+        if user_turn {
+            messages += 2;
+        }
+    }
+    Ok((
+        usage,
+        messages,
+        (activity.max(0) as u64).saturating_mul(1000),
+        has_history,
+    ))
+}
+
 #[cfg(test)]
 #[path = "display_tests.rs"]
 mod tests;

@@ -4,7 +4,7 @@ pub use talos_types::SessionTreeIdentity;
 
 use serde::{Deserialize, Serialize};
 use talos_types::{
-    talos::{SessionSourceProvider, SessionSourceType, TalosSessionEnvironment, TokenUsage},
+    talos::{SessionSourceProvider, SessionSourceType, TalosSessionEnvironment},
     SessionConf, SessionKind, SessionUsage, DEFAULT_SESSION_TITLE,
 };
 
@@ -81,18 +81,4 @@ pub struct SessionQuery {
 pub struct SessionPageCursor {
     pub last_activity: u64,
     pub session_id: String,
-}
-
-/// Represents current user-scoped Session counts for higher-level read models.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SessionSummary {
-    pub session_count: u64,
-    pub message_count: u64,
-}
-
-/// Token delta accumulated into the latest persisted Session usage.
-pub struct AccumulateSessionUsageParams {
-    pub session_id: String,
-    pub tokens: TokenUsage,
-    pub last_activity: u64,
 }

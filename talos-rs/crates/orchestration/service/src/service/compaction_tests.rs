@@ -115,28 +115,7 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
 }
 
 #[tokio::test]
-async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_context() {
-    assert_compaction_usage(
-        Some(TokenUsage {
-            input_tokens: 10,
-            output_tokens: 4,
-            total_tokens: 14,
-            ..TokenUsage::default()
-        }),
-        (13, 6, 19),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn compaction_usage_preserves_the_measured_context_snapshot() {
-    assert_compaction_usage(None, (3, 2, 5)).await;
-}
-
-async fn assert_compaction_usage(
-    initial: Option<TokenUsage>,
-    (input_tokens, output_tokens, total_tokens): (u32, u32, u32),
-) {
+async fn explicit_compaction_records_worker_usage_and_accounting() {
     let compaction_usage = TokenUsage {
         input_tokens: 3,
         output_tokens: 2,
@@ -156,39 +135,12 @@ async fn assert_compaction_usage(
         .await
         .unwrap();
 
-    let measured_context = talos_types::ContextUsage::new(20, 100, 80, 1).unwrap();
-    if let Some(tokens) = initial {
-        store
-            .accumulate_session_usage(AccumulateSessionUsageParams {
-                session_id: session_id.to_string(),
-                tokens,
-                last_activity: 1,
-            })
-            .await
-            .unwrap();
-    }
-    store
-        .update_context_usage(session_id, &measured_context)
-        .await
-        .unwrap();
-
     let compacted = service.compact_session(&actor, session_id).await.unwrap();
     let reloaded = service.get_session(&actor, session_id).await.unwrap();
     let stored = store.get_session_record(session_id).await.unwrap().unwrap();
-    let expected = talos_types::SessionUsage {
-        tokens: TokenUsage {
-            input_tokens,
-            output_tokens,
-            total_tokens,
-            ..TokenUsage::default()
-        },
-        context: Some(measured_context),
-    };
-
-    assert_eq!(
-        [compacted.usage, reloaded.usage, stored.usage],
-        [expected.clone(), expected.clone(), expected]
-    );
+    assert_eq!(compacted.usage.tokens, compaction_usage);
+    assert_eq!(reloaded.usage, compacted.usage);
+    assert_eq!(stored.usage, Default::default());
     let profile = service.profile.read_profile(&actor).await.unwrap();
     assert_eq!(profile.usage, compaction_usage);
     assert_eq!(profile.usage_session_count, 0);

@@ -76,7 +76,7 @@ pub(super) async fn fixture_with_skills(
             )
             .await
             .unwrap();
-        let record = product.get_session_record(id).await.unwrap().unwrap();
+        let record = service.sessions.load_record(id).await.unwrap().unwrap();
         let context = service
             .sessions
             .build_agent_context(&record, AgentTurnRef::new(id, "fixture"))

@@ -1,7 +1,6 @@
 //! Product projections of committed Worker facts, with one transactional source cursor.
-use super::agent_execution::{
-    record::{load_active_turn, parse_event_record, write_event, VISIBLE_EVENT_COLUMNS},
-    settlement::{update_compacted_session, update_completed_turn_session},
+use super::agent_execution::record::{
+    load_active_turn, parse_event_record, write_event, VISIBLE_EVENT_COLUMNS,
 };
 use super::{AgentActiveTurnRecord, AgentEventRecord, DatabaseSessionStore};
 use agent_protocol::{
@@ -118,7 +117,7 @@ pub(super) async fn project(
             ));
         }
         let imported = fact.cursor.offset <= fork_cutoff;
-        let event = project_event(tx.as_mut(), fact, imported).await?;
+        let event = project_event(tx.as_mut(), fact).await?;
         if imported {
             metadata::restore(tx.as_mut(), fact).await?;
         } else {
@@ -315,7 +314,6 @@ pub(super) fn discard_message_blocks(event: &mut talos_agent_api::AgentEvent) {
 async fn project_event(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
-    imported: bool,
 ) -> TalosResult<AgentEventRecord> {
     let event = &fact.event;
     let sql = format!("SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?");
@@ -372,36 +370,6 @@ async fn project_event(
     }
     let record = write_event(tx, event).await?;
     if event.payload.is_terminal() {
-        if let (
-            AgentEventPayload::TurnCompleted(_),
-            Some(AgentExecutionSettlement::Finished { metrics, .. }),
-        ) = (&event.payload, &fact.settlement)
-        {
-            let mut metrics = metrics.clone();
-            if imported {
-                metrics.usage = Default::default();
-            }
-            if fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Compaction {
-                update_compacted_session(
-                    tx,
-                    &event.identity.session_id,
-                    metrics,
-                    event.occurred_at,
-                )
-                .await?;
-            } else if active
-                .as_ref()
-                .is_some_and(|turn| turn.initial_message_id.is_some())
-            {
-                update_completed_turn_session(
-                    tx,
-                    &event.identity.session_id,
-                    metrics,
-                    event.occurred_at,
-                )
-                .await?;
-            }
-        }
         tx.execute(
             "DELETE FROM agent_active_turns WHERE session_id=? AND turn_id=?",
             &[&event.identity.session_id, &event.identity.turn_id],

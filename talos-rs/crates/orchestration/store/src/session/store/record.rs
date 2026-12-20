@@ -5,7 +5,7 @@ use crate::session::{SessionRecord, SessionTreeIdentity};
 use crate::sqlite_helpers::{decode_json, non_negative_i64_as, StorageQueryExt, StorageRowExt};
 use talos_agent_api::AgentEventPayload;
 use talos_error::{TalosError, TalosResult};
-use talos_storage::{Row, StorageTransaction};
+use talos_storage::Row;
 use talos_types::{AgentPath, DEFAULT_SESSION_TITLE};
 
 pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, legacy_title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, legacy_pinned";
@@ -162,14 +162,5 @@ impl DatabaseSessionStore {
     pub(super) async fn fetch_session_row(&self, session_key: &str) -> TalosResult<Option<Row>> {
         let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ?");
         self.storage.query_opt(&sql, &[session_key]).await
-    }
-
-    pub(super) async fn fetch_session_in_transaction(
-        transaction: &mut dyn StorageTransaction,
-        session_id: &str,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE session_key = ?");
-        let rows = transaction.query(&sql, &[session_id]).await?;
-        rows.first().map(Self::parse_session_record).transpose()
     }
 }

@@ -337,6 +337,9 @@ impl SessionService {
         query: SessionQuery,
         include_agent_identity: bool,
     ) -> TalosResult<Vec<SessionInfo>> {
+        let mut query = query;
+        let limit = query.limit.take().unwrap_or(usize::MAX);
+        let offset = query.offset.take().unwrap_or_default();
         let records = self.session_store.list_session_records(&query).await?;
         let mut sessions = Vec::with_capacity(records.len());
         for record in records {
@@ -348,7 +351,12 @@ impl SessionService {
             }
             sessions.push(info);
         }
-        Ok(sessions)
+        sessions.sort_unstable_by(|a, b| {
+            b.last_activity
+                .cmp(&a.last_activity)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(sessions.into_iter().skip(offset).take(limit).collect())
     }
 
     /// Prepare a product-authorized request. The Worker owns effective model and path resolution.

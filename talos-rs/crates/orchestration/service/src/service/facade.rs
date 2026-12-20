@@ -241,7 +241,7 @@ impl TalosService {
             desktop_routes: Default::default(),
             nodes: nodes.clone(),
             access,
-            sessions,
+            sessions: sessions.clone(),
             account: AccountService::new(
                 auth_service,
                 user_service,
@@ -249,7 +249,7 @@ impl TalosService {
             ),
             turns,
             profile: ProfileService::new(
-                session_store.clone(),
+                sessions,
                 project_store,
                 profile_store,
                 base_config.agent.kernel.timezone.clone(),

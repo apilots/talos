@@ -26,8 +26,8 @@ use talos_store::file::DatabaseFileStore;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{
-    AccumulateSessionUsageParams, AgentExecutionStore, CommandReservation, DatabaseSessionStore,
-    IdempotencyReservation, IdempotentCommand, SessionStore,
+    AgentExecutionStore, CommandReservation, DatabaseSessionStore, IdempotencyReservation,
+    IdempotentCommand, SessionStore,
 };
 use talos_types::talos::{
     ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger, SessionSource,

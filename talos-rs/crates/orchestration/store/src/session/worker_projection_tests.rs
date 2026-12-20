@@ -429,10 +429,12 @@ async fn compaction_usage_and_original_purpose_project_once_without_counting_a_t
         .await
         .unwrap();
     s.project_worker_events(params(events)).await.unwrap();
-    let session = s.get_session_record("session-1").await.unwrap().unwrap();
-    assert_eq!(session.usage.tokens.total_tokens, 23);
-    assert_eq!(session.message_count, 0);
-    assert_eq!(session.latest_turn_seq, 0);
+    assert_eq!(
+        s.pending_worker_settlements("session-1").await.unwrap()[0]
+            .usage
+            .total_tokens,
+        23
+    );
     assert_eq!(
         s.pending_worker_settlements("session-1").await.unwrap()[0].execution_purpose,
         agent_protocol::AgentExecutionPurpose::Compaction

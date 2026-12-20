@@ -13,6 +13,7 @@ fn request() -> SessionDisplayRequest {
         pinned: None,
         settings: None,
         expected_settings: None,
+        initial_statistics: None,
     }
 }
 

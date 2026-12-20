@@ -139,8 +139,7 @@ impl WorkerExecutionStore {
             AgentExecutionCommand::Compaction { context } => Some(context.as_ref()),
             AgentExecutionCommand::Input { .. } => None,
         };
-        update_session_scope_on_admit(&mut tx, &session.session_id, scope_context, event_activity)
-            .await?;
+        update_session_scope(&mut tx, &session.session_id, scope_context, event_activity).await?;
         self.commit_index(tx, lease).await
     }
 
@@ -265,6 +264,7 @@ impl WorkerExecutionStore {
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
+            update_session_scope(&mut tx, &session.session_id, None, last.occurred_at).await?;
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         }
@@ -727,7 +727,7 @@ async fn write_checkpoint(
     Ok(())
 }
 
-async fn update_session_scope_on_admit(
+async fn update_session_scope(
     tx: &mut Transaction<'_, Sqlite>,
     session_id: &str,
     context: Option<&agent_protocol::AgentContext>,

@@ -182,7 +182,7 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
         let results = store.list_primary_sessions(&query).await.unwrap();
         assert_eq!(!results.entries.is_empty(), matches);
     }
-    assert_eq!(page.entries[0].last_activity, 10);
+    assert_eq!(page.entries[0].last_activity, 20);
     assert!(!page.entries[0].has_active_turn);
 
     // Simulate a binding written before execution scope was stored.

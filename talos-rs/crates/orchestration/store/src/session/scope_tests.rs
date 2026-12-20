@@ -10,7 +10,7 @@ use talos_agent_api::{
     AgentMessageStatus, AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
 };
 use talos_storage::{Row, Storage};
-use talos_types::talos::{SessionSourceProvider, SessionSourceType, TokenUsage};
+use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 use talos_types::{ModelRef, ModelSelection, SessionConf};
 
 #[path = "personal_agent_compatibility_tests.rs"]
@@ -322,48 +322,6 @@ async fn incompatible_typed_conf_is_rejected_on_read() {
 }
 
 #[tokio::test]
-async fn context_usage_update_preserves_the_rest_of_the_session_record() {
-    let store = store().await;
-    let mut record = record("session-1", "user-1", None, None);
-    record.execution_node_id = "laptop-1".to_string();
-    record.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
-        provider: "openai".to_string(),
-        id: "gpt-5.4".to_string(),
-    }));
-    record.usage.tokens = TokenUsage {
-        input_tokens: 10,
-        output_tokens: 5,
-        total_tokens: 15,
-        ..TokenUsage::default()
-    };
-    store.insert_session_record(&record).await.unwrap();
-    store
-        .storage
-        .execute(
-            "UPDATE sessions SET legacy_title=? WHERE session_key=?",
-            &["Concurrent title", "session-1"],
-        )
-        .await
-        .unwrap();
-
-    let context = talos_types::ContextUsage::new(17, 100, 80, 12).unwrap();
-    assert!(store
-        .update_context_usage("session-1", &context)
-        .await
-        .unwrap());
-
-    let loaded = store
-        .get_session_record("session-1")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(loaded.title, "Concurrent title");
-    assert_eq!(loaded.conf, record.conf);
-    assert_eq!(loaded.usage.tokens, record.usage.tokens);
-    assert_eq!(loaded.usage.context, Some(context));
-}
-
-#[tokio::test]
 async fn memory_cursor_advance_is_idempotent() {
     let store = store().await;
     store
@@ -538,7 +496,7 @@ async fn memory_pending_session_pages_use_a_stable_cursor() {
         .expect("second pending page");
 
     assert_eq!(first_page[0].last_activity, 25_000);
-    assert_eq!(second_page[0].last_activity, 10_000);
+    assert_eq!(second_page[0].last_activity, second_pending.last_activity);
     assert_eq!(first_page[0].id, "session-2");
     assert_eq!(second_page[0].id, "session-3");
 }
@@ -576,9 +534,9 @@ async fn memory_pending_uses_canonical_terminal_events_after_message_count_reset
     assert_eq!(
         records
             .into_iter()
-            .map(|record| (record.id, record.latest_turn_seq))
+            .map(|record| record.id)
             .collect::<Vec<_>>(),
-        vec![("session-1".to_string(), 101)]
+        vec!["session-1".to_string()]
     );
 }
 
