@@ -1,15 +1,13 @@
-//! Bounded chronological projection of completed Turns. Never feed companion
+//! Bounded newest-first projection of completed Turns. Never feed companion
 //! context, reasoning, Tool arguments or Tool output back to the caller.
 use super::{result_fits, running_caller, MAX_SESSION_RESULT_BYTES};
-use crate::execution_history::WorkerExecutionHistory;
+use crate::execution_history::MAX_LOCAL_HISTORY_BYTES;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
-use talos_agent::{SessionHistoryReadParams, SessionHistoryReader, SessionHistoryWindow};
 use talos_agent_api::{
     AgentAssistantTextPhase, AgentMessage, AgentMessageBlockContent, AgentMessageRole,
-    AgentRunResult,
 };
 use talos_agent_store::WorkerExecutionStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -21,7 +19,7 @@ use talos_types::{
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cursor {
-    after: i64,
+    before: i64,
     until: i64,
     checksum: String,
 }
@@ -47,14 +45,14 @@ impl Cursor {
         URL_SAFE_NO_PAD.encode(
             Sha256::new()
                 .chain_update(scope)
-                .chain_update(self.after.to_be_bytes())
+                .chain_update(self.before.to_be_bytes())
                 .chain_update(self.until.to_be_bytes())
                 .finalize(),
         )
     }
 
     fn encode(&mut self, scope: &[u8]) -> TalosResult<Option<String>> {
-        if self.after >= self.until {
+        if self.before == 0 {
             return Ok(None);
         }
         self.checksum = self.checksum(scope);
@@ -66,7 +64,7 @@ impl Cursor {
     fn resume(raw: Option<&str>, scope: &[u8], until: i64) -> TalosResult<Self> {
         let Some(raw) = raw else {
             return Ok(Self {
-                after: 0,
+                before: until,
                 checksum: String::new(),
                 until,
             });
@@ -77,8 +75,8 @@ impl Cursor {
         let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| invalid_cursor())?;
         let cursor: Self = serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())?;
         if cursor.checksum != cursor.checksum(scope)
-            || cursor.after <= 0
-            || cursor.after >= cursor.until
+            || cursor.before <= 0
+            || cursor.before >= cursor.until
             || cursor.until > until
         {
             return Err(invalid_cursor());
@@ -98,7 +96,7 @@ pub(super) async fn read_session(
         .primary_session_history_state(&request.session_id, &request.user_id)
         .await?;
     let scope = serde_json::to_vec(&(
-        "session-read-v1",
+        "session-read-v2",
         &request.user_id,
         &request.caller.session_id,
         caller,
@@ -115,7 +113,7 @@ pub(super) async fn read_session(
             .active_turn_id
             .map(|id| AgentTurnRef::new(&request.session_id, id)),
     };
-    if cursor.after == cursor.until {
+    if cursor.before == 0 {
         return Ok(page);
     }
     if request.cursor.is_some()
@@ -123,28 +121,28 @@ pub(super) async fn read_session(
             .is_history_cursor(
                 &request.session_id,
                 target.generation,
-                cursor.after,
+                cursor.before,
                 cursor.until,
             )
             .await?
     {
         return Err(invalid_cursor());
     }
-    let turns = WorkerExecutionHistory(store.clone())
-        .read(SessionHistoryReadParams {
-            session_id: request.session_id.clone(),
-            window: SessionHistoryWindow::OldestAfter {
-                completed_event_seq: cursor.after,
-            },
-            limit: 16,
-            message_limit: limit.max(16),
-        })
+    let window = store
+        .session_messages_before(
+            &request.session_id,
+            target.generation,
+            cursor.before,
+            cursor.until,
+            limit.max(16),
+            MAX_LOCAL_HISTORY_BYTES,
+        )
         .await;
-    // The history reader releases its locks between windows. Discard a page
-    // if the target was cleared or retired during the read.
+    // Discard a page if the target was cleared or retired during the read.
     let current = store
-        .primary_session_history_state(&request.session_id, &request.user_id)
-        .await?;
+        .primary_session_state(&request.session_id, &request.user_id)
+        .await?
+        .ok_or_else(TalosError::authorization_denied)?;
     if current.generation != target.generation {
         return Err(if request.cursor.is_some() {
             invalid_cursor()
@@ -155,54 +153,31 @@ pub(super) async fn read_session(
             )
         });
     }
-    let turns = turns?;
+    let (messages, next) = window?;
     page.active_turn = current
         .active_turn_id
         .map(|id| AgentTurnRef::new(&request.session_id, id));
-    // Fold hidden facts and terminal markers into the preceding visible item.
-    // This keeps byte accounting exact even at the final cursor boundary.
-    let mut projected = Vec::new();
-    let mut covered = cursor.after;
-    for window in turns {
-        if window.turn.completed_event_seq > cursor.until {
-            break;
-        }
-        let messages = match window.turn.result {
-            AgentRunResult::Completed(output) => output.messages,
-            AgentRunResult::Failed(failure) => failure.messages,
-        };
-        // Only new creation facts carry positions. The history reader may
-        // prepend earlier User and Tool-call companions for other consumers.
-        for (id, position) in window.message_event_sequences {
-            let message = messages
-                .iter()
-                .find(|m| m.message_id == id)
-                .ok_or_else(|| TalosError::internal("Missing canonical Session message."))?;
-            if let Some(item) = project(&window.turn.identity, message) {
-                projected.push((covered, item));
-            }
-            covered = position;
-        }
-        covered = window.covered_until_event_seq;
-    }
-    if covered <= cursor.after && request.cursor.is_some() {
-        return Err(invalid_cursor());
-    }
-    if covered <= cursor.after {
-        return Err(TalosError::internal(
-            "Session history window made no progress.",
-        ));
-    }
-    let mut items = projected.into_iter().peekable();
-    cursor.after = covered;
+    // Fold hidden facts into the preceding visible item. On budget overflow
+    // resume immediately before the first omitted item.
+    let mut boundary = cursor.before;
+    let mut items = messages
+        .into_iter()
+        .filter_map(|(position, message)| {
+            let before = boundary;
+            boundary = position;
+            let turn = AgentTurnRef::new(&request.session_id, &message.turn_id);
+            project(&turn, &message).map(|item| (before, item))
+        })
+        .peekable();
+    cursor.before = next;
     while let Some((before, item)) = items.next() {
-        cursor.after = items.peek().map_or(covered, |(before, _)| *before);
+        cursor.before = items.peek().map_or(next, |(before, _)| *before);
         page.next_cursor = cursor.encode(&scope)?;
         page.data.push(item);
         if !result_fits(&page, request.max_output_bytes)? {
             if page.data.len() > 1 {
                 page.data.pop();
-                cursor.after = before;
+                cursor.before = before;
             } else {
                 truncate(&mut page, request.max_output_bytes)?;
             }

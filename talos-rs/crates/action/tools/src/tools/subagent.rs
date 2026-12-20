@@ -112,7 +112,7 @@ define_collaboration_tool!(
 define_collaboration_tool!(
     SendMessageTool,
     name = "send_message",
-    description = "Send a message to one running subagent.",
+    description = "Send a message to a running subagent you delegated to. For an independent primary session, use the session tool with action send.",
     args = SendMessageArguments,
     flags = ToolBehaviorFlags::mutating(),
     |input, caller, control| {

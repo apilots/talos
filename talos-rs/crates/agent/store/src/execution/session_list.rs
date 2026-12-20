@@ -194,7 +194,7 @@ impl WorkerExecutionStore {
         &self,
         session_id: &str,
         generation: u64,
-        after: i64,
+        before: i64,
         until: i64,
     ) -> TalosResult<bool> {
         sqlx::query_scalar(
@@ -205,9 +205,9 @@ impl WorkerExecutionStore {
         )
         .bind(session_id)
         .bind(generation as i64)
-        .bind(after)
+        .bind(before)
         .bind(until)
-        .bind(after)
+        .bind(before)
         .fetch_one(&self.pool)
         .await
         .map_err(database_error)

@@ -4,7 +4,7 @@
 
 ## One boundary for reads and sends
 
-Enable the Kernel `session` Tool by default on embedded and standalone Workers. Resolve the live caller and call ID locally. The Tool requires no Server connection. Clients retain `session/list` and `session/history`. For `session/send`, the Gateway authenticates the client, checks access and routes to the same Worker operation via an embedded call or authenticated RPC.
+Enable the Kernel `session` Tool by default on embedded and standalone Workers. Resolve the live caller and call ID locally. Use `send_message` for a running delegated subagent and `session` for independent primary Sessions. The Tool requires no Server connection. Clients retain `session/list` and `session/history`. For `session/send`, the Gateway authenticates the client, checks access and routes to the same Worker operation via an embedded call or authenticated RPC.
 
 Require the caller Session, forward source and destination to be existing ordinary primary Sessions on one machine under the same account. A direct client text send needs only the destination. Reject cross-machine references, unknown bindings, child and dedicated work Sessions. Never reroute. Derive identity and scope from trusted bindings independently of permission mode.
 
@@ -13,7 +13,7 @@ External policy allows, denies or requests confirmation. Bind any approval to th
 ## Discovery and history
 
 - `list` pages local Sessions across projects and workspaces. Apply ownership, visibility and optional project filters before limiting results. Include unassigned Sessions by default. Return Session IDs and active Turn indicators.
-- `read` pages canonical user and visible Agent text from completed Turns, with message and Turn references. Report active state separately. Omit reasoning, Tool arguments and hidden context. Never mark read, mutate or start the target.
+- `read` pages canonical user and visible Agent text from completed Turns, newest message first both within and across Turns. Pass `nextCursor` as `cursor` for older messages from the same snapshot. Include message and Turn references. Report active state separately. Omit reasoning, Tool arguments and hidden context. Never mark read, mutate or start the target.
 - Bind cursors to caller, generation and query scope. For history include the target generation, high-water mark and position within the Turn. Recheck every page. Fit the serialized Tool result within 10,000 bytes, preserving IDs and cursor continuity. Mark shortened text as truncated.
 
 ## Direct send

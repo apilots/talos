@@ -43,10 +43,97 @@ impl WorkerExecutionStore {
     ) -> TalosResult<ExecutionHistoryMessages> {
         let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
         let generation = self.current_generation(&identity.session_id).await?;
+        // Reserve the remaining bytes for required input/invocation context.
+        let mut page = self
+            .message_window(
+                identity,
+                generation,
+                after,
+                i64::MAX,
+                limit,
+                byte_budget / 2,
+            )
+            .await?;
+        if after.is_none() {
+            page.messages.reverse();
+            page.message_event_sequences.reverse();
+        }
+        self.history_companions(identity, generation, &mut page, byte_budget, after)
+            .await?;
+        Ok(page)
+    }
+
+    /// Read earlier creation facts without loading companion messages. A terminal
+    /// boundary starts its Turn, a message boundary resumes inside that Turn.
+    pub async fn session_messages_before(
+        &self,
+        session: &str,
+        generation: u64,
+        before: i64,
+        until: i64,
+        limit: usize,
+        mut byte_budget: usize,
+    ) -> TalosResult<(Vec<(i64, AgentMessage)>, i64)> {
+        let _reader = self.session_gate(session)?.read_owned().await;
+        // One extra terminal supplies the next boundary even for empty Turns.
+        let turns: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT turn_id, event_offset FROM agent_events
+             WHERE session_id=?1 AND generation=?2 AND json_extract(settlement_json, '$.type')='finished'
+               AND event_offset<=?4 AND event_offset<=(
+                   SELECT event_offset FROM agent_events
+                   WHERE session_id=?1 AND generation=?2 AND json_extract(settlement_json, '$.type')='finished'
+                     AND turn_id=(SELECT turn_id FROM agent_events WHERE session_id=?1 AND generation=?2 AND event_offset=?3)
+               )
+             ORDER BY event_offset DESC LIMIT 17"
+        ).bind(session).bind(generation as i64).bind(before).bind(until)
+        .fetch_all(&self.pool).await.map_err(database_error)?;
+        let mut messages = Vec::new();
+        for (index, (turn, terminal)) in turns.into_iter().enumerate() {
+            if index == 16
+                || messages.len() >= limit
+                || byte_budget < agent_protocol::MAX_EXECUTION_EVENT_BYTES
+            {
+                return Ok((messages, terminal));
+            }
+            let identity = AgentTurnRef::new(session, turn);
+            let page = self
+                .message_window(
+                    &identity,
+                    generation,
+                    None,
+                    before,
+                    limit - messages.len(),
+                    byte_budget,
+                )
+                .await?;
+            byte_budget -= page.bytes;
+            messages.extend(
+                page.message_event_sequences
+                    .into_iter()
+                    .map(|(_, position)| position)
+                    .zip(page.messages),
+            );
+            if page.has_more {
+                let next = messages.last().ok_or_else(history_limit)?.0;
+                return Ok((messages, next));
+            }
+        }
+        Ok((messages, 0))
+    }
+
+    async fn message_window(
+        &self,
+        identity: &AgentTurnRef,
+        generation: u64,
+        after: Option<i64>,
+        before: i64,
+        limit: usize,
+        byte_budget: usize,
+    ) -> TalosResult<ExecutionHistoryMessages> {
         let limit = limit.clamp(1, 128);
         let direction = if after.is_some() { "ASC" } else { "DESC" };
         let query = format!("{MESSAGE_FACTS}, candidates AS (
-            SELECT * FROM facts WHERE message_position>? ORDER BY message_position {direction} LIMIT ?
+            SELECT * FROM facts WHERE message_position>? AND message_position<? ORDER BY message_position {direction} LIMIT ?
         ), bounded AS (
             SELECT *,row_number() OVER (ORDER BY message_position {direction}) AS position,sum(body_bytes) OVER (ORDER BY message_position {direction}) AS total FROM candidates
         ) SELECT message_position,CASE WHEN position<=? AND body_bytes<=? AND total<=? THEN body_offset END,body_bytes
@@ -56,11 +143,11 @@ impl WorkerExecutionStore {
             .bind(&identity.turn_id)
             .bind(generation as i64)
             .bind(after.unwrap_or_default())
+            .bind(before)
             .bind((limit + 1) as i64)
             .bind(limit as i64)
             .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64)
-            // Reserve the remaining bytes for required input/invocation context.
-            .bind((byte_budget / 2) as i64)
+            .bind(byte_budget as i64)
             .fetch_all(&self.pool)
             .await
             .map_err(database_error)?;
@@ -98,15 +185,9 @@ impl WorkerExecutionStore {
             page.messages.push(message);
             page.covered_until_event_seq = page.covered_until_event_seq.max(position);
         }
-        if after.is_none() {
-            page.messages.reverse();
-            page.message_event_sequences.reverse();
-        }
         if page.messages.is_empty() && page.has_more {
             return Err(history_limit());
         }
-        self.history_companions(identity, generation, &mut page, byte_budget, after)
-            .await?;
         Ok(page)
     }
 

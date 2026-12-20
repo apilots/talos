@@ -100,7 +100,7 @@ pub(super) async fn finish_turn(
 }
 
 #[tokio::test]
-async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
+async fn read_pages_newest_first_with_a_frozen_history_and_rechecks_each_lookup() {
     let dir = tempfile::tempdir().unwrap();
     let (store, registry) = setup(&dir.path().join("worker.sqlite")).await;
     let source = session_ctx("source", "alice", "ws-1");
@@ -157,9 +157,9 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
         .await
         .unwrap();
     assert_eq!(first.data.len(), 1);
-    assert_eq!(first.data[0].role, SessionToolReadRole::User);
-    assert_eq!(first.data[0].text, "question");
-    assert_eq!(first.data[0].message_id, "first-0");
+    assert_eq!(first.data[0].role, SessionToolReadRole::Agent);
+    assert_eq!(first.data[0].text, "answer 50");
+    assert_eq!(first.data[0].message_id, "first-50");
     assert_eq!(first.active_turn, None);
     let saved = first.next_cursor.unwrap();
     for (session, cursor) in [("source", saved.as_str()), ("target", "bad")] {
@@ -180,21 +180,27 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
     )
     .await;
     finish_turn(&store, &target, "later", 1).await;
-    // The first window held one user input and 15 hidden messages. All 16
-    // creation facts in the second window are hidden. Repeated input is skipped.
-    let hidden = read(json!({"action":"read","sessionId":"target","cursor":saved,"limit":4}))
+    // A fresh read sees the newly completed Turn first and can cross into
+    // the preceding Turn. Resuming the old cursor must exclude the new Turn.
+    let fresh = read(json!({"action":"read","sessionId":"target","limit":3}))
         .await
         .unwrap();
-    assert!(hidden.data.is_empty());
-    let mut next = hidden.next_cursor;
-    assert!(next.is_some());
-    assert_ne!(next.as_ref(), Some(&saved));
+    assert_eq!(
+        fresh
+            .data
+            .iter()
+            .map(|item| item.message_id.as_str())
+            .collect::<Vec<_>>(),
+        ["later-0", "first-50", "first-49"]
+    );
+    let mut next = Some(saved.clone());
     let before = store
         .primary_session_history_state("target", "alice")
         .await
         .unwrap();
     let mut ids = Vec::new();
     let mut pages = 0;
+    let mut saw_hidden_window = false;
     while let Some(cursor) = next {
         pages += 1;
         assert!(pages <= 19);
@@ -202,8 +208,20 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
             .await
             .unwrap();
         assert!(page.data.len() <= 4);
+        if page.data.is_empty() {
+            saw_hidden_window = true;
+            assert!(page.next_cursor.is_some());
+            assert_ne!(page.next_cursor.as_ref(), Some(&cursor));
+        }
         for item in page.data {
             assert_eq!(item.turn, AgentTurnRef::new("target", "first"));
+            if item.message_id == "first-0" {
+                assert_eq!(item.role, SessionToolReadRole::User);
+                assert_eq!(item.text, "question");
+                assert!(!item.truncated);
+                ids.push(item.message_id);
+                continue;
+            }
             assert_eq!(item.role, SessionToolReadRole::Agent);
             if item.message_id == "first-32" {
                 assert!(item.truncated);
@@ -218,9 +236,14 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
         next = page.next_cursor;
         assert!(ids.len() <= 19);
     }
+    assert!(saw_hidden_window);
     assert_eq!(
         ids,
-        (32..51).map(|i| format!("first-{i}")).collect::<Vec<_>>()
+        (32..50)
+            .rev()
+            .chain([0])
+            .map(|i| format!("first-{i}"))
+            .collect::<Vec<_>>()
     );
     let after = store
         .primary_session_history_state("target", "alice")
@@ -247,5 +270,58 @@ async fn read_pages_a_frozen_history_and_rechecks_each_direct_lookup() {
             .await
             .unwrap_err()
             .is_code(ErrorCode::PermissionDenied)
+    );
+}
+
+#[tokio::test]
+async fn read_resumes_at_the_first_older_turn_outside_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, registry) = setup(&dir.path().join("worker.sqlite")).await;
+    let source = session_ctx("source", "alice", "ws-1");
+    let target = session_ctx("target", "alice", "ws-2");
+    seed_run(
+        &store,
+        &source,
+        "live",
+        None,
+        SessionTreeIdentity::Primary,
+        1,
+    )
+    .await;
+    for index in 0..18 {
+        let turn = format!("turn-{index}");
+        seed_run(
+            &store,
+            &target,
+            &turn,
+            None,
+            SessionTreeIdentity::Primary,
+            index + 1,
+        )
+        .await;
+        finish_turn(&store, &target, &turn, 1).await;
+    }
+    let ctx = caller_context(&registry, "source", "alice", "live");
+    let read = |args| invoke_session::<SessionToolReadResult>(&registry, ctx.clone(), args);
+    let first = read(json!({"action":"read","sessionId":"target"}))
+        .await
+        .unwrap();
+    let second =
+        read(json!({"action":"read","sessionId":"target","cursor":first.next_cursor.unwrap()}))
+            .await
+            .unwrap();
+    assert!(second.next_cursor.is_none());
+    let turns: Vec<_> = first
+        .data
+        .into_iter()
+        .chain(second.data)
+        .map(|item| item.turn.turn_id)
+        .collect();
+    assert_eq!(
+        turns,
+        (0..18)
+            .rev()
+            .map(|i| format!("turn-{i}"))
+            .collect::<Vec<_>>()
     );
 }
