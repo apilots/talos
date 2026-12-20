@@ -16,6 +16,10 @@ use ts_rs::TS;
 pub enum WorktreeAction {
     List,
     Create {
+        /// Short English kebab-case summary of the user's task, e.g. fix-session-timeout.
+        #[schemars(rename = "branchName")]
+        branch_name: Option<String>,
+        #[schemars(rename = "baseRef")]
         base_ref: Option<String>,
     },
     Bind {
@@ -24,6 +28,7 @@ pub enum WorktreeAction {
     Remove {
         checkout: PathBuf,
         #[serde(default)]
+        #[schemars(rename = "deleteBranch")]
         delete_branch: bool,
     },
 }
@@ -40,6 +45,7 @@ pub enum WorktreeCommand {
     Read,
     Verify,
     List,
+    Unbind,
     Place {
         placement: GitPlacement,
     },
@@ -53,8 +59,14 @@ impl From<WorktreeAction> for WorktreeCommand {
     fn from(action: WorktreeAction) -> Self {
         match action {
             WorktreeAction::List => Self::List,
-            WorktreeAction::Create { base_ref } => Self::Place {
-                placement: GitPlacement::CreateWorktree { base_ref },
+            WorktreeAction::Create {
+                base_ref,
+                branch_name,
+            } => Self::Place {
+                placement: GitPlacement::CreateWorktree {
+                    base_ref,
+                    branch_name,
+                },
             },
             WorktreeAction::Bind { checkout } => Self::Place {
                 placement: GitPlacement::BindWorktree { checkout },
@@ -74,6 +86,9 @@ impl From<WorktreeAction> for WorktreeCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorktreeRequest {
+    /// Ephemeral Turn text in source order. Never persisted in operation receipts.
+    #[serde(skip)]
+    pub turn_text: Vec<String>,
     pub session_id: String,
     pub operation_id: String,
     pub directory: Option<PathBuf>,
@@ -81,8 +96,50 @@ pub struct WorktreeRequest {
     pub command: WorktreeCommand,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum GitWorktreeRequest {
+    Status {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+    },
+    List {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+    },
+    Rebind {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+        checkout: PathBuf,
+    },
+    Unbind {
+        #[schemars(rename = "sessionId")]
+        session_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct GitWorktreeResponse {
+    pub checkout: Option<PathBuf>,
+    pub unavailable: bool,
+    pub worktrees: Vec<WorktreeEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
 pub struct WorktreeEntry {
     pub checkout: PathBuf,
     pub branch: Option<String>,
@@ -92,6 +149,8 @@ pub struct WorktreeEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorktreeResult {
+    #[serde(default)]
+    pub unavailable: bool,
     pub binding: Option<SessionWorktreeBinding>,
     pub worktrees: Vec<WorktreeEntry>,
 }

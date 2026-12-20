@@ -201,6 +201,18 @@ impl<P: AgentProvider> Harness<P> {
         Ok(Some(definition))
     }
 
+    pub(super) async fn prepare_execution_workspace(
+        &self,
+        context: &mut AgentContext,
+    ) -> AgentResult<Option<talos_fs::FileLock>> {
+        let guard = self.workspace_guard().await?;
+        self.resolve_context(context).await?;
+        if let Some(prepare) = &self.inner.services.prepare_workspace {
+            prepare(context.clone()).await?;
+        }
+        Ok(guard)
+    }
+
     pub(super) async fn workspace_guard(&self) -> AgentResult<Option<talos_fs::FileLock>> {
         match &self.inner.services.workspace_lock {
             Some(lock) => lock().await.map(Some),

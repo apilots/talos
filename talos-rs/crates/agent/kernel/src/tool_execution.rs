@@ -128,18 +128,24 @@ async fn build_tool_context(
     progress_emitter: Option<ToolProgressEmitter>,
 ) -> TalosResult<talos_tools::ToolContext> {
     let mut execution_context = execution_context.clone();
-    let initial = registry.build_context(
+    let mut initial = registry.build_context(
         execution_context.session_id.clone(),
         execution_context.user_id.clone(),
         Some(execution_context.kernel_config.clone()),
     );
-    if let Some(control) = initial.worktree_control() {
-        let checkout = control
-            .current_checkout(&execution_context.user_id, &execution_context.session_id)
-            .await?;
-        execution_context.project_root = checkout.or(execution_context.project_root);
+    let checkout = match initial.worktree_control() {
+        Some(control) => {
+            control
+                .current_checkout(&execution_context.user_id, &execution_context.session_id)
+                .await?
+        }
+        None => None,
+    };
+    // A binding supersedes the turn's original project, even when unavailable.
+    if checkout.is_some() {
+        execution_context.project_root = None;
     }
-    let workspace_roots = execution_context
+    let mut workspace_roots = execution_context
         .workspace_roots()
         .map(|root| {
             let root = std::fs::canonicalize(root).map_err(|error| {
@@ -158,8 +164,24 @@ async fn build_tool_context(
             })
         })
         .collect::<TalosResult<Vec<_>>>()?;
+    let mut denied_roots = resolve_runtime_denied_roots()?;
+    if let Some(checkout) = checkout {
+        let path = checkout.path;
+        let root = AbsolutePathBuf::new(path.clone())
+            .map_err(|error| TalosError::internal_with_source("Invalid worktree root.", error))?;
+        let canonical = path.canonicalize().as_ref().ok() == Some(&path);
+        if checkout.verified && canonical && path.is_dir() {
+            workspace_roots.push(root);
+            execution_context.project_root = Some(path);
+        } else {
+            // Deny ordinary replacements, but never redirect a sandbox rule to a symlink target.
+            if canonical {
+                denied_roots.push(root);
+            }
+            initial = initial.with_unavailable_checkout(path);
+        }
+    }
     let readable_roots = resolve_runtime_readable_roots(&workspace_roots);
-    let denied_roots = resolve_runtime_denied_roots()?;
     let sandbox_environment = ToolSandboxEnvironment::local(workspace_roots, denied_roots)
         .map_err(|error| {
             TalosError::internal_with_source(

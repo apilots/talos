@@ -5782,6 +5782,24 @@
           "properties": {
             "method": {
               "enum": [
+                "git/worktree/manage"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/GitWorktreeRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "git/checkout/read"
               ],
               "type": "string"
@@ -9633,6 +9651,9 @@
         "git/checkout/read": {
           "$ref": "#/definitions/GitCheckoutResponse"
         },
+        "git/worktree/manage": {
+          "$ref": "#/definitions/GitWorktreeResponse"
+        },
         "initialize": {
           "$ref": "#/definitions/InitializeResponse"
         },
@@ -9900,6 +9921,7 @@
         "fs/directory/create",
         "fs/directory/read",
         "git/checkout/read",
+        "git/worktree/manage",
         "initialize",
         "mcp/server/auth/read",
         "mcp/server/auth/start",
@@ -10130,7 +10152,7 @@
         {
           "additionalProperties": false,
           "properties": {
-            "base_ref": {
+            "baseRef": {
               "default": null,
               "type": [
                 "string",
@@ -10156,8 +10178,14 @@
         {
           "additionalProperties": false,
           "properties": {
-            "base_ref": {
+            "baseRef": {
               "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branchName": {
               "type": [
                 "string",
                 "null"
@@ -10286,6 +10314,115 @@
           "type": "object"
         }
       ]
+    },
+    "GitWorktreeRequest": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "status"
+              ],
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "list"
+              ],
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "rebind"
+              ],
+              "type": "string"
+            },
+            "checkout": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "checkout",
+            "sessionId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "unbind"
+              ],
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "sessionId"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GitWorktreeResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "checkout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unavailable": {
+          "type": "boolean"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/definitions/WorktreeEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "unavailable",
+        "worktrees"
+      ],
+      "type": "object"
     },
     "GoalAction": {
       "oneOf": [
@@ -22345,6 +22482,30 @@
         "workspaceId"
       ],
       "type": "object"
+    },
+    "WorktreeEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkout": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "checkout"
+      ],
+      "type": "object"
     }
   },
   "properties": {
@@ -22533,6 +22694,9 @@
     },
     "git_checkout_response": {
       "$ref": "#/definitions/GitCheckoutResponse"
+    },
+    "git_worktree_response": {
+      "$ref": "#/definitions/GitWorktreeResponse"
     },
     "goal_action": {
       "$ref": "#/definitions/GoalAction"
@@ -22898,6 +23062,7 @@
     "fs_directory_create_response",
     "fs_directory_read_response",
     "git_checkout_response",
+    "git_worktree_response",
     "goal_action",
     "goal_pause_reason",
     "goal_status",

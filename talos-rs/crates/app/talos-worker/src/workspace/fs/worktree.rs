@@ -14,6 +14,10 @@ pub(crate) use context::inspect;
 
 pub(super) async fn linked_checkout(checkout: &Path) -> TalosResult<SessionWorktreeBinding> {
     let binding = git_identity(checkout).await?;
+    // Git metadata can remain readable even when the checkout cannot be listed.
+    let _ = fs::read_dir(&binding.checkout_root)
+        .await
+        .map_err(path_error)?;
     let git_file = binding.checkout_root.join(".git");
     if binding.git_directory.parent()
         != Some(binding.git_common_directory.join("worktrees").as_path())

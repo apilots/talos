@@ -5,8 +5,15 @@ use talos_error::TalosResult;
 use talos_types::{WorktreeRequest, WorktreeUpdate};
 
 pub type WorktreeUpdateStream = BoxStream<'static, TalosResult<WorktreeUpdate>>;
+/// A saved working directory is not itself a sandbox grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckoutSnapshot {
+    pub path: PathBuf,
+    pub verified: bool,
+}
+
 pub type CheckoutFuture<'a> =
-    Pin<Box<dyn Future<Output = TalosResult<Option<PathBuf>>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = TalosResult<Option<CheckoutSnapshot>>> + Send + 'a>>;
 
 pub trait WorktreeControl: Send + Sync {
     fn execute(&self, user_id: String, request: WorktreeRequest) -> WorktreeUpdateStream;

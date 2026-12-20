@@ -26,11 +26,17 @@ pub enum GitPlacement {
         name: String,
         #[serde(default)]
         #[ts(optional)]
+        #[schemars(rename = "baseRef")]
         base_ref: Option<String>,
     },
     CreateWorktree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        #[schemars(rename = "branchName")]
+        branch_name: Option<String>,
         #[serde(default)]
         #[ts(optional)]
+        #[schemars(rename = "baseRef")]
         base_ref: Option<String>,
     },
     BindWorktree {

@@ -1,8 +1,11 @@
 //! Forward Session checkout requests to the owning Worker.
 use super::SessionService;
-use talos_error::TalosResult;
+use futures_util::StreamExt;
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_types::{WorktreeCommand, WorktreeRequest};
+use talos_types::{
+    SessionWorktreeBinding, WorktreeCommand, WorktreeRequest, WorktreeResult, WorktreeUpdate,
+};
 
 impl SessionService {
     pub(crate) async fn worktree_updates(
@@ -10,6 +13,7 @@ impl SessionService {
         record: &SessionRecord,
         command: WorktreeCommand,
         operation_id: String,
+        input: Option<&talos_agent_api::AgentMessage>,
     ) -> TalosResult<agent_protocol::WorktreeUpdateStream> {
         let directory = self.resolve_unbound_directory(record).await?;
         self.worker_environment(&record.execution_node_id, &record.user_id)
@@ -19,6 +23,9 @@ impl SessionService {
                 WorktreeRequest {
                     session_id: record.id.clone(),
                     operation_id,
+                    turn_text: input
+                        .map(agent_protocol::placement_text_blocks)
+                        .unwrap_or_default(),
                     directory,
                     caller: None,
                     command,
@@ -30,36 +37,40 @@ impl SessionService {
     pub(crate) async fn worker_worktree_binding(
         &self,
         record: &SessionRecord,
-    ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
-        self.read_worktree_binding(record, WorktreeCommand::Verify)
-            .await
+    ) -> TalosResult<Option<SessionWorktreeBinding>> {
+        Ok(self
+            .worktree_result(record, WorktreeCommand::Verify)
+            .await?
+            .binding)
     }
 
     pub(crate) async fn worker_worktree_snapshot(
         &self,
         record: &SessionRecord,
-    ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
-        self.read_worktree_binding(record, WorktreeCommand::Read)
-            .await
+    ) -> TalosResult<Option<SessionWorktreeBinding>> {
+        Ok(self
+            .worktree_result(record, WorktreeCommand::Read)
+            .await?
+            .binding)
     }
 
-    async fn read_worktree_binding(
+    /// Only Turn placement projects intermediate notices onto the Timeline.
+    pub(crate) async fn worktree_result(
         &self,
         record: &SessionRecord,
         command: WorktreeCommand,
-    ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
-        use futures_util::StreamExt;
+    ) -> TalosResult<WorktreeResult> {
         let mut updates = self
-            .worktree_updates(record, command, String::new())
+            .worktree_updates(record, command, uuid::Uuid::new_v4().to_string(), None)
             .await?;
         while let Some(update) = updates.next().await {
-            if let talos_types::WorktreeUpdate::Completed(result) = update? {
-                return Ok(result.binding);
+            if let WorktreeUpdate::Completed(result) = update? {
+                return Ok(result);
             }
         }
-        Err(talos_error::TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Worker checkout resolution ended without a result.",
+        Err(TalosError::new(
+            ErrorCode::ServiceUnavailable,
+            "Worker worktree operation ended without a result.",
         ))
     }
 }

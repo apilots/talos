@@ -24,10 +24,11 @@ vi.mock("@/shared/store/app-store", async () => {
 });
 
 const mocks = getChatSessionPageMocks();
-const apiMocks = vi.hoisted(() => ({ node: "embedded", reserved: false, list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({ node: "embedded", reserved: false, gitWorktree: vi.fn(), list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: string }) => ({
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
+  fs: { gitWorktree: apiMocks.gitWorktree },
   skills: { list: apiMocks.list },
   files: { list: owner?.sessionId === "sess-1" ? apiMocks.files : apiMocks.draftFiles },
 }) }));
@@ -58,6 +59,13 @@ describe("ChatSessionPage", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it.each(["standard", "talo"])("checks worktree status only for standard sessions (%s)", async (sessionKind) => {
+    mocks.session = { ...mocks.session as object, sessionKind };
+    apiMocks.gitWorktree.mockReset().mockResolvedValue({ checkout: null, unavailable: false, worktrees: [] });
+    await act(async () => { renderSessionPage(); await Promise.resolve(); });
+    expect(apiMocks.gitWorktree).toHaveBeenCalledTimes(sessionKind === "standard" ? 1 : 0);
   });
 
   it.each([true, false])("only offers model setup for an unconfigured Talo, missing=%s", (missing) => {

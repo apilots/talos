@@ -25,6 +25,13 @@ const gitCheckoutParams = (params: unknown) => {
   return (source.kind === "project" && hasString(source, "projectId"))
     || (source.kind === "session" && hasString(source, "sessionId"));
 };
+const gitWorktreeManageParams = (params: unknown) => {
+  if (!isRecord(params) || typeof params.sessionId !== "string" || !params.sessionId.trim()) return false;
+  if (Object.keys(params).some((key) => !["action", "sessionId", "checkout"].includes(key))) return false;
+  const { action, checkout } = params;
+  if (action === "rebind") return typeof checkout === "string" && Boolean(checkout.trim());
+  return (action === "status" || action === "list" || action === "unbind") && checkout === undefined;
+};
 const fsDirectoryReadParams = (params: unknown) =>
   isRecord(params) && (params.path == null || typeof params.path === "string") &&
   (params.wakeIfSleeping == null || typeof params.wakeIfSleeping === "boolean");
@@ -222,6 +229,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "fs/directory/create": fsDirectoryCreateParams,
   "fs/directory/read": fsDirectoryReadParams,
   "git/checkout/read": gitCheckoutParams,
+  "git/worktree/manage": gitWorktreeManageParams,
   "memory/file/list": emptyParams,
   "memory/file/read": (params) => hasString(params, "date"),
   "memory/file/write": (params) => hasString(params, "date") && hasString(params, "content"),

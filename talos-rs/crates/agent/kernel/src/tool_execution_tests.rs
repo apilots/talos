@@ -822,7 +822,8 @@ async fn test_streaming_scheduler_limits_parallel_safe_tools() {
 
 #[tokio::test]
 async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
-    struct Checkout(std::sync::RwLock<PathBuf>);
+    use talos_tools::CheckoutSnapshot;
+    struct Checkout(std::sync::RwLock<CheckoutSnapshot>);
     impl talos_tools::WorktreeControl for Checkout {
         fn execute(
             &self,
@@ -856,14 +857,99 @@ async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
         ..Default::default()
     });
     execution.project_root = Some(original.clone());
-    let checkout = Arc::new(Checkout(std::sync::RwLock::new(original.clone())));
+    let checkout = Arc::new(Checkout(std::sync::RwLock::new(CheckoutSnapshot {
+        path: original.clone(),
+        verified: true,
+    })));
     let registry = ToolRegistry::new();
     registry.set_worktree_control(checkout.clone());
     let before = build_tool_context(&execution, &registry, "before", None)
         .await
         .unwrap();
     assert_eq!(before.project_root(), Some(original.clone()));
-    *checkout.0.write().unwrap() = linked.clone();
+    std::fs::remove_dir(&original).unwrap();
+    execution.project_root = Some(linked.clone());
+    let stale = build_tool_context(&execution, &registry, "stale", None)
+        .await
+        .unwrap();
+    assert!(stale.project_root().is_none());
+    assert_eq!(stale.unavailable_checkout(), Some(original.as_path()));
+    let roots = &stale.sandbox_environment().unwrap().workspace_roots;
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].as_path(), workspace);
+    std::fs::create_dir(&original).unwrap();
+    std::fs::write(original.join("marker"), "replacement").unwrap();
+    checkout.0.write().unwrap().verified = false;
+    let replaced = build_tool_context(&execution, &registry, "replaced", None)
+        .await
+        .unwrap();
+    assert!(replaced.project_root().is_none());
+    let sandbox = replaced.sandbox_environment().unwrap();
+    assert_eq!(sandbox.workspace_roots, *roots);
+    assert!(sandbox
+        .denied_roots
+        .iter()
+        .any(|root| root.as_path() == original));
+    talos_tools::register_core_local_tools(&registry);
+    let read = registry
+        .build_function_invocation("read", "Read", serde_json::json!({"path":"marker"}))
+        .unwrap();
+    let result = registry
+        .execute_invocation_with_context(read, replaced)
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir_all(&original).unwrap();
+        std::fs::write(linked.join("marker"), "another checkout").unwrap();
+        std::os::unix::fs::symlink(&linked, &original).unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        for path in [
+            alias.join("original/marker"),
+            PathBuf::from("marker"),
+            original.join("marker"),
+            workspace.join("../original/marker"),
+        ] {
+            let ctx = build_tool_context(&execution, &registry, "symlink", None)
+                .await
+                .unwrap();
+            let read = registry
+                .build_function_invocation("read", "Read", serde_json::json!({"path":path}))
+                .unwrap();
+            let result = registry.execute_invocation_with_context(read, ctx).await;
+            assert!(
+                result.is_err(),
+                "read through replaced checkout: {result:?}"
+            );
+        }
+        let ctx = build_tool_context(&execution, &registry, "independent", None)
+            .await
+            .unwrap();
+        for suffix in ["original/", "original/."] {
+            let path = alias.join(suffix);
+            assert!(talos_tools::runtimes::fs_read::resolve_tool_path(
+                path.to_str().unwrap(),
+                &ctx
+            )
+            .is_err());
+        }
+        let read = registry
+            .build_function_invocation(
+                "independent",
+                "Read",
+                serde_json::json!({"path":linked.join("marker")}),
+            )
+            .unwrap();
+        registry
+            .execute_invocation_with_context(read, ctx)
+            .await
+            .unwrap();
+    }
+    *checkout.0.write().unwrap() = CheckoutSnapshot {
+        path: linked.clone(),
+        verified: true,
+    };
     let after = build_tool_context(&execution, &registry, "after", None)
         .await
         .unwrap();

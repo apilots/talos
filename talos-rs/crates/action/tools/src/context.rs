@@ -84,6 +84,12 @@ impl fmt::Debug for ToolProgressEmitter {
     }
 }
 
+#[derive(Clone)]
+enum ProjectRoot {
+    Available(PathBuf),
+    UnavailableCheckout(PathBuf),
+}
+
 /// Execution context passed to tools.
 #[derive(Clone)]
 pub struct ToolContext {
@@ -91,7 +97,7 @@ pub struct ToolContext {
     turn_id: Option<String>,
     agent_id: Option<String>,
     user_id: String,
-    project_root: Option<PathBuf>,
+    project_root: Option<ProjectRoot>,
     dynamic_tool_results: Arc<DashMap<String, StoredDynamicToolResult>>,
     user_action_responses: Arc<DashMap<String, UserActionResponse>>,
     sandbox_approval_fingerprints: Arc<DashMap<String, String>>,
@@ -234,7 +240,7 @@ impl ToolContext {
                     .iter()
                     .map(|root| root.as_path())
             })
-            .chain(self.project_root.as_deref())
+            .chain(self.available_root())
             .chain(
                 self.kernel_config()
                     .map(|config| Path::new(&config.workspace_dir)),
@@ -318,12 +324,31 @@ impl ToolContext {
     }
 
     pub fn with_project_root(mut self, project_root: impl Into<PathBuf>) -> Self {
-        self.project_root = Some(project_root.into());
+        self.project_root = Some(ProjectRoot::Available(project_root.into()));
         self
     }
 
     pub fn project_root(&self) -> Option<PathBuf> {
-        self.project_root.clone()
+        self.available_root().map(Path::to_owned)
+    }
+
+    fn available_root(&self) -> Option<&Path> {
+        match &self.project_root {
+            Some(ProjectRoot::Available(path)) => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn with_unavailable_checkout(mut self, path: PathBuf) -> Self {
+        self.project_root = Some(ProjectRoot::UnavailableCheckout(path));
+        self
+    }
+
+    pub fn unavailable_checkout(&self) -> Option<&Path> {
+        match &self.project_root {
+            Some(ProjectRoot::UnavailableCheckout(path)) => Some(path),
+            _ => None,
+        }
     }
 
     /// Overrides the configured sandbox permission mode for this tool invocation context.

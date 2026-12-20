@@ -2,7 +2,9 @@
 use super::TurnService;
 use agent_protocol::AgentContext;
 use futures_util::StreamExt;
-use talos_agent_api::{AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineSystemNotice};
+use talos_agent_api::{
+    AgentMessage, AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineSystemNotice,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
 use talos_types::{
@@ -15,14 +17,12 @@ impl TurnService {
         session: &SessionRecord,
         identity: AgentTurnRef,
         placement: GitPlacement,
+        input: &AgentMessage,
     ) -> TalosResult<AgentContext> {
         let sessions = &self.execution.sessions;
+        let command = WorktreeCommand::Place { placement };
         let mut updates = sessions
-            .worktree_updates(
-                session,
-                WorktreeCommand::Place { placement },
-                identity.turn_id.clone(),
-            )
+            .worktree_updates(session, command, identity.turn_id.clone(), Some(input))
             .await?;
         let mut accepted = false;
         let result = async {

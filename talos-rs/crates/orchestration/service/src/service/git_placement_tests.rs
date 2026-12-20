@@ -122,6 +122,179 @@ async fn git_context_is_scoped_to_the_project_owner_and_uses_the_session_checkou
 }
 
 #[tokio::test]
+async fn worktree_management_recovers_a_move_and_preserves_the_claim_on_failure() {
+    use GitWorktreeRequest as Request;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("repository");
+    let other = root.join("other");
+    let old = root.join("old");
+    let moved = root.join("moved");
+    let busy = root.join("busy");
+    let foreign = root.join("foreign");
+    initialize_repository(&repo);
+    initialize_repository(&other);
+    for (repository, checkout) in [(&repo, &old), (&repo, &busy), (&other, &foreign)] {
+        git(repository, &["worktree", "add", checkout.to_str().unwrap()]);
+    }
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let actor = Actor::regular("owner");
+    for (id, checkout) in [("first", &old), ("second", &busy)] {
+        service
+            .create_session(
+                &actor,
+                create_session_params(id, request_source(), Some(repo.clone())),
+            )
+            .await
+            .unwrap();
+        let record = service.access.load_session(&actor, id).await.unwrap();
+        place(
+            &service,
+            &record,
+            GitPlacement::BindWorktree {
+                checkout: checkout.clone(),
+            },
+        )
+        .await;
+    }
+    git(
+        &repo,
+        &[
+            "worktree",
+            "move",
+            old.to_str().unwrap(),
+            moved.to_str().unwrap(),
+        ],
+    );
+    let status = Request::Status {
+        session_id: "first".into(),
+    };
+    assert!(service
+        .manage_git_worktree(&Actor::regular("stranger"), status.clone())
+        .await
+        .is_err());
+    let list = service
+        .manage_git_worktree(
+            &actor,
+            Request::List {
+                session_id: "first".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(list.unavailable);
+    assert!(list
+        .worktrees
+        .iter()
+        .any(|entry| entry.checkout == moved && entry.session_id.is_none()));
+    assert!(list
+        .worktrees
+        .iter()
+        .any(|entry| entry.checkout == busy && entry.session_id.as_deref() == Some("second")));
+    let rebind = |checkout| Request::Rebind {
+        session_id: "first".into(),
+        checkout,
+    };
+    for invalid in [foreign, busy, repo.clone()] {
+        assert!(service
+            .manage_git_worktree(&actor, rebind(invalid))
+            .await
+            .is_err());
+        let saved = service
+            .manage_git_worktree(&actor, status.clone())
+            .await
+            .unwrap();
+        assert!(saved.unavailable);
+        assert_eq!(saved.checkout.as_ref(), Some(&old));
+    }
+    let repaired = service
+        .manage_git_worktree(&actor, rebind(moved.clone()))
+        .await
+        .unwrap();
+    assert!(!repaired.unavailable);
+    assert_eq!(repaired.checkout, Some(moved.clone()));
+    let record = service.access.load_session(&actor, "first").await.unwrap();
+    assert_eq!(
+        service
+            .sessions
+            .resolve_working_directory(&record)
+            .await
+            .unwrap(),
+        Some(moved.clone())
+    );
+    let cleared = service
+        .manage_git_worktree(
+            &actor,
+            Request::Unbind {
+                session_id: "first".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!cleared.unavailable && cleared.checkout.is_none());
+    assert!(moved.join("plan.md").exists());
+    assert_eq!(
+        service
+            .sessions
+            .resolve_working_directory(&record)
+            .await
+            .unwrap(),
+        Some(repo)
+    );
+}
+
+#[tokio::test]
+async fn admission_keeps_a_removed_checkout_pinned_without_blocking_chat() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("repository");
+    let checkout = root.join("removed");
+    initialize_repository(&repo);
+    git(&repo, &["worktree", "add", checkout.to_str().unwrap()]);
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let actor = Actor::regular("chat-owner");
+    let id = "removed-checkout";
+    service
+        .create_session(
+            &actor,
+            create_session_params(id, request_source(), Some(repo.clone())),
+        )
+        .await
+        .unwrap();
+    let record = service.access.load_session(&actor, id).await.unwrap();
+    place(
+        &service,
+        &record,
+        GitPlacement::BindWorktree {
+            checkout: checkout.clone(),
+        },
+    )
+    .await;
+    git(&repo, &["worktree", "remove", checkout.to_str().unwrap()]);
+    let reopened = service.access.load_session(&actor, id).await.unwrap();
+    assert!(service
+        .sessions
+        .resolve_working_directory(&reopened)
+        .await
+        .is_err());
+    let context = service
+        .sessions
+        .build_agent_context(&reopened, talos_agent_api::AgentTurnRef::new(id, "chat"))
+        .await
+        .unwrap();
+    assert_eq!(context.working_directory, Some(checkout));
+    service
+        .start_turn(
+            &actor,
+            request_source(),
+            start_turn_request(id, "Keep chatting."),
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn requested_branch_placement_updates_the_session_checkout_on_send() {
     let temp = tempfile::tempdir().unwrap();
     let repository = temp.path().canonicalize().unwrap().join("repository");
@@ -265,7 +438,10 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
         let key = "worktree-retry";
         let mut request = start_turn_request(session_id, "Implement the change.");
         request.current_directory = Some(repository.clone());
-        request.git_placement = Some(GitPlacement::CreateWorktree { base_ref: None });
+        request.git_placement = Some(GitPlacement::CreateWorktree {
+            branch_name: None,
+            base_ref: None,
+        });
         service
             .start_turn(&actor, request_source(), request.clone(), Some(key.into()))
             .await
@@ -324,7 +500,10 @@ async fn failed_execution_replays_the_committed_worktree_without_allocating_anot
     let actor = Actor::regular("worktree-owner");
     let mut request = start_turn_request("worktree-admission-retry", "Implement the change.");
     request.current_directory = Some(repository.clone());
-    request.git_placement = Some(GitPlacement::CreateWorktree { base_ref: None });
+    request.git_placement = Some(GitPlacement::CreateWorktree {
+        branch_name: None,
+        base_ref: None,
+    });
     let mut first_checkout = None;
     for _ in 0..2 {
         service
@@ -464,6 +643,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
     .await;
     let mut request = start_turn_request(session_id, "Open plan.md.");
     request.git_placement = Some(GitPlacement::CreateWorktree {
+        branch_name: None,
         base_ref: Some("refs/remotes/origin/main".into()),
     });
     service
@@ -548,17 +728,9 @@ async fn place(
     session: &talos_store::session::SessionRecord,
     placement: GitPlacement,
 ) {
-    use futures_util::StreamExt;
-    let mut updates = service
+    service
         .sessions
-        .worktree_updates(
-            session,
-            WorktreeCommand::Place { placement },
-            uuid::Uuid::new_v4().to_string(),
-        )
+        .worktree_result(session, WorktreeCommand::Place { placement })
         .await
         .unwrap();
-    while let Some(update) = updates.next().await {
-        update.unwrap();
-    }
 }

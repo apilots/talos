@@ -40,7 +40,7 @@ pub(crate) async fn execute(
             .current_checkout(&turn.context.session.workspace.user_id, owner)
             .await?
         {
-            turn.context.working_directory = Some(checkout);
+            turn.context.working_directory = checkout.verified.then_some(checkout.path);
         }
     }
     let capture = crate::trajectory::Capture::new(

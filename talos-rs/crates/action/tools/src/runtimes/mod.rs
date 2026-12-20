@@ -28,7 +28,17 @@ pub(crate) fn expand_workspace_dir(workspace_dir: &str) -> PathBuf {
     resolve_runtime_path(workspace_dir)
 }
 
+fn unavailable_checkout_error() -> TalosError {
+    TalosError::new(
+        talos_error::ErrorCode::Conflict,
+        "The Session worktree is unavailable. Rebind or unbind it before using this directory.",
+    )
+}
+
 pub(crate) fn resolve_base_dir(context: &ToolContext) -> TalosResult<PathBuf> {
+    if context.unavailable_checkout().is_some() {
+        return Err(unavailable_checkout_error());
+    }
     if let Some(project_root) = context.project_root() {
         return Ok(project_root);
     }

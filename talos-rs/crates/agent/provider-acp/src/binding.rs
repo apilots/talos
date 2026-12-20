@@ -89,3 +89,73 @@ pub(crate) fn path(root: &Path, provider: &str, context: &AgentSessionContext) -
     }
     root.join(format!("{:x}.json", hash.finalize()))
 }
+
+/// Use the same storage namespace for provider startup and offline checks.
+pub fn provider_id(kind: talos_types::AgentProviderKind) -> Option<&'static str> {
+    use talos_types::AgentProviderKind::*;
+    match kind {
+        Kernel => None,
+        Codex => Some("codex"),
+        Antigravity => Some("antigravity"),
+        Pi => Some("pi"),
+        Claude => Some("claude"),
+    }
+}
+
+/// An existing native session cannot resume in a different directory.
+pub fn check_working_directory_change(
+    root: &Path,
+    context: &AgentSessionContext,
+    target: Option<&Path>,
+) -> AgentResult<()> {
+    let Some(provider) = context
+        .definition
+        .as_ref()
+        .and_then(|d| provider_id(d.provider_kind))
+    else {
+        return Ok(());
+    };
+    if let Some(binding) = Binding::load(&path(root, provider, context))? {
+        if target != Some(binding.cwd.as_path()) {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "This external Agent requires its original worktree. Restore it or start a new Session.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn native_session_rejects_worktree_relocation_only_after_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut context = AgentSessionContext::from_saved_ids(
+        "agent".into(),
+        "session".into(),
+        "workspace".into(),
+        "user".into(),
+    );
+    context.definition = Some(talos_types::AgentDefinitionInfo {
+        agent_id: context.agent_id.clone(),
+        name: "Test".into(),
+        description: String::new(),
+        enabled: true,
+        provider_kind: talos_types::AgentProviderKind::Codex,
+        provider_available: true,
+        definition_revision: 1,
+        system: false,
+        conversation_session_id: None,
+    });
+    let original = dir.path().join("original");
+    let check =
+        |target: Option<&Path>| check_working_directory_change(dir.path(), &context, target);
+    check(None).unwrap();
+    Binding::new(original.clone(), "native".into())
+        .save(&path(dir.path(), "codex", &context))
+        .unwrap();
+    check(Some(&original)).unwrap();
+    assert!(check(None).unwrap_err().is_code(ErrorCode::Conflict));
+    assert!(check(Some(&dir.path().join("different")))
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+}

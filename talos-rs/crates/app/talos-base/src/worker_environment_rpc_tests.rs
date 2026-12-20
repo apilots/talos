@@ -408,6 +408,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .worktree(
                 context.clone(),
                 talos_types::WorktreeRequest {
+                    turn_text: vec![],
                     session_id: "worktree-rpc".into(),
                     operation_id: "list-missing".into(),
                     directory: Some(home.path().join("missing-worktree")),

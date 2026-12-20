@@ -118,17 +118,18 @@ impl DefinitionFactory {
         use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
 
         type Create = fn(AcpProviderParams) -> TalosResult<AcpProvider>;
-        let (provider_id, create): (&str, Create) = match kind {
+        let Some(provider_id) = talos_agent_provider_acp::provider_id(kind) else {
+            return Ok(None);
+        };
+        let create: Create = match kind {
             #[cfg(feature = "acp-codex")]
-            AgentProviderKind::Codex => ("codex", talos_agent_provider_codex::create),
+            AgentProviderKind::Codex => talos_agent_provider_codex::create,
             #[cfg(feature = "acp-antigravity")]
-            AgentProviderKind::Antigravity => {
-                ("antigravity", talos_agent_provider_antigravity::create)
-            }
+            AgentProviderKind::Antigravity => talos_agent_provider_antigravity::create,
             #[cfg(feature = "acp-pi")]
-            AgentProviderKind::Pi => ("pi", talos_agent_provider_pi::create),
+            AgentProviderKind::Pi => talos_agent_provider_pi::create,
             #[cfg(feature = "acp-claude")]
-            AgentProviderKind::Claude => ("claude", talos_agent_provider_claude::create),
+            AgentProviderKind::Claude => talos_agent_provider_claude::create,
             _ => return Ok(None),
         };
         if launch
@@ -264,7 +265,8 @@ impl DefinitionFactory {
         generate_title: Arc<talos_agent::AgentTitleGenerator>,
     ) -> crate::definitions::AgentRuntime {
         let agent_id = definition.id.clone();
-        let kernel = definition.provider_kind() == AgentProviderKind::Kernel;
+        let provider_kind = definition.provider_kind();
+        let kernel = provider_kind == AgentProviderKind::Kernel;
         let definition = Arc::new(RwLock::new(definition));
         let admission_gate = Arc::new(tokio::sync::RwLock::new(true));
         let mut services = talos_agent::AgentHarnessServices {
@@ -285,7 +287,9 @@ impl DefinitionFactory {
                 let worktrees = self.worktrees.clone();
                 move |context| {
                     let worktrees = worktrees.clone();
-                    Box::pin(async move { worktrees.prepare_admission(&context).await })
+                    Box::pin(
+                        async move { worktrees.prepare_admission(&context, provider_kind).await },
+                    )
                 }
             })),
             finish_turn: Some(Arc::new({

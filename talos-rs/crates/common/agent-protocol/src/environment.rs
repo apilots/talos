@@ -16,6 +16,32 @@ macro_rules! submit_signatures {
 pub type WorktreeUpdateStream =
     futures_util::stream::BoxStream<'static, AgentResult<talos_types::WorktreeUpdate>>;
 
+/// Project only plain user text for pre-admission placement. Bound the whole
+/// payload independently of how the Worker uses individual blocks.
+pub fn placement_text_blocks(message: &talos_agent_api::AgentMessage) -> Vec<String> {
+    use talos_agent_api::{AgentMessageBlockContent, AgentUserContent};
+
+    const MAX_TEXT_BYTES: usize = 2048;
+    let mut remaining = MAX_TEXT_BYTES;
+    let mut blocks = Vec::new();
+    for block in &message.blocks {
+        let AgentMessageBlockContent::UserContent(AgentUserContent::Text { text }) = &block.content
+        else {
+            continue;
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let end = text.floor_char_boundary(remaining);
+        blocks.push(text[..end].to_owned());
+        remaining -= end;
+        if remaining == 0 || end < text.len() {
+            break;
+        }
+    }
+    blocks
+}
+
 /// Trusted actor and optional saved Workspace binding; never a fabricated Session.
 pub use agent_pb::WorkerEnvironmentContext;
 
