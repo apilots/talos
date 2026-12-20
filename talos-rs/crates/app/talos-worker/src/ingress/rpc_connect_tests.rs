@@ -395,7 +395,9 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
             independent_client
                 .form_dream_memory(agent_protocol::DreamMemoryParams {
                     session: session.clone(),
-                    after_cursor: None
+                    after_cursor: None,
+                    managed: false,
+                    acknowledge: false,
                 })
                 .await
                 .unwrap(),

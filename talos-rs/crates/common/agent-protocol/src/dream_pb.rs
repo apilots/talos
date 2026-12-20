@@ -25,6 +25,8 @@ pub fn encode_params(value: DreamMemoryParams) -> pb::DreamMemoryParams {
     pb::DreamMemoryParams {
         context: Some(harness_pb::encode_session_context(value.session)),
         after_cursor: value.after_cursor.map(encode_cursor),
+        managed: value.managed,
+        acknowledge: value.acknowledge,
     }
 }
 pub fn decode_params(
@@ -35,6 +37,8 @@ pub fn decode_params(
     Ok(DreamMemoryParams {
         session: harness_pb::decode_session_context(value.context, config)?,
         after_cursor: value.after_cursor.map(decode_cursor).transpose()?,
+        managed: value.managed,
+        acknowledge: value.acknowledge,
     })
 }
 pub use crate::generated_pb_codecs::{

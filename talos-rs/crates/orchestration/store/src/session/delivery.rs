@@ -90,7 +90,6 @@ pub(super) async fn commit(
     let mut tx = store.storage.begin_transaction().await?;
     let (generation, current, fork_cutoff) = delivery_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
-    let mut dream_ready = 0;
     for fact in params.page.events {
         if fact.cursor.offset <= current {
             continue;
@@ -98,11 +97,6 @@ pub(super) async fn commit(
         if fact.cursor.offset > fork_cutoff {
             admission::complete(tx.as_mut(), &fact).await?;
             if let Some(settlement) = &fact.settlement {
-                if matches!(settlement, AgentExecutionSettlement::Finished { .. })
-                    && fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Turn
-                {
-                    dream_ready = fact.cursor.offset;
-                }
                 record_settlement(tx.as_mut(), &fact, settlement).await?;
             }
         }
@@ -113,7 +107,11 @@ pub(super) async fn commit(
         });
     }
     let offset = current.max(params.page.next_cursor.offset);
-    tx.execute("UPDATE sessions SET delivered_offset=?, dream_ready_offset=MAX(dream_ready_offset,CAST(? AS INTEGER)) WHERE session_key=?", &[&offset.to_string(),&dream_ready.to_string(),&params.session_id]).await?;
+    tx.execute(
+        "UPDATE sessions SET delivered_offset=? WHERE session_key=?",
+        &[&offset.to_string(), &params.session_id],
+    )
+    .await?;
     tx.commit().await?;
     Ok(DeliveryCommit {
         events: output,

@@ -19,19 +19,13 @@ impl DatabaseSessionStore {
                 &[session_id],
             )
             .await?;
-        transaction
-            .execute(
-                "DELETE FROM session_dream_cursors WHERE session_id=?",
-                &[session_id],
-            )
-            .await?;
         let cleared_at = cleared_at.to_string();
         let affected = transaction
             .execute(
                 r#"
                 UPDATE sessions
                 SET last_activity = ?,
-                    history_generation = history_generation + 1, delivered_offset = 0, dream_ready_offset = 0
+                    history_generation = history_generation + 1, delivered_offset = 0
                 WHERE session_key = ?
                 "#,
                 &[cleared_at.as_str(), session_id],

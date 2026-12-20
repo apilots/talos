@@ -111,6 +111,8 @@ async fn memory_formation_retains_usage_and_replays_without_another_provider_cal
         let params = DreamMemoryParams {
             session: session_params(),
             after_cursor: None,
+            managed: false,
+            acknowledge: false,
         };
         let result = harness.form_dream_memory(params.clone()).await.unwrap();
         let formation = result.formation.as_ref().unwrap();
@@ -163,6 +165,8 @@ async fn memory_cancellation_keeps_usage_and_excludes_session_maintenance() {
         let params = DreamMemoryParams {
             session: session_params(),
             after_cursor: None,
+            managed: false,
+            acknowledge: false,
         };
         let operation = tokio::spawn({
             let harness = harness.clone();

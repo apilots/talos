@@ -6,7 +6,6 @@ use talos_storage::Storage;
 use super::{AgentExecutionStore, SessionQuery, SessionRecord, SessionTreeScope};
 use crate::sqlite_helpers::{RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
-mod dream;
 mod patch;
 mod record;
 
@@ -45,39 +44,6 @@ pub trait SessionStore: Send + Sync {
     /// Identify a Personal Agent conversation from durable observations, including retired Agents.
     async fn is_personal_agent_conversation(&self, _record: &SessionRecord) -> TalosResult<bool> {
         Ok(false)
-    }
-
-    /// Product consumption position for retained Worker Dream execution facts.
-    async fn dream_memory_cursor(
-        &self,
-        _session_id: &str,
-    ) -> TalosResult<Option<agent_protocol::DreamMemoryCursor>> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Dream Memory consumption is unavailable.",
-        ))
-    }
-
-    /// Qualify maintenance from already committed product source mappings before waking.
-    async fn has_pending_dream_memory(&self, _session_id: &str) -> TalosResult<bool> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Dream Memory eligibility is unavailable.",
-        ))
-    }
-
-    /// Advance only after idempotent Profile settlement has succeeded.
-    async fn advance_dream_memory_cursor(
-        &self,
-        _session_id: &str,
-        _expected: Option<&agent_protocol::DreamMemoryCursor>,
-        _next: &agent_protocol::DreamMemoryCursor,
-        _covers_until_seq: Option<u64>,
-    ) -> TalosResult<()> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Dream Memory consumption is unavailable.",
-        ))
     }
 
     /// Product history generation, independent of Worker event projection.
@@ -170,27 +136,6 @@ impl SessionStore for DatabaseSessionStore {
                 &[&record.execution_node_id, &record.agent_id, &record.id],
             )
             .await
-    }
-
-    async fn dream_memory_cursor(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<agent_protocol::DreamMemoryCursor>> {
-        dream::read_cursor(self, session_id).await
-    }
-
-    async fn has_pending_dream_memory(&self, session_id: &str) -> TalosResult<bool> {
-        dream::has_pending(self, session_id).await
-    }
-
-    async fn advance_dream_memory_cursor(
-        &self,
-        session_id: &str,
-        expected: Option<&agent_protocol::DreamMemoryCursor>,
-        next: &agent_protocol::DreamMemoryCursor,
-        covers_until_seq: Option<u64>,
-    ) -> TalosResult<()> {
-        dream::advance_cursor(self, session_id, expected, next, covers_until_seq).await
     }
 
     async fn get_history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {

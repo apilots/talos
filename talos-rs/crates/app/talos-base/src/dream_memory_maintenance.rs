@@ -88,25 +88,9 @@ impl DreamMemoryMaintenance {
         &self,
         record: talos_store::session::SessionRecord,
     ) -> TalosResult<bool> {
-        // Provider-managed model selections have no Kernel memory receipts.
-        if record
-            .conf
-            .model_selection
-            .as_ref()
-            .is_some_and(|selection| selection.agent_options.is_some())
-        {
-            return Ok(false);
-        }
         self.session_store
             .ensure_worker_execution_session(&record.id)
             .await?;
-        if !self
-            .session_store
-            .has_pending_dream_memory(&record.id)
-            .await?
-        {
-            return Ok(false);
-        }
         let session_id = record.id.clone();
         let result = self
             .service
@@ -124,32 +108,26 @@ impl DreamMemoryMaintenance {
                 self.session_store
                     .ensure_worker_execution_session(&record.id)
                     .await?;
-                if !self
-                    .session_store
-                    .has_pending_dream_memory(&record.id)
-                    .await?
-                {
-                    return Ok(false);
-                }
                 let harness = self.coordinator.session_harness(&context).await?;
-                let after = self.session_store.dream_memory_cursor(&record.id).await?;
                 let result = harness
                     .form_dream_memory(agent_protocol::DreamMemoryParams {
-                        session: context,
-                        after_cursor: after.clone(),
+                        session: context.clone(),
+                        after_cursor: None,
+                        managed: true,
+                        acknowledge: false,
                     })
                     .await?;
                 let Some(formation) = result.formation else {
                     // No retained receipt remains after this cursor, so observing progress
                     // cannot hide paid usage from an interrupted formation.
                     if result.processed_until_seq > 0 {
-                        self.session_store
-                            .advance_dream_memory_cursor(
-                                &record.id,
-                                after.as_ref(),
-                                &result.next_cursor,
-                                Some(result.processed_until_seq),
-                            )
+                        harness
+                            .form_dream_memory(agent_protocol::DreamMemoryParams {
+                                session: context,
+                                after_cursor: Some(result.next_cursor),
+                                managed: true,
+                                acknowledge: true,
+                            })
                             .await?;
                     }
                     return Ok(false);
@@ -185,13 +163,13 @@ impl DreamMemoryMaintenance {
                         usage_date: date,
                     }))
                     .await?;
-                self.session_store
-                    .advance_dream_memory_cursor(
-                        &record.id,
-                        after.as_ref(),
-                        &result.next_cursor,
-                        formation.covers_until_seq,
-                    )
+                harness
+                    .form_dream_memory(agent_protocol::DreamMemoryParams {
+                        session: context,
+                        after_cursor: Some(result.next_cursor),
+                        managed: true,
+                        acknowledge: true,
+                    })
                     .await?;
                 if let Some(error) = formation.failure {
                     return Err(talos_error::TalosError::from(error));

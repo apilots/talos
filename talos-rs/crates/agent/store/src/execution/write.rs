@@ -477,6 +477,7 @@ impl WorkerExecutionStore {
             "turn_checkpoints",
             "session_history_supplements",
             "dream_formations",
+            "session_dream_cursors",
             "session_title_results",
         ] {
             sqlx::query(&format!("DELETE FROM {table} WHERE session_id = ?"))
@@ -538,7 +539,7 @@ impl WorkerExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
-        sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, retired = ?, retired_log_generation=?,log_end=0 WHERE session_id = ?")
+        sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, dream_ready_offset = 0, retired = ?, retired_log_generation=?,log_end=0 WHERE session_id = ?")
             .bind(generation_increment).bind(i64::from(retire)).bind(generation as i64).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
         self.commit_index(tx, lease.clone()).await?;
         self.reclaim_session_log(&session.session_id, lease).await
@@ -672,6 +673,16 @@ async fn append(
             .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64)
             .bind(range.offset).bind(range.bytes).bind(metadata.kind).bind(metadata.message_id).bind(metadata.role).bind(metadata.has_title_text)
             .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).bind(terminal_metadata.is_some() && automation_pending).fetch_one(&mut **tx).await.map_err(database_error)?;
+        if execution_purpose == agent_protocol::AgentExecutionPurpose::Turn
+            && matches!(
+                terminal_metadata,
+                Some(AgentExecutionSettlement::Finished { .. })
+            )
+        {
+            sqlx::query("UPDATE sessions SET dream_ready_offset=MAX(dream_ready_offset,?) WHERE session_id=?")
+                .bind(offset).bind(&event.identity.session_id)
+                .execute(&mut **tx).await.map_err(database_error)?;
+        }
         if let AgentEventPayload::MessageCompleted(message) = &event.payload {
             for block in &message.blocks {
                 let (call_id, tool_name) = match &block.content {

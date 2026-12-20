@@ -79,14 +79,73 @@ impl<P: AgentProvider> Harness<P> {
 
     async fn drive_memory(
         &self,
-        params: DreamMemoryParams,
+        mut params: DreamMemoryParams,
         control: Arc<ActiveRunControl>,
     ) -> AgentResult<DreamMemoryResult> {
+        if params.acknowledge {
+            if !params.managed {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Dream acknowledgement requires managed consumption.",
+                ));
+            }
+            let cursor = params.after_cursor.as_ref().ok_or_else(|| {
+                talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Dream acknowledgement requires a cursor.",
+                )
+            })?;
+            self.inner
+                .execution_store
+                .acknowledge_dream(&params.session, cursor)
+                .await?;
+            return Ok(DreamMemoryResult {
+                formation: None,
+                next_cursor: cursor.clone(),
+                processed_until_seq: 0,
+            });
+        }
+        let mut eligible = true;
+        if params.managed {
+            if params.after_cursor.is_some() {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Managed Dream consumption selects its own cursor.",
+                ));
+            }
+            let (cursor, pending) = match self
+                .inner
+                .execution_store
+                .dream_consumption(&params.session)
+                .await
+            {
+                Ok(state) => state,
+                Err(error) if error.is_code(talos_error::ErrorCode::SessionNotFound) => {
+                    return Ok(DreamMemoryResult {
+                        formation: None,
+                        next_cursor: agent_protocol::DreamMemoryCursor {
+                            generation: 0,
+                            offset: 0,
+                        },
+                        processed_until_seq: 0,
+                    });
+                }
+                Err(error) => return Err(error),
+            };
+            params.after_cursor = cursor;
+            eligible = pending;
+        }
         let replay = self
             .inner
             .execution_store
             .read_dream_formation(&params)
             .await?;
+        if !eligible {
+            return Ok(DreamMemoryResult {
+                processed_until_seq: 0,
+                ..replay
+            });
+        }
         if replay.formation.is_some() {
             return Ok(replay);
         }

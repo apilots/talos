@@ -54,6 +54,8 @@ fn product_consumption_position_and_target_scope_round_trip() {
                 .resolve_workspace(talos_config::DEFAULT_WORKSPACE_ID, "alice")
                 .unwrap(),
         },
+        managed: true,
+        acknowledge: false,
         after_cursor: Some(DreamMemoryCursor {
             generation: 2,
             offset: 7,

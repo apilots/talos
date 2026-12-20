@@ -81,7 +81,7 @@ message Settlement {
 
 // Dream runs entirely on the target Worker; the product consumes retained execution facts.
 message DreamMemoryCursor { uint64 generation = 1; int64 offset = 2; }
-message DreamMemoryParams { SessionContext context = 1; DreamMemoryCursor after_cursor = 2; }
+message DreamMemoryParams { SessionContext context = 1; DreamMemoryCursor after_cursor = 2; bool managed = 3; bool acknowledge = 4; }
 message FormDreamMemoryRequest {
   NodeAuth auth = 1;
   DreamMemoryParams params = 2;

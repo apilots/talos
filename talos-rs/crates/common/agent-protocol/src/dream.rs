@@ -15,6 +15,8 @@ pub struct DreamMemoryCursor {
 pub struct DreamMemoryParams {
     pub session: AgentSessionContext,
     pub after_cursor: Option<DreamMemoryCursor>,
+    pub managed: bool,
+    pub acknowledge: bool,
 }
 
 /// Worker execution facts retained independently of product accounting.

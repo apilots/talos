@@ -9,7 +9,9 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
     assert!(store
         .read_dream_formation(&DreamMemoryParams {
             session: session(),
-            after_cursor: None
+            after_cursor: None,
+            managed: false,
+            acknowledge: false,
         })
         .await
         .unwrap_err()
@@ -18,6 +20,8 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
     let params = DreamMemoryParams {
         session: session(),
         after_cursor: None,
+        managed: false,
+        acknowledge: false,
     };
     assert!(store
         .read_dream_formation(&params)
@@ -75,6 +79,8 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
         .read_dream_formation(&DreamMemoryParams {
             session: session(),
             after_cursor: Some(cursor.clone()),
+            managed: false,
+            acknowledge: false,
         })
         .await
         .unwrap();
@@ -91,7 +97,9 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
     assert!(reopened
         .read_dream_formation(&DreamMemoryParams {
             session: session(),
-            after_cursor: Some(cursor)
+            after_cursor: Some(cursor),
+            managed: false,
+            acknowledge: false,
         })
         .await
         .unwrap_err()
@@ -102,4 +110,57 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
         .unwrap()
         .formation
         .is_none());
+}
+
+#[tokio::test]
+async fn managed_dream_consumption_survives_restart_and_rejects_skips() {
+    use agent_protocol::DreamMemoryFormation;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("worker.sqlite");
+    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    admit(&store).await;
+    finish_turn(&store, &session(), "turn", 2).await;
+    let (cursor, pending) = store.dream_consumption(&session()).await.unwrap();
+    assert!(cursor.is_none());
+    assert!(pending);
+    assert_eq!(
+        store.pending_dream_root("alice").await.unwrap().as_deref(),
+        Some("session")
+    );
+    assert_eq!(store.pending_dream_root("other").await.unwrap(), None);
+    let formation = DreamMemoryFormation {
+        covers_until_seq: Some(2),
+        model_usage: test_model_usage("managed-call", "worker", "inner", 100),
+        failure: None,
+    };
+    let first = store
+        .append_dream_formation(&session(), &formation)
+        .await
+        .unwrap();
+    let second = store
+        .append_dream_formation(&session(), &formation)
+        .await
+        .unwrap();
+    assert!(store
+        .acknowledge_dream(&session(), &second)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    store.acknowledge_dream(&session(), &first).await.unwrap();
+    store.pool.close().await;
+    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    assert_eq!(
+        store.dream_consumption(&session()).await.unwrap(),
+        (Some(first), true)
+    );
+    store.acknowledge_dream(&session(), &second).await.unwrap();
+    assert_eq!(
+        store.dream_consumption(&session()).await.unwrap(),
+        (Some(second), false)
+    );
+    store.clear(&session(), 0).await.unwrap();
+    assert_eq!(
+        store.dream_consumption(&session()).await.unwrap(),
+        (None, false)
+    );
 }

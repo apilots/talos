@@ -16,7 +16,7 @@ use talos_memory::{
     DreamMemoryDate, DreamMemoryDocument, DreamMemoryDocumentContext, DreamMemoryProvenance,
     MemoryAgentId, MemoryTimezone, MemoryUserId,
 };
-use talos_storage::{SqliteStorage, Storage};
+use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
 use talos_store::profile::{
     ProfileDailyUsageSummary, ProfileModelUsageSummary, ProfileStore, ProfileUsageSummary,
@@ -403,8 +403,8 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             failed_sessions: 0,
         }
     );
-    assert!(!sessions.has_pending_dream_memory("s1").await.unwrap());
-    assert!(!sessions.has_pending_dream_memory("s2").await.unwrap());
+    assert!(!dream_state(&worker, &worker_config, "s1", "u1").await.1);
+    assert!(!dream_state(&worker, &worker_config, "s2", "u2").await.1);
     for user_id in ["u1", "u2"] {
         let user_workspace = workspace.path().join(user_id);
         assert!(
@@ -491,7 +491,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         ),
     )
     .await;
-    let cursor_before_failure = sessions.dream_memory_cursor("s1").await.unwrap();
+    let cursor_before_failure = dream_state(&worker, &worker_config, "s1", "u1").await.0;
     let record_before_failure = sessions
         .get_session_record("s1")
         .await
@@ -504,10 +504,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await
         .expect_err("Dream Memory must fail when usage recording fails");
     assert_eq!(
-        sessions.dream_memory_cursor("s1").await.unwrap(),
+        dream_state(&worker, &worker_config, "s1", "u1").await.0,
         cursor_before_failure
     );
-    assert!(sessions.has_pending_dream_memory("s1").await.unwrap());
+    assert!(dream_state(&worker, &worker_config, "s1", "u1").await.1);
     assert_eq!(model.requests.lock().unwrap().len(), 3);
     profiles.set_record_usage_failure(false);
     assert!(maintenance
@@ -528,7 +528,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         3,
         "consumed Worker usage must not be charged again"
     );
-    let pending_cursor = sessions.dream_memory_cursor("s1").await.unwrap();
+    let pending_cursor = dream_state(&worker, &worker_config, "s1", "u1").await.0;
     seed_worker_turn(
         &worker,
         sessions.as_ref(),
@@ -548,7 +548,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let error = maintenance.process_session(record).await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InternalError));
     assert_ne!(
-        sessions.dream_memory_cursor("s1").await.unwrap(),
+        dream_state(&worker, &worker_config, "s1", "u1").await.0,
         pending_cursor
     );
     assert_eq!(
@@ -558,26 +558,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     );
     let mut empty = session_record("empty-session", "u1", 0);
     empty.message_count = 0;
+    empty.workspace_id = "worker-only".into();
     sessions.insert_session_record(&empty).await.unwrap();
-    assert!(!sessions.has_pending_dream_memory(&empty.id).await.unwrap());
     assert!(!maintenance.process_session(empty).await.unwrap());
-    assert!(!sessions.has_pending_dream_memory("s2").await.unwrap());
-    storage
-        .execute(
-            "UPDATE sessions SET dream_ready_offset=COALESCE((SELECT covered_until_source_seq FROM session_dream_cursors WHERE session_id='s2'),0)+1 WHERE session_key=?",
-            &["s2"],
-        )
-        .await
-        .unwrap();
-    assert!(sessions.has_pending_dream_memory("s2").await.unwrap());
-    storage
-        .execute(
-            "UPDATE sessions SET dream_ready_offset=0 WHERE session_key=?",
-            &["s2"],
-        )
-        .await
-        .unwrap();
-    assert!(!sessions.has_pending_dream_memory("s2").await.unwrap());
+    assert!(!dream_state(&worker, &worker_config, "s2", "u2").await.1);
     // Reuse the same real Worker/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
         definition: None,
@@ -738,7 +722,7 @@ fn session_record(session_id: &str, user_id: &str, last_activity: u64) -> Sessio
         id: session_id.to_string(),
         agent_id: "dream-agent".to_string(),
         execution_node_id: "embedded".to_string(),
-        tree_identity: talos_store::session::SessionTreeIdentity::Primary,
+        tree_root_session_id: None,
         workspace_id: "default".to_string(),
         title: "Memory test".to_string(),
         user_id: user_id.to_string(),
@@ -852,4 +836,23 @@ async fn seed_worker_turn(
         })
         .await
         .unwrap();
+}
+
+async fn dream_state(
+    worker: &talos_worker::TalosWorker,
+    config: &TalosConfig,
+    session_id: &str,
+    user_id: &str,
+) -> (Option<agent_protocol::DreamMemoryCursor>, bool) {
+    let context = agent_protocol::AgentSessionContext {
+        definition: None,
+        agent_id: "dream-agent".into(),
+        session_id: session_id.into(),
+        workspace: config.resolve_workspace("worker-only", user_id).unwrap(),
+    };
+    worker
+        .execution_store()
+        .dream_consumption(&context)
+        .await
+        .unwrap()
 }
