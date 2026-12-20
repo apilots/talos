@@ -103,6 +103,27 @@ impl Reservation {
         Ok(())
     }
 }
+impl super::WorkerExecution {
+    // A rejected idle edit must not invalidate the dispatch permit of queued work.
+    pub(crate) fn restore_queue_binding(
+        &self,
+        rejected: &Arc<super::BoundSession>,
+        previous: &Arc<super::BoundSession>,
+    ) {
+        let mut state = self
+            .session_gate
+            .state
+            .lock()
+            .expect("Worker Session gate lock");
+        if SessionGate::check_binding(&state, rejected).is_ok() {
+            state.bindings.insert(
+                previous.context.session.session_id.clone(),
+                Arc::downgrade(previous),
+            );
+        }
+    }
+}
+
 impl SessionGate {
     /// Serialize capacity changes with the final idle-sleep check.
     pub(super) fn with_queue_write<T>(

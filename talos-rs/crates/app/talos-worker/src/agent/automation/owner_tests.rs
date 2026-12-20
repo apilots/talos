@@ -334,12 +334,13 @@ async fn conflicting_patch_keeps_committed_automation_binding_and_pin() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
     let (host, _) = worker(&home, store.clone(), TEST_AGENT_ID);
+    let peer = uuid::Uuid::new_v4().to_string();
     let client = host
         .execution
         .local_harness(
             TEST_AGENT_ID.into(),
             embedded_auth(),
-            uuid::Uuid::new_v4().to_string(),
+            peer.clone(),
             host.local_resources(),
         )
         .unwrap();
@@ -374,12 +375,30 @@ async fn conflicting_patch_keeps_committed_automation_binding_and_pin() {
             },
         )
     };
+    host.execution
+        .message_queue
+        .add(
+            "patch",
+            talos_types::AgentUserInput {
+                content: vec![talos_types::AgentUserContent::Text {
+                    text: "queued".into(),
+                }],
+            },
+        )
+        .unwrap();
     let winner = UserPermissionMode::AskForApproval;
     assert_eq!(patch(winner, true).await.unwrap().pinned, Some(true));
+    let mut committed = initial.clone();
+    committed.permission_mode = Some(winner);
+    let binding = host
+        .execution
+        .bind_session(&embedded_auth(), committed, &peer)
+        .unwrap();
     assert!(patch(UserPermissionMode::FullAccess, false)
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
+    assert!(host.execution.current_queue_binding(&binding));
     let saved = host
         .execution
         .automation_service()

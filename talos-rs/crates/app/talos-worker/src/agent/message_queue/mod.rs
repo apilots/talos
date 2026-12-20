@@ -156,7 +156,12 @@ impl WorkerExecution {
                                         ..Default::default()
                                     },
                                 )
-                                .await?,
+                                .await
+                                .inspect_err(|_| {
+                                    if let Some((previous, _)) = &pending.source {
+                                        worker.restore_queue_binding(&binding, previous);
+                                    }
+                                })?,
                         );
                     } else if refresh {
                         worker
