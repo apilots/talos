@@ -284,19 +284,19 @@ impl AgentProvider for AcpProvider {
         refresh: bool,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
         let scope = configuration::scope_hash(&self.inner, workspace);
-        if !refresh {
-            if let Some(hash) = scope {
-                if let Some(mut cached) =
-                    snapshot::load(&self.inner.state_root, &self.inner.provider_id, hash)
+        if let Some(hash) = scope {
+            if let Some(mut cached) =
+                snapshot::load(&self.inner.state_root, &self.inner.provider_id, hash)
+            {
+                // A refresh may only observe a subset of models before the probe deadline.
+                configuration::hydrate_from_catalog(hash, &cached.models);
+                if !refresh
+                    && session_id.is_none()
+                    && snapshot::now_millis()
+                        .is_some_and(|now| snapshot::is_fresh(&cached, now, snapshot::SNAPSHOT_TTL))
                 {
-                    configuration::hydrate_from_catalog(hash, &cached.models);
-                    let fresh = snapshot::now_millis().is_some_and(|now| {
-                        snapshot::is_fresh(&cached, now, snapshot::SNAPSHOT_TTL)
-                    });
-                    if session_id.is_none() && fresh {
-                        configuration::apply_cached_thoughts(hash, &mut cached.models);
-                        return Ok(Some(cached));
-                    }
+                    configuration::apply_cached_thoughts(hash, &mut cached.models);
+                    return Ok(Some(cached));
                 }
             }
         }

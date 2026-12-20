@@ -14,6 +14,7 @@ late_echo_prompts = {}
 failed_imports = set()
 held_replay = None
 held_close = None
+model_probes = 0
 prompt_sequence = state.get("prompts", 0)
 
 
@@ -194,7 +195,15 @@ for line in sys.stdin:
         value = params["value"]
         state["sessions"][session_id][field] = "edit" if log_path.stem == "native" and field == "mode" and value == "auto" else value
         persist()
-        respond(request, {"configOptions": options(session_id)})
+        result = options(session_id)
+        if field == "model" and "--partial-probe" in sys.argv:
+            model_probes += 1
+            if model_probes == 1:
+                # Let the per-model deadline expire without blocking session/close.
+                continue
+            if model_probes == 3:
+                result = [item for item in result if item.get("category") != "thought_level"]
+        respond(request, {"configOptions": result})
     elif method == "session/prompt":
         session_id = params["sessionId"]
         assert session_id in active, request

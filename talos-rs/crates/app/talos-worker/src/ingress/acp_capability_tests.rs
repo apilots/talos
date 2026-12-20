@@ -751,3 +751,64 @@ async fn model_catalog_isolates_and_caches_per_model_reasoning_across_set_option
 
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }
+
+#[tokio::test]
+async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones() {
+    use talos_types::{ModelListResponse, ReasoningEffort};
+
+    let fixture = capability_fixture("agent.py", &["--partial-probe"], true, false).await;
+    let catalog = |refresh| {
+        fixture
+            .harness
+            .model_catalog(fixture.session.workspace.clone(), refresh)
+    };
+    fn efforts(catalog: &ModelListResponse) -> Option<&[ReasoningEffort]> {
+        catalog
+            .models
+            .iter()
+            .find(|info| info.model.id == "opaque-large")
+            .unwrap()
+            .model
+            .reasoning_efforts
+            .as_deref()
+    }
+
+    // Discover the snapshot path without warming the inactive model's cache entry.
+    let mut seed = catalog(false).await.unwrap().unwrap();
+    let path = std::fs::read_dir(fixture._home.path().join("native-bindings/acp/fixture"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let previous = seed
+        .models
+        .iter_mut()
+        .find(|info| info.model.id == "opaque-large")
+        .unwrap();
+    previous.model.reasoning = true;
+    previous.model.reasoning_efforts = Some(vec![ReasoningEffort::High]);
+    previous.selection_capabilities = previous.model.selection_capabilities();
+    previous.selection_capabilities.default_reasoning_effort = None;
+    seed.refreshed_at = Some(0);
+    talos_fs::write_json_pretty(&path, &seed).unwrap();
+
+    let refreshed = catalog(true).await.unwrap().unwrap();
+    assert_ne!(refreshed.refreshed_at, seed.refreshed_at);
+    assert_eq!(efforts(&refreshed), efforts(&seed));
+    let saved: ModelListResponse = talos_fs::read_json(&path).unwrap();
+    assert_eq!(saved, refreshed);
+
+    let updated = catalog(true).await.unwrap().unwrap();
+    assert_eq!(
+        efforts(&updated).unwrap(),
+        &[
+            ReasoningEffort::Light,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+        ]
+    );
+    let cleared = catalog(true).await.unwrap().unwrap();
+    assert_eq!(efforts(&cleared).unwrap(), &[]);
+    fixture.shutdown().await;
+}
