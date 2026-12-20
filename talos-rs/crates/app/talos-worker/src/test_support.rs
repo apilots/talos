@@ -24,6 +24,7 @@ pub(crate) fn run_params(
         })
         .unwrap();
     AgentRunParams {
+        session_input: None,
         subagent_limit: None,
         command: None,
         automation_origin: None,

@@ -96,6 +96,7 @@ pub(crate) async fn admit_turn_with_input(
     };
     let command = AgentExecutionCommand::Input {
         params: Box::new(AgentInputParams {
+            session_input: None,
             agent_id: scope.agent_id.clone(),
             identity: identity.clone(),
             input: message.clone(),

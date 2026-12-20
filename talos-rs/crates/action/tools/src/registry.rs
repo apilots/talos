@@ -131,6 +131,7 @@ pub struct ToolRegistry {
     router: ToolRouter,
     policy_checker: ToolPolicyChecker,
     agent_control: CapabilitySlot<Arc<dyn AgentControl>>,
+    session_control: CapabilitySlot<Arc<dyn crate::SessionControl>>,
     worktree_control: CapabilitySlot<Arc<dyn crate::WorktreeControl>>,
     automation_control: CapabilitySlot<Arc<dyn AutomationControl>>,
     mcp_manager: CapabilitySlot<Arc<McpConnectionManager>>,
@@ -415,6 +416,7 @@ impl ToolRegistry {
             policy_checker: ToolPolicyChecker::new(policy),
             agent_control: CapabilitySlot::default(),
             automation_control: CapabilitySlot::default(),
+            session_control: CapabilitySlot::default(),
             worktree_control: CapabilitySlot::default(),
             memory_reader: CapabilitySlot::default(),
             mcp_manager: CapabilitySlot::default(),
@@ -675,6 +677,9 @@ impl ToolRegistry {
                     })
                     .collect(),
             );
+        if let Some(control) = self.session_control.get() {
+            ctx = ctx.with_session_control(control);
+        }
         if let Some(control) = self.worktree_control.get() {
             ctx = ctx.with_worktree_control(control);
         }
@@ -694,6 +699,12 @@ impl ToolRegistry {
             ctx = ctx.with_user_workspace_memory_writer(writer);
         }
         ctx
+    }
+
+    /// Configures the Worker-local Session discovery owner.
+    pub fn set_session_control(&self, control: Arc<dyn crate::SessionControl>) {
+        self.session_control.set(control);
+        self.register(Arc::new(crate::tools::session::SessionTool));
     }
 
     /// Configures the Worker-local worktree owner.

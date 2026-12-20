@@ -15,7 +15,7 @@ talos_app_protocol::gateway_method_policy! {
         ComputerRename, ComputerDelete, ComputerSetStatus, ComputerRotateCredential,
         ComputerStartManagedWorker, ComputerStopManagedWorker, ComputerResetManagedWorker,
         ComputerDeleteManagedWorker, ProfileRead, SessionGet, SessionPatch, SessionDelete,
-        SessionClose, SessionCompact, SessionClear, SessionFork, SessionRebuildView,
+        SessionClose, SessionCompact, SessionClear, SessionFork, SessionSend, SessionRebuildView,
         SessionActiveTurn, ProjectCreate, ProjectList, ProjectRead, ProjectPatch, ProjectDelete,
         FsDirectoryRead, AuthLogout, AuthLoginStatus, AuthLoginCancel, AuthSessionRead,
         AuthSessionClear, UserCurrent;

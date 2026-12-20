@@ -22,12 +22,27 @@ pub enum AgentRunIntent {
     RespondUserAction,
 }
 
+/// Local provenance on a committed input. Never accepted over Start or Input RPC.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SessionInputOrigin {
+    pub history: talos_types::SessionHistoryInput,
+    pub fingerprint: String,
+    pub visited: Vec<String>,
+    pub hops: u8,
+    pub target_session_id: String,
+    pub target_generation: u64,
+    pub caller: Option<(AgentTurnRef, u64)>,
+    pub source: Option<(AgentTurnRef, u64)>,
+}
+
 /// Domain input for one logical Agent Turn.
 /// The Worker resolves waiting state, checkpoints and Provider continuation locally.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRunParams {
     pub subagent_limit: Option<std::num::NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_input: Option<SessionInputOrigin>,
     pub command: Option<AgentCommandIdentity>,
     pub automation_origin: Option<talos_types::AutomationTurnOrigin>,
     pub context: AgentContext,
@@ -115,6 +130,8 @@ impl AgentRunParams {
 /// Parameters for delivering accepted input to one exact live invocation.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentInputParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_input: Option<SessionInputOrigin>,
     pub command: Option<AgentCommandIdentity>,
     pub agent_id: String,
     pub identity: AgentTurnRef,

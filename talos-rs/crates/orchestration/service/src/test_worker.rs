@@ -463,6 +463,7 @@ pub(crate) async fn seed_journal(
                 &context.session,
                 &agent_protocol::AgentExecutionCommand::Run {
                     params: Box::new(AgentRunParams {
+                        session_input: None,
                         subagent_limit: None,
                         context: context.clone(),
                         input,

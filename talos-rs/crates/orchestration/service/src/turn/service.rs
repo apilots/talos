@@ -480,6 +480,7 @@ impl TurnService {
                     .await?
             };
             Ok(AgentRunParams {
+                session_input: None,
                 subagent_limit: None,
                 command: None,
                 automation_origin: None,

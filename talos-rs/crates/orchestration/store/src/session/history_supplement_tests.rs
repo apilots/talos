@@ -8,6 +8,7 @@ fn supplement(name: &str) -> SessionHistorySupplement {
     let prompt_id = format!("prompt-{name}");
     let tools_id = format!("tools-{name}");
     SessionHistorySupplement {
+        session_inputs: vec![],
         identity: identity.clone(),
         clock_segments: vec![],
         requests: vec![TrajectoryReadModelRequestResponse {

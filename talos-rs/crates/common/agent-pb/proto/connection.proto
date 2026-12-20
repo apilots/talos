@@ -65,6 +65,7 @@ message WorkerRpcCall {
   reserved "start_mcp_authentication";
   oneof request {
     TalosRequest talos = 200;
+    SessionSendRequest session_send = 141;
     AutomationRequest automation = 139;
     MessageQueueRequest message_queue = 135;
     ImportSubagentsRequest import_subagents = 136;
@@ -110,6 +111,7 @@ message WorkerRpcResult {
   reserved "start_mcp_authentication";
   oneof response {
     TalosResponse talos = 200;
+    SessionSendResponse session_send = 141;
     AutomationResponse automation = 139;
     SetRegistrationAdmissionResponse set_registration_admission = 140;
     MessageQueueResponse message_queue = 135;

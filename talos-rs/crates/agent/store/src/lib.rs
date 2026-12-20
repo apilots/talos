@@ -6,7 +6,9 @@ mod sqlite_helpers;
 
 pub use execution::WorkerAutomationStore;
 pub use execution::{
-    ExecutionHistoryMessages, ExecutionTitleText, RecordRange, TurnLog, WorkerExecutionStore,
+    ExecutionHistoryMessages, ExecutionTitleText, RecordRange, TurnLog, WorkerCallerSessionInfo,
+    WorkerExecutionStore, WorkerPrimarySessionEntry, WorkerPrimarySessionPage,
+    WorkerSessionHistoryState, WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
     WorktreeOperationRecord, WorktreeRemoval, TURN_LOG_SCHEMA_VERSION,
 };
 

@@ -9,6 +9,7 @@ import "automation.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
+  rpc SessionSend(SessionSendRequest) returns (SessionSendResponse);
   rpc Automation(AutomationRequest) returns (AutomationResponse);
   rpc MessageQueue(MessageQueueRequest) returns (MessageQueueResponse);
   rpc ImportSubagents(ImportSubagentsRequest) returns (EmptyResponse);
@@ -151,6 +152,16 @@ message GenerateSessionTitleResponse {
   oneof result { AgentSessionTitleResult generated = 1; Empty no_input = 2; Failure failure = 3; }
 }
 
+message SessionSendRequest {
+  NodeAuth auth = 1;
+  AgentContext context = 2;
+  CoordinatorCallContext caller = 3;
+  string owner = 4;
+  SessionSendParams request = 5;
+}
+message SessionSendParams { string client_request_id = 1; string session_id = 2; SessionSendInput input = 3; }
+message SessionSendReply { string message_id = 1; TurnRef turn = 2; }
+message SessionSendResponse { oneof result { SessionSendReply reply = 1; Failure failure = 2; } }
 message AutomationRequest {
   NodeAuth auth = 1;
   AgentContext context = 2;

@@ -117,6 +117,22 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         }))
     }
 
+    async fn session_send(
+        &self,
+        request: Request<pb::SessionSendRequest>,
+    ) -> Result<Response<pb::SessionSendResponse>, Status> {
+        use pb::session_send_response::Result;
+        let result = match self.serve_session_send(request.into_inner()).await {
+            Ok(reply) => Result::Reply(
+                agent_protocol::generated_pb_codecs::encode_session_send_response_infallible(reply),
+            ),
+            Err(error) => Result::Failure(failure(&error)),
+        };
+        Ok(Response::new(pb::SessionSendResponse {
+            result: Some(result),
+        }))
+    }
+
     async fn message_queue(
         &self,
         request: Request<pb::MessageQueueRequest>,

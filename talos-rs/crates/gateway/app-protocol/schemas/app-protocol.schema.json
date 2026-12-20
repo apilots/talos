@@ -5602,6 +5602,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/send"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionSendRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/rebuildView"
               ],
               "type": "string"
@@ -9816,6 +9834,9 @@
         "session/rebuildView": {
           "$ref": "#/definitions/SessionRebuildViewResponse"
         },
+        "session/send": {
+          "$ref": "#/definitions/SessionSendResponse"
+        },
         "session/subagents": {
           "$ref": "#/definitions/SessionSubagentsResponse"
         },
@@ -9988,6 +10009,7 @@
         "session/list",
         "session/patch",
         "session/rebuildView",
+        "session/send",
         "session/subagents",
         "skills/list",
         "skills/read",
@@ -16278,7 +16300,7 @@
       "type": "string"
     },
     "SandboxApprovalParams": {
-      "description": "Server-authored sandbox approval presented to the user.",
+      "description": "Runtime-authored execution approval presented to the user.",
       "properties": {
         "availableDecisions": {
           "items": {
@@ -16305,8 +16327,30 @@
       "type": "object"
     },
     "SandboxApprovalPresentation": {
-      "description": "Bounded user-facing facts for the requested sandbox capability.",
+      "description": "User-facing facts for the exact requested execution capability.",
       "oneOf": [
+        {
+          "properties": {
+            "input": {
+              "$ref": "#/definitions/SessionSendInput"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "sessionSend"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "input",
+            "sessionId",
+            "type"
+          ],
+          "type": "object"
+        },
         {
           "properties": {
             "command": {
@@ -16382,8 +16426,9 @@
       ]
     },
     "SandboxApprovalReason": {
-      "description": "Stable reason category for a sandbox approval.",
+      "description": "Stable reason category for an execution approval.",
       "enum": [
+        "sessionCommunication",
         "networkAccess",
         "fileSystemAccessOutsideWorkspace",
         "sandboxBypass",
@@ -17431,6 +17476,30 @@
       ],
       "type": "object"
     },
+    "SessionHistoryInput": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "$ref": "#/definitions/SessionMessageAuthor"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "originalMessageId": {
+          "type": "string"
+        },
+        "sender": {
+          "$ref": "#/definitions/SessionMessageAuthor"
+        }
+      },
+      "required": [
+        "author",
+        "messageId",
+        "originalMessageId",
+        "sender"
+      ],
+      "type": "object"
+    },
     "SessionHistoryRequest": {
       "additionalProperties": false,
       "properties": {
@@ -17548,6 +17617,16 @@
         },
         "result": {
           "$ref": "#/definitions/AgentRunResult"
+        },
+        "sessionInputs": {
+          "description": "Session sends can start a Turn or arrive alongside ordinary inputs.",
+          "items": {
+            "$ref": "#/definitions/SessionHistoryInput"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -17948,6 +18027,14 @@
       ],
       "type": "object"
     },
+    "SessionMessageAuthor": {
+      "description": "History never exposes the source Session or its owner's identity.",
+      "enum": [
+        "user",
+        "agent"
+      ],
+      "type": "string"
+    },
     "SessionMessageSendPolicy": {
       "description": "Default handling of new composer input while a Session Turn is running.",
       "enum": [
@@ -18030,6 +18117,93 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "SessionSendInput": {
+      "description": "Tagged payload accepted by `session/send`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Direct text message with no source Session.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Immutable forward reference to a completed visible message.",
+          "properties": {
+            "messageId": {
+              "type": "string"
+            },
+            "turn": {
+              "$ref": "#/definitions/AgentTurnRef"
+            },
+            "type": {
+              "enum": [
+                "forward"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "messageId",
+            "turn",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SessionSendRequest": {
+      "additionalProperties": false,
+      "description": "Authenticated client request to deliver a text or forwarded message to an existing Session.",
+      "properties": {
+        "clientRequestId": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/definitions/SessionSendInput"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientRequestId",
+        "input",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionSendResponse": {
+      "additionalProperties": false,
+      "description": "Confirmed destination input and the Turn accepting it.",
+      "properties": {
+        "messageId": {
+          "type": "string"
+        },
+        "turn": {
+          "$ref": "#/definitions/AgentTurnRef"
+        }
+      },
+      "required": [
+        "messageId",
+        "turn"
       ],
       "type": "object"
     },
@@ -22931,6 +23105,9 @@
     "session_rebuild_view_response": {
       "$ref": "#/definitions/SessionRebuildViewResponse"
     },
+    "session_send_response": {
+      "$ref": "#/definitions/SessionSendResponse"
+    },
     "session_subagents_response": {
       "$ref": "#/definitions/SessionSubagentsResponse"
     },
@@ -23150,6 +23327,7 @@
     "session_list_response",
     "session_loop",
     "session_rebuild_view_response",
+    "session_send_response",
     "session_subagents_response",
     "session_update_response",
     "skills_list_response",

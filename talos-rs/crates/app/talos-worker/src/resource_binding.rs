@@ -71,6 +71,10 @@ impl ResourceBindings {
         }
     }
 
+    pub(crate) fn session_auth(&self, context: &AgentSessionContext) -> TalosResult<NodeAuth> {
+        Ok(self.bound(context)?.auth)
+    }
+
     fn bound(&self, context: &AgentSessionContext) -> TalosResult<BoundResources> {
         self.active
             .read()

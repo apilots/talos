@@ -71,6 +71,8 @@ mod turn_interrupt_tests;
 
 #[path = "admission_recovery_tests.rs"]
 mod admission_recovery_tests;
+#[path = "session_send_tests.rs"]
+mod session_send_tests;
 #[path = "session_title_tests.rs"]
 mod session_title_tests;
 

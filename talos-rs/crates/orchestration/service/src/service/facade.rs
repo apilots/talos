@@ -62,6 +62,8 @@ mod plugins;
 mod project_fs;
 #[path = "session_deletion.rs"]
 mod session_deletion;
+#[path = "session_send.rs"]
+mod session_send;
 
 #[path = "file_preview.rs"]
 mod file_preview;

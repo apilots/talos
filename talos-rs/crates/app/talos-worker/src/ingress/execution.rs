@@ -117,6 +117,7 @@ pub struct WorkerExecution {
     #[cfg(feature = "test-support")]
     queue_delivery: Option<Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>>,
     pub(crate) message_queue: crate::agent::message_queue::SessionMessageQueueService,
+    pub(crate) send_gates: Arc<agent_protocol::NodeAdmissionGates>,
     pub(crate) queue_dispatch: crate::agent::message_queue::Dispatches,
     node_id: String,
     session_gate: session_gate::SessionGate,
@@ -345,6 +346,7 @@ impl WorkerExecution {
                 queue_limit,
             )
             .expect("validated Worker queue capacity"),
+            send_gates: Default::default(),
             queue_dispatch: Default::default(),
             automation_mutations: Default::default(),
             automation: Default::default(),

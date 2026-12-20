@@ -296,6 +296,28 @@ impl AgentHarness for LocalAgentHarness {
         })
     }
 
+    fn session_send(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        owner: String,
+        request: talos_types::SessionSendRequest,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<talos_types::SessionSendResponse>> {
+        Box::pin(async move {
+            context.session = self.session(context.session)?;
+            let bind = self.bind.clone();
+            self.host
+                .session_send(
+                    &self.auth,
+                    context,
+                    &self.coordinator_id,
+                    owner,
+                    request,
+                    Arc::new(move |auth, session, _| bind(auth, session)),
+                )
+                .await
+        })
+    }
+
     fn message_queue(
         &self,
         mut context: agent_protocol::AgentContext,
@@ -395,7 +417,7 @@ impl AgentHarness for LocalAgentHarness {
     ) -> agent_protocol::AgentFuture<'_, TalosResult<AgentRunExecution>> {
         Box::pin(async move {
             params.validate()?;
-            if params.context.turn_id.is_empty() {
+            if params.session_input.is_some() || params.context.turn_id.is_empty() {
                 return Err(invalid_request());
             }
             params.context.session = self.session(params.context.session)?;
@@ -434,7 +456,7 @@ impl AgentHarness for LocalAgentHarness {
         params: agent_protocol::AgentInputParams,
     ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::AgentAdmission>> {
         Box::pin(async move {
-            if params.agent_id != self.agent_id {
+            if params.session_input.is_some() || params.agent_id != self.agent_id {
                 return Err(invalid_request());
             }
             let lease = self.host.authorize(&self.auth)?;

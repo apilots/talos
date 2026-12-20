@@ -10,7 +10,9 @@ pub(in crate::execution) fn missing_registration(
     let agent_protocol::AgentExecutionCommand::Run { params } = command else {
         return None;
     };
-    if !matches!(params.context.tree_identity, SessionTreeIdentity::Primary) {
+    if params.session_input.is_some()
+        || !matches!(params.context.tree_identity, SessionTreeIdentity::Primary)
+    {
         return None;
     }
     let input = AgentUserInput {

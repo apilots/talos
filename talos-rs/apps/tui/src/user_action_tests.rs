@@ -394,3 +394,26 @@ fn external_permission_keeps_native_option_identity_and_cancel_without_free_form
     );
     assert!(!state.is_editing_other());
 }
+
+#[test]
+fn session_send_scope_displays_exact_target_and_text_or_forward() {
+    assert_eq!(
+        approval_scope(&SandboxApprovalPresentation::SessionSend {
+            session_id: "target".into(),
+            input: talos_sdk::SessionSendInput::Text {
+                text: "Exact text\nsecond line".into()
+            },
+        }),
+        "Send to Session target\nExact text\nsecond line"
+    );
+    assert_eq!(
+        approval_scope(&SandboxApprovalPresentation::SessionSend {
+            session_id: "target".into(),
+            input: talos_sdk::SessionSendInput::Forward {
+                turn: talos_sdk::AgentTurnRef::new("source", "turn"),
+                message_id: "message".into(),
+            },
+        }),
+        "Send to Session target\nForward source/turn/message"
+    );
+}

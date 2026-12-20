@@ -91,8 +91,8 @@ use self::projects::{
 use self::sessions::{
     clear_session_handler, close_session_handler, compact_session_handler, delete_session_handler,
     fork_session_handler, get_session_handler, get_session_history_handler, list_sessions_handler,
-    patch_session_handler, rebuild_session_view_handler, session_activity_handler,
-    session_subagents_handler,
+    patch_session_handler, rebuild_session_view_handler, send_session_message_handler,
+    session_activity_handler, session_subagents_handler,
 };
 use self::skills::list_skills_handler;
 use self::state::HttpApiState;
@@ -359,6 +359,10 @@ impl HttpServer {
             .route(
                 "/v1/sessions/:session_id/clear",
                 post(clear_session_handler),
+            )
+            .route(
+                "/v1/sessions/:session_id/send",
+                post(send_session_message_handler),
             )
             .route("/v1/sessions/:session_id/fork", post(fork_session_handler))
             .route(

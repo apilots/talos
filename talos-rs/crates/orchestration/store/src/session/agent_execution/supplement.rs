@@ -18,6 +18,31 @@ fn missing() -> TalosError {
         "The requested completed Turn was not found.",
     )
 }
+pub(super) async fn read_session_inputs(
+    store: &DatabaseSessionStore,
+    turns: &[AgentTurnRef],
+) -> TalosResult<Vec<(AgentTurnRef, Vec<talos_types::SessionHistoryInput>)>> {
+    let requested = serde_json::to_string(turns).map_err(codec)?;
+    let rows = store.storage.query(
+        "SELECT session_id,turn_id,json_extract(execution_capture_json,'$.sessionInputs') AS inputs
+         FROM visible_agent_events WHERE sequence=1 AND execution_capture_json IS NOT NULL
+         AND (session_id,turn_id) IN (SELECT json_extract(value,'$.sessionId'),json_extract(value,'$.turnId') FROM json_each(?))",
+        &[&requested],
+    ).await?;
+    rows.iter()
+        .filter_map(|row| row.get_string("inputs").map(|inputs| (row, inputs)))
+        .map(|(row, inputs)| {
+            Ok((
+                AgentTurnRef::new(
+                    row.get_string("session_id").ok_or_else(missing)?,
+                    row.get_string("turn_id").ok_or_else(missing)?,
+                ),
+                serde_json::from_str(&inputs).map_err(codec)?,
+            ))
+        })
+        .collect()
+}
+
 pub(super) async fn read_terminal(
     store: &DatabaseSessionStore,
     id: &AgentTurnRef,

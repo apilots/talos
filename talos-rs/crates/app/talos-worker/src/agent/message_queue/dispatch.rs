@@ -3,6 +3,12 @@ use super::*;
 use agent_protocol::{AgentCommandIdentity, AgentInputParams, AgentRunIntent, AgentRunParams};
 use talos_types::{AgentTurnRef, QueuedMessageSource, TurnCommandStatus};
 use uuid::Uuid;
+
+pub(crate) enum LocalInputSource<'a> {
+    Queue(Option<&'a str>),
+    Session(&'a agent_protocol::SessionInputOrigin),
+}
+
 impl WorkerExecution {
     pub(super) async fn try_dispatch_next(
         &self,
@@ -103,7 +109,7 @@ impl WorkerExecution {
                 bind,
                 reservation.input().clone(),
                 None,
-                Some(reservation.message_id()),
+                LocalInputSource::Queue(Some(reservation.message_id())),
             )
             .await;
         self.message_queue.finish_dispatch(reservation, &result)?;
@@ -117,12 +123,21 @@ impl WorkerExecution {
         bind: &QueueResourceBinder,
         input: talos_types::AgentUserInput,
         origin: Option<AutomationTurnOrigin>,
-        queued: Option<&str>,
+        source: LocalInputSource<'_>,
     ) -> TalosResult<StartTurnResponse> {
         let session_id = binding.context().session.session_id.clone();
         let request_id = format!("req_{}", Uuid::new_v4().simple());
         let turn_id = format!("turn_{}", Uuid::new_v4().simple());
+        let (queued, session_input) = match source {
+            LocalInputSource::Queue(id) => (id, None),
+            LocalInputSource::Session(origin) => (None, Some(origin.clone())),
+        };
         let message_id = queued
+            .or_else(|| {
+                session_input
+                    .as_ref()
+                    .map(|origin| origin.history.message_id.as_str())
+            })
             .map(str::to_owned)
             .unwrap_or_else(|| format!("msg_{}", Uuid::new_v4().simple()));
         agent_protocol::validate_user_input(&input)?;
@@ -145,6 +160,7 @@ impl WorkerExecution {
                 self,
                 auth,
                 AgentRunParams {
+                    session_input,
                     context,
                     input,
                     subagent_limit,
@@ -226,6 +242,7 @@ impl WorkerExecution {
             self.admit_input(
                 auth,
                 AgentInputParams {
+                    session_input: None,
                     command,
                     agent_id: session.agent_id.clone(),
                     identity,

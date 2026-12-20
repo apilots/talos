@@ -10,6 +10,7 @@ use crate::{
 
 pub fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
     AgentRunParams {
+        session_input: None,
         subagent_limit: None,
         command: None,
         automation_origin: None,
@@ -21,6 +22,7 @@ pub fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
 
 pub fn input_params(identity: &AgentTurnRef, message_id: &str) -> AgentInputParams {
     AgentInputParams {
+        session_input: None,
         command: None,
         agent_id: TEST_AGENT_ID.into(),
         identity: identity.clone(),

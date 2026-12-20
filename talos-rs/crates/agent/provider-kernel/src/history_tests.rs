@@ -35,6 +35,7 @@ fn oldest_projection_advances_only_the_retained_message_prefix() {
         read_after_event_seq: 0,
         covered_until_event_seq: 5,
         turn: SessionHistoryTurn {
+            session_inputs: None,
             identity: AgentTurnRef::new("session", "turn"),
             automation_input: None,
             preceding_notices: Vec::new(),

@@ -99,6 +99,7 @@ fn input_must_be_one_completed_user_message_for_the_same_turn() {
 
 fn run_params() -> AgentRunParams {
     AgentRunParams {
+        session_input: None,
         subagent_limit: None,
         command: None,
         automation_origin: None,

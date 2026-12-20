@@ -201,6 +201,7 @@ impl SubagentService {
                 worker,
                 auth,
                 AgentRunParams {
+                    session_input: None,
                     subagent_limit: worker.subagent_limit(&context),
                     context,
                     input,

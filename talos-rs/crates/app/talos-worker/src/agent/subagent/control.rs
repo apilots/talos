@@ -62,6 +62,7 @@ impl SubagentService {
             .admit_input(
                 auth,
                 AgentInputParams {
+                    session_input: None,
                     command: None,
                     agent_id: child.agent_id.clone(),
                     identity: identity.clone(),

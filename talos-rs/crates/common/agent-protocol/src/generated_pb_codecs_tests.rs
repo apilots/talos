@@ -11,6 +11,34 @@ use crate::{
     automation_pb, connection_pb, desktop_pb, generated_pb_codecs, node_pb, LeaseValidity, NodeAuth,
 };
 
+#[test]
+fn session_send_roundtrip_preserves_references_and_confirmation() {
+    use generated_pb_codecs::*;
+    let request = talos_types::SessionSendRequest {
+        client_request_id: "request".into(),
+        session_id: "destination".into(),
+        input: talos_types::SessionSendInput::Forward {
+            turn: talos_types::AgentTurnRef::new("source", "original"),
+            message_id: "message".into(),
+        },
+    };
+    let reply = talos_types::SessionSendResponse {
+        message_id: "input".into(),
+        turn: talos_types::AgentTurnRef::new("destination", "active"),
+    };
+    assert_eq!(
+        decode_session_send_request(encode_session_send_request_infallible(request.clone()))
+            .unwrap(),
+        request
+    );
+    assert_eq!(
+        decode_session_send_response(encode_session_send_response_infallible(reply.clone()))
+            .unwrap(),
+        reply
+    );
+    assert!(decode_session_send_request(pb::SessionSendParams::default()).is_err());
+}
+
 fn test_invalid() -> TalosError {
     TalosError::new(ErrorCode::InvalidRequest, "invalid test payload")
 }

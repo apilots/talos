@@ -402,18 +402,32 @@ impl WorkerExecution {
 }
 
 impl WorkerExecution {
-    /// A new User admission carries the latest trusted model, permissions and
-    /// project. Persist them only when this Session already owns a definition.
+    /// Preserve updated idle settings even when the Session has no automation.
+    /// A binding alone does not create or schedule any automation.
     pub(crate) async fn refresh_automation_context(
         &self,
         binding: &crate::agent::session::BoundSession,
+        idle_refresh: bool,
     ) -> TalosResult<()> {
-        let Some(policy) = self.automation.get() else {
-            return Ok(());
-        };
         let context = binding.context();
         let id = &context.session.session_id;
+        if self.execution_store.is_none()
+            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
+        {
+            return Ok(());
+        }
+        let policy = self.automation_service()?;
         let Some((owner, previous, remote, peer)) = policy.store.binding(id).await? else {
+            if idle_refresh && policy.execution.session_scope(id).await?.is_some() {
+                let owner = binding
+                    .owner
+                    .as_ref()
+                    .unwrap_or(&context.session.workspace.user_id);
+                policy
+                    .store
+                    .register_session(owner, context, binding.owner.is_some(), &binding.peer)
+                    .await?;
+            }
             return Ok(());
         };
         if remote != binding.owner.is_some()
@@ -437,7 +451,8 @@ impl WorkerExecution {
         &self,
         params: &mut agent_protocol::AgentRunParams,
     ) -> TalosResult<Option<AutomationMode>> {
-        if params.automation_origin.is_some()
+        if params.session_input.is_some()
+            || params.automation_origin.is_some()
             || params.intent == agent_protocol::AgentRunIntent::RespondUserAction
             || !matches!(params.context.tree_identity, SessionTreeIdentity::Primary)
         {

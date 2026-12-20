@@ -8,6 +8,7 @@ pub use service::SessionMessageQueueService;
 mod tests;
 
 mod dispatch;
+pub(crate) use dispatch::LocalInputSource;
 
 use super::session::BoundSession;
 use crate::ingress::{QueueResourceBinder, WorkerExecution};
@@ -123,7 +124,9 @@ impl WorkerExecution {
                     };
                     let binding = worker.bind_session(&auth, context.clone(), &peer)?;
                     if refresh {
-                        worker.refresh_automation_context(&binding).await?;
+                        worker
+                            .refresh_automation_context(&binding, /*idle_refresh*/ true)
+                            .await?;
                     }
                     pending.source = Some((binding, bind));
                     started = worker
@@ -392,7 +395,7 @@ impl WorkerExecution {
                     bind,
                     input,
                     Some(origin),
-                    Some(reserved.message_id()),
+                    LocalInputSource::Queue(Some(reserved.message_id())),
                 )
                 .await
             }

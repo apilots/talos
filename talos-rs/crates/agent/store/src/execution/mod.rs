@@ -16,7 +16,13 @@ mod history;
 mod read;
 mod recovery;
 mod schema;
+mod session_list;
+mod session_send;
 mod session_title;
+pub use session_list::{
+    WorkerCallerSessionInfo, WorkerPrimarySessionEntry, WorkerPrimarySessionPage,
+    WorkerSessionHistoryState, WorkerSessionListQuery, WorkerSessionPageCursor, WorkerSessionScope,
+};
 pub(crate) mod supplement_merge;
 mod tree;
 mod turn;

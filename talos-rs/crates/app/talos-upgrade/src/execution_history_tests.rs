@@ -56,6 +56,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         unreachable!()
     };
     let start = AgentRunParams {
+        session_input: None,
         subagent_limit: None,
         command: Some(AgentCommandIdentity {
             command: talos_types::IdempotentCommand::TurnSubmission,

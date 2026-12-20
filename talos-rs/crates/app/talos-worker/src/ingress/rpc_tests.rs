@@ -27,6 +27,8 @@ mod acp;
 mod connect;
 #[path = "rpc_replay_tests.rs"]
 mod replay;
+#[path = "rpc_session_send_tests.rs"]
+mod session_send;
 
 fn config(home: &std::path::Path) -> Arc<RwLock<Config>> {
     config_with_workspace(home, "/tmp")
