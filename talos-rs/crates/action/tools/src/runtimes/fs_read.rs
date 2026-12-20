@@ -214,9 +214,53 @@ pub fn normalize_write_scope(path: &Path) -> TalosResult<AbsolutePathBuf> {
     normalize_existing_tool_path(existing)
 }
 
+// Compare the directory entry itself, never the target of a replacement link.
+// Ancestors may be accessed through aliases or different casing.
+#[cfg(unix)]
+fn aliases_checkout(path: &Path, root: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(saved) = root.symlink_metadata() else {
+        return false;
+    };
+    path.ancestors().any(|entry| {
+        entry
+            .symlink_metadata()
+            .is_ok_and(|meta| (meta.dev(), meta.ino()) == (saved.dev(), saved.ino()))
+    })
+}
+
+#[cfg(not(unix))]
+fn aliases_checkout(path: &Path, root: &Path) -> bool {
+    path.ancestors().any(|entry| {
+        let (Some(parent), Some(name)) = (entry.parent(), entry.file_name()) else {
+            return false;
+        };
+        parent.canonicalize().is_ok_and(|dir| {
+            dir.join(name)
+                .as_os_str()
+                .eq_ignore_ascii_case(root.as_os_str())
+        })
+    })
+}
+
 pub fn resolve_tool_path(raw_path: &str, context: &ToolContext) -> TalosResult<PathBuf> {
     let path = PathBuf::from(raw_path);
     if path.is_absolute() {
+        // Check the saved name before canonicalization can follow a replacement link.
+        if let Some(root) = context.unavailable_checkout() {
+            let normalized = AbsolutePathBuf::new(path.clone()).map_err(|error| {
+                TalosError::internal_with_source("The requested path is invalid.", error)
+            })?;
+            // A trailing slash can make lstat follow the final symlink.
+            let normalized = normalized.as_path();
+            if path.starts_with(root)
+                || normalized.starts_with(root)
+                || aliases_checkout(normalized, root)
+                || (path.as_os_str() != normalized.as_os_str() && aliases_checkout(&path, root))
+            {
+                return Err(super::unavailable_checkout_error());
+            }
+        }
         Ok(path)
     } else {
         Ok(crate::runtimes::resolve_path(

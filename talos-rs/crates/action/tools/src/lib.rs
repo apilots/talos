@@ -1,6 +1,8 @@
 mod automation_control;
 mod worktree_control;
-pub use worktree_control::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
+pub use worktree_control::{
+    CheckoutFuture, CheckoutSnapshot, WorktreeControl, WorktreeUpdateStream,
+};
 mod image;
 pub use automation_control::{AutomationControl, AutomationControlFuture};
 pub use image::ToolImageStore;

@@ -15,7 +15,7 @@ impl Tool for WorktreeTool {
         "worktree"
     }
     fn description(&self) -> &str {
-        "List, create, bind or remove Git worktrees on this Worker. When the user asks to develop in a worktree, use this tool before editing. Create allocates a branch and checkout and binds this Session. List shows occupied checkouts. Bind refuses another Session's checkout even when idle. Remove refuses occupied or dirty checkouts and preserves the branch unless deleteBranch is explicit. Session identity comes from the current invocation."
+        "List, create, bind or remove Git worktrees on this Worker. When the user asks to develop in a worktree, use this tool before editing. For create, infer the optional branchName from the user's request as a short English kebab-case slug (e.g. fix-session-timeout). Never ask for a name. The Worker determines the directory and adds the talos/ prefix. Create allocates a branch and checkout and binds this Session. List shows occupied checkouts. Bind refuses another Session's checkout even when idle. Remove refuses occupied or dirty checkouts and preserves the branch unless deleteBranch is explicit. Session identity comes from the current invocation."
     }
     fn parameters_schema(&self) -> Option<Value> {
         Some(json_schema_for::<WorktreeAction>())
@@ -42,6 +42,7 @@ impl Tool for WorktreeTool {
             "Worktree operations require a trusted Worker invocation.",
         )?;
         let request = WorktreeRequest {
+            turn_text: vec![],
             session_id: caller.session_id.clone(),
             operation_id: context
                 .current_call_id()

@@ -1,6 +1,7 @@
 use super::*;
 use crate::execution_history::tests::{admit_turn, scope};
 use talos_tools::{ToolDispatchOutcome, ToolRegistry};
+use talos_types::AgentProviderKind;
 
 async fn call(
     registry: &ToolRegistry,
@@ -88,7 +89,10 @@ async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback
             .current_checkout("alice", "session-1")
             .await
             .unwrap(),
-        Some(binding.checkout_root.clone())
+        Some(talos_tools::CheckoutSnapshot {
+            path: binding.checkout_root.clone(),
+            verified: true
+        })
     );
     let replay = call(
         &registry,
@@ -112,11 +116,84 @@ async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback
         .unwrap()
         .iter()
         .any(|entry| entry["sessionId"] == "session-1"));
+    let moved = root.join("renamed");
+    assert!(std::process::Command::new("git")
+        .current_dir(&repository)
+        .args(["worktree", "move"])
+        .arg(&binding.checkout_root)
+        .arg(&moved)
+        .status()
+        .unwrap()
+        .success());
+    let mut config = talos_config::Config::default();
+    crate::test_support::configure_model(&mut config);
+    let mut context = crate::test_support::run_params(&config, scope(), "repair").context;
+    context.working_directory = Some(binding.checkout_root.clone());
+    for case in ["missing", "ordinary-directory", "other-repository"] {
+        match case {
+            "ordinary-directory" => std::fs::create_dir(&binding.checkout_root).unwrap(),
+            "other-repository" => assert!(std::process::Command::new("git")
+                .current_dir(&binding.checkout_root)
+                .args(["init", "--template="])
+                .status()
+                .unwrap()
+                .success()),
+            _ => {}
+        }
+        service
+            .prepare_admission(&context, AgentProviderKind::Kernel)
+            .await
+            .unwrap();
+        assert!(service
+            .prepare_admission(&context, AgentProviderKind::Codex)
+            .await
+            .is_err());
+        assert_eq!(
+            service
+                .current_checkout("alice", "session-1")
+                .await
+                .unwrap(),
+            Some(talos_tools::CheckoutSnapshot {
+                path: binding.checkout_root.clone(),
+                verified: false
+            }),
+            "{case}"
+        );
+        let stale = call(
+            &registry,
+            &binding.checkout_root,
+            case,
+            "worktree",
+            serde_json::json!({"action":"list"}),
+        )
+        .await;
+        assert_eq!(stale["unavailable"], true, "{case}");
+    }
+    call(
+        &registry,
+        &binding.checkout_root,
+        "repair",
+        "worktree",
+        serde_json::json!({"action":"bind", "checkout": moved}),
+    )
+    .await;
+    assert!(service
+        .prepare_admission(&context, AgentProviderKind::Codex)
+        .await
+        .is_err());
+    context.working_directory = Some(moved.clone());
+    service
+        .prepare_admission(&context, AgentProviderKind::Codex)
+        .await
+        .unwrap();
     assert_eq!(
         service
             .current_checkout("alice", "session-1")
             .await
             .unwrap(),
-        Some(binding.checkout_root)
+        Some(talos_tools::CheckoutSnapshot {
+            path: moved,
+            verified: true
+        })
     );
 }

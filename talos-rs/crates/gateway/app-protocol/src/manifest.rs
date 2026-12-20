@@ -64,6 +64,7 @@ macro_rules! gateway_api_manifest {
             (ProjectRead, "project/read", get_project, $crate::__reexports::talos_types::ProjectReadRequest, $crate::__reexports::talos_types::ProjectReadResponse, [], obj, normal, none);
             (ProjectPatch, "project/patch", patch_project, $crate::__reexports::talos_types::ProjectPatchRequest, $crate::__reexports::talos_types::ProjectPatchResponse, [], obj, normal, none);
             (ProjectDelete, "project/delete", delete_project, $crate::__reexports::talos_types::ProjectDeleteRequest, $crate::__reexports::talos_types::ProjectDeleteResponse, [], obj, normal, none);
+            (GitWorktreeManage, "git/worktree/manage", manage_git_worktree, $crate::__reexports::talos_types::GitWorktreeRequest, $crate::__reexports::talos_types::GitWorktreeResponse, [], obj, normal, none);
             (GitCheckoutRead, "git/checkout/read", read_git_checkout, $crate::__reexports::talos_types::GitCheckoutRequest, $crate::__reexports::talos_types::GitCheckoutResponse, [], obj, normal, none);
             (FsDirectoryRead, "fs/directory/read", read_fs_directory, $crate::__reexports::talos_types::FsDirectoryReadRequest, $crate::__reexports::talos_types::FsDirectoryReadResponse, [], obj, normal, opt_node_id);
             (FsDirectoryCreate, "fs/directory/create", create_fs_directory, $crate::__reexports::talos_types::FsDirectoryCreateRequest, $crate::__reexports::talos_types::FsDirectoryCreateResponse, [], obj, normal, opt_node_id);

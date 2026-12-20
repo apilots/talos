@@ -152,11 +152,9 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         Box::pin(async move {
             let guard = self.execution_permit().await?;
             self.enabled_definition()?;
-            let workspace_guard = self.workspace_guard().await?;
-            self.resolve_context(&mut params.context).await?;
-            if let Some(prepare) = &self.inner.services.prepare_workspace {
-                prepare(params.context.clone()).await?;
-            }
+            let workspace_guard = self
+                .prepare_execution_workspace(&mut params.context)
+                .await?;
             let finish = self
                 .inner
                 .services
@@ -190,9 +188,13 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     ) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
         Box::pin(async move {
             let guard = self.execution_permit().await?;
-            self.resolve_context(&mut context).await?;
+            let workspace_guard = self.prepare_execution_workspace(&mut context).await?;
             let execution = Harness::compact_session(self, context).await?;
-            Ok(guard_execution(execution, guard, None))
+            Ok(guard_execution(
+                guard_admission(execution, workspace_guard),
+                guard,
+                None,
+            ))
         })
     }
     fn interrupt(

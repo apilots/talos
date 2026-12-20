@@ -372,3 +372,28 @@ async fn start_execution(
     provider.wait_started().await;
     settlement
 }
+
+#[tokio::test]
+async fn compaction_checks_the_workspace_before_admission() {
+    let (_dir, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
+    let harness = harness.with_services(crate::AgentHarnessServices {
+        prepare_workspace: Some(std::sync::Arc::new(|_| {
+            Box::pin(async {
+                Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "Unavailable checkout",
+                ))
+            })
+        })),
+        ..Default::default()
+    });
+    let result = crate::AgentHarness::compact_session(
+        &harness,
+        context(AgentTurnRef::new("session-1", "compact")),
+    )
+    .await;
+    assert_eq!(
+        result.err().unwrap().error_code(),
+        talos_error::ErrorCode::Conflict
+    );
+}

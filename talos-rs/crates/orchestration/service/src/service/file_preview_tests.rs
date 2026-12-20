@@ -460,9 +460,15 @@ async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
         &repository,
         &["worktree", "remove", "--force", checkout.to_str().unwrap()],
     );
-    let execution_error = reopened
+    let context = reopened
         .sessions
         .build_agent_context(&record, turn)
+        .await
+        .unwrap();
+    assert_eq!(context.working_directory, Some(checkout.clone()));
+    let execution_error = reopened
+        .sessions
+        .resolve_working_directory(&record)
         .await
         .unwrap_err();
     reopened

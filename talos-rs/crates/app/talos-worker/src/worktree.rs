@@ -15,6 +15,26 @@ impl WorktreeControl for WorkerWorktreeToolControl {
     }
 }
 
+#[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity"))]
+pub(crate) fn check_native_directory(
+    home: &std::path::Path,
+    session: &agent_protocol::AgentSessionContext,
+    command: &talos_types::WorktreeCommand,
+) -> talos_error::TalosResult<()> {
+    use talos_types::{GitPlacement, WorktreeCommand};
+    let target = match command {
+        WorktreeCommand::Unbind => None,
+        WorktreeCommand::Place {
+            placement: GitPlacement::BindWorktree { checkout },
+        } => Some(checkout.as_path()),
+        _ => return Ok(()),
+    };
+    let root = talos_config::TalosPaths::from_home(home.to_owned())
+        .data_dir
+        .join("acp");
+    talos_agent_provider_acp::check_working_directory_change(&root, session, target)
+}
+
 #[cfg(test)]
 #[path = "worktree_tests.rs"]
 mod tests;

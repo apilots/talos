@@ -443,6 +443,8 @@ export class TalosClient {
   fs = {
     gitCheckout: (request: AppProtocol.GitCheckoutRequest) =>
       this.httpCall("git/checkout/read", request),
+    gitWorktree: (request: AppProtocol.GitWorktreeRequest) =>
+      this.httpCall("git/worktree/manage", request),
     directory: {
       read: (query: AppProtocol.FsDirectoryReadRequest = { path: null }) =>
         this.httpCall("fs/directory/read", query),

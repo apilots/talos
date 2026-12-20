@@ -127,7 +127,7 @@ pub enum ManagedDispatch {
 
 pub mod environment_worktree_operation_pb;
 
-pub use environment::WorktreeUpdateStream;
+pub use environment::{placement_text_blocks, WorktreeUpdateStream};
 
 #[cfg(test)]
 #[path = "generated_pb_codecs_tests.rs"]

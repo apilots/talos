@@ -30,6 +30,7 @@ use talos_memory::UserWorkspaceMemoryReader;
 use tokio::sync::Mutex;
 
 pub use account::AcpAuthAccount;
+pub use binding::{check_working_directory_change, provider_id};
 pub use configuration::ObservedThought;
 pub use inspect::{AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture};
 pub use permissions::PermissionMapping;

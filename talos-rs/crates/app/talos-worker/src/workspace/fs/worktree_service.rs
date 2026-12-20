@@ -11,14 +11,24 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 use tokio::sync::{mpsc, Mutex};
 
+#[path = "worktree_naming.rs"]
+mod naming;
 #[path = "worktree_service_remove.rs"]
 mod removal;
+
+fn is_read_only(command: &WorktreeCommand) -> bool {
+    matches!(
+        command,
+        WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
+    )
+}
 
 #[derive(Clone)]
 pub struct WorkerWorktreeService {
     store: Arc<WorkerExecutionStore>,
     home: PathBuf,
     mutation: Arc<Mutex<()>>,
+    naming: Option<Arc<naming::Generator>>,
 }
 
 impl WorkerWorktreeService {
@@ -27,6 +37,7 @@ impl WorkerWorktreeService {
             store,
             home,
             mutation: Arc::new(Mutex::new(())),
+            naming: None,
         }
     }
 
@@ -47,16 +58,22 @@ impl WorkerWorktreeService {
     pub async fn prepare_admission(
         &self,
         context: &agent_protocol::AgentContext,
+        provider: AgentProviderKind,
     ) -> TalosResult<()> {
-        let owner = match &context.tree_identity {
-            SessionTreeIdentity::Primary => &context.session.session_id,
-            SessionTreeIdentity::Subagent {
-                tree_root_session_id,
-                ..
-            } => tree_root_session_id,
-        };
+        let owner = checkout_owner(&context.tree_identity, &context.session.session_id);
         let user = &context.session.workspace.user_id;
-        if self.binding(user, owner).await?.is_some() {
+        if let Some(binding) = self.store.worktree_binding(user, owner).await? {
+            // Kernel can chat and repair without a checkout. External agents
+            // start directly in the supplied working directory.
+            if provider != AgentProviderKind::Kernel {
+                Self::validate(Some(&binding)).await?;
+                if context.working_directory.as_ref() != Some(&binding.checkout_root) {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "The Session worktree changed. Retry with the current checkout.",
+                    ));
+                }
+            }
             return Ok(());
         }
         if matches!(context.tree_identity, SessionTreeIdentity::Primary) {
@@ -78,7 +95,12 @@ impl WorkerWorktreeService {
         Ok(())
     }
 
-    async fn authorize(&self, user: &str, request: &WorktreeRequest) -> TalosResult<()> {
+    async fn authorize(
+        &self,
+        user: &str,
+        request: &WorktreeRequest,
+    ) -> TalosResult<Option<SessionWorktreeBinding>> {
+        let read_only = is_read_only(&request.command);
         if self.store.is_retired(&request.session_id).await? {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
@@ -90,6 +112,8 @@ impl WorkerWorktreeService {
             if scope.workspace.user_id != user {
                 return Err(TalosError::authorization_denied());
             }
+            #[cfg(any(feature = "acp-provisioning", feature = "acp-antigravity"))]
+            crate::worktree::check_native_directory(&self.home, &scope, &request.command)?;
             let state = self.store.execution_state(&scope).await?;
             match &request.caller {
                 Some(caller)
@@ -99,12 +123,10 @@ impl WorkerWorktreeService {
                             .as_ref()
                             .and_then(|state| state.active_turn.as_ref())
                             .is_some_and(|turn| turn.turn_id == caller.turn_id) => {}
-                None if matches!(
-                    request.command,
-                    WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
-                ) || state
-                    .as_ref()
-                    .is_none_or(|state| state.active_turn.is_none()) => {}
+                None if read_only
+                    || state
+                        .as_ref()
+                        .is_none_or(|state| state.active_turn.is_none()) => {}
                 _ => {
                     return Err(TalosError::new(
                         ErrorCode::ActiveTurnRunning,
@@ -115,10 +137,7 @@ impl WorkerWorktreeService {
         } else if request.caller.is_some() {
             return Err(TalosError::authorization_denied());
         }
-        if !matches!(
-            request.command,
-            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
-        ) {
+        if !read_only {
             for active in self.store.active_worktree_contexts().await? {
                 match active.tree_identity {
                     SessionTreeIdentity::Subagent {
@@ -134,169 +153,137 @@ impl WorkerWorktreeService {
                 }
             }
         }
-        self.store
-            .worktree_binding(user, &request.session_id)
-            .await?;
-        Ok(())
+        self.store.worktree_binding(user, &request.session_id).await
     }
 
     async fn run(
         &self,
         user: &str,
-        request: WorktreeRequest,
+        mut request: WorktreeRequest,
         updates: &mpsc::Sender<TalosResult<WorktreeUpdate>>,
     ) -> TalosResult<()> {
-        let _mutation = if matches!(
-            request.command,
-            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
-        ) {
+        // Model I/O precedes the global lock. Recheck authorization and receipts
+        // below: another delivery may have allocated the name in the meantime.
+        let suggested = self.suggest_branch(user, &mut request).await?;
+        let _guard = if is_read_only(&request.command) {
             None
         } else {
             Some(self.execution_guard().await?)
         };
-        self.authorize(user, &request).await?;
-        let binding = if matches!(request.command, WorktreeCommand::Read) {
-            self.store
-                .worktree_binding(user, &request.session_id)
-                .await?
-        } else {
-            self.binding(user, &request.session_id).await?
-        };
-        let directory = binding
-            .as_ref()
-            .map(|binding| binding.checkout_root.clone())
-            .or(request.directory.clone());
-        if matches!(
-            request.command,
-            WorktreeCommand::Read | WorktreeCommand::Verify
-        ) {
-            send(
-                updates,
-                WorktreeUpdate::Completed(WorktreeResult {
+        let binding = self.authorize(user, &request).await?;
+        let result = match &request.command {
+            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {
+                let check = Self::validate(binding.as_ref()).await;
+                let unavailable = check.is_err();
+                if matches!(request.command, WorktreeCommand::Verify) {
+                    check?;
+                }
+                let worktrees = if matches!(request.command, WorktreeCommand::List) {
+                    self.list_for_session(&request, binding.as_ref(), unavailable)
+                        .await?
+                } else {
+                    vec![]
+                };
+                WorktreeResult {
                     binding,
+                    unavailable,
+                    worktrees,
+                }
+            }
+            WorktreeCommand::Unbind => {
+                self.store
+                    .unbind_worktree(user, &request.session_id)
+                    .await?;
+                WorktreeResult {
+                    binding: None,
+                    unavailable: false,
                     worktrees: vec![],
-                }),
-            )
-            .await?;
-            return Ok(());
+                }
+            }
+            WorktreeCommand::Place { .. } | WorktreeCommand::Remove { .. } => {
+                self.run_mutation(user, &request, binding, suggested.as_deref(), updates)
+                    .await?
+            }
+        };
+        send(updates, WorktreeUpdate::Completed(result)).await
+    }
+
+    async fn list_for_session(
+        &self,
+        request: &WorktreeRequest,
+        binding: Option<&SessionWorktreeBinding>,
+        unavailable: bool,
+    ) -> TalosResult<Vec<WorktreeEntry>> {
+        let common = match binding {
+            Some(saved) => saved.git_common_directory.clone(),
+            None => {
+                git_identity(required_directory(request)?)
+                    .await?
+                    .git_common_directory
+            }
+        };
+        // A missing repository has no recovery targets. Do not fall back
+        // to a caller-supplied directory or mask other listing errors.
+        if unavailable && matches!(tokio::fs::try_exists(&common).await, Ok(false)) {
+            return Ok(vec![]);
         }
-        let directory = directory.ok_or_else(|| {
-            TalosError::new(ErrorCode::InvalidRequest, "Select a Git working directory.")
-        })?;
-        if matches!(request.command, WorktreeCommand::List) {
-            let directory = git_identity(&directory).await?.checkout_root;
-            let entries = self.list(&directory).await?;
-            send(
-                updates,
-                WorktreeUpdate::Completed(WorktreeResult {
-                    binding,
-                    worktrees: entries,
-                }),
-            )
-            .await?;
-            return Ok(());
-        }
+        self.list(&common).await
+    }
+
+    async fn run_mutation(
+        &self,
+        user: &str,
+        request: &WorktreeRequest,
+        binding: Option<SessionWorktreeBinding>,
+        suggested: Option<&str>,
+        updates: &mpsc::Sender<TalosResult<WorktreeUpdate>>,
+    ) -> TalosResult<WorktreeResult> {
+        // A rebind is authorized by the stored repository, not by the stale path
+        // or a replacement directory supplied by the caller.
+        let directory = match (&binding, &request.command) {
+            (
+                Some(_),
+                WorktreeCommand::Place {
+                    placement: GitPlacement::BindWorktree { checkout },
+                },
+            ) => checkout.clone(),
+            (Some(saved), _) => {
+                Self::validate(Some(saved)).await?;
+                saved.checkout_root.clone()
+            }
+            (None, _) => required_directory(request)?.to_owned(),
+        };
         if request.operation_id.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "A worktree operation identity is required.",
             ));
         }
-        let existing = self.store.worktree_operation(user, &request).await?;
+        let existing = self.store.worktree_operation(user, request).await?;
         let record = match existing {
             Some(record) => {
-                let removed_source = record
-                    .removal
-                    .as_ref()
-                    .is_some_and(|removal| removal.binding.checkout_root == directory)
-                    && !tokio::fs::try_exists(&directory).await.map_err(|error| {
-                        TalosError::internal_with_source("Inspect worktree source.", error)
-                    })?;
-                if !removed_source
-                    && git_identity(&directory).await?.git_common_directory
-                        != record.source.git_common_directory
+                if let Some(result) =
+                    Self::replay_operation(&record, &directory, binding.as_ref(), updates).await?
                 {
-                    return Err(TalosError::new(
-                        ErrorCode::IdempotencyConflict,
-                        "The worktree operation belongs to another repository.",
-                    ));
-                }
-                let mut started = record.notice.clone();
-                started.status = GitPlacementStatus::Started;
-                send(updates, WorktreeUpdate::Notice(started)).await?;
-                if !matches!(record.notice.status, GitPlacementStatus::Started) {
-                    send(updates, WorktreeUpdate::Notice(record.notice.clone())).await?;
-                }
-                if let Some(result) = &record.result {
-                    send(updates, WorktreeUpdate::Completed(result.clone())).await?;
-                    return Ok(());
-                }
-                if let GitPlacementStatus::Failed { error } = &record.notice.status {
-                    return Err(error.clone().into());
+                    return Ok(result);
                 }
                 record
             }
             None => {
-                let source = git_identity(&directory).await?;
-                let action = match &request.command {
-                    WorktreeCommand::Place {
-                        placement: GitPlacement::CheckoutBranch { .. },
-                    } => GitPlacementAction::Checkout,
-                    WorktreeCommand::Place {
-                        placement: GitPlacement::CreateBranch { .. },
-                    } => GitPlacementAction::Branch,
-                    WorktreeCommand::Place {
-                        placement: GitPlacement::CreateWorktree { .. },
-                    } => GitPlacementAction::Worktree,
-                    WorktreeCommand::Place {
-                        placement: GitPlacement::BindWorktree { .. },
-                    } => GitPlacementAction::Bind,
-                    WorktreeCommand::Remove { .. } => GitPlacementAction::Remove,
-                    WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {
-                        unreachable!()
-                    }
-                };
-                let removal = if let WorktreeCommand::Remove { checkout, .. } = &request.command {
-                    let target = linked_checkout(checkout).await?;
-                    if target.git_common_directory != source.git_common_directory {
-                        return Err(TalosError::authorization_denied());
-                    }
-                    let branch = git(&target.checkout_root, &["branch", "--show-current"])
-                        .await?
-                        .trim()
-                        .into();
-                    Some(WorktreeRemoval {
-                        binding: target,
-                        branch,
-                    })
-                } else {
-                    None
-                };
-                let record = WorktreeOperationRecord {
-                    source,
-                    removal,
-                    git_operation_id: uuid::Uuid::new_v4().to_string(),
-                    notice: GitPlacementNotice {
-                        operation_id: request.operation_id.clone(),
-                        action,
-                        status: GitPlacementStatus::Started,
-                    },
-                    result: None,
-                };
+                let record = self
+                    .prepare_operation(request, &directory, binding.as_ref(), suggested)
+                    .await?;
                 self.store
-                    .begin_worktree_operation(user, &request, &record)
+                    .begin_worktree_operation(user, request, &record)
                     .await?;
                 send(updates, WorktreeUpdate::Notice(record.notice.clone())).await?;
                 record
             }
         };
-        let operation_id = uuid::Uuid::parse_str(&record.git_operation_id).map_err(|error| {
-            TalosError::internal_with_source("Read worktree operation identity.", error)
-        })?;
         let mut notice = record.notice.clone();
         let action = notice.action;
         let directory = &record.source.checkout_root;
-        let applied = self.apply(user, &request, &record, operation_id).await;
+        let applied = self.apply(user, request, &record).await;
         notice.status = match &applied {
             Ok(result) => GitPlacementStatus::Succeeded {
                 branch: if action == GitPlacementAction::Remove {
@@ -325,10 +312,113 @@ impl WorkerWorktreeService {
             },
         };
         self.store
-            .finish_worktree_operation(user, &request, &notice, applied.as_ref().ok())
+            .finish_worktree_operation(user, request, &notice, applied.as_ref().ok())
             .await?;
         send(updates, WorktreeUpdate::Notice(notice)).await?;
-        send(updates, WorktreeUpdate::Completed(applied?)).await
+        applied
+    }
+
+    async fn replay_operation(
+        record: &WorktreeOperationRecord,
+        directory: &Path,
+        binding: Option<&SessionWorktreeBinding>,
+        updates: &mpsc::Sender<TalosResult<WorktreeUpdate>>,
+    ) -> TalosResult<Option<WorktreeResult>> {
+        let removed_source = record
+            .removal
+            .as_ref()
+            .is_some_and(|removal| removal.binding.checkout_root == directory)
+            && !tokio::fs::try_exists(directory).await.map_err(|error| {
+                TalosError::internal_with_source("Inspect worktree source.", error)
+            })?;
+        if binding
+            .is_some_and(|saved| saved.git_common_directory != record.source.git_common_directory)
+            || (!removed_source
+                && git_identity(directory).await?.git_common_directory
+                    != record.source.git_common_directory)
+        {
+            return Err(TalosError::new(
+                ErrorCode::IdempotencyConflict,
+                "The worktree operation belongs to another repository.",
+            ));
+        }
+        let mut started = record.notice.clone();
+        started.status = GitPlacementStatus::Started;
+        send(updates, WorktreeUpdate::Notice(started)).await?;
+        if !matches!(record.notice.status, GitPlacementStatus::Started) {
+            send(updates, WorktreeUpdate::Notice(record.notice.clone())).await?;
+        }
+        if let Some(result) = &record.result {
+            return Ok(Some(result.clone()));
+        }
+        if let GitPlacementStatus::Failed { error } = &record.notice.status {
+            return Err(error.clone().into());
+        }
+        Ok(None)
+    }
+
+    async fn prepare_operation(
+        &self,
+        request: &WorktreeRequest,
+        directory: &Path,
+        binding: Option<&SessionWorktreeBinding>,
+        suggested: Option<&str>,
+    ) -> TalosResult<WorktreeOperationRecord> {
+        let source = git_identity(directory).await?;
+        if binding.is_some_and(|saved| saved.git_common_directory != source.git_common_directory) {
+            return Err(TalosError::authorization_denied());
+        }
+        let (action, removal) = match &request.command {
+            WorktreeCommand::Place { placement } => {
+                let action = match placement {
+                    GitPlacement::CheckoutBranch { .. } => GitPlacementAction::Checkout,
+                    GitPlacement::CreateBranch { .. } => GitPlacementAction::Branch,
+                    GitPlacement::CreateWorktree { .. } => GitPlacementAction::Worktree,
+                    GitPlacement::BindWorktree { .. } => GitPlacementAction::Bind,
+                };
+                (action, None)
+            }
+            WorktreeCommand::Remove { checkout, .. } => {
+                let binding = linked_checkout(checkout).await?;
+                if binding.git_common_directory != source.git_common_directory {
+                    return Err(TalosError::authorization_denied());
+                }
+                let branch = git(&binding.checkout_root, &["branch", "--show-current"])
+                    .await?
+                    .trim()
+                    .into();
+                (
+                    GitPlacementAction::Remove,
+                    Some(WorktreeRemoval { binding, branch }),
+                )
+            }
+            _ => return Err(TalosError::internal("Expected a placement or removal.")),
+        };
+        let git_operation_id = match &request.command {
+            WorktreeCommand::Place {
+                placement: GitPlacement::CreateWorktree { branch_name, .. },
+            } => {
+                placement::target::allocate(
+                    &self.home,
+                    &source.checkout_root,
+                    branch_name.as_deref().or(suggested),
+                    &self.store,
+                )
+                .await?
+            }
+            _ => uuid::Uuid::new_v4().to_string(),
+        };
+        Ok(WorktreeOperationRecord {
+            source,
+            removal,
+            git_operation_id,
+            notice: GitPlacementNotice {
+                operation_id: request.operation_id.clone(),
+                action,
+                status: GitPlacementStatus::Started,
+            },
+            result: None,
+        })
     }
 
     async fn apply(
@@ -336,8 +426,8 @@ impl WorkerWorktreeService {
         user: &str,
         request: &WorktreeRequest,
         record: &WorktreeOperationRecord,
-        id: uuid::Uuid,
     ) -> TalosResult<WorktreeResult> {
+        let session_id = request.session_id.as_str();
         let source = &record.source;
         let directory = &source.checkout_root;
         let binding = match &request.command {
@@ -346,24 +436,22 @@ impl WorkerWorktreeService {
             } => {
                 let target = match operation {
                     GitPlacement::BindWorktree { checkout } => {
-                        Some(linked_checkout(checkout).await?.checkout_root)
+                        linked_checkout(checkout).await?.checkout_root
                     }
                     GitPlacement::CreateWorktree { .. } => {
-                        Some(self.home.join("worktrees").join(id.simple().to_string()))
+                        placement::target::checkout(&self.home, directory, &record.git_operation_id)
+                            .await?
                     }
                     GitPlacement::CheckoutBranch { .. } | GitPlacement::CreateBranch { .. } => {
-                        Some(source.checkout_root.clone())
+                        source.checkout_root.clone()
                     }
                 };
-                if let Some(target) = target {
-                    self.ensure_available(&target, Some(&request.session_id))
-                        .await?;
-                }
+                self.ensure_available(&target, Some(session_id)).await?;
                 let result = placement::place(
-                    &self.home,
+                    &target,
                     directory,
                     Some(&source.git_common_directory),
-                    id,
+                    &record.git_operation_id,
                     operation.clone(),
                 )
                 .await?;
@@ -373,9 +461,7 @@ impl WorkerWorktreeService {
                 ) {
                     Some(result)
                 } else {
-                    self.store
-                        .worktree_binding(user, &request.session_id)
-                        .await?
+                    self.store.worktree_binding(user, session_id).await?
                 }
             }
             WorktreeCommand::Remove { delete_branch, .. } => {
@@ -385,41 +471,29 @@ impl WorkerWorktreeService {
                     .ok_or_else(|| TalosError::internal("The removal target is missing."))?;
                 self.ensure_available(&target.binding.checkout_root, None)
                     .await?;
-                removal::remove(
-                    &source.git_common_directory,
-                    target,
-                    /*delete_branch*/ *delete_branch,
-                )
-                .await?;
-                self.store
-                    .worktree_binding(user, &request.session_id)
-                    .await?
+                removal::remove(&source.git_common_directory, target, *delete_branch).await?;
+                self.store.worktree_binding(user, session_id).await?
             }
-            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {
-                unreachable!()
-            }
+            _ => return Err(TalosError::internal("Expected a placement or removal.")),
         };
         Ok(WorktreeResult {
             binding,
+            unavailable: false,
             worktrees: vec![],
         })
     }
 
-    async fn binding(
-        &self,
-        user: &str,
-        session: &str,
-    ) -> TalosResult<Option<SessionWorktreeBinding>> {
-        let binding = self.store.worktree_binding(user, session).await?;
-        if let Some(binding) = &binding {
-            if linked_checkout(&binding.checkout_root).await? != *binding {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "The Session worktree no longer matches its saved checkout.",
-                ));
-            }
+    async fn validate(binding: Option<&SessionWorktreeBinding>) -> TalosResult<()> {
+        let Some(saved) = binding else {
+            return Ok(());
+        };
+        if linked_checkout(&saved.checkout_root).await? != *saved {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "The Session worktree no longer matches its saved checkout.",
+            ));
         }
-        Ok(binding)
+        Ok(())
     }
 
     async fn ensure_available(&self, checkout: &Path, session_id: Option<&str>) -> TalosResult<()> {
@@ -439,6 +513,14 @@ impl WorkerWorktreeService {
 
     async fn list(&self, directory: &Path) -> TalosResult<Vec<WorktreeEntry>> {
         let output = git(directory, &["worktree", "list", "--porcelain", "-z"]).await?;
+        self.list_entries(directory, &output).await
+    }
+
+    async fn list_entries(
+        &self,
+        directory: &Path,
+        output: &str,
+    ) -> TalosResult<Vec<WorktreeEntry>> {
         let mut entries = Vec::new();
         for record in output.split("\0\0").filter(|record| !record.is_empty()) {
             let fields: Vec<_> = record.split('\0').collect();
@@ -446,9 +528,16 @@ impl WorkerWorktreeService {
                 .iter()
                 .find_map(|field| field.strip_prefix("worktree "))
                 .ok_or_else(|| TalosError::internal("Git did not return a worktree path."))?;
-            let checkout = tokio::fs::canonicalize(checkout).await.map_err(|error| {
-                TalosError::internal_with_source("Resolve worktree path.", error)
-            })?;
+            // Git also reports the main checkout and prunable registrations.
+            let Ok(checkout) = tokio::fs::canonicalize(checkout).await else {
+                continue;
+            };
+            let Ok(candidate) = linked_checkout(&checkout).await else {
+                continue;
+            };
+            if candidate.git_common_directory != directory || candidate.checkout_root != checkout {
+                continue;
+            }
             entries.push(WorktreeEntry {
                 session_id: self
                     .store
@@ -483,13 +572,35 @@ impl WorkerWorktreeService {
         &self,
         user_id: &str,
         session_id: &str,
-    ) -> TalosResult<Option<PathBuf>> {
-        Ok(self
-            .store
-            .worktree_binding(user_id, session_id)
-            .await?
-            .map(|binding| binding.checkout_root))
+    ) -> TalosResult<Option<talos_tools::CheckoutSnapshot>> {
+        // Unregistered sessions resolve to Primary. Children inherit the saved
+        // root path even when the checkout is no longer accessible.
+        let identity = self.store.tree_identity(session_id).await?;
+        let owner = checkout_owner(&identity, session_id);
+        let Some(binding) = self.store.worktree_binding(user_id, owner).await? else {
+            return Ok(None);
+        };
+        Ok(Some(talos_tools::CheckoutSnapshot {
+            verified: Self::validate(Some(&binding)).await.is_ok(),
+            path: binding.checkout_root,
+        }))
     }
+}
+
+fn checkout_owner<'a>(identity: &'a SessionTreeIdentity, session_id: &'a str) -> &'a str {
+    match identity {
+        SessionTreeIdentity::Primary => session_id,
+        SessionTreeIdentity::Subagent {
+            tree_root_session_id,
+            ..
+        } => tree_root_session_id,
+    }
+}
+
+fn required_directory(request: &WorktreeRequest) -> TalosResult<&Path> {
+    request.directory.as_deref().ok_or_else(|| {
+        TalosError::new(ErrorCode::InvalidRequest, "Select a Git working directory.")
+    })
 }
 
 async fn send(

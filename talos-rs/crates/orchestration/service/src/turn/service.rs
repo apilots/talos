@@ -470,7 +470,7 @@ impl TurnService {
             )?;
             let context = if let Some(placement) = git_placement {
                 let context = self
-                    .prepare_placement(&session, identity.clone(), placement)
+                    .prepare_placement(&session, identity.clone(), placement, &input)
                     .await?;
                 placement_completed = true;
                 context

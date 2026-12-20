@@ -110,7 +110,11 @@ fn http_route_spec(
         || (wire.starts_with("plugin/") && !wire.starts_with("plugin/source/"))
         || matches!(
             wire,
-            "git/checkout/read" | "skills/read" | "skills/resolve" | "desktop/open"
+            "git/checkout/read"
+                | "git/worktree/manage"
+                | "skills/read"
+                | "skills/resolve"
+                | "desktop/open"
         )
     {
         return Some(("POST", kebab_path(wire), "json", scope));
