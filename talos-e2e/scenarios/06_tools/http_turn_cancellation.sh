@@ -142,7 +142,7 @@ if ! bash_pids="$(wait_for_bash_process)"; then
 fi
 
 running_json="$(active_turn_json)"
-database_path="${TALOS_HOME}/data/talos.db"
+database_path="${TALOS_HOME}/data/worker/execution.sqlite"
 ACTIVE_JSON="${running_json}" DATABASE_PATH="${database_path}" SESSION_ID="${session_id}" TURN_ID="${turn_id}" python3 - <<'PY'
 import json
 import os
@@ -152,12 +152,15 @@ active = json.loads(os.environ["ACTIVE_JSON"])["activeTurn"]
 assert active["identity"]["turnId"] == os.environ["TURN_ID"], active
 assert active["state"] == "running", active
 
-with sqlite3.connect(os.environ["DATABASE_PATH"]) as connection:
+with sqlite3.connect(f"file:{os.environ['DATABASE_PATH']}?mode=ro", uri=True) as connection:
     row = connection.execute(
-        "SELECT turn_id, state FROM agent_active_turns WHERE session_id = ?",
+        """SELECT s.active_turn_id, c.waiting_sequence, c.cancellation_requested
+           FROM sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id
+             AND c.generation=s.generation AND c.turn_id=s.active_turn_id
+           WHERE s.session_id=? AND s.retired=0""",
         (os.environ["SESSION_ID"],),
     ).fetchone()
-assert row == (os.environ["TURN_ID"], "running"), row
+assert row == (os.environ["TURN_ID"], None, 0), row
 PY
 
 cancel_payload="$(SESSION_ID="${session_id}" TURN_ID="${turn_id}" python3 - <<'PY'
@@ -221,13 +224,13 @@ assert bash_call_indexes, bash_call_indexes
 assert len(terminal_indexes) == 1, terminal_indexes
 assert bash_call_indexes[0] < terminal_indexes[0], (bash_call_indexes, terminal_indexes)
 
-with sqlite3.connect(os.environ["DATABASE_PATH"]) as connection:
+with sqlite3.connect(f"file:{os.environ['DATABASE_PATH']}?mode=ro", uri=True) as connection:
     active_row = connection.execute(
-        "SELECT turn_id, state FROM agent_active_turns WHERE session_id = ?",
+        "SELECT active_turn_id FROM sessions WHERE session_id=? AND retired=0",
         (os.environ["SESSION_ID"],),
     ).fetchone()
 
-assert active_row is None, active_row
+assert active_row == (None,), active_row
 PY
 
 SERVER_LOG="${SERVER_LOG}" SESSION_ID="${session_id}" TURN_ID="${turn_id}" python3 - <<'PY'
