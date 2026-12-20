@@ -77,7 +77,7 @@ async fn queued_input_imports_legacy_paused_goal_before_admission() {
     let (service, store) = fixture().await;
     let paused = goal("legacy", "alice", GoalStatus::Paused);
     let legacy = &service.turns.automation_route().unwrap().store;
-    legacy.create_goal(&paused, None).await.unwrap();
+    legacy.create_goal(&paused).await.unwrap();
     service
         .add_queued_message(
             &Actor::regular("alice"),

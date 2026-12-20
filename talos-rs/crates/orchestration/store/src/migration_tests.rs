@@ -347,29 +347,17 @@ async fn migration_archives_legacy_history_without_blocking_upgrade() {
 
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
-    let retained_event: (i64, String, String, String, i64, String, String, i64) = sqlx::query_as(
-        r#"
-            SELECT event_seq, session_id, turn_id, message_id, sequence,
-                   event_type, payload_json, created_at_ms
-            FROM legacy_timeline_events
-            "#,
+    let body: String = sqlx::query_scalar(
+        "SELECT body FROM session_transfers WHERE session_id='settled-session' AND kind='archive'",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        retained_event,
-        (
-            1,
-            "settled-session".to_string(),
-            "turn-1".to_string(),
-            "message-1".to_string(),
-            1,
-            "turn_started".to_string(),
-            "{}".to_string(),
-            10,
-        )
-    );
+    let archived: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(archived[0]["id"], 1);
+    assert_eq!(archived[0]["turn"], "turn-1");
+    assert_eq!(archived[0]["type"], "turn_started");
+    assert_eq!(archived[0]["payload"], "{}");
 }
 
 #[tokio::test]
@@ -397,10 +385,11 @@ async fn migration_archives_empty_timeline_and_drops_settled_execution_state() {
     .await
     .unwrap();
     assert!(removed_tables.is_empty());
-    let archived_events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM legacy_timeline_events")
-        .fetch_one(storage.pool())
-        .await
-        .unwrap();
+    let archived_events: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM session_transfers WHERE kind='archive'")
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
     assert_eq!(archived_events, 0);
 }
 
@@ -429,14 +418,10 @@ async fn migration_initializes_base_schema_once() {
             "users".to_string(),
         ]
     );
-    let column = sqlx::query("PRAGMA table_info(agent_events)")
-        .fetch_all(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|r| r.get::<String, _>("name") == "execution_capture_json")
-        .unwrap();
-    assert_eq!(column.get::<i64, _>("notnull"), 0);
+    let retired: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('agent_events','agent_active_turns','legacy_timeline_events')"
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(retired, 0);
 }
 
 #[tokio::test]
@@ -683,40 +668,6 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    let tables_query = "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
-    let mut tables_before = sqlx::query_scalar::<_, String>(tables_query)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    // Product storage no longer owns Provider continuation state.
-    tables_before.retain(|name| name != "agent_continuation_bindings");
-    // Later migrations add independent tables without rewriting existing facts.
-    tables_before.extend([
-        "legacy_project_details".to_owned(),
-        "legacy_agent_details".to_owned(),
-        "agent_bindings".to_owned(),
-        "agent_name_reservations".to_owned(),
-        "session_goals".to_owned(),
-        "session_loops".to_owned(),
-        "automation_native_job_controls".to_owned(),
-        "managed_workers".to_owned(),
-        "managed_worker_deletions".to_owned(),
-        "management_host_identity".to_owned(),
-        "session_command_revisions".to_owned(),
-        "resource_revisions".to_owned(),
-        "sync_resource_capture".to_owned(),
-        "sync_import_stages".to_owned(),
-        "sync_snapshot_chunks".to_owned(),
-        "sync_snapshots".to_owned(),
-        "sync_capture_batches".to_owned(),
-        "session_event_retention".to_owned(),
-        "worker_event_projection".to_owned(),
-        "worker_projection_cursors".to_owned(),
-        "worker_automation_routes".to_owned(),
-        "session_dream_cursors".to_owned(),
-    ]);
-    tables_before.sort();
-
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
@@ -739,35 +690,22 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     );
 
     assert_eq!(
-        sqlx::query_as::<_, (i64, String, String, i64, i64, i64, String)>(event_query)
-            .fetch_all(&pool)
-            .await
-            .unwrap(),
-        before
-    );
-    assert_eq!(
         sqlx::query_as::<_, (String, String, String, String, i64, i64)>(session_query)
             .fetch_all(&pool)
             .await
             .unwrap(),
         session_before
     );
-    assert_eq!(
-        sqlx::query_scalar::<_, String>(tables_query)
-            .fetch_all(&pool)
-            .await
-            .unwrap(),
-        tables_before
-    );
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM agent_events WHERE execution_capture_json IS NULL"
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap(),
-        2
-    );
+    let body: String = sqlx::query_scalar(
+        "SELECT body FROM session_transfers WHERE session_id='old-session' AND kind='timeline'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let timeline: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(timeline.as_array().unwrap().len(), before.len());
+    assert_eq!(timeline[0]["id"], before[0].0);
+    assert!(timeline[0]["unmapped"].is_object());
 }
 
 #[tokio::test]

@@ -58,34 +58,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
         &self,
         batch: TestWorkerEvents,
     ) -> TalosResult<WorkerProjectionCommit> {
-        let commit = self.project_test_events(batch).await?;
-        for record in &commit.events {
-            if matches!(
-                record.event.payload,
-                AgentEventPayload::TurnFailed(_)
-                    | AgentEventPayload::MetricsUpdated(_)
-                    | AgentEventPayload::MessageStarted(_)
-                    | AgentEventPayload::MessageBlockStarted(_)
-                    | AgentEventPayload::MessageBlockDelta(_)
-                    | AgentEventPayload::MessageBlockCompleted(_)
-                    | AgentEventPayload::MessageCompleted(_)
-                    | AgentEventPayload::MessageSnapshot(_)
-            ) {
-                self.storage
-                    .execute(
-                        "UPDATE agent_events SET payload_json=? WHERE event_seq=?",
-                        &[
-                            &crate::sqlite_helpers::encode_json(
-                                &record.event.payload,
-                                "Legacy fixture",
-                            )?,
-                            &record.event_seq.to_string(),
-                        ],
-                    )
-                    .await?;
-            }
-        }
-        Ok(commit)
+        self.project_test_events(batch).await
     }
 
     async fn project_test_events(
@@ -224,4 +197,73 @@ pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
         current_directory: None,
         pinned: false,
     }
+}
+
+/// Install the test-only journal used by legacy product-facing fixtures.
+pub(crate) async fn init_journal(storage: &dyn talos_storage::Storage) -> TalosResult<()> {
+    storage
+        .execute(
+            "CREATE TABLE IF NOT EXISTS fixture_events (
+          event_seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+          turn_id TEXT NOT NULL, sequence INTEGER, occurred_at INTEGER NOT NULL,
+          persisted_at INTEGER NOT NULL, payload_json TEXT NOT NULL,
+          history_generation INTEGER NOT NULL, placement_stage TEXT,
+          UNIQUE(session_id,history_generation,turn_id,sequence)
+        )",
+            &[],
+        )
+        .await?;
+    storage
+        .execute(
+            "CREATE VIEW IF NOT EXISTS fixture_visible AS
+         SELECT e.* FROM fixture_events e JOIN sessions s ON s.session_key=e.session_id
+         AND s.history_generation=e.history_generation",
+            &[],
+        )
+        .await?;
+    Ok(())
+}
+
+/// Store synthetic Worker facts for tests that have no Worker journal.
+pub(crate) async fn record_fixture(
+    store: &DatabaseSessionStore,
+    commit: &mut WorkerProjectionCommit,
+) -> TalosResult<()> {
+    use crate::sqlite_helpers::{encode_json, StorageRowExt, StorageTxQueryExt};
+    if commit.events.is_empty() {
+        return Ok(());
+    }
+    let mut tx = store.storage.begin_transaction().await?;
+    for record in &mut commit.events {
+        let event = &record.event;
+        let payload = encode_json(&event.payload, "fixture event")?;
+        let row = tx.query_opt(
+            "INSERT INTO fixture_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation)
+             SELECT ?,?,?,?,?,?,history_generation FROM sessions WHERE session_key=?
+             ON CONFLICT(session_id,history_generation,turn_id,sequence) DO NOTHING RETURNING event_seq",
+            &[&event.identity.session_id, &event.identity.turn_id, &event.sequence.to_string(),
+              &event.occurred_at.to_string(), &record.persisted_at.to_string(), &payload, &event.identity.session_id],
+        ).await?;
+        if let Some(row) = row {
+            record.event_seq = row.req_i64("event_seq", "fixture event")?;
+        } else {
+            let row = tx.query_opt(
+                "SELECT event_seq FROM fixture_visible WHERE session_id=? AND turn_id=? AND sequence=?",
+                &[&event.identity.session_id,&event.identity.turn_id,&event.sequence.to_string()],
+            ).await?.ok_or_else(|| TalosError::internal("Missing fixture event"))?;
+            record.event_seq = row.req_i64("event_seq", "fixture event")?;
+        }
+    }
+    commit.active_turn = match commit.events.last() {
+        Some(record) => {
+            crate::session::agent_execution::record::load_active_turn(
+                tx.as_mut(),
+                &record.event.identity.session_id,
+            )
+            .await?
+        }
+        None => None,
+    };
+    tx.commit().await?;
+    Ok(())
 }

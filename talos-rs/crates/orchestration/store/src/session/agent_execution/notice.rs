@@ -32,7 +32,7 @@ pub(super) async fn list(
             SELECT {VISIBLE_EVENT_COLUMNS}, ROW_NUMBER() OVER (
                 PARTITION BY session_id, turn_id ORDER BY event_seq
             ) AS notice_position
-            FROM visible_agent_events
+            FROM fixture_visible
             WHERE (session_id, turn_id) IN (
                 SELECT json_extract(value, '$.sessionId'), json_extract(value, '$.turnId')
                 FROM json_each(?)
@@ -65,11 +65,11 @@ pub(super) async fn unadmitted_placements(
     const MAX_NOTICES: usize = 10_000;
     let rows = store.storage.query(
         "SELECT n.event_seq, n.session_id, n.turn_id, n.sequence, n.occurred_at, n.persisted_at, n.payload_json
-         FROM visible_agent_events n
+         FROM fixture_visible n
          WHERE n.session_id = ?1 AND n.event_seq > ?2 AND n.event_seq <= ?3
            AND n.sequence IS NULL
            AND NOT EXISTS (
-               SELECT 1 FROM visible_agent_events a WHERE a.session_id = n.session_id
+               SELECT 1 FROM fixture_visible a WHERE a.session_id = n.session_id
                AND a.turn_id = n.turn_id AND a.sequence = 1 AND a.event_seq <= ?4
            )
          ORDER BY n.event_seq LIMIT ?5",
@@ -106,7 +106,7 @@ pub(super) async fn append(
     };
     if let Some(stage) = stage {
         let query = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3"
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM fixture_visible WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3"
         );
         if let Some(entry) = transaction
             .query_opt(
@@ -122,10 +122,10 @@ pub(super) async fn append(
     }
     let raw = encode_json(&notice.notice, "session notice")?;
     let insert_sql = format!(
-        "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation, placement_stage)
+        "INSERT INTO fixture_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation, placement_stage)
          SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation, NULLIF(?6, '') FROM sessions WHERE session_key = ?1
          AND (?6 <> '' OR EXISTS (
-            SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
+            SELECT 1 FROM fixture_visible WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
          ))
          RETURNING {VISIBLE_EVENT_COLUMNS}"
     );
@@ -157,112 +157,6 @@ pub(super) async fn append(
         .and_then(parse)?;
     transaction.commit().await?;
     Ok(result)
-}
-
-/// A replay can repeat a warning on the same receipt, even after a restart.
-pub(super) async fn append_settlement_warning(
-    store: &DatabaseSessionStore,
-    fact: &crate::session::WorkerSettlementRecord,
-    warning: talos_agent_api::AgentSystemNotice,
-) -> TalosResult<Option<TimelineEventRecord>> {
-    let raw = encode_json(&warning, "Worker settlement warning")?;
-    let cursor = &fact.cursor;
-    let sql = format!(
-        "INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation,settlement_worker_offset)
-         SELECT e.session_id,e.turn_id,NULL,e.occurred_at,?4,?5,e.history_generation,p.worker_offset
-         FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq
-         WHERE p.session_id=?1 AND p.history_generation=?2 AND p.worker_offset=?3
-           AND p.settlement_applied_at IS NULL AND p.settlement_kind IS NOT NULL
-         ON CONFLICT(session_id,history_generation,settlement_worker_offset,payload_json)
-           WHERE settlement_worker_offset IS NOT NULL DO NOTHING
-         RETURNING {VISIBLE_EVENT_COLUMNS}"
-    );
-    let rows = store
-        .storage
-        .query(
-            &sql,
-            &[
-                &cursor.session_id,
-                &cursor.generation.to_string(),
-                &cursor.offset.to_string(),
-                &chrono::Utc::now().timestamp().to_string(),
-                &raw,
-            ],
-        )
-        .await?;
-    rows.first().map(parse).transpose()
-}
-
-/// The existing receipt is the idempotency key; no separate notice registry is needed.
-pub(super) async fn complete_worker_settlement(
-    store: &DatabaseSessionStore,
-    cursor: &agent_protocol::AgentSessionEventCursor,
-    notice: TimelineSystemNotice,
-) -> TalosResult<Option<TimelineEventRecord>> {
-    if cursor.session_id != notice.identity.session_id {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "The notice belongs to another Session.",
-        ));
-    }
-    let mut transaction = store.storage.begin_transaction().await?;
-    let receipt = transaction.query(
-        "SELECT e.turn_id FROM worker_event_projection p
-         JOIN visible_agent_events e ON e.event_seq=p.product_event_seq
-         JOIN sessions s ON s.session_key=p.session_id AND s.history_generation=p.history_generation
-         WHERE p.session_id=? AND p.history_generation=? AND p.worker_offset=? AND p.settlement_kind IS NOT NULL",
-        &[&cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string()],
-    ).await?;
-    let receipt = receipt.first().ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::ResourceNotFound,
-            "The settlement receipt is unavailable.",
-        )
-    })?;
-    if receipt.get_string("turn_id").as_deref() != Some(&notice.identity.turn_id) {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "The notice belongs to another Turn.",
-        ));
-    }
-    let now = chrono::Utc::now().timestamp().to_string();
-    let claimed = transaction.query(
-        "UPDATE worker_event_projection SET usage_json=NULL,memory_usage_json=NULL,registration_warning=NULL,settlement_applied_at=?1
-         WHERE session_id=?2 AND history_generation=?3 AND worker_offset=?4
-           AND settlement_kind IS NOT NULL AND settlement_applied_at IS NULL
-           AND history_generation=(SELECT history_generation FROM sessions WHERE session_key=?2)
-           AND EXISTS (SELECT 1 FROM visible_agent_events e WHERE e.event_seq=product_event_seq AND e.session_id=?2 AND e.turn_id=?5)
-         RETURNING product_event_seq",
-        &[&now, &cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string(), &notice.identity.turn_id],
-    ).await?;
-    if claimed.is_empty() {
-        transaction.commit().await?;
-        return Ok(None);
-    }
-    let raw = encode_json(&notice.notice, "settlement notice")?;
-    let sql = format!(
-        "INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation)
-         VALUES(?,?,NULL,?,?,?,?) RETURNING {VISIBLE_EVENT_COLUMNS}"
-    );
-    let rows = transaction
-        .query(
-            &sql,
-            &[
-                &notice.identity.session_id,
-                &notice.identity.turn_id,
-                &notice.occurred_at.to_string(),
-                &now,
-                &raw,
-                &cursor.generation.to_string(),
-            ],
-        )
-        .await?;
-    let record = rows
-        .first()
-        .ok_or_else(|| TalosError::internal("The settlement notice was not committed."))
-        .and_then(parse)?;
-    transaction.commit().await?;
-    Ok(Some(record))
 }
 
 pub(crate) fn parse(row: &Row) -> TalosResult<TimelineEventRecord> {

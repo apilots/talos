@@ -197,6 +197,8 @@ impl DatabaseSessionStore {
     }
 
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
+        #[cfg(any(test, feature = "test-support"))]
+        crate::test_support::init_journal(storage.as_ref()).await?;
         Ok(Self { storage })
     }
 

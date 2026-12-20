@@ -1,26 +1,45 @@
 #[cfg(any(test, feature = "test-support"))]
 use super::{
     record::{parse_event_record, VISIBLE_EVENT_COLUMNS},
-    AgentEventRecord,
+    AgentActiveTurnRecord, AgentEventRecord,
 };
 use async_trait::async_trait;
+#[cfg(any(test, feature = "test-support"))]
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 
+#[cfg(any(test, feature = "test-support"))]
 use super::record::{parse_active_turn, ACTIVE_TURN_QUERY};
-use super::{
-    AgentActiveTurnRecord, AgentExecutionStore, CommandLease, CommandReservation,
-    IdempotencyReservation,
-};
+use super::{AgentExecutionStore, CommandLease, CommandReservation, IdempotencyReservation};
 use crate::session::DatabaseSessionStore;
 #[cfg(any(test, feature = "test-support"))]
 use crate::sqlite_helpers::StorageQueryExt;
+#[cfg(any(test, feature = "test-support"))]
 use crate::sqlite_helpers::StorageRowExt;
 
+#[cfg(any(test, feature = "test-support"))]
 const MAX_EVENT_READ_LIMIT: usize = 10_000;
 
 #[async_trait]
 impl AgentExecutionStore for DatabaseSessionStore {
+    async fn pending_timeline_batch(
+        &self,
+        id: &str,
+        node: &str,
+        generation: u64,
+    ) -> TalosResult<Option<(i64, Vec<agent_protocol::TimelineImport>)>> {
+        self.timeline_batch(id, node, generation).await
+    }
+    async fn confirm_timeline_batch(
+        &self,
+        id: &str,
+        node: &str,
+        generation: u64,
+        batch: i64,
+    ) -> TalosResult<()> {
+        self.storage.execute("DELETE FROM session_transfers WHERE session_id=? AND node_id=? AND generation=? AND kind='timeline' AND batch=?", &[id,node,&generation.to_string(),&batch.to_string()]).await?;
+        Ok(())
+    }
     async fn worker_event_cursor(
         &self,
         session_id: &str,
@@ -31,7 +50,14 @@ impl AgentExecutionStore for DatabaseSessionStore {
         &self,
         params: super::super::WorkerProjectionParams,
     ) -> TalosResult<super::super::WorkerProjectionCommit> {
-        super::super::worker_projection::project(self, params).await
+        let commit = super::super::worker_projection::project(self, params).await?;
+        #[cfg(any(test, feature = "test-support"))]
+        let commit = {
+            let mut commit = commit;
+            crate::test_support::record_fixture(self, &mut commit).await?;
+            commit
+        };
+        Ok(commit)
     }
     async fn pending_worker_settlements(
         &self,
@@ -40,28 +66,12 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::super::worker_projection::pending(self, session_id).await
     }
 
-    async fn append_settlement_warning(
-        &self,
-        fact: &crate::session::WorkerSettlementRecord,
-        warning: talos_agent_api::AgentSystemNotice,
-    ) -> TalosResult<Option<super::TimelineEventRecord>> {
-        super::notice::append_settlement_warning(self, fact, warning).await
-    }
-
     async fn complete_worker_settlement(
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
     ) -> TalosResult<()> {
         self.storage.execute("DELETE FROM settlement_receipts WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string()]).await?;
         Ok(())
-    }
-
-    async fn complete_worker_settlement_with_notice(
-        &self,
-        cursor: &agent_protocol::AgentSessionEventCursor,
-        notice: talos_agent_api::TimelineSystemNotice,
-    ) -> TalosResult<Option<super::TimelineEventRecord>> {
-        super::notice::complete_worker_settlement(self, cursor, notice).await
     }
 
     async fn history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
@@ -85,6 +95,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .transpose()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn append_timeline_notice(
         &self,
         notice: talos_agent_api::TimelineSystemNotice,
@@ -102,7 +113,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let after = after_event_seq.to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events WHERE session_id = ? AND event_seq > ? AND payload_json <> 'null' ORDER BY event_seq ASC LIMIT ?"
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM fixture_visible WHERE session_id = ? AND event_seq > ? AND payload_json <> 'null' ORDER BY event_seq ASC LIMIT ?"
         );
         self.storage
             .query(&sql, &[session_id, &after, &limit])
@@ -112,6 +123,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn timeline_positions(
         &self,
         session_id: Option<&str>,
@@ -127,7 +139,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
             "SELECT event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,
             CASE WHEN sequence IS NULL THEN payload_json END AS payload_json,
             json_extract(payload_json,'$.type') IN ('turnCompleted','turnFailed') AS terminal
-            FROM visible_agent_events WHERE {predicate} ORDER BY event_seq LIMIT ?3"
+            FROM fixture_visible WHERE {predicate} ORDER BY event_seq LIMIT ?3"
         );
         let rows = self
             .storage
@@ -143,11 +155,12 @@ impl AgentExecutionStore for DatabaseSessionStore {
         rows.iter().map(parse_position).collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn get_latest_timeline_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>> {
         Ok(self
             .storage
             .query(
-                "SELECT MAX(event_seq) AS event_seq FROM visible_agent_events WHERE session_id = ?",
+                "SELECT MAX(event_seq) AS event_seq FROM fixture_visible WHERE session_id = ?",
                 &[session_id],
             )
             .await?
@@ -155,6 +168,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .and_then(|row| row.get_i64("event_seq")))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_turn_notices(
         &self,
         identities: &[AgentTurnRef],
@@ -163,6 +177,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::notice::list(self, identities, through_event_seq).await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_unadmitted_placement_notices(
         &self,
         session_id: &str,
@@ -205,7 +220,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
     ) -> TalosResult<Vec<AgentEventRecord>> {
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM fixture_visible
              WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ? AND payload_json <> 'null'
              ORDER BY sequence ASC LIMIT ?"
         );
@@ -235,7 +250,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let after_event_seq = after_event_seq.unwrap_or_default().to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM fixture_visible
              WHERE session_id = ? AND event_seq > ? AND sequence IS NOT NULL AND payload_json <> 'null'
              ORDER BY event_seq ASC LIMIT ?"
         );
@@ -253,7 +268,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
     async fn get_agent_event(&self, event_seq: i64) -> TalosResult<Option<AgentEventRecord>> {
         let event_seq = event_seq.to_string();
         let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+            "SELECT {VISIBLE_EVENT_COLUMNS} FROM fixture_visible
              WHERE event_seq = ? AND sequence IS NOT NULL AND payload_json <> 'null'"
         );
         self.storage
@@ -264,6 +279,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .transpose()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_latest_agent_terminal_events(
         &self,
         session_id: &str,
@@ -275,7 +291,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let sql = "SELECT * FROM (
-                SELECT event_seq,session_id,turn_id,sequence,persisted_at,1 AS terminal FROM committed_agent_events
+                SELECT event_seq,session_id,turn_id,sequence,persisted_at,1 AS terminal FROM fixture_visible
                 WHERE session_id = ?1
                   AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
                   AND event_seq <= ?2
@@ -294,6 +310,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         rows.iter().map(parse_position).collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_agent_terminal_events_after(
         &self,
         session_id: &str,
@@ -304,7 +321,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let after = after_event_seq.to_string();
         let through = through_event_seq.unwrap_or(i64::MAX).to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
-        let sql = "SELECT event_seq,session_id,turn_id,sequence,persisted_at,1 AS terminal FROM visible_agent_events
+        let sql = "SELECT event_seq,session_id,turn_id,sequence,persisted_at,1 AS terminal FROM fixture_visible
              WHERE session_id = ? AND event_seq > ? AND event_seq <= ?
                AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
              ORDER BY event_seq ASC LIMIT ?";
@@ -316,6 +333,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
             .collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn get_agent_active_turn(
         &self,
         session_id: &str,
@@ -325,6 +343,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn parse_position(row: &talos_storage::Row) -> TalosResult<super::TimelinePosition> {
     const ERR: &str = "Invalid Timeline position.";
 

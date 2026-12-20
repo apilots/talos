@@ -1,11 +1,13 @@
 use async_trait::async_trait;
-use talos_agent_api::{ActiveTurnState, AgentEvent, AgentTurnRef, TimelineEventPayload};
+use talos_agent_api::{AgentEvent, AgentTurnRef, TimelineEventPayload};
 use talos_error::{TalosError, TalosResult};
 pub use talos_types::IdempotentCommand;
 use talos_types::TurnCommandStatus;
 
 pub(crate) mod idempotency;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod notice;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod record;
 mod sqlite;
 
@@ -40,13 +42,13 @@ impl From<AgentEventRecord> for TimelineEventRecord {
     }
 }
 
-/// Private nonterminal index for one logical Agent Turn.
+/// Synthetic active state for isolated service tests.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentActiveTurnRecord {
     pub identity: AgentTurnRef,
     pub initial_message_id: Option<String>,
-    pub state: ActiveTurnState,
-    /// Legacy cancellation metadata retained for reads during upgrade.
+    pub state: talos_agent_api::ActiveTurnState,
     pub cancellation_requested: bool,
     pub last_event_seq: i64,
     /// Public action identity derived from the committed waiting event.
@@ -122,6 +124,19 @@ pub enum IdempotencyReservation {
 /// Product projections and management state for committed Worker execution facts.
 #[async_trait]
 pub trait AgentExecutionStore: Send + Sync {
+    async fn pending_timeline_batch(
+        &self,
+        id: &str,
+        node: &str,
+        generation: u64,
+    ) -> TalosResult<Option<(i64, Vec<agent_protocol::TimelineImport>)>>;
+    async fn confirm_timeline_batch(
+        &self,
+        id: &str,
+        node: &str,
+        generation: u64,
+        batch: i64,
+    ) -> TalosResult<()>;
     async fn worker_event_cursor(
         &self,
         _session_id: &str,
@@ -153,13 +168,6 @@ pub trait AgentExecutionStore: Send + Sync {
         ))
     }
 
-    /// Append a warning while leaving the failed receipt available for retry.
-    async fn append_settlement_warning(
-        &self,
-        fact: &super::WorkerSettlementRecord,
-        warning: talos_agent_api::AgentSystemNotice,
-    ) -> TalosResult<Option<TimelineEventRecord>>;
-
     async fn complete_worker_settlement(
         &self,
         _cursor: &agent_protocol::AgentSessionEventCursor,
@@ -167,19 +175,6 @@ pub trait AgentExecutionStore: Send + Sync {
         Err(TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
             "Worker settlement materialization is unavailable",
-        ))
-    }
-
-    /// Atomically commit a terminal product notice and acknowledge its source receipt.
-    /// A repeated receipt returns None without adding another Timeline event.
-    async fn complete_worker_settlement_with_notice(
-        &self,
-        _cursor: &agent_protocol::AgentSessionEventCursor,
-        _notice: talos_agent_api::TimelineSystemNotice,
-    ) -> TalosResult<Option<TimelineEventRecord>> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Worker settlement notices are unavailable",
         ))
     }
 
@@ -191,6 +186,7 @@ pub trait AgentExecutionStore: Send + Sync {
     }
 
     /// Append a product notice for an existing Turn without mutating its lifecycle.
+    #[cfg(any(test, feature = "test-support"))]
     async fn append_timeline_notice(
         &self,
         notice: talos_agent_api::TimelineSystemNotice,
@@ -205,6 +201,7 @@ pub trait AgentExecutionStore: Send + Sync {
         limit: usize,
     ) -> TalosResult<Vec<TimelineEventRecord>>;
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn timeline_positions(
         &self,
         session_id: Option<&str>,
@@ -213,10 +210,12 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<Vec<TimelinePosition>>;
 
     /// Capture the global Timeline high water, including product notices.
+    #[cfg(any(test, feature = "test-support"))]
     async fn get_latest_timeline_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>>;
 
     /// Read notices for at most 1,000 exact Turn identities at one Timeline high water.
     /// Results are event-ordered, with an explicit failure above 1,024 notices per Turn.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_turn_notices(
         &self,
         identities: &[AgentTurnRef],
@@ -224,6 +223,7 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<Vec<TimelineEventRecord>>;
 
     /// Read pre-admission placement notices between completed Turn boundaries.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_unadmitted_placement_notices(
         &self,
         session_id: &str,
@@ -295,6 +295,7 @@ pub trait AgentExecutionStore: Send + Sync {
     ///
     /// Results are returned in chronological order even though selection starts
     /// from the newest fact. This is the bounded source for recent Session history.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_latest_agent_terminal_events(
         &self,
         session_id: &str,
@@ -304,6 +305,7 @@ pub trait AgentExecutionStore: Send + Sync {
 
     /// Read terminal facts in chronological order within (after, through].
     /// An absent upper bound includes all currently committed terminal facts.
+    #[cfg(any(test, feature = "test-support"))]
     async fn list_agent_terminal_events_after(
         &self,
         session_id: &str,
@@ -313,6 +315,7 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<Vec<TimelinePosition>>;
 
     /// Read the current nonterminal index for one Session.
+    #[cfg(any(test, feature = "test-support"))]
     async fn get_agent_active_turn(
         &self,
         session_id: &str,

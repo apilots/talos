@@ -294,6 +294,7 @@ pub(crate) trait StorageQueryExt: Storage {
 impl<S: Storage + ?Sized> StorageQueryExt for S {}
 
 pub(crate) trait StorageTxQueryExt: StorageTransaction {
+    #[cfg(any(test, feature = "test-support"))]
     fn query_opt<'a>(
         &'a mut self,
         sql: &'a str,

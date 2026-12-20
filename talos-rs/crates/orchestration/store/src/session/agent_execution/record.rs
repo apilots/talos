@@ -1,9 +1,9 @@
-use talos_agent_api::{ActiveTurnState, AgentEvent, AgentEventPayload, AgentTurnRef};
-use talos_error::{TalosError, TalosResult};
+use talos_agent_api::{ActiveTurnState, AgentEvent, AgentTurnRef};
+use talos_error::TalosResult;
 use talos_storage::{Row, StorageTransaction};
 
 use super::{AgentActiveTurnRecord, AgentEventRecord};
-use crate::sqlite_helpers::{encode_json, sqlite_str_enum, StorageRowExt, StorageTxQueryExt};
+use crate::sqlite_helpers::{sqlite_str_enum, StorageRowExt, StorageTxQueryExt};
 
 pub(in crate::session) const VISIBLE_EVENT_COLUMNS: &str =
     "event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json";
@@ -22,56 +22,23 @@ sqlite_str_enum!(
     }
 );
 
-pub(crate) async fn write_event(
-    transaction: &mut dyn StorageTransaction,
-    event: &AgentEvent,
-) -> TalosResult<AgentEventRecord> {
-    let payload_json = match &event.payload {
-        AgentEventPayload::TurnCompleted(_) => encode_json(&event.payload, "Turn outcome")?,
-        AgentEventPayload::TurnFailed(_) => r#"{"type":"turnFailed"}"#.into(),
-        AgentEventPayload::TurnStarted(_) => encode_json(&event.payload, "Turn start")?,
-        _ => "null".into(),
-    };
-    let sequence = event.sequence.to_string();
-    let occurred_at = event.occurred_at.to_string();
-    let persisted_at_param = chrono::Utc::now().timestamp().to_string();
-    let sql = "INSERT INTO agent_events (
-            session_id, turn_id, sequence, occurred_at, persisted_at, payload_json,
-            history_generation
-        )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6,
-                COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0))
-        RETURNING event_seq,persisted_at";
-    let row = transaction
-        .query_opt(
-            sql,
-            &[
-                event.identity.session_id.as_str(),
-                event.identity.turn_id.as_str(),
-                sequence.as_str(),
-                occurred_at.as_str(),
-                persisted_at_param.as_str(),
-                payload_json.as_str(),
-            ],
-        )
-        .await?
-        .ok_or_else(|| TalosError::internal("Agent event insert returned no record"))?;
-    Ok(AgentEventRecord {
-        event_seq: row.req_i64("event_seq", ERR_EXECUTION_RECORD)?,
-        persisted_at: row.req_i64("persisted_at", ERR_EXECUTION_RECORD)?,
-        event: event.clone(),
-    })
-}
-
 pub(super) const ACTIVE_TURN_QUERY: &str = "
-    SELECT active.session_id, active.turn_id, active.initial_message_id,
-           active.state, active.cancellation_request_id, active.last_event_seq,
-           (SELECT active.current_action_id FROM visible_agent_events event
-            WHERE event.event_seq=active.last_event_seq AND event.session_id=active.session_id
-              AND event.turn_id=active.turn_id) AS current_action_id,
-           active.updated_at
-    FROM agent_active_turns AS active
-    WHERE active.session_id = ?";
+    SELECT e.session_id,e.turn_id,
+      (SELECT json_extract(i.payload_json,'$.data.messageId') FROM fixture_visible i
+       WHERE i.session_id=e.session_id AND i.turn_id=e.turn_id AND i.sequence IS NOT NULL
+         AND json_extract(i.payload_json,'$.type')='messageCompleted'
+         AND json_extract(i.payload_json,'$.data.role')='user' ORDER BY i.event_seq LIMIT 1) AS initial_message_id,
+      CASE WHEN json_extract(e.payload_json,'$.type')='waitingForInput'
+           THEN 'waiting_for_input' ELSE 'running' END AS state,
+      NULL AS cancellation_request_id,e.event_seq AS last_event_seq,
+      COALESCE(json_extract(e.payload_json,'$.data.actionId'),
+               json_extract(e.payload_json,'$.data.action.actionId')) AS current_action_id,
+      e.persisted_at AS updated_at
+    FROM fixture_visible e
+    WHERE e.session_id=? AND e.sequence IS NOT NULL
+      AND e.event_seq=(SELECT MAX(x.event_seq) FROM fixture_visible x
+                       WHERE x.session_id=e.session_id AND x.sequence IS NOT NULL)
+      AND json_extract(e.payload_json,'$.type') NOT IN ('turnCompleted','turnFailed')";
 
 pub(crate) async fn load_active_turn(
     transaction: &mut dyn StorageTransaction,

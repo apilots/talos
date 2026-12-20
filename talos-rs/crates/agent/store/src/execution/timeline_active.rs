@@ -11,7 +11,7 @@ pub(super) async fn active(
     generation: i64,
 ) -> TalosResult<Option<String>> {
     let row: Option<(String, i64, i64, bool, Option<String>)> = sqlx::query_as(
-        "SELECT s.active_turn_id,COALESCE(t.legacy_seq,t.event_seq),t.persisted_at,
+        "SELECT s.active_turn_id,t.event_seq,t.persisted_at,
                 COALESCE(json_extract(e.settlement_json,'$.type')='waitingForInput',0),
                 (SELECT a.request_json FROM turn_admissions a
                  WHERE a.session_id=s.session_id AND a.generation=s.generation

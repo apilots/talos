@@ -2,12 +2,28 @@ use super::{database_error, TalosResult};
 use agent_protocol::{SessionTimelineRequest, TimelineImport};
 use sqlx::{QueryBuilder, Sqlite, Transaction};
 
+type PositionRow = (
+    i64,
+    i64,
+    Option<i64>,
+    Option<String>,
+    String,
+    Option<i64>,
+    bool,
+);
+
 pub(super) async fn positions(
     tx: &mut Transaction<'_, Sqlite>,
     request: &SessionTimelineRequest,
 ) -> TalosResult<Vec<TimelineImport>> {
+    if request.turn_ids.len() > 1_000 {
+        return Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "A notice batch cannot exceed 1,000 Turns.",
+        ));
+    }
     let mut query = QueryBuilder::<Sqlite>::new(
-        "SELECT COALESCE(t.legacy_seq,t.event_seq) AS event_seq, t.persisted_at,
+        "SELECT t.event_seq AS event_seq, t.persisted_at,
          t.worker_offset, t.notice_json, t.turn_id, e.sequence,
          COALESCE(json_extract(e.settlement_json,'$.type')='finished',0) AS terminal
          FROM timeline t LEFT JOIN agent_events e ON e.event_offset=t.worker_offset
@@ -18,14 +34,10 @@ pub(super) async fn positions(
         .push(" AND t.generation=")
         .push_bind(request.generation as i64);
     if let Some(after) = request.after {
-        query
-            .push(" AND COALESCE(t.legacy_seq,t.event_seq)>")
-            .push_bind(after);
+        query.push(" AND t.event_seq>").push_bind(after);
     }
     if let Some(through) = request.through {
-        query
-            .push(" AND COALESCE(t.legacy_seq,t.event_seq)<=")
-            .push_bind(through);
+        query.push(" AND t.event_seq<=").push_bind(through);
     }
     if request.terminals_only {
         query.push(" AND json_extract(e.settlement_json,'$.type')='finished'");
@@ -48,7 +60,7 @@ pub(super) async fn positions(
         query.push(" AND t.notice_json IS NOT NULL");
     }
     if request.unadmitted_only {
-        query.push(" AND NOT EXISTS (SELECT 1 FROM timeline a WHERE a.session_id=t.session_id AND a.generation=t.generation AND a.turn_id=t.turn_id AND a.worker_offset IS NOT NULL AND COALESCE(a.legacy_seq,a.event_seq)<=").push_bind(request.high_water.unwrap_or(i64::MAX)).push(")");
+        query.push(" AND NOT EXISTS (SELECT 1 FROM timeline a WHERE a.session_id=t.session_id AND a.generation=t.generation AND a.turn_id=t.turn_id AND a.worker_offset IS NOT NULL AND a.event_seq<=").push_bind(request.high_water.unwrap_or(i64::MAX)).push(")");
     }
     if let Some(after) = request.after_worker_offset {
         query.push(" AND t.worker_offset>").push_bind(after);
@@ -57,26 +69,31 @@ pub(super) async fn positions(
         query.push(" AND t.worker_offset<=").push_bind(through);
     }
     query.push(if request.descending {
-        " ORDER BY COALESCE(t.legacy_seq,t.event_seq) DESC"
+        " ORDER BY t.event_seq DESC"
     } else {
-        " ORDER BY COALESCE(t.legacy_seq,t.event_seq) ASC"
+        " ORDER BY t.event_seq ASC"
     });
+    let limit = i64::from(request.limit.unwrap_or(10_000).min(10_000));
     query
         .push(" LIMIT ")
-        .push_bind(i64::from(request.limit.unwrap_or(10_000).min(10_000)));
-    let rows: Vec<(
-        i64,
-        i64,
-        Option<i64>,
-        Option<String>,
-        String,
-        Option<i64>,
-        bool,
-    )> = query
+        .push_bind(limit + i64::from(request.notices_only));
+    let rows: Vec<PositionRow> = query
         .build_query_as()
         .fetch_all(&mut **tx)
         .await
         .map_err(database_error)?;
+    if request.notices_only {
+        let mut counts = std::collections::HashMap::new();
+        for row in &rows {
+            let count = counts.entry(&row.4).or_insert(0);
+            *count += 1;
+            if *count > 1024 || rows.len() > limit as usize {
+                return Err(talos_error::TalosError::internal(
+                    "The notice history exceeds the supported limit.",
+                ));
+            }
+        }
+    }
     Ok(rows
         .into_iter()
         .map(

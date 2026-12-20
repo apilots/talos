@@ -1,5 +1,9 @@
-use talos_agent_api::{TimelineActiveTurn, TimelineEvent};
-use talos_store::session::{AgentActiveTurnRecord, TimelineEventRecord};
+#[cfg(test)]
+use talos_agent_api::TimelineActiveTurn;
+use talos_agent_api::TimelineEvent;
+#[cfg(test)]
+use talos_store::session::AgentActiveTurnRecord;
+use talos_store::session::TimelineEventRecord;
 
 use super::TimelineEventId;
 
@@ -13,6 +17,7 @@ pub(crate) fn map_timeline_record(record: impl Into<TimelineEventRecord>) -> Tim
     }
 }
 
+#[cfg(test)]
 pub(crate) fn map_timeline_active_turn(record: AgentActiveTurnRecord) -> TimelineActiveTurn {
     TimelineActiveTurn {
         automation_input: None,

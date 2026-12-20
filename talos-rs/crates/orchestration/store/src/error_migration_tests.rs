@@ -1,4 +1,18 @@
-use super::{run_migrations, test_migrations_dir};
+async fn run_legacy_migrations(pool: &sqlx::SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
+    let all = sqlx::migrate::Migrator::new(super::test_migrations_dir())
+        .await
+        .unwrap();
+    let subset = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all.iter()
+                .filter(|migration| migration.version <= 202609060002)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    subset.run(pool).await
+}
 use talos_storage::SqliteStorage;
 
 const VERSION: i64 = 202609060001;
@@ -27,7 +41,7 @@ async fn notice_upgrade_preserves_existing_message_blocks_and_event_positions() 
     ].into_iter().enumerate() {
         insert(&pool, sequence as i64 + 1, &payload.to_string()).await;
     }
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    run_legacy_migrations(&pool).await.unwrap();
     let records: Vec<(i64, String)> =
         sqlx::query_as("SELECT sequence,payload_json FROM agent_events ORDER BY event_seq")
             .fetch_all(&pool)
@@ -66,8 +80,8 @@ async fn notice_upgrade_preserves_existing_message_blocks_and_event_positions() 
 async fn migration_reuses_api_error_preserves_retry_and_runs_once() {
     let pool = legacy_pool(":memory:").await;
     insert(&pool, 1, OLD).await;
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    run_legacy_migrations(&pool).await.unwrap();
+    run_legacy_migrations(&pool).await.unwrap();
     let payload: String = sqlx::query_scalar("SELECT payload_json FROM agent_events")
         .fetch_one(&pool)
         .await
@@ -101,7 +115,7 @@ async fn notice_migration_retains_deleted_cursor_high_water_and_rejects_invalid_
             .execute(&pool)
             .await
             .unwrap();
-        let result = run_migrations(&pool, &test_migrations_dir()).await;
+        let result = run_legacy_migrations(&pool).await;
         assert_eq!(result.is_err(), malformed);
         if malformed {
             let saved: String = sqlx::query_scalar("SELECT payload_json FROM agent_events")
@@ -132,7 +146,7 @@ async fn invalid_legacy_payload_rolls_back_all_rows_and_does_not_mark_version() 
     let pool = legacy_pool(":memory:").await;
     insert(&pool, 1, OLD).await;
     insert(&pool, 2, r#"{"type":"turnFailed","data":{"error":{"code":"unknownCode","message":"failure","retryable":false}}}"#).await;
-    assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
+    assert!(run_legacy_migrations(&pool).await.is_err());
     let payload: String =
         sqlx::query_scalar("SELECT payload_json FROM agent_events WHERE sequence=1")
             .fetch_one(&pool)
@@ -160,7 +174,7 @@ async fn pre_upgrade_sqlite_snapshot_restores_payload_and_migration_ledger() {
         .execute(&pool)
         .await
         .unwrap();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    run_legacy_migrations(&pool).await.unwrap();
     pool.close().await;
     std::fs::copy(&backup, &restored).unwrap();
     let storage = SqliteStorage::new(restored.to_str().unwrap())

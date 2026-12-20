@@ -91,7 +91,7 @@ async fn missing_checkpoint_tail_in_the_same_generation_still_fails() {
     storage
         .inner
         .execute(
-            "DELETE FROM agent_events WHERE session_id = ?",
+            "DELETE FROM fixture_events WHERE session_id = ?",
             &["session-1"],
         )
         .await

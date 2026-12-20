@@ -1,3 +1,4 @@
+mod transfer;
 mod worker_projection;
 pub use worker_projection::{
     WorkerProjectionCommit, WorkerProjectionParams, WorkerSettlementRecord,
@@ -12,10 +13,11 @@ mod types;
 #[cfg(test)]
 mod scope_tests;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use agent_execution::AgentActiveTurnRecord;
 pub use agent_execution::{
-    AgentActiveTurnRecord, AgentEventRecord, AgentExecutionStore, CommandLease, CommandRelease,
-    CommandReservation, IdempotencyRecord, IdempotencyReservation, IdempotentCommand,
-    TimelineEventRecord,
+    AgentEventRecord, AgentExecutionStore, CommandLease, CommandRelease, CommandReservation,
+    IdempotencyRecord, IdempotencyReservation, IdempotentCommand, TimelineEventRecord,
 };
 pub use store::{DatabaseSessionStore, SessionStore};
 pub use types::{

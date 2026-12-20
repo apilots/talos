@@ -31,16 +31,37 @@ impl TimelineEventService {
         request.session_id = binding.id;
         request.agent_id = binding.agent_id;
         request.generation = sessions.product_history_generation(id).await?;
-        worker
-            .session_timeline(
-                agent_protocol::WorkerEnvironmentContext {
-                    user_id: scope.workspace.user_id,
-                    workspace_id: Some(binding.workspace_id),
-                    username: None,
-                },
-                request,
-            )
-            .await
+        let context = agent_protocol::WorkerEnvironmentContext {
+            user_id: scope.workspace.user_id,
+            workspace_id: Some(binding.workspace_id),
+            username: None,
+        };
+        let node = &binding.execution_node_id;
+        while let Some((batch, imports)) = self
+            .execution_store
+            .pending_timeline_batch(id, node, request.generation)
+            .await?
+        {
+            let receipt = worker
+                .session_timeline(
+                    context.clone(),
+                    SessionTimelineRequest {
+                        session_id: id.to_owned(),
+                        agent_id: request.agent_id.clone(),
+                        generation: request.generation,
+                        imports,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            if receipt.generation != request.generation || !receipt.inserted {
+                return Err(expired_cursor_error());
+            }
+            self.execution_store
+                .confirm_timeline_batch(id, node, request.generation, batch)
+                .await?;
+        }
+        worker.session_timeline(context, request).await
     }
 
     pub(super) async fn positions(
@@ -88,6 +109,11 @@ impl TimelineEventService {
         notice: TimelineSystemNotice,
         key: Option<String>,
     ) -> TalosResult<(talos_agent_api::TimelineEvent, bool)> {
+        #[cfg(test)]
+        if self.sessions.is_none() {
+            let record = self.execution_store.append_timeline_notice(notice).await?;
+            return Ok((super::mapping::map_timeline_record(record), true));
+        }
         let request = SessionTimelineRequest {
             notice_key: key,
             notice_json: Some(serde_json::to_string(&notice).map_err(|_| expired_cursor_error())?),

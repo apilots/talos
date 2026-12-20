@@ -41,9 +41,7 @@ impl FileService {
             return Ok(None);
         };
         let Some(session) = history.session_scope(id).await? else {
-            // Embedded legacy Sessions can have only product events. A standalone
-            // catalog without a journal entry still returns an empty page.
-            return Ok(None);
+            return Ok(Some(BTreeSet::new()));
         };
         let mut ids = BTreeSet::new();
         let mut after_cursor = None;

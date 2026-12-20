@@ -42,6 +42,7 @@ impl WorkerExecutionStore {
         }
         let mut reply = SessionTimeline {
             generation: request.generation,
+            inserted: !request.imports.is_empty(),
             ..Default::default()
         };
         for row in &request.imports {
@@ -49,8 +50,8 @@ impl WorkerExecutionStore {
                 return Err(expired());
             }
             if let (Some(offset), Some(sequence)) = (row.worker_offset, row.sequence) {
-                let changed=sqlx::query("UPDATE timeline SET legacy_seq=?1,persisted_at=?2 WHERE session_id=?3 AND generation=?4 AND turn_id=?5 AND worker_offset=?6
-                 AND (legacy_seq IS NULL OR legacy_seq=?1) AND EXISTS(SELECT 1 FROM agent_events WHERE event_offset=?6 AND sequence=?7)")
+                let changed=sqlx::query("UPDATE timeline SET event_seq=?1,persisted_at=?2 WHERE session_id=?3 AND generation=?4 AND turn_id=?5 AND worker_offset=?6
+                 AND (event_seq >= 1125899906842624 OR event_seq=?1) AND EXISTS(SELECT 1 FROM agent_events WHERE event_offset=?6 AND sequence=?7)")
                     .bind(row.event_seq).bind(row.persisted_at).bind(id).bind(generation).bind(&row.turn_id).bind(offset).bind(sequence as i64)
                     .execute(&mut *tx).await.map_err(database_error)?;
                 if changed.rows_affected() != 1 {
@@ -61,9 +62,9 @@ impl WorkerExecutionStore {
                 if notice.identity.session_id != *id || notice.identity.turn_id != row.turn_id {
                     return Err(expired());
                 }
-                let change=sqlx::query("INSERT INTO timeline(session_id,generation,turn_id,legacy_seq,notice_json,persisted_at)
-                    VALUES(?,?,?,?,?,?) ON CONFLICT(session_id,generation,legacy_seq) DO UPDATE SET legacy_seq=excluded.legacy_seq
-                    WHERE timeline.notice_json=excluded.notice_json AND timeline.turn_id=excluded.turn_id")
+                let change=sqlx::query("INSERT INTO timeline(session_id,generation,turn_id,event_seq,notice_json,persisted_at)
+                    VALUES(?,?,?,?,?,?) ON CONFLICT(event_seq) DO UPDATE SET event_seq=excluded.event_seq
+                    WHERE timeline.session_id=excluded.session_id AND timeline.generation=excluded.generation AND timeline.notice_json=excluded.notice_json AND timeline.turn_id=excluded.turn_id")
                     .bind(id).bind(generation).bind(&row.turn_id).bind(row.event_seq).bind(body).bind(row.persisted_at)
                     .execute(&mut *tx).await.map_err(database_error)?;
                 if change.rows_affected() != 1 {
@@ -91,7 +92,7 @@ impl WorkerExecutionStore {
             reply.inserted = seq.is_some();
             let (event_seq,persisted_at,body)=match seq{
               Some((seq,at))=>(seq,at,body.clone()),
-              None=>sqlx::query_as("SELECT coalesce(legacy_seq,event_seq),persisted_at,notice_json FROM timeline WHERE session_id=? AND generation=? AND turn_id=? AND notice_key=?")
+              None=>sqlx::query_as("SELECT event_seq,persisted_at,notice_json FROM timeline WHERE session_id=? AND generation=? AND turn_id=? AND notice_key=?")
                 .bind(id).bind(generation).bind(turn).bind(&request.notice_key)
                 .fetch_optional(&mut *tx).await.map_err(database_error)?.ok_or_else(expired)?
             };
