@@ -8,7 +8,6 @@ mod content;
 pub(super) mod reconciliation;
 pub(super) mod scheduling;
 pub(super) mod types;
-pub(super) mod upgrade;
 mod validation;
 
 use talos_error::{ErrorCode, TalosError, TalosResult};

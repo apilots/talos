@@ -1,5 +1,11 @@
--- Verified keys are staged by the exclusive initializer, inside this transaction.
-CREATE TEMP TABLE IF NOT EXISTS verified_delivery_keys(fifo_seq INTEGER PRIMARY KEY, digest TEXT NOT NULL);
+CREATE TABLE delivery_chains (
+    chain_root_delivery_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    turn_root_key TEXT UNIQUE,
+    visited_json TEXT NOT NULL DEFAULT '[]',
+    hop_count INTEGER NOT NULL DEFAULT 0 CHECK (hop_count >= 0)
+);
+
 ALTER TABLE turn_admissions ADD COLUMN delivery_id TEXT;
 ALTER TABLE turn_admissions ADD COLUMN delivery_key TEXT;
 ALTER TABLE turn_admissions ADD COLUMN delivery_fingerprint TEXT;
@@ -9,48 +15,6 @@ CREATE UNIQUE INDEX native_delivery_id ON turn_admissions(delivery_id) WHERE del
 CREATE UNIQUE INDEX native_delivery_key ON turn_admissions(delivery_key) WHERE delivery_key IS NOT NULL;
 CREATE INDEX native_delivery_root ON turn_admissions(delivery_chain_root) WHERE delivery_chain_root IS NOT NULL;
 
-UPDATE session_deliveries SET request_key = (
-    SELECT digest FROM verified_delivery_keys v WHERE v.fifo_seq = session_deliveries.fifo_seq
-);
-DROP TABLE verified_delivery_keys;
-
--- Preserve cycle checks for descendants even if an earlier target clears history.
--- Consumed confirmation tokens remain guarded by session_tool_approvals.
-UPDATE delivery_chains SET turn_root_key = NULL
-WHERE json_array_length(turn_root_key) = 2 AND json_extract(turn_root_key, '$[0]') = 'explicit-approval';
-ALTER TABLE delivery_chains ADD COLUMN visited_json TEXT NOT NULL DEFAULT '[]';
-UPDATE delivery_chains AS c SET visited_json = (
-    SELECT json_group_array(id) FROM (
-        SELECT target_session_id AS id FROM session_deliveries WHERE chain_root_delivery_id = c.chain_root_delivery_id AND status = 'admitted'
-        UNION SELECT caller_session_id FROM session_deliveries WHERE chain_root_delivery_id = c.chain_root_delivery_id AND status = 'admitted' AND caller_session_id IS NOT NULL
-    )
-);
-
-UPDATE turn_admissions AS a SET (delivery_id, delivery_key, delivery_fingerprint, delivery_chain_root, delivery_metadata) =
-    (SELECT d.delivery_id, d.request_key, d.request_fingerprint, d.chain_root_delivery_id, json_object('fifo_seq', fifo_seq,
-       'requester_kind', requester_kind,
-       'user_id', user_id,
-       'caller_session_id', caller_session_id,
-       'caller_agent_id', caller_agent_id,
-       'caller_generation', caller_generation,
-       'authorized_after_event_seq', authorized_after_event_seq,
-       'parent_delivery_id', parent_delivery_id,
-       'message_id', message_id,
-       'author_json', author_json,
-       'forward_source_session_id', forward_source_session_id,
-       'forward_source_turn_id', forward_source_turn_id,
-       'forward_source_generation', forward_source_generation)
-     FROM session_deliveries d
-     WHERE d.target_session_id = a.session_id AND d.target_generation = a.generation
-       AND d.admitted_turn_id = a.turn_id AND d.delivery_id = json_extract(a.request_json, '$.params.delivery_input'))
-WHERE json_extract(a.request_json, '$.params.delivery_input') IS NOT NULL AND input_id NOT LIKE 'fork-history:%';
-
-
-DROP INDEX session_deliveries_target_fifo;
-DROP INDEX session_deliveries_chain_root;
-DROP INDEX session_deliveries_prepared_turn;
-DROP INDEX session_deliveries_prepared_command;
-ALTER TABLE session_deliveries RENAME TO legacy_deliveries;
 CREATE TABLE session_deliveries (
     fifo_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     delivery_id TEXT NOT NULL UNIQUE,
@@ -120,8 +84,6 @@ CREATE INDEX session_deliveries_target_fifo
 CREATE INDEX session_deliveries_chain_root
     ON session_deliveries(chain_root_delivery_id, fifo_seq);
 
-
-
 CREATE UNIQUE INDEX session_deliveries_prepared_turn
     ON session_deliveries(target_session_id, target_generation, prepared_turn_id)
     WHERE prepared_turn_id IS NOT NULL;
@@ -129,27 +91,6 @@ CREATE UNIQUE INDEX session_deliveries_prepared_turn
 CREATE UNIQUE INDEX session_deliveries_prepared_command
     ON session_deliveries(target_session_id, target_generation, prepared_command_key)
     WHERE prepared_command_key IS NOT NULL;
-
-INSERT INTO session_deliveries (fifo_seq, delivery_id, request_key, request_fingerprint,
-       requester_kind, user_id, client_request_id, caller_session_id,
-       caller_turn_id, caller_agent_id, caller_call_id, caller_generation,
-       target_session_id, target_generation, authorized_after_event_seq, chain_root_delivery_id,
-       parent_delivery_id, input_kind, message_id, author_json,
-       message_text, forward_source_session_id, forward_source_turn_id, forward_source_generation,
-       prepared_command_key, prepared_request_id, prepared_turn_id, prepared_input_id,
-       prepared_context_json, prepared_at, submission_state, created_at)
-SELECT fifo_seq, delivery_id, request_key, request_fingerprint,
-       requester_kind, user_id, client_request_id, caller_session_id,
-       caller_turn_id, caller_agent_id, caller_call_id, caller_generation,
-       target_session_id, target_generation, authorized_after_event_seq, chain_root_delivery_id,
-       parent_delivery_id, input_kind, message_id, author_json,
-       message_text, forward_source_session_id, forward_source_turn_id, forward_source_generation,
-       prepared_command_key, prepared_request_id, prepared_turn_id, prepared_input_id,
-       prepared_context_json, prepared_at, submission_state, created_at FROM legacy_deliveries WHERE status = 'pending';
-UPDATE sqlite_sequence SET seq = (SELECT seq FROM sqlite_sequence WHERE name = 'legacy_deliveries')
-WHERE name = 'session_deliveries' AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='legacy_deliveries');
-UPDATE legacy_deliveries SET parent_delivery_id = NULL;
-DROP TABLE legacy_deliveries;
 
 CREATE VIEW delivery_metadata_source AS SELECT fifo_seq, delivery_id, request_key, request_fingerprint, chain_root_delivery_id,
        json_object('fifo_seq', fifo_seq,
@@ -200,5 +141,18 @@ BEGIN
     WHERE chain_root_delivery_id = OLD.delivery_chain_root AND turn_root_key IS NULL
       AND NOT EXISTS (SELECT 1 FROM live_deliveries WHERE chain_root_delivery_id = OLD.delivery_chain_root);
 END;
-DELETE FROM delivery_chains WHERE turn_root_key IS NULL
-  AND NOT EXISTS (SELECT 1 FROM live_deliveries WHERE chain_root_delivery_id = delivery_chains.chain_root_delivery_id);
+
+CREATE TABLE session_tool_approvals (
+    request_key TEXT PRIMARY KEY,
+    token TEXT NOT NULL UNIQUE,
+    binding_json TEXT NOT NULL,
+    consumed_delivery_id TEXT
+);
+
+CREATE TABLE session_delivery_policy (
+    session_id TEXT PRIMARY KEY,
+    generation INTEGER,
+    binding_json TEXT,
+    context_json TEXT,
+    origin TEXT NOT NULL DEFAULT 'product' CHECK (origin IN ('product', 'localFallback'))
+);
