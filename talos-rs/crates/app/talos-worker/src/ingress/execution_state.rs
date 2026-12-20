@@ -116,13 +116,28 @@ impl WorkerExecution {
         .map_err(|err| TalosError::internal_with_source("Recover interrupted Worker Turn.", err))?
     }
 
+    // The execution marker survives restarts. Preserve its trusted peer so
+    // a client can still enqueue or interrupt during an autonomous delivery.
+    pub(crate) fn delivery_coordinator(
+        &self,
+        auth: &NodeAuth,
+        session: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<Option<String>> {
+        if let Ok(binding) = self.session_gate.active_binding(&session.session_id) {
+            self.check_session_binding(auth, session, &binding)?;
+            return Ok(Some(binding.peer.clone()));
+        }
+        Ok(self.session_gate.read(session)?.coordinator_id)
+    }
+
     pub(crate) async fn reserve_binding_update(
         &self,
         session: &agent_protocol::AgentSessionContext,
         peer: &str,
-    ) -> TalosResult<impl Send> {
+    ) -> TalosResult<(impl Send, talos_types::SessionHistoryCursor)> {
         let cursor = self.durable_state(session).await?.into_idle_cursor()?;
-        self.session_gate.maintenance(session, peer, &cursor)
+        let reservation = self.session_gate.maintenance(session, peer, &cursor)?;
+        Ok((reservation, cursor))
     }
 
     pub(super) async fn maintain_session(
@@ -325,6 +340,11 @@ impl AgentHarness for LocalAgentHarness {
         use agent_protocol::DeliveryScope;
         Box::pin(async move {
             let scope = match scope {
+                DeliveryScope::Saved(session)
+                    if matches!(command, agent_protocol::DeliveryCommand::InvalidatePolicy) =>
+                {
+                    DeliveryScope::Saved(self.management_session(session)?)
+                }
                 DeliveryScope::Saved(session) => DeliveryScope::Saved(self.session(session)?),
                 DeliveryScope::Prepared(mut context) => {
                     context.session = self.session(context.session)?;

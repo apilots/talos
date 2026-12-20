@@ -774,13 +774,7 @@ async fn delivery_input_projects_internal_identity_separately_and_rejects_misuse
     // Binding an automation origin onto an active delivery Turn fails with Conflict.
     let automation = DatabaseAutomationStore::new(s.storage.clone());
     assert!(automation
-        .bind_origin(
-            &delivery_turn,
-            &talos_types::AutomationTurnOrigin::Goal {
-                goal_id: "goal-1".into(),
-                objective_revision: 1,
-            },
-        )
+        .create_goal(&test_goal("goal-1", "test", None), Some(&delivery_turn))
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));

@@ -28,7 +28,8 @@ impl WorkerExecution {
         let account = self.authorize_queue(auth, session)?;
         if owner.trim().is_empty()
             || account.as_deref().is_some_and(|user| user != owner)
-            || self.management_agents.is_some()
+            || (self.management_agents.is_some()
+                && !matches!(command, DeliveryCommand::InvalidatePolicy))
         {
             return Err(TalosError::authorization_denied());
         }
@@ -40,6 +41,27 @@ impl WorkerExecution {
         })?;
         let mut reply = DeliveryReply::default();
         match (&scope, command) {
+            (DeliveryScope::Saved(session), DeliveryCommand::InvalidatePolicy) => {
+                let _mutation = self.automation_mutations.write().await;
+                let _priority = self.lock_queue_priority(&session.session_id).await;
+                let _ownership = self.session_owner().pin(&session.session_id)?;
+                self.authorize_queue(auth, session)?;
+                let _reservation = self.reserve_binding_update(session, peer).await?;
+                if let Some(saved) = store.session_scope(&session.session_id).await? {
+                    if saved.agent_id != session.agent_id
+                        || saved.workspace != session.workspace
+                        || session
+                            .definition
+                            .as_ref()
+                            .is_some_and(|definition| Some(definition) != saved.definition.as_ref())
+                    {
+                        return Err(TalosError::authorization_denied());
+                    }
+                    store
+                        .invalidate_delivery_policy(&session.session_id)
+                        .await?;
+                }
+            }
             (DeliveryScope::Saved(_), DeliveryCommand::Replay(request))
                 if request.session_id == session.session_id =>
             {
@@ -57,15 +79,26 @@ impl WorkerExecution {
             {
                 let _policy = self.automation_mutations.read().await;
                 let _ownership = self.session_owner().pin(&session.session_id)?;
+                let request = client_request(owner, request);
+                if store
+                    .delivery_policy_invalidated(&session.session_id)
+                    .await?
+                {
+                    // Replay is read-only. A retry cannot republish a superseded policy.
+                    let receipt = store.replay_delivery(&request).await?.ok_or_else(|| {
+                        TalosError::new(
+                            ErrorCode::ServiceUnavailable,
+                            "Session settings need to be refreshed before delivery.",
+                        )
+                    })?;
+                    reply.receipt = Some(receipt_to_send_response(receipt));
+                    return Ok(reply);
+                }
                 let binding = self.automation_binding(auth, (**context).clone(), peer)?;
                 let mut policy = binding.context().clone();
                 policy.history_cursor = context.history_cursor.clone();
                 let receipt = store
-                    .reserve_delivery_with_policy(
-                        &client_request(owner, request),
-                        self.delivery_limits(),
-                        Some(&policy),
-                    )
+                    .reserve_delivery_with_policy(&request, self.delivery_limits(), Some(&policy))
                     .await?;
                 if matches!(receipt.status, WorkerDeliveryReceiptStatus::Pending) {
                     self.notify_session_idle(&receipt.target_session_id);

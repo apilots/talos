@@ -168,7 +168,7 @@ message SessionDeliveryRequest {
 }
 message SessionDeliveryResponse { oneof result { DeliveryReply reply = 1; Failure failure = 2; } }
 message DeliveryCommand {
-  oneof command { SessionSendRequest replay = 1; SessionSendRequest reserve = 2; DeliveryAttributionPage attribution = 3; }
+  oneof command { SessionSendRequest replay = 1; SessionSendRequest reserve = 2; DeliveryAttributionPage attribution = 3; Empty invalidate_policy = 4; }
 }
 message SessionSendRequest { string client_request_id = 1; string session_id = 2; SessionSendInput input = 3; }
 message SessionSendResponse { string delivery_id = 1; string message_id = 2; SessionDeliveryStatus status = 3; }

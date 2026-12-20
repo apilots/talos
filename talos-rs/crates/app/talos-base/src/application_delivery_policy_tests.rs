@@ -379,6 +379,47 @@ async fn session_send_execution_settings_follow_patch_queue_reset_and_clear() {
         )
         .await
         .unwrap();
+    // Simulate losing RefreshBinding after a successful settings commit. A pin
+    // cannot remove the fence, but retrying the same reset must repair it.
+    let store = runtime.worker.as_ref().unwrap().execution_store();
+    store
+        .invalidate_delivery_policy("policy-target")
+        .await
+        .unwrap();
+    runtime
+        .service
+        .patch_session(
+            &actor,
+            "policy-target",
+            SessionPatch {
+                pinned: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .delivery_policy_invalidated("policy-target")
+        .await
+        .unwrap());
+    runtime
+        .service
+        .patch_session(
+            &actor,
+            "policy-target",
+            SessionPatch {
+                reset_permission_mode: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!store
+        .delivery_policy_invalidated("policy-target")
+        .await
+        .unwrap());
+    assert_eq!(context(&runtime, 0).await.permission_mode, None);
+    drop(store);
     let reset = runtime
         .gateway
         .send_session_message(&actor, send_request("reset"))

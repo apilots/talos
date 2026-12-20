@@ -319,11 +319,19 @@ async fn clear_carries_local_delivery_context_but_never_revives_invalidated_poli
             .unwrap(),
         Some(before)
     );
+    assert!(!store
+        .delivery_policy_invalidated("clear-target")
+        .await
+        .unwrap());
     store
         .invalidate_delivery_policy("clear-target")
         .await
         .unwrap();
     store.clear(&target, 2).await.unwrap();
+    assert!(store
+        .delivery_policy_invalidated("clear-target")
+        .await
+        .unwrap());
     assert!(store
         .published_delivery_policy("clear-target", 3)
         .await

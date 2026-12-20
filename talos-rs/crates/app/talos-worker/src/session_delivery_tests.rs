@@ -341,6 +341,7 @@ async fn finish_seeded_turn(
                 metrics: AgentRunMetrics::default(),
             },
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),

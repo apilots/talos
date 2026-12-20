@@ -183,7 +183,7 @@ impl SessionDeliveryDrainState {
             .remove(session_id);
     }
 
-    fn record_backoff(&self, session_id: &str, now: Instant) {
+    fn record_backoff(&self, session_id: &str) {
         let mut state = self
             .scheduler
             .lock()
@@ -196,7 +196,7 @@ impl SessionDeliveryDrainState {
             session_id.to_owned(),
             SessionBackoff {
                 delay: next_delay,
-                next_attempt: now + next_delay,
+                next_attempt: Instant::now() + next_delay,
             },
         );
     }
@@ -486,11 +486,11 @@ pub(super) async fn drain_pending_deliveries_inner(
                     delivery_drain.notify_session_ready(&session_id);
                 }
                 WorkerDeliveryReceiptStatus::Pending => {
-                    delivery_drain.record_backoff(&session_id, now);
+                    delivery_drain.record_backoff(&session_id);
                 }
             },
             Err(error) => {
-                delivery_drain.record_backoff(&session_id, now);
+                delivery_drain.record_backoff(&session_id);
                 if !is_expected_drain_deferral(&error) {
                     talos_logging::report_error(&error);
                 }

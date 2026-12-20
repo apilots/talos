@@ -652,6 +652,7 @@ async fn harness_dream_memory_omits_delivery_turns_while_advancing_coverage() {
                 }],
                 &done_ckpt,
                 Some(AgentExecutionSettlement::Finished {
+                    missing_registration: None,
                     memory_usage: vec![],
                     metrics: Default::default(),
                 }),

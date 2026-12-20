@@ -118,7 +118,7 @@ async fn start_next_queued(
     Ok(reply.started.expect("queue admission receipt"))
 }
 
-async fn test_service(
+pub(super) async fn test_service(
     agent_execution: Arc<RecordingAgentExecution>,
 ) -> (
     TurnService,

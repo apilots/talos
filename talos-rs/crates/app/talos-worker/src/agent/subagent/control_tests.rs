@@ -54,6 +54,7 @@ async fn running_parent(
     let host = Arc::new(WorkerRpcHost {
         execution,
         resources: None,
+        local_coordinator_id: uuid::Uuid::new_v4().to_string(),
         binder: Arc::new(|_, _, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         finished: CancellationToken::new(),
     });

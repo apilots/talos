@@ -438,6 +438,19 @@ impl WorkerExecution {
     ) -> Preflight<AgentRunExecution> {
         let owned = self.own_run(auth, &params.context)?;
         if let Some(binding) = binding {
+            if let Some(store) = &self.execution_store {
+                // A configuration change durably fences queued and automatic starts
+                // until the Worker receives the refreshed, resolved Session policy.
+                if store
+                    .delivery_policy_invalidated(&params.context.session.session_id)
+                    .await?
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Session settings are awaiting refresh.",
+                    ));
+                }
+            }
             if binding.owner.as_deref() != owned.lease.account() {
                 return Err(unauthenticated());
             }

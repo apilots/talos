@@ -300,6 +300,7 @@ impl DeliveryAdmissionRuntime {
         let attempt = async {
             if host
                 .execution
+                .message_queue
                 .has_user_priority(&target_binding.session_id)?
             {
                 return Err(TalosError::new(
@@ -307,11 +308,16 @@ impl DeliveryAdmissionRuntime {
                     "Queued User input has priority.",
                 ));
             }
+            let coordinator = host
+                .execution
+                .delivery_coordinator(&auth, &target_binding)?;
             host.execution
                 .admit_worker_start(
                     &auth,
                     run_params,
-                    host.local_coordinator_id(),
+                    coordinator
+                        .as_deref()
+                        .unwrap_or_else(|| host.local_coordinator_id()),
                     None,
                     |auth, session| binder(auth, session),
                 )

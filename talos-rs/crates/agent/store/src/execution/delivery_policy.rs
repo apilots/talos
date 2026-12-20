@@ -19,6 +19,18 @@ impl WorkerExecutionStore {
         Ok(())
     }
 
+    /// An explicit invalidation fences automatic execution until a fresh binding is published.
+    pub async fn delivery_policy_invalidated(&self, session_id: &str) -> TalosResult<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM session_delivery_policy
+                           WHERE session_id = ? AND generation IS NULL)",
+        )
+        .bind(session_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)
+    }
+
     /// Publish a trusted configuration only for the currently bound execution generation.
     pub async fn publish_delivery_policy(&self, context: &AgentContext) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;

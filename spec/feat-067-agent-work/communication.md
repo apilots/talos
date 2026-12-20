@@ -110,7 +110,15 @@ Serialize the final choice with Worker admission. Recheck local priority after a
 
 Use the Worker’s authoritative queue, policy, ownership and Session lifecycle directly. Apply cancellation, clear, deletion and revocation at that boundary. Remove product queue markers, mirrored priority or policy state and callback-based coordination. Preserve durable authorization evidence, generation checks and fences for uncertain attempts.
 
+### Settings changes and retry
+
+Before committing a change to execution settings, invalidate the idle Session’s policy on its Worker. Refresh the binding from committed settings. A permission-only change can still be saved when the recorded checkout is missing. Failed writes, a missing checkout, a restart or a pin-only patch must never restore stale permissions. Keep automatic execution blocked until a trusted refresh succeeds. Repeating a settings patch can repair a lost refresh.
+
+While invalidated, an authorized client retry may read an existing pending or admitted receipt. It cannot publish settings or enqueue a new delivery. Return `ServiceUnavailable` for a new send until refresh. After refresh, apply the usual replay, rejection and clear rules.
+
 ### Input attribution
+
+For opted-in history only, group delivery IDs from the page into batches of at most 128 (`DELIVERY_ATTRIBUTION_PAGE`). Route each batch to the selected Worker under the authenticated account and saved Session scope. Match results by delivery ID. The Worker checks local ownership and primary Session identity. The Server rechecks access and generations for the original target and referenced sources before disclosure. Missing evidence never authorizes disclosure.
 
 Keep [`AutomationInputOrigin`](../../talos-rs/crates/common/types/src/automation.rs) exclusive to Goal and Loop. Carry the delivery ID in optional `delivery_input` through [`AgentRunParams`](../../talos-rs/crates/common/agent-protocol/src/run.rs), Worker `turn_admissions`, `AgentCommittedEvent` and [projection and rebuild](../../talos-rs/crates/orchestration/store/src/session/worker_projection_rebuild.rs). Omit absent fields from serialization and default them to absent on read. Reject dual origins. In `session/history`, clients opt in with `includeDeliveryInput: true` to resolve the ID into `SessionHistoryTurn.deliveryInput` with `deliveryId` and the [authorized attribution](events.md#same-result-different-requests). The flag defaults to false and is omitted by legacy requests; without it, omit `deliveryInput` and skip attribution lookup so strict older history readers can decode the whole page. For forwarded attribution, recheck the immediate source and the original author source, including their recorded generations. If either is inaccessible or cleared, omit the original message ID, author and source Turn while preserving the independent trigger and delivery ID. Fork or imported attribution also requires the original target to remain authorized; unverifiable attribution exposes only the delivery ID. Resolve work records only in the product projection. A User message role grants no authority.
 

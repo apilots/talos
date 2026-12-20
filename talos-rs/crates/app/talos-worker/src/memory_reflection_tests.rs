@@ -492,6 +492,7 @@ async fn reflection_skips_delivery_attributed_turns() {
                 metrics: Default::default(),
             },
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

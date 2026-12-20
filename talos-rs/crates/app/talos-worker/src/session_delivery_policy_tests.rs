@@ -17,7 +17,7 @@ async fn configured_worker_exercises_resolver_sentinel_and_unconfigured_normal_p
     let normal_err = run_ordinary_harness_turn_result(&unconf, &target_unconf, "t-fail-1", "hi")
         .await
         .expect_err("unconfigured local_harness must fail closed");
-    assert!(normal_err.is_code(ErrorCode::ServiceUnavailable));
+    assert!(normal_err.is_code(ErrorCode::PermissionDenied));
 
     let d_unconf = unconf
         .execution_store()
@@ -60,7 +60,7 @@ async fn configured_worker_exercises_resolver_sentinel_and_unconfigured_normal_p
         run_ordinary_harness_turn_result(&unconf, &target_unconf, "t-fail-2", "hi")
             .await
             .expect_err("normal unconfigured local_harness must remain closed after delivery");
-    assert!(normal_err_after.is_code(ErrorCode::ServiceUnavailable));
+    assert!(normal_err_after.is_code(ErrorCode::PermissionDenied));
     assert_eq!(llm.call_count(), 1);
     unconf.shutdown().await.unwrap();
 

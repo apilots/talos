@@ -297,6 +297,12 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
+        // Another writer may have committed a permission change while we waited.
+        let node = session.execution_node_id;
+        let session = self.access.load_session(actor, session_id).await?;
+        if session.execution_node_id != node {
+            return Err(TalosError::authorization_denied());
+        }
         self.turns.preflight_projected_turn(&session).await?;
         let updated = self.access.patch_session(session, patch).await?;
         self.session_for_client(actor, self.sessions.session_info(&updated).await?)

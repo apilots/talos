@@ -111,6 +111,7 @@ async fn seed_run(
                 vec![done],
                 &done_checkpoint,
                 Some(AgentExecutionSettlement::Finished {
+                    missing_registration: None,
                     memory_usage: vec![],
                     metrics: AgentRunMetrics::default(),
                 }),
@@ -625,6 +626,7 @@ async fn real_store_and_tool_wiring_isolate_scope_cursors_and_preserve_lifecycle
                 metrics: AgentRunMetrics::default(),
             },
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),

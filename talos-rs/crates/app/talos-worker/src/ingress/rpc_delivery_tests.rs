@@ -29,6 +29,17 @@ async fn tls_session_delivery_binds_receipts_and_batch_attribution_to_the_owner(
     .await;
     let remote = server.client(auth()).await;
     let mut forged = run_params(AgentTurnRef::new("session-1", "forged"), "forged-delivery");
+    forged.input.blocks = vec![talos_agent_api::AgentMessageBlock {
+        block_id: "forged".into(),
+        status: talos_agent_api::AgentMessageBlockStatus::Completed,
+        content: talos_agent_api::AgentMessageBlockContent::UserContent(
+            talos_types::AgentUserContent::Text {
+                text: "forged".into(),
+            },
+        ),
+        started_at: 1,
+        completed_at: Some(1),
+    }];
     forged.delivery_input = Some("forged-delivery".into());
     expect_start_error(
         &remote,

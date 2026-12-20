@@ -705,9 +705,20 @@ impl SessionService {
         }
         let changed =
             previous.conf != record.conf || previous.current_directory != record.current_directory;
-        if changed {
-            self.refresh_worker_binding(&record).await?;
-        }
+        let binding = if changed {
+            self.prepare_binding_update(&record, &previous).await?
+        } else if patch.reset_permission_mode
+            || patch.current_directory.is_some()
+            || patch.conf.is_some()
+        {
+            // A retry can repair a lost RefreshBinding after the product commit.
+            Some(
+                self.build_prepared_agent_context(&record, AgentTurnRef::new(&record.id, ""), None)
+                    .await?,
+            )
+        } else {
+            None
+        };
         let last_activity = chrono::Utc::now()
             .timestamp_millis()
             .try_into()
@@ -724,12 +735,52 @@ impl SessionService {
                 last_activity,
             })
             .await;
-        if changed && !matches!(result, Ok(Some(_))) {
-            if let Err(error) = self.refresh_worker_binding(&previous).await {
-                talos_logging::report_error(&error);
-            }
+        if let (Ok(Some(_)), Some(context)) = (&result, binding) {
+            self.coordinator
+                .session_harness(&context.session)
+                .await?
+                .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
+                .await?;
         }
         result
+    }
+
+    async fn prepare_binding_update(
+        &self,
+        record: &SessionRecord,
+        previous: &SessionRecord,
+    ) -> TalosResult<Option<AgentContext>> {
+        let context = match self
+            .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
+            .await
+        {
+            Ok(context) => Some(context),
+            // Preserve permission changes if the saved checkout disappeared. Without
+            // a replacement binding, autonomous execution stays durably disabled.
+            Err(error)
+                if error.is_code(talos_error::ErrorCode::ResourceNotFound)
+                    && record.conf.user_permission_mode != previous.conf.user_permission_mode
+                    && record.conf.model_selection == previous.conf.model_selection
+                    && record.current_directory == previous.current_directory
+                    && self.worker_worktree_snapshot(record).await?.is_some() =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        let scope = match &context {
+            Some(context) => context.session.clone(),
+            None => self.build_agent_session_context(record).await?,
+        };
+        // The Worker rejects busy Sessions and disables autonomous execution before
+        // the product commit. A failed write cannot restore stale permissions.
+        self.delivery_command(
+            agent_protocol::DeliveryScope::Saved(scope),
+            &record.user_id,
+            agent_protocol::DeliveryCommand::InvalidatePolicy,
+        )
+        .await?;
+        Ok(context)
     }
 
     pub(crate) async fn delivery_command(
@@ -743,20 +794,6 @@ impl SessionService {
             .await?
             .session_delivery(scope, owner.to_owned(), command)
             .await
-    }
-
-    async fn refresh_worker_binding(&self, record: &SessionRecord) -> TalosResult<()> {
-        // Worker checks the actual idle boundary before changing the policy
-        // retained by queued messages and autonomous Turns.
-        let context = self
-            .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
-            .await?;
-        self.coordinator
-            .session_harness(&context.session)
-            .await?
-            .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
-            .await?;
-        Ok(())
     }
 }
 

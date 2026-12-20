@@ -70,7 +70,7 @@ impl MockLlmServer {
                             calls.fetch_add(1, Ordering::SeqCst);
                             let streaming = body.get("stream").and_then(|v| v.as_bool()) == Some(true);
                             if hold_next.swap(false, Ordering::SeqCst) {
-                                held_reached.notify_waiters();
+                                held_reached.notify_one();
                                 release.notified().await;
                             }
                             if streaming {
@@ -301,6 +301,7 @@ async fn seed_idle_session(store: &WorkerExecutionStore, ctx: &AgentSessionConte
                 metrics: AgentRunMetrics::default(),
             },
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),
@@ -358,6 +359,15 @@ async fn wait_for_receipt(
 
 #[tokio::test]
 async fn busy_session_drains_fifo_automatically_on_idle_without_automation() {
+    exercise_busy_fifo(false).await;
+}
+
+#[tokio::test]
+async fn user_queued_after_delivery_runs_first_on_idle() {
+    exercise_busy_fifo(true).await;
+}
+
+async fn exercise_busy_fifo(with_user: bool) {
     let home = tempfile::tempdir().unwrap();
     let mock = MockLlmServer::start().await;
     let (worker, template) = build_worker(home.path(), &mock.endpoint).await;
@@ -393,29 +403,28 @@ async fn busy_session_drains_fifo_automatically_on_idle_without_automation() {
         created_at: 10,
         completed_at: Some(10),
     };
+    let context = AgentContext {
+        tree_identity: SessionTreeIdentity::Primary,
+        history_cursor: None,
+        session: target.clone(),
+        turn_id: "t-busy".into(),
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model: None,
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "mock-llm".into(),
+            id: "mock-model".into(),
+        }),
+        permission_mode: None,
+    };
     let exec = harness
         .start(AgentRunParams {
             subagent_limit: None,
             command: None,
             automation_origin: None,
             delivery_input: None,
-            context: AgentContext {
-                tree_identity: SessionTreeIdentity::Primary,
-                history_cursor: None,
-                session: target.clone(),
-                turn_id: "t-busy".into(),
-                project_id: None,
-                working_directory: None,
-                environment: None,
-                model: None,
-                model_selection: talos_types::ModelSelection::without_reasoning(
-                    talos_types::ModelRef {
-                        provider: "mock-llm".into(),
-                        id: "mock-model".into(),
-                    },
-                ),
-                permission_mode: None,
-            },
+            context: context.clone(),
             input: busy_msg,
             intent: AgentRunIntent::Start,
         })
@@ -443,10 +452,48 @@ async fn busy_session_drains_fifo_automatically_on_idle_without_automation() {
         WorkerDeliveryReceiptStatus::Pending
     );
 
+    if with_user {
+        let reply = harness
+            .message_queue(
+                context,
+                agent_protocol::QueueCommand::Add(talos_types::AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "user before delivery".into(),
+                    }],
+                }),
+            )
+            .await
+            .unwrap();
+        assert!(reply.started.is_none());
+        assert_eq!(reply.queue.messages.len(), 1);
+        mock.hold_next.store(true, Ordering::SeqCst);
+    }
+
     // Release the busy Turn -> WorkerExecution idle hook wakes drain automatically!
-    mock.release.notify_waiters();
+    mock.release.notify_one();
     let _ = exec.settlement.recv().await;
 
+    if with_user {
+        tokio::time::timeout(Duration::from_secs(10), mock.held_reached.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            worker
+                .execution_store
+                .delivery_receipt(&d1.delivery_id, "alice")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorkerDeliveryReceiptStatus::Pending
+        );
+        assert!(!host
+            .execution
+            .message_queue
+            .has_user_priority("busy-fifo")
+            .unwrap());
+        mock.release.notify_one();
+    }
     let s1 = wait_for_receipt(&worker.execution_store, &d1.delivery_id, |s| {
         matches!(s, WorkerDeliveryReceiptStatus::Admitted { .. })
     })
@@ -457,13 +504,14 @@ async fn busy_session_drains_fifo_automatically_on_idle_without_automation() {
     .await;
     assert!(matches!(s1, WorkerDeliveryReceiptStatus::Admitted { .. }));
     assert!(matches!(s2, WorkerDeliveryReceiptStatus::Admitted { .. }));
+    let expected_calls = 3 + usize::from(with_user);
     for _ in 0..100 {
-        if mock.calls.load(Ordering::SeqCst) == 3 {
+        if mock.calls.load(Ordering::SeqCst) == expected_calls {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(mock.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(mock.calls.load(Ordering::SeqCst), expected_calls);
 
     worker.shutdown().await.unwrap();
 }
@@ -628,6 +676,7 @@ async fn cancelled_and_cleared_heads_settle_rejected_and_stopping_blocks_new_adm
                 metrics: AgentRunMetrics::default(),
             },
             Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),

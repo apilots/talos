@@ -97,17 +97,8 @@ impl WorkerExecution {
             .clone()
     }
 
-    pub(crate) fn has_user_priority(&self, id: &str) -> TalosResult<bool> {
-        Ok(self
-            .message_queue
-            .list(id)?
-            .messages
-            .iter()
-            .any(|message| message.source == talos_types::QueuedMessageSource::User))
-    }
-
     fn release_user_priority(&self, id: &str, pending: &mut Pending) -> TalosResult<()> {
-        if pending.user_lease.is_some() && !self.has_user_priority(id)? {
+        if pending.user_lease.is_some() && !self.message_queue.has_user_priority(id)? {
             pending.user_lease = None;
             self.notify_session_idle(id);
         }
@@ -173,7 +164,7 @@ impl WorkerExecution {
                 let mut started = None;
                 if !matches!(command, QueueCommand::List | QueueCommand::Watch(_)) {
                     let _ownership = worker.session_owner().pin(&id)?;
-                    let _reservation = if refresh {
+                    let reservation = if refresh {
                         Some(
                             worker
                                 .reserve_binding_update(&context.session, &peer)
@@ -183,17 +174,17 @@ impl WorkerExecution {
                         None
                     };
                     let binding = worker.bind_session(&auth, context.clone(), &peer)?;
-                    if refresh {
+                    if let Some((_, cursor)) = &reservation {
                         worker.refresh_automation_context(&binding).await?;
                         if let Some(store) = &worker.execution_store {
-                            if let Some(current) =
-                                store.execution_state(&binding.context().session).await?
-                            {
+                            if store.session_scope(&id).await?.is_some() {
                                 let mut policy = binding.context().clone();
-                                policy.history_cursor = context
-                                    .history_cursor
-                                    .clone()
-                                    .or(Some(current.history_cursor));
+                                policy.history_cursor = Some(
+                                    context
+                                        .history_cursor
+                                        .clone()
+                                        .unwrap_or_else(|| cursor.clone()),
+                                );
                                 store.publish_delivery_policy(&policy).await?;
                                 worker.notify_session_idle(&id);
                             }
@@ -456,7 +447,8 @@ impl WorkerExecution {
         // A User message or a durable delivery may have arrived while the Skill loaded.
         // Release the occurrence without stopping this Loop or losing its identity.
         let ready: TalosResult<bool> = async {
-            Ok(!self.has_user_priority(id)? && policy.can_dispatch_automation(id, &object).await?)
+            Ok(!self.message_queue.has_user_priority(id)?
+                && policy.can_dispatch_automation(id, &object).await?)
         }
         .await;
         if !matches!(ready, Ok(true)) {

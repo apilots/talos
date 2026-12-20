@@ -17,6 +17,7 @@ impl DeliveryScope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeliveryCommand {
+    InvalidatePolicy,
     Replay(SessionSendRequest),
     Reserve(SessionSendRequest),
     Attribution { delivery_ids: Vec<String> },

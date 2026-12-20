@@ -17,7 +17,7 @@ pub(crate) struct WorkerBoundary {
 /// Local and remote entries share one execution owner and its resource ports.
 pub struct WorkerRpcHost {
     pub(crate) execution: WorkerExecution,
-    local_coordinator_id: String,
+    pub(crate) local_coordinator_id: String,
     pub(crate) binder: AgentInvocationResourceBinder,
     pub(crate) resources: Option<crate::resource_binding::ResourceBindings>,
     pub(crate) finished: CancellationToken,

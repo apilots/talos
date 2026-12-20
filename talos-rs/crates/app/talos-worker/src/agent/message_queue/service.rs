@@ -125,6 +125,17 @@ impl SessionMessageQueueService {
         .ok_or_else(|| TalosError::internal("create queue access returned no session queue"))
     }
 
+    // Insertion and reorder keep every User message ahead of automatic work.
+    pub(crate) fn has_user_priority(&self, session_id: &str) -> TalosResult<bool> {
+        Ok(self
+            .with_queue(session_id, QueueAccess::Existing, |queue| {
+                Ok(queue.messages.front().is_some_and(|message| {
+                    message.source == talos_types::QueuedMessageSource::User
+                }))
+            })?
+            .unwrap_or(false))
+    }
+
     pub fn list(&self, session_id: &str) -> TalosResult<MessageQueue> {
         Ok(self
             .with_queue(session_id, QueueAccess::Existing, |queue| {
