@@ -31,8 +31,21 @@ pub(super) async fn import(
                 .bind(number(data,"ready")?).bind(id).execute(&mut **tx).await.map_err(database_error)?;
         }
         "memory" => {
+            // The old cursor identifies a public event. Translate only after
+            // the matching generation's timeline batches have committed.
+            let offset: i64 = sqlx::query_scalar(
+                "SELECT worker_offset FROM timeline
+                 WHERE session_id=? AND generation=? AND event_seq=? AND worker_offset IS NOT NULL",
+            )
+            .bind(id)
+            .bind(generation)
+            .bind(number(data, "memory")?)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(database_error)?
+            .ok_or_else(invalid)?;
             sqlx::query("UPDATE sessions SET memory_processed_until=MAX(memory_processed_until,?) WHERE session_id=?")
-                .bind(number(data,"memory")?).bind(id).execute(&mut **tx).await.map_err(database_error)?;
+                .bind(offset).bind(id).execute(&mut **tx).await.map_err(database_error)?;
         }
         "timeline" => {
             for row in rows(data, "rows")? {

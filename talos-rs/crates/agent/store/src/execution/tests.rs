@@ -797,4 +797,22 @@ async fn handoff_validates_unmapped_history_before_committing_public_positions()
             .await
             .unwrap();
     assert_eq!(position, (23, 17));
+    let mut memory = agent_protocol::HandoffBatch {
+        receipt: "memory".into(),
+        kind: "memory".into(),
+        resource_id: "session".into(),
+        payload: serde_json::json!({"generation":0,"agent":"agent","user":"alice","memory":99})
+            .to_string(),
+    };
+    assert!(store.import_handoff("alice", memory.clone()).await.is_err());
+    memory.payload =
+        serde_json::json!({"generation":0,"agent":"agent","user":"alice","memory":23}).to_string();
+    store.import_handoff("alice", memory).await.unwrap();
+    let offset: i64 = sqlx::query_scalar(
+        "SELECT memory_processed_until FROM sessions WHERE session_id='session'",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    assert_eq!(offset, 1);
 }
