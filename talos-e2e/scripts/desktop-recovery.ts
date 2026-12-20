@@ -198,7 +198,7 @@ try {
   const beforeOffline = { introspections, accountReads };
   cloudAvailable = false;
   const writer = new DatabaseSync(path.join(home, "data", "talos.db"));
-  assert.equal(writer.prepare("SELECT COUNT(*) AS count FROM resource_revisions").get()?.count, 0);
+  assert.equal(writer.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='resource_revisions'").get()?.count, 0);
   console.log("CASE desktop_execution_avoids_retired_capture_writes PASS");
   // Post-Turn effects may still own a short write transaction. Acquire the
   // fixture lock before timing reads, yielding so the HTTP fixture can settle.

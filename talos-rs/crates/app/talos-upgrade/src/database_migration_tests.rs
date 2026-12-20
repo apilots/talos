@@ -132,10 +132,17 @@ async fn session_kind_upgrade_preserves_managed_ownership_and_captured_metadata(
         .unwrap();
     }
 
-    DatabaseMigrationRunner::new(&pool, &migrations)
-        .run()
-        .await
-        .unwrap();
+    // Verify the historical migration before retiring its replica tables.
+    let through_replica = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all.iter()
+                .filter(|entry| entry.version < 202612200014)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    through_replica.run(&pool).await.unwrap();
     for (id, node, kind) in cases {
         let stored: String =
             sqlx::query_scalar("SELECT session_kind FROM sessions WHERE session_key=?")
@@ -185,4 +192,42 @@ async fn session_kind_upgrade_preserves_managed_ownership_and_captured_metadata(
             ])
         );
     }
+    // Each pending source must independently survive a failed upgrade.
+    for (table, seed, expected) in [
+        // Exporting a version does not prove the remote acknowledged it.
+        ("sync_outbox", "UPDATE sync_outbox SET exported_version_json='{}'", 4),
+        ("sync_import_stages", "INSERT INTO sync_import_stages(hub_id,account_id,session_id,version_json,base_generation,base_event_seq) VALUES ('hub','user','pending','{}',0,0)", 1),
+        ("sync_capture_batches", "INSERT INTO sync_capture_batches(id,state) VALUES ('pending','staged')", 1),
+        ("sync_snapshots", "INSERT INTO sync_snapshots(id,state,bytes) VALUES ('pending','staged',0)", 1),
+    ] {
+        sqlx::query(seed).execute(&pool).await.unwrap();
+        assert!(DatabaseMigrationRunner::new(&pool, &migrations).run().await.is_err(), "{table}");
+        let retained: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(retained, expected, "{table}");
+        sqlx::query(&format!("DELETE FROM {table}")).execute(&pool).await.unwrap();
+    }
+
+    DatabaseMigrationRunner::new(&pool, &migrations)
+        .run()
+        .await
+        .unwrap();
+    let retired: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sqlite_master WHERE name IN
+         ('resource_revisions','sync_documents','sync_outbox','sync_resource_capture',
+          'sync_import_stages','sync_snapshots','sync_snapshot_chunks','sync_capture_batches','visible_sync_outbox')",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(retired, 0);
+    let binding: String = sqlx::query_scalar(
+        "SELECT source_user_id FROM sync_bindings WHERE hub_id='hub' AND account_id='user'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(binding, "user");
+    let second = DatabaseMigrationRunner::new(&pool, &migrations)
+        .run()
+        .await
+        .unwrap();
+    assert!(second.applied_versions.is_empty());
 }
