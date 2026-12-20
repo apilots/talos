@@ -246,10 +246,19 @@ fn admission(
     }
 }
 
-pub async fn remove_events(store: &WorkerExecutionStore, id: &str) {
-    sqlx::query("DELETE FROM agent_events WHERE session_id=?")
-        .bind(id)
-        .execute(&store.pool)
-        .await
+/// Lose the final committed record without invalidating the timeline cursor.
+pub async fn truncate_event_log(store: &WorkerExecutionStore, id: &str) {
+    let (generation, offset): (i64, i64) = sqlx::query_as(
+        "SELECT generation,body_offset FROM agent_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(store.turn_log.path(id, generation as u64))
+        .unwrap()
+        .set_len(offset as u64)
         .unwrap();
 }
