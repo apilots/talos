@@ -14,6 +14,21 @@ async fn event_generation_preserves_unmapped_history_without_reassigning_it() {
     for _ in 0..2 {
         assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
     }
+    let original: (i64, String) = sqlx::query_as(
+        "SELECT event_seq,payload_json FROM agent_events WHERE session_id='s' AND history_generation=7",
+    ).fetch_one(pool).await.unwrap();
+    assert_eq!(
+        original,
+        (15, r#"{"type":"turnStarted","data":{}}"#.to_owned())
+    );
+    let applied: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version >= 202612200011")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(applied, 0);
+
+    crate::sqlite_helpers::migrate_before(pool, 202612200013).await;
     let body: String = sqlx::query_scalar("SELECT body FROM session_transfers WHERE session_id='s' AND generation=7 AND kind='timeline'")
         .fetch_one(pool).await.unwrap();
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -33,6 +48,7 @@ async fn mapped_timeline_is_transferred_only_to_its_bound_worker() {
     sqlx::query("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,event_fingerprint,execution_purpose) VALUES ('s',7,42,15,'fingerprint','\"turn\"')")
         .execute(pool).await.unwrap();
     assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
+    crate::sqlite_helpers::migrate_before(pool, 202612200013).await;
     let (node, body): (String, String) = sqlx::query_as("SELECT node_id,body FROM session_transfers WHERE session_id='s' AND generation=7 AND kind='timeline'").fetch_one(pool).await.unwrap();
     assert_eq!(node, "node");
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();

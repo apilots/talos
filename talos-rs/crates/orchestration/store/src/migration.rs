@@ -21,7 +21,14 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
             )
             .context(diagnostic)
         })?;
-    migrator.run(pool).await.map_err(apply_migration_error)
+    // A later handoff guard can reject the upgrade. Keep the original schema,
+    // data and SQLx ledger together so the previous release can still open it.
+    let mut transaction = pool.begin().await.map_err(apply_migration_error)?;
+    migrator
+        .run_direct(&mut *transaction)
+        .await
+        .map_err(apply_migration_error)?;
+    transaction.commit().await.map_err(apply_migration_error)
 }
 
 fn apply_migration_error(error: impl std::error::Error + Send + Sync + 'static) -> TalosError {
