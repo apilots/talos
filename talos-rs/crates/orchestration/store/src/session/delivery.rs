@@ -66,12 +66,9 @@ pub(super) async fn commit(
     params
         .page
         .validate(&params.session_id, params.after_cursor.as_ref())?;
-    if params.page.events.is_empty()
-        && !params.page.has_more
-        && params.after_cursor.as_ref() == Some(&params.page.next_cursor)
-    {
-        // An unchanged source still receives identical ownership/generation
-        // checks, but local replay must not wait on a concurrent Sync writer.
+    // validate() already guarantees an empty page cannot advance the cursor.
+    // This includes new and cleared Sessions, whose zero offset has no cursor.
+    if params.page.events.is_empty() {
         let mut snapshot = store.storage.begin_read_transaction().await?;
         let (generation, current, _) = delivery_state(snapshot.as_mut(), &params).await?;
 

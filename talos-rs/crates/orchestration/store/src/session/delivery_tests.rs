@@ -85,6 +85,33 @@ fn params(events: Vec<AgentCommittedEvent>) -> DeliveryParams {
     }
 }
 #[tokio::test]
+async fn empty_delivery_reads_the_binding_without_waiting_for_an_unrelated_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage =
+        crate::sqlite_helpers::file_backed_sqlite(&dir.path().join("delivery.db"), 3).await;
+    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    store
+        .insert_session_record(&test_session_record("session-1"))
+        .await
+        .unwrap();
+    let mut writer = storage.pool().acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let mut empty = params(admission());
+    empty.page.events.clear();
+    empty.page.next_cursor.offset = 0;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        store.commit_delivery(empty),
+    )
+    .await;
+    sqlx::query("ROLLBACK").execute(&mut *writer).await.unwrap();
+    assert_eq!(result.unwrap().unwrap().cursor.offset, 0);
+}
+
+#[tokio::test]
 async fn cursor_and_facts_commit_together_and_replay_deduplicates() {
     let (s, _dir) = store().await;
     let first = s.commit_delivery(params(admission())).await.unwrap();
