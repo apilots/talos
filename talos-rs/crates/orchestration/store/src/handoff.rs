@@ -1,6 +1,6 @@
 //! One-time export at the last schema version that still has the source columns.
 use super::migration::apply_migration_error;
-use crate::sqlite_helpers::StorageRowExt;
+use crate::sqlite_helpers::{StorageRowExt, StorageTxQueryExt};
 use sqlx::{migrate::Migrator, SqliteConnection};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
@@ -76,28 +76,65 @@ pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosRes
     Ok(())
 }
 
+// Acknowledge the previous import and read the next job under the same writer
+// lock. Never hold that lock across Worker I/O. Concurrent dispatchers may
+// return the same durable receipt after another dispatcher drained the table.
+async fn next(
+    storage: &dyn Storage,
+    owner: &str,
+    node: &str,
+    ack: Option<&str>,
+) -> TalosResult<(Option<talos_storage::Row>, bool)> {
+    let mut tx = storage.begin_transaction().await?;
+    if !tx
+        .exists(
+            "SELECT 1 FROM sqlite_master WHERE name='pending_handoffs'",
+            &[],
+        )
+        .await?
+    {
+        tx.commit().await?;
+        return Ok((None, false));
+    }
+    if let Some(receipt) = ack {
+        tx.execute(
+            "DELETE FROM pending_handoffs WHERE receipt=? AND owner=? AND node=?",
+            &[receipt, owner, node],
+        )
+        .await?;
+    }
+    let row = tx
+        .query(
+            "SELECT receipt,kind,resource,payload FROM pending_handoffs
+            WHERE owner=? AND node=? ORDER BY rowid LIMIT 1",
+            &[owner, node],
+        )
+        .await?
+        .pop();
+    let pending = row.is_some()
+        || tx
+            .exists("SELECT 1 FROM pending_handoffs LIMIT 1", &[])
+            .await?;
+    if !pending {
+        tx.execute(include_str!("handoff/cleanup.sql"), &[]).await?;
+    }
+    tx.commit().await?;
+    Ok((row, pending))
+}
+
 pub(crate) async fn deliver(
     storage: &dyn Storage,
     owner: &str,
     node: &str,
     worker: &dyn agent_protocol::WorkerEnvironment,
-) -> TalosResult<()> {
+) -> TalosResult<bool> {
     if node.is_empty() || owner.is_empty() {
         return Err(TalosError::authorization_denied());
     }
+    let mut ack: Option<String> = None;
     loop {
-        let Some(row) = storage
-            .query(
-                "SELECT receipt,kind,resource,payload FROM pending_handoffs
-            WHERE owner=? AND node=? ORDER BY rowid LIMIT 1",
-                &[owner, node],
-            )
-            .await?
-            .into_iter()
-            .next()
-        else {
-            return Ok(());
-        };
+        let (row, pending) = next(storage, owner, node, ack.as_deref()).await?;
+        let Some(row) = row else { return Ok(pending) };
         let receipt = row.req_str("receipt", "Missing handoff receipt")?;
         let batch = agent_protocol::HandoffBatch {
             receipt: receipt.clone(),
@@ -120,11 +157,38 @@ pub(crate) async fn deliver(
                 "Missing Worker handoff acknowledgement.",
             ));
         }
-        storage
-            .execute(
-                "DELETE FROM pending_handoffs WHERE receipt=? AND owner=? AND node=?",
-                &[&receipt, owner, node],
-            )
-            .await?;
+        ack = Some(receipt);
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn last_ack_retires_the_queue_even_with_a_late_duplicate() {
+    let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
+    storage
+        .execute(include_str!("handoff/create.sql"), &[])
+        .await
+        .unwrap();
+    storage
+        .execute(include_str!("handoff/guard.sql"), &[])
+        .await
+        .unwrap();
+    storage
+        .execute(
+            "INSERT INTO pending_handoffs VALUES('r','owner','node','session','id','{}')",
+            &[],
+        )
+        .await
+        .unwrap();
+    let (row, pending) = next(&storage, "other", "node", Some("r")).await.unwrap();
+    assert!(row.is_none() && pending);
+    assert!(next(&storage, "owner", "node", None)
+        .await
+        .unwrap()
+        .0
+        .is_some());
+    for _ in 0..2 {
+        assert!(!next(&storage, "owner", "node", Some("r")).await.unwrap().1);
+    }
+    assert!(storage.query("SELECT name FROM sqlite_master WHERE name='pending_handoffs' OR name LIKE 'protect_pending_%'", &[]).await.unwrap().is_empty());
 }

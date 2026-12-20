@@ -1,5 +1,8 @@
 use async_trait::async_trait;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
 
@@ -83,7 +86,7 @@ pub trait SessionStore: Send + Sync {
 }
 
 pub struct DatabaseSessionStore {
-    has_handoffs: bool,
+    has_handoffs: AtomicBool,
     pub(crate) storage: Arc<dyn Storage>,
 }
 
@@ -134,7 +137,7 @@ impl DatabaseSessionStore {
             .await?;
         Ok(Self {
             storage,
-            has_handoffs,
+            has_handoffs: AtomicBool::new(has_handoffs),
         })
     }
 
@@ -148,7 +151,7 @@ impl DatabaseSessionStore {
 #[async_trait]
 impl SessionStore for DatabaseSessionStore {
     fn has_pending_handoffs(&self) -> bool {
-        self.has_handoffs
+        self.has_handoffs.load(Ordering::Relaxed)
     }
     async fn deliver_handoffs(
         &self,
@@ -156,8 +159,10 @@ impl SessionStore for DatabaseSessionStore {
         node: &str,
         worker: &dyn agent_protocol::WorkerEnvironment,
     ) -> TalosResult<()> {
-        if self.has_handoffs {
-            crate::handoff::deliver(self.storage.as_ref(), owner, node, worker).await?;
+        if self.has_pending_handoffs()
+            && !crate::handoff::deliver(self.storage.as_ref(), owner, node, worker).await?
+        {
+            self.has_handoffs.store(false, Ordering::Relaxed);
         }
         Ok(())
     }
