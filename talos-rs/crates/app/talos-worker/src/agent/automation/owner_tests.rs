@@ -328,7 +328,7 @@ async fn cli_management_joins_live_and_closed_worker_without_admitting_turns() {
 }
 
 #[tokio::test]
-async fn conflicting_patch_keeps_committed_automation_binding_and_pin() {
+async fn failed_binding_updates_keep_queued_dispatch_automation_and_pin() {
     use agent_protocol::{QueueCommand, SessionDisplayRequest, SessionSettings};
     use talos_types::UserPermissionMode;
     let home = tempfile::tempdir().unwrap();
@@ -398,6 +398,26 @@ async fn conflicting_patch_keeps_committed_automation_binding_and_pin() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
+    assert!(host.execution.current_queue_binding(&binding));
+
+    // Fail a plain refresh after the idle gate has installed the candidate binding.
+    let db = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(home.path().join("worker.sqlite")),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER reject_refresh BEFORE UPDATE ON automation_sessions
+        BEGIN SELECT RAISE(FAIL, 'automation write failed'); END",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(client
+        .message_queue(initial.clone(), QueueCommand::RefreshBinding)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InternalError));
     assert!(host.execution.current_queue_binding(&binding));
     let saved = host
         .execution

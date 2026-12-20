@@ -127,46 +127,15 @@ impl WorkerExecution {
                         None
                     };
                     let binding = worker.bind_session(&auth, context.clone(), &peer)?;
-                    if let QueueCommand::PatchBinding {
-                        expected,
-                        settings,
-                        generation,
-                        pinned: pin,
-                    } = &command
-                    {
-                        let store = worker.execution_store.as_ref().ok_or_else(|| {
-                            TalosError::new(
-                                ErrorCode::ServiceUnavailable,
-                                "Worker journal unavailable.",
-                            )
-                        })?;
-                        pinned = Some(
-                            store
-                                .patch_binding(
-                                    binding.context(),
-                                    binding.owner.as_deref(),
-                                    &peer,
-                                    agent_protocol::SessionDisplayRequest {
-                                        session_id: id.clone(),
-                                        agent_id: context.session.agent_id.clone(),
-                                        expected_settings: Some(*expected.clone()),
-                                        settings: Some(*settings.clone()),
-                                        generation: *generation,
-                                        pinned: *pin,
-                                        ..Default::default()
-                                    },
-                                )
-                                .await
-                                .inspect_err(|_| {
-                                    if let Some((previous, _)) = &pending.source {
-                                        worker.restore_queue_binding(&binding, previous);
-                                    }
-                                })?,
-                        );
-                    } else if refresh {
-                        worker
-                            .refresh_automation_context(&binding, /*idle_refresh*/ true)
-                            .await?;
+                    if refresh {
+                        pinned = worker
+                            .update_queue_binding(&binding, &command)
+                            .await
+                            .inspect_err(|_| {
+                                if let Some((previous, _)) = &pending.source {
+                                    worker.restore_queue_binding(&binding, previous);
+                                }
+                            })?;
                     }
                     pending.source = Some((binding, bind));
                     started = worker
@@ -230,6 +199,45 @@ impl WorkerExecution {
         })
         .await
         .map_err(|e| TalosError::internal_with_source("Worker queue operation failed", e))?
+    }
+
+    async fn update_queue_binding(
+        &self,
+        binding: &BoundSession,
+        command: &QueueCommand,
+    ) -> TalosResult<Option<bool>> {
+        let QueueCommand::PatchBinding {
+            expected,
+            settings,
+            generation,
+            pinned,
+        } = command
+        else {
+            self.refresh_automation_context(binding, /*idle_refresh*/ true)
+                .await?;
+            return Ok(None);
+        };
+        let store = self.execution_store.as_ref().ok_or_else(|| {
+            TalosError::new(ErrorCode::ServiceUnavailable, "Worker journal unavailable.")
+        })?;
+        let context = binding.context();
+        store
+            .patch_binding(
+                context,
+                binding.owner.as_deref(),
+                &binding.peer,
+                agent_protocol::SessionDisplayRequest {
+                    session_id: context.session.session_id.clone(),
+                    agent_id: context.session.agent_id.clone(),
+                    expected_settings: Some(expected.as_ref().clone()),
+                    settings: Some(settings.as_ref().clone()),
+                    generation: *generation,
+                    pinned: *pinned,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map(Some)
     }
 
     async fn apply_queue(
