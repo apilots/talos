@@ -543,6 +543,27 @@ impl ResourceAccessService {
         .await
     }
 
+    pub(crate) async fn delete_removed_project(
+        &self,
+        actor: &Actor,
+        id: &str,
+    ) -> TalosResult<bool> {
+        let p = self.get_project_record(id).await?;
+        self.ensure_project_visibility(actor, &p)?;
+        if self.node_type == talos_types::NodeType::Managed && p.execution_node_id != "embedded" {
+            if let Some(nodes) = &self.nodes {
+                if nodes
+                    .execution_node_permanently_removed(&p.execution_node_id, &p.user_id)
+                    .await?
+                {
+                    self.projects.remove_binding(id).await?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) async fn delete_project(&self, actor: &Actor, project_id: &str) -> TalosResult<()> {
         let p = self.ensure_project_access(actor, project_id).await?;
         let worker = self.worker_environment(actor, &p.execution_node_id).await?;

@@ -334,4 +334,15 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
     );
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM pending_handoffs WHERE node='offline' AND json_extract(payload,'$.title')='private-offline'").fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
+    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('offline','owner',1)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM sessions WHERE session_key='offline'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let remaining: Vec<String> = sqlx::query_scalar("SELECT node FROM pending_handoffs")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, ["online"]);
 }

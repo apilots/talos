@@ -134,7 +134,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
 #[tokio::test]
 async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanup() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, store) = test_application_with_remote_worker(storage).await;
+    let (service, store) = test_application_with_remote_worker(storage.clone()).await;
     let actor = Actor::regular("member-user");
     let node = service
         .nodes
@@ -192,6 +192,8 @@ async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanu
     let mut request = create_session_params("retained-cloud-history", request_source(), None);
     request.node_id = Some(node.node.node_id.clone());
     let session = service.create_session(&actor, request).await.unwrap();
+    sqlx::query("INSERT INTO projects(project_id,user_id,execution_node_id,state) VALUES('removed-project',?,?,'active')")
+        .bind(&actor.user_id).bind(&node.node.node_id).execute(storage.pool()).await.unwrap();
     service
         .nodes
         .delete_computer(
@@ -232,6 +234,23 @@ async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanu
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(service
+        .delete_project(&Actor::regular("other"), "removed-project")
+        .await
+        .is_err());
+    service
+        .delete_project(&actor, "removed-project")
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM projects WHERE project_id='removed-project'"
+        )
+        .fetch_one(storage.pool())
+        .await
+        .unwrap(),
+        0
+    );
     assert!(service.delete_session(&actor, &session.id).await.unwrap());
     assert!(store
         .get_session_record(&session.id)

@@ -97,6 +97,13 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
         .await
         .unwrap();
     assert_ne!(first.project_id, second.project_id);
+    store
+        .reserve_project("new", "user-1", "worker-a")
+        .await
+        .unwrap();
+    assert_eq!(store.count_projects_for_owner("user-1").await.unwrap(), 2);
+    store.begin_retirement("new").await.unwrap();
+    assert_eq!(store.count_projects_for_owner("user-1").await.unwrap(), 2);
     let sessions = DatabaseSessionStore::new(storage).await.unwrap();
     for (id, project) in [("session-a", first), ("session-b", second)] {
         let record = SessionRecord {

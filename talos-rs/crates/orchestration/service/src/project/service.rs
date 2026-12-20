@@ -152,6 +152,11 @@ impl ProjectService {
         Self::resolve(self.project_store.as_ref(), worker, context, p, rename).await
     }
 
+    pub(crate) async fn remove_binding(&self, id: &str) -> TalosResult<()> {
+        self.project_store.begin_retirement(id).await?;
+        self.project_store.delete_project(id).await
+    }
+
     pub(crate) async fn delete_project(
         &self,
         worker: &dyn WorkerEnvironment,

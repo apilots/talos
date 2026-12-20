@@ -97,7 +97,9 @@ impl StorageProjectStore {
 #[async_trait]
 impl ProjectStore for StorageProjectStore {
     async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>> {
-        let sql = format!("{PROJECT_SELECT} WHERE p.state <> 'retiring' ORDER BY p.id DESC");
+        let sql = format!("{PROJECT_SELECT} WHERE p.state <> 'retiring'
+          AND NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)
+          ORDER BY p.id DESC");
         let rows = self.storage.query(&sql, &[]).await?;
         Ok(rows.iter().map(Self::parse_project_record).collect())
     }
@@ -115,7 +117,8 @@ impl ProjectStore for StorageProjectStore {
         let row = self
             .storage
             .query_opt(
-                "SELECT COUNT(*) AS project_count FROM projects WHERE user_id = ?",
+                "SELECT COUNT(*) AS project_count FROM projects p WHERE user_id = ? AND state='active'
+                  AND NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)",
                 &[user_id],
             )
             .await?
