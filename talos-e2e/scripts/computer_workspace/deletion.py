@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 import subprocess
 import sys
 import urllib.error
@@ -44,19 +43,6 @@ def run(cluster):
         require(offline['systemInfo']['hostname'] == report['hostname'], 'Offline Worker lost its system report')
         require(offline['lastHeartbeatAt'] is not None, 'Offline Worker lost its last heartbeat')
     nodes = [record['node']['nodeId'] for record in records]
-    project_names = ('Laptop Project', 'Workstation Project')
-    directory = cluster.root / 'shared-project'
-    directory.mkdir()
-    # Project creation validates the directory on an online Worker. Seed only
-    # the disposable Store with retained Server-owned Native Worker state so
-    # offline list/delete paths need neither execution Workers nor a model.
-    with sqlite3.connect(cluster.server_home / 'data/talos.db') as database:
-        database.executemany(
-            'INSERT INTO projects (project_id, name, user_id, execution_node_id, directory, created_at, updated_at) '
-            'VALUES (?, ?, ?, ?, ?, 1, 1)',
-            [(f'computer-project-{index}', name, cluster.users['alice']['user']['user_id'], node, str(directory))
-             for index, (node, name) in enumerate(zip(nodes, project_names))],
-        )
     old = nodes[1]
     path = '/v1/computers/' + old
     require(public(cluster, path, 'DELETE', user='bob')['error']['code'] == 'resourceNotFound', 'Non-owner deletion was accepted')
@@ -136,6 +122,25 @@ def run(cluster):
         expect(inspector.get_by_text('0.1.20', exact=True)).to_be_visible()
         expect(inspector.get_by_text('最近心跳', exact=True).locator('..').locator('dd')).not_to_have_text('N/A')
         print('CASE offline_worker_retains_hardware_and_heartbeat PASS', flush=True)
+        # Project details live on each Worker. Use the same path on both Computers
+        # so switching the sidebar must follow the selected Computer's identity.
+        project_names = ('Laptop Project', 'Workstation Project')
+        directory = cluster.root / 'shared-project'
+        directory.mkdir()
+        for node, record in zip(nodes, records):
+            home = cluster.root / node
+            credential = home / 'conf/node.credential'
+            env = cluster.config(home, {'runner': {
+                'node_id': node, 'control_plane_endpoint': f'https://127.0.0.1:{cluster.rpc_port}',
+                'credential_file': str(credential), 'trusted_ca_file': str(cluster.cert),
+                'transport': cluster.worker_transport}})
+            credential.write_text(record['credential']['token'])
+            credential.chmod(0o600)
+            cluster.nodes[node] = dict(node_id=node, owner='alice', env=env)
+            cluster.start_worker(node)
+        cluster.healthy_all()
+        for node, name in zip(nodes, project_names):
+            data(public(cluster, '/v1/projects', 'POST', {'nodeId': node, 'name': name, 'directory': str(directory)}))
         page.get_by_role('button', name='进入电脑', exact=True).click()
         project_rows = page.locator('#talos-sidebar [data-sidebar-project-row] > button')
         expect(project_rows).to_have_text([project_names[1]])
@@ -145,6 +150,9 @@ def run(cluster):
             expect(computer).to_have_attribute('aria-pressed', 'true')
             expect(project_rows).to_have_text([project_names[index]])
         print('CASE web_project_sidebar_follows_selected_computer PASS', flush=True)
+        for node in nodes:
+            cluster.stop(cluster.nodes[node]['process'])
+            wait_for(lambda node=node: not cluster.info(node).get('available'), 'Worker offline before deletion')
         page.goto(url + '/computers')
         page.locator('.cmp-content').get_by_role('button', name=re.compile('旧测试工作站')).first.click()
         actions = page.locator('.cmp-registration-actions')

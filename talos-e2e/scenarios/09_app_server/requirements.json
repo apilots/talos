@@ -86,7 +86,8 @@
         "chrome"
       ],
       "binaries": [
-        "server"
+        "server",
+        "worker"
       ]
     },
     "running_turn.sh": {
