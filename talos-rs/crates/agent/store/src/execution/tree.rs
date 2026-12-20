@@ -171,6 +171,18 @@ impl WorkerExecutionStore {
         &self,
         root: &AgentSessionContext,
         account: Option<&str>,
+        children: Vec<ChildSession>,
+        register_child: bool,
+    ) -> TalosResult<()> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        Self::import_subagents_in(&mut tx, root, account, children, register_child).await?;
+        tx.commit().await.map_err(database_error)
+    }
+
+    pub(super) async fn import_subagents_in(
+        tx: &mut Transaction<'_, Sqlite>,
+        root: &AgentSessionContext,
+        account: Option<&str>,
         mut children: Vec<ChildSession>,
         register_child: bool,
     ) -> TalosResult<()> {
@@ -178,7 +190,6 @@ impl WorkerExecutionStore {
             return Err(conflict());
         }
         children.sort_by_key(|child| child.subagent.path.depth());
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
         let claimed = sqlx::query(
             "INSERT INTO child_tree_owners(root_id,account,agent_id,user_id,workspace_id) VALUES(?,?,?,?,?)
              ON CONFLICT(root_id) DO NOTHING",
@@ -188,12 +199,12 @@ impl WorkerExecutionStore {
         .bind(&root.agent_id)
         .bind(&root.workspace.user_id)
         .bind(&root.workspace.workspace_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(database_error)?;
-        check_scope(&mut tx, root, &root.session_id, &root.agent_id).await?;
+        check_scope(tx, root, &root.session_id, &root.agent_id).await?;
         if claimed.rows_affected() == 0 {
-            verify_tree_owner(&mut tx, root, account).await?;
+            verify_tree_owner(tx, root, account).await?;
             // A retried directory snapshot must never recreate a removed child.
             if !register_child {
                 return Ok(());
@@ -202,17 +213,17 @@ impl WorkerExecutionStore {
         let nested: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM child_sessions WHERE session_id=?)")
                 .bind(&root.session_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut **tx)
                 .await
                 .map_err(database_error)?;
         if nested {
             return Err(TalosError::authorization_denied());
         }
         for child in children {
-            check_scope(&mut tx, root, &child.subagent.session_id, &child.agent_id).await?;
+            check_scope(tx, root, &child.subagent.session_id, &child.agent_id).await?;
             let saved:Option<String>=sqlx::query_scalar("SELECT json_extract(request_json,'$.params.context.tree_identity') FROM turn_admissions
                 WHERE session_id=? AND json_type(request_json,'$.params.context.tree_identity')='object' ORDER BY first_offset DESC LIMIT 1")
-                .bind(&child.subagent.session_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
+                .bind(&child.subagent.session_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
             if let Some(saved) = saved {
                 let expected = SessionTreeIdentity::Subagent {
                     tree_root_session_id: root.session_id.clone(),
@@ -224,7 +235,7 @@ impl WorkerExecutionStore {
                 }
             }
             register(
-                &mut tx,
+                tx,
                 root,
                 &root.session_id,
                 &child,
@@ -232,7 +243,7 @@ impl WorkerExecutionStore {
             )
             .await?;
         }
-        tx.commit().await.map_err(database_error)
+        Ok(())
     }
 
     pub async fn check_tree_owner(

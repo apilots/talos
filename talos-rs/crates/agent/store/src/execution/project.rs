@@ -8,6 +8,17 @@ impl WorkerExecutionStore {
         user: &str,
         project: ProjectDetails,
     ) -> TalosResult<ProjectDetails> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let saved = Self::import_project_in(&mut tx, user, project).await?;
+        tx.commit().await.map_err(database_error)?;
+        Ok(saved)
+    }
+
+    pub(super) async fn import_project_in(
+        db: &mut sqlx::SqliteConnection,
+        user: &str,
+        project: ProjectDetails,
+    ) -> TalosResult<ProjectDetails> {
         if user.trim().is_empty()
             || project.project_id.trim().is_empty()
             || !Path::new(&project.directory).is_absolute()
@@ -27,7 +38,7 @@ impl WorkerExecutionStore {
         .bind(&project.directory)
         .bind(project.created_at)
         .bind(project.updated_at)
-        .execute(&self.pool)
+        .execute(&mut *db)
         .await
         .map_err(|error| {
             if error
@@ -42,7 +53,7 @@ impl WorkerExecutionStore {
                 database_error(error)
             }
         })?;
-        let saved = self.read_project(user, &project.project_id).await?;
+        let saved = Self::read_project_on(db, user, &project.project_id).await?;
         if saved.directory != project.directory {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
@@ -53,8 +64,17 @@ impl WorkerExecutionStore {
     }
 
     pub async fn read_project(&self, user: &str, id: &str) -> TalosResult<ProjectDetails> {
+        let mut db = self.pool.acquire().await.map_err(database_error)?;
+        Self::read_project_on(&mut db, user, id).await
+    }
+
+    async fn read_project_on(
+        db: &mut sqlx::SqliteConnection,
+        user: &str,
+        id: &str,
+    ) -> TalosResult<ProjectDetails> {
         let (name,directory,created_at,updated_at) = sqlx::query_as("SELECT name,directory,created_at,updated_at FROM projects WHERE project_id=? AND user_id=? AND directory IS NOT NULL")
-            .bind(id).bind(user).fetch_optional(&self.pool).await.map_err(database_error)?
+            .bind(id).bind(user).fetch_optional(db).await.map_err(database_error)?
             .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound,"Project not found."))?;
         Ok(ProjectDetails {
             project_id: id.to_owned(),

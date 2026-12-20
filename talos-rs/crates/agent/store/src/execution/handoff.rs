@@ -38,36 +38,6 @@ impl WorkerExecutionStore {
             return Err(invalid());
         }
         let digest = Sha256::digest(payload.as_bytes()).to_vec();
-        let previous: Option<(String, String, String, Vec<u8>)> = sqlx::query_as(
-            "SELECT owner,kind,resource_id,digest FROM handoff_receipts WHERE receipt=?",
-        )
-        .bind(&receipt)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(database_error)?;
-        if let Some((user, source, key, hash)) = previous {
-            if user != owner || source != kind || key != id || hash != digest {
-                return Err(invalid());
-            }
-            return Ok(HandoffReceipt { receipt });
-        }
-        let data: Value = decode(&payload)?;
-        // Existing Project and tree imports own their transactions and are idempotent.
-        if kind == "project" {
-            self.import_project(
-                owner,
-                agent_protocol::ProjectDetails {
-                    project_id: id.clone(),
-                    name: text(&data, "name")?.into(),
-                    directory: text(&data, "directory")?.into(),
-                    created_at: number(&data, "created")?,
-                    updated_at: number(&data, "updated")?,
-                },
-            )
-            .await?;
-        } else if kind == "tree" {
-            self.import_tree(owner, &id, &data).await?;
-        }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let added=sqlx::query("INSERT INTO handoff_receipts(receipt,owner,kind,resource_id,digest) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING")
             .bind(&receipt).bind(owner).bind(&kind).bind(&id).bind(&digest).execute(&mut *tx).await.map_err(database_error)?;
@@ -78,8 +48,23 @@ impl WorkerExecutionStore {
                 return Err(invalid());
             }
         } else {
+            let data: Value = decode(&payload)?;
             match kind.as_str() {
-                "project" | "tree" => {}
+                "project" => {
+                    Self::import_project_in(
+                        &mut tx,
+                        owner,
+                        agent_protocol::ProjectDetails {
+                            project_id: id.clone(),
+                            name: text(&data, "name")?.into(),
+                            directory: text(&data, "directory")?.into(),
+                            created_at: number(&data, "created")?,
+                            updated_at: number(&data, "updated")?,
+                        },
+                    )
+                    .await?;
+                }
+                "tree" => Self::import_tree(&mut tx, owner, &id, &data).await?,
                 "agent" => {
                     sqlx::query("INSERT INTO agent_presentation(user_id,agent_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
                      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO NOTHING")
@@ -98,7 +83,12 @@ impl WorkerExecutionStore {
         Ok(HandoffReceipt { receipt })
     }
 
-    async fn import_tree(&self, owner: &str, id: &str, data: &Value) -> TalosResult<()> {
+    async fn import_tree(
+        tx: &mut Transaction<'_, Sqlite>,
+        owner: &str,
+        id: &str,
+        data: &Value,
+    ) -> TalosResult<()> {
         let root = AgentSessionContext::from_saved_ids(
             text(data, "agent")?.into(),
             id.into(),
@@ -124,7 +114,8 @@ impl WorkerExecutionStore {
                 })
             })
             .collect::<TalosResult<Vec<_>>>()?;
-        self.import_subagents(
+        Self::import_subagents_in(
+            tx,
             &root,
             (number(data, "remote")? != 0).then_some(owner),
             children,
