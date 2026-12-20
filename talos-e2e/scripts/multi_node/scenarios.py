@@ -207,10 +207,8 @@ def collaboration(cluster):
     require(any(block['content']['data']['arguments'].get('value', {}).get('timeoutMs') == 60000
                 and block['completedAt'] - block['startedAt'] >= 10 for block in wait_calls),
             'Model did not exercise a pending wait exceeding 10s; long wait not verified')
-    child_terminal = cluster.worker_query('alice-a',
-        "SELECT event_kind FROM agent_events WHERE session_id=? "
-        "AND event_kind IN ('turnCompleted', 'turnFailed') ORDER BY event_offset DESC LIMIT 1", (children[0][0],))
-    require(child_terminal == [('turnCompleted',)], 'Child did not persist a successful terminal event')
+    child_terminal = cluster.last_worker_event('alice-a', children[0][0])
+    require(child_terminal['payload']['type'] == 'turnCompleted', 'Child did not persist a successful terminal event')
     cluster.verify_file('alice-a', filename, marker)
     passed('real_child_wait_result_and_node_affinity')
 
