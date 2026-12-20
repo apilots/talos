@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use talos_config::DreamMemoryMaintenanceConfig;
-use talos_error::TalosResult;
+use talos_error::{ErrorCode, TalosResult};
 use talos_service::TalosService;
 use talos_store::profile::{ModelCallUsageUpdate, ProfileStore, ProfileUsageUpdate};
 use talos_store::session::{SessionPageCursor, SessionQuery, SessionStore};
@@ -22,6 +22,8 @@ pub(super) struct DreamMemoryMaintenance {
     coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
     profiles: Arc<dyn ProfileStore>,
     config: DreamMemoryMaintenanceConfig,
+    // Resume bounded scans across scheduler invocations. Dream progress lives on the Worker.
+    after: Arc<Mutex<Option<SessionPageCursor>>>,
 }
 
 impl DreamMemoryMaintenance {
@@ -38,49 +40,54 @@ impl DreamMemoryMaintenance {
             coordinator,
             profiles,
             config,
+            after: Arc::default(),
         }
     }
 
     pub(super) async fn run(&self) -> TalosResult<DreamMemoryMaintenanceReport> {
         let mut report = DreamMemoryMaintenanceReport::default();
-        let mut after = None;
+        let mut after = self.after.lock().expect("Dream scan cursor").clone();
         for _ in 0..self.config.max_batches {
-            let records = self
+            let mut records = self
                 .session_store
                 .list_session_records(&SessionQuery {
-                    limit: Some(self.config.batch_size),
-                    after: after.clone(),
+                    worker_execution_only: true,
+                    limit: Some(self.config.batch_size.saturating_add(1)),
+                    after,
                     ..SessionQuery::default()
                 })
                 .await?;
-            let record_count = records.len();
-            after = records.last().map(|record| SessionPageCursor {
-                last_activity: record.last_activity,
-                session_id: record.id.clone(),
-            });
+            let more = records.len() > self.config.batch_size;
+            records.truncate(self.config.batch_size);
+            after = records
+                .last()
+                .filter(|_| more)
+                .map(|record| SessionPageCursor {
+                    last_activity: record.last_activity,
+                    session_id: record.id.clone(),
+                });
             for record in records {
                 let session_id = record.id.clone();
-                match self
-                    .session_store
-                    .ensure_worker_execution_session(&session_id)
-                    .await
-                {
-                    Err(error) if error.is_code(talos_error::ErrorCode::InvalidRequest) => continue,
-                    result => result?,
-                }
                 match self.process_session(record).await {
                     Ok(true) => report.processed_sessions += 1,
                     Ok(false) => {}
+                    Err(error)
+                        if error.is_code(ErrorCode::ResourceNotFound)
+                            || error.is_code(ErrorCode::SessionNotFound) =>
+                    {
+                        continue
+                    }
                     Err(error) => {
                         report.failed_sessions += 1;
                         tracing::warn!(session_id, error = %error, "Dream Memory session processing failed");
                     }
                 }
             }
-            if record_count < self.config.batch_size {
+            if after.is_none() {
                 break;
             }
         }
+        *self.after.lock().expect("Dream scan cursor") = after;
         Ok(report)
     }
 

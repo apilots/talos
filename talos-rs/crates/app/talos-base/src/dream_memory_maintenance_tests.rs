@@ -389,20 +389,21 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         profiles.clone(),
         DreamMemoryMaintenanceConfig {
             batch_size: 1,
-            max_batches: 2,
+            max_batches: 1,
             ..DreamMemoryMaintenanceConfig::default()
         },
     );
 
-    let report = maintenance.run().await.expect("daily maintenance");
-
-    assert_eq!(
-        report,
-        DreamMemoryMaintenanceReport {
-            processed_sessions: 2,
-            failed_sessions: 0,
-        }
-    );
+    // Each scheduled run has room for just one of the two bindings.
+    for _ in 0..2 {
+        assert_eq!(
+            maintenance.clone().run().await.expect("daily maintenance"),
+            DreamMemoryMaintenanceReport {
+                processed_sessions: 1,
+                failed_sessions: 0,
+            }
+        );
+    }
     assert!(!dream_state(&worker, &worker_config, "s1", "u1").await.1);
     assert!(!dream_state(&worker, &worker_config, "s2", "u2").await.1);
     for user_id in ["u1", "u2"] {

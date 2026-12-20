@@ -56,6 +56,8 @@ impl TalosService {
                     .acquire_running_managed_dispatch(&session.user_id, &session.execution_node_id)
                     .await
                 {
+                    // Personal Computers schedule their own maintenance.
+                    Ok(None) if session.execution_node_id != "embedded" => return Ok(None),
                     Ok(activity) => activity,
                     Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {
                         return Ok(None)
