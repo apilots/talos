@@ -266,6 +266,25 @@ class Cluster:
         with sqlite3.connect(f'file:{self.server_home}/data/talos.db?mode=ro', uri=True) as connection:
             return connection.execute(sql, args).fetchall()
 
+    def worker_query(self, name, sql, args=()):
+        path = self.nodes[name]['home'] / 'data/worker/execution.sqlite'
+        with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as connection:
+            return connection.execute(sql, args).fetchall()
+
+    def active_turns(self, session):
+        return [row for name in self.nodes for row in self.worker_query(
+            name, 'SELECT active_turn_id FROM sessions WHERE session_id=? AND active_turn_id IS NOT NULL', (session,))]
+
+    def last_worker_event(self, name, session):
+        generation, offset, size = self.worker_query(name,
+            'SELECT generation, body_offset, body_bytes FROM agent_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1',
+            (session,))[0]
+        digest = hashlib.sha256(session.encode()).hexdigest()
+        path = self.nodes[name]['home'] / 'data/worker/execution.sqlite.history' / f'{digest}-{generation}.jsonl'
+        with path.open('rb') as source:
+            source.seek(offset)
+            return json.loads(source.read(size))
+
     def enroll_management_host(self, user):
         token = self.users[user]['access_token']
         data(http(self.url + '/v1/user', token=token))
@@ -320,7 +339,7 @@ class Cluster:
                         continue
                     chunk = os.read(process.stdout.fileno(), 65536)
                     if not chunk:
-                        active = self.query('SELECT state FROM agent_active_turns WHERE session_id = ?', (session,))
+                        active = self.active_turns(session)
                         exit_code = process.wait(timeout=5)
                         stderr = process.stderr.read().decode(errors='replace')[-4096:]
                         raise AssertionError(f'SSE ended without terminal event; curl_exit={exit_code}, curl_stderr={stderr!r}, active_turn={active}')
@@ -340,7 +359,7 @@ class Cluster:
                             events.append(event)
                             if event['payload']['type'] in ('turnCompleted', 'turnFailed', 'waitingForInput'):
                                 return events
-                active = self.query('SELECT state FROM agent_active_turns WHERE session_id = ?', (session,))
+                active = self.active_turns(session)
                 raise AssertionError(f'No terminal event within {timeout}s; active_turn={active}; inspect Server/Worker logs')
         finally:
             selector.close()

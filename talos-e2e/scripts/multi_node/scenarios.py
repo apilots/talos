@@ -180,7 +180,7 @@ def reliability(cluster):
     require(int(cluster.info('alice-a')['lease_expires_at']) > before, 'Scenario did not cross a lease renewal')
     require(marker in answer, 'Long Turn did not complete successfully')
     cluster.verify_file('alice-a', filename, marker)
-    require(not cluster.query('SELECT turn_id FROM agent_active_turns WHERE session_id=?', (session,)), 'Long Turn left an active record')
+    require(not cluster.active_turns(session), 'Long Turn left an active record')
     passed('long_turn_survives_renewal_and_settles')
 
 
@@ -194,7 +194,7 @@ def collaboration(cluster):
         f'After its successful completion, use Bash to read {filename} and reply {marker}. Do not perform the child task yourself.',
         timeout=90)
     require(marker in answer, 'Parent did not receive child result')
-    children = cluster.query('SELECT session_key, execution_node_id FROM sessions WHERE parent_session_id=?', (session,))
+    children = cluster.query('SELECT session_key, execution_node_id FROM sessions WHERE tree_root_session_id=? AND session_key<>?', (session, session))
     require(len(children) == 1 and children[0][1] == cluster.nodes['alice-a']['node_id'], f'Child node binding incorrect: {children}')
     results = [block['content']['data'] for event in events if event['payload']['type'] == 'messageCompleted'
                for block in event['payload']['data']['blocks'] if block['content']['type'] == 'toolResult']
@@ -207,11 +207,9 @@ def collaboration(cluster):
     require(any(block['content']['data']['arguments'].get('value', {}).get('timeoutMs') == 60000
                 and block['completedAt'] - block['startedAt'] >= 10 for block in wait_calls),
             'Model did not exercise a pending wait exceeding 10s; long wait not verified')
-    child_terminal = cluster.query(
-        "SELECT json_extract(payload_json, '$.type') FROM visible_agent_events "
-        "WHERE session_id=? AND sequence IS NOT NULL "
-        "AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed') "
-        "ORDER BY event_seq DESC LIMIT 1", (children[0][0],))
+    child_terminal = cluster.worker_query('alice-a',
+        "SELECT event_kind FROM agent_events WHERE session_id=? "
+        "AND event_kind IN ('turnCompleted', 'turnFailed') ORDER BY event_offset DESC LIMIT 1", (children[0][0],))
     require(child_terminal == [('turnCompleted',)], 'Child did not persist a successful terminal event')
     cluster.verify_file('alice-a', filename, marker)
     passed('real_child_wait_result_and_node_affinity')
@@ -238,7 +236,7 @@ def workspace(cluster):
     require(any(marker in path.read_text() for path in memories), 'Automatic reflection did not persist MEMORY.md on Worker')
     _, answer, _ = cluster.turn('alice', 'What is my required report identifier? Reply only with the identifier.')
     require(marker in answer, 'New remote Session cannot read Worker Memory')
-    wait_for(lambda: cluster.query('SELECT covered_until_source_seq FROM session_dream_cursors WHERE session_id=? AND covered_until_source_seq>0', (session,)),
+    wait_for(lambda: cluster.worker_query('alice-a', 'SELECT covered_until_source_seq FROM session_dream_cursors WHERE session_id=? AND covered_until_source_seq>0', (session,)),
              'scheduled Dream Memory commits on bound Worker and product consumes its result', 90)
     dream_files = [path for path in node_workspace.rglob('*.md') if path.name != 'MEMORY.md']
     require(any(marker in path.read_text() for path in dream_files), 'Dream Memory content was not persisted on Worker')
@@ -276,8 +274,7 @@ def workspace(cluster):
     passed('workspace_memory_and_artifacts_stay_on_worker')
 
 
-    completed_at = cluster.query('SELECT occurred_at FROM agent_events WHERE session_id=? ORDER BY event_seq DESC LIMIT 1',
-                                 (session,))[0][0]
+    completed_at = cluster.last_worker_event('alice-a', session)['occurredAt']
     node_date = datetime.fromtimestamp(completed_at, ZoneInfo('Pacific/Kiritimati')).strftime('%Y-%m-%d')
     control_date = datetime.fromtimestamp(completed_at, ZoneInfo('Pacific/Honolulu')).strftime('%Y-%m-%d')
     require(node_date != control_date, 'Timezone fixture did not cross a date boundary')
@@ -299,7 +296,7 @@ def rpc_boundaries(cluster):
             response = http(f'{cluster.url}/v1/sessions/{first}/{operation}', {}, cluster.users['alice']['access_token'], 45)
             require(response.get('error', {}).get('code') == 'timeout', f'{operation} did not return a typed timeout: {response}')
             require(time.monotonic() - started < 40, f'{operation} deadline did not bound the call')
-            require(not cluster.query('SELECT turn_id FROM agent_active_turns WHERE session_id=?', (first,)),
+            require(not cluster.active_turns(first),
                     'Uncommitted admission timeout left an active Turn')
         finally:
             worker.send_signal(signal.SIGCONT)
@@ -321,7 +318,7 @@ def rpc_boundaries(cluster):
         require(not list(cluster.nodes['alice-a']['home'].rglob(forbidden_file)), 'Shutdown waited for Unregister before cancelling execution')
     finally:
         cluster.server.send_signal(signal.SIGCONT)
-    completed = cluster.query("SELECT count(*) FROM agent_events WHERE session_id=? AND json_extract(payload_json, '$.type')='turnCompleted'", (session,))
+    completed = cluster.worker_query('alice-a', "SELECT count(*) FROM agent_events WHERE session_id=? AND event_kind='turnCompleted'", (session,))
     require(completed == [(0,)], 'Interrupted transport fabricated completion')
     passed('graceful_shutdown_revokes_locally_before_unregister')
 
@@ -398,7 +395,7 @@ def parity(cluster):
     events = cluster.events('alice', session, turn_id, 90, after=cursor)
     require(events[-1]['payload']['type'] == 'turnCompleted' and 'QUESTION_RESUMED_OK' in final_answer(events),
             'Remote continuation did not resume after Worker restart')
-    require(not cluster.query('SELECT turn_id FROM agent_active_turns WHERE session_id=?', (session,)), 'Resumed Turn left active state')
+    require(not cluster.active_turns(session), 'Resumed Turn left active state')
     passed('remote_question_continuation_survives_worker_restart')
     server_workspace = cluster.server_home / 'workspace-talos' / cluster.users['alice']['user']['user_id']
     require(not any(path.is_file() for path in server_workspace.rglob('*')), 'Compaction or continuation wrote control-plane Workspace files')
