@@ -693,6 +693,30 @@ impl WorkerEnvironment for Manager {
         })
     }
 
+    fn list_session_displays(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::SessionDisplayQuery,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::SessionDisplayPage>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .list_session_displays(&actor(&context)?.user_id, params)
+                .await
+        })
+    }
+
+    fn list_project_details(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::ProjectListQuery,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetailsList>> {
+        Box::pin(async move {
+            self.execution_history()?
+                .list_project_details(&actor(&context)?.user_id, params.ids)
+                .await
+        })
+    }
+
     fn session_display(
         &self,
         context: WorkerEnvironmentContext,

@@ -57,6 +57,11 @@ async fn directory_uniqueness_is_scoped_to_owner() {
         .await
         .unwrap();
     assert!(store.read_project("bob", "first").await.is_err());
+    let page = store
+        .list_project_details("bob", vec!["first".into(), "second".into()])
+        .await
+        .unwrap();
+    assert_eq!(page.projects, vec![project("second", "/workspace/shared")]);
     assert_eq!(
         store.read_project("bob", "second").await.unwrap().directory,
         "/workspace/shared"

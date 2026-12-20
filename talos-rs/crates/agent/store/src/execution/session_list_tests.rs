@@ -59,6 +59,43 @@ async fn start(
     binding
 }
 
+#[tokio::test]
+async fn display_pages_use_worker_activity_before_the_cursor_and_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    let mut query = agent_protocol::SessionDisplayQuery {
+        limit: 1,
+        ..Default::default()
+    };
+    for (id, time) in [("a", 10), ("b", 20), ("c", 20)] {
+        let session = start(&store, id, None, time).await;
+        query.bindings.push(agent_protocol::SessionListKey {
+            session_id: session.session_id,
+            agent_id: session.agent_id,
+            baseline: 1,
+            generation: 0,
+        });
+    }
+    for (id, time) in [("b", 20000), ("c", 20000), ("a", 10000)] {
+        let page = store
+            .list_session_displays("alice", query.clone())
+            .await
+            .unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].session_id, id);
+        query.after_id = id.into();
+        query.after_activity = time;
+    }
+    assert!(store
+        .list_session_displays("alice", query)
+        .await
+        .unwrap()
+        .rows
+        .is_empty());
+}
+
 fn project_query() -> SessionListQuery {
     SessionListQuery {
         scope: SessionScope {

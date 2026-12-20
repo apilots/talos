@@ -121,6 +121,22 @@ message AgentPresentationRequest {
   AgentPresentation change = 3;
 }
 message AgentPresentationResult { AgentPresentation value = 1; }
+message SessionListKey {
+  string session_id = 1;
+  string agent_id = 2;
+  uint64 generation = 3;
+  uint64 baseline = 4;
+}
+message SessionDisplayQuery {
+  repeated SessionListKey bindings = 1;
+  uint64 after_activity = 2;
+  string after_id = 3;
+  uint64 limit = 4;
+}
+message SessionDisplayRow { string session_id = 1; SessionDisplay display = 2; }
+message SessionDisplayPage { repeated SessionDisplayRow rows = 1; }
+message ProjectListQuery { repeated string ids = 1; }
+message ProjectDetailsList { repeated ProjectDetails projects = 1; }
 message ProjectKey { string project_id = 1; }
 message ProjectRename { string project_id = 1; string name = 2; }
 message ProjectDetails {
@@ -168,6 +184,8 @@ message EnvironmentCommand {
     SessionDisplayRequest session_display = 213;
     SessionTimelineRequest session_timeline = 214;
     HandoffBatch import_handoff = 215;
+    SessionDisplayQuery list_session_displays = 216;
+    ProjectListQuery list_project_details = 217;
   }
 }
 
@@ -199,5 +217,7 @@ message EnvironmentReply {
     SessionDisplay session_display = 213;
     SessionTimeline session_timeline = 214;
     HandoffReceipt import_handoff = 215;
+    SessionDisplayPage list_session_displays = 216;
+    ProjectDetailsList list_project_details = 217;
   }
 }

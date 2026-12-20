@@ -431,9 +431,34 @@ impl ResourceAccessService {
             .await
     }
 
-    pub(crate) async fn list_projects(&self, actor: &Actor) -> TalosResult<Vec<ProjectRecord>> {
-        let projects = self.projects.list_projects().await?;
-        Ok(self.filter_projects(actor, projects))
+    pub(crate) async fn list_projects(
+        &self,
+        actor: &Actor,
+        selected: Option<&str>,
+    ) -> TalosResult<Vec<ProjectRecord>> {
+        let mut groups = std::collections::BTreeMap::new();
+        for project in self.filter_projects(actor, self.projects.list_projects().await?) {
+            if selected.is_none_or(|node| node == project.execution_node_id) {
+                groups
+                    .entry(project.execution_node_id.clone())
+                    .or_insert_with(Vec::new)
+                    .push(project);
+            }
+        }
+        let mut result = Vec::new();
+        for (node, bindings) in groups {
+            let worker = self.worker_environment(actor, &node).await?;
+            result.extend(
+                self.projects
+                    .list_details(
+                        worker.as_ref(),
+                        crate::access::worker_environment_context(actor),
+                        bindings,
+                    )
+                    .await?,
+            );
+        }
+        Ok(result)
     }
 
     pub(crate) async fn get_project(

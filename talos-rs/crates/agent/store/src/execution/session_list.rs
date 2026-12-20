@@ -216,6 +216,85 @@ impl WorkerExecutionStore {
         .map_err(database_error)
     }
 
+    // Restrict the activity scan to authorized bindings. Only rows in the page
+    // need display settings and the more expensive usage calculation.
+    pub async fn list_session_displays(
+        &self,
+        user: &str,
+        query: agent_protocol::SessionDisplayQuery,
+    ) -> TalosResult<agent_protocol::SessionDisplayPage> {
+        let mut keys = query.bindings;
+        let activity = self.binding_activity(user, &keys).await?;
+        for (key, time) in keys.iter_mut().zip(activity) {
+            key.baseline = time;
+        }
+        keys.retain(|key| {
+            query.after_id.is_empty()
+                || key.baseline < query.after_activity
+                || (key.baseline == query.after_activity && key.session_id > query.after_id)
+        });
+        keys.sort_unstable_by(|a, b| {
+            b.baseline
+                .cmp(&a.baseline)
+                .then_with(|| a.session_id.cmp(&b.session_id))
+        });
+        let mut rows = Vec::new();
+        for key in keys.into_iter().take(query.limit as usize) {
+            let display = self
+                .session_display(
+                    user,
+                    agent_protocol::SessionDisplayRequest {
+                        session_id: key.session_id.clone(),
+                        agent_id: key.agent_id,
+                        generation: key.generation,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            rows.push(agent_protocol::SessionDisplayRow {
+                session_id: key.session_id,
+                display: Some(display),
+            });
+        }
+        Ok(agent_protocol::SessionDisplayPage { rows })
+    }
+
+    pub async fn binding_activity(
+        &self,
+        user: &str,
+        keys: &[agent_protocol::SessionListKey],
+    ) -> TalosResult<Vec<u64>> {
+        use prost::Message;
+        let ids: Vec<_> = keys
+            .iter()
+            .map(|key| (&key.session_id, &key.agent_id, key.generation))
+            .collect();
+        let rows:Vec<(i64,Option<Vec<u8>>)>=sqlx::query_as(
+            "WITH bindings AS (SELECT key AS idx,value->>0 AS id,value->>1 AS agent,value->>2 AS generation FROM json_each(?))
+             SELECT COALESCE(json_extract(s.binding_json,'$._execution_scope.last_activity'),0),d.initial_statistics
+             FROM bindings b
+             LEFT JOIN sessions s ON s.session_id=b.id AND s.retired=0 AND s.generation=b.generation
+               AND json_extract(s.binding_json,'$.workspace.user_id')=? AND json_extract(s.binding_json,'$.agent_id')=b.agent
+             LEFT JOIN session_display d ON d.session_id=b.id AND d.generation=b.generation AND d.user_id=? AND d.agent_id=b.agent
+             ORDER BY b.idx")
+            .bind(super::encode(&ids)?).bind(user).bind(user).fetch_all(&self.pool).await.map_err(database_error)?;
+        keys.iter()
+            .zip(rows)
+            .map(|(key, (activity, initial))| {
+                let initial = initial
+                    .map(|bytes| agent_protocol::SessionStatistics::decode(bytes.as_slice()))
+                    .transpose()
+                    .map_err(|error| {
+                        TalosError::internal_with_source("Decode Session statistics.", error)
+                    })?;
+                Ok(key
+                    .baseline
+                    .max((activity.max(0) as u64).saturating_mul(1000))
+                    .max(initial.map_or(0, |stats| stats.last_activity)))
+            })
+            .collect()
+    }
+
     pub async fn list_primary_sessions(
         &self,
         query: &SessionListQuery,

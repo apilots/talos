@@ -63,6 +63,31 @@ impl WorkerExecutionStore {
         Ok(saved)
     }
 
+    pub async fn list_project_details(
+        &self,
+        user: &str,
+        ids: Vec<String>,
+    ) -> TalosResult<agent_protocol::ProjectDetailsList> {
+        let rows = sqlx::query_as("SELECT project_id,name,directory,created_at,updated_at FROM projects
+            WHERE user_id=? AND directory IS NOT NULL AND project_id IN (SELECT value FROM json_each(?))
+            ORDER BY created_at DESC,project_id")
+            .bind(user).bind(encode(&ids)?).fetch_all(&self.pool).await.map_err(database_error)?;
+        Ok(agent_protocol::ProjectDetailsList {
+            projects: rows
+                .into_iter()
+                .map(
+                    |(project_id, name, directory, created_at, updated_at)| ProjectDetails {
+                        project_id,
+                        name,
+                        directory,
+                        created_at,
+                        updated_at,
+                    },
+                )
+                .collect(),
+        })
+    }
+
     pub async fn read_project(&self, user: &str, id: &str) -> TalosResult<ProjectDetails> {
         let mut db = self.pool.acquire().await.map_err(database_error)?;
         Self::read_project_on(&mut db, user, id).await

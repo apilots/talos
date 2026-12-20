@@ -29,7 +29,7 @@ impl ProjectService {
         store: &dyn ProjectStore,
         worker: &dyn WorkerEnvironment,
         context: WorkerEnvironmentContext,
-        mut p: ProjectRecord,
+        p: ProjectRecord,
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
         if p.retiring || context.user_id != p.user_id {
@@ -57,6 +57,46 @@ impl ProjectService {
                 )
                 .await?;
         }
+        Self::apply_details(store, p, details).await
+    }
+
+    pub(crate) async fn list_details(
+        &self,
+        worker: &dyn WorkerEnvironment,
+        context: WorkerEnvironmentContext,
+        bindings: Vec<ProjectRecord>,
+    ) -> TalosResult<Vec<ProjectRecord>> {
+        let ids = bindings.iter().map(|p| p.project_id.clone()).collect();
+        let response = worker
+            .list_project_details(context, agent_protocol::ProjectListQuery { ids })
+            .await?;
+        let mut details: std::collections::HashMap<_, _> = response
+            .projects
+            .into_iter()
+            .map(|p| (p.project_id.clone(), p))
+            .collect();
+        let mut result = Vec::new();
+        for project in bindings {
+            match details.remove(&project.project_id) {
+                Some(row) => result
+                    .push(Self::apply_details(self.project_store.as_ref(), project, row).await?),
+                None if project.pending => continue,
+                None => {
+                    return Err(TalosError::new(
+                        ErrorCode::ResourceNotFound,
+                        "Project not found.",
+                    ))
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    async fn apply_details(
+        store: &dyn ProjectStore,
+        mut p: ProjectRecord,
+        details: ProjectDetails,
+    ) -> TalosResult<ProjectRecord> {
         if details.project_id != p.project_id
             || !std::path::Path::new(&details.directory).is_absolute()
         {

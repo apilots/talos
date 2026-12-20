@@ -71,6 +71,11 @@ pub trait SessionStore: Send + Sync {
 
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>>;
 
+    async fn list_session_bindings(
+        &self,
+        query: &SessionQuery,
+    ) -> TalosResult<Vec<(SessionRecord, String, u64)>>;
+
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
 
     /// Atomically removes canonical conversation facts and resets one idle Session summary.
@@ -327,7 +332,19 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {
-        let mut sql = format!("SELECT {} FROM sessions", record::SESSION_COLUMNS);
+        Ok(self
+            .list_session_bindings(query)
+            .await?
+            .into_iter()
+            .map(|(record, _, _)| record)
+            .collect())
+    }
+
+    async fn list_session_bindings(
+        &self,
+        query: &SessionQuery,
+    ) -> TalosResult<Vec<(SessionRecord, String, u64)>> {
+        let mut sql = format!("SELECT {},COALESCE(workspace_user_id,user_id) AS namespace,history_generation FROM sessions", record::SESSION_COLUMNS);
         let mut params = Vec::new();
         append_session_filters(query, &mut sql, &mut params);
         sql.push_str(" ORDER BY last_activity DESC, session_key ASC");
@@ -354,7 +371,11 @@ impl SessionStore for DatabaseSessionStore {
             {
                 continue;
             }
-            records.push(record);
+            records.push((
+                record,
+                row.get_string("namespace").unwrap_or_default(),
+                crate::sqlite_helpers::non_negative_i64_as(&row, "history_generation"),
+            ));
         }
         Ok(records)
     }
@@ -431,7 +452,7 @@ impl SessionStore for DatabaseSessionStore {
 }
 
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
-    let mut clauses = Vec::new();
+    let mut clauses = vec!["NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=sessions.execution_node_id AND d.owner_user_id=sessions.user_id)"];
     match &query.tree_scope {
         SessionTreeScope::Primary => clauses.push("tree_root_session_id IS NULL"),
         SessionTreeScope::SubagentTree {

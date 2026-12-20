@@ -59,25 +59,13 @@ impl TalosService {
         if let Some(node) = request.node_id.take() {
             request.node_id = Some(self.resolve_computer_metadata_node(actor, &node).await?);
         }
-        let projects = self.access.list_projects(actor).await?;
-        let mut result = Vec::new();
+        let projects = self
+            .access
+            .list_projects(actor, request.node_id.as_deref())
+            .await?;
+        let mut result = Vec::with_capacity(projects.len());
         for project in projects {
-            if request
-                .node_id
-                .as_ref()
-                .is_none_or(|node_id| node_id == &project.execution_node_id)
-            {
-                let pending = project.pending;
-                let project = match self.access.resolve_project(actor, project, None).await {
-                    Err(error)
-                        if pending && error.is_code(talos_error::ErrorCode::ResourceNotFound) =>
-                    {
-                        continue
-                    }
-                    other => other?,
-                };
-                result.push(self.project_metadata_for_client(actor, project).await?);
-            }
+            result.push(self.project_metadata_for_client(actor, project).await?);
         }
         result.sort_by_key(|p| std::cmp::Reverse(p.created_at));
         Ok(result)
