@@ -55,6 +55,7 @@ enum StoredStatus {
 struct StoredRecord {
     record: IdempotencyRecord,
     status: StoredStatus,
+    cleared: bool,
     lease_id: Option<String>,
 }
 
@@ -104,6 +105,12 @@ pub(super) async fn reserve(
         )));
     }
 
+    if existing.cleared {
+        return Err(TalosError::new(
+            ErrorCode::IdempotencyConflict,
+            "Idempotency-Key belongs to a cleared Session generation.",
+        ));
+    }
     if existing.record.request_hash != requested.request_hash {
         return Err(TalosError::new(
             ErrorCode::IdempotencyConflict,
@@ -146,8 +153,9 @@ async fn load(
             r#"
             SELECT session_id, command, idempotency_key, request_hash, request_id,
                    turn_id, message_id, status, outcome,
-                   lease_id, lease_expires_at, created_at, updated_at, record_expires_at
-            FROM agent_command_idempotency
+                   lease_id, lease_expires_at, created_at, updated_at, record_expires_at,
+                   history_generation <> (SELECT history_generation FROM sessions WHERE session_key=c.session_id) AS cleared
+            FROM agent_command_idempotency AS c
             WHERE session_id = ? AND command = ? AND idempotency_key = ?
             "#,
             &[session_id, command.as_str(), idempotency_key],
@@ -169,8 +177,9 @@ async fn insert_reservation(
             INSERT INTO agent_command_idempotency (
                 session_id, command, idempotency_key, request_hash, request_id,
                 turn_id, message_id, status, outcome,
-                lease_id, lease_expires_at, created_at, updated_at, record_expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, ?, ?, ?, ?, NULLIF(?, '0'))
+                lease_id, lease_expires_at, created_at, updated_at, record_expires_at, history_generation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, ?, ?, ?, ?, NULLIF(?, '0'),
+                      (SELECT history_generation FROM sessions WHERE session_key=?1))
             "#,
             &[
                 requested.session_id.as_str(),
@@ -287,6 +296,7 @@ fn parse_record(row: &Row) -> TalosResult<StoredRecord> {
             record_expires_at: row.get_i64("record_expires_at").filter(|value| *value > 0),
         },
         status,
+        cleared: row.req_i64("cleared", ERR_IDEMPOTENCY)? != 0,
         lease_id,
     })
 }

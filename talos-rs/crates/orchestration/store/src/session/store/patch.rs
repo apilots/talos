@@ -13,12 +13,6 @@ impl DatabaseSessionStore {
         let mut transaction = self.storage.begin_transaction().await?;
         super::super::delivery::ensure_settled(&mut *transaction, &[session_id]).await?;
 
-        transaction
-            .execute(
-                "DELETE FROM agent_command_idempotency WHERE session_id = ?",
-                &[session_id],
-            )
-            .await?;
         let cleared_at = cleared_at.to_string();
         let affected = transaction
             .execute(

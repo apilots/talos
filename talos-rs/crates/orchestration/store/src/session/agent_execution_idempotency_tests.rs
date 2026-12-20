@@ -302,3 +302,23 @@ async fn expired_reservation_preserves_idempotency_key_with_surrounding_spaces()
     assert_eq!(reclaimed.idempotency_key, spaced);
     assert_eq!(reclaimed.lease_id, "lease-2");
 }
+
+#[tokio::test]
+async fn clear_rejects_old_command_keys_until_receipt_expiry() {
+    use crate::session::SessionStore;
+    let store = store().await;
+    let request = |now| reservation("hash", "request", "turn", "message", "lease", now);
+    let lease = expect_lease(store.reserve_command(request(10)).await.unwrap());
+    complete(&store, &lease).await;
+    assert!(store.clear_session_history("session-1", 20).await.unwrap());
+    let error = store.reserve_command(request(21)).await.unwrap_err();
+    assert_eq!(
+        error.error_code(),
+        talos_error::ErrorCode::IdempotencyConflict
+    );
+    expect_lease(store.reserve_command(request(111)).await.unwrap());
+    assert!(matches!(
+        store.reserve_command(request(112)).await.unwrap(),
+        IdempotencyReservation::InProgress
+    ));
+}
