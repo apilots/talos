@@ -14,13 +14,19 @@ flowchart TD
     Local --> Send["Worker delivery reservation"]
     Send --> Admit["Worker admission"]
     Client["Authenticated client"] --> Service["TalosService"]
-    Service -->|"Client send"| Send
+    Service -->|"Authorized library call or Worker RPC"| Local
     Work["AgentWorkService"] -->|"Durable intent"| Send
 ```
 
 - **Local scope.** Derive the account and invocation from the active caller binding in the Worker. Both discovery and reading cover all ordinary primary Sessions owned by this account in the local execution store, across workspaces and projects. Child and dedicated work Sessions remain accessible through their respective tools. Never trust a supplied owner, routing hint, trigger or permission. Enforce isolation independently of the permission mode.
 - **User interaction.** External execution policy decides whether to allow, deny or request confirmation. The Tool has no separate approval mode. Listing and reading need no prompt. Questions and forms collect feedback and cannot issue grants. When policy requires confirmation, bind it to the exact invocation, target, generations and payload. Resume only with matching committed proof, consume once with the write and reject changed or missing proof.
 - **Client and work operations.** Clients keep the existing authenticated Gateway and product visibility checks. Client sends enter the target Worker's delivery path. Work delegation and revision keep their [exact approval contract](outcome-rules.md#registration-and-response-policy). Only a claimed outcome rule can request an automatic wake. These callers never supply a user's access token as a background credential.
+
+### Selected machine
+
+Follow [Worker ownership](../refactor-053-worker-ownership/design.md). For client Session operations the Server authenticates, checks access, resolves the selected machine and routes the request. It may wake a managed Worker through the existing lifecycle path. Waking a machine grants no Session access and starts no Turn. Embedded library calls and authenticated standalone RPC reach the same Worker Agent operations for `session/send` and `session/history`. The model calls its current Worker directly.
+
+Require the same account and ordinary primary Sessions on that one machine for the caller Session, any forward source and the destination. Direct client text needs only a destination. Reject cross-machine references and unavailable or unproven bindings without fallback to another Worker. Recheck local scope on replay and before admission. Resolve history attribution on the selected Worker under the same visibility and generation checks. An inaccessible source cannot authorize a forward or disclose private provenance.
 
 ### Session operations
 
@@ -87,10 +93,10 @@ The Worker queue contains only unfinished deliveries. A reservation ACK means du
 4. **Reject or retry.** On proven final non-admission, delete the matching reservation and return a safe `rejected` reason to the observing caller. A later send with that key is a new attempt, including when the rejection reply was lost. No rejected result is available for later lookup. Fence stale callbacks by reservation sequence and prepared command identity so they cannot settle a replacement with the same input ID. Timeouts and unknown outcomes keep the original reservation.
 5. **Clear and resend.** Clearing the target retires its previous generation from admission lookup. A subsequent authorized send may reuse the key and start a new Turn. Never move old pending input into the new generation. Reconcile any unresolved attempt for that key first. Neither clear nor rejection triggers an automatic resend. An incoming retry after either boundary can execute again. Apply current policy, capacity, cancellation, source visibility and chain limits afresh. Never reuse consumed approval or recreate a deleted target. Work claims and one-shot wakes retain their own revision and event guards.
 
-### One admission path across processes
+### One Worker admission path
 
 1. **Accept locally.** If replay found no live match, atomically persist the pending reservation, immutable content or checked reference, FIFO position, applicable generations, cancellation boundary and chain charge before ACK. Serialize lookup and insertion with admission and clear.
-2. **Select locally.** Serialize admission per Session. Order local User input, ready FIFO delivery, eligible Loop and Goal. Defer while busy, held, waiting or stopping. Run bounded startup, idle and recovery scans. Keep durable deliveries outside editable queues. Product callers must communicate pending User priority before automatic dispatch and observe pending deliveries before submitting automation. Preserve process-local Loop occurrence semantics. Specify and race-test the ordering protocol before enabling send. The Tool never queries the Server queue.
+2. **Select locally.** The Worker owns the editable User queue, holds, delivery reservations, Loop and Goal scheduling. Serialize selection per Session in priority order of User input, ready FIFO delivery, eligible Loop and Goal. Defer while busy, held, waiting or stopping. Keep deliveries outside editable queues and preserve process-local Loop occurrence semantics. The Worker runs bounded startup, idle and recovery scans.
 3. **Recheck.** Validate scope, policy and every recorded generation before admission. Reject any confirmed cancellation since `authorized_after_event_seq` even after a later success. Capture this boundary at authorization or wake registration. Only fresh authorization moves it forward.
 4. **Submit and reconcile.** Persist stable command, Turn and input IDs before local submission. Prevent TTL replacement while unresolved. Match command, generation, Turn and exact input against committed Worker admission before retiring the reservation. An expired lease, clear or lost ACK never proves absence. Keep uncertain admission pending. Retry with unchanged IDs and fresh checks only on proven absence. Clear, deletion and revocation stop execution of the affected reservation. Already admitted Turns use normal cancellation and cleanup.
 
@@ -98,9 +104,9 @@ The Worker queue contains only unfinished deliveries. A reservation ACK means du
 
 The Worker reads `agent.session_delivery.max_pending_per_target` (default 32) and `agent.session_delivery.max_automatic_hops` (default 8) from trusted configuration. These limits are independent of the editable composer queue. Resolve a replay before applying either limit to new rows. Bind a pre-captured event offset to the target generation. Revalidate ownership and primary scope on every replay. A changed generation blocks a pending retry. Apply the [queue lifetime and replay rules](#queue-lifetime-and-replay) before accepting a new attempt. Concurrent retries and sibling sends share the same database writer boundary. A forward identifies the original Turn, message and author independently of the forwarding principal.
 
-Before enabling dispatch, extend the [existing User enqueue gate](../../talos-rs/crates/orchestration/service/src/turn/service.rs) with a Worker-owned priority record for each Session generation. The product owner must publish pending User input or a queue hold before acknowledging enqueue. Keep priority until the input is admitted or withdrawn. Use the owner's lease epoch to reconcile abandoned markers against the queue owner on reconnect. Defer automatic admission while ownership is unresolved.
+Serialize the final choice with Worker admission. Recheck local priority after asynchronous preparation. A pending User input blocks delivery and automation. A ready FIFO head blocks Loop and Goal, even when automation was prepared first. A committed admission wins over later arrivals. Race these orders across owners sharing the same execution store.
 
-Serialize the final choice with the target's Worker admission transaction. A ready User marker blocks delivery and automation. A ready FIFO head blocks Loop and Goal. Recheck after asynchronous preparation, including an automation prepared before the delivery committed. A committed admission wins over later arrivals. Race these orders across two owners before exposing send. Only the product owner communicates queue changes to the Worker. A local Tool never reads a product queue.
+Use the Worker’s authoritative queue, policy, ownership and Session lifecycle directly. Apply cancellation, clear, deletion and revocation at that boundary. Remove product queue markers, mirrored priority or policy state and callback-based coordination. Preserve durable authorization evidence, generation checks and fences for uncertain attempts.
 
 ### Input attribution
 

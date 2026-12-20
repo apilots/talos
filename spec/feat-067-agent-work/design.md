@@ -57,19 +57,19 @@ flowchart TD
 
 ### Where the code runs
 
-[`talos-base`](../../talos-rs/crates/app/talos-base/src/application_runtime.rs) constructs `TalosService` and connects it to the Worker through `AgentCoordinator`. The Session Tool operates on one Worker, including a standalone Worker. The initial Agent Work integration requires one embedded Worker.
+[`talos-base`](../../talos-rs/crates/app/talos-base/src/application_runtime.rs) constructs `TalosService` and connects it to the Worker through `AgentCoordinator`. The Session Tool operates on one Worker, including a standalone Worker. For #292, both embedded and standalone Workers support the [selected machine contract](communication.md#selected-machine). The separate #295 delegation proposal initially requires one embedded Worker.
 
 | Deployment | Execution path |
 | --- | --- |
 | Desktop App Server or [embedded TUI](../../talos-rs/crates/app/talos-base/src/lib.rs) | The local process runs `TalosService` and the embedded Worker. Local delegation and recovery require no connection to Talos Server. |
 | [Talos Server](../../talos-rs/crates/app/talos-base/src/server_runtime.rs) with an embedded Worker | The Server process runs the same services. An authenticated remote client can request work there. |
-| [Standalone Worker](../../talos-rs/crates/app/talos-worker/src/registration.rs) | Existing remote Tool calls such as [automation](../../talos-rs/crates/app/talos-base/src/agent_resource_automation.rs) call back to Talos Server over RPC. They do not provide Agent Work operations. Reject standalone and cross-Worker Agent Work dispatch before creation. Local Session operations remain available independently. |
+| [Standalone Worker](../../talos-rs/crates/app/talos-worker/src/registration.rs) | Route authorized client sends and history to the selected Worker. Its Kernel Tool uses the same local operations offline. Cross-machine Session communication and initial #295 delegation to standalone targets are out of scope. |
 
 ### Who does what
 
 - [`ResourceAccessService`](../../talos-rs/crates/orchestration/service/src/access/service.rs) checks client and work access to the target. The Worker derives the account from the admitted caller. The Session Tool lists and reads its ordinary local primary Sessions across workspaces and projects. Child and work Sessions keep separate Tool paths. `AgentWorkService` verifies the user's permission for delegation and follow-up, evaluates completion and selects the next action.
 - [`SessionService`](../../talos-rs/crates/orchestration/service/src/session/service.rs) creates the execution Session. `talos-store` persists the work, its Session ID, delivery intents and pending actions.
-- [`TurnService`](../../talos-rs/crates/orchestration/service/src/turn/service.rs) submits eligible inputs and reconciles committed events through [`AgentCoordinator`](../../talos-rs/crates/orchestration/coordinator/src/trait.rs). The Worker validates execution scope, runs the Turn and records admission, pending input and outcomes in [`WorkerExecutionStore`](../../talos-rs/crates/agent/store/src/execution/mod.rs).
+- [`TurnService`](../../talos-rs/crates/orchestration/service/src/turn/service.rs) reconciles committed events through [`AgentCoordinator`](../../talos-rs/crates/orchestration/coordinator/src/trait.rs). The Worker selects eligible inputs, validates execution scope, runs the Turn and records admission, pending input and outcomes in [`WorkerExecutionStore`](../../talos-rs/crates/agent/store/src/execution/mod.rs).
 
 Kernel and capable [ACP Providers](../docs-001-acp-capability-matrix/design.md) can execute bounded tasks. Clients can delegate from an authorized Session, including ACP. Only Kernel models with the relevant Tools can delegate or fetch additional evidence themselves. An ACP wake must be self-contained. If required evidence cannot fit, show a review card. Never inject Talos Tools or MCP into ACP.
 
