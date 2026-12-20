@@ -25,7 +25,6 @@ const UPGRADE_LOCK_FILE: &str = ".lock";
 /// Immutable execution context shared by product upgrade tasks.
 pub(crate) struct UpgradeContext<'a> {
     pub config: &'a Config,
-    pub database_pool: &'a sqlx::SqlitePool,
     pub paths: &'a TalosPaths,
 }
 
@@ -165,7 +164,6 @@ enum UpgradeTaskStatus {
 
 /// Executes registered Product Upgrade Tasks and owns their common lifecycle state.
 pub(crate) struct ProductUpgradeRunner<'a> {
-    database_pool: &'a sqlx::SqlitePool,
     config: &'a Config,
     tasks: &'a [Box<dyn UpgradeTask>],
     existing_installation: bool,
@@ -176,14 +174,12 @@ pub(crate) struct ProductUpgradeRunner<'a> {
 impl<'a> ProductUpgradeRunner<'a> {
     pub(crate) fn for_version(
         config: &'a Config,
-        database_pool: &'a sqlx::SqlitePool,
         tasks: &'a [Box<dyn UpgradeTask>],
         existing_installation: bool,
         current_version: &str,
         product: LocalProduct,
     ) -> TalosResult<Self> {
         Ok(Self {
-            database_pool,
             config,
             tasks,
             existing_installation,
@@ -200,7 +196,6 @@ impl UpgradeRunner for ProductUpgradeRunner<'_> {
         let paths = self.config.talos_paths();
         let result = run_with_paths(
             self.config,
-            self.database_pool,
             &paths,
             &self.current_version,
             self.tasks,
@@ -217,7 +212,6 @@ impl UpgradeRunner for ProductUpgradeRunner<'_> {
 
 async fn run_with_paths(
     config: &Config,
-    database_pool: &sqlx::SqlitePool,
     paths: &TalosPaths,
     current_version: &Version,
     tasks: &[Box<dyn UpgradeTask>],
@@ -231,11 +225,7 @@ async fn run_with_paths(
         .map_err(|error| io_error("create upgrade state directory", &upgrade_dir, error))?;
     let _lock = talos_fs::std_fs().with_file_lock(&upgrade_dir.join(UPGRADE_LOCK_FILE))?;
     let state_path = upgrade_dir.join(UPGRADE_STATE_FILE);
-    let context = UpgradeContext {
-        config,
-        database_pool,
-        paths,
-    };
+    let context = UpgradeContext { config, paths };
     let loaded_state = load_state(&state_path)?;
     let fresh_install = loaded_state.is_none() && !existing_installation;
     let mut state = match loaded_state {

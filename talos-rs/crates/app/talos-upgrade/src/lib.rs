@@ -105,7 +105,6 @@ async fn run_startup_upgrades_for_version(
     let paths = params.config.talos_paths();
     let context = runner::UpgradeContext {
         config: params.config,
-        database_pool: params.storage.pool(),
         paths: &paths,
     };
     let existing_installation = workspace_layout::legacy_installation_exists(&context)?
@@ -120,7 +119,6 @@ async fn run_startup_upgrades_for_version(
             })?;
     let product = runner::ProductUpgradeRunner::for_version(
         params.config,
-        params.storage.pool(),
         &tasks,
         existing_installation,
         current_version,
@@ -137,7 +135,6 @@ async fn run_startup_upgrades_for_version(
         let paths = params.config.talos_paths();
         let context = runner::UpgradeContext {
             config: params.config,
-            database_pool: params.storage.pool(),
             paths: &paths,
         };
         if workspace_layout::legacy_installation_exists(&context)? {

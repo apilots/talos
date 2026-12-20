@@ -251,13 +251,21 @@ pub(super) async fn ensure_settled(
 ) -> TalosResult<()> {
     for ids in session_ids.chunks(256) {
         let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        if tx.exists(
-            &format!("SELECT 1 FROM settlement_receipts WHERE session_id IN ({placeholders}) LIMIT 1"),
-            ids,
-        ).await? {
+        if tx
+            .exists(
+                &format!(
+                    "SELECT 1 FROM (
+                SELECT session_id FROM settlement_receipts UNION ALL
+                SELECT session_id FROM session_transfers WHERE kind IN ('timeline','automation')
+            ) WHERE session_id IN ({placeholders}) LIMIT 1"
+                ),
+                ids,
+            )
+            .await?
+        {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
-                "Session product settlement must finish before clearing or deleting its history.",
+                "Session transfer and settlement must finish before clearing or deleting its history.",
             ));
         }
     }

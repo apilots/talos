@@ -120,10 +120,9 @@ async fn migration_normalizes_turn_idempotency_without_response_blobs() {
 
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
-    let record = sqlx::query_as::<_, (String, String, String, String, String, String, i64)>(
+    let record = sqlx::query_as::<_, (String, String, String, String, String, String)>(
         r#"
-        SELECT command, request_hash, request_id, turn_id, message_id, outcome,
-               committed_event_seq
+        SELECT command, request_hash, request_id, turn_id, message_id, outcome
         FROM agent_command_idempotency
         WHERE session_id = 'session-1' AND idempotency_key = 'key-1'
         "#,
@@ -140,7 +139,6 @@ async fn migration_normalizes_turn_idempotency_without_response_blobs() {
             "turn-1".to_string(),
             "message-1".to_string(),
             "accepted".to_string(),
-            1,
         )
     );
     assert!(!sqlx::query_scalar::<_, bool>(
@@ -671,24 +669,6 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
-    let receipts = sqlx::query_as::<_, (String, String, i64, i64, String)>(
-        "SELECT session_id, owner_user_id, history_generation, committed_event_seq, request_id
-         FROM session_command_revisions",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        receipts,
-        vec![(
-            "old-session".into(),
-            "old-user".into(),
-            0,
-            before[0].0,
-            "old-request".into()
-        )]
-    );
-
     assert_eq!(
         sqlx::query_as::<_, (String, String, String, String, i64, i64)>(session_query)
             .fetch_all(&pool)
@@ -696,6 +676,8 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
             .unwrap(),
         session_before
     );
+    let receipt:String=sqlx::query_scalar("SELECT request_id FROM agent_command_idempotency WHERE session_id='old-session' AND status='completed'").fetch_one(&pool).await.unwrap();
+    assert_eq!(receipt, "old-request");
     let body: String = sqlx::query_scalar(
         "SELECT body FROM session_transfers WHERE session_id='old-session' AND kind='timeline'",
     )

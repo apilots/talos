@@ -34,17 +34,9 @@ async fn complete(store: &DatabaseSessionStore, lease: &CommandLease) {
     // Simulate the durable receipt received from the owning Worker.
     let mut tx = store.storage.begin_transaction().await.unwrap();
     tx.execute(
-        "UPDATE agent_command_idempotency SET status='completed',outcome='accepted',committed_event_seq=12,lease_id=NULL,lease_expires_at=NULL WHERE session_id=? AND command=? AND idempotency_key=? AND lease_id=?",
+        "UPDATE agent_command_idempotency SET status='completed',outcome='accepted',lease_id=NULL,lease_expires_at=NULL WHERE session_id=? AND command=? AND idempotency_key=? AND lease_id=?",
         &[&lease.session_id, lease.command.as_str(), &lease.idempotency_key, &lease.lease_id],
     ).await.unwrap();
-    crate::session::agent_execution::idempotency::record_completion(
-        tx.as_mut(),
-        &lease.session_id,
-        lease.command,
-        &lease.idempotency_key,
-    )
-    .await
-    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -88,14 +80,12 @@ async fn turn_admission_atomically_completes_its_idempotency_record() {
             record.turn_id.as_str(),
             record.message_id.as_deref(),
             record.outcome,
-            record.committed_event_seq,
         ),
         (
             "request-1",
             "turn-1",
             Some("message-1"),
             Some(talos_types::TurnCommandStatus::Accepted),
-            Some(12),
         )
     );
     assert!(record.updated_at >= record.created_at);

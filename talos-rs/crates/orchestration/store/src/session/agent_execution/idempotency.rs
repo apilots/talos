@@ -145,7 +145,7 @@ async fn load(
         .query(
             r#"
             SELECT session_id, command, idempotency_key, request_hash, request_id,
-                   turn_id, message_id, status, outcome, committed_event_seq,
+                   turn_id, message_id, status, outcome,
                    lease_id, lease_expires_at, created_at, updated_at, record_expires_at
             FROM agent_command_idempotency
             WHERE session_id = ? AND command = ? AND idempotency_key = ?
@@ -168,9 +168,9 @@ async fn insert_reservation(
             r#"
             INSERT INTO agent_command_idempotency (
                 session_id, command, idempotency_key, request_hash, request_id,
-                turn_id, message_id, status, outcome, committed_event_seq,
+                turn_id, message_id, status, outcome,
                 lease_id, lease_expires_at, created_at, updated_at, record_expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, NULL, ?, ?, ?, ?, NULLIF(?, '0'))
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', NULL, ?, ?, ?, ?, NULLIF(?, '0'))
             "#,
             &[
                 requested.session_id.as_str(),
@@ -188,26 +188,6 @@ async fn insert_reservation(
             ],
         )
         .await?;
-    Ok(())
-}
-
-pub(crate) async fn record_completion(
-    transaction: &mut dyn StorageTransaction,
-    session_id: &str,
-    command: IdempotentCommand,
-    key: &str,
-) -> TalosResult<()> {
-    transaction.execute(
-        "INSERT INTO session_command_revisions(
-            session_id, owner_user_id, history_generation, command, idempotency_key,
-            request_id, request_hash, turn_id, message_id, outcome, committed_event_seq, record_expires_at
-         )
-         SELECT i.session_id, s.user_id, s.history_generation, i.command, i.idempotency_key,
-                i.request_id, i.request_hash, i.turn_id, i.message_id, i.outcome, i.committed_event_seq, i.record_expires_at
-         FROM agent_command_idempotency i JOIN sessions s ON s.session_key = i.session_id
-         WHERE i.session_id = ? AND i.command = ? AND i.idempotency_key = ?",
-        &[session_id, command.as_str(), key],
-    ).await?;
     Ok(())
 }
 
@@ -301,9 +281,6 @@ fn parse_record(row: &Row) -> TalosResult<StoredRecord> {
             turn_id: row.req_non_empty("turn_id", ERR_IDEMPOTENCY)?,
             message_id: row.opt_non_empty("message_id"),
             outcome,
-            committed_event_seq: row
-                .get_i64("committed_event_seq")
-                .filter(|value| *value > 0),
             lease_expires_at,
             created_at: row.req_i64("created_at", ERR_IDEMPOTENCY)?,
             updated_at: row.req_i64("updated_at", ERR_IDEMPOTENCY)?,

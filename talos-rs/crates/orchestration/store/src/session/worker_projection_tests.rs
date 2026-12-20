@@ -6,7 +6,6 @@ use talos_agent_api::{
     AgentEvent, AgentMessage, AgentMessageRole, AgentMessageStatus, AgentRunMetrics,
     AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
 };
-use talos_storage::Storage;
 
 async fn store() -> (DatabaseSessionStore, tempfile::TempDir) {
     let (store, _, directory) =

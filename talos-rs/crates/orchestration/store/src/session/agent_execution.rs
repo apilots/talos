@@ -106,7 +106,6 @@ pub struct IdempotencyRecord {
     pub turn_id: String,
     pub message_id: Option<String>,
     pub outcome: Option<TurnCommandStatus>,
-    pub committed_event_seq: Option<i64>,
     pub lease_expires_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -190,7 +189,8 @@ pub trait AgentExecutionStore: Send + Sync {
     async fn append_timeline_notice(
         &self,
         notice: talos_agent_api::TimelineSystemNotice,
-    ) -> TalosResult<TimelineEventRecord>;
+        key: Option<String>,
+    ) -> TalosResult<(TimelineEventRecord, bool)>;
 
     /// Read both kinds of Timeline facts using the shared bounded replay cursor.
     #[cfg(any(test, feature = "test-support"))]

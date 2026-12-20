@@ -93,16 +93,13 @@ async fn run_at_version(
     tasks: &[Box<dyn UpgradeTask>],
     probe: fn(&UpgradeContext<'_>) -> TalosResult<bool>,
 ) -> TalosResult<UpgradeRunReport> {
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
     let paths = config.talos_paths();
     let existing = probe(&UpgradeContext {
         config,
-        database_pool: &pool,
         paths: &paths,
     })?;
     ProductUpgradeRunner::for_version(
         config,
-        &pool,
         tasks,
         existing,
         current_version,
