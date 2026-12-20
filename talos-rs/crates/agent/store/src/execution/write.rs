@@ -453,6 +453,15 @@ impl WorkerExecutionStore {
                         .map_err(database_error)?;
                 }
             }
+            sqlx::query(
+                "INSERT OR IGNORE INTO cleared_session_inputs(input_id)
+                 SELECT input_id FROM turn_admissions WHERE session_id=?
+                 AND json_type(request_json,'$.params.session_input')='object'",
+            )
+            .bind(&session.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
             // Admissions disappear on clear. Keep only launch settings for ordinary
             // primary Sessions. An empty generation leaves the prior settings intact.
             if let Some(context) =

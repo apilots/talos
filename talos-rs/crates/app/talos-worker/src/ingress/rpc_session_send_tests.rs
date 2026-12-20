@@ -138,6 +138,17 @@ async fn session_send_appends_then_starts_once_across_replays() {
         assert_eq!(independent.turn.session_id, "session-1");
         send("end", "finish", "user-1").await.unwrap();
         wait_until(|| async { store.settlement(&independent.turn).await.unwrap().is_some() }).await;
+        client
+            .clear_session(
+                session_params(),
+                execution_state(client.as_ref()).await.history_cursor,
+            )
+            .await
+            .unwrap();
+        assert!(send("one", "first", "user-1")
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::IdempotencyConflict));
         if let Some(server) = server {
             server.close().await;
         }

@@ -1,4 +1,4 @@
-//! Session sends are ordinary admissions. Their only receipt is the committed input.
+//! Session sends are ordinary admissions. Clear retains only the input key.
 use super::{
     database_error, decode, encode, ExecutionCommandKey, RecordRange, WorkerExecutionStore,
 };
@@ -105,7 +105,8 @@ impl WorkerExecutionStore {
             message_id: &origin.history.message_id,
         })?;
         let row:Option<(String,String,Option<String>)>=sqlx::query_as("SELECT session_id,turn_id,json_extract(request_json,'$.params.session_input.fingerprint')
-            FROM turn_admissions WHERE input_id=? LIMIT 1").bind(key).fetch_optional(&self.pool).await.map_err(database_error)?;
+            FROM turn_admissions WHERE input_id=?1
+            UNION ALL SELECT '', '', NULL FROM cleared_session_inputs WHERE input_id=?1 LIMIT 1").bind(key).fetch_optional(&self.pool).await.map_err(database_error)?;
         match row {
             None => Ok(None),
             Some((id, turn, Some(hash)))
@@ -161,12 +162,14 @@ impl WorkerExecutionStore {
                 return Err(TalosError::authorization_denied());
             }
         }
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turn_admissions WHERE input_id=?)")
-                .bind(key)
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(database_error)?;
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM turn_admissions WHERE input_id=?1)
+                OR EXISTS(SELECT 1 FROM cleared_session_inputs WHERE input_id=?1)",
+        )
+        .bind(key)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(database_error)?;
         if exists {
             return Err(reused());
         }
