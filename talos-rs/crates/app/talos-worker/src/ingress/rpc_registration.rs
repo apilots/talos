@@ -194,6 +194,36 @@ impl AgentHarnessRpcAdapter {
                 }
             }
         }
+        if let Some(store) = &self.execution.execution_store {
+            if let Some(session_id) = store.pending_dream_root(owner).await? {
+                let config = self
+                    .execution
+                    .config
+                    .read()
+                    .expect("Worker config lock")
+                    .clone();
+                let timezone = talos_config::parse_timezone(&config.timezone)?;
+                let mut cron = croner::Cron::new(&config.automation.dream_memory_maintenance.cron);
+                cron.with_seconds_required().with_dom_and_dow();
+                let schedule = cron.parse().map_err(|error| {
+                    TalosError::internal_with_source("Parse Dream maintenance schedule.", error)
+                })?;
+                let now = chrono::Utc::now();
+                let next = schedule
+                    .find_next_occurrence(&now.with_timezone(&timezone), false)
+                    .map_err(|error| {
+                        TalosError::internal_with_source("Find Dream maintenance schedule.", error)
+                    })?;
+                // Leave time for the managed Worker to register before the cron run.
+                let due_at = (next.timestamp() - 30).max(now.timestamp() + 1);
+                if earliest
+                    .as_ref()
+                    .is_none_or(|previous| due_at < previous.due_at)
+                {
+                    earliest = Some(pb::ManagedWakeHint { session_id, due_at });
+                }
+            }
+        }
         Ok(earliest)
     }
 }

@@ -26,7 +26,7 @@ impl TalosService {
     }
 
     /// Exclude local admissions before wake, then verify idleness on the owning Worker.
-    /// Retain activity through settlement and respect manual-stop intent.
+    /// Retain admission through settlement without waking a sleeping Worker.
     /// Resolve the saved Workspace and namespace through that Worker before the
     /// operation; product-host filesystem configuration never supplies execution paths.
     pub async fn run_idle_worker_maintenance<T, F, Fut>(
@@ -43,7 +43,7 @@ impl TalosService {
                 self.sessions.ensure_execution_supported(session_id).await?;
                 let session = self
                     .sessions
-                    .load_record(session_id)
+                    .load_binding(session_id)
                     .await?
                     .ok_or_else(|| {
                         TalosError::new(
@@ -51,10 +51,17 @@ impl TalosService {
                             "Dream Memory Session does not exist.",
                         )
                     })?;
-                let _activity = self
+                let _activity = match self
                     .nodes
-                    .acquire_managed_dispatch(&session.user_id, &session.execution_node_id)
-                    .await?;
+                    .acquire_running_managed_dispatch(&session.user_id, &session.execution_node_id)
+                    .await
+                {
+                    Ok(activity) => activity,
+                    Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {
+                        return Ok(None)
+                    }
+                    Err(error) => return Err(error),
+                };
                 self.sessions.ensure_execution_supported(session_id).await?;
                 let current = self
                     .sessions
@@ -84,9 +91,6 @@ impl TalosService {
                     Err(error) => return Err(error),
                 };
                 let result = operation(context).await;
-                self.nodes
-                    .record_managed_activity(&session.execution_node_id)
-                    .await?;
                 result.map(Some)
             })
             .await

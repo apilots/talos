@@ -387,6 +387,21 @@ impl ProductNodeAccess {
         let _ = owner;
         local_only(node_id)
     }
+    pub async fn acquire_running_managed_dispatch(
+        &self,
+        owner: &str,
+        node_id: &str,
+    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+        #[cfg(feature = "control-plane")]
+        if let ProductNodes::Server(server) = &self.kind {
+            return server
+                .acquire_running_managed_dispatch(owner, node_id)
+                .await;
+        }
+        let _ = owner;
+        local_only(node_id)?;
+        Ok(None)
+    }
     pub async fn record_managed_activity(&self, node_id: &str) -> TalosResult<()> {
         #[cfg(feature = "control-plane")]
         if let ProductNodes::Server(server) = &self.kind {

@@ -550,3 +550,29 @@ async fn idle_sleep_requires_a_live_worker_acknowledgement() {
     assert_eq!(unchanged.generation, generation);
     service.authenticate_lease(&auth).await.unwrap();
 }
+
+#[tokio::test]
+async fn background_poll_does_not_wake_an_idle_worker() {
+    let (service, mut record) = managed_service_with_runtime().await;
+    record.desired = Desired::IdleSleep;
+    service
+        .store
+        .write_managed_worker(&record, record.generation, Write::Checkpoint)
+        .await
+        .unwrap();
+    let error = service
+        .acquire_running_managed_dispatch("owner", &record.node_id)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.is_code(ErrorCode::ServiceUnavailable));
+    let unchanged = service
+        .store
+        .managed_worker("owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(unchanged.desired == Desired::IdleSleep);
+    assert_eq!(unchanged.generation, record.generation);
+    assert_eq!(unchanged.last_activity_at, record.last_activity_at);
+}

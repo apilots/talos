@@ -31,6 +31,7 @@ talos-auth.workspace = true
 talos-knowledge-format.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+croner.workspace = true
 futures-util.workspace = true
 base64.workspace = true
 sha2.workspace = true

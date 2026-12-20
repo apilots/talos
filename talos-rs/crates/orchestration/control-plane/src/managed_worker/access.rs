@@ -67,6 +67,36 @@ impl AgentNodeService {
         Ok(Some(admission))
     }
 
+    /// Retain admission for background work only while the Worker is already running.
+    /// Background polling never changes the Worker's lifecycle intent.
+    pub async fn acquire_running_managed_dispatch(
+        &self,
+        owner: &str,
+        node_id: &str,
+    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+        if node_id == "embedded" {
+            return Ok(None);
+        }
+        if self.store.managed_worker_by_node(node_id).await?.is_none() {
+            return Ok(None);
+        }
+        let admission = self.admission.for_node(node_id).read_owned().await;
+        let current = self
+            .store
+            .managed_worker_by_node(node_id)
+            .await?
+            .ok_or_else(not_found)?;
+        ManagedCaller::Dispatch(owner).authorize(self.managed_runtime()?)?;
+        ensure_owner(&current, owner)?;
+        if current.desired != Desired::Running
+            || current.step != Step::Stable
+            || !self.managed_node_is_available(node_id).await?
+        {
+            return Err(unavailable());
+        }
+        Ok(Some(admission))
+    }
+
     pub async fn managed_conversation_node(
         &self,
         actor: &Actor,
