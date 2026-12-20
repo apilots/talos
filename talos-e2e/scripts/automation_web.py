@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,7 @@ import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from automation_model_fixture import assert_selection, prepare
-from e2e_net import allocate_ephemeral_port as free_port, start_http_server, wait_for as _wait_for
+from e2e_net import allocate_ephemeral_port as free_port, http_json_response, start_http_server, wait_for as _wait_for
 from lifecycle import stop_processes
 from session_pinning import verify_session_pinning
 from automation_observation import definition as worker_definition, events as worker_events, worker_database
@@ -133,8 +132,13 @@ def home_retry(page, origin, database, fixture, project, computer_id):
         page.wait_for_url(lambda url: urlsplit(str(url)).path == session_path)
         assert parse_qs(urlsplit(page.url).query).get('computerId') == [computer_id]
         assert len(submissions) == 2 and submissions[0] == submissions[1], submissions
+
+        def read_session(path):
+            # The browser's test hostname only resolves inside Chromium.
+            return data(http(origin.replace('talos-http.test', '127.0.0.1', 1) + path, token=AUTH_TOKEN))
+
         pinning = verify_session_pinning(
-            page, origin, database, submissions[0][1]['sessionId'], project['name'], REPORT,
+            page, origin, read_session, original['sessionId'], project['name'], REPORT,
         )
         (fixture / f'{marker}.release-busy').touch()
         expect(page.get_by_text('Ordinary User Turn finished', exact=True)).to_be_visible(timeout=30000)
@@ -400,6 +404,15 @@ def run(home):
             lambda: data(http(origin + '/v1/computers/local', token=AUTH_TOKEN))['nodeId'],
             'Administrator-owned local Worker enrollment',
         )
+        def projects():
+            status, body = http_json_response(origin + '/v1/projects?nodeId=' + computer_id,
+                                              token=AUTH_TOKEN, computer_id=computer_id)
+            if status == 503:
+                return None
+            return data(body)['projects']
+
+        # The local UUID can be visible before the Worker has registered its product ownership.
+        wait_for(lambda: projects() is not None, 'Worker project access')
         project_directory = home / 'admission-project'
         project_directory.mkdir()
         with urllib.request.urlopen(urllib.request.Request(origin + '/v1/projects',
@@ -408,12 +421,10 @@ def run(home):
                          'x-talos-computer': computer_id})) as response:
             assert response.status == 200
             project = json.load(response)['data']['project']
-        with urllib.request.urlopen(urllib.request.Request(origin + '/v1/projects?nodeId=' + computer_id,
-                headers={'Authorization': 'Bearer ' + AUTH_TOKEN, 'x-talos-computer': computer_id})) as response:
-            listed = json.load(response)['data']['projects']
-            assert any(item['project_id'] == project['project_id'] for item in listed), (
-                'Created project missing from selected Computer list', project.get('nodeId'),
-                [item.get('nodeId') for item in listed], computer_id)
+        listed = projects()
+        assert listed is not None and any(item['project_id'] == project['project_id'] for item in listed), (
+            'Created project missing from selected Computer list', project.get('nodeId'),
+            [item.get('nodeId') for item in listed or []], computer_id)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN',
                 '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True,
