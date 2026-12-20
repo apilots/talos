@@ -83,7 +83,7 @@ async fn test_start_turn_handler_accepts_shared_request() {
     })
     .to_string();
 
-    let response = post_json(app, "/v1/turns/start", body, Some("idem-start-1")).await;
+    let response = post_json(app.clone(), "/v1/turns/start", body, Some("idem-start-1")).await;
 
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     let payload: Value = response_json(response).await;

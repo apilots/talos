@@ -84,7 +84,7 @@ async fn test_interrupt_turn_handler_returns_success() {
         .expect("the admitted Provider must be running before interruption");
 
     let response = post_json(
-        app,
+        app.clone(),
         "/v1/turns/interrupt",
         serde_json::json!({
             "identity": { "sessionId": "mock-session", "turnId": turn_id }
