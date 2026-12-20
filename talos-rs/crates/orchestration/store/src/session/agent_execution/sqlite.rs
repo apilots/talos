@@ -1,16 +1,21 @@
+#[cfg(any(test, feature = "test-support"))]
+use super::{
+    record::{parse_event_record, VISIBLE_EVENT_COLUMNS},
+    AgentEventRecord,
+};
 use async_trait::async_trait;
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 
-use super::record::{
-    parse_active_turn, parse_event_record, ACTIVE_TURN_QUERY, VISIBLE_EVENT_COLUMNS,
-};
+use super::record::{parse_active_turn, ACTIVE_TURN_QUERY};
 use super::{
-    AgentActiveTurnRecord, AgentEventRecord, AgentExecutionStore, CommandLease, CommandReservation,
+    AgentActiveTurnRecord, AgentExecutionStore, CommandLease, CommandReservation,
     IdempotencyReservation,
 };
 use crate::session::DatabaseSessionStore;
-use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
+#[cfg(any(test, feature = "test-support"))]
+use crate::sqlite_helpers::StorageQueryExt;
+use crate::sqlite_helpers::StorageRowExt;
 
 const MAX_EVENT_READ_LIMIT: usize = 10_000;
 
@@ -154,26 +159,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
                 ],
             )
             .await?;
-        const ERR: &str = "Invalid Timeline position.";
-        rows.iter()
-            .map(|row| {
-                let sequence = row.get_i64("sequence");
-                Ok(super::TimelinePosition {
-                    identity: AgentTurnRef::new(
-                        row.req_str("session_id", ERR)?,
-                        row.req_str("turn_id", ERR)?,
-                    ),
-                    sequence: sequence.map(|_| row.req_u64("sequence", ERR)).transpose()?,
-                    terminal: row.bool_col("terminal"),
-                    notice: sequence
-                        .is_none()
-                        .then(|| super::notice::parse(row))
-                        .transpose()?,
-                    event_seq: row.req_i64("event_seq", ERR)?,
-                    persisted_at: row.req_i64("persisted_at", ERR)?,
-                })
-            })
-            .collect()
+        rows.iter().map(parse_position).collect()
     }
 
     async fn get_latest_timeline_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>> {
@@ -302,14 +288,13 @@ impl AgentExecutionStore for DatabaseSessionStore {
         session_id: &str,
         before_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
+    ) -> TalosResult<Vec<super::TimelinePosition>> {
         let through_event_seq = before_event_seq
             .map_or(i64::MAX, |sequence| sequence.saturating_sub(1))
             .to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
-        let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM (
-                SELECT {VISIBLE_EVENT_COLUMNS} FROM committed_agent_events
+        let sql = "SELECT * FROM (
+                SELECT event_seq,session_id,turn_id,sequence,persisted_at,1 AS terminal FROM committed_agent_events
                 WHERE session_id = ?1
                   AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
                   AND event_seq <= ?2
@@ -317,16 +302,15 @@ impl AgentExecutionStore for DatabaseSessionStore {
                 ORDER BY event_seq DESC
                 LIMIT ?3
             ) AS latest_terminal_events
-            ORDER BY event_seq ASC"
-        );
+            ORDER BY event_seq ASC";
         let rows = self
             .storage
             .query(
-                &sql,
+                sql,
                 &[session_id, through_event_seq.as_str(), limit.as_str()],
             )
             .await?;
-        rows.iter().map(parse_event_record).collect()
+        rows.iter().map(parse_position).collect()
     }
 
     async fn list_agent_terminal_events_after(
@@ -335,21 +319,19 @@ impl AgentExecutionStore for DatabaseSessionStore {
         after_event_seq: i64,
         through_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
+    ) -> TalosResult<Vec<super::TimelinePosition>> {
         let after = after_event_seq.to_string();
         let through = through_event_seq.unwrap_or(i64::MAX).to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
-        let sql = format!(
-            "SELECT {VISIBLE_EVENT_COLUMNS} FROM visible_agent_events
+        let sql = "SELECT event_seq,session_id,turn_id,sequence,persisted_at,1 AS terminal FROM visible_agent_events
              WHERE session_id = ? AND event_seq > ? AND event_seq <= ?
                AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
-             ORDER BY event_seq ASC LIMIT ?"
-        );
+             ORDER BY event_seq ASC LIMIT ?";
         self.storage
-            .query(&sql, &[session_id, &after, &through, &limit])
+            .query(sql, &[session_id, &after, &through, &limit])
             .await?
             .iter()
-            .map(parse_event_record)
+            .map(parse_position)
             .collect()
     }
 
@@ -360,4 +342,24 @@ impl AgentExecutionStore for DatabaseSessionStore {
         let rows = self.storage.query(ACTIVE_TURN_QUERY, &[session_id]).await?;
         rows.first().map(parse_active_turn).transpose()
     }
+}
+
+fn parse_position(row: &talos_storage::Row) -> TalosResult<super::TimelinePosition> {
+    const ERR: &str = "Invalid Timeline position.";
+
+    let sequence = row.get_i64("sequence");
+    Ok(super::TimelinePosition {
+        identity: AgentTurnRef::new(
+            row.req_str("session_id", ERR)?,
+            row.req_str("turn_id", ERR)?,
+        ),
+        sequence: sequence.map(|_| row.req_u64("sequence", ERR)).transpose()?,
+        terminal: row.bool_col("terminal"),
+        notice: sequence
+            .is_none()
+            .then(|| super::notice::parse(row))
+            .transpose()?,
+        event_seq: row.req_i64("event_seq", ERR)?,
+        persisted_at: row.req_i64("persisted_at", ERR)?,
+    })
 }

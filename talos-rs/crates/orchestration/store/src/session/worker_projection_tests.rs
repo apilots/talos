@@ -657,10 +657,12 @@ async fn overlap_rejects_changed_business_metadata_and_optional_provenance() {
         Some(events[2].cursor.clone())
     );
     assert_eq!(
-        s.list_agent_turn_events(&events[0].event.identity, 10)
+        s.timeline_positions(Some("session-1"), 0, 10)
             .await
             .unwrap()
-            .len(),
+            .iter()
+            .filter(|position| position.identity == events[0].event.identity)
+            .count(),
         3
     );
     assert!(s

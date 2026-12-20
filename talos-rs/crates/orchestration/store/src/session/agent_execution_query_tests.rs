@@ -201,10 +201,23 @@ async fn projection_tail_ignores_other_generations_turns_and_unpublished_imports
     assert_eq!(committed.events[0].event.sequence, 3);
     // A later append must not advance a captured page or decode another Turn.
     let page = store
-        .list_agent_turn_events_through(identity, 1, tail, 32)
+        .timeline_positions(Some("session-1"), initial.events[0].event_seq, 32)
         .await
         .unwrap();
-    assert_eq!(page, initial.events[1..]);
+    let bounded = page
+        .iter()
+        .take_while(|position| position.event_seq <= tail)
+        .filter(|position| &position.identity == identity)
+        .map(|position| (position.event_seq, position.sequence))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        bounded,
+        initial.events[1..]
+            .iter()
+            .map(|event| (event.event_seq, Some(event.event.sequence)))
+            .collect::<Vec<_>>()
+    );
+    assert!(page.iter().any(|position| position.event_seq > tail));
     storage
         .execute("UPDATE sync_import_stages SET published=1 WHERE id=1", &[])
         .await

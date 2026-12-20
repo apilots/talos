@@ -46,10 +46,7 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
         .await
         .unwrap()
         .expect("compaction must have committed a terminal event");
-    assert!(matches!(
-        terminal.event.payload,
-        CanonicalAgentEventPayload::TurnCompleted(_)
-    ));
+    assert!(terminal.terminal);
 }
 
 #[tokio::test]

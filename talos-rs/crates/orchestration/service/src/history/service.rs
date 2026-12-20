@@ -149,50 +149,45 @@ impl SessionHistoryService {
                 terminals.reverse();
             }
             if let Some(first) = terminals.first() {
-                let mut reducer = AgentEventReducer::new(first.event.identity.clone());
+                let mut reducer = AgentEventReducer::new(first.identity.clone());
                 let mut origin = None;
                 let complete = self
                     .event_service
-                    .scan_history(
-                        (coordinator.as_ref(), scope),
-                        &first.event.identity,
-                        1,
-                        |fact| {
-                            let expected = &terminals[data.len()];
-                            if fact.event.identity != expected.event.identity {
-                                return Ok(false);
-                            }
-                            if fact.automation_input.is_some() {
-                                origin = fact.automation_input;
-                            }
-                            if !fact.event.payload.is_terminal() {
-                                reducer.apply(fact.event)?;
-                                return Ok(false);
-                            }
-                            if fact.event.sequence != expected.event.sequence {
-                                return Err(history_changed());
-                            }
-                            reducer.apply(fact.event.clone())?;
-                            let checkpoint = reducer.checkpoint();
-                            let mut turn = SessionHistoryTurn::from_terminal(
-                                fact.event,
-                                expected.event_seq,
-                                checkpoint.messages,
-                                checkpoint.metrics,
-                                origin.take(),
-                            )?;
-                            turn.session_inputs = fact
-                                .history_supplement
-                                .map(|capture| capture.session_inputs)
-                                .filter(|inputs| !inputs.is_empty());
-                            data.push(turn);
-                            let Some(next) = terminals.get(data.len()) else {
-                                return Ok(true);
-                            };
-                            reducer = AgentEventReducer::new(next.event.identity.clone());
-                            Ok(false)
-                        },
-                    )
+                    .scan_history((coordinator.as_ref(), scope), &first.identity, 1, |fact| {
+                        let expected = &terminals[data.len()];
+                        if fact.event.identity != expected.identity {
+                            return Ok(false);
+                        }
+                        if fact.automation_input.is_some() {
+                            origin = fact.automation_input;
+                        }
+                        if !fact.event.payload.is_terminal() {
+                            reducer.apply(fact.event)?;
+                            return Ok(false);
+                        }
+                        if Some(fact.event.sequence) != expected.sequence {
+                            return Err(history_changed());
+                        }
+                        reducer.apply(fact.event.clone())?;
+                        let checkpoint = reducer.checkpoint();
+                        let mut turn = SessionHistoryTurn::from_terminal(
+                            fact.event,
+                            expected.event_seq,
+                            checkpoint.messages,
+                            checkpoint.metrics,
+                            origin.take(),
+                        )?;
+                        turn.session_inputs = fact
+                            .history_supplement
+                            .map(|capture| capture.session_inputs)
+                            .filter(|inputs| !inputs.is_empty());
+                        data.push(turn);
+                        let Some(next) = terminals.get(data.len()) else {
+                            return Ok(true);
+                        };
+                        reducer = AgentEventReducer::new(next.identity.clone());
+                        Ok(false)
+                    })
                     .await?;
                 if !complete {
                     return Err(history_changed());
@@ -208,21 +203,21 @@ impl SessionHistoryService {
             {
                 let identities: Vec<_> = terminals
                     .iter()
-                    .map(|terminal| terminal.event.identity.clone())
+                    .map(|terminal| terminal.identity.clone())
                     .collect();
                 let mut origins = self.event_service.read_input_origins(&identities).await?;
 
                 for terminal in terminals {
                     let checkpoint = self
                         .event_service
-                        .turn_checkpoint(&terminal.event.identity, terminal.event_seq)
+                        .turn_checkpoint(&terminal.identity, terminal.event_seq)
                         .await?;
                     let key = (
-                        terminal.event.identity.session_id.clone(),
-                        terminal.event.identity.turn_id.clone(),
+                        terminal.identity.session_id.clone(),
+                        terminal.identity.turn_id.clone(),
                     );
                     let turn = SessionHistoryTurn::from_terminal(
-                        terminal.event,
+                        self.event_service.fixture_event(terminal.event_seq).await?,
                         terminal.event_seq,
                         checkpoint.messages,
                         checkpoint.metrics,

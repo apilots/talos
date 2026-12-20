@@ -117,37 +117,39 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
             agent_protocol::AgentRunIntent::RespondUserAction,
         )
     );
-    let events = store
-        .list_agent_turn_events(&AgentTurnRef::new("s1", "turn-original"), 64)
+    let journal = agent_execution
+        .worker_store
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    let events = journal
+        .turn_events(&AgentTurnRef::new("s1", "turn-original"))
         .await
         .unwrap();
     assert!(events.iter().any(|event| matches!(
-        &event.event.payload,
+        &event.payload,
         CanonicalAgentEventPayload::MessageCompleted(message)
             if message.message_id == "msg_action_action-1"
     )));
     assert!(matches!(
-        events.last().map(|event| &event.event.payload),
+        events.last().map(|event| &event.payload),
         Some(CanonicalAgentEventPayload::TurnCompleted(_))
     ));
 }
 
 #[tokio::test]
 async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
-    let store = cancel_pending_action(
+    let events = cancel_pending_action(
         pending_sandbox_approval_events(),
         UserActionResponse::SandboxApproval(SandboxApprovalDecision::Cancel),
     )
     .await;
-    let events = store
-        .list_agent_turn_events(&AgentTurnRef::new("s1", "turn-original"), 64)
-        .await
-        .unwrap();
     assert_eq!(
         events
             .iter()
             .filter(|event| matches!(
-                &event.event.payload,
+                &event.payload,
                 CanonicalAgentEventPayload::MessageCompleted(message)
                     if message.message_id == "msg_action_action-1"
             ))
@@ -158,7 +160,7 @@ async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
         events
             .iter()
             .filter(|event| matches!(
-                event.event.payload,
+                event.payload,
                 CanonicalAgentEventPayload::TurnCompleted(_)
                     | CanonicalAgentEventPayload::TurnFailed(_)
             ))
@@ -196,7 +198,7 @@ async fn form_cancel_marks_user_action_state_cancelled_on_failed_turn() {
 async fn cancel_pending_action(
     events: Vec<CanonicalAgentEvent>,
     response: UserActionResponse,
-) -> Arc<DatabaseSessionStore> {
+) -> Vec<CanonicalAgentEvent> {
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.turn_errors_remaining.lock().unwrap() = 1;
     let (service, _, store, _) = test_service(execution.clone()).await;
@@ -221,7 +223,11 @@ async fn cancel_pending_action(
         .expect("same canonical response should be idempotent");
     assert_eq!(replay, UserActionState::Cancelled);
 
-    store
+    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    journal
+        .turn_events(&AgentTurnRef::new("s1", "turn-original"))
+        .await
+        .unwrap()
 }
 
 #[tokio::test]

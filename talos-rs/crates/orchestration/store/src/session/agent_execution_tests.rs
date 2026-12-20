@@ -436,16 +436,10 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
                 .get_latest_agent_terminal_event("session-1")
                 .await
                 .unwrap()
-                .map(|record| record.event.payload),
+                .map(|record| record.sequence),
             store.get_agent_active_turn("session-1").await.unwrap(),
         ),
-        (
-            4,
-            Some(AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            })),
-            None,
-        )
+        (4, Some(Some(4)), None,)
     );
 }
 
@@ -568,13 +562,11 @@ async fn session_clear_hides_history_retains_pending_facts_and_resets_summary() 
         .unwrap();
     assert_eq!(cleared, expected);
     assert!(events.is_empty());
-    assert_eq!(
-        store
-            .get_latest_agent_terminal_event("session-1")
-            .await
-            .unwrap(),
-        None
-    );
+    assert!(store
+        .get_latest_agent_terminal_event("session-1")
+        .await
+        .unwrap()
+        .is_none());
     assert!(matches!(
         reserve_turn_cmd(&store, 2, 200, 210, 300).await,
         IdempotencyReservation::Reserved(_)
@@ -644,13 +636,16 @@ async fn missing_session_rolls_back_the_terminal_fact_and_nonterminal_deletion()
         })
         .await
         .unwrap_err();
-    let events = store
-        .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
+    let positions = store
+        .timeline_positions(Some("session-1"), 0, 10)
         .await
         .unwrap();
 
     assert!(error.is_code(talos_error::ErrorCode::ResourceNotFound));
-    assert_eq!(events.len(), 2);
+    assert_eq!(positions.len(), 2);
+    assert!(positions
+        .iter()
+        .all(|position| position.identity == AgentTurnRef::new("session-1", "turn-1")));
     assert_eq!(
         store
             .get_agent_active_turn("session-1")

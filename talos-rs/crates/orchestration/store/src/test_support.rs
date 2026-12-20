@@ -62,7 +62,8 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
         for record in &commit.events {
             if matches!(
                 record.event.payload,
-                AgentEventPayload::MetricsUpdated(_)
+                AgentEventPayload::TurnFailed(_)
+                    | AgentEventPayload::MetricsUpdated(_)
                     | AgentEventPayload::MessageStarted(_)
                     | AgentEventPayload::MessageBlockStarted(_)
                     | AgentEventPayload::MessageBlockDelta(_)

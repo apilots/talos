@@ -465,11 +465,8 @@ async fn provider_default_without_model_id_settles_the_turn() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(terminal.event.identity.turn_id, accepted.turn_id);
-    assert!(matches!(
-        terminal.event.payload,
-        CanonicalAgentEventPayload::TurnCompleted(_)
-    ));
+    assert_eq!(terminal.identity.turn_id, accepted.turn_id);
+    assert!(terminal.terminal);
     assert!(store
         .pending_worker_settlements("s1")
         .await

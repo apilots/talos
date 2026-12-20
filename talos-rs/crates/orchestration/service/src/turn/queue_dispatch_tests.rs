@@ -235,19 +235,10 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     assert_eq!(receipt.cursor, original_cursor);
     // The same failed write stays retryable without republishing its warning.
     service.recover_worker_settlements("s1").await.unwrap();
-    let discard_notices = |events: Vec<talos_agent_api::TimelineEvent>| {
-        events
-            .into_iter()
-            .filter(|event| event.event.identity() == &identity)
-            .filter(|event| {
-                matches!(
-                    event.event,
-                    talos_agent_api::TimelineEventPayload::SystemNotice(_)
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let notices = discard_notices(timeline.list_events_after("s1", None, 100).await.unwrap());
+    let notices = timeline
+        .turn_notices(std::slice::from_ref(&identity), i64::MAX)
+        .await
+        .unwrap();
     let [notice] = notices.as_slice() else {
         panic!("one controlled discard failure must publish one notice");
     };
@@ -303,7 +294,10 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     service.recover_worker_settlements("s1").await.unwrap();
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
     assert_eq!(
-        discard_notices(timeline.list_events_after("s1", None, 100).await.unwrap()),
+        timeline
+            .turn_notices(std::slice::from_ref(&identity), i64::MAX)
+            .await
+            .unwrap(),
         notices
     );
     assert_eq!(

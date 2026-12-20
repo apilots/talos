@@ -27,25 +27,10 @@ pub(crate) async fn write_event(
     event: &AgentEvent,
 ) -> TalosResult<AgentEventRecord> {
     let payload_json = match &event.payload {
-        AgentEventPayload::MetricsUpdated(_)
-        | AgentEventPayload::MessageBlockStarted(_)
-        | AgentEventPayload::MessageBlockDelta(_)
-        | AgentEventPayload::MessageBlockCompleted(_)
-        | AgentEventPayload::MessageSnapshot(_) => "null".into(),
-        AgentEventPayload::WaitingForInput(_) | AgentEventPayload::MessageStarted(_) => {
-            "null".into()
-        }
-        AgentEventPayload::MessageCompleted(message)
-            if message.role != talos_agent_api::AgentMessageRole::User =>
-        {
-            "null".into()
-        }
-        AgentEventPayload::MessageCompleted(_) => {
-            let mut admission = event.clone();
-            super::super::worker_projection::discard_message_blocks(&mut admission);
-            encode_json(&admission.payload, "Agent event")?
-        }
-        _ => encode_json(&event.payload, "Agent event")?,
+        AgentEventPayload::TurnCompleted(_) => encode_json(&event.payload, "Turn outcome")?,
+        AgentEventPayload::TurnFailed(_) => r#"{"type":"turnFailed"}"#.into(),
+        AgentEventPayload::TurnStarted(_) => encode_json(&event.payload, "Turn start")?,
+        _ => "null".into(),
     };
     let sequence = event.sequence.to_string();
     let occurred_at = event.occurred_at.to_string();

@@ -97,6 +97,14 @@ impl TimelineEventService {
 
     /// Reduce canonical facts through an exact durable Turn tail for history or recovery.
     #[cfg(test)]
+    pub(crate) async fn fixture_event(&self, seq: i64) -> TalosResult<talos_agent_api::AgentEvent> {
+        self.execution_store
+            .get_agent_event(seq)
+            .await?
+            .map(|record| record.event)
+            .ok_or_else(expired_cursor_error)
+    }
+    #[cfg(test)]
     pub(crate) async fn turn_checkpoint(
         &self,
         identity: &AgentTurnRef,
@@ -314,7 +322,7 @@ impl TimelineEventService {
         session_id: &str,
         before_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
+    ) -> TalosResult<Vec<talos_store::session::agent_execution::TimelinePosition>> {
         self.execution_store
             .list_latest_agent_terminal_events(
                 session_id,
@@ -330,7 +338,7 @@ impl TimelineEventService {
         after_event_seq: i64,
         through_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
+    ) -> TalosResult<Vec<talos_store::session::agent_execution::TimelinePosition>> {
         self.execution_store
             .list_agent_terminal_events_after(
                 session_id,

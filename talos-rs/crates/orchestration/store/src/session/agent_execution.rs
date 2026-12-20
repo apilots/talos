@@ -298,7 +298,7 @@ pub trait AgentExecutionStore: Send + Sync {
     async fn get_latest_agent_terminal_event(
         &self,
         session_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>> {
+    ) -> TalosResult<Option<TimelinePosition>> {
         Ok(self
             .list_latest_agent_terminal_events(session_id, None, 1)
             .await?
@@ -314,7 +314,7 @@ pub trait AgentExecutionStore: Send + Sync {
         session_id: &str,
         before_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>>;
+    ) -> TalosResult<Vec<TimelinePosition>>;
 
     /// Read terminal facts in chronological order within (after, through].
     /// An absent upper bound includes all currently committed terminal facts.
@@ -324,7 +324,7 @@ pub trait AgentExecutionStore: Send + Sync {
         after_event_seq: i64,
         through_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<AgentEventRecord>>;
+    ) -> TalosResult<Vec<TimelinePosition>>;
 
     /// Read the current nonterminal index for one Session.
     async fn get_agent_active_turn(

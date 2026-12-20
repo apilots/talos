@@ -594,10 +594,9 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
         "SELECT count(*) FROM agent_events WHERE session_id=? AND payload_json LIKE '%committed work%'",
     ).bind(id).fetch_one(f.storage.pool()).await.unwrap();
     assert_eq!(copies, 0);
-    // A pre-upgrade message might still be present. Public reads must ignore its contents.
-    let altered = sqlx::query("UPDATE agent_events SET payload_json=json_set(payload_json,'$.data.messageId','stale copy') WHERE session_id=? AND json_extract(payload_json,'$.type')='messageCompleted'")
-        .bind(id).execute(f.storage.pool()).await.unwrap();
-    assert_eq!(altered.rows_affected(), 2);
+    let messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_events WHERE session_id=? AND json_extract(payload_json,'$.type')='messageCompleted'")
+        .bind(id).fetch_one(f.storage.pool()).await.unwrap();
+    assert_eq!(messages, 0);
     let replay = f
         .service
         .recover_timeline(

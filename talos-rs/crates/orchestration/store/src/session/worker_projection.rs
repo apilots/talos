@@ -300,17 +300,6 @@ async fn projection_state(
     Ok((generation, current, fork_cutoff))
 }
 
-// Only the admission identity and role are used for command and automation checks.
-// The live notification still carries the original message from the Worker.
-pub(super) fn discard_message_blocks(event: &mut talos_agent_api::AgentEvent) {
-    match &mut event.payload {
-        AgentEventPayload::MessageStarted(start) => start.message.blocks.clear(),
-        AgentEventPayload::MessageCompleted(message)
-        | AgentEventPayload::MessageSnapshot(message) => message.blocks.clear(),
-        _ => {}
-    }
-}
-
 async fn project_event(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
