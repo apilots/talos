@@ -787,9 +787,10 @@ async fn pi_catalog_checks_each_service_once_and_reuses_the_snapshot() {
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let script = r#"#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 from pathlib import Path
 exe = Path(sys.argv[0])
+barrier = exe.parent / "checks.fifo"
 if exe.name in ("pi", "configured pi"):
     provider = sys.argv[4]
     assert sys.argv[1:] == ["auth", "check", "--provider", provider, "--json", "--no-refresh"]
@@ -798,10 +799,17 @@ if exe.name in ("pi", "configured pi"):
     if provider == "radius":
         print(json.dumps(dict(provider=provider, status="not_ready", reason="credentials_not_configured")))
         sys.exit(1)
+    # Both processes must be running before either can finish.
+    if provider == "deepseek":
+        assert barrier.read_text() == "ready"
+    else:
+        barrier.write_text("ready")
     kind = {"deepseek": "api_key", "google-ai-ultra": "oauth"}[provider]
     print(json.dumps(dict(provider=provider, status="ready", authType=kind, email="private@example.com")))
     sys.exit(0)
-models = ["deepseek/one", "deepseek/two", "google-ai-ultra/three", "radius/four"]
+if not barrier.exists():
+    os.mkfifo(barrier)
+models = ["google-ai-ultra/three", "deepseek/one", "deepseek/two", "radius/four"]
 for line in sys.stdin:
     req = json.loads(line)
     method = req.get("method")
@@ -879,9 +887,9 @@ for line in sys.stdin:
             .contains("private@example.com"));
     }
     assert!(!bin.path().join("pi.calls").exists());
-    assert_eq!(
-        std::fs::read_to_string(bin.path().join("configured pi.calls")).unwrap(),
-        "deepseek\ngoogle-ai-ultra\nradius\n"
-    );
+    let log = std::fs::read_to_string(bin.path().join("configured pi.calls")).unwrap();
+    let mut calls = log.lines().collect::<Vec<_>>();
+    calls.sort_unstable();
+    assert_eq!(calls, ["deepseek", "google-ai-ultra", "radius"]);
     worker.shutdown().await.unwrap();
 }

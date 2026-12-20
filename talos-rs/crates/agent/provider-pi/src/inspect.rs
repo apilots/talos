@@ -1,9 +1,10 @@
 //! Pi exposes model routes through ACP and credential readiness through its CLI.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use futures_util::{future, stream, StreamExt, TryStreamExt};
 use serde::Deserialize;
 use talos_agent_provider_acp::{AcpInspectContext, AcpProviderInspector, InspectFuture};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -41,33 +42,44 @@ impl AcpProviderInspector for PiInspector {
             #[cfg(windows)]
             let executable =
                 talos_fs::find_executable_in_env(&executable, ctx.env).unwrap_or(executable);
-            tokio::time::timeout(ACCOUNT_BUDGET, async {
-                let mut accounts = Vec::new();
-                for provider in providers {
-                    let (exit, output) = ctx
-                        .cli_output_with_status(
-                            &executable,
-                            &[
-                                "auth",
-                                "check",
-                                "--provider",
-                                provider,
-                                "--json",
-                                "--no-refresh",
-                            ],
-                            ACCOUNT_BUDGET,
-                        )
-                        .await?;
-                    if let Some(account) = parse_account(provider, exit.code(), &output)? {
-                        accounts.push(account);
-                    }
-                }
-                Ok(accounts)
-            })
-            .await
-            .map_err(|_| TalosError::new(ErrorCode::Timeout, "The Pi account check timed out."))?
+            // Run checks concurrently, but emit accounts in sorted provider order.
+            let checks = providers
+                .into_iter()
+                .map(|provider| check_account(ctx, &executable, provider))
+                .collect::<Vec<_>>();
+            let accounts = stream::iter(checks)
+                .buffered(4)
+                .try_filter_map(|account| future::ready(Ok(account)))
+                .try_collect();
+            tokio::time::timeout(ACCOUNT_BUDGET, accounts)
+                .await
+                .map_err(|_| {
+                    TalosError::new(ErrorCode::Timeout, "The Pi account check timed out.")
+                })?
         })
     }
+}
+
+async fn check_account(
+    ctx: &AcpInspectContext<'_>,
+    executable: &Path,
+    provider: &str,
+) -> TalosResult<Option<AgentProviderAccount>> {
+    let (exit, output) = ctx
+        .cli_output_with_status(
+            executable,
+            &[
+                "auth",
+                "check",
+                "--provider",
+                provider,
+                "--json",
+                "--no-refresh",
+            ],
+            ACCOUNT_BUDGET,
+        )
+        .await?;
+    parse_account(provider, exit.code(), &output)
 }
 
 fn model_providers<'a>(models: impl Iterator<Item = &'a str>) -> BTreeSet<&'a str> {
