@@ -77,11 +77,7 @@ pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwner
 pub(crate) fn needs_worker_management(command: &Commands) -> bool {
     matches!(
         command,
-        Commands::Goal(_)
-            | Commands::Loop(_)
-            | Commands::Automation(_)
-            | Commands::Session(_)
-            | Commands::Status
+        Commands::Goal(_) | Commands::Loop(_) | Commands::Automation(_) | Commands::Session(_)
     )
 }
 
@@ -351,12 +347,15 @@ async fn execute_session_command(
 }
 
 async fn execute_status_command(
-    client: Arc<dyn TerminalGatewayClient>,
+    client: Arc<Mutex<EmbeddedServerClient>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let sessions = client.list_sessions().await?;
+    // Status only needs the primary Session count, even when Server owns the Worker.
+    let profile =
+        talos_sdk::GatewayClient::read_profile(&mut *client.lock().await, Default::default())
+            .await?;
     let models = client.list_models(Default::default()).await?.models;
     println!("Status: Talos runtime accessible");
-    println!("Active sessions: {}", sessions.len());
+    println!("Active sessions: {}", profile.session_count);
     println!("Available models: {}", models.len());
     Ok(())
 }

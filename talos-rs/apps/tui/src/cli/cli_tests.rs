@@ -489,7 +489,7 @@ fn definition_commands_do_not_start_a_second_executor() {
         assert!(product_only(&command));
         assert_eq!(
             needs_worker_management(&command),
-            !matches!(command, Commands::Models(_))
+            !matches!(command, Commands::Models(_) | Commands::Status)
         );
     }
     for args in [
