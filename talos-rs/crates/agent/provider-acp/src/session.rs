@@ -24,6 +24,7 @@ pub struct AcpSession {
     context: AgentSessionContext,
     control: AgentOperationControl,
     provider: Arc<ProviderInner>,
+    inspector: Arc<dyn crate::AcpProviderInspector>,
     binding_file: PathBuf,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
@@ -94,6 +95,7 @@ impl AcpSession {
         context: AgentSessionContext,
         control: AgentOperationControl,
         provider: Arc<ProviderInner>,
+        inspector: Arc<dyn crate::AcpProviderInspector>,
         terminal_stop_grace: Option<std::time::Duration>,
         concurrent_prompts: bool,
     ) -> Self {
@@ -102,6 +104,7 @@ impl AcpSession {
             context,
             control,
             provider,
+            inspector,
             binding_file,
             terminal_stop_grace,
             concurrent_prompts,
@@ -317,9 +320,23 @@ impl AgentSession for AcpSession {
     ) -> AgentResult<talos_types::SessionActivityResponse> {
         use talos_types::{SessionActivityAction as Action, SessionActivityResponse as Response};
         if action == Action::AccountStatus {
-            return Ok(Response::AccountStatus {
-                status: crate::account::status(&self.handle().await?).await?,
-            });
+            let handle = self.handle().await?;
+            talos_fs::create_directory(&self.context.workspace.root, true)?;
+            let ctx = crate::AcpInspectContext::new(
+                &self.provider,
+                &self.context.workspace.root,
+                &[],
+                false,
+                &handle,
+                self.inspector.as_ref(),
+            );
+            let status = self.inspector.account_status(&ctx).await?.ok_or_else(|| {
+                talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "This ACP Agent does not support account status",
+                )
+            })?;
+            return Ok(Response::AccountStatus { status });
         }
         if action == Action::NativeHistory {
             let connection = self.handle().await?;

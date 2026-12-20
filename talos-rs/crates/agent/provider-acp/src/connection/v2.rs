@@ -8,17 +8,32 @@ use crate::interaction::{form, Interaction};
 
 use super::{route, serve_peer, ClientSetup, Incoming, Peer};
 
-pub(super) struct V2Client(pub(super) ClientSetup);
+pub(super) struct V2Client(
+    pub(super) ClientSetup,
+    pub(super) super::account::AuthUpdates,
+);
 
 impl ConnectTo<Agent> for V2Client {
     async fn connect_to(self, agent: impl ConnectTo<Client>) -> Result<(), Error> {
-        let Self(setup) = self;
+        let Self(setup, auth_updates) = self;
         let update_routes = setup.routes.clone();
         let permission_routes = setup.routes.clone();
         let form_routes = setup.routes.clone();
         let client = Client
             .v2()
             .name("talos")
+            .on_receive_notification(
+                async move |update: super::account::AuthUpdate, _: ConnectionTo<Agent>| {
+                    // Invalid or cleared extension data must replace the prior identity.
+                    auth_updates.send_replace(
+                        update
+                            .status
+                            .and_then(|value| serde_json::from_value(value).ok()),
+                    );
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
             .on_receive_notification(
                 async move |update: schema::UpdateSessionNotification, _: ConnectionTo<Agent>| {
                     route(

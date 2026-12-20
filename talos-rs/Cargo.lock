@@ -6255,6 +6255,7 @@ dependencies = [
  "talos-config",
  "talos-error",
  "talos-fs",
+ "talos-logging",
  "talos-memory",
  "talos-prompt",
  "talos-run-control",
@@ -6273,8 +6274,8 @@ dependencies = [
  "talos-agent",
  "talos-agent-provider-acp",
  "talos-error",
+ "talos-logging",
  "talos-types",
- "tokio",
 ]
 
 [[package]]
@@ -6284,6 +6285,7 @@ dependencies = [
  "talos-agent",
  "talos-agent-provider-acp",
  "talos-error",
+ "talos-fs",
  "talos-types",
 ]
 
@@ -6291,7 +6293,6 @@ dependencies = [
 name = "talos-agent-provider-codex"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
- "talos-agent",
  "talos-agent-provider-acp",
  "talos-error",
  "talos-types",

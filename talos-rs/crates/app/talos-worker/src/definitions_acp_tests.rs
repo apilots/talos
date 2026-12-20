@@ -159,7 +159,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             provider: provider_config(kind),
             ..Default::default()
         };
-        let launch = talos_config::ExternalAgentLaunchConfig {
+        let mut launch = talos_config::ExternalAgentLaunchConfig {
             command: Some("python3".into()),
             args: vec![
                 script.to_string_lossy().into_owned(),
@@ -170,6 +170,9 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             ],
             env: Default::default(),
         };
+        if kind == AgentProviderKind::Codex {
+            launch.args.push("--codex-key".into());
+        }
         match definition.provider.as_mut().unwrap() {
             AgentProviderConfig::Codex { launch: current }
             | AgentProviderConfig::Antigravity { launch: current }
@@ -343,6 +346,19 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                         .unwrap(),
                     talos_types::SessionActivityResponse::BackgroundWork { .. }
                 ));
+                if kind == AgentProviderKind::Codex {
+                    let talos_types::SessionActivityResponse::AccountStatus { status } =
+                        activity(talos_types::SessionActivityAction::AccountStatus)
+                            .await
+                            .unwrap()
+                    else {
+                        panic!("expected Codex account status");
+                    };
+                    assert_eq!(
+                        status.billing_mode,
+                        Some(talos_types::AgentBillingMode::ApiKey)
+                    );
+                }
                 let mut input = params.input.clone();
                 input.message_id = "additional".into();
                 input.blocks = vec![file];
@@ -555,11 +571,20 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
     assert_eq!(catalog.models, discover().await.models);
     assert_eq!(catalog.default_model_selection.model_ref.id, "default");
     assert!(catalog.models.iter().any(|m| m.model.id == "opaque-small"));
+    // Both callers may inspect auth while sharing a single options probe.
+    for result in [&catalog, &concurrent] {
+        let account = result.account_status.as_ref().unwrap();
+        assert_eq!(
+            account.authentication,
+            Some(talos_types::AgentAuthenticationState::Authenticated)
+        );
+        assert_eq!(account.billing_mode, None);
+    }
     let methods: Vec<_> = std::fs::read_to_string(log)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["method"].clone())
-        .filter(|method| method != "initialize")
+        .filter(|method| method != "initialize" && method != "auth/status")
         .collect();
     assert_eq!(methods, ["session/new", "session/close"]);
     worker.shutdown().await.unwrap();
@@ -625,7 +650,7 @@ async fn worker_path_drives_provider_listing_creation_and_launch() {
     // The fake adapter records its child PATH and exits before the ACP handshake.
     assert!(worker
         .agents
-        .provider_models(&context(), AgentProviderKind::Codex)
+        .provider_models(&context(), AgentProviderKind::Codex, false)
         .await
         .is_err());
     let path = std::fs::read_to_string(bin.path().join("codex-acp.path")).unwrap();
@@ -653,5 +678,102 @@ async fn explicit_launch_path_overrides_worker_discovery() {
         worker.agents.check_provider(AgentProviderKind::Codex, &env),
         Some(Reason::MissingCli)
     );
+    worker.shutdown().await.unwrap();
+}
+
+#[cfg(all(unix, feature = "acp-claude", feature = "acp-codex"))]
+#[tokio::test]
+async fn native_billing_follows_claude_cli_and_codex_v2_independently_of_quota() {
+    use std::os::unix::fs::PermissionsExt;
+    use talos_types::AgentBillingMode;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let script = r#"#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+if Path(sys.argv[0]).name == 'claude':
+    assert sys.argv[1:] == ['auth', 'status', '--text']
+    if Path(sys.argv[0]).with_suffix('.fail').exists():
+        sys.exit(1)
+    print('Auth token: ANTHROPIC_AUTH_TOKEN')
+    print('Anthropic base URL: https://api.deepseek.com/anthropic')
+    sys.exit(0)
+gateway = Path(sys.argv[0]).with_suffix(".selected").exists()
+ready = False
+def send(**msg):
+    print(json.dumps({'jsonrpc':'2.0', **msg}), flush=True)
+for line in sys.stdin:
+    req = json.loads(line)
+    method, rid = req.get('method'), req.get('id')
+    if method == 'initialize':
+        send(id=rid, result={'protocolVersion':2,'info':{'name':'fixture','version':'1'},
+                             'capabilities':{'auth':{'status':{}},'session':{},'quota':{}}})
+    elif method == 'auth/status':
+        if 'codex' in sys.argv[0] and not ready:
+            send(id=rid, result={'state':'unknown','accounts':[]})
+            continue
+        account = {'label':'Fixture','active':True,'email':'private@example.com'}
+        if 'claude' in sys.argv[0]:
+            account['_meta'] = {'claudeCode':{'kind':'account','plan':'max'}}
+        else:
+            account['label'] = 'ChatGPT Plus'
+        accounts = [account]
+        if not gateway and 'codex' in sys.argv[0]:
+            accounts.append({'active':False, 'label':'Custom model gateway'})
+        send(id=rid, result={'state':'authenticated','accounts':accounts})
+    elif method == 'quota/status':
+        ready = True
+        if gateway:
+            send(method='_auth/status_update', params={'authStatus':{'kind':'gateway','label':'Custom model gateway'}})
+        pools = [] if not gateway else [{'poolId':'limit','meters':[]}]
+        send(id=rid, result={'pools':pools})
+"#;
+    for name in ["codex", "codex-acp", "claude", "claude-agent-acp"] {
+        let path = bin.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let worker = build_worker_with_path(home.path(), vec![bin.path().to_owned()]).await;
+    let selected = bin.path().join("codex-acp.selected");
+    for (provider, gateway, expected) in [
+        (AgentProviderKind::Claude, false, AgentBillingMode::ApiKey),
+        (
+            AgentProviderKind::Codex,
+            false,
+            AgentBillingMode::Subscription,
+        ),
+        (AgentProviderKind::Codex, true, AgentBillingMode::ApiKey),
+        (
+            AgentProviderKind::Codex,
+            false,
+            AgentBillingMode::Subscription,
+        ),
+    ] {
+        if gateway {
+            std::fs::write(&selected, "").unwrap();
+        } else if selected.exists() {
+            std::fs::remove_file(&selected).unwrap();
+        }
+        let catalog = worker
+            .agents
+            .provider_models(&context(), provider, true)
+            .await
+            .unwrap();
+        let status = catalog.account_status.unwrap();
+        assert_eq!(status.billing_mode, Some(expected));
+        if gateway {
+            assert_eq!(status.quota, None);
+        }
+        assert!(!serde_json::to_string(&status).unwrap().contains("private"));
+    }
+    // A failed CLI must not fall back to the adapter's stale Max login.
+    std::fs::write(bin.path().join("claude.fail"), "").unwrap();
+    let error = worker
+        .agents
+        .provider_models(&context(), AgentProviderKind::Claude, true)
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::ProviderUnavailable);
     worker.shutdown().await.unwrap();
 }

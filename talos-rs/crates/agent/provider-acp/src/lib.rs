@@ -29,6 +29,7 @@ use talos_error::{ErrorCode, TalosError};
 use talos_memory::UserWorkspaceMemoryReader;
 use tokio::sync::Mutex;
 
+pub use account::AcpAuthAccount;
 pub use configuration::ObservedThought;
 pub use inspect::{AcpInspectContext, AcpProviderInspector, DefaultAcpInspector, InspectFuture};
 pub use permissions::PermissionMapping;
@@ -359,20 +360,12 @@ impl AgentProvider for AcpProvider {
             &agent_options,
             refresh,
             &connection,
+            self.inspector.as_ref(),
         );
         if let Some(hash) = scope {
-            match self.inspector.discover_model_thoughts(&inspect_ctx).await {
-                Ok(thoughts) if !thoughts.is_empty() => {
-                    configuration::record_discovered_thoughts(hash, thoughts);
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        provider = %self.inner.provider_id,
-                        %error,
-                        "ACP model thought discovery failed"
-                    );
-                }
+            let thoughts = self.inspector.discover_model_thoughts(&inspect_ctx).await?;
+            if !thoughts.is_empty() {
+                configuration::record_discovered_thoughts(hash, thoughts);
             }
         }
         let (models, reasoning_effort) =
@@ -380,12 +373,10 @@ impl AgentProvider for AcpProvider {
         let account_status = if session_id.is_none() {
             match self.inspector.account_status(&inspect_ctx).await {
                 Ok(status) => status,
+                Err(error) if refresh => return Err(error),
                 Err(error) => {
-                    tracing::warn!(
-                        provider = %self.inner.provider_id,
-                        %error,
-                        "ACP account status inspection failed"
-                    );
+                    // Ordinary model reads can still use the catalog without account data.
+                    talos_logging::report_error(&error);
                     None
                 }
             }
@@ -433,6 +424,7 @@ impl AgentProvider for AcpProvider {
             context,
             control,
             self.inner.clone(),
+            self.inspector.clone(),
             self.terminal_stop_grace,
             self.concurrent_prompts,
         ))

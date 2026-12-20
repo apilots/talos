@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use agent_client_protocol::v2::schema as v2;
 use talos_agent::AgentResult;
+use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentAccountStatus, AgentConfigOption};
 
 use crate::configuration::ObservedThought;
@@ -22,6 +23,16 @@ const TOTAL_PROBE_BUDGET: Duration = Duration::from_secs(25);
 
 pub type InspectFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+// Only report failures recovered here. Propagated errors belong to the RPC owner.
+// Raw CLI output and ACP error bodies can contain credentials or account identities.
+#[track_caller]
+pub(crate) fn report_failure(provider: &str, code: ErrorCode, detail: impl std::fmt::Display) {
+    talos_logging::report_error(
+        &TalosError::new(code, "Agent provider inspection failed")
+            .context(format!("ACP provider={provider} {detail}")),
+    );
+}
+
 struct ProbeSessionGuard(Option<NativeSession>);
 
 impl ProbeSessionGuard {
@@ -29,9 +40,19 @@ impl ProbeSessionGuard {
         &self.0.as_ref().expect("active probe session").session
     }
 
-    async fn close(mut self) {
+    async fn close(mut self, provider: &str) {
         if let Some(native) = self.0.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(2), native.session.close()).await;
+            match tokio::time::timeout(Duration::from_secs(2), native.session.close()).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => report_failure(
+                    provider,
+                    ErrorCode::ProviderUnavailable,
+                    format_args!("probe_close rpc_code={:?}", error.code),
+                ),
+                Err(_) => {
+                    report_failure(provider, ErrorCode::Timeout, "probe_close timeout_ms=2000")
+                }
+            }
         }
     }
 }
@@ -63,6 +84,7 @@ pub struct AcpInspectContext<'a> {
     pub workspace_root: &'a Path,
     pub options: &'a [AgentConfigOption],
     pub refresh: bool,
+    inspector: &'a dyn AcpProviderInspector,
     handle: &'a Handle,
 }
 
@@ -73,6 +95,7 @@ impl<'a> AcpInspectContext<'a> {
         options: &'a [AgentConfigOption],
         refresh: bool,
         handle: &'a Handle,
+        inspector: &'a dyn AcpProviderInspector,
     ) -> Self {
         Self {
             provider_id: &provider.provider_id,
@@ -83,7 +106,47 @@ impl<'a> AcpInspectContext<'a> {
             options,
             refresh,
             handle,
+            inspector,
         }
+    }
+
+    /// Run a read-only provider CLI probe. Never log arguments, output or account data.
+    pub async fn cli_output(
+        &self,
+        executable: &Path,
+        args: &[&str],
+        timeout: Duration,
+    ) -> AgentResult<String> {
+        let provider = self.provider_id;
+        let mut cmd = tokio::process::Command::new(executable);
+        cmd.args(args)
+            .current_dir(self.workspace_root)
+            .envs(self.env)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(timeout, cmd.output())
+            .await
+            .map_err(|_| {
+                TalosError::new(
+                    ErrorCode::Timeout,
+                    format!("The {provider} account check timed out."),
+                )
+            })?
+            .map_err(|error| {
+                TalosError::from_source(
+                    ErrorCode::ProviderUnavailable,
+                    format!("Could not run the {provider} account check."),
+                    error,
+                )
+            })?;
+        if !output.status.success() {
+            return Err(TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                format!("The {provider} account check failed ({}).", output.status),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     pub fn supports_acp_account_status(&self) -> bool {
@@ -96,7 +159,9 @@ impl<'a> AcpInspectContext<'a> {
         if !self.supports_acp_account_status() {
             return Ok(None);
         }
-        crate::account::status(self.handle).await.map(Some)
+        crate::account::status(self.handle, self.inspector, self.refresh)
+            .await
+            .map(Some)
     }
 
     /// Probe per-model `thought_level` options by opening one short-lived ACP
@@ -124,21 +189,34 @@ impl<'a> AcpInspectContext<'a> {
         }
 
         let deadline = Instant::now() + TOTAL_PROBE_BUDGET;
-        let Ok(Ok(native)) = tokio::time::timeout(
+        let provider = self.provider_id;
+        let native = tokio::time::timeout(
             PER_MODEL_PROBE_TIMEOUT,
             self.handle
                 .create(self.workspace_root, Default::default(), None),
         )
         .await
-        else {
-            return Ok(BTreeMap::new());
-        };
+        .map_err(|_| {
+            TalosError::new(
+                ErrorCode::Timeout,
+                "The model inspection session timed out.",
+            )
+        })?
+        .map_err(|error| {
+            TalosError::new(
+                error.error_code(),
+                "Could not open a model inspection session.",
+            )
+        })?;
         let guard = ProbeSessionGuard(Some(native));
         let session = guard.session();
         let session_id = session.session_id().clone();
         let mut results = BTreeMap::new();
-        for model_id in targets {
+        // Each diagnostic captures a stack. Aggregate partial failures once per probe.
+        let (mut timed_out, mut failed, mut invalid, mut skipped) = (0, 0, 0, 0);
+        for (index, model_id) in targets.iter().copied().enumerate() {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                skipped = targets.len() - index;
                 break;
             };
             let req = v2::SetSessionConfigOptionRequest::new(
@@ -151,21 +229,45 @@ impl<'a> AcpInspectContext<'a> {
                 session.set_config_option(req),
             )
             .await;
-            if let Ok(Ok(options)) = step {
-                if let Ok(projected) = crate::configuration::project(&options) {
-                    if let Some(thought) = verified_thought(&projected, model_id) {
+            match step {
+                Err(_) => timed_out += 1,
+                Ok(Err(_)) => failed += 1,
+                Ok(Ok(options)) => match crate::configuration::project(&options)
+                    .ok()
+                    .and_then(|projected| verified_thought(&projected, model_id))
+                {
+                    Some(thought) => {
                         results.insert(model_id.to_owned(), thought);
                     }
-                }
+                    None => invalid += 1,
+                },
             }
         }
-        guard.close().await;
+        guard.close(provider).await;
+        if timed_out + failed + invalid + skipped > 0 {
+            let code = if timed_out + skipped > 0 {
+                ErrorCode::Timeout
+            } else {
+                ErrorCode::ProviderUnavailable
+            };
+            report_failure(provider, code, format_args!(
+                "model_probe timed_out={timed_out} failed={failed} invalid={invalid} skipped={skipped}"
+            ));
+        }
         Ok(results)
     }
 }
 
 /// Provider-specific inspection hooks layered over generic ACP discovery.
 pub trait AcpProviderInspector: Send + Sync + 'static {
+    /// Classify the one active ACP V2 account without retaining identifying details.
+    fn billing_mode(
+        &self,
+        _account: crate::AcpAuthAccount<'_>,
+    ) -> Option<talos_types::AgentBillingMode> {
+        None
+    }
+
     /// Read authentication, billing mode, and subscription quota pools.
     fn account_status<'a>(
         &'a self,
