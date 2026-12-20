@@ -224,9 +224,19 @@ impl WorkerExecutionStore {
         query: agent_protocol::SessionDisplayQuery,
     ) -> TalosResult<agent_protocol::SessionDisplayPage> {
         let mut keys = query.bindings;
-        let activity = self.binding_activity(user, &keys).await?;
+        let ids: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                (
+                    key.session_id.as_str(),
+                    key.agent_id.as_str(),
+                    Some(key.generation),
+                )
+            })
+            .collect();
+        let activity = self.binding_activity(user, &ids).await?;
         for (key, time) in keys.iter_mut().zip(activity) {
-            key.baseline = time;
+            key.baseline = key.baseline.max(time);
         }
         keys.retain(|key| {
             query.after_id.is_empty()
@@ -259,38 +269,28 @@ impl WorkerExecutionStore {
         Ok(agent_protocol::SessionDisplayPage { rows })
     }
 
-    pub async fn binding_activity(
+    // A catalog binding has no Server generation. Match only the active local
+    // conversation owned by this user and Agent, never a retired display.
+    pub(super) async fn binding_activity(
         &self,
         user: &str,
-        keys: &[agent_protocol::SessionListKey],
+        ids: &[(&str, &str, Option<u64>)],
     ) -> TalosResult<Vec<u64>> {
-        use prost::Message;
-        let ids: Vec<_> = keys
-            .iter()
-            .map(|key| (&key.session_id, &key.agent_id, key.generation))
-            .collect();
         let rows:Vec<(i64,Option<Vec<u8>>)>=sqlx::query_as(
             "WITH bindings AS (SELECT key AS idx,value->>0 AS id,value->>1 AS agent,value->>2 AS generation FROM json_each(?))
              SELECT COALESCE(json_extract(s.binding_json,'$._execution_scope.last_activity'),0),d.initial_statistics
              FROM bindings b
-             LEFT JOIN sessions s ON s.session_id=b.id AND s.retired=0 AND s.generation=b.generation
+             LEFT JOIN sessions s ON s.session_id=b.id AND s.retired=0 AND (b.generation IS NULL OR s.generation=b.generation)
                AND json_extract(s.binding_json,'$.workspace.user_id')=? AND json_extract(s.binding_json,'$.agent_id')=b.agent
-             LEFT JOIN session_display d ON d.session_id=b.id AND d.generation=b.generation AND d.user_id=? AND d.agent_id=b.agent
+             LEFT JOIN session_display d ON d.session_id=b.id AND d.generation=COALESCE(b.generation,s.generation) AND d.user_id=? AND d.agent_id=b.agent
              ORDER BY b.idx")
             .bind(super::encode(&ids)?).bind(user).bind(user).fetch_all(&self.pool).await.map_err(database_error)?;
-        keys.iter()
-            .zip(rows)
-            .map(|(key, (activity, initial))| {
-                let initial = initial
-                    .map(|bytes| agent_protocol::SessionStatistics::decode(bytes.as_slice()))
-                    .transpose()
-                    .map_err(|error| {
-                        TalosError::internal_with_source("Decode Session statistics.", error)
-                    })?;
-                Ok(key
-                    .baseline
-                    .max((activity.max(0) as u64).saturating_mul(1000))
-                    .max(initial.map_or(0, |stats| stats.last_activity)))
+        rows.into_iter()
+            .map(|(activity, initial)| {
+                let initial = super::display::initial_statistics(initial)?;
+                Ok((activity.max(0) as u64)
+                    .saturating_mul(1000)
+                    .max(initial.last_activity))
             })
             .collect()
     }

@@ -114,7 +114,6 @@ async fn agent_pages_follow_conversation_activity_and_user_scope() {
             agent_id: id.into(),
             conversation_session_id: conversation_session_id.clone(),
             created_at,
-            generation: Some(0),
         });
         definitions.push(agent_protocol::AgentDefinitionObservation {
             conversation_session_id,
@@ -135,7 +134,7 @@ async fn agent_pages_follow_conversation_activity_and_user_scope() {
         page.entries[0].definition.as_ref().unwrap().agent_id,
         "beta"
     );
-    start(&store, "agent", None, 5).await;
+    let binding = start(&store, "agent", None, 5).await;
     let page = store
         .list_agent_catalog("alice", query.clone(), definitions.clone())
         .await
@@ -166,6 +165,78 @@ async fn agent_pages_follow_conversation_activity_and_user_scope() {
             expected
         );
     }
+    query.after_activity = None;
+    let mut done = event(
+        2,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    );
+    done.identity = AgentTurnRef::new("agent", "turn");
+    done.occurred_at = 10;
+    store
+        .append(
+            &binding,
+            vec![done],
+            &checkpoint(2),
+            Some(AgentExecutionSettlement::Finished {
+                missing_registration: None,
+                memory_usage: vec![],
+                metrics: AgentRunMetrics::default(),
+            }),
+        )
+        .await
+        .unwrap();
+    store
+        .session_display(
+            "alice",
+            agent_protocol::SessionDisplayRequest {
+                session_id: "agent".into(),
+                agent_id: "agent".into(),
+                pinned: Some(true),
+                initial_statistics: Some(agent_protocol::SessionStatistics {
+                    created_at: 1,
+                    last_activity: 5000,
+                    message_count: 2,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let before = chrono::Utc::now().timestamp_millis() as u64;
+    store.clear(&binding, 0).await.unwrap();
+    let cleared = store
+        .list_agent_catalog("alice", query.clone(), definitions.clone())
+        .await
+        .unwrap();
+    let display = store
+        .session_display(
+            "alice",
+            agent_protocol::SessionDisplayRequest {
+                session_id: "agent".into(),
+                agent_id: "agent".into(),
+                generation: 1,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let stats = display.statistics.unwrap();
+    assert_eq!((stats.created_at, stats.message_count), (1, 0));
+    let activity = stats.last_activity;
+    assert!(activity >= before);
+    assert_eq!(cleared.entries[0].activity, Some(activity));
+    store.retire(&binding).await.unwrap();
+    let retired = store
+        .list_agent_catalog("alice", query.clone(), definitions.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        retired.entries[0].definition.as_ref().unwrap().agent_id,
+        "beta"
+    );
     query.search = "unknown".into();
     assert!(store
         .list_agent_catalog("alice", query, definitions)
@@ -348,13 +419,14 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
         .entries
         .iter()
         .all(|entry| entry.title == DEFAULT_SESSION_TITLE));
-    assert_eq!(
-        page.entries
-            .iter()
-            .map(|e| e.session_id.as_str())
-            .collect::<Vec<_>>(),
-        ["fork", "source"]
-    );
+    let mut ids = page
+        .entries
+        .iter()
+        .map(|e| e.session_id.as_str())
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    assert_eq!(ids, ["fork", "source"]);
+    assert!(page.entries[0].last_activity >= page.entries[1].last_activity);
     query.scope.project_id = Some("other".into());
     assert!(reopened
         .list_primary_sessions(&query)

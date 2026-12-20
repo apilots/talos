@@ -35,7 +35,6 @@ async fn confirmed_removal_retires_inventory_and_preserves_binding() {
     let page = store
         .query_catalog(AgentCatalogParams {
             agent_id: None,
-            user_id: "user-a".into(),
             scope: crate::node::NodeListScope::Embedded,
             node_id: None,
             local_alias: None,
@@ -67,7 +66,6 @@ async fn catalog_filters_without_crossing_owner_scope() {
         .unwrap();
     let params = || AgentCatalogParams {
         agent_id: None,
-        user_id: "user-a".into(),
         scope: crate::node::NodeListScope::Embedded,
         node_id: None,
         local_alias: None,
@@ -97,38 +95,34 @@ async fn catalog_filters_without_crossing_owner_scope() {
 }
 
 #[tokio::test]
-async fn catalog_only_authorizes_the_owners_conversations() {
+async fn remote_catalog_does_not_require_server_conversation_rows() {
     let (storage, store) = store().await;
-    storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,created_at,updated_at) VALUES('node-a','Local','embedded','enabled',1,1)", &[]).await.unwrap();
-    let mut alpha = definition();
-    alpha.agent_id = "alpha".into();
-    alpha.conversation_session_id = Some("session-alpha".into());
-    let mut beta = alpha.clone();
-    beta.agent_id = "beta".into();
-    beta.name = "Beta".into();
-    beta.conversation_session_id = Some("session-beta".into());
+    storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,owner_user_id,created_at,updated_at) VALUES('remote','Remote','remote','enabled','user-a',1,1)", &[]).await.unwrap();
+    let mut agent = definition();
+    agent.conversation_session_id = Some("remote-session".into());
     store
-        .observe("node-a", &[observation(&alpha), observation(&beta)])
+        .observe("remote", &[observation(&agent)])
         .await
         .unwrap();
-    for (id, agent, activity) in [
-        ("session-alpha", "alpha", "1000"),
-        ("session-beta", "beta", "2000"),
-    ] {
-        storage.execute("INSERT INTO sessions(session_key,agent_id,execution_node_id,workspace_id,user_id,source_type,source_provider,created_at,last_activity) VALUES(?,?,'node-a','workspace','user-a','http','http',1,?)", &[id,agent,activity]).await.unwrap();
-    }
     let params = |user: &str| AgentCatalogParams {
         agent_id: None,
-        user_id: user.into(),
-        scope: crate::node::NodeListScope::Embedded,
+        scope: crate::node::NodeListScope::Owner {
+            user_id: user.into(),
+            include_embedded: false,
+        },
         node_id: None,
         local_alias: None,
     };
     let reloaded = StorageAgentMetadataStore::new(storage);
     let own = reloaded.query_catalog(params("user-a")).await.unwrap();
-    assert_eq!(own.len(), 2);
-    assert!(own.iter().all(|(_, b)| b.generation == Some(0)));
-    let other = reloaded.query_catalog(params("user-b")).await.unwrap();
-    assert_eq!(other.len(), 2);
-    assert!(other.iter().all(|(_, b)| b.generation.is_none()));
+    assert_eq!(own.len(), 1);
+    assert_eq!(
+        own[0].1.conversation_session_id,
+        agent.conversation_session_id
+    );
+    assert!(reloaded
+        .query_catalog(params("user-b"))
+        .await
+        .unwrap()
+        .is_empty());
 }

@@ -77,7 +77,6 @@ impl TalosService {
         let store = self.agent_metadata_store()?;
         let params = AgentCatalogParams {
             agent_id: request.agent_id,
-            user_id: actor.user_id.clone(),
             scope,
             node_id,
             local_alias: alias.clone().filter(|id| id != "embedded"),

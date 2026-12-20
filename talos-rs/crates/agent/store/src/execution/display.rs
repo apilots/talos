@@ -4,6 +4,14 @@ use agent_protocol::{SessionDisplay, SessionDisplayRequest, SessionSettings};
 use prost::Message;
 use talos_types::DEFAULT_SESSION_TITLE;
 
+pub(super) fn initial_statistics(bytes: Option<Vec<u8>>) -> TalosResult<SessionStatistics> {
+    Ok(bytes
+        .map(|bytes| SessionStatistics::decode(bytes.as_slice()))
+        .transpose()
+        .map_err(|error| TalosError::internal_with_source("Decode Session statistics.", error))?
+        .unwrap_or_default())
+}
+
 impl WorkerExecutionStore {
     pub async fn session_display(
         &self,
@@ -169,11 +177,7 @@ impl WorkerExecutionStore {
         .await
         .map_err(database_error)?
         .flatten();
-        let mut statistics = initial
-            .map(|bytes| SessionStatistics::decode(bytes.as_slice()))
-            .transpose()
-            .map_err(|error| TalosError::internal_with_source("Decode Session statistics.", error))?
-            .unwrap_or_default();
+        let mut statistics = super::display::initial_statistics(initial)?;
         let (usage, messages, activity, has_history) =
             session_usage(tx, &session_id, generation).await?;
         statistics.last_activity = statistics.last_activity.max(activity);

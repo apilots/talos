@@ -4,6 +4,7 @@ use agent_protocol::{
     AgentExecutionCommand, AgentExecutionSettlement, AgentRunCheckpoint, AgentSessionContext,
     MAX_EXECUTION_EVENT_BYTES,
 };
+use prost::Message;
 use sqlx::{Sqlite, Transaction};
 use talos_agent_api::{
     trajectory::SessionHistorySupplement, AgentEvent, AgentEventPayload, AgentMessageBlockContent,
@@ -429,29 +430,39 @@ impl WorkerExecutionStore {
             1
         };
         if !retire {
-            let binding_json: String =
-                sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_id = ?")
-                    .bind(&session.session_id)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map_err(database_error)?;
-            if super::session_list::extract_stored_session_scope(&binding_json)?.is_none() {
-                if let Some(scope) = super::session_list::resolve_session_scope(
-                    &mut *tx,
-                    &session.session_id,
-                    &binding_json,
-                    generation as i64,
-                    None,
-                )
-                .await?
-                {
-                    sqlx::query("UPDATE sessions SET binding_json = json_set(binding_json, '$._execution_scope', json(?)) WHERE session_id = ?")
-                        .bind(encode(&scope)?)
-                        .bind(&session.session_id)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(database_error)?;
-                }
+            let (binding_json, initial): (String, Option<Vec<u8>>) = sqlx::query_as(
+                "SELECT s.binding_json,d.initial_statistics FROM sessions s
+                 LEFT JOIN session_display d USING(session_id) WHERE s.session_id=?",
+            )
+            .bind(&session.session_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            let now = chrono::Utc::now();
+            let statistics = agent_protocol::SessionStatistics {
+                created_at: super::display::initial_statistics(initial)?.created_at,
+                last_activity: now.timestamp_millis() as u64,
+                ..Default::default()
+            };
+            sqlx::query("UPDATE session_display SET title=NULL, generation=?, initial_statistics=? WHERE session_id=?")
+                .bind(generation as i64+1)
+                .bind(statistics.encode_to_vec())
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            if let Some(mut scope) = super::session_list::resolve_session_scope(
+                &mut *tx,
+                &session.session_id,
+                &binding_json,
+                generation as i64,
+                None,
+            )
+            .await?
+            {
+                scope.last_activity = now.timestamp();
+                sqlx::query("UPDATE sessions SET binding_json = json_set(binding_json, '$._execution_scope', json(?)) WHERE session_id = ?")
+                    .bind(encode(&scope)?).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
             }
             sqlx::query(
                 "INSERT OR IGNORE INTO cleared_session_inputs(input_id)
@@ -496,12 +507,6 @@ impl WorkerExecutionStore {
                 .map_err(database_error)?;
         }
         if !retire {
-            sqlx::query("UPDATE session_display SET title=NULL, generation=? WHERE session_id=?")
-                .bind(generation as i64 + 1)
-                .bind(&session.session_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(database_error)?;
             // Definitions outlive history, but references granting authority
             // to a particular invocation end with its generation.
             sqlx::query(

@@ -124,7 +124,7 @@ message AgentPresentationResult { AgentPresentation value = 1; }
 message CatalogBinding {
   string agent_id = 1;
   optional string conversation_session_id = 2;
-  optional uint64 generation = 3;
+  reserved 3; // Conversation generations are local to the Worker.
   uint64 created_at = 4;
 }
 message CatalogQuery {
