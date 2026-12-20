@@ -4,7 +4,7 @@ use talos_error::TalosResult;
 use talos_types::{SessionUsage, DEFAULT_SESSION_TITLE};
 
 use super::DatabaseSessionStore;
-use crate::session::{PatchSessionParams, SessionRecord};
+
 use crate::sqlite_helpers::encode_json;
 
 impl DatabaseSessionStore {
@@ -67,37 +67,5 @@ impl DatabaseSessionStore {
         }
         transaction.commit().await?;
         Ok(true)
-    }
-
-    pub(super) async fn patch_session_record(
-        &self,
-        params: PatchSessionParams,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let mut transaction = self.storage.begin_transaction().await?;
-        let last_activity = params.last_activity.to_string();
-        let conf_json = encode_json(&params.conf, "session state")?;
-        let directory = params
-            .current_directory
-            .map(|path| path.display().to_string());
-        let affected = transaction
-            .execute(
-                "UPDATE sessions SET conf_json = ?, current_directory = NULLIF(?, ''), last_activity = ? WHERE session_key = ?",
-                &[
-                    &conf_json,
-                    directory.as_deref().unwrap_or_default(),
-                    &last_activity,
-                    &params.session_id,
-                ],
-            )
-            .await?;
-        if affected == 0 {
-            transaction.rollback().await?;
-            return Ok(None);
-        }
-        let record =
-            Self::fetch_session_in_transaction(transaction.as_mut(), params.session_id.as_str())
-                .await?;
-        transaction.commit().await?;
-        Ok(record)
     }
 }

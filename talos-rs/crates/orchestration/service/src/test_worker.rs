@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
-use talos_store::session::{AgentExecutionStore, SessionStore};
+use talos_store::session::AgentExecutionStore;
 use talos_worker::agent::message_queue::SessionMessageQueueService;
 
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
@@ -362,8 +362,8 @@ pub(crate) async fn seed_worker_events_with_origin(
         .expect("Worker fixture events")
         .identity
         .clone();
-    let session = product
-        .get_session_record(&identity.session_id)
+    let session = sessions
+        .load_record(&identity.session_id)
         .await
         .unwrap()
         .unwrap();

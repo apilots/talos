@@ -87,8 +87,9 @@ impl Fixture {
                 .unwrap();
         }
         let record = self
-            .product
-            .get_session_record(session_id)
+            .service
+            .sessions
+            .load_record(session_id)
             .await
             .unwrap()
             .unwrap();
@@ -547,7 +548,7 @@ async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting(
 }
 
 #[tokio::test]
-async fn failed_session_projection_does_not_roll_back_worker_policy() {
+async fn policy_changes_do_not_write_server_settings() {
     let fixture = Fixture::new(coordinator()).await;
     let id = "binding-update";
     let source = fixture.finished_source(id).await;
@@ -569,7 +570,7 @@ async fn failed_session_projection_does_not_roll_back_worker_policy() {
             },
         )
         .await
-        .unwrap_err();
+        .unwrap();
     let automation = talos_agent_store::WorkerAutomationStore::new(fixture.journal);
     let (_, committed, _, _) = automation.binding(id).await.unwrap().unwrap();
     assert_eq!(committed.permission_mode, Some(mode));

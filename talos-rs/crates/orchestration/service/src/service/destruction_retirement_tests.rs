@@ -3,8 +3,9 @@ use super::*;
 async fn tree(fixture: &Fixture) -> Vec<Source> {
     let root = fixture.finished_source("tree-root").await;
     let mut child = fixture
-        .product
-        .get_session_record("tree-root")
+        .service
+        .sessions
+        .load_record("tree-root")
         .await
         .unwrap()
         .unwrap();

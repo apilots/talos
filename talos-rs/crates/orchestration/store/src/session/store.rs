@@ -5,8 +5,8 @@ use talos_storage::Storage;
 use talos_types::{ContextUsage, DEFAULT_SESSION_TITLE};
 
 use super::{
-    AccumulateSessionUsageParams, AgentExecutionStore, PatchSessionParams, SessionQuery,
-    SessionRecord, SessionSummary, SessionTreeIdentity, SessionTreeScope,
+    AccumulateSessionUsageParams, AgentExecutionStore, SessionQuery, SessionRecord, SessionSummary,
+    SessionTreeIdentity, SessionTreeScope,
 };
 use crate::sqlite_helpers::{
     encode_json, RowBuilder, StorageQueryExt, StorageRowExt, StorageTxQueryExt,
@@ -128,10 +128,6 @@ pub trait SessionStore: Send + Sync {
 
     /// Returns whether any Session currently owns a non-terminal Agent Turn.
     async fn has_nonterminal_turns(&self, node_id: Option<&str>) -> TalosResult<bool>;
-
-    /// Atomically rejects active Sessions and applies the specified record change.
-    async fn patch_session(&self, params: PatchSessionParams)
-        -> TalosResult<Option<SessionRecord>>;
 
     /// Atomically accumulates one token delta without replacing other Session summaries.
     async fn accumulate_session_usage(
@@ -333,7 +329,7 @@ impl SessionStore for DatabaseSessionStore {
         record: &SessionRecord,
         generation: u64,
     ) -> TalosResult<()> {
-        self.storage.execute("UPDATE sessions SET legacy_title=?,legacy_pinned=0 WHERE session_key=? AND user_id=? AND execution_node_id=? AND agent_id=? AND history_generation=?",
+        self.storage.execute("UPDATE sessions SET legacy_title=?,legacy_pinned=0,conf_json='{}',current_directory=NULL,environment_json='null' WHERE session_key=? AND user_id=? AND execution_node_id=? AND agent_id=? AND history_generation=?",
             &[DEFAULT_SESSION_TITLE,&record.id,&record.user_id,&record.execution_node_id,&record.agent_id,&generation.to_string()]).await?;
         Ok(())
     }
@@ -575,13 +571,6 @@ impl SessionStore for DatabaseSessionStore {
             ).await,
             None => self.storage.exists("SELECT 1 AS active FROM agent_active_turns LIMIT 1", &[]).await,
         }
-    }
-
-    async fn patch_session(
-        &self,
-        params: PatchSessionParams,
-    ) -> TalosResult<Option<SessionRecord>> {
-        self.patch_session_record(params).await
     }
 
     async fn accumulate_session_usage(

@@ -304,6 +304,14 @@ impl ResourceAccessService {
         actor: &Actor,
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
+        let record = self.load_session_binding(actor, session_id).await?;
+        self.sessions.resolve_settings(record).await
+    }
+    pub(crate) async fn load_session_binding(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<SessionRecord> {
         let record = self.visible_record(actor, session_id).await?;
         if matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
             return Err(TalosError::new(
@@ -341,7 +349,7 @@ impl ResourceAccessService {
     async fn visible_record(&self, actor: &Actor, session_id: &str) -> TalosResult<SessionRecord> {
         let record = self
             .sessions
-            .load_record(session_id)
+            .load_binding(session_id)
             .await?
             .ok_or_else(|| {
                 TalosError::new(
@@ -396,6 +404,7 @@ impl ResourceAccessService {
             .clear_session(context, expected_history_cursor)
             .await?;
         let record = self.sessions.clear_session_history(session).await?;
+        let record = self.sessions.resolve_settings(record).await?;
         self.sessions.session_info(&record).await
     }
 

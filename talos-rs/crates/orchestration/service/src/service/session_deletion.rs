@@ -11,7 +11,7 @@ impl TalosService {
     /// An unavailable Worker never proves idleness. Only a successful preflight
     /// permits the original Store deletion and transactional Sync capture.
     pub async fn delete_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<bool> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session_binding(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self

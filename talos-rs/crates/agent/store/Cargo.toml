@@ -16,6 +16,7 @@ talos-storage.workspace = true
 agent-protocol = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
+prost = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

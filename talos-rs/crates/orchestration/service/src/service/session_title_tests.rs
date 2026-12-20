@@ -195,7 +195,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             talos_types::DEFAULT_SESSION_TITLE
         };
         assert_eq!(
-            service.sessions.session_info(&record).await.unwrap().title,
+            service.get_session(&actor, &record.id).await.unwrap().title,
             expected_title
         );
         let profile = service.profile.read_profile(&actor).await.unwrap();

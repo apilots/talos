@@ -49,10 +49,19 @@ async fn fixture() -> (
         config.clone(),
         crate::test_support::with_worker_environment(
             coordinator.clone(),
-            Arc::new(talos_worker::manager::Manager::new(
-                Arc::new(std::sync::RwLock::new(config)),
-                Some(home.path().into()),
-            )),
+            Arc::new(
+                talos_worker::manager::Manager::new(
+                    Arc::new(std::sync::RwLock::new(config)),
+                    Some(home.path().into()),
+                )
+                .with_execution_history(Arc::new(
+                    talos_agent_store::WorkerExecutionStore::open(
+                        &home.path().join("history.sqlite"),
+                    )
+                    .await
+                    .unwrap(),
+                )),
+            ),
         ),
     );
     service.set_coordinator_id(DESTINATION.into());

@@ -732,7 +732,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session_binding(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate

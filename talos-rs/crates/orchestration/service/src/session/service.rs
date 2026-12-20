@@ -6,8 +6,7 @@ use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::ProjectStore;
 use talos_store::session::{
-    PatchSessionParams, SessionQuery, SessionRecord, SessionStore, SessionTreeIdentity,
-    SessionTreeScope,
+    SessionQuery, SessionRecord, SessionStore, SessionTreeIdentity, SessionTreeScope,
 };
 use talos_types::{
     OptionalCurrentDirectoryPatch, SessionConfigOverridePolicy, SessionInfo, SessionPatch,
@@ -18,6 +17,8 @@ use super::CreateSessionParams;
 
 #[path = "environment.rs"]
 mod environment;
+#[path = "settings.rs"]
+mod settings;
 
 #[path = "worktree.rs"]
 mod worktree;
@@ -107,14 +108,13 @@ impl SessionService {
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
         let model_selection = Self::persisted_model_selection(record)?.clone();
-        let display = self.session_display(record, None).await?;
         Ok(SessionInfo {
             agent_id: talos_types::AgentProviderKind::is_session_agent_id(&record.agent_id)
                 .then(|| record.agent_id.clone()),
             session_kind: record.session_kind,
             node_id: record.execution_node_id.clone(),
             id: record.id.clone(),
-            title: display.title,
+            title: record.title.clone(),
             user_id: record.user_id.clone(),
             source_type: record.source_type.clone(),
             source_provider: record.source_provider.clone(),
@@ -127,7 +127,7 @@ impl SessionService {
             usage: record.usage.clone(),
             project_id: record.project_id.clone(),
             current_directory: record.current_directory.clone(),
-            pinned: display.pinned,
+            pinned: record.pinned,
         })
     }
 
@@ -261,7 +261,8 @@ impl SessionService {
             )
             .await?;
         let record = self.build_session_record(params, tree_identity).await?;
-        self.session_store.insert_session_record(&record).await?;
+        let binding = self.save_initial_settings(&record, &record.user_id).await?;
+        self.session_store.insert_session_record(&binding).await?;
         Ok(record)
     }
 
@@ -315,8 +316,11 @@ impl SessionService {
         child.memory_processed_until_event_seq = 0;
         child.usage = Default::default();
         child.pinned = false;
+        let mapping = self
+            .save_initial_settings(&child, &scope.workspace.user_id)
+            .await?;
         self.session_store
-            .insert_session_with_fork_boundary(&child, &scope.workspace.user_id, copied_through)
+            .insert_session_with_fork_boundary(&mapping, &scope.workspace.user_id, copied_through)
             .await?;
         Ok((child, copied_through))
     }
@@ -335,9 +339,10 @@ impl SessionService {
     ) -> TalosResult<Vec<SessionInfo>> {
         let records = self.session_store.list_session_records(&query).await?;
         let mut sessions = Vec::with_capacity(records.len());
-        for record in &records {
+        for record in records {
+            let record = self.resolve_settings(record).await?;
             SessionConfigOverridePolicy::validate_conf(&record.conf)?;
-            let mut info = self.session_info(record).await?;
+            let mut info = self.session_info(&record).await?;
             if include_agent_identity {
                 info.agent_id = Some(record.agent_id.clone());
             }
@@ -404,7 +409,10 @@ impl SessionService {
     }
 
     pub(crate) async fn load_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
-        self.session_store.get_session_record(session_id).await
+        match self.load_binding(session_id).await? {
+            Some(record) => self.resolve_settings(record).await.map(Some),
+            other => Ok(other),
+        }
     }
 
     pub(crate) async fn list_subagent_tree_records(
@@ -438,7 +446,11 @@ impl SessionService {
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
         if patch.is_pin_only() {
-            self.session_display(&record, patch.pinned).await?;
+            let mut record = record;
+            record.pinned = self
+                .read_or_change_settings(&record, patch.pinned, None)
+                .await?
+                .pinned;
             return Ok(Some(record));
         }
         Self::persisted_model_selection(&record)?;
@@ -472,42 +484,6 @@ impl SessionService {
         record.memory_processed_until_event_seq = 0;
         record.usage = talos_types::SessionUsage::default();
         Ok(record)
-    }
-
-    pub(crate) async fn session_display(
-        &self,
-        record: &SessionRecord,
-        pinned: Option<bool>,
-    ) -> TalosResult<agent_protocol::SessionDisplay> {
-        let worker = self
-            .worker_environment(&record.execution_node_id, &record.user_id)
-            .await?;
-        let namespace = self.workspace_user_id(record).await?;
-        let generation = self.product_history_generation(&record.id).await?;
-        let legacy = record.has_real_title() || record.pinned;
-        let display = worker
-            .session_display(
-                Self::environment_context(&namespace, Some(record.workspace_id.clone())),
-                agent_protocol::SessionDisplayRequest {
-                    session_id: record.id.clone(),
-                    agent_id: record.agent_id.clone(),
-                    generation,
-                    legacy_title: if record.has_real_title() {
-                        record.title.clone()
-                    } else {
-                        String::new()
-                    },
-                    legacy_pinned: record.pinned,
-                    pinned,
-                },
-            )
-            .await?;
-        if legacy {
-            self.session_store
-                .confirm_display_import(record, generation)
-                .await?;
-        }
-        Ok(display)
     }
 
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
@@ -667,6 +643,7 @@ impl SessionService {
         mut record: SessionRecord,
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
+        let expected = settings::settings(&record)?;
         let previous_conf = record.conf.clone();
         let previous_directory = record.current_directory.clone();
         if patch.reset_permission_mode {
@@ -733,22 +710,11 @@ impl SessionService {
         } else {
             self.ensure_worker_idle(&record).await?;
         }
-        let last_activity = chrono::Utc::now()
-            .timestamp_millis()
-            .try_into()
-            .unwrap_or_default();
-        if patch.pinned.is_some() {
-            self.session_display(&record, patch.pinned).await?;
-        }
-        // A failed projection must never overwrite a committed Worker binding.
-        self.session_store
-            .patch_session(PatchSessionParams {
-                session_id: record.id,
-                conf: record.conf,
-                current_directory: record.current_directory,
-                last_activity,
-            })
-            .await
+        record.pinned = self
+            .read_or_change_settings(&record, patch.pinned, Some(expected))
+            .await?
+            .pinned;
+        Ok(Some(record))
     }
 
     pub(crate) async fn send_to_worker(

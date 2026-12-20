@@ -21,14 +21,7 @@ impl TurnService {
         let harness = self.execution.coordinator.session_harness(&context).await?;
         let result = harness
             .generate_session_title(agent_protocol::AgentSessionTitleParams {
-                mode: if self
-                    .execution
-                    .sessions
-                    .session_display(&session, None)
-                    .await?
-                    .title
-                    == talos_types::DEFAULT_SESSION_TITLE
-                {
+                mode: if !session.has_real_title() {
                     agent_protocol::AgentSessionTitleMode::Generate
                 } else {
                     agent_protocol::AgentSessionTitleMode::ReadRetained

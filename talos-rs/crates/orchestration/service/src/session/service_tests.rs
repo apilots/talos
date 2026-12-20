@@ -252,10 +252,16 @@ async fn runtime_config_reload_changes_new_session_default_model() {
     let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(talos_worker::manager::Manager::new(
-            worker_config.clone(),
-            Some(std::env::temp_dir()),
-        )),
+        Arc::new(
+            talos_worker::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
+                .with_execution_history(Arc::new(
+                    talos_agent_store::WorkerExecutionStore::open(
+                        &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
+                    )
+                    .await
+                    .unwrap(),
+                )),
+        ),
     );
     let service = super::SessionService::new(
         Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
@@ -299,10 +305,16 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(talos_worker::manager::Manager::new(
-            worker_config.clone(),
-            Some(std::env::temp_dir()),
-        )),
+        Arc::new(
+            talos_worker::manager::Manager::new(worker_config.clone(), Some(std::env::temp_dir()))
+                .with_execution_history(Arc::new(
+                    talos_agent_store::WorkerExecutionStore::open(
+                        &tempfile::tempdir().unwrap().path().join("worker.sqlite"),
+                    )
+                    .await
+                    .unwrap(),
+                )),
+        ),
     );
     let service = super::SessionService::new(
         Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
@@ -376,12 +388,37 @@ async fn create_session_persists_one_model_selection_in_conf() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(saved.conf, session.conf);
+    assert_eq!(saved.conf, SessionConf::default());
+    assert_eq!(
+        service
+            .load_record(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conf,
+        session.conf
+    );
 }
 
 #[tokio::test]
 async fn existing_session_keeps_persisted_selection_when_default_changes() {
-    let mut service = isolated_session_service(config_with_model("anthropic", "old-default")).await;
+    let config = Arc::new(std::sync::RwLock::new(config_with_model(
+        "anthropic",
+        "old-default",
+    )));
+    let home = tempfile::tempdir().unwrap();
+    let worker = talos_worker::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
+        .with_execution_history(Arc::new(
+            talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+                .await
+                .unwrap(),
+        ));
+    let initial = config.read().unwrap().clone();
+    let mut service = isolated_session_service(initial).await;
+    service.coordinator = crate::test_support::with_worker_environment(
+        Arc::new(crate::test_support::NoopAgentCoordinator),
+        Arc::new(worker),
+    );
     let original = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -399,12 +436,7 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     llm.anthropic.models = vec![provider_model("old-default"), provider_model("new-default")];
     let mut reloaded_config = config_with_model("anthropic", "new-default");
     reloaded_config.llm = llm;
-    service.coordinator = crate::test_support::with_environment(
-        Arc::new(crate::test_support::NoopAgentCoordinator),
-        reloaded_config,
-    )
-    .await;
-
+    *config.write().unwrap() = reloaded_config;
     let reloaded = service
         .load_record(&original.id)
         .await
@@ -640,6 +672,10 @@ async fn model_selection_change_preserves_usage() {
     )
     .await;
     service.coordinator = coordinator;
+    service
+        .save_initial_settings(&session, &session.user_id)
+        .await
+        .unwrap();
     service
         .patch_session(
             session.clone(),

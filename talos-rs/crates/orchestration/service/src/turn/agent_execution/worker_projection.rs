@@ -17,7 +17,7 @@ impl AgentExecutionDriver {
     ) -> TalosResult<()> {
         let record = self
             .sessions
-            .load_record(&session.session_id)
+            .load_binding(&session.session_id)
             .await?
             .ok_or_else(|| {
                 TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")

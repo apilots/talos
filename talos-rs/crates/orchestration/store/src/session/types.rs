@@ -90,14 +90,6 @@ pub struct SessionSummary {
     pub message_count: u64,
 }
 
-/// Store-owned columns changed by one update to an idle Session.
-pub struct PatchSessionParams {
-    pub session_id: String,
-    pub conf: SessionConf,
-    pub current_directory: Option<PathBuf>,
-    pub last_activity: u64,
-}
-
 /// Token delta accumulated into the latest persisted Session usage.
 pub struct AccumulateSessionUsageParams {
     pub session_id: String,

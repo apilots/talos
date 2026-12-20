@@ -42,6 +42,12 @@ message SessionActivityResult {
   }
 }
 
+message SessionSettings {
+  ModelSelection model_selection = 1;
+  optional PermissionMode permission_mode = 2;
+  optional string current_directory = 3;
+  SessionEnvironment environment = 4;
+}
 message SessionDisplayRequest {
   string session_id = 1;
   string agent_id = 2;
@@ -49,8 +55,10 @@ message SessionDisplayRequest {
   string legacy_title = 4;
   bool legacy_pinned = 5;
   optional bool pinned = 6;
+  SessionSettings settings = 7;
+  SessionSettings expected_settings = 8;
 }
-message SessionDisplay { string title = 1; bool pinned = 2; }
+message SessionDisplay { string title = 1; bool pinned = 2; SessionSettings settings = 3; }
 message AgentPresentation {
   string shape = 1;
   string color = 2;

@@ -19,11 +19,17 @@ impl TalosService {
                 "Session send requires a request ID.",
             ));
         }
-        let target = self.access.load_session(actor, &request.session_id).await?;
+        let target = self
+            .access
+            .load_session_binding(actor, &request.session_id)
+            .await?;
         let node = &target.execution_node_id;
         self.access.ensure_worker_access(actor, node).await?;
         if let talos_types::SessionSendInput::Forward { turn, .. } = &request.input {
-            let source = self.access.load_session(actor, &turn.session_id).await?;
+            let source = self
+                .access
+                .load_session_binding(actor, &turn.session_id)
+                .await?;
             if source.execution_node_id != *node {
                 return Err(TalosError::authorization_denied());
             }

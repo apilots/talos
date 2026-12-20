@@ -322,59 +322,6 @@ async fn incompatible_typed_conf_is_rejected_on_read() {
 }
 
 #[tokio::test]
-async fn session_patch_updates_only_settings_owned_columns() {
-    let store = with_projects("embedded").await;
-    let record = record("session-1", "user-1", Some("project-1".to_string()), None);
-    store.insert_session_record(&record).await.unwrap();
-    let terminal_event_seq = commit_completed_turn(&store, "session-1", "turn-1", 30).await;
-    let terminal_event_seq =
-        u64::try_from(terminal_event_seq).expect("terminal event sequence should be positive");
-    store
-        .advance_memory_processed_until_event_seq("session-1", 0, terminal_event_seq)
-        .await
-        .unwrap();
-    let measured_context = talos_types::ContextUsage::new(7, 100, 80, 12).unwrap();
-    store
-        .update_context_usage("session-1", &measured_context)
-        .await
-        .unwrap();
-    let before = store
-        .get_session_record("session-1")
-        .await
-        .unwrap()
-        .unwrap();
-    let conf = SessionConf {
-        model_selection: Some(ModelSelection::without_reasoning(ModelRef {
-            provider: "openai".to_string(),
-            id: "gpt-5.4".to_string(),
-        })),
-        ..SessionConf::default()
-    };
-    let updated = store
-        .patch_session(PatchSessionParams {
-            session_id: "session-1".to_string(),
-            conf: conf.clone(),
-            current_directory: Some(PathBuf::from("/tmp/updated")),
-            last_activity: 42,
-        })
-        .await
-        .unwrap()
-        .unwrap();
-
-    let loaded = store
-        .get_session_record("session-1")
-        .await
-        .unwrap()
-        .unwrap();
-    let mut expected = before;
-    expected.conf = conf;
-    expected.current_directory = Some(PathBuf::from("/tmp/updated"));
-    expected.last_activity = 42;
-    assert_eq!(loaded, updated);
-    assert_eq!(loaded, expected);
-}
-
-#[tokio::test]
 async fn context_usage_update_preserves_the_rest_of_the_session_record() {
     let store = store().await;
     let mut record = record("session-1", "user-1", None, None);

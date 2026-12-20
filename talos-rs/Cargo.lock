@@ -6348,6 +6348,7 @@ dependencies = [
  "agent-protocol",
  "chrono",
  "chrono-tz",
+ "prost",
  "serde",
  "serde_json",
  "sha2 0.10.9",
