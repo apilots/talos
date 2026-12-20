@@ -437,7 +437,13 @@ impl ResourceAccessService {
         selected: Option<&str>,
     ) -> TalosResult<Vec<ProjectRecord>> {
         let mut groups = std::collections::BTreeMap::new();
-        for project in self.filter_projects(actor, self.projects.list_projects().await?) {
+        let mut order = std::collections::HashMap::new();
+        for (position, project) in self
+            .filter_projects(actor, self.projects.list_projects().await?)
+            .into_iter()
+            .enumerate()
+        {
+            order.insert(project.project_id.clone(), position);
             if selected.is_none_or(|node| node == project.execution_node_id) {
                 groups
                     .entry(project.execution_node_id.clone())
@@ -458,6 +464,8 @@ impl ResourceAccessService {
                     .await?,
             );
         }
+        // Preserve the original binding order across Computers for equal creation times.
+        result.sort_unstable_by_key(|p| (std::cmp::Reverse(p.created_at), order[&p.project_id]));
         Ok(result)
     }
 

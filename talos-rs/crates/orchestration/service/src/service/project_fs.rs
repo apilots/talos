@@ -67,7 +67,6 @@ impl TalosService {
         for project in projects {
             result.push(self.project_metadata_for_client(actor, project).await?);
         }
-        result.sort_by_key(|p| std::cmp::Reverse(p.created_at));
         Ok(result)
     }
     pub async fn get_project(&self, actor: &Actor, project_id: &str) -> ServiceResult<ProjectInfo> {
