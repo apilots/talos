@@ -358,13 +358,10 @@ async fn test_compact_session_handler_maps_active_turn_to_conflict() {
     })
     .await;
 
-    let error = compact_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
-    )
-    .await
-    .expect_err("active session compaction should be rejected");
+    let error =
+        compact_session_handler(State(state), test_actor(), Path("mock-session".to_string()))
+            .await
+            .expect_err("active session compaction should be rejected");
 
     assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
 }
@@ -416,7 +413,7 @@ async fn test_put_and_get_memory_file_handlers_roundtrip() {
 
     let put_response = put_memory_file_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Path("2026-04-04".to_string()),
         super::super::product_scope::ProductJson(talos_types::MemoryFileWriteRequest {
             node_id: None,
@@ -550,7 +547,7 @@ Use this skill for protocol contract verification.
 
     let added = add_plugin_source_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         super::super::product_scope::ProductJson(PluginSourceAddRequest {
             node_id: None,
             source: MarketplaceSourceInput::LocalFolder {
@@ -691,7 +688,7 @@ Use this skill for protocol contract verification.
     let first = expect_success(
         list_mcp_servers_handler(
             State(state.clone()),
-            axum::extract::Extension(test_auth()),
+            test_actor(),
             super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
                 node_id: None,
                 cursor: None,
@@ -724,7 +721,7 @@ Use this skill for protocol contract verification.
     assert!(!second.to_string().contains("private-mcp"));
     assert!(list_mcp_servers_handler(
         State(state),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         super::super::product_scope::ProductQuery(talos_types::McpServerListRequest {
             node_id: None,
             cursor: None,
@@ -836,6 +833,39 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     let app = HttpServer::product_routes().with_state(state.clone());
     let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
 
+    let public_id = "ad2353e8-d6b5-4347-a925-a962934228b5";
+    for (authorized_local, expected) in [
+        (Some(public_id), vec![local.project_id.as_str()]),
+        (Some("different-computer"), vec![]),
+        (None, vec![]),
+    ] {
+        let mut scope = crate::SelectedComputer {
+            computer_id: public_id.into(),
+            requested_alias: None,
+        };
+        scope.bind_local_alias(authorized_local);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/projects?nodeId={public_id}"))
+                    .extension(owner.clone())
+                    .extension(scope)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let listed: ProjectListResponse = response_success_json(response).await;
+        assert_eq!(
+            listed
+                .projects
+                .iter()
+                .map(|p| p.project_id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
     let local_project = (local.project_id.as_str(), "embedded");
     let remote_project = (remote.project_id.as_str(), "offline-worker");
     let other_project = (other_proj.project_id.as_str(), "offline-worker");

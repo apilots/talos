@@ -115,6 +115,38 @@ impl WorkerEnvironment for LocalEnvironment {
         })
     }
     agent_protocol::for_each_submit_rpc!(expand_local_submit_environment);
+    fn upload_file_stream(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileUploadRequest,
+        body: agent_protocol::managed_files::FileByteStream,
+    ) -> AgentFuture<'_, AgentResult<talos_types::FileUploadResponse>> {
+        Box::pin(async move {
+            let (lease, environment) = self.authorized_environment(&context)?;
+            self.host
+                .invoke_environment(&lease, false, || {
+                    environment.upload_file_stream(context, request, body)
+                })
+                .await
+        })
+    }
+
+    fn read_file_content(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileReadRequest,
+        max_bytes: u64,
+    ) -> AgentFuture<'_, AgentResult<agent_protocol::managed_files::FileContent>> {
+        Box::pin(async move {
+            let (lease, environment) = self.authorized_environment(&context)?;
+            self.host
+                .invoke_environment(&lease, false, || {
+                    environment.read_file_content(context, request, max_bytes)
+                })
+                .await
+        })
+    }
+
     fn worktree(
         &self,
         context: WorkerEnvironmentContext,

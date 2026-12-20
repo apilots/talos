@@ -24,7 +24,6 @@ talos-agent-store.workspace = true
 talos-worker.workspace = true
 talos-service = { workspace = true, features = ["product", "control-plane"] }
 mockall = "0.12"
-opendal = { workspace = true, features = ["services-memory"] }
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }
 talos-agent-kernel = { workspace = true }

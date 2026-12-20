@@ -147,14 +147,14 @@ impl ApplicationHost {
         Ok(())
     }
 
-    pub(crate) fn install_peer_access(&self) {
-        let peer = Arc::new(super::application_remote_resources::GatewayPeerAccess {
-            host: self.self_weak.clone(),
-            config: self.config.clone(),
-        });
-        self.service.files.set_peer_access(peer.clone());
+    pub(crate) fn install_remote_management(&self) {
         if self.node_type == talos_types::NodeType::Personal {
-            self.service.nodes.set_remote_management(peer.clone());
+            self.service.nodes.set_remote_management(Arc::new(
+                super::application_remote_resources::GatewayComputerManagement {
+                    host: self.self_weak.clone(),
+                    config: self.config.clone(),
+                },
+            ));
         }
     }
 

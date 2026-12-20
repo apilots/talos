@@ -99,6 +99,19 @@ where
         Ok(execution)
     }
 
+    pub(super) async fn idle_cursor(
+        &self,
+        session: &AgentSessionContext,
+    ) -> AgentResult<talos_types::SessionHistoryCursor> {
+        self.inner
+            .execution_store
+            .execution_state(session)
+            .await?
+            .map(agent_protocol::SessionExecutionState::into_idle_cursor)
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
     /// Delete reconstructable Provider-owned state for one idle Session.
     pub async fn clear_session(&self, params: AgentSessionContext) -> AgentResult<()> {
         self.run_session_operation(params, SessionOperationKind::Clear)

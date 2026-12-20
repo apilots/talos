@@ -427,7 +427,7 @@ for per-adapter limits, verified versions and outstanding work.
 | Tools and work | Tool updates, terminal output, child Sessions and targeted cancellation where advertised | Foreground tool updates and whole-prompt cancellation only |
 | Account and usage | Advertised authentication and quota, reported idle usage | Reported prompt usage and advertised auth status. No quota mapping |
 | Common inputs and output | Negotiated file, image and audio input. Inline Tool images and PDF resources | Same file checks. No video input or standalone binary assistant blocks |
-| Session title | Use the live Session's `session_info_update.title` | Same when reported |
+| Session title | Pi uses committed user text. Other Providers use `session_info_update.title` when reported. | Same policy |
 | Kernel-specific operations | No explicit compaction, Kernel skill selection, reflection or Dream | Same boundary |
 
 When supported, the Provider appends stable Workspace instructions to the
@@ -436,8 +436,11 @@ resume. Otherwise, new or changed instructions follow the user input.
 Memory changes use the same trailing resource or marked text fallback on
 both paths. The binding records revisions only after successful completion.
 The Provider strips injected context from history previews and proposed titles.
-If no valid native title arrives, the first visible input captured before context injection
-supplies a fallback. The first lookup allows 500 ms for updates after idle. Later
+Pi can truncate a flattened prompt inside the Workspace block. For Pi, the
+Worker derives the Talos title directly from committed user text using
+`deterministic_session_title`. Other Providers use native titles when available
+and fall back to the first visible input captured before context injection.
+The first lookup allows 500 ms for updates after idle. Later
 updates can be picked up at the next successful settlement on that attachment.
 The Worker retains the proposal without making a model call. Server applies it
 only to the default title of a Session with the matching visible completed Turn.

@@ -25,7 +25,7 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
 
     let added = add_queued_message_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(add_request("first")),
     )
     .await
@@ -37,7 +37,7 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
 
     let listed = list_message_queue_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(talos_types::MessageQueueListRequest {
             session_id: "mock-session".to_string(),
         }),
@@ -46,14 +46,11 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
     .expect("queue should list");
     assert_eq!(expect_success(listed.0), queue);
 
-    let response = add_queued_message_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Json(add_request("second")),
-    )
-    .await
-    .expect_err("full queue should reject the message")
-    .into_response();
+    let response =
+        add_queued_message_handler(State(state), test_actor(), Json(add_request("second")))
+            .await
+            .expect_err("full queue should reject the message")
+            .into_response();
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -73,7 +70,11 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
 
 #[tokio::test]
 async fn session_sse_delivers_live_message_queue_change_without_timeline_id() {
-    let state = state_with_events(vec![events::turn_started("turn-1")]).await;
+    let state = build_test_state(TestStateConfig {
+        worker_fixture: Some(running_agent_events("mock-session", "turn-1").await),
+        ..Default::default()
+    })
+    .await;
     let app = test_router(state.clone());
 
     let response = get_response(
@@ -85,7 +86,7 @@ async fn session_sse_delivers_live_message_queue_change_without_timeline_id() {
 
     let _ = add_queued_message_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
+        test_actor(),
         Json(add_request("queued")),
     )
     .await

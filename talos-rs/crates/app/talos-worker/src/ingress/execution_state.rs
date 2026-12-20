@@ -20,11 +20,18 @@ impl WorkerExecution {
         Ok(state)
     }
 
-    pub(super) async fn durable_state(
+    pub(crate) async fn durable_state(
         &self,
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
         let mut marker = self.session_gate.read(session)?;
+        if self.management_agents.is_some() {
+            if let Some(state) = self.history_state(session.clone()).await? {
+                marker.active_turn = state.active_turn.or(marker.active_turn);
+                marker.history_cursor = state.history_cursor;
+            }
+            return Ok(marker);
+        }
         let Some(mut state) = self.history_state(session.clone()).await? else {
             return Ok(marker);
         };
@@ -109,6 +116,15 @@ impl WorkerExecution {
         .map_err(|err| TalosError::internal_with_source("Recover interrupted Worker Turn.", err))?
     }
 
+    pub(crate) async fn reserve_binding_update(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<impl Send> {
+        let cursor = self.durable_state(session).await?.into_idle_cursor()?;
+        self.session_gate.maintenance(session, peer, &cursor)
+    }
+
     pub(super) async fn maintain_session(
         &self,
         session: agent_protocol::AgentSessionContext,
@@ -119,25 +135,25 @@ impl WorkerExecution {
         // Reclaim a cleared journal under the same ownership and reservation
         // as the original clear, even if the previous response was lost.
         let _owner = self.session_owner.pin(&session.session_id)?;
-        let state = self.durable_state(&session).await?;
-        if state.active_turn.is_some() {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                "Worker Session must be idle for maintenance.",
-            ));
-        }
-        let cursor = state.history_cursor;
+        let cursor = self.durable_state(&session).await?.into_idle_cursor()?;
         let retry = matches!(operation, SessionMaintenance::Clear)
-            && expected.history_generation.checked_add(1) == Some(cursor.history_generation)
-            && cursor.completed_turn_id.is_none()
-            && cursor.completed_event_sequence == 0;
-        if !retry && cursor != expected {
-            return Err(TalosError::new(
-                ErrorCode::EventCursorExpired,
-                "Worker maintenance targets another causal history cursor.",
-            ));
+            && cursor.is_cleared_successor_of(expected.history_generation);
+        if !retry {
+            cursor.ensure_matches(&expected)?;
         }
+        let clear_guard = if matches!(operation, SessionMaintenance::Clear) {
+            Some(self.automation_mutations.write().await)
+        } else {
+            None
+        };
         let _reservation = self.session_gate.maintenance(&session, peer, &cursor)?;
+        if clear_guard.is_some() {
+            if let Some(policy) = self.automation.get() {
+                if let Some((_, context, _, _)) = policy.store.binding(&session.session_id).await? {
+                    policy.settle_pending(&context).await?;
+                }
+            }
+        }
         let harness = self.harness(&session.agent_id)?;
         let result = match operation {
             SessionMaintenance::Clear => harness.clear_session(session.clone(), expected).await,
@@ -145,7 +161,14 @@ impl WorkerExecution {
             SessionMaintenance::Close => return Ok(harness.close_session(session, expected).await),
         };
         Ok(match result {
-            Ok(()) => self.finish_clear(&session, &harness).await,
+            Ok(()) => {
+                if matches!(operation, SessionMaintenance::Retire) {
+                    self.forget_queue(&session.session_id)?;
+                } else if let Some(policy) = self.automation.get() {
+                    policy.forget_session_dispatch(&session.session_id);
+                }
+                self.finish_clear(&session, &harness).await
+            }
             Err(error) => Err(error),
         })
     }
@@ -221,10 +244,17 @@ impl LocalAgentHarness {
 
     fn session(
         &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> TalosResult<agent_protocol::AgentSessionContext> {
+        self.host.harness(&self.agent_id)?;
+        self.management_session(session)
+    }
+
+    fn management_session(
+        &self,
         mut session: agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
         self.host.authorize(&self.auth)?;
-        self.host.harness(&self.agent_id)?;
         if session.agent_id != self.agent_id || session.session_id.is_empty() {
             return Err(invalid_request());
         }
@@ -239,6 +269,94 @@ impl LocalAgentHarness {
     }
 }
 impl AgentHarness for LocalAgentHarness {
+    fn import_subagents(
+        &self,
+        root: agent_protocol::AgentSessionContext,
+        children: Vec<agent_protocol::ChildSession>,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            self.host
+                .import_subagents(
+                    &self.auth,
+                    self.session(root)?,
+                    children,
+                    /*register*/ false,
+                )
+                .await
+        })
+    }
+    fn session_subagents(
+        &self,
+        root: agent_protocol::AgentSessionContext,
+        page: talos_types::SessionSubagentsRequest,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::ChildPage>> {
+        Box::pin(async move {
+            self.host
+                .session_subagents(&self.auth, self.session(root)?, page)
+                .await
+        })
+    }
+    fn automation(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        command: agent_protocol::WorkerAutomationCommand,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::WorkerAutomationReply>> {
+        Box::pin(async move {
+            context.session = self.management_session(context.session)?;
+            let bind = self.bind.clone();
+            self.host
+                .automation(
+                    &self.auth,
+                    context,
+                    &self.coordinator_id,
+                    Arc::new(move |auth, session, _| bind(auth, session)),
+                    command,
+                )
+                .await
+        })
+    }
+
+    fn message_queue(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        command: agent_protocol::QueueCommand,
+    ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::QueueReply>> {
+        Box::pin(async move {
+            context.session = self.management_session(context.session)?;
+            if self.host.management_agents.is_some()
+                && !matches!(command, agent_protocol::QueueCommand::RefreshBinding)
+            {
+                return Err(TalosError::authorization_denied());
+            }
+            let bind = self.bind.clone();
+            #[cfg(feature = "test-support")]
+            let delivery = self
+                .host
+                .queue_delivery
+                .as_ref()
+                .filter(|_| matches!(command, agent_protocol::QueueCommand::Start { .. }));
+            #[cfg(feature = "test-support")]
+            if let Some(check) = delivery {
+                check(/*committed*/ false)?;
+            }
+            let reply = self
+                .host
+                .message_queue(
+                    &self.auth,
+                    context,
+                    &self.coordinator_id,
+                    command,
+                    Arc::new(move |auth, session, _| bind(auth, session)),
+                )
+                .await?;
+            #[cfg(feature = "test-support")]
+            if let Some(check) = delivery {
+                check(/*committed*/ true)?;
+            }
+            Ok(reply)
+        })
+    }
+
     fn fork_session_history(
         &self,
         mut params: agent_protocol::AgentSessionForkParams,
@@ -302,9 +420,13 @@ impl AgentHarness for LocalAgentHarness {
             }
             params.context.session = self.session(params.context.session)?;
             self.host
-                .admit_start(&self.auth, params, &self.coordinator_id, |auth, session| {
-                    (self.bind)(auth, session)
-                })
+                .admit_start(
+                    &self.auth,
+                    params,
+                    &self.coordinator_id,
+                    None,
+                    |auth, session| (self.bind)(auth, session),
+                )
                 .await?
         })
     }

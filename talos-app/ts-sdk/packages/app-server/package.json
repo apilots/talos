@@ -1,6 +1,6 @@
 {
   "name": "@talos/sdk-app-server",
-  "version": "0.1.23-SNAPSHOT",
+  "version": "0.1.24-SNAPSHOT",
   "license": "MIT",
   "private": true,
   "type": "module",

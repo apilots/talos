@@ -9,6 +9,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+mod automation;
+pub use automation::WorkerAutomationStore;
 mod delivery;
 mod delivery_policy;
 mod dream;
@@ -19,6 +21,7 @@ mod schema;
 mod session_list;
 mod session_title;
 pub(crate) mod supplement_merge;
+mod tree;
 mod turn;
 mod worktree;
 mod write;
@@ -58,6 +61,8 @@ pub struct WorkerExecutionStore {
     pool: SqlitePool,
     turn_log: turn::TurnLog,
     worktree_lock: std::path::PathBuf,
+    cancellations: tree::Cancellations,
+    terminals: tokio::sync::broadcast::Sender<talos_agent_api::AgentTurnRef>,
     session_gates: turn::events::SessionGates,
     runtime_lease: Option<std::sync::Arc<dyn Send + Sync>>,
 }
@@ -78,6 +83,8 @@ impl WorkerExecutionStore {
             pool,
             turn_log: turn::TurnLog::new(path),
             worktree_lock: path.with_added_extension("worktrees.lock"),
+            cancellations: Default::default(),
+            terminals: tokio::sync::broadcast::channel(256).0,
             session_gates: Default::default(),
             runtime_lease: None,
         }

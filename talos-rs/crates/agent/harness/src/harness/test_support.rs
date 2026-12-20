@@ -128,8 +128,7 @@ impl FakeProvider {
         self
     }
 
-    #[cfg(test)]
-    pub(super) fn with_capabilities(mut self, capabilities: AgentCapabilities) -> Self {
+    pub fn with_capabilities(mut self, capabilities: AgentCapabilities) -> Self {
         self.capabilities = capabilities;
         self
     }

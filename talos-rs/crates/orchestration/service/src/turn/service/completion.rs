@@ -7,12 +7,11 @@ impl TurnService {
         &self,
         identity: AgentTurnRef,
         execution_node_id: &str,
-        auto_dispatch_ready: Option<oneshot::Receiver<()>>,
         completion: oneshot::Receiver<TalosResult<AgentRunSettlement>>,
         ownership: Option<talos_run_control::SessionLease>,
     ) {
         let observation_stop = self.execution.observation_stop(execution_node_id);
-        let retry_stop = self.execution.delivery_stop();
+
         let turn_service = self.clone();
         self.execution.spawn_delivery(async move {
             let completed = tokio::select! {
@@ -20,7 +19,7 @@ impl TurnService {
                 _ = observation_stop.cancelled() => return,
                 completed = completion => completed,
             };
-            let mut needs_projection = match completed {
+            let needs_projection = match completed {
                 Ok(Ok(settlement)) => {
                     if let AgentRunSettlement::Finished {
                         result: Err(error), ..
@@ -51,9 +50,9 @@ impl TurnService {
                     true
                 }
             };
-            if let Some(receiver) = auto_dispatch_ready {
-                let _ = receiver.await;
-            }
+            turn_service
+                .observe_queued_successor(&identity.session_id)
+                .await;
             if !needs_projection {
                 match turn_service
                     .finish_pending_delivery(&identity.session_id)
@@ -74,73 +73,67 @@ impl TurnService {
             }
             drop(ownership);
 
-            // Only failed deliveries reach this loop. Release admission during backoff.
-            let mut delay = std::time::Duration::from_secs(1);
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = retry_stop.cancelled() => return,
-                    _ = tokio::time::sleep(delay) => {}
-                }
-                delay = (delay * 2).min(std::time::Duration::from_secs(30));
-                let _lease = match turn_service.pin_session(&identity.session_id) {
-                    Ok(lease)
-                        if lease
-                            .as_ref()
-                            .is_none_or(talos_run_control::SessionLease::can_reconcile) =>
-                    {
-                        lease
-                    }
-                    Ok(_) => continue,
-                    Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => continue,
-                    Err(error) => {
-                        talos_logging::report_error(&error);
-                        continue;
-                    }
-                };
-                if turn_service
-                    .execution
-                    .has_live_execution(&identity.session_id)
+            turn_service
+                .retry_worker_delivery(&identity.session_id, needs_projection)
+                .await;
+        });
+    }
+
+    pub(super) async fn retry_worker_delivery(&self, session_id: &str, mut needs_projection: bool) {
+        let retry_stop = self.execution.delivery_stop();
+        // Only failed deliveries reach this loop. Release admission during backoff.
+        let mut delay = std::time::Duration::from_secs(1);
+        loop {
+            tokio::select! {
+                biased;
+                _ = retry_stop.cancelled() => return,
+                _ = tokio::time::sleep(delay) => {}
+            }
+            delay = (delay * 2).min(std::time::Duration::from_secs(30));
+            let _lease = match self.pin_session(session_id) {
+                Ok(lease)
+                    if lease
+                        .as_ref()
+                        .is_none_or(talos_run_control::SessionLease::can_reconcile) =>
                 {
+                    lease
+                }
+                Ok(_) => continue,
+                Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => continue,
+                Err(error) => {
+                    talos_logging::report_error(&error);
                     continue;
                 }
-                if needs_projection {
-                    match turn_service
-                        .execution
-                        .sessions
-                        .load_record(&identity.session_id)
-                        .await
-                    {
-                        Ok(Some(session)) => {
-                            match turn_service.refresh_worker_state(&session).await {
-                                Ok(_) => needs_projection = false,
-                                Err(error) => {
-                                    talos_logging::report_error(&error);
-                                    continue;
-                                }
-                            }
-                        }
-                        Ok(None) => return,
+            };
+            if self.execution.has_live_execution(session_id) {
+                continue;
+            }
+            if needs_projection {
+                match self.execution.sessions.load_record(session_id).await {
+                    Ok(Some(session)) => match self.refresh_worker_state(&session).await {
+                        Ok(_) => needs_projection = false,
                         Err(error) => {
                             talos_logging::report_error(&error);
                             continue;
                         }
+                    },
+                    Ok(None) => return,
+                    Err(error) => {
+                        talos_logging::report_error(&error);
+                        continue;
                     }
                 }
-                match turn_service
-                    .finish_pending_delivery(&identity.session_id)
-                    .await
-                {
-                    Ok(true) => return,
-                    Ok(false) => {}
-                    Err(error) => talos_logging::report_error(&error),
-                }
             }
-        });
+            match self.finish_pending_delivery(session_id).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => talos_logging::report_error(&error),
+            }
+        }
     }
 
     async fn finish_pending_delivery(&self, session_id: &str) -> TalosResult<bool> {
-        self.recover_worker_settlements(session_id, true).await?;
+        self.recover_worker_settlements(session_id).await?;
         Ok(self
             .execution
             .execution_store
@@ -184,18 +177,13 @@ impl TurnService {
 
     pub(crate) async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
         if !self.execution.has_live_execution(session_id) {
-            self.recover_worker_settlements(session_id, true).await?;
+            self.recover_worker_settlements(session_id).await?;
         }
         Ok(())
     }
 
     /// Replay product effects from the same durable receipt used by live completion.
-    /// Callers finish cursor ingestion first and release live Session ownership before dispatch.
-    pub(crate) async fn recover_worker_settlements(
-        &self,
-        session_id: &str,
-        dispatch: bool,
-    ) -> TalosResult<()> {
+    pub(crate) async fn recover_worker_settlements(&self, session_id: &str) -> TalosResult<()> {
         let pending = self
             .execution
             .execution_store
@@ -215,17 +203,6 @@ impl TurnService {
                     "Session is unavailable.",
                 )
             })?;
-        let latest_terminal = self
-            .execution
-            .execution_store
-            .get_latest_agent_terminal_event(session_id)
-            .await?;
-        let idle = self
-            .execution
-            .execution_store
-            .get_agent_active_turn(session_id)
-            .await?
-            .is_none();
         for fact in pending {
             let event = &fact.record.event;
             let mut completion_notice = None;
@@ -256,7 +233,7 @@ impl TurnService {
                     .record_worker_memory_usage(&session, &fact.settlement)
                     .await;
                 let title_result = self.generate_worker_title(&session, &fact).await;
-                let finish_result = self.finish_turn(&fact, metrics).await;
+                let finish_result = self.finish_turn(&session, &fact).await;
                 let failed = profile_result.is_err()
                     || memory_result.is_err()
                     || title_result.is_err()
@@ -267,20 +244,6 @@ impl TurnService {
                         self.execution
                             .report_settlement_warning(&fact, error)
                             .await?;
-                    }
-                }
-                let dispatch_current = dispatch
-                    && !self.execution.delivery_is_stopping()
-                    && idle
-                    && latest_terminal
-                        .as_ref()
-                        .is_some_and(|latest| latest.event_seq == fact.record.event_seq);
-                if dispatch_current {
-                    if let Err(error) = self.dispatch_finished_turn(event).await {
-                        self.execution
-                            .report_settlement_warning(&fact, error)
-                            .await?;
-                        continue;
                     }
                 }
                 if failed {
@@ -462,86 +425,39 @@ impl TurnService {
     /// Apply product effects to a committed normal or recovered terminal fact.
     async fn finish_turn(
         &self,
+        session: &SessionRecord,
         fact: &talos_store::session::WorkerSettlementRecord,
-        metrics: &AgentRunMetrics,
     ) -> TalosResult<Option<TalosError>> {
-        let event = &fact.record.event;
-        let mut completion_notice = None;
-        let mut automation_result = Ok(());
-        if self.automation.get().is_some()
-            || self
-                .nodes
-                .as_ref()
-                .is_some_and(crate::ProductNodeAccess::managed_worker_enabled)
-        {
-            let result: TalosResult<()> = async {
-                if let Some(session) = self
-                    .execution
-                    .sessions
-                    .load_record(&event.identity.session_id)
-                    .await?
-                {
-                    if let Some(nodes) = &self.nodes {
-                        if let Err(error) = nodes
-                            .record_managed_activity(&session.execution_node_id)
-                            .await
-                        {
-                            self.execution.report_settlement_warning(fact, error).await?;
-                        }
-                    }
-                    if let Some(automation) = self.automation.get() {
-                        let outcome = automation.settle(&session, event, Some(metrics))
-                            .await.map_err(|error| error.context("settle Session automation"))?;
-                        if let crate::automation::goal_loop::AutomationSettlement::MissingRegistration(mode) = outcome {
-                            completion_notice = Some(TalosError::new(
-                                talos_error::ErrorCode::ToolExecutionFailed,
-                                match mode {
-                                    talos_types::AutomationMode::Goal => "No Goal was created in this Turn.",
-                                    talos_types::AutomationMode::Loop => "No Loop was created in this Turn.",
-                                },
-                            ));
-                        }
-                    }
-                }
-                Ok(())
+        if let Some(nodes) = &self.nodes {
+            if let Err(error) = nodes
+                .record_managed_activity(&session.execution_node_id)
+                .await
+            {
+                self.execution
+                    .report_settlement_warning(fact, error)
+                    .await?;
             }
-            .await;
-            automation_result = result;
         }
-        let profile_result = if matches!(event.payload, CanonicalAgentEventPayload::TurnFailed(_)) {
+        let event = &fact.record.event;
+        if matches!(event.payload, CanonicalAgentEventPayload::TurnFailed(_)) {
             self.profile_store
                 .discard_turn_usage(&event.identity.session_id, &event.identity.turn_id)
-                .await
-        } else {
-            Ok(())
-        };
-        let profile_result = match (profile_result, automation_result) {
-            (Err(profile), Err(automation)) => {
-                self.execution
-                    .report_settlement_warning(fact, automation)
-                    .await?;
-                Err(profile)
-            }
-            (Err(error), _) | (_, Err(error)) => Err(error),
-            _ => Ok(()),
-        };
-        profile_result.map(|()| completion_notice)
-    }
-
-    async fn dispatch_finished_turn(&self, event: &talos_agent_api::AgentEvent) -> TalosResult<()> {
-        if let Some(session_id) = auto_dispatch_session_from_event(event) {
-            self.try_dispatch_next(&session_id).await?;
-
-            if let Some(session) = self
-                .execution
-                .sessions
-                .load_record(&event.identity.session_id)
-                .await?
-            {
-                self.continue_goal(session, false).await?;
-            }
+                .await?;
         }
-        Ok(())
+        let agent_protocol::AgentExecutionSettlement::Finished {
+            missing_registration: Some(mode),
+            ..
+        } = &fact.settlement
+        else {
+            return Ok(None);
+        };
+        Ok(Some(TalosError::new(
+            talos_error::ErrorCode::ToolExecutionFailed,
+            match mode {
+                talos_types::AutomationMode::Goal => "No Goal was created in this Turn.",
+                talos_types::AutomationMode::Loop => "No Loop was created in this Turn.",
+            },
+        )))
     }
 }
 

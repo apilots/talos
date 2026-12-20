@@ -7,19 +7,15 @@ use talos_coordinator::CoordinatorImpl;
 use talos_error::TalosResult;
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_router::{Binding, MatchRule, Router, RouterImpl};
-use talos_service::{FileService, TalosService, TimelineEventService};
+use talos_service::{TalosService, TimelineEventService};
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
+use talos_worker::manager::files::FileService;
 
-#[cfg(feature = "server")]
-use talos_tools::AgentControl;
-use talos_tools::ToolImageStore;
 use talos_worker::{TalosWorker, TalosWorkerResources};
 
-use super::{
-    application_automation, application_storage, ApplicationAgentControl, TalosApplicationRuntime,
-};
+use super::{application_automation, application_storage, TalosApplicationRuntime};
 
 #[cfg(test)]
 pub(crate) async fn build_application_runtime_with_migration_dir(
@@ -68,33 +64,37 @@ pub(crate) async fn build_application_runtime_with_policy(
         session_store_impl,
         node_store,
         project_store_impl,
-        file_service,
         event_service,
     } = build_product_stores(&config, migration_dir, product).await?;
-    file_service.reconcile_incomplete().await?;
+    // Only the execution runtime owns recovery of interrupted uploads.
+    let file_service =
+        if product != crate::LocalProduct::Server || config.agent_node.embedded_worker {
+            Some(FileService::open(&config, &storage_connection, project_store_impl.clone()).await?)
+        } else {
+            None
+        };
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
-    let attachment_reader: Arc<dyn agent_protocol::AttachmentReader> = file_service.clone();
-    let tool_image_store: Arc<dyn ToolImageStore> =
-        Arc::new(super::tool_images::ToolImages(file_service.clone()));
     let personal = node_type == talos_types::NodeType::Personal;
-    let worker = if personal || config.agent_node.embedded_worker {
+    let worker = if let Some(file_service) = &file_service {
         let resources = TalosWorkerResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: tool_image_store.clone(),
-            agent_control: None,
-            automation_control: None,
+            tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
+                file_service.clone(),
+            ),
+            session_owner: None,
         };
         let host = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
             talos_types::BrowserHostKind::Desktop
         } else {
             talos_types::BrowserHostKind::Server
         };
-        Some(if personal {
+        let worker = if personal {
             TalosWorker::build_personal(config.clone(), resources, host).await?
         } else {
             TalosWorker::build_with_browser_host(config.clone(), resources, host).await?
-        })
+        };
+        Some(worker.with_files(file_service.clone())?)
     } else {
         None
     };
@@ -168,8 +168,11 @@ pub(crate) async fn build_application_runtime_with_policy(
         storage.clone(),
     ));
     #[cfg(feature = "server")]
-    let remote_publisher =
-        super::agent_node_rpc::RemoteNodePublisher::new(coordinator.clone(), host_id.clone())?;
+    let remote_publisher = super::agent_node_rpc::RemoteNodePublisher::new(
+        coordinator.clone(),
+        host_id.clone(),
+        session_store_impl.automation_store(),
+    )?;
     #[cfg(feature = "server")]
     let node_service = (node_type == talos_types::NodeType::Managed).then(|| {
         talos_service::AgentNodeService::new(node_store.clone())
@@ -209,7 +212,6 @@ pub(crate) async fn build_application_runtime_with_policy(
             session_store_impl.clone(),
             project_store,
             profile_store.clone(),
-            file_service,
             event_service.clone(),
             config.clone(),
             auth_service.clone(),
@@ -235,6 +237,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             )));
         }
         service.set_session_owner(rpc.session_owner());
+        rpc.set_automation_scan_scope(session_ownership.scan_scope);
         service.set_session_scan_scope(session_ownership.scan_scope);
         if let Err(error) = service.reconcile_session_queue_owner().await {
             talos_logging::report_error(&error);
@@ -245,64 +248,34 @@ pub(crate) async fn build_application_runtime_with_policy(
     } else {
         None
     };
-    service.install_session_automation(
-        session_store_impl.automation_store(),
-        Arc::new(
-            super::application_automation_control::ApplicationAutomationSkillResolver::new(
-                Arc::downgrade(&coordinator),
-                session_store.clone(),
-            ),
-        ),
-    )?;
+    service.install_session_automation(session_store_impl.automation_store())?;
     let stores = Arc::new(super::application_host::ApplicationStores {
         #[cfg(test)]
         storage: storage.clone(),
         sessions: session_store_impl.clone(),
         nodes: node_store,
     });
-    #[cfg(feature = "server")]
-    let agent_control: Arc<dyn AgentControl> =
-        Arc::new(ApplicationAgentControl::new(service.clone()));
-    #[cfg(feature = "server")]
-    let automation_control: Arc<dyn talos_tools::AutomationControl> = Arc::new(
-        super::application_automation_control::ApplicationAutomationControl::new(service.clone()),
-    );
-    let local_data = super::agent_node_resources_rpc::NodeSessionDataRpc::local(
-        session_store.clone(),
-        attachment_reader.clone(),
-    );
-    if let Some(worker) = &worker {
+    if let (Some(worker), Some(files)) = (&worker, file_service.clone()) {
         worker.use_local_resources({
-            let service = Arc::downgrade(&service);
-            let attachments = attachment_reader.clone();
-            let images = tool_image_store.clone();
+            let sessions = session_store.clone();
             move |session| {
-                let data = local_data.clone();
-                let service = service.clone();
-                let (attachments, images) = (attachments.clone(), images.clone());
+                let sessions = sessions.clone();
+                let files = files.clone();
                 Box::pin(async move {
-                    let record = data.authorize_local_session(&session).await?;
-                    let files = Arc::new(super::tool_images::InvocationFiles {
-                        owner_user_id: record.user_id,
-                        attachments,
-                        images,
-                    });
-                    let service = service.upgrade().ok_or_else(|| {
-                        talos_error::TalosError::new(
-                            talos_error::ErrorCode::ServiceUnavailable,
-                            "Local application is shutting down",
-                        )
-                    })?;
+                    let record = super::agent_resource_authorization::authorize_local_session(
+                        sessions.as_ref(),
+                        &session,
+                    )
+                    .await?;
+                    let files = talos_worker::manager::files::InvocationFiles::for_session(
+                        files,
+                        record.user_id.clone(),
+                    );
                     Ok(TalosWorkerResources {
-                    attachment_reader: files.clone(),
-                    tool_image_store: files,
-                    agent_control: Some(Arc::new(ApplicationAgentControl::new(service.clone()))),
-                    automation_control: Some(Arc::new(
-                        super::application_automation_control::ApplicationAutomationControl::new(
-                            service,
-                        ),
-                    )),
-                })
+                        attachment_reader: files.clone(),
+                        tool_image_store: files,
+                        session_owner: Some(record.user_id),
+                    })
                 })
             }
         });
@@ -460,7 +433,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         }));
     }
     if registration_policy == crate::ComputerRegistration::Enabled {
-        host.install_peer_access();
+        host.install_remote_management();
         #[cfg(feature = "relay-client")]
         host.refresh_product_relay().await?;
     }
@@ -525,16 +498,8 @@ pub(crate) async fn build_application_runtime_with_policy(
         coordinator,
         #[cfg(feature = "server")]
         node_service,
-        #[cfg(feature = "server")]
+        #[cfg(all(test, feature = "server"))]
         session_store,
-        #[cfg(feature = "server")]
-        attachment_reader,
-        #[cfg(feature = "server")]
-        agent_control,
-        #[cfg(feature = "server")]
-        automation_control,
-        #[cfg(feature = "server")]
-        tool_image_store,
         automation,
         _native_job_host: native_job_host,
     })
@@ -548,7 +513,6 @@ struct ProductStores {
     session_store_impl: Arc<DatabaseSessionStore>,
     node_store: Arc<DatabaseAgentNodeStore>,
     project_store_impl: Arc<StorageProjectStore>,
-    file_service: Arc<FileService>,
     event_service: Arc<TimelineEventService>,
 }
 
@@ -579,20 +543,13 @@ async fn build_product_stores(
         },
     )
     .await?;
-    let (storage_impl, profile_store, file_store) =
+    let (storage_impl, profile_store) =
         application_storage::build_database_stores(&storage_connection);
     let storage: Arc<dyn talos_storage::Storage> = storage_impl;
     let host_id = super::host_identity::open(storage.as_ref()).await?;
     let session_store_impl = Arc::new(DatabaseSessionStore::new(storage.clone()).await?);
     let node_store = Arc::new(DatabaseAgentNodeStore::new(&storage_connection));
     let project_store_impl = Arc::new(StorageProjectStore::new(storage.clone()).await?);
-    let file_service = Arc::new(FileService::new(
-        file_store,
-        project_store_impl.clone(),
-        application_storage::build_file_operators(&config.storage.files)?,
-        config.storage.files.clone(),
-        config.talos_paths().data_dir.join("uploads"),
-    )?);
     let agent_execution_store: Arc<dyn AgentExecutionStore> = session_store_impl.clone();
     let event_service = Arc::new(TimelineEventService::new(agent_execution_store.clone()));
     Ok(ProductStores {
@@ -603,7 +560,6 @@ async fn build_product_stores(
         session_store_impl,
         node_store,
         project_store_impl,
-        file_service,
         event_service,
     })
 }
@@ -612,6 +568,7 @@ async fn build_product_stores(
 pub(crate) async fn build_product_runtime(
     config: Config,
     migration_dir: Option<&Path>,
+    manage_worker: bool,
 ) -> TalosResult<super::TalosProductRuntime> {
     let stores = build_product_stores(&config, migration_dir, crate::LocalProduct::Tui).await?;
     use talos_store::node::AgentNodeStore;
@@ -631,18 +588,34 @@ pub(crate) async fn build_product_runtime(
         stores.session_store_impl.clone(),
         stores.node_store,
     ));
-    let environment = Arc::new(talos_worker::manager::Manager::new(
-        Arc::new(std::sync::RwLock::new(config.clone())),
-        std::env::var_os("HOME").map(std::path::PathBuf::from),
-    ));
-    let unavailable_harness: talos_coordinator::WorkerHarnessFactory = Arc::new(|_| {
-        Err(talos_error::TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Product Worker execution is unavailable.",
-        ))
+    let management = if manage_worker {
+        talos_worker::WorkerManagement::open(&config, stores.host_id.clone()).await?
+    } else {
+        None
+    };
+    let owner = management.as_ref().map(|entry| entry.session_owner());
+    let environment = management
+        .as_ref()
+        .map(|entry| entry.environment.clone())
+        .unwrap_or_else(|| {
+            Arc::new(talos_worker::manager::Manager::new(
+                Arc::new(std::sync::RwLock::new(config.clone())),
+                std::env::var_os("HOME").map(std::path::PathBuf::from),
+            ))
+        });
+    let factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent| {
+        management
+            .as_ref()
+            .ok_or_else(|| {
+                talos_error::TalosError::new(
+                    talos_error::ErrorCode::ServiceUnavailable,
+                    "No existing Worker journal.",
+                )
+            })?
+            .harness(agent)
     });
     coordinator
-        .register_worker("embedded".into(), unavailable_harness, environment, vec![])
+        .register_worker("embedded".into(), factory, environment, vec![])
         .await?;
     let cloud = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
     let auth_service: Arc<dyn AuthService> = cloud.clone();
@@ -659,7 +632,6 @@ pub(crate) async fn build_product_runtime(
             stores.session_store_impl.clone(),
             stores.project_store_impl,
             stores.profile_store,
-            stores.file_service,
             stores.event_service.clone(),
             config.clone(),
             auth_service.clone(),
@@ -672,16 +644,11 @@ pub(crate) async fn build_product_runtime(
         .set_cloud_session_cache(talos_auth::CloudSessionCache::for_talos_home(
             config.talos_paths().talos_home,
         ))?;
+    if let Some(owner) = owner {
+        service.set_session_owner(owner);
+    }
     service.set_coordinator_id(stores.host_id);
-    service.install_session_automation_definitions(
-        stores.session_store_impl.automation_store(),
-        Arc::new(
-            super::application_automation_control::ApplicationAutomationSkillResolver::new(
-                Arc::downgrade(&coordinator),
-                stores.session_store_impl,
-            ),
-        ),
-    )?;
+    service.install_session_automation(stores.session_store_impl.automation_store())?;
     let gateway: Arc<dyn Gateway> = Arc::new(ServiceGateway::new(service.clone()));
     Ok(super::TalosProductRuntime {
         config,

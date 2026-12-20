@@ -4,21 +4,21 @@ from pathlib import Path
 import sqlite3
 import sys
 import time
+from automation_observation import definition as read_definition, events as read_events
 
 
-def definition(connection, mode, marker):
-    table, field = ("session_goals", "objective") if mode == "goal" else ("session_loops", "prompt")
-    rows = connection.execute(f"SELECT * FROM {table} WHERE {field} LIKE ?", (f"AUTO_CASE={marker} %",)).fetchall()
-    assert len(rows) == 1, f"Expected one exact {mode} created by the slash input, got {len(rows)}"
-    return dict(rows[0])
+def definition(database, mode, marker):
+    task = read_definition(database, mode, f'AUTO_CASE={marker} ')
+    assert task is not None, f'Expected one exact {mode} created by the slash input'
+    return task
 
 
 def terminal(connection, mode, marker):
     task = definition(connection, mode, marker)
     if task["status"] != ("complete" if mode == "goal" else "stopped"):
         return False
-    events = connection.execute("SELECT payload_json FROM agent_events WHERE turn_id=? AND sequence IS NOT NULL", (task["latest_turn_id"],))
-    return any(json.loads(row[0])["type"] == "turnCompleted" for row in events)
+    return any(row['turn_id'] == task['latest_turn_id'] and row['payload']['type'] == 'turnCompleted'
+               for row in read_events(connection, task['session_id']))
 
 
 def verify(connection, goal_marker, loop_marker):
@@ -29,13 +29,15 @@ def verify(connection, goal_marker, loop_marker):
     assert tasks["goal"]["status"] == "complete", tasks["goal"]
     assert tasks["loop"]["stop_reason"] == "modelStopped", tasks["loop"]
     turns = {}
-    product_errors = [json.loads(row[0]) for row in connection.execute(
-        "SELECT payload_json FROM agent_events WHERE session_id=? AND sequence IS NULL AND json_extract(payload_json,'$.content.type')='error' ORDER BY event_seq",
-        (session_id,))]
+    events = read_events(connection, session_id)
+    with sqlite3.connect(f'file:{connection.parents[1] / "talos.db"}?mode=ro', uri=True) as product:
+        product_errors = [json.loads(row[0]) for row in product.execute(
+            "SELECT payload_json FROM agent_events WHERE session_id=? AND sequence IS NULL AND json_extract(payload_json,'$.content.type')='error' ORDER BY event_seq",
+            (session_id,))]
     assert not product_errors, {"unexpectedProductErrors": product_errors}
-    events = connection.execute("SELECT * FROM agent_events WHERE session_id=? AND sequence IS NOT NULL ORDER BY event_seq", (session_id,))
+    assert not any(row['payload']['type'] in ('turnFailed', 'turnCancelled') for row in events)
     for row in events:
-        event = json.loads(row["payload_json"])
+        event = row['payload']
         turn = turns.setdefault(row["turn_id"], {"turnId": row["turn_id"]})
         if event["type"] == "turnStarted":
             turn["startedAt"] = row["occurred_at"]
@@ -60,15 +62,14 @@ def verify(connection, goal_marker, loop_marker):
 
 if __name__ == "__main__":
     action, database = sys.argv[1:3]
-    with sqlite3.connect(f"file:{Path(database)}?mode=ro", uri=True) as connection:
-        connection.row_factory = sqlite3.Row
-        if action == "await-terminal":
-            deadline = time.monotonic() + 30
-            while not terminal(connection, sys.argv[3], sys.argv[4]):
-                assert time.monotonic() < deadline, "Automatic Turn did not settle normally"
-                time.sleep(0.1)
-        elif action == "verify":
-            result = verify(connection, sys.argv[3], sys.argv[4])
-            Path(sys.argv[5]).write_text(json.dumps(result, indent=2))
-        else:
-            raise ValueError(f"Unknown action: {action}")
+    connection = Path(database)
+    if action == "await-terminal":
+        deadline = time.monotonic() + 30
+        while not terminal(connection, sys.argv[3], sys.argv[4]):
+            assert time.monotonic() < deadline, "Automatic Turn did not settle normally"
+            time.sleep(0.1)
+    elif action == "verify":
+        result = verify(connection, sys.argv[3], sys.argv[4])
+        Path(sys.argv[5]).write_text(json.dumps(result, indent=2))
+    else:
+        raise ValueError(f"Unknown action: {action}")

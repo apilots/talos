@@ -3,7 +3,8 @@ use super::*;
 
 #[tokio::test]
 async fn product_ownership_rejects_personal_worker_without_relay_scope() {
-    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, store) = test_application_with_remote_worker(storage).await;
     let actor = Actor::regular("member-user");
     let created = service
         .nodes
@@ -128,7 +129,8 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
 
 #[tokio::test]
 async fn permanently_removed_cloud_worker_retains_idle_product_history_and_cleanup() {
-    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, store) = test_application_with_remote_worker(storage).await;
     let actor = Actor::regular("member-user");
     let node = service
         .nodes

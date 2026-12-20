@@ -150,6 +150,17 @@
           ],
           "description": "None when the Provider does not support authentication status."
         },
+        "billingMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentBillingMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the Provider is using a subscription plan or direct API credentials."
+        },
         "quota": {
           "description": "None when unsupported. An empty list means the Provider reported no pools.",
           "items": {
@@ -297,6 +308,14 @@
         "petal",
         "frame",
         "wedge"
+      ],
+      "type": "string"
+    },
+    "AgentBillingMode": {
+      "enum": [
+        "subscription",
+        "apiKey",
+        "unknown"
       ],
       "type": "string"
     },
@@ -1608,6 +1627,13 @@
     },
     "AgentQuotaMeter": {
       "properties": {
+        "disabled": {
+          "description": "True when this window does not currently apply (e.g., overridden by an exhausted weekly limit).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "limit": {
           "format": "double",
           "type": [
@@ -1665,6 +1691,12 @@
             "$ref": "#/definitions/AgentQuotaMeter"
           },
           "type": "array"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "state": {
           "anyOf": [
@@ -13131,12 +13163,27 @@
               "type": "null"
             }
           ]
+        },
+        "refresh": {
+          "description": "Force a fresh Provider probe and rewrite the persisted observation snapshot.",
+          "type": "boolean"
         }
       },
       "type": "object"
     },
     "ModelListResponse": {
       "properties": {
+        "accountStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentAccountStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Provider-reported authentication, billing mode, and subscription quota pools."
+        },
         "agentCapabilities": {
           "anyOf": [
             {
@@ -13186,6 +13233,14 @@
             "$ref": "#/definitions/UserPermissionMode"
           },
           "type": "array"
+        },
+        "refreshedAt": {
+          "description": "Epoch milliseconds when this Provider observation snapshot was last refreshed.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

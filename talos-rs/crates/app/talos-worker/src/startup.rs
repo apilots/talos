@@ -101,3 +101,79 @@ fn held() -> TalosError {
 #[cfg(test)]
 #[path = "startup_tests.rs"]
 mod tests;
+
+/// Local management joins the current Worker journal without recovery, Providers or timers.
+pub struct WorkerManagement {
+    pub environment: Arc<crate::manager::Manager>,
+    execution: crate::ingress::WorkerExecution,
+    auth: agent_protocol::NodeAuth,
+    coordinator: String,
+}
+
+impl WorkerManagement {
+    pub async fn open(config: &Config, coordinator: String) -> TalosResult<Option<Self>> {
+        let path = config
+            .talos_paths()
+            .data_dir
+            .join("worker/execution.sqlite");
+        if !tokio::fs::try_exists(&path)
+            .await
+            .map_err(|e| TalosError::internal_with_source("Inspect Worker journal.", e))?
+        {
+            return Ok(None);
+        }
+        let startup = WorkerStartup::personal(config).await?;
+        let store = Arc::new(
+            WorkerExecutionStore::open_current(&path)
+                .await?
+                .with_runtime_lease(startup.namespace.clone()),
+        );
+        let worktrees = Arc::new(crate::workspace::WorkerWorktreeService::new(
+            store.clone(),
+            config.talos_paths().talos_home.clone(),
+        ));
+        let settings = Arc::new(std::sync::RwLock::new(config.clone()));
+        let mut execution =
+            crate::ingress::WorkerExecution::new("embedded".into(), settings.clone(), vec![])
+                .with_session_policy(talos_error::SessionOwnerKind::Cli)
+                .with_execution_store(store.clone());
+        let environment = Arc::new(
+            crate::manager::Manager::new(settings, std::env::var_os("HOME").map(PathBuf::from))
+                .with_session_owner(Some(execution.session_owner()))
+                .with_execution_history(store)
+                .with_worktrees(worktrees),
+        );
+        execution = execution.with_environment(environment.clone());
+        execution.management_agents = Some(Arc::new(
+            crate::definitions::runtime_definitions(config)?
+                .into_iter()
+                .map(|definition| definition.id)
+                .collect(),
+        ));
+        execution.automation_service()?;
+        let auth = agent_protocol::NodeAuth {
+            node_id: "embedded".into(),
+            token: uuid::Uuid::new_v4().to_string(),
+        };
+        execution.install_local_auth(&auth)?;
+        Ok(Some(Self {
+            environment,
+            execution,
+            auth,
+            coordinator,
+        }))
+    }
+
+    pub fn session_owner(&self) -> talos_run_control::SessionOwner {
+        self.execution.session_owner()
+    }
+
+    pub fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
+        self.execution.local_harness(
+            agent_id.into(),
+            self.auth.clone(),
+            self.coordinator.clone(),
+            Arc::new(|_, _| Box::pin(async { Err(TalosError::authorization_denied()) })),
+        )
+    }
+}

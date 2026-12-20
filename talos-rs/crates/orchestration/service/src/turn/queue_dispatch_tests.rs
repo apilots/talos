@@ -1,11 +1,11 @@
 use super::*;
 use talos_agent_api::AgentTurnRef;
 
-struct TestAutomationSkills;
-impl crate::automation::goal_loop::AutomationSkillResolver for TestAutomationSkills {
+pub(super) struct TestAutomationSkills;
+impl talos_worker::agent::automation::AutomationSkillResolver for TestAutomationSkills {
     fn resolve<'a>(
         &'a self,
-        _: &'a SessionRecord,
+        _: &'a agent_protocol::AgentContext,
         mode: talos_types::AutomationMode,
     ) -> futures_util::future::BoxFuture<'a, TalosResult<talos_types::SkillSelector>> {
         Box::pin(async move {
@@ -41,15 +41,31 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     )
     .await;
     create_test_session_record(store).await;
-    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN (SELECT COUNT(*) FROM agent_events WHERE json_extract(payload_json, '$.type') = 'turnCompleted') = 1 BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
+    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM agent_events WHERE json_extract(payload_json, '$.type') = 'turnCompleted' ORDER BY event_seq LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
         .execute(storage.pool()).await.unwrap();
     queue.add("s1", test_user_input("first")).unwrap();
     queue.add("s1", test_user_input("next")).unwrap();
     let mut first_client = timeline.subscribe_live_events();
     let mut second_client = timeline.subscribe_live_events();
-    let first = service.try_dispatch_next("s1").await.unwrap().unwrap();
+    let first = start_next_queued(&service).await.unwrap();
     wait_for_stream_requests(execution.as_ref(), 2).await;
-    let replay = timeline.list_events_after("s1", None, 100).await.unwrap();
+    // Worker admission of the successor no longer waits for product projection.
+    let replay = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let replay = timeline.list_events_after("s1", None, 100).await.unwrap();
+            if replay.iter().any(|event| {
+                matches!(
+                    event.event,
+                    talos_agent_api::TimelineEventPayload::SystemNotice(_)
+                )
+            }) {
+                return replay;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the failed first usage write must publish its notice");
     let notice = replay
         .iter()
         .find(|event| {
@@ -100,6 +116,33 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     );
 }
 
+async fn fail_turn_with_usage(
+    execution: &RecordingAgentExecution,
+    storage: &SqliteStorage,
+    identity: &AgentTurnRef,
+) {
+    fail_worker_fixture(execution, talos_error::ErrorCode::InternalError).await;
+    DatabaseProfileStore::new(storage)
+        .record_turn_usage(talos_store::profile::TurnUsageUpdate {
+            user_id: "u1".into(),
+            session_id: identity.session_id.clone(),
+            turn_id: identity.turn_id.clone(),
+            request_id: "profile-original".into(),
+            model_ref: ModelRef {
+                provider: "mock".into(),
+                id: "model-1".into(),
+            },
+            usage: Default::default(),
+            usage_available: false,
+            stop_reason: StopReason::WaitingUserAction,
+            timezone: "UTC".into(),
+            completed_at_ms: 1000,
+            usage_date: "2026-09-06".into(),
+        })
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work() {
     let logs = tempfile::tempdir().unwrap();
@@ -120,31 +163,12 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .unwrap();
     seed_worker_fixture(
         &service,
-        store.as_ref(),
-        execution.as_ref(),
+        &store,
+        &execution,
         canonical_user_admission(identity.clone(), input, 1, true),
     )
     .await;
-    fail_worker_fixture(execution.as_ref(), talos_error::ErrorCode::InternalError).await;
-    DatabaseProfileStore::new(&storage)
-        .record_turn_usage(talos_store::profile::TurnUsageUpdate {
-            user_id: "u1".to_string(),
-            session_id: "s1".to_string(),
-            turn_id: "failed-turn".to_string(),
-            request_id: "request-1".to_string(),
-            model_ref: ModelRef {
-                provider: "mock".to_string(),
-                id: "model-1".to_string(),
-            },
-            usage: talos_types::TokenUsage::default(),
-            usage_available: false,
-            stop_reason: StopReason::WaitingUserAction,
-            timezone: "UTC".to_string(),
-            completed_at_ms: 1000,
-            usage_date: "2026-09-06".to_string(),
-        })
-        .await
-        .unwrap();
+    fail_turn_with_usage(&execution, &storage, &identity).await;
     sqlx::query("CREATE TRIGGER reject_profile_discard BEFORE DELETE ON profile_turn_usage BEGIN SELECT RAISE(FAIL, 'profile-discard-sentinel'); END")
         .execute(storage.pool()).await.unwrap();
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
@@ -160,12 +184,22 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .unwrap()
         .next_cursor;
     *execution.hold_running_turn.lock().unwrap() = true;
-    queue.add("s1", test_user_input("next")).unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
-        .recover_active_turn(test_session(), active, /*dispatch*/ true)
+        .recover_active_turn(test_session(), active)
         .await
         .unwrap();
+    // The fixture seeded a terminal receipt without an in-process invocation.
+    // Recovery projects that fact. A new enqueue runs at the Worker itself.
+    assert!(execution.stream_requests.lock().unwrap().is_empty());
+    service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Add(test_user_input("next")),
+        )
+        .await
+        .unwrap();
+    assert!(queue.list("s1").unwrap().messages.is_empty());
     wait_for_stream_requests(execution.as_ref(), 1).await;
     let usage_count = || async {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM profile_turn_usage WHERE session_id='s1' AND turn_id='failed-turn'")
@@ -181,10 +215,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .expect("failed product effect must retain its receipt");
     assert_eq!(receipt.cursor, original_cursor);
     // The same failed write stays retryable without republishing its warning.
-    service
-        .recover_worker_settlements("s1", false)
-        .await
-        .unwrap();
+    service.recover_worker_settlements("s1").await.unwrap();
     let discard_notices = |events: Vec<talos_agent_api::TimelineEvent>| {
         events
             .into_iter()
@@ -241,10 +272,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .execute(storage.pool())
         .await
         .unwrap();
-    service
-        .recover_worker_settlements("s1", false)
-        .await
-        .unwrap();
+    service.recover_worker_settlements("s1").await.unwrap();
     assert_eq!(usage_count().await, 0);
     assert!(store
         .pending_worker_settlements("s1")
@@ -253,10 +281,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .iter()
         .all(|receipt| receipt.cursor != original_cursor));
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
-    service
-        .recover_worker_settlements("s1", false)
-        .await
-        .unwrap();
+    service.recover_worker_settlements("s1").await.unwrap();
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
     assert_eq!(
         discard_notices(timeline.list_events_after("s1", None, 100).await.unwrap()),
@@ -298,7 +323,7 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
         ));
         queue.add("s1", test_user_input("first")).unwrap();
         queue.add("s1", test_user_input("next")).unwrap();
-        let first = service.try_dispatch_next("s1").await.unwrap().unwrap();
+        let first = start_next_queued(&service).await.unwrap();
         wait_for_stream_requests(execution.as_ref(), 2).await;
         let events = store
             .list_agent_turn_events(&AgentTurnRef::new("s1", first.turn_id), 64)
@@ -333,22 +358,46 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
     }
 }
 
+async fn wait_for_empty_queue(message_queue: &SessionMessageQueueService) {
+    for _ in 0..20 {
+        if message_queue.list("s1").unwrap().messages.is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(message_queue.list("s1").unwrap().messages.is_empty());
+}
+
 #[tokio::test]
 async fn queued_messages_auto_dispatch_in_fifo_order_after_fast_completion() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     let (service, _event_service, store, message_queue) =
         test_service(agent_execution.clone()).await;
-    create_test_session_record(store).await;
+    create_test_session_record(store.clone()).await;
     message_queue.add("s1", test_user_input("first")).unwrap();
     message_queue.add("s1", test_user_input("second")).unwrap();
 
-    service
-        .try_dispatch_next("s1")
+    start_next_queued(&service)
         .await
-        .expect("first queued message should start")
         .expect("queue should contain a message");
     wait_for_stream_requests(agent_execution.as_ref(), 2).await;
 
+    let second = agent_execution.stream_requests.lock().unwrap()[1]
+        .context
+        .identity();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !store
+            .list_agent_turn_events(&second, 64)
+            .await
+            .unwrap()
+            .iter()
+            .any(|record| record.event.payload.is_terminal())
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Worker successor must reach the product journal without another request");
     let request_texts = agent_execution
         .stream_requests
         .lock()
@@ -365,13 +414,7 @@ async fn queued_messages_auto_dispatch_in_fifo_order_after_fast_completion() {
         request_texts,
         vec!["first".to_string(), "second".to_string()]
     );
-    for _ in 0..20 {
-        if message_queue.list("s1").unwrap().messages.is_empty() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(message_queue.list("s1").unwrap().messages.is_empty());
+    wait_for_empty_queue(&message_queue).await;
 }
 
 #[tokio::test]
@@ -392,18 +435,11 @@ async fn queued_messages_continue_after_a_failed_turn() {
         .add("s1", test_user_input("continues"))
         .unwrap();
 
-    service
-        .try_dispatch_next("s1")
+    start_next_queued(&service)
         .await
         .expect("failed queued turn should still be accepted");
     wait_for_stream_requests(agent_execution.as_ref(), 2).await;
-    for _ in 0..20 {
-        if message_queue.list("s1").unwrap().messages.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(message_queue.list("s1").unwrap().messages.is_empty());
+    wait_for_empty_queue(&message_queue).await;
     drop(subscriber);
     drop(dispatch);
     let content = std::fs::read_to_string(log_path).unwrap();
@@ -429,54 +465,105 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     )
     .await;
     service
-        .install_automation(store.automation_store(), Arc::new(TestAutomationSkills))
+        .install_automation(store.automation_store())
         .unwrap();
     create_test_session_record(store.clone()).await;
     let identity = AgentTurnRef::new("s1", "recovered-turn");
-    let input = completed_agent_user_input(
-        &identity.turn_id,
-        "input-original",
-        test_user_input("Original work"),
-        1,
-    )
-    .unwrap();
+    let mut original = test_user_input("Original work");
+    original.content.push(AgentUserContent::SkillSelection {
+        name: "goal".into(),
+        path: "/verified-system/goal/SKILL.md".into(),
+    });
+    let input =
+        completed_agent_user_input(&identity.turn_id, "input-original", original, 1).unwrap();
     seed_worker_fixture(
         &service,
-        store.as_ref(),
-        execution.as_ref(),
+        &store,
+        &execution,
         canonical_user_admission(identity.clone(), input, 1, true),
     )
     .await;
-    fail_worker_fixture(execution.as_ref(), talos_error::ErrorCode::InternalError).await;
-    DatabaseProfileStore::new(&storage)
-        .record_turn_usage(talos_store::profile::TurnUsageUpdate {
-            user_id: "u1".into(),
-            session_id: identity.session_id.clone(),
-            turn_id: identity.turn_id.clone(),
-            request_id: "profile-original".into(),
-            model_ref: ModelRef {
-                provider: "mock".into(),
-                id: "model-1".into(),
+    // Register work on the running Turn. Worker settlement and product usage
+    // cleanup must retry independently when the Worker receipt write fails.
+    let slot = execution.worker.lock().unwrap().upgrade().unwrap();
+    let worker = slot.get().unwrap();
+    let session = test_session();
+    let context = service
+        .execution
+        .sessions
+        .build_agent_context(&session, identity.clone())
+        .await
+        .unwrap();
+    worker
+        .store()
+        .register_session(&session.user_id, &context, false, worker.coordinator_id())
+        .await
+        .unwrap();
+    worker
+        .model(talos_types::AutomationModelRequest {
+            caller: talos_types::AgentCaller {
+                session_id: session.id,
+                turn_id: identity.turn_id.clone(),
+                agent_id: session.agent_id,
             },
-            usage: Default::default(),
-            usage_available: false,
-            stop_reason: StopReason::WaitingUserAction,
-            timezone: "UTC".into(),
-            completed_at_ms: 1000,
-            usage_date: "2026-09-06".into(),
+            call_id: "create".into(),
+            action: talos_types::AutomationAction::Goal {
+                action: talos_types::GoalAction::Create {
+                    objective: "Original work".into(),
+                    token_budget: None,
+                },
+            },
         })
         .await
         .unwrap();
-    sqlx::query("UPDATE agent_events SET automation_origin_json='invalid-json' WHERE session_id='s1' AND turn_id='recovered-turn' AND sequence=1")
-        .execute(storage.pool()).await.unwrap();
-    queue
-        .add("s1", test_user_input("Next ordinary work"))
+    fail_turn_with_usage(&execution, &storage, &identity).await;
+    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    let automation = talos_agent_store::WorkerAutomationStore::new(journal.clone());
+    talos_agent_store::test_fixtures::reject_automation_receipts(&journal, true).await;
+    worker
+        .scan_all(chrono::Utc::now().timestamp())
+        .await
         .unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
-        .recover_active_turn(test_session(), active, /*dispatch*/ true)
+        .recover_active_turn(test_session(), active)
         .await
         .unwrap();
+    assert_eq!(
+        automation
+            .pending_settlements(Some("s1"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(store
+        .pending_worker_settlements("s1")
+        .await
+        .unwrap()
+        .is_empty());
+    talos_agent_store::test_fixtures::reject_automation_receipts(&journal, false).await;
+    worker
+        .scan_all(chrono::Utc::now().timestamp())
+        .await
+        .unwrap();
+    service.recover_worker_settlements("s1").await.unwrap();
+    assert!(automation
+        .pending_settlements(Some("s1"))
+        .await
+        .unwrap()
+        .is_empty());
+    // The fixture seeded a terminal receipt without an in-process invocation.
+    // Recovery projects that fact. A new enqueue runs at the Worker itself.
+    assert!(execution.stream_requests.lock().unwrap().is_empty());
+    service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Add(test_user_input("Next ordinary work")),
+        )
+        .await
+        .unwrap();
+    assert!(queue.list("s1").unwrap().messages.is_empty());
     wait_for_stream_requests(execution.as_ref(), 1).await;
     let remaining_usage: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM profile_turn_usage WHERE session_id='s1' AND turn_id='recovered-turn'",
@@ -488,7 +575,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     assert!(queue.list("s1").unwrap().messages.is_empty());
     assert!(std::fs::read_to_string(log_path)
         .unwrap()
-        .contains("settle Session automation"));
+        .contains("Access Worker execution storage"));
 }
 
 #[tokio::test]
@@ -509,7 +596,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
         )
         .await;
         service
-            .install_automation(store.automation_store(), Arc::new(TestAutomationSkills))
+            .install_automation(store.automation_store())
             .unwrap();
         create_test_session_record(store.clone()).await;
         let mut input = test_user_input("Register this task");
@@ -521,16 +608,20 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
         queue
             .add("s1", test_user_input("Next ordinary work"))
             .unwrap();
-        let first = service.try_dispatch_next("s1").await.unwrap().unwrap();
+        let first = start_next_queued(&service).await.unwrap();
         wait_for_stream_requests(execution.as_ref(), 2).await;
-        service
-            .recover_worker_settlements("s1", false)
+        service.reconcile_worker_events("s1").await.unwrap();
+        let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+        let (_, settlement) = journal
+            .settlement(&AgentTurnRef::new("s1", &first.turn_id))
             .await
+            .unwrap()
             .unwrap();
-        service
-            .recover_worker_settlements("s1", false)
-            .await
-            .unwrap();
+        assert!(
+            matches!(settlement,agent_protocol::AgentExecutionSettlement::Finished{missing_registration:Some(actual),..} if actual==mode)
+        );
+        service.recover_worker_settlements("s1").await.unwrap();
+        service.recover_worker_settlements("s1").await.unwrap();
         assert!(store
             .pending_worker_settlements("s1")
             .await
@@ -572,7 +663,11 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
             .await
             .unwrap()
             .contains(notice));
-        let snapshot = store.automation_store().snapshot("s1").await.unwrap();
+        let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+        let snapshot = talos_agent_store::WorkerAutomationStore::new(journal)
+            .snapshot("s1")
+            .await
+            .unwrap();
         assert!(snapshot.goal.is_none() && snapshot.loops.is_empty());
     }
 }
@@ -596,9 +691,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     .await;
     create_test_session_record(store.clone()).await;
     sqlx::query("CREATE TRIGGER reject_projection BEFORE INSERT ON agent_events BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(storage.pool()).await.unwrap();
-    queue
-        .add("s1", test_user_input("queued once after replay"))
-        .unwrap();
+    *execution.hold_running_turn.lock().unwrap() = true;
     let request = StartTurnRequest {
         agent_id: None,
         git_placement: None,
@@ -619,6 +712,20 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     )
     .await
     .unwrap();
+    wait_for_stream_requests(&execution, 1).await;
+    let pending = service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Add(test_user_input(
+                "queued once while projection is offline",
+            )),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.queue.messages.len(), 1);
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    *execution.hold_running_turn.lock().unwrap() = false;
+    execution.finish_turn.notify_one();
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -635,12 +742,22 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     })
     .await
     .unwrap();
-    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    // Autonomous work is independent of the failed projection.
+    wait_for_stream_requests(&execution, 2).await;
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
+    // The provider can run before the Worker acknowledges the reservation.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !queue.list("s1").unwrap().messages.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("admitted input must leave the Worker queue");
     assert!(service
         .reserve_start_turn(&request, Some("durable-original"), Duration::ZERO)
         .await
         .is_err());
-    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
     sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
         .execute(storage.pool()).await.unwrap();
     sqlx::query("DROP TRIGGER reject_projection")
@@ -686,15 +803,19 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
 
 #[tokio::test]
 async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
+    disconnected_dispatch(crate::test_worker::AdmissionFault::AfterCommit).await;
+}
+
+#[tokio::test]
+async fn unknown_commit_not_received_retries_original_queue_identity() {
+    disconnected_dispatch(crate::test_worker::AdmissionFault::BeforeCommit).await;
+}
+
+async fn disconnected_dispatch(fault: crate::test_worker::AdmissionFault) {
+    let committed = matches!(fault, crate::test_worker::AdmissionFault::AfterCommit);
     let execution = Arc::new(RecordingAgentExecution::default());
-    *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::AfterCommit;
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
+    *execution.admission_fault.lock().unwrap() = fault;
+    let (service, _, store, queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let first = queue
         .add("s1", test_user_input("original queued input"))
@@ -702,23 +823,22 @@ async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
         .messages[0]
         .id
         .clone();
-    queue
-        .add("s1", test_user_input("next queued input"))
-        .unwrap();
-    let error = service.try_dispatch_next("s1").await.unwrap_err();
+    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    let error = start_next_queued(&service).await.unwrap_err();
     assert!(agent_protocol::AgentAdmissionUnconfirmed::contains(&error));
     assert!(!queue.is_reserved(&first, "s1").unwrap());
+    if committed {
+        assert!(queue.list("s1").unwrap().messages.is_empty());
+    } else {
+        assert!(execution.stream_requests.lock().unwrap().is_empty());
+        assert!(journal.session_scope("s1").await.unwrap().is_none());
+        assert_eq!(queue.list("s1").unwrap().messages[0].id, first);
+        let accepted = start_next_queued(&service).await.unwrap();
+        assert_eq!(accepted.message_id.as_ref(), Some(&first));
+    }
     wait_for_stream_requests(&execution, 1).await;
     let original = execution.stream_requests.lock().unwrap()[0].clone();
-    let reserved_turn: String = sqlx::query_scalar(
-        "SELECT turn_id FROM agent_command_idempotency WHERE session_id='s1' AND idempotency_key=?",
-    )
-    .bind(format!("queued:{first}"))
-    .fetch_one(storage.pool())
-    .await
-    .unwrap();
-    assert_eq!(reserved_turn, original.context.turn_id);
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    assert_eq!(original.input.message_id, first);
     tokio::time::timeout(Duration::from_secs(2), async {
         while journal
             .settlement(&original.context.identity())
@@ -732,64 +852,25 @@ async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
     .await
     .unwrap();
     service.reconcile_worker_events("s1").await.unwrap();
-    wait_for_stream_requests(&execution, 2).await;
-    assert!(!queue
-        .list("s1")
-        .unwrap()
-        .messages
-        .iter()
-        .any(|message| message.id == first));
     assert_eq!(
-        execution
-            .stream_requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|params| params.context.turn_id == original.context.turn_id)
-            .count(),
-        1
+        start_next_queued(&service).await.unwrap_err().error_code(),
+        talos_error::ErrorCode::InvalidRequest
     );
-}
-
-#[tokio::test]
-async fn unknown_commit_not_received_retries_original_queue_identity_after_lease_expiry() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let execution = Arc::new(RecordingAgentExecution::default());
-    *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::BeforeCommit;
-    let (service, _, store, queue) = test_service_with_storage(
-        execution.clone(),
-        Arc::new(RecordingAgentCoordinator),
-        storage.clone(),
-    )
-    .await;
-    create_test_session_record(store.clone()).await;
-    let message_id = queue
-        .add("s1", test_user_input("original input"))
-        .unwrap()
-        .messages[0]
-        .id
-        .clone();
-    let error = service.try_dispatch_next("s1").await.unwrap_err();
-    assert!(agent_protocol::AgentAdmissionUnconfirmed::contains(&error));
-    assert!(!queue.is_reserved(&message_id, "s1").unwrap());
-    assert!(execution.stream_requests.lock().unwrap().is_empty());
-    let original: (String, String) = sqlx::query_as("SELECT turn_id, message_id FROM agent_command_idempotency WHERE session_id='s1' AND idempotency_key=?")
-        .bind(format!("queued:{message_id}")).fetch_one(storage.pool()).await.unwrap();
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    assert!(journal.session_scope("s1").await.unwrap().is_none());
-    // The existing product command lease governs uncertainty; reclaims keep original identities.
-    sqlx::query("UPDATE agent_command_idempotency SET lease_expires_at=1 WHERE status='reserved'")
-        .execute(storage.pool())
+    let page = journal
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session: journal.session_scope("s1").await.unwrap().unwrap(),
+            after_cursor: None,
+            limit: 256,
+        })
         .await
         .unwrap();
-    let accepted = service.try_dispatch_next("s1").await.unwrap().unwrap();
-    assert_eq!(accepted.turn_id, original.0);
-    assert_eq!(accepted.message_id.as_deref(), Some(message_id.as_str()));
-    wait_for_stream_requests(&execution, 1).await;
-    let retry = execution.stream_requests.lock().unwrap()[0].clone();
-    assert_eq!(retry.context.turn_id, original.0);
-    assert_eq!(retry.input.message_id, original.1);
-    wait_for_canonical_terminal(store.as_ref()).await;
+    let commands: Vec<_> = page
+        .events
+        .into_iter()
+        .filter_map(|fact| fact.command.map(|command| command.idempotency_key))
+        .collect();
+    assert_eq!(commands, vec![format!("queued:{first}")]);
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
     assert_eq!(
         journal
             .terminal_events("s1", None, 256)
@@ -798,6 +879,7 @@ async fn unknown_commit_not_received_retries_original_queue_identity_after_lease
             .len(),
         1
     );
+    assert!(queue.list("s1").unwrap().messages.is_empty());
 }
 
 #[tokio::test]

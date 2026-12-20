@@ -102,3 +102,126 @@ async fn waiting_turn_marker_prevents_registration_deletion_after_worker_restart
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
 }
+
+#[tokio::test]
+async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
+    use pb::set_registration_admission_request::ManagedDesktop;
+    let home = tempfile::tempdir().unwrap();
+    let mut adapter = adapter(home.path());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    adapter.execution = adapter
+        .execution
+        .with_execution_store(talos_agent::test_support::open_journal(home.path()).await)
+        .with_managed_desktop_admission(Arc::new(move |action, _| {
+            tx.send(action).unwrap();
+            Box::pin(async { Ok(()) })
+        }));
+    let queue = &adapter.execution.message_queue;
+    let added = queue
+        .add(
+            "session",
+            talos_types::AgentUserInput {
+                content: vec![talos_types::AgentUserContent::Text {
+                    text: "waiting".into(),
+                }],
+            },
+        )
+        .unwrap();
+    let mut sleep = request(/* blocked */ true);
+    sleep.managed_desktop = Some(ManagedDesktop::IdleBeforeUnixSeconds(100));
+    let error = adapter
+        .registration_admission(sleep.clone())
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::Conflict));
+    assert!(rx.try_recv().is_err());
+
+    let mut stop = request(/* blocked */ true);
+    stop.managed_desktop = Some(ManagedDesktop::RejectController(true));
+    adapter.registration_admission(stop).await.unwrap();
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        agent_protocol::RegistrationAdmission::StopManaged
+    ));
+    adapter
+        .registration_admission(request(/* blocked */ false))
+        .await
+        .unwrap();
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        agent_protocol::RegistrationAdmission::Unblock
+    ));
+
+    queue.delete("session", &added.messages[0].id).unwrap();
+    let update = adapter.execution.automation_mutations.read().await;
+    let error = adapter
+        .registration_admission(sleep.clone())
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::Conflict));
+    assert!(rx.try_recv().is_err());
+    drop(update);
+    let automation = adapter.execution.automation_service().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    for (id, owner, created_at) in [
+        ("later", "owner", now + 200),
+        ("first", "owner", now + 100),
+        ("foreign", "other", 50),
+    ] {
+        let context = talos_agent::test_support::context(talos_types::AgentTurnRef::new(id, ""));
+        let goal = talos_types::SessionGoal {
+            id: format!("goal-{id}"),
+            session_id: id.into(),
+            objective: "check wake deadline".into(),
+            objective_revision: 1,
+            status: talos_types::GoalStatus::Active,
+            pause_reason: None,
+            reason: None,
+            token_budget: None,
+            tokens_used: 0,
+            latest_turn_id: None,
+            completion_evidence: None,
+            created_at,
+            updated_at: created_at,
+        };
+        automation
+            .store
+            .import_session(
+                owner,
+                &context,
+                &agent_protocol::AutomationImport {
+                    goals: vec![goal],
+                    ..Default::default()
+                },
+                true,
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .await
+            .unwrap();
+    }
+    let goal = automation.store.goal("goal-first").await.unwrap();
+    let mut due = goal.clone();
+    due.created_at = now - talos_types::AUTOMATION_INITIAL_DELAY_SECONDS;
+    automation.store.replace_goal(&goal, &due).await.unwrap();
+    assert!(adapter
+        .registration_admission(sleep.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(rx.try_recv().is_err());
+    automation.store.replace_goal(&due, &goal).await.unwrap();
+    let hint = adapter
+        .registration_admission(sleep)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hint.session_id, "first");
+    assert_eq!(
+        hint.due_at,
+        now + 100 + talos_types::AUTOMATION_INITIAL_DELAY_SECONDS
+    );
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        agent_protocol::RegistrationAdmission::SleepManaged { idle_before: 100 }
+    ));
+}

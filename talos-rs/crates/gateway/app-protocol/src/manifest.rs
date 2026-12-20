@@ -89,7 +89,7 @@ macro_rules! gateway_api_manifest {
             (FileList, "file/list", list_files, $crate::__reexports::talos_types::FileListRequest, $crate::__reexports::talos_types::FileListResponse, [], obj, normal, none);
             (FileRead, "file/read", read_file, $crate::__reexports::talos_types::FileReadRequest, $crate::__reexports::talos_types::FileReadResponse, [], obj, normal, none);
             (FileContent, "file/content", read_file_content, $crate::__reexports::talos_types::FileReadRequest, $crate::__reexports::talos_types::FileContentResponse, [], obj, file, none);
-            (FilePreviewPrepare, "file/preview/prepare", prepare_file_preview, $crate::__reexports::talos_types::FilePreviewPrepareRequest, $crate::__reexports::talos_types::FilePreviewDescriptor, [], obj, normal, none);
+            (FilePreviewPrepare, "file/preview/prepare", prepare_file_preview, $crate::__reexports::talos_types::FilePreviewPrepareRequest, $crate::__reexports::talos_types::FilePreviewDescriptor, [], obj, normal, preview_source);
             (FilePreviewRead, "file/preview/read", read_file_preview, $crate::__reexports::talos_types::FilePreviewReadRequest, $crate::__reexports::talos_types::FilePreviewContent, [], obj, file, none);
             (FilePreviewClose, "file/preview/close", close_file_preview, $crate::__reexports::talos_types::FilePreviewCloseRequest, $crate::__reexports::talos_types::FilePreviewCloseResponse, [], obj, normal, none);
             (FileUpdate, "file/update", update_file, $crate::__reexports::talos_types::FileUpdateRequest, $crate::__reexports::talos_types::FileUpdateResponse, [], obj, normal, none);

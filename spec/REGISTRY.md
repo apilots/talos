@@ -11,6 +11,9 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 | docs-001 | [ACP capability matrix](docs-001-acp-capability-matrix/design.md) | active |
 | feat-067 | [Agent Work and authorized Session communication](feat-067-agent-work/design.md) | draft |
 | feat-066 | [ACP capability completion for Codex, Claude and Agy](feat-066-acp-capability-completion/design.md) | implemented |
+| refactor-055 | [ACP connection boundary](refactor-055-acp-connection-boundary/design.md) | draft |
+| refactor-054 | [One selected Computer per machine operation](refactor-054-selected-computer/design.md) | implemented |
+| refactor-053 | [Worker ownership of machine-local operations](refactor-053-worker-ownership/design.md) | draft |
 | refactor-052 | [Post-271 architecture upgrade and redundancy cleanup](refactor-052-post-271-architecture-and-simplification/design.md) | implemented |
 | refactor-051 | [Architecture upgrade](refactor-051-architecture-upgrade/design.md) | draft |
 | refactor-050 | [代码库去冗余与样板收敛](refactor-050-codebase-simplification/design.md) | draft |

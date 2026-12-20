@@ -1,6 +1,11 @@
+mod account;
+pub(crate) mod configuration;
 mod handle;
+pub(crate) mod prompt;
 mod routing;
+mod v1;
 mod v2;
+mod work;
 
 use std::sync::Arc;
 
@@ -13,11 +18,13 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::interaction::Interaction;
 
-pub(crate) use routing::{register, route, Routes, SessionWork};
+pub(crate) use routing::SessionWork;
+use routing::{register, route, Routes};
 use routing::{RouteGuard, SessionConfigOptions};
+pub(crate) use v1::shared;
 use v2::V2Client;
 
-pub(crate) enum Incoming {
+enum Incoming {
     Update(Box<schema::SessionUpdate>),
     V1End(Box<Result<schema::IdleStateUpdate, Error>>),
     Interaction(Box<Interaction>),
@@ -28,52 +35,86 @@ pub(crate) enum Incoming {
 /// not a second Talos Agent or execution index.
 #[derive(Clone)]
 pub(crate) struct Handle {
-    pub(crate) peer: Peer,
-    pub(super) routes: Routes,
+    peer: Peer,
+    routes: Routes,
 }
 
 #[derive(Clone)]
-pub(crate) enum Peer {
+enum Peer {
     V2(ConnectionTo<Agent>, Arc<schema::InitializeResponse>),
-    V1(crate::v1::Peer),
+    V1(v1::Peer),
 }
 
 #[derive(Clone)]
-pub(crate) enum Session {
+pub(crate) struct Session(SessionBackend);
+
+#[derive(Clone)]
+enum SessionBackend {
     V2(ActiveSession<Agent>),
-    V1(crate::v1::Session),
+    V1(v1::Session),
 }
 
 impl Session {
+    fn v1(session: v1::Session) -> Self {
+        Self(SessionBackend::V1(session))
+    }
+    fn v2(session: ActiveSession<Agent>) -> Self {
+        Self(SessionBackend::V2(session))
+    }
+
     pub(crate) fn session_id(&self) -> &schema::SessionId {
-        match self {
-            Self::V2(session) => session.session_id(),
-            Self::V1(session) => &session.id,
+        match &self.0 {
+            SessionBackend::V2(session) => session.session_id(),
+            SessionBackend::V1(session) => &session.id,
         }
     }
 
     pub(crate) async fn close(&self) -> Result<(), Error> {
-        match self {
-            Self::V2(session) => session.close().block_task().await.map(|_| ()),
-            Self::V1(session) => session.close().await,
+        match &self.0 {
+            SessionBackend::V2(session) => session.close().block_task().await.map(|_| ()),
+            SessionBackend::V1(session) => session.close().await,
+        }
+    }
+
+    pub(crate) fn close_detached(&self) {
+        match &self.0 {
+            SessionBackend::V2(session) => session.close().detach(),
+            SessionBackend::V1(session) => {
+                if let Some(request) = session.close_request() {
+                    request.detach();
+                }
+            }
         }
     }
 
     pub(crate) fn cancel_active_work(&self) -> Result<(), Error> {
-        match self {
-            Self::V2(session) => session.cancel_active_work(),
-            Self::V1(session) => session.cancel(),
+        match &self.0 {
+            SessionBackend::V2(session) => session.cancel_active_work(),
+            SessionBackend::V1(session) => session.cancel(),
         }
     }
 }
 
 pub(crate) struct NativeSession {
     pub(crate) session: Session,
-    pub(crate) incoming: mpsc::Receiver<Incoming>,
+    incoming: mpsc::Receiver<Incoming>,
     pub(crate) config_options: SessionConfigOptions,
     pub(crate) available_commands: Vec<schema::AvailableCommand>,
     pub(crate) initial_usage: Option<schema::UsageUpdate>,
-    pub(crate) _route: RouteGuard,
+    _route: RouteGuard,
+}
+
+impl NativeSession {
+    pub(crate) fn disconnected(&self) -> bool {
+        self.incoming.is_closed()
+    }
+}
+
+#[cfg(test)]
+impl Handle {
+    pub(crate) async fn inject_overflow(&self, id: &schema::SessionId) {
+        route(&self.routes, id, Incoming::Overflow).await.unwrap();
+    }
 }
 
 pub(crate) struct Connection {
@@ -84,10 +125,10 @@ pub(crate) struct Connection {
 }
 
 #[derive(Clone)]
-pub(crate) struct ClientSetup {
-    pub(crate) routes: Routes,
-    pub(crate) ready: mpsc::Sender<Peer>,
-    pub(crate) v1_concurrent_prompt: bool,
+struct ClientSetup {
+    routes: Routes,
+    ready: mpsc::Sender<Peer>,
+    v1_concurrent_prompt: bool,
 }
 
 impl Connection {
@@ -148,7 +189,7 @@ impl Connection {
                     .protocol_connector()
                     .with_v2(move || V2Client(v2.clone()));
                 if allow_v1 {
-                    connector = connector.with_v1(move || crate::v1::Client(client.clone()));
+                    connector = connector.with_v1(move || v1::Client(client.clone()));
                 }
                 let result = tokio::select! {
                     result = connector.connect_to(move || AcpAgent::new(launch.clone())) => result,
@@ -222,7 +263,7 @@ pub(crate) fn disconnected() -> TalosError {
     )
 }
 
-pub(crate) async fn serve_peer<T>(
+async fn serve_peer<T>(
     ready: mpsc::Sender<Peer>,
     peer: Peer,
     terminated: impl std::future::Future<Output = T>,

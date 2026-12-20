@@ -1,5 +1,6 @@
 //! Reusable environment implementation assembled and owned by TalosWorker.
 use talos_auth::Actor;
+pub mod files;
 pub mod plugins;
 use agent_protocol::WorkerEnvironmentContext;
 use std::{
@@ -13,6 +14,8 @@ mod environment;
 mod history;
 
 pub struct Manager {
+    uploads: environment::Uploads,
+    files: Option<Arc<files::FileService>>,
     session_owner: Option<talos_run_control::SessionOwner>,
     history: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
     definitions: Option<crate::definitions::AgentDefinitions>,
@@ -24,9 +27,26 @@ pub struct Manager {
 }
 
 impl Manager {
+    #[must_use]
+    pub fn with_files(mut self, files: Option<Arc<files::FileService>>) -> Self {
+        self.files = files;
+        self
+    }
+
+    pub fn files(&self) -> TalosResult<&Arc<files::FileService>> {
+        self.files.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker files are unavailable.",
+            )
+        })
+    }
+
     /// The Worker passes its live configuration and host home at composition.
     pub fn new(config: Arc<RwLock<Config>>, home: Option<PathBuf>) -> Self {
         Self {
+            files: None,
+            uploads: Default::default(),
             session_owner: None,
             history: None,
             definitions: None,

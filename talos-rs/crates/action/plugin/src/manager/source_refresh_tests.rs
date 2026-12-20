@@ -106,7 +106,7 @@ fn prepare(
     let previous = manager.state.load_source_scan_cache(&source.id).unwrap();
     let dir = StagingDirectory::new(&manager.state).unwrap();
     let staging = PluginStateStore::new(dir.path().join("source"));
-    let scan = crate::scanner::scan_source(&staging, source).unwrap();
+    let scan = crate::scanner::scan_source(&staging, source, &dir.lease).unwrap();
     (dir, previous, scan)
 }
 fn installed_text(manager: &PluginManager, source: &MarketplaceSource) -> String {

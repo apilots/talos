@@ -527,20 +527,20 @@ fn provider_params(
         memory_progress_store: Arc::new(MemoryProgress::default()),
         dream_memory_store: Arc::new(NoopDreamMemoryStore),
         user_workspace_memory_reader: Arc::new(MissingUserWorkspaceMemory),
-        attachment_reader: Arc::new(EmptyAttachmentReader),
+        attachment_reader: Arc::new(UnexpectedAttachmentReader),
         rich_input: rich_input(),
     }
 }
 
-struct EmptyAttachmentReader;
+struct UnexpectedAttachmentReader;
 
-impl AttachmentReader for EmptyAttachmentReader {
+impl AttachmentReader for UnexpectedAttachmentReader {
     fn read<'a>(
         &'a self,
         _scope: &'a TurnFileScope,
         _file_ids: &'a [String],
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
-        Box::pin(async { Ok(Vec::new()) })
+        panic!("text-only input must not call the attachment reader")
     }
 }
 

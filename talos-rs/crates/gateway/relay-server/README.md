@@ -61,9 +61,4 @@ original opaque preview UUID and forwards only the fixed read-only preview
 resource endpoint. The Host's existing grant owns authorization, expiry, scope,
 and close behavior; no Server preview mapping or content replica is created.
 
-The optional source-file client uses authenticated product HTTP with
-`x-talos-source-peer`. Resolution traverses current lease-authenticated personal
-connections under the authenticated account. Missing aliases are unavailable;
-multiple live matches in one account are a conflict. Resolution never starts
-Sync. File metadata, content, bounded offset/limit JSON reads, update, and delete remain the original
-FileService operations and resource permissions. Binary preview resource delivery uses standard HTTP Range; JSON content reads do not apply byte-range headers to a base64 representation.
+File requests use the selected Computer and its existing resource permissions. Binary preview delivery supports HTTP Range. JSON content reads return complete files.

@@ -26,6 +26,9 @@ class Acceptance:
         (args.home / "conf").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(args.config_template, args.home / "conf/talos.yaml")
         (args.home / ".env").write_text("")
+        self.workspace = args.fixture_dir / "cli-workspace"
+        self.workspace.mkdir()
+        subprocess.run(["git", "init", "--quiet", str(self.workspace)], check=True)
         self.env = dict(os.environ, TALOS_HOME=str(args.home),
                         TALOS_CONFIG=str(args.home / "conf/talos.yaml"),
                         TALOS_TUI_NO_BROWSER="1")
@@ -35,7 +38,7 @@ class Acceptance:
         stderr = (self.args.report_dir / (label + ".stderr")).open("w")
         self.handles.extend([stdout, stderr])
         child = subprocess.Popen([str(self.args.talos_bin), *arguments],
-                                 env=self.env, stdout=stdout, stderr=stderr)
+                                 cwd=self.workspace, env=self.env, stdout=stdout, stderr=stderr)
         self.children.append(child)
         return child
 

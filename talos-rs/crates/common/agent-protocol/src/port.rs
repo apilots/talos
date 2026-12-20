@@ -15,7 +15,7 @@ pub type AgentFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Provider-neutral execution host resolved and invoked by Coordinator.
 ///
 /// Implementations own live admission, event settlement, input delivery, and
-/// bounded Provider lifecycle. They must not own product persistence, queues,
+/// bounded Provider lifecycle. They must not own product persistence,
 /// complete Session aggregates, transport DTOs, or Provider-native APIs.
 pub trait AgentHarness: Send + Sync {
     /// The local execution owner uses the bound capabilities for Session fencing.
@@ -41,8 +41,59 @@ pub trait AgentHarness: Send + Sync {
     fn model_catalog(
         &self,
         _workspace: talos_config::EffectiveWorkspace,
+        _refresh: bool,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
         Box::pin(async { Ok(None) })
+    }
+
+    fn import_subagents(
+        &self,
+        _root: AgentSessionContext,
+        _children: Vec<crate::ChildSession>,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker child Sessions are unavailable.",
+            ))
+        })
+    }
+    fn session_subagents(
+        &self,
+        _root: AgentSessionContext,
+        _page: talos_types::SessionSubagentsRequest,
+    ) -> AgentFuture<'_, AgentResult<crate::ChildPage>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker child Sessions are unavailable.",
+            ))
+        })
+    }
+    fn automation(
+        &self,
+        _context: AgentContext,
+        _command: crate::WorkerAutomationCommand,
+    ) -> AgentFuture<'_, AgentResult<crate::WorkerAutomationReply>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker Session automation is unavailable.",
+            ))
+        })
+    }
+
+    fn message_queue(
+        &self,
+        _context: AgentContext,
+        _command: crate::QueueCommand,
+    ) -> AgentFuture<'_, AgentResult<crate::QueueReply>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker Session queue is unavailable.",
+            ))
+        })
     }
 
     /// Copy a Session's completed prefix into a separately owned Worker Session.

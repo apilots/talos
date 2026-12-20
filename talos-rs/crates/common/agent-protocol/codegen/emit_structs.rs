@@ -20,9 +20,10 @@ pub fn emit_enum_codecs(
         let fn_stem = to_snake_name(pb_enum);
         let zero_variant = match pb_enum {
             "ReasoningReplay" => Some("ProtocolDefault"),
-            "AgentAuthenticationState" | "AgentQuotaPoolState" | "ExternalPermissionOptionKind" => {
-                Some("Unknown")
-            }
+            "AgentAuthenticationState"
+            | "AgentBillingMode"
+            | "AgentQuotaPoolState"
+            | "ExternalPermissionOptionKind" => Some("Unknown"),
             _ => None,
         };
         let prefix = format!("{}_", to_upper_snake(pb_enum));
@@ -60,7 +61,10 @@ pub fn emit_enum_codecs(
         writeln!(out, "}}")?;
 
         // Future account observations have no effect on permissions or execution.
-        let allow_unknown = matches!(pb_enum, "AgentAuthenticationState" | "AgentQuotaPoolState");
+        let allow_unknown = matches!(
+            pb_enum,
+            "AgentAuthenticationState" | "AgentBillingMode" | "AgentQuotaPoolState"
+        );
         let invalid_arg = if allow_unknown { "_" } else { "invalid" };
         writeln!(
             out,

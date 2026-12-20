@@ -5,25 +5,31 @@ impl AgentHarnessRpcAdapter {
         &self,
         auth: Option<pb::NodeAuth>,
         context: Option<pb::SessionContext>,
+        caller: Option<&pb::CoordinatorCallContext>,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        if self.execution.environment.is_none() {
-            return self.state_context(auth, context);
-        }
-        self.execution.authorize(&node_pb::decode_auth(auth)?)?;
-        let context = context.ok_or_else(invalid_request)?;
-        if context.agent_id.is_empty()
-            || context.session_id.is_empty()
-            || context.workspace_id.is_empty()
-            || context.user_id.is_empty()
-        {
-            return Err(invalid_request());
-        }
-        Ok(agent_protocol::AgentSessionContext::from_saved_ids(
-            context.agent_id,
-            context.session_id,
-            context.workspace_id,
-            context.user_id,
-        ))
+        let session = if self.execution.environment.is_none() {
+            let (_, session) = self.session_context(auth, context)?;
+            self.execution.harness(&session.agent_id)?;
+            session
+        } else {
+            self.execution.authorize(&node_pb::decode_auth(auth)?)?;
+            let context = context.ok_or_else(invalid_request)?;
+            if context.agent_id.is_empty()
+                || context.session_id.is_empty()
+                || context.workspace_id.is_empty()
+                || context.user_id.is_empty()
+            {
+                return Err(invalid_request());
+            }
+            agent_protocol::AgentSessionContext::from_saved_ids(
+                context.agent_id,
+                context.session_id,
+                context.workspace_id,
+                context.user_id,
+            )
+        };
+        self.coordinator_id(caller, &session)?;
+        Ok(session)
     }
     pub(super) async fn history_events(
         &self,

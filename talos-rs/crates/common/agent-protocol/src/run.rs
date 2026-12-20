@@ -14,10 +14,11 @@ use crate::{AgentContext, AgentResult};
 type AgentPermitFuture = Pin<Box<dyn Future<Output = AgentResult<()>> + Send + 'static>>;
 
 /// Worker-owned execution intent. Provider recovery state never crosses this boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentRunIntent {
     Start,
+    Retry { retry_of_message_id: String },
     RespondUserAction,
 }
 
@@ -68,8 +69,21 @@ impl AgentRunParams {
                 "Agent run input must be one completed User message",
             ));
         }
-        match self.intent {
-            AgentRunIntent::Start => {
+        match &self.intent {
+            AgentRunIntent::Retry {
+                retry_of_message_id,
+            } if retry_of_message_id.trim().is_empty()
+                || self.automation_origin.is_some()
+                || !self.command.as_ref().is_some_and(|cmd| {
+                    cmd.command == talos_types::IdempotentCommand::TurnSubmission
+                }) =>
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Retry requires a source message and a Turn submission command",
+                ));
+            }
+            AgentRunIntent::Start | AgentRunIntent::Retry { .. } => {
                 if self.input.blocks.iter().any(|block| {
                     matches!(
                         block.content,

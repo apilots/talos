@@ -141,21 +141,16 @@ pub(super) async fn start_maintenance(
     ];
     if let Some(service) = session_loop_service {
         jobs.push(AutomationJob::cron(
-            "session-loop-scan",
+            "managed-automation-wake",
             "*/1 * * * * *",
             timezone,
             move || {
                 let service = service.clone();
                 async move {
                     if let Some(service) = service.upgrade() {
-                        if let Err(error) = service.recover_embedded_session_queues().await {
-                            talos_logging::report_error(&error);
-                        }
-                        if service.background_scan_enabled() {
-                            service
-                                .scan_session_loops(chrono::Utc::now().timestamp())
-                                .await?;
-                        }
+                        service
+                            .wake_managed_automation(chrono::Utc::now().timestamp())
+                            .await?;
                     }
                     Ok(())
                 }

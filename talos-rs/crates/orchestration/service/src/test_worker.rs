@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
 use talos_store::session::{AgentExecutionStore, SessionStore};
+use talos_worker::agent::message_queue::SessionMessageQueueService;
 
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
 #[derive(Default)]
@@ -20,12 +21,18 @@ pub(crate) enum AdmissionFault {
     },
 }
 
+pub(crate) type WorkerHandle =
+    std::sync::OnceLock<talos_worker::agent::automation::test_support::AutomationWorker>;
+pub(crate) type WorkerSlot = Arc<WorkerHandle>;
+
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
+    worker: WorkerSlot,
     delegate: Arc<dyn AgentCoordinator>,
     harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
     provider: P,
     store: Arc<talos_agent_store::WorkerExecutionStore>,
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
+    queue: Option<(SessionMessageQueueService, talos_config::Config)>,
     admission_fault: Arc<Mutex<AdmissionFault>>,
 }
 impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
@@ -37,7 +44,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
             .or_insert_with(|| {
                 let fault = self.admission_fault.clone();
                 let store = self.store.clone();
-                talos_agent::create_agent_harness(
+                let harness = talos_agent::create_agent_harness(
                     agent_id.to_owned(),
                     self.provider.clone(),
                     self.store.clone(),
@@ -68,7 +75,47 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                         })),
                         ..Default::default()
                     },
+                );
+                let Some((queue, config)) = &self.queue else {
+                    return harness;
+                };
+                let config =
+                    config
+                        .clone()
+                        .with_runtime_paths(talos_config::TalosPaths::from_home(
+                            self.directory.path().to_owned(),
+                        ));
+                let fault = self.admission_fault.clone();
+                let delivery = Arc::new(move |committed| {
+                    let mut fault = fault.lock().unwrap();
+                    if matches!(
+                        (&*fault, committed),
+                        (AdmissionFault::BeforeCommit, false) | (AdmissionFault::AfterCommit, true)
+                    ) {
+                        *fault = AdmissionFault::None;
+                        return Err(AgentAdmissionUnconfirmed::wrap(
+                            talos_error::TalosError::new(
+                                talos_error::ErrorCode::ServiceUnavailable,
+                                "Worker queue dispatch disconnected.",
+                            ),
+                        ));
+                    }
+                    Ok(())
+                });
+                let (client, runtime) = talos_worker::WorkerExecution::new(
+                    "embedded".into(),
+                    Arc::new(std::sync::RwLock::new(config)),
+                    vec![(agent_id.to_owned(), harness)],
                 )
+                .test_automation_harness(
+                    agent_id.to_owned(),
+                    queue.clone(),
+                    self.store.clone(),
+                    delivery,
+                )
+                .unwrap();
+                let _ = self.worker.set(runtime);
+                client
             })
             .clone()
     }
@@ -210,20 +257,51 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
             .await
     }
 }
-pub(crate) async fn durable_with_provider<P: talos_agent::AgentProvider>(
-    coordinator: Arc<dyn AgentCoordinator>,
-    provider: P,
-) -> (
-    Arc<dyn AgentCoordinator>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
-) {
-    durable_with_provider_and_fault(coordinator, provider, Arc::default()).await
-}
-
 pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvider>(
     coordinator: Arc<dyn AgentCoordinator>,
     provider: P,
     admission_fault: Arc<Mutex<AdmissionFault>>,
+) -> (
+    Arc<dyn AgentCoordinator>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
+) {
+    durable_worker(
+        coordinator,
+        provider,
+        admission_fault,
+        None,
+        Default::default(),
+    )
+    .await
+}
+
+pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::AgentProvider>(
+    coordinator: Arc<dyn AgentCoordinator>,
+    provider: P,
+    admission_fault: Arc<Mutex<AdmissionFault>>,
+    queue: SessionMessageQueueService,
+    config: talos_config::Config,
+    worker: WorkerSlot,
+) -> (
+    Arc<dyn AgentCoordinator>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
+) {
+    durable_worker(
+        coordinator,
+        provider,
+        admission_fault,
+        Some((queue, config)),
+        worker,
+    )
+    .await
+}
+
+async fn durable_worker<P: talos_agent::AgentProvider>(
+    coordinator: Arc<dyn AgentCoordinator>,
+    provider: P,
+    admission_fault: Arc<Mutex<AdmissionFault>>,
+    queue: Option<(SessionMessageQueueService, talos_config::Config)>,
+    worker: WorkerSlot,
 ) -> (
     Arc<dyn AgentCoordinator>,
     Arc<talos_agent_store::WorkerExecutionStore>,
@@ -236,11 +314,13 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
     );
     (
         Arc::new(DurableCoordinator {
+            worker,
             delegate: coordinator.clone(),
             harnesses: Default::default(),
             provider,
             store: store.clone(),
-            _directory: directory,
+            directory,
+            queue,
             admission_fault,
         }),
         store,
@@ -249,15 +329,40 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
 
 /// Write an explicit fixture source into the Worker before projecting its committed page.
 pub(crate) async fn seed_worker_events(
+    worker: (&dyn AgentCoordinator, &WorkerSlot),
     sessions: &crate::session::SessionService,
     product: &talos_store::session::DatabaseSessionStore,
     journal: &talos_agent_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) -> Vec<talos_store::session::AgentEventRecord> {
-    seed_worker_events_with_origin(sessions, product, journal, events, continuation, None)
-        .await
-        .events
+    let waiting = events
+        .last()
+        .filter(|event| {
+            matches!(
+                event.payload,
+                talos_agent_api::AgentEventPayload::WaitingForInput(_)
+            )
+        })
+        .map(|event| event.identity.clone());
+    let projected =
+        seed_worker_events_with_origin(sessions, product, journal, events, continuation, None)
+            .await;
+    if let Some(identity) = waiting {
+        let (coordinator, slot) = worker;
+        let scope = journal
+            .session_scope(&identity.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        coordinator.session_harness(&scope).await.unwrap();
+        slot.get()
+            .unwrap()
+            .seed_waiting_marker(&identity)
+            .await
+            .unwrap();
+    }
+    projected
 }
 
 pub(crate) async fn seed_worker_events_with_origin(
@@ -266,8 +371,8 @@ pub(crate) async fn seed_worker_events_with_origin(
     journal: &talos_agent_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
-    automation_origin: Option<talos_types::AutomationTurnOrigin>,
-) -> talos_store::session::WorkerProjectionCommit {
+    origin: Option<talos_types::AutomationTurnOrigin>,
+) -> Vec<talos_store::session::AgentEventRecord> {
     let identity = events
         .first()
         .expect("Worker fixture events")
@@ -278,10 +383,54 @@ pub(crate) async fn seed_worker_events_with_origin(
         .await
         .unwrap()
         .unwrap();
-    let context = sessions
-        .build_agent_context(&session, identity.clone())
+    let context = async {
+        sessions
+            .build_agent_context(&session, identity.clone())
+            .await
+            .unwrap()
+    };
+    let scope = seed_journal(journal, context, events, continuation, origin).await;
+    let mut projected = Vec::new();
+    let mut after = product
+        .worker_event_cursor(&identity.session_id)
         .await
         .unwrap();
+    loop {
+        let page = journal
+            .read_events(AgentSessionEventsParams {
+                session: scope.clone(),
+                after_cursor: after.clone(),
+                limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+            })
+            .await
+            .unwrap();
+        let more = page.has_more;
+        let commit = product
+            .project_worker_events(talos_store::session::WorkerProjectionParams {
+                execution_node_id: session.execution_node_id.clone(),
+                session_id: identity.session_id.clone(),
+                after_cursor: after,
+                page,
+            })
+            .await
+            .unwrap();
+        projected.extend(commit.events);
+        after = Some(commit.cursor);
+        if !more {
+            break;
+        }
+    }
+    projected
+}
+
+pub(crate) async fn seed_journal(
+    journal: &talos_agent_store::WorkerExecutionStore,
+    context: impl std::future::Future<Output = AgentContext>,
+    events: Vec<talos_agent_api::AgentEvent>,
+    continuation: Option<talos_agent_api::AgentContinuationRef>,
+    origin: Option<talos_types::AutomationTurnOrigin>,
+) -> AgentSessionContext {
+    let identity = events[0].identity.clone();
     let existing = journal.checkpoint(&identity).await.unwrap();
     let last_sequence = existing.as_ref().map(|checkpoint| checkpoint.last_sequence);
     let mut reducer = match existing {
@@ -291,7 +440,8 @@ pub(crate) async fn seed_worker_events_with_origin(
         }
         None => agent_protocol::AgentEventReducer::new(identity.clone()),
     };
-    let split = if last_sequence.is_none() {
+    let (split, scope) = if last_sequence.is_none() {
+        let context = context.await;
         let (index, input) = events
             .iter()
             .enumerate()
@@ -317,8 +467,7 @@ pub(crate) async fn seed_worker_events_with_origin(
                         context: context.clone(),
                         input,
                         command: None,
-                        automation_origin,
-                        delivery_input: None,
+                        automation_origin: origin,
                         intent: agent_protocol::AgentRunIntent::Start,
                     }),
                 },
@@ -327,9 +476,17 @@ pub(crate) async fn seed_worker_events_with_origin(
             )
             .await
             .unwrap();
-        index
+        (index, context.session)
     } else {
-        0
+        // Append fixture facts to the admitted Worker scope without requesting a handoff.
+        (
+            0,
+            journal
+                .session_scope(&identity.session_id)
+                .await
+                .unwrap()
+                .unwrap(),
+        )
     };
     for event in events
         .into_iter()
@@ -341,7 +498,7 @@ pub(crate) async fn seed_worker_events_with_origin(
             talos_agent_api::AgentEventPayload::WaitingForInput(_) => {
                 journal
                     .record_waiting_continuation(
-                        &context.session,
+                        &scope,
                         &identity,
                         event.sequence,
                         continuation
@@ -356,6 +513,7 @@ pub(crate) async fn seed_worker_events_with_origin(
             }
             payload if payload.is_terminal() => {
                 Some(agent_protocol::AgentExecutionSettlement::Finished {
+                    missing_registration: None,
                     memory_usage: vec![],
                     metrics: reducer.checkpoint().metrics.clone(),
                 })
@@ -363,49 +521,11 @@ pub(crate) async fn seed_worker_events_with_origin(
             _ => None,
         };
         journal
-            .append(
-                &context.session,
-                vec![event],
-                &reducer.checkpoint(),
-                settlement,
-            )
+            .append(&scope, vec![event], &reducer.checkpoint(), settlement)
             .await
             .unwrap();
     }
-    let mut projected = Vec::new();
-    let mut after = product
-        .worker_event_cursor(&identity.session_id)
-        .await
-        .unwrap();
-    let mut last_commit;
-    loop {
-        let page = journal
-            .read_events(AgentSessionEventsParams {
-                session: context.session.clone(),
-                after_cursor: after.clone(),
-                limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
-            })
-            .await
-            .unwrap();
-        let more = page.has_more;
-        let commit = product
-            .project_worker_events(talos_store::session::WorkerProjectionParams {
-                execution_node_id: session.execution_node_id.clone(),
-                session_id: identity.session_id.clone(),
-                after_cursor: after,
-                page,
-            })
-            .await
-            .unwrap();
-        projected.extend(commit.events.iter().cloned());
-        after = Some(commit.cursor.clone());
-        last_commit = commit;
-        if !more {
-            break;
-        }
-    }
-    last_commit.events = projected;
-    last_commit
+    scope
 }
 
 pub(crate) async fn seed_running_worker(
@@ -415,11 +535,12 @@ pub(crate) async fn seed_running_worker(
     identity: talos_agent_api::AgentTurnRef,
     message: talos_agent_api::AgentMessage,
 ) {
-    seed_worker_events(
+    seed_worker_events_with_origin(
         sessions,
         product,
         journal,
         crate::test_support::canonical_user_admission(identity, message, 1, true),
+        None,
         None,
     )
     .await;

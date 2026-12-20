@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::session_picker::SessionPickerEvent;
-use crate::types::{CommandSuggestion, PastedTextBlock};
+use crate::types::{resolve_command, CommandSuggestion, NativeCommand, PastedTextBlock};
 use crate::utils::byte_index_at_char;
 use crate::{TuiApp, PASTED_BLOCK_CHAR_THRESHOLD};
 
@@ -224,18 +224,33 @@ impl TuiApp {
                 self.command_input_buffer.clear();
                 return Ok(false);
             }
-            match key_event.code {
+            // A prefix can itself be a native command. Tab still accepts a suggestion.
+            if self.native_session
+                && key_event.code == KeyCode::Enter
+                && !self.command_input_buffer.is_empty()
+                && !self.is_command_input()
+            {
+                self.show_command_autocomplete = false;
+                self.command_input_buffer.clear();
+                return Ok(self.submit_input().await?);
+            }
+            let code = match (self.native_session, key_event.code) {
+                (false, KeyCode::Char('k')) => KeyCode::Up,
+                (false, KeyCode::Char('j')) => KeyCode::Down,
+                (_, code) => code,
+            };
+            match code {
                 KeyCode::Esc => {
                     self.show_command_autocomplete = false;
                     self.command_input_buffer.clear();
                     return Ok(false);
                 }
-                KeyCode::Up | KeyCode::Char('k') => {
+                KeyCode::Up => {
                     self.command_autocomplete_selected =
                         self.command_autocomplete_selected.saturating_sub(1);
                     return Ok(false);
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
+                KeyCode::Down => {
                     let max = self.command_suggestions.len().saturating_sub(1);
                     if self.command_autocomplete_selected < max {
                         self.command_autocomplete_selected += 1;
@@ -405,10 +420,11 @@ impl TuiApp {
     }
 
     pub(crate) fn update_command_suggestions(&mut self) {
-        self.command_suggestions = CommandSuggestion::filter(&self.command_input_buffer);
-        if self.native_session {
-            self.command_suggestions
-                .retain(|cmd| !matches!(cmd.name.as_str(), "permissions" | "model" | "models"));
+        self.command_suggestions =
+            CommandSuggestion::filter(&self.command_input_buffer, self.native_session);
+        if self.native_session && self.command_suggestions.is_empty() {
+            self.show_command_autocomplete = false;
+            self.command_input_buffer.clear();
         }
         self.command_autocomplete_selected = 0;
     }
@@ -452,7 +468,15 @@ impl TuiApp {
     pub(crate) fn is_command_input(&self) -> bool {
         self.pasted_blocks.is_empty()
             && self.pasted_image_attachments.is_empty()
-            && self.input_buffer.trim().starts_with('/')
+            && self.input_buffer.trim_start().starts_with('/')
+            && (!self.native_session
+                || self
+                    .input_buffer
+                    .split_whitespace()
+                    .next()
+                    .and_then(|word| word.strip_prefix('/'))
+                    .and_then(resolve_command)
+                    .is_some_and(|(_, policy)| policy != NativeCommand::Passthrough))
     }
 
     pub(crate) async fn refresh_skill_suggestions(&mut self) {

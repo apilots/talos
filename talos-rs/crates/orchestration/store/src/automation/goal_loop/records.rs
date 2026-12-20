@@ -1,11 +1,6 @@
 use super::*;
 use crate::sqlite_helpers::StorageRowExt;
 use talos_types::{GoalPauseReason, LoopSchedule, LoopStopReason};
-#[derive(Clone, Copy)]
-pub(super) enum Write {
-    Insert,
-    Update,
-}
 const MSG: &str = "Invalid stored automation record.";
 pub(super) fn goal_from_row(r: &Row) -> TalosResult<SessionGoal> {
     Ok(SessionGoal {
@@ -49,10 +44,10 @@ pub(super) fn loop_from_row(r: &Row) -> TalosResult<SessionLoop> {
         updated_at: r.req_i64("updated_at", MSG)?,
     })
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(super) async fn write_goal(
     tx: &mut dyn StorageTransaction,
     goal: &SessionGoal,
-    mode: Write,
 ) -> TalosResult<()> {
     let fields = [
         ("id", "id"),
@@ -72,17 +67,15 @@ pub(super) async fn write_goal(
     write(
         tx,
         "session_goals",
-        &goal.id,
         &encode_json(goal, "automation data")?,
         &fields,
-        mode,
     )
     .await
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(super) async fn write_loop(
     tx: &mut dyn StorageTransaction,
     task: &SessionLoop,
-    mode: Write,
 ) -> TalosResult<()> {
     let fields = [
         ("id", "id"),
@@ -102,47 +95,28 @@ pub(super) async fn write_loop(
     write(
         tx,
         "session_loops",
-        &task.id,
         &encode_json(task, "automation data")?,
         &fields,
-        mode,
     )
     .await
 }
+#[cfg(any(test, feature = "test-support"))]
 async fn write(
     tx: &mut dyn StorageTransaction,
     table: &str,
-    id: &str,
     raw: &str,
     fields: &[(&str, &str)],
-    mode: Write,
 ) -> TalosResult<()> {
-    let sql = match mode {
-        Write::Insert => format!(
-            "INSERT INTO {table} ({}) SELECT {} FROM (SELECT ? AS data)",
-            fields.iter().map(|(c, _)| *c).collect::<Vec<_>>().join(","),
-            fields
-                .iter()
-                .map(|(_, p)| format!("json_extract(data,'$.{p}')"))
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        Write::Update => format!(
-            "UPDATE {table} SET {} WHERE id=?",
-            fields
-                .iter()
-                .map(|(c, p)| format!("{c}=json_extract(?,'$.{p}')"))
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-    };
-    let mut parameters = match mode {
-        Write::Insert => vec![raw],
-        Write::Update => vec![raw; fields.len()],
-    };
-    if matches!(mode, Write::Update) {
-        parameters.push(id);
-    }
+    let sql = format!(
+        "INSERT INTO {table} ({}) SELECT {} FROM (SELECT ? AS data)",
+        fields.iter().map(|(c, _)| *c).collect::<Vec<_>>().join(","),
+        fields
+            .iter()
+            .map(|(_, p)| format!("json_extract(data,'$.{p}')"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let parameters = [raw];
     if tx.execute(&sql, &parameters).await? != 1 {
         return Err(conflict());
     }

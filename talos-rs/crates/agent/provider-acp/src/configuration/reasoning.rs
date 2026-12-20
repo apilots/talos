@@ -1,5 +1,6 @@
 //! Per-model `thought_level` isolation and bounded capability cache.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use agent_client_protocol::v2::schema;
@@ -10,11 +11,12 @@ use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, Reason
 
 const THOUGHT_CACHE_CAPACITY: u64 = 512;
 
+/// Per-model reasoning capabilities observed from ACP `thought_level` options.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ObservedThought {
-    efforts: Vec<ReasoningEffort>,
-    current: Option<ReasoningEffort>,
-    reset: Option<ReasoningReset>,
+pub struct ObservedThought {
+    pub efforts: Vec<ReasoningEffort>,
+    pub current: Option<ReasoningEffort>,
+    pub reset: Option<ReasoningReset>,
 }
 
 static THOUGHT_CACHE: LazyLock<Cache<([u8; 32], String), ObservedThought>> = LazyLock::new(|| {
@@ -42,7 +44,7 @@ pub(super) fn reset_choice(option: &AgentConfigOption) -> Option<&AgentConfigCho
         .find(|c| matches!(c.value.as_str(), "off" | "none" | "default"))
 }
 
-fn active_model_id(options: &[AgentConfigOption]) -> Option<&str> {
+pub(crate) fn active_model_id(options: &[AgentConfigOption]) -> Option<&str> {
     let mut models = options
         .iter()
         .filter(|o| o.category.as_deref() == Some("model"));
@@ -56,7 +58,7 @@ fn active_model_id(options: &[AgentConfigOption]) -> Option<&str> {
     }
 }
 
-fn extract_thought(options: &[AgentConfigOption]) -> ObservedThought {
+pub(crate) fn extract_thought(options: &[AgentConfigOption]) -> ObservedThought {
     let thought = options
         .iter()
         .find(|o| o.category.as_deref() == Some("thought_level"));
@@ -81,7 +83,7 @@ fn extract_thought(options: &[AgentConfigOption]) -> ObservedThought {
     }
 }
 
-fn scope_hash(
+pub(crate) fn scope_hash(
     provider: &crate::ProviderInner,
     workspace: &talos_config::EffectiveWorkspace,
 ) -> Option<[u8; 32]> {
@@ -102,6 +104,84 @@ fn record_observed_with_scope(scope: [u8; 32], options: &[AgentConfigOption]) {
         return;
     };
     THOUGHT_CACHE.insert((scope, model_id.to_owned()), extract_thought(options));
+}
+
+pub(crate) fn record_discovered_thoughts(
+    scope: [u8; 32],
+    thoughts: BTreeMap<String, ObservedThought>,
+) {
+    for (model_id, capability) in thoughts {
+        if !model_id.is_empty() {
+            THOUGHT_CACHE.insert((scope, model_id), capability);
+        }
+    }
+}
+
+pub(crate) fn hydrate_from_catalog(scope: [u8; 32], models: &[talos_types::ModelInfo]) {
+    for info in models {
+        let Some(efforts) = info.model.reasoning_efforts.clone() else {
+            continue;
+        };
+        if efforts.is_empty() && info.reasoning_reset == Some(ReasoningReset::Inherit) {
+            continue;
+        }
+        let key = (scope, info.model.id.clone());
+        if THOUGHT_CACHE.get(&key).is_none() {
+            THOUGHT_CACHE.insert(
+                key,
+                ObservedThought {
+                    efforts,
+                    current: info.selection_capabilities.default_reasoning_effort,
+                    reset: info.reasoning_reset,
+                },
+            );
+        }
+    }
+}
+
+fn project_model_thought(
+    provider_id: &str,
+    mut model: talos_config::ProviderModelConfig,
+    observed: Option<ObservedThought>,
+) -> talos_types::ModelInfo {
+    let (reset, default_effort) = match observed {
+        Some(obs) => {
+            model.reasoning = !obs.efforts.is_empty();
+            model.reasoning_efforts = Some(obs.efforts);
+            model.reasoning_effort = obs.current.unwrap_or_default();
+            let default_effort = if !model.reasoning
+                || matches!(
+                    obs.reset,
+                    Some(ReasoningReset::Inherit | ReasoningReset::Off)
+                ) {
+                None
+            } else {
+                obs.current
+            };
+            (obs.reset, default_effort)
+        }
+        None => {
+            model.reasoning = false;
+            model.reasoning_efforts = Some(Vec::new());
+            (Some(ReasoningReset::Inherit), None)
+        }
+    };
+    let mut info = talos_types::ModelInfo::from_provider_model(provider_id, model);
+    info.reasoning_reset = reset;
+    info.selection_capabilities.default_reasoning_effort = default_effort;
+    info
+}
+
+pub(crate) fn apply_cached_thoughts(scope: [u8; 32], models: &mut [talos_types::ModelInfo]) {
+    for info in models {
+        let Some(obs) = THOUGHT_CACHE.get(&(scope, info.model.id.clone())) else {
+            continue;
+        };
+        let provider_name = info.provider_name.clone();
+        let mut rebuilt = project_model_thought(&info.provider, info.model.clone(), Some(obs));
+        rebuilt.provider_name = provider_name;
+        *info = rebuilt;
+    }
 }
 
 pub(crate) fn record_native_options(
@@ -158,36 +238,11 @@ pub(crate) fn models_for(
             let mut model = talos_config::ProviderModelConfig::new(&choice.value);
             model.name = choice.name.clone();
             model.input = input.to_vec();
-            let (reset, default_effort) = match observed {
-                Some(obs) => {
-                    model.reasoning = !obs.efforts.is_empty();
-                    model.reasoning_efforts = Some(obs.efforts);
-                    model.reasoning_effort = obs.current.unwrap_or_default();
-                    let default_effort = if !model.reasoning
-                        || matches!(
-                            obs.reset,
-                            Some(ReasoningReset::Inherit | ReasoningReset::Off)
-                        ) {
-                        None
-                    } else {
-                        obs.current
-                    };
-                    (obs.reset, default_effort)
-                }
-                None => {
-                    model.reasoning = false;
-                    model.reasoning_efforts = Some(Vec::new());
-                    (Some(ReasoningReset::Inherit), None)
-                }
-            };
-            let mut info =
-                talos_types::ModelInfo::from_provider_model(&provider.provider_id, model);
+            let mut info = project_model_thought(&provider.provider_id, model, observed);
             if let Some(name) = source {
                 info.provider_name = Some(name.to_owned());
                 info.model.name = choice.name[name.len() + 1..].to_owned();
             }
-            info.reasoning_reset = reset;
-            info.selection_capabilities.default_reasoning_effort = default_effort;
             info
         })
         .collect();

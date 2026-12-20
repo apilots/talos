@@ -22,6 +22,8 @@ pub enum AgentExecutionSettlement {
         metrics: AgentRunMetrics,
     },
     Finished {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        missing_registration: Option<talos_types::AutomationMode>,
         memory_usage: Vec<AgentMemoryModelUsage>,
         metrics: AgentRunMetrics,
     },

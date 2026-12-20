@@ -5,16 +5,14 @@ use std::time::Duration;
 
 use agent_protocol::CreateNodeRequest;
 use talos_auth::{AuthService, RequestIdentity};
-use talos_base::{
-    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc, RemoteNodePublisher,
-};
+use talos_base::{NodeRpcServer, RemoteNodePublisher};
 use talos_config::AgentNodeControlConfig;
 use talos_coordinator::{AgentCoordinator, CoordinatorImpl};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{Actor, AgentNodeService};
 use talos_storage::SqliteStorage;
 use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore};
-use talos_store::session::{DatabaseSessionStore, SessionStore};
+use talos_store::session::DatabaseSessionStore;
 use tokio_util::sync::CancellationToken;
 
 struct RejectManagement;
@@ -95,7 +93,7 @@ async fn verify_node_lifecycle(configuration: Configuration) {
     .await
     .unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-    let sessions: Arc<dyn SessionStore> =
+    let sessions: Arc<DatabaseSessionStore> =
         Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let coordinator = Arc::new(CoordinatorImpl::new(
         Arc::new(talos_router::RouterImpl::new()),
@@ -289,112 +287,12 @@ async fn await_listener(address: std::net::SocketAddr) {
     .unwrap();
 }
 
-// This process scenario validates registration only. Resource calls must fail
-// rather than returning placeholder data if execution accidentally starts.
-struct UnexpectedResourceCall;
-
-impl talos_agent::SessionHistoryReader for UnexpectedResourceCall {
-    fn read(
-        &self,
-        _: talos_agent::SessionHistoryReadParams,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<Vec<talos_agent::SessionHistoryReadTurn>>> {
-        unreachable!("registration must not read history")
-    }
-}
-
-impl agent_protocol::AttachmentReader for UnexpectedResourceCall {
-    fn read<'a>(
-        &'a self,
-        _: &'a agent_protocol::TurnFileScope,
-        _: &'a [String],
-    ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>> {
-        unreachable!("registration must not read attachments")
-    }
-}
-
-#[tonic::async_trait]
-impl talos_agent_provider_kernel::KernelMemoryProgressStore for UnexpectedResourceCall {
-    async fn processed_until_event_seq(&self, _: &str) -> TalosResult<u64> {
-        unreachable!("registration must not read memory progress")
-    }
-    async fn advance_processed_until_event_seq(&self, _: &str, _: u64, _: u64) -> TalosResult<()> {
-        unreachable!("registration must not update memory progress")
-    }
-}
-
-impl talos_tools::ToolImageStore for UnexpectedResourceCall {
-    fn read<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a [String],
-    ) -> talos_tools::AgentControlFuture<'a, Vec<talos_llm_provider::Attachment>> {
-        unreachable!("registration must not read tool images")
-    }
-    fn save<'a>(
-        &'a self,
-        _: &'a str,
-        _: Vec<talos_llm_provider::Attachment>,
-    ) -> talos_tools::AgentControlFuture<'a, Vec<talos_types::FileInfo>> {
-        unreachable!("registration must not save tool images")
-    }
-}
-
-impl talos_tools::AutomationControl for UnexpectedResourceCall {
-    fn execute(
-        &self,
-        _: talos_types::AutomationModelRequest,
-    ) -> talos_tools::AutomationControlFuture<'_> {
-        unreachable!("registration must not execute automation")
-    }
-}
-
-impl talos_tools::AgentControl for UnexpectedResourceCall {
-    fn spawn(
-        &self,
-        _: talos_types::SpawnSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSpawnResult> {
-        unreachable!("registration must not spawn a subagent")
-    }
-    fn send_message(
-        &self,
-        _: talos_types::SendSubagentMessageRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SendMessageResult> {
-        unreachable!("registration must not send a subagent message")
-    }
-    fn wait(
-        &self,
-        _: talos_types::WaitSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSnapshot> {
-        unreachable!("registration must not wait for a subagent")
-    }
-    fn interrupt(
-        &self,
-        _: talos_types::InterruptSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSnapshot> {
-        unreachable!("registration must not interrupt a subagent")
-    }
-    fn follow_up(
-        &self,
-        _: talos_types::FollowUpSubagentRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::SubagentSnapshot> {
-        unreachable!("registration must not follow up with a subagent")
-    }
-    fn list(
-        &self,
-        _: talos_types::ListSubagentsRequest,
-    ) -> talos_tools::AgentControlFuture<'_, talos_types::AgentTreeSnapshot> {
-        unreachable!("registration must not list subagents")
-    }
-}
-
 fn control_server(
     config: &AgentNodeControlConfig,
     nodes: AgentNodeService,
     coordinator: Arc<CoordinatorImpl>,
-    sessions: Arc<dyn SessionStore>,
+    sessions: Arc<DatabaseSessionStore>,
 ) -> NodeRpcServer {
-    let resources = Arc::new(UnexpectedResourceCall);
-    let session_data = NodeSessionDataRpc::new(nodes.clone(), sessions, resources.clone());
     NodeRpcServer::new(
         config,
         nodes.clone(),
@@ -402,14 +300,9 @@ fn control_server(
         RemoteNodePublisher::new(
             coordinator,
             "00000000-0000-4000-8000-000000000001".to_string(),
+            sessions.automation_store(),
         )
         .unwrap(),
-        NodeResourceServices {
-            session_data,
-            agent_control: resources.clone(),
-            automation_control: resources.clone(),
-            tool_images: NodeToolImageRpc::new(nodes, resources, 1024),
-        },
     )
     .unwrap()
 }

@@ -73,7 +73,18 @@ pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwner
     talos_base::SessionOwnershipPolicy { kind, scan_scope }
 }
 
-/// Product management commands coexist with the foreground executor without its namespace.
+/// Only these management commands need the existing local Worker journal.
+pub(crate) fn needs_worker_management(command: &Commands) -> bool {
+    matches!(
+        command,
+        Commands::Goal(_)
+            | Commands::Loop(_)
+            | Commands::Automation(_)
+            | Commands::Session(types::SessionCommands::SetModel { .. })
+    )
+}
+
+/// Product management commands coexist with the foreground executor.
 pub(crate) fn product_only(command: &Commands) -> bool {
     match command {
         Commands::Session(_) | Commands::Models(_) | Commands::Status => true,

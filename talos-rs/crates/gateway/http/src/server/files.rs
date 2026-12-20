@@ -6,7 +6,6 @@ use axum::extract::multipart::{Field, MultipartRejection};
 use axum::extract::{Multipart, Path, RawQuery, State};
 use bytes::Bytes;
 use serde::Deserialize;
-use talos_auth::RequestIdentity;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::FileByteStream;
 use talos_types::{
@@ -16,7 +15,7 @@ use talos_types::{
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-use super::access::shared_actor;
+use super::access::SelectedActor;
 use super::errors::{api_success, ApiError, JsonResponse};
 use super::state::HttpApiState;
 
@@ -51,7 +50,7 @@ pub(super) struct FileUpdateBody {
 
 pub(super) async fn upload_file_handler(
     State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
+    SelectedActor(actor): SelectedActor,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<JsonResponse<FileUploadResponse>, ApiError> {
     let mut multipart =
@@ -69,7 +68,6 @@ pub(super) async fn upload_file_handler(
     let max_upload_bytes = state.app.files.limits().max_upload_bytes;
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(1);
     let body: FileByteStream = Box::pin(ReceiverStream::new(rx));
-    let actor = shared_actor(&auth.0);
     let upload = state.gateway.upload_file(&actor, request, body);
     let forward = async {
         forward_required_file_part(&mut multipart, &tx, max_upload_bytes).await?;
@@ -169,7 +167,7 @@ async fn forward_required_file_part(
 
 pub(super) async fn list_files_handler(
     State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
+    auth: SelectedActor,
     RawQuery(raw_query): RawQuery,
 ) -> Result<JsonResponse<FileListResponse>, ApiError> {
     let query: FileListHttpQuery = serde_html_form::from_str(raw_query.as_deref().unwrap_or(""))
@@ -190,42 +188,23 @@ gateway_http_handlers! {
     path_json_fields pub(super) update_file_handler => update_file [FileUpdateBody, file_id, tags, metadata];
 }
 
-/// Transport projection of the existing bounded FileService preview range.
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct FileContentQuery {
-    offset: Option<u64>,
-    limit: Option<u32>,
-}
-
 pub(super) async fn read_file_content_handler(
     State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
+    SelectedActor(actor): SelectedActor,
     Path(file_id): Path<String>,
-    axum::extract::Query(query): axum::extract::Query<FileContentQuery>,
+    RawQuery(query): RawQuery,
 ) -> Result<JsonResponse<talos_types::FileContentResponse>, ApiError> {
-    if query.offset.is_some() || query.limit.is_some() {
-        use base64::Engine;
-        let invalid = || {
-            ApiError::from_talos_error(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "File content offset and positive limit are required together.",
-            ))
-        };
-        let start = query.offset.ok_or_else(invalid)?;
-        let limit = query.limit.filter(|limit| *limit > 0).ok_or_else(invalid)?;
-        let end = start.checked_add(u64::from(limit)).ok_or_else(invalid)?;
-        let content = state
-            .app
-            .files
-            .read_preview_range(&shared_actor(&auth.0), &file_id, start..end)
-            .await
-            .map_err(ApiError::from_talos_error)?;
-        return Ok(api_success(talos_types::FileContentResponse {
-            file: content.file,
-            data_base64: base64::engine::general_purpose::STANDARD.encode(content.bytes),
-        }));
+    if query.is_some() {
+        return Err(invalid_request(
+            "File content does not accept query parameters.",
+        ));
     }
-    gateway_http_handler!(@respond state, auth, read_file_content, FileReadRequest { file_id })
+    state
+        .gateway
+        .read_file_content(&actor, FileReadRequest { file_id })
+        .await
+        .map(api_success)
+        .map_err(ApiError::from_talos_error)
 }
 
 async fn read_metadata(mut field: Field<'_>) -> Result<FileUploadRequest, ApiError> {

@@ -9,6 +9,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   ChatComposer,
+  isModelNotConfigured,
   type ChatComposerProps,
   type ComposerComputerTarget,
   type ComposerGitDraft,
@@ -250,6 +251,7 @@ export function ChatHomeForm({
         </h1>}
         {providerError ? <p role="alert" className="mb-2 text-xs text-danger">{userVisibleErrorMessage(providerError, t("agents:providersFailed"))}</p> : null}
         <ChatComposer placeholder={placeholder}
+          nativeSlashPassthrough={Boolean(nativeSelection)}
           key={draftKey}
           initialFileIds={restoredFileIds}
           initialMode={restoredMode === "goal" || restoredMode === "loop" ? restoredMode : undefined}
@@ -264,7 +266,8 @@ export function ChatHomeForm({
           automationCommands={commands.data?.data}
           activeProjectId={local?.projects.activeProjectId ?? UNBOUND_PROJECT_ID}
           disabled={!canSend}
-          submitDisabled={!providerReady}
+          submitDisabled={!providerReady || (destination.kind === "cloudTalo" && catalog.isPending)}
+          modelSetupRequired={destination.kind === "cloudTalo" ? isModelNotConfigured(catalog.error) : undefined}
           agentProviderPicker={providerPicker}
           draft={draft}
           isStreaming={false}

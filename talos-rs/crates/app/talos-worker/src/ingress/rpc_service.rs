@@ -1,27 +1,33 @@
 //! Network service projection over the shared protected Harness adapter.
 
 use super::*;
+use agent_protocol::generated_pb_codecs::{
+    decode_child_session, decode_subagent_page, encode_subagent_page_result_infallible,
+};
+
+#[path = "rpc_queue.rs"]
+mod queue;
 
 impl AgentHarnessRpcAdapter {
+    fn coordinator_session<'a>(
+        &self,
+        auth: Option<pb::NodeAuth>,
+        session: Option<pb::SessionContext>,
+        caller: Option<&'a pb::CoordinatorCallContext>,
+    ) -> TalosResult<(NodeAuth, agent_protocol::AgentSessionContext, &'a str)> {
+        let (auth, session) = self.session_context(auth, session)?;
+        let peer = self.coordinator_id(caller, &session)?;
+        Ok((auth, session, peer))
+    }
+
     async fn serve_maintenance(
         &self,
         request: Request<pb::SessionRequest>,
         operation: SessionMaintenance,
     ) -> Result<Response<pb::EmptyResponse>, Status> {
         let request = request.into_inner();
-        let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
-        self.execution.authorize(&auth).map_err(status_from_error)?;
-        let params = harness_pb::decode_session_context(
-            request.params,
-            &self
-                .execution
-                .config
-                .read()
-                .expect("Worker config lock poisoned"),
-        )
-        .map_err(status_from_error)?;
-        let peer = self
-            .coordinator_id(request.caller.as_ref(), &params)
+        let (_, params, peer) = self
+            .coordinator_session(request.auth, request.params, request.caller.as_ref())
             .map_err(status_from_error)?;
         let expected_history_cursor = agent_protocol::execution_state_pb::decode_history_cursor(
             request.expected_history_cursor.ok_or_else(|| {
@@ -43,6 +49,90 @@ impl AgentHarnessRpcAdapter {
 
 #[tonic::async_trait]
 impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
+    async fn import_subagents(
+        &self,
+        request: Request<pb::ImportSubagentsRequest>,
+    ) -> Result<Response<pb::EmptyResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let (auth, root, _) =
+                self.coordinator_session(request.auth, request.root, request.caller.as_ref())?;
+            self.execution
+                .import_subagents(
+                    &auth,
+                    root,
+                    request
+                        .children
+                        .into_iter()
+                        .map(decode_child_session)
+                        .collect::<TalosResult<Vec<_>>>()?,
+                    /*register*/ false,
+                )
+                .await
+        }
+        .await;
+        Ok(Response::new(empty_response(result)))
+    }
+    async fn session_subagents(
+        &self,
+        request: Request<pb::SessionSubagentsRequest>,
+    ) -> Result<Response<pb::SessionSubagentsResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let (auth, root, _) =
+                self.coordinator_session(request.auth, request.root, request.caller.as_ref())?;
+            self.execution
+                .session_subagents(
+                    &auth,
+                    root,
+                    decode_subagent_page(request.page.ok_or_else(invalid_request)?)?,
+                )
+                .await
+        }
+        .await;
+        Ok(Response::new(pb::SessionSubagentsResponse {
+            result: Some(match result {
+                Ok(page) => pb::session_subagents_response::Result::Page(
+                    encode_subagent_page_result_infallible(page),
+                ),
+                Err(error) => pb::session_subagents_response::Result::Failure(failure(&error)),
+            }),
+        }))
+    }
+    async fn automation(
+        &self,
+        request: Request<pb::AutomationRequest>,
+    ) -> Result<Response<pb::AutomationResponse>, Status> {
+        use pb::automation_response::Result;
+        let result = match self.serve_automation(request.into_inner()).await {
+            Ok(reply) => Result::Reply(Box::new(
+                agent_protocol::generated_pb_codecs::encode_worker_automation_reply_infallible(
+                    reply,
+                ),
+            )),
+            Err(error) => Result::Failure(Box::new(failure(&error))),
+        };
+        Ok(Response::new(pb::AutomationResponse {
+            result: Some(result),
+        }))
+    }
+
+    async fn message_queue(
+        &self,
+        request: Request<pb::MessageQueueRequest>,
+    ) -> Result<Response<pb::MessageQueueResponse>, Status> {
+        use pb::message_queue_response::Result;
+        let result = match self.serve_queue(request.into_inner()).await {
+            Ok(reply) => Result::Reply(
+                agent_protocol::generated_pb_codecs::encode_queue_reply_infallible(reply),
+            ),
+            Err(error) => Result::Failure(failure(&error)),
+        };
+        Ok(Response::new(pb::MessageQueueResponse {
+            result: Some(result),
+        }))
+    }
+
     async fn fork_session_history(
         &self,
         request: Request<pb::ForkSessionHistoryRequest>,
@@ -74,8 +164,8 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         let request = request.into_inner();
         let result = async {
             let params = request.params.ok_or_else(invalid_request)?;
-            let session = self.history_context(request.auth, params.session)?;
-            self.coordinator_id(request.caller.as_ref(), &session)?;
+            let session =
+                self.history_context(request.auth, params.session, request.caller.as_ref())?;
             let identity = harness_pb::decode_turn_ref(params.identity)?;
             self.history_payload(agent_protocol::AgentExecutionPayloadParams {
                 session,
@@ -106,8 +196,8 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     ) -> Result<Response<pb::ReadSessionEventsResponse>, Status> {
         let request = request.into_inner();
         let result = async {
-            let session = self.history_context(request.auth, request.params)?;
-            self.coordinator_id(request.caller.as_ref(), &session)?;
+            let session =
+                self.history_context(request.auth, request.params, request.caller.as_ref())?;
             self.history_events(agent_protocol::AgentSessionEventsParams {
                 session,
                 after_cursor: request
@@ -136,10 +226,16 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     async fn set_registration_admission(
         &self,
         request: Request<pb::SetRegistrationAdmissionRequest>,
-    ) -> Result<Response<pb::EmptyResponse>, Status> {
-        Ok(Response::new(empty_response(
-            self.registration_admission(request.into_inner()).await,
-        )))
+    ) -> Result<Response<pb::SetRegistrationAdmissionResponse>, Status> {
+        use pb::set_registration_admission_response::Result;
+        let result = match self.registration_admission(request.into_inner()).await {
+            Ok(Some(hint)) => Result::Wake(hint),
+            Ok(None) => Result::Completed(pb::Empty {}),
+            Err(error) => Result::Failure(failure(&error)),
+        };
+        Ok(Response::new(pb::SetRegistrationAdmissionResponse {
+            result: Some(result),
+        }))
     }
 
     async fn read_session_execution_state(
@@ -249,7 +345,9 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         request: Request<pb::SessionRequest>,
     ) -> Result<Response<pb::WorkspaceMemoryResponse>, Status> {
         let request = request.into_inner();
-        let context = self.memory_context(request.auth, request.params)?;
+        let (_, context) = self
+            .session_context(request.auth, request.params)
+            .map_err(status_from_error)?;
         let harness = self
             .execution
             .harness(&context.agent_id)
@@ -276,7 +374,9 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
                 "missing memory params",
             ))
         })?;
-        let context = self.memory_context(request.auth, params.context)?;
+        let (_, context) = self
+            .session_context(request.auth, params.context)
+            .map_err(status_from_error)?;
         let update = agent_protocol::memory_pb::decode_update(params.update.ok_or_else(|| {
             status_from_error(TalosError::new(
                 ErrorCode::InvalidRequest,

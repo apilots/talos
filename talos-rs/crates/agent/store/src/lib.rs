@@ -4,6 +4,7 @@ mod execution;
 pub mod memory;
 mod sqlite_helpers;
 
+pub use execution::WorkerAutomationStore;
 pub use execution::{
     ExecutionHistoryMessages, ExecutionTitleText, RecordRange, TurnLog, WorkerCallerSessionInfo,
     WorkerDeliveryAttribution, WorkerDeliveryAttributionRequester, WorkerDeliveryAuthor,

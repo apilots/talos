@@ -8,8 +8,10 @@ repository.workspace = true
 description = "Codex ACP launch profile for Talos"
 
 [dependencies]
+talos-agent.workspace = true
 talos-agent-provider-acp.workspace = true
 talos-error.workspace = true
+talos-types.workspace = true
 
 [lints]
 workspace = true

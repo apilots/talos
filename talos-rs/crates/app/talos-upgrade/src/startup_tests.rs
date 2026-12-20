@@ -230,3 +230,76 @@ async fn pending_legacy_artifact_repair_uses_canonical_waiting_action_after_priv
         waiting
     );
 }
+
+#[tokio::test]
+async fn desktop_upgrade_preserves_local_files_for_embedded_worker() {
+    use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
+    use talos_store::file::{DatabaseFileStore, FileOwnerKey, FileStore};
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(temp.path().to_path_buf());
+    let root = paths.data_dir.join("files");
+    let mut config = Config::default()
+        .with_runtime_paths(paths)
+        .with_workspace_definition(WorkspaceDefinition::new(
+            DEFAULT_WORKSPACE_ID,
+            "workspace-talos",
+        ));
+    config.storage.files.backends.insert(
+        "local".into(),
+        FileStorageBackendConfig::Fs(FsFileStorageConfig { root: root.clone() }),
+    );
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("legacy.txt"), b"history").unwrap();
+    let storage = Arc::new(SqliteStorage::new("sqlite::memory:").await.unwrap());
+    let migrations =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+    let all = sqlx::migrate::Migrator::new(migrations.clone())
+        .await
+        .unwrap();
+    // Start before storage_peer_id existed, when every file was local.
+    let prior = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all.iter()
+                .filter(|entry| entry.version < 202610120002)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    prior.run(storage.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO files(file_id, owner_user_id, storage_id, object_key, original_filename,
+         mime_type, size_bytes, status, metadata_json, created_at, updated_at)
+         VALUES ('old', 'alice', 'local', 'legacy.txt', 'notes.txt', 'text/plain', 7, 'ready', '{}', 1, 1)",
+    ).execute(storage.pool()).await.unwrap();
+
+    run_startup_upgrades(StartupUpgradeParams {
+        product: LocalProduct::Desktop,
+        config: &config,
+        storage: &storage,
+        database_migration_dir: &migrations,
+    })
+    .await
+    .unwrap();
+
+    // Embedded FileService opens this same product catalog after startup.
+    let record = DatabaseFileStore::new(&storage)
+        .get_file_for_owner(&FileOwnerKey {
+            file_id: "old".into(),
+            owner_user_id: "alice".into(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.storage_id, "local");
+    assert_eq!(record.object_key, "legacy.txt");
+    let FileStorageBackendConfig::Fs(backend) = &config.storage.files.backends[&record.storage_id]
+    else {
+        panic!("expected filesystem backend");
+    };
+    assert_eq!(
+        fs::read(backend.root.join(record.object_key)).unwrap(),
+        b"history"
+    );
+}

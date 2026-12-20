@@ -57,6 +57,17 @@ pub struct AgentHarnessRpcAdapter {
     resource_binder: Option<AgentInvocationResourceBinder>,
 }
 impl AgentHarnessRpcAdapter {
+    pub(crate) fn observe_automation_lease(
+        &self,
+        updates: tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>>,
+    ) {
+        *self
+            .execution
+            .automation_lease
+            .lock()
+            .expect("lease observer") = Some(updates);
+    }
+
     pub fn new(execution: WorkerExecution) -> Self {
         Self {
             execution,
@@ -90,23 +101,22 @@ impl AgentHarnessRpcAdapter {
         Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })
     }
 
-    fn memory_context(
+    fn session_context(
         &self,
         auth: Option<pb::NodeAuth>,
         context: Option<pb::SessionContext>,
-    ) -> Result<agent_protocol::AgentSessionContext, Status> {
-        let auth = node_pb::decode_auth(auth).map_err(status_from_error)?;
-        self.execution.authorize(&auth).map_err(status_from_error)?;
-        let context = harness_pb::decode_session_context(
+    ) -> TalosResult<(NodeAuth, agent_protocol::AgentSessionContext)> {
+        let auth = node_pb::decode_auth(auth)?;
+        self.execution.authorize(&auth)?;
+        let session = harness_pb::decode_session_context(
             context,
             &self
                 .execution
                 .config
                 .read()
                 .expect("Worker config lock poisoned"),
-        )
-        .map_err(status_from_error)?;
-        Ok(context)
+        )?;
+        Ok((auth, session))
     }
 }
 

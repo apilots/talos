@@ -154,7 +154,15 @@ async fn guarded_run(interrupt: TalosResult<AgentInterruptOutcome>) -> GuardedRu
         },
         session,
         caller,
-        (pin, Box::new(()), reservation),
+        (
+            pin,
+            Box::new(()),
+            reservation,
+            NodeAuth {
+                node_id: lease.node_id.clone(),
+                token: String::new(),
+            },
+        ),
     );
     let response = adapter.serve_run(Box::pin(async { Ok(()) }), lease.clone(), Ok(execution));
     did_accept.await.unwrap();

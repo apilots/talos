@@ -23,13 +23,7 @@ impl FileLock {
     /// writes a new inode would drop the lock, so callers that store holder
     /// metadata must overwrite the locked descriptor in place.
     pub fn overwrite(&self, bytes: &[u8]) -> TalosResult<()> {
-        let Some(file) = &self.file else {
-            return Ok(());
-        };
-        let mut writer = file.try_clone().map_err(|err| {
-            let diagnostic = format!("clone lock file `{}`: {err}", self.path.display());
-            storage_error("clone lock file", err).context(diagnostic)
-        })?;
+        let mut writer = self.duplicate()?;
         writer.seek(SeekFrom::Start(0)).map_err(|err| {
             let diagnostic = format!("rewind lock file `{}`: {err}", self.path.display());
             storage_error("rewind lock file", err).context(diagnostic)
@@ -42,6 +36,39 @@ impl FileLock {
             let diagnostic = format!("write lock file `{}`: {err}", self.path.display());
             storage_error("write lock file", err).context(diagnostic)
         })?;
+        Ok(())
+    }
+
+    fn duplicate(&self) -> TalosResult<File> {
+        let file = self
+            .file
+            .as_ref()
+            .ok_or_else(|| talos_error::TalosError::internal("File lock is no longer held."))?;
+        file.try_clone().map_err(|err| {
+            let diagnostic = format!("clone lock file `{}`: {err}", self.path.display());
+            storage_error("clone lock file", err).context(diagnostic)
+        })
+    }
+
+    /// Keep a lease alive across abrupt parent death, including in helpers
+    /// that redirect standard streams. Normal guard drop still unlocks it.
+    #[cfg(unix)]
+    pub fn inherit_on_spawn(&self, command: &mut std::process::Command) -> TalosResult<()> {
+        use std::os::{fd::AsRawFd, unix::process::CommandExt};
+
+        let file = self.duplicate()?;
+        // SAFETY: The closure owns the descriptor. Only the child duplicates it,
+        // using async-signal-safe fcntl and reading errno on failure. F_DUPFD
+        // picks a free non-stdio descriptor without close-on-exec, leaving all
+        // descriptors in the multithreaded parent close-on-exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 3) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         Ok(())
     }
 

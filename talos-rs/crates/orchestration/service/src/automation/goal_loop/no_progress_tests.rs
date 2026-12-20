@@ -1,14 +1,12 @@
 use super::*;
-use crate::test_support::WorkerProjectionCommit;
+use crate::test_support::{TestWorkerEvents, WorkerProjectionCommit};
 use talos_agent_api::{
     AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentToolCall, AgentToolCallArguments,
 };
 
 async fn append_tool_call(
-    service: &TalosService,
-    store: &DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    store: &AutomationStore,
     identity: &AgentTurnRef,
     mut commit: WorkerProjectionCommit,
     name: &str,
@@ -33,7 +31,13 @@ async fn append_tool_call(
                 .into(),
                 name: name.into(),
                 arguments: AgentToolCallArguments::Complete {
-                    value: serde_json::json!({}).into(),
+                    // Completed blocks and messages together exceed a replay page,
+                    // while each individual event remains valid.
+                    value: if name == "Read" {
+                        serde_json::json!({"path":"x".repeat(agent_protocol::MAX_EXECUTION_PAGE_BYTES / 2)}).into()
+                    } else {
+                        serde_json::json!({}).into()
+                    },
                 },
                 progress: vec![],
             }),
@@ -44,49 +48,27 @@ async fn append_tool_call(
         completed_at: Some(2),
     };
     let sequence = commit.events.last().unwrap().event.sequence + 1;
-    commit = crate::test_worker::seed_worker_events_with_origin(
-        service.sessions.as_ref(),
-        store,
-        journal,
-        crate::test_support::canonical_completed_message_events(
-            identity.clone(),
-            message,
-            sequence,
-        ),
-        None,
-        None,
-    )
-    .await;
-    commit
-}
-async fn caller(store: &DatabaseSessionStore, identity: &AgentTurnRef) -> AgentCaller {
-    AgentCaller {
-        session_id: identity.session_id.clone(),
-        turn_id: identity.turn_id.clone(),
-        agent_id: store
-            .get_session_record(&identity.session_id)
+    for event in
+        crate::test_support::canonical_completed_message_events(identity.clone(), message, sequence)
+    {
+        commit = store
+            .project_test_events(TestWorkerEvents::new(vec![event]))
             .await
-            .unwrap()
-            .unwrap()
-            .agent_id,
+            .unwrap();
     }
+    commit
 }
 async fn settle_with_tools(
     service: &TalosService,
-    store: &DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    store: &AutomationStore,
     identity: AgentTurnRef,
     commit: WorkerProjectionCommit,
     tool_calls: u32,
 ) {
-    let event = normal_end(service, store, journal, identity, commit).await;
-    let session = store.get_session_record("alice").await.unwrap().unwrap();
+    let event = normal_end(store, identity, commit).await;
     service
-        .turns
-        .automation_service()
-        .unwrap()
+        .automation_worker()
         .settle(
-            &session,
             &event,
             Some(&AgentRunMetrics {
                 tool_calls,
@@ -98,8 +80,7 @@ async fn settle_with_tools(
 }
 async fn active_goal_turn(
     service: &TalosService,
-    store: &DatabaseSessionStore,
-    journal: &talos_agent_store::WorkerExecutionStore,
+    store: &AutomationStore,
 ) -> (AgentTurnRef, WorkerProjectionCommit) {
     store
         .automation_store()
@@ -109,7 +90,6 @@ async fn active_goal_turn(
     admitted(
         service,
         store,
-        journal,
         Some(AutomationTurnOrigin::Goal {
             goal_id: "g".into(),
             objective_revision: 1,
@@ -120,12 +100,12 @@ async fn active_goal_turn(
 }
 #[tokio::test]
 async fn control_only_goal_read_is_no_progress() {
-    let (service, store, journal) = fixture_with_worker().await;
-    let (identity, commit) = active_goal_turn(&service, &store, &journal).await;
-    let commit =
-        append_tool_call(&service, &store, &journal, &identity, commit, "automation").await;
+    let (service, store) = fixture().await;
+    let (identity, commit) = active_goal_turn(&service, &store).await;
+    let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .execute_automation_model(AutomationModelRequest {
+        .automation_worker()
+        .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),
             action: AutomationAction::Goal {
@@ -134,19 +114,18 @@ async fn control_only_goal_read_is_no_progress() {
         })
         .await
         .unwrap();
-    settle_with_tools(&service, &store, &journal, identity, commit, 1).await;
+    settle_with_tools(&service, &store, identity, commit, 1).await;
     let result = store.automation_store().goal("g").await.unwrap();
     assert_eq!(result.status, GoalStatus::Paused);
     assert_eq!(result.pause_reason, Some(GoalPauseReason::NoProgress));
 }
 #[tokio::test]
 async fn ordinary_work_tool_retains_goal_progress() {
-    let (service, store, journal) = fixture_with_worker().await;
-    let (identity, commit) = active_goal_turn(&service, &store, &journal).await;
-    let commit =
-        append_tool_call(&service, &store, &journal, &identity, commit, "automation").await;
-    let commit = append_tool_call(&service, &store, &journal, &identity, commit, "Read").await;
-    settle_with_tools(&service, &store, &journal, identity, commit, 2).await;
+    let (service, store) = fixture().await;
+    let (identity, commit) = active_goal_turn(&service, &store).await;
+    let commit = append_tool_call(&store, &identity, commit, "automation").await;
+    let commit = append_tool_call(&store, &identity, commit, "Read").await;
+    settle_with_tools(&service, &store, identity, commit, 2).await;
     assert_eq!(
         store.automation_store().goal("g").await.unwrap().status,
         GoalStatus::Active
@@ -154,12 +133,12 @@ async fn ordinary_work_tool_retains_goal_progress() {
 }
 #[tokio::test]
 async fn completion_declaration_wins_over_control_only_no_progress() {
-    let (service, store, journal) = fixture_with_worker().await;
-    let (identity, commit) = active_goal_turn(&service, &store, &journal).await;
-    let commit =
-        append_tool_call(&service, &store, &journal, &identity, commit, "automation").await;
+    let (service, store) = fixture().await;
+    let (identity, commit) = active_goal_turn(&service, &store).await;
+    let commit = append_tool_call(&store, &identity, commit, "automation").await;
     service
-        .execute_automation_model(AutomationModelRequest {
+        .automation_worker()
+        .model(AutomationModelRequest {
             caller: caller(&store, &identity).await,
             call_id: "call".into(),
             action: AutomationAction::Goal {
@@ -172,7 +151,7 @@ async fn completion_declaration_wins_over_control_only_no_progress() {
         })
         .await
         .unwrap();
-    settle_with_tools(&service, &store, &journal, identity, commit, 1).await;
+    settle_with_tools(&service, &store, identity, commit, 1).await;
     let result = store.automation_store().goal("g").await.unwrap();
     assert_eq!(result.status, GoalStatus::Complete);
     assert_eq!(
@@ -183,9 +162,9 @@ async fn completion_declaration_wins_over_control_only_no_progress() {
 
 #[tokio::test]
 async fn ending_goal_work_without_a_declaration_preserves_missing_evidence() {
-    let (service, store, journal) = fixture_with_worker().await;
-    let (identity, commit) = active_goal_turn(&service, &store, &journal).await;
-    settle_with_tools(&service, &store, &journal, identity, commit, 0).await;
+    let (service, store) = fixture().await;
+    let (identity, commit) = active_goal_turn(&service, &store).await;
+    settle_with_tools(&service, &store, identity, commit, 0).await;
 
     let goal = store.automation_store().goal("g").await.unwrap();
     assert_eq!(goal.pause_reason, Some(GoalPauseReason::NoProgress));
@@ -194,7 +173,7 @@ async fn ending_goal_work_without_a_declaration_preserves_missing_evidence() {
 
 #[tokio::test]
 async fn ending_a_model_decided_occurrence_without_a_decision_records_why_it_stopped() {
-    let (service, store, journal) = fixture_with_worker().await;
+    let (service, store) = fixture().await;
     let db = store.automation_store();
     db.create_loop(&task("dynamic", LoopSchedule::ModelDecided {}))
         .await
@@ -202,7 +181,6 @@ async fn ending_a_model_decided_occurrence_without_a_decision_records_why_it_sto
     let (identity, commit) = admitted(
         &service,
         &store,
-        &journal,
         Some(AutomationTurnOrigin::Loop {
             loop_id: "dynamic".into(),
             occurrence_id: "occurrence".into(),
@@ -211,7 +189,7 @@ async fn ending_a_model_decided_occurrence_without_a_decision_records_why_it_sto
         crate::test_support::test_user_input("Check the build"),
     )
     .await;
-    settle_with_tools(&service, &store, &journal, identity, commit, 0).await;
+    settle_with_tools(&service, &store, identity, commit, 0).await;
 
     let task = db.loop_task("dynamic").await.unwrap();
     assert_eq!(task.stop_reason, Some(LoopStopReason::MissingDecision));

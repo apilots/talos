@@ -37,7 +37,7 @@ impl WorkerExecutionStore {
         }
         let store = Self::from_pool(path, pool, OpenMode::ExclusiveInitializer);
         let mut tx = store.pool.begin().await.map_err(database_error)?;
-        if let Some(version @ 9..=14) = version {
+        if let Some(version @ 13..=18) = version {
             store.verify_legacy_deliveries(&mut tx, version).await?;
         }
         MIGRATOR.run_direct(&mut *tx).await.map_err(|error| {

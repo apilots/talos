@@ -64,9 +64,8 @@ pub struct KernelExecutionResources {
 }
 /// A Worker resolves an immutable set of ports before each invocation. The
 /// Provider does not interpret RPC routes, credentials or coordinator identity.
-pub type KernelResourceResolver = Arc<
-    dyn Fn(&AgentSessionContext) -> AgentResult<Option<KernelExecutionResources>> + Send + Sync,
->;
+pub type KernelResourceResolver =
+    Arc<dyn Fn(&AgentSessionContext) -> AgentResult<KernelExecutionResources> + Send + Sync>;
 
 /// Built-in Provider adapter that exclusively owns Agent API/Kernel mapping.
 #[derive(Clone)]
@@ -143,13 +142,8 @@ impl KernelAgentProvider {
     /// original ports when no binding is configured and creates no transport.
     pub(crate) fn resources_for(&self, context: &AgentSessionContext) -> AgentResult<Self> {
         let mut provider = self.clone();
-        if let Some(resources) = self
-            .resource_resolver
-            .as_ref()
-            .map(|resolve| resolve(context))
-            .transpose()?
-            .flatten()
-        {
+        if let Some(resolve) = &self.resource_resolver {
+            let resources = resolve(context)?;
             provider.session_history_reader = resources.session_history_reader;
             provider.memory_progress_store = resources.memory_progress_store;
             provider.attachment_reader = resources.attachment_reader;

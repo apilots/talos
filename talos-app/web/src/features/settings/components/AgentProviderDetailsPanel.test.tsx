@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AppProtocol } from "@talos/sdk-core";
+import "@/shared/i18n/setup";
+import { AgentProviderDetailsPanel } from "./AgentProviderDetailsPanel";
+
+afterEach(cleanup);
+
+describe("AgentProviderDetailsPanel", () => {
+  it("derives remaining percentage from used and limit when remaining and usedPercent are omitted", () => {
+    const status: AppProtocol.AgentAccountStatus = {
+      authentication: "authenticated",
+      billingMode: "subscription",
+      quota: [
+        {
+          state: "available",
+          meters: [
+            {
+              window: "P7D",
+              resetsAt: null,
+              used: 75,
+              limit: 100,
+              remaining: null,
+              unit: "requests",
+              usedPercent: null,
+            },
+          ],
+        },
+        {
+          state: "exhausted",
+          meters: [
+            {
+              window: null,
+              resetsAt: null,
+              used: null,
+              limit: null,
+              remaining: null,
+              unit: null,
+              usedPercent: null,
+            },
+          ],
+        },
+      ],
+    };
+
+    render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+
+    expect(screen.getByText("Weekly limit")).toBeInTheDocument();
+    expect(screen.getByText("25% left")).toBeInTheDocument();
+    expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    expect(screen.queryByText("#2")).not.toBeInTheDocument();
+  });
+
+  it("renders named pools and disabled secondary windows cleanly", () => {
+    const status: AppProtocol.AgentAccountStatus = {
+      authentication: "authenticated",
+      billingMode: "subscription",
+      quota: [
+        {
+          name: "Claude and GPT models",
+          state: "exhausted",
+          meters: [
+            {
+              window: "weekly",
+              resetsAt: null,
+              used: 100,
+              limit: 100,
+              remaining: 0,
+              unit: "percent",
+              usedPercent: 100,
+            },
+            {
+              window: "PT5H",
+              resetsAt: null,
+              used: null,
+              limit: null,
+              remaining: null,
+              unit: null,
+              usedPercent: null,
+              disabled: true,
+            },
+          ],
+        },
+      ],
+    };
+
+    render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+
+    expect(screen.getByText("Claude and GPT models")).toBeInTheDocument();
+    expect(screen.getByText("0% left")).toBeInTheDocument();
+    expect(screen.getByText("5-hour limit")).toBeInTheDocument();
+    expect(screen.getByText("Does not currently apply")).toBeInTheDocument();
+  });
+
+  it("omits reset countdown when resetsAt is already in the past", () => {
+    const status: AppProtocol.AgentAccountStatus = {
+      authentication: "authenticated",
+      billingMode: "subscription",
+      quota: [
+        {
+          state: "available",
+          meters: [
+            {
+              window: "P7D",
+              resetsAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+              used: 10,
+              limit: 100,
+              remaining: 90,
+              unit: "percent",
+              usedPercent: 10,
+            },
+          ],
+        },
+      ],
+    };
+
+    render(<AgentProviderDetailsPanel accountStatus={status} models={[]} />);
+
+    expect(screen.getByText("90% left")).toBeInTheDocument();
+    expect(screen.queryByText(/Resets in/i)).not.toBeInTheDocument();
+  });
+});

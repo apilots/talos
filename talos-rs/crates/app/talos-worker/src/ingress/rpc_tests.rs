@@ -612,6 +612,14 @@ async fn rpc_rejects_wrong_lease_and_dropped_admission_has_no_provider_effect() 
         .await;
     let identity = AgentTurnRef::new("session-1", "turn-drop");
     let error = wrong
+        .message_queue(
+            context(identity.clone()),
+            agent_protocol::QueueCommand::List,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::Unauthenticated));
+    let error = wrong
         .start(run_params(identity.clone(), "message-1"))
         .await
         .err()
@@ -995,3 +1003,140 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
         .expect_err("successful shutdown removes the exact Harness instance");
     assert!(agent_protocol::error_pb::decode_status(removed).is_code(ErrorCode::ResourceNotFound));
 }
+
+#[tokio::test]
+async fn library_and_tls_queue_retain_input_while_a_turn_runs() {
+    use agent_protocol::QueueCommand;
+    async fn exercise(client: &dyn AgentHarness, provider: &FakeProvider) {
+        let params = run_params(AgentTurnRef::new("session-1", "turn-1"), "message-1");
+        let mut context = params.context.clone();
+        context.turn_id.clear();
+        let (events, settlement) = start_live(client, provider, params).await;
+        let input = talos_types::AgentUserInput {
+            content: vec![talos_types::AgentUserContent::Text {
+                text: "next".into(),
+            }],
+        };
+        let added = client
+            .message_queue(context.clone(), QueueCommand::Add(input.clone()))
+            .await
+            .unwrap();
+        assert!(added.active && added.started.is_none());
+        let error = client
+            .message_queue(context.clone(), QueueCommand::RefreshBinding)
+            .await
+            .unwrap_err();
+        assert!(error.is_code(ErrorCode::ActiveTurnRunning));
+        let listed = client
+            .message_queue(context.clone(), QueueCommand::List)
+            .await
+            .unwrap();
+        assert_eq!(listed.queue, added.queue);
+        assert_eq!(listed.queue.messages[0].input, input);
+        let deleted = client
+            .message_queue(
+                context,
+                QueueCommand::Delete(listed.queue.messages[0].id.clone()),
+            )
+            .await
+            .unwrap();
+        assert!(deleted.queue.messages.is_empty());
+        provider.release.notify_one();
+        drain_finished(events, settlement).await.unwrap();
+    }
+    let (_home, provider, _, local) = library_client(FakeMode::Release).await;
+    exercise(local.as_ref(), &provider).await;
+    let provider = FakeProvider::new(FakeMode::Release);
+    let (remote, _, server) = server(&provider).await;
+    exercise(&remote, &provider).await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn remote_child_import_retries_and_fences_an_unadmitted_child() {
+    let home = tempfile::tempdir().unwrap();
+    let journal = open_journal(home.path()).await;
+    let harness = create_agent_harness(
+        TEST_AGENT_ID.into(),
+        FakeProvider::new(FakeMode::Release),
+        journal.clone(),
+        Default::default(),
+    );
+    let execution = crate::ingress::WorkerExecution::new(
+        auth().node_id,
+        config(home.path()),
+        vec![(TEST_AGENT_ID.into(), harness)],
+    )
+    .with_execution_store(journal.clone());
+    let adapter = AgentHarnessRpcAdapter::new(execution);
+    register(&adapter, 90);
+    let server = TlsServer::start(home, |builder| {
+        builder.add_service(AgentHarnessRpcServer::new(adapter))
+    })
+    .await;
+    let remote = server.client(auth()).await;
+    let root = session_params();
+    let child = agent_protocol::ChildSession {
+        subagent: talos_types::SubagentRef {
+            session_id: "child".into(),
+            path: "/root/child".parse().unwrap(),
+            parent: AgentTurnRef::new(&root.session_id, "turn"),
+        },
+        agent_id: TEST_AGENT_ID.into(),
+        model_selection: None,
+        last_activity: 1,
+        created_at: 1,
+    };
+    for _ in 0..2 {
+        remote
+            .import_subagents(root.clone(), vec![child.clone()])
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        journal
+            .child_sessions(&root, &root.session_id, None, None)
+            .await
+            .unwrap(),
+        vec![(child.clone(), false)]
+    );
+    let page = talos_types::SessionSubagentsRequest {
+        session_id: root.session_id.clone(),
+        cursor: None,
+        limit: None,
+    };
+    assert!(remote
+        .session_subagents(root.clone(), page.clone())
+        .await
+        .unwrap()
+        .page
+        .data
+        .is_empty());
+    let mut other = root.clone();
+    other.workspace.user_id = "another-user".into();
+    assert!(remote
+        .session_subagents(other, page)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    journal
+        .discard_subagent(&root, &child.subagent)
+        .await
+        .unwrap();
+    remote
+        .import_subagents(root.clone(), vec![child])
+        .await
+        .unwrap();
+    assert!(journal
+        .child_sessions(&root, &root.session_id, None, None)
+        .await
+        .unwrap()
+        .is_empty());
+    server.close().await;
+}
+
+#[path = "rpc_files_tests.rs"]
+mod files;
+
+#[path = "../agent/automation/owner_tests.rs"]
+mod automation_owner;

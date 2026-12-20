@@ -124,7 +124,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         }
         service
             .turns
-            .recover_worker_settlements(session_id, false)
+            .recover_worker_settlements(session_id)
             .await
             .unwrap();
         assert_eq!(
@@ -145,7 +145,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             ).await.unwrap();
             service
                 .turns
-                .recover_worker_settlements(session_id, false)
+                .recover_worker_settlements(session_id)
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -163,7 +163,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         }
         service
             .turns
-            .recover_worker_settlements(session_id, false)
+            .recover_worker_settlements(session_id)
             .await
             .unwrap();
         if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = &outcome {

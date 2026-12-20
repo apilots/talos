@@ -60,6 +60,8 @@ pub struct RelayRequestIdentity(#[serde(with = "RelayActorWire")] pub talos_auth
     deny_unknown_fields
 )]
 struct RelayActorWire {
+    #[serde(skip)]
+    selected_computer: Option<String>,
     #[serde(skip, default = "remote_product_origin")]
     request_origin: talos_auth::ProductRequestOrigin,
     user_id: String,

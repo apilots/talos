@@ -27,6 +27,10 @@ pub struct ModelListRequest {
     )]
     #[ts(rename = "providerKind", optional)]
     pub provider_kind: Option<crate::AgentProviderKind>,
+    /// Force a fresh Provider probe and rewrite the persisted observation snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
@@ -52,9 +56,77 @@ pub struct ModelListResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
     pub agent_options: Vec<AgentConfigOption>,
+    /// Provider-reported authentication, billing mode, and subscription quota pools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account_status: Option<crate::AgentAccountStatus>,
+    /// Epoch milliseconds when this Provider observation snapshot was last refreshed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refreshed_at: Option<i64>,
 }
 
 impl ModelListResponse {
+    pub fn resolve_catalog_selection(
+        agent_id: &str,
+        catalog: Self,
+        selection: &ModelSelection,
+    ) -> crate::TalosResult<Option<ModelInfo>> {
+        // Native runtime options are ultimately applied and validated by the Provider.
+        let default = &catalog.default_model_selection;
+        if default.agent_options.is_some() {
+            if selection.agent_options.is_none()
+                || selection.model_ref.provider != default.model_ref.provider
+            {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Model selection does not belong to the bound Agent Provider",
+                ));
+            }
+            if crate::AgentProviderKind::is_session_agent_id(agent_id) {
+                let invalid = |message| {
+                    talos_error::TalosError::new(talos_error::ErrorCode::InvalidRequest, message)
+                };
+                if catalog.models.is_empty() {
+                    if selection.model_ref != default.model_ref
+                        || selection.reasoning_effort != default.reasoning_effort
+                    {
+                        return Err(invalid(
+                            "Agent Provider only exposes its default model selection",
+                        ));
+                    }
+                } else {
+                    let model = catalog
+                        .models
+                        .iter()
+                        .find(|model| {
+                            model.provider == selection.model_ref.provider
+                                && model.model.id == selection.model_ref.id
+                        })
+                        .ok_or_else(|| invalid("Model unavailable for this Agent Provider"))?;
+                    if selection.reasoning_effort.is_none()
+                        && model.reasoning_reset == Some(ReasoningReset::Required)
+                        && !catalog.agent_options.iter().any(|option| {
+                            option.category.as_deref() == Some("thought_level")
+                                && matches!(
+                                    selection.agent_options.as_ref().and_then(|values| values.get(&option.id)),
+                                    Some(AgentConfigValue::Id(value))
+                                        if option.choices.iter().any(|choice| choice.value == *value)
+                                )
+                        })
+                    {
+                        return Err(invalid("This model requires a reasoning effort"));
+                    }
+                    model
+                        .model
+                        .validate_reasoning_effort(selection.reasoning_effort)?;
+                }
+            }
+            return Ok(None);
+        }
+        selection.resolve_in_catalog(catalog.models).map(Some)
+    }
+
     pub fn configured(
         config: &TalosConfig,
         bound_permission_mode: Option<crate::UserPermissionMode>,
@@ -80,6 +152,8 @@ impl ModelListResponse {
             agent_capabilities: None,
             agent_input: Vec::new(),
             agent_options: Vec::new(),
+            account_status: None,
+            refreshed_at: None,
             models: resolve_model_catalog(&config.llm),
             default_model_selection,
         })
@@ -276,10 +350,18 @@ pub fn resolve_default_model_selection(llm: &LlmConfig) -> crate::TalosResult<Mo
         .into_iter()
         .find(|model| model.provider == model_ref.provider && model.model.id == model_ref.id)
         .ok_or_else(|| {
-            crate::TalosError::new(
-                talos_error::ErrorCode::ProviderUnavailable,
-                format!("{}:{}", model_ref.provider, model_ref.id),
-            )
+            // The existing wire descriptor requires non-empty display parameters.
+            let label = |id: &str| {
+                if id.trim().is_empty() {
+                    "—".to_owned()
+                } else {
+                    id.to_owned()
+                }
+            };
+            crate::TalosError::localized(talos_error::ErrorLocalization::ModelNotConfigured {
+                provider: label(&model_ref.provider),
+                model: label(&model_ref.id),
+            })
         })?;
     Ok(ModelSelection::from_model(model_ref, &model.model))
 }

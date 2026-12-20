@@ -1,13 +1,8 @@
 //! Native work belongs to a Session, including when no Turn is reading its queue.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Mutex;
 
-use agent_client_protocol::{
-    schema::MaybeUndefined,
-    v2::{schema, ConnectionTo},
-    Agent,
-};
+use agent_client_protocol::{schema::MaybeUndefined, v2::schema};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
@@ -298,7 +293,26 @@ impl Work {
         }
     }
 
-    fn cancellable(&self, kind: Kind, id: &str) -> bool {
+    pub(crate) fn cancellable_terminals(&self) -> Vec<String> {
+        self.terminals
+            .keys()
+            .filter(|id| self.cancellable(Kind::Terminal, id))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn terminal_stop_requested(&mut self, id: &str) {
+        self.last_terminal_stop = Some(tokio::time::Instant::now());
+        if let Some(term) = self.terminals.get_mut(id) {
+            term.stop_requested = true;
+        }
+    }
+
+    pub(crate) fn last_terminal_stop(&self) -> Option<tokio::time::Instant> {
+        self.last_terminal_stop
+    }
+
+    pub(crate) fn cancellable(&self, kind: Kind, id: &str) -> bool {
         self.background_reported
             && self.listed.get(&(kind, id.to_owned())) == Some(&true)
             && match kind {
@@ -407,89 +421,3 @@ pub(crate) fn finished(tool: &schema::ToolCallUpdate) -> bool {
         )
     )
 }
-
-// Shell processes can outlive the adapter's process group. Stop them while
-// their native IDs and capabilities are still valid. Session close remains
-// authoritative if a command finishes concurrently or rejects cancellation.
-pub(crate) async fn stop_terminals(
-    work: &Mutex<Work>,
-    connection: &ConnectionTo<Agent>,
-    session: &schema::SessionId,
-    grace: std::time::Duration,
-) {
-    let ids: Vec<_> = {
-        let state = work.lock().unwrap();
-        state
-            .terminals
-            .keys()
-            .filter(|id| state.cancellable(Kind::Terminal, id))
-            .cloned()
-            .collect()
-    };
-    for id in ids {
-        let _ = cancel(work, connection, session, Kind::Terminal, &id).await;
-    }
-    let last = work.lock().unwrap().last_terminal_stop;
-    if let Some(stop) = last {
-        tokio::time::sleep_until(stop + grace).await;
-    }
-}
-
-pub(crate) async fn cancel(
-    work: &Mutex<Work>,
-    connection: &ConnectionTo<Agent>,
-    session: &schema::SessionId,
-    kind: Kind,
-    id: &str,
-) -> AgentResult<()> {
-    // Queue the operation under the same lock as capability updates, then
-    // release it before waiting for a response or any cleanup notifications.
-    let authorized = || {
-        let guard = work.lock().unwrap();
-        if !guard.cancellable(kind, id) {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "ACP work does not currently permit cancellation",
-            ));
-        }
-        Ok(guard)
-    };
-    match kind {
-        Kind::Tool => {
-            let request = {
-                let _guard = authorized()?;
-                connection.send_request(schema::CancelToolCallRequest::new(session.clone(), id))
-            };
-            request.block_task().await.map_err(crate::sdk_error)?;
-        }
-        Kind::Terminal => {
-            let request = {
-                let _guard = authorized()?;
-                connection.send_request(schema::CancelTerminalRequest::new(session.clone(), id))
-            };
-            request.block_task().await.map_err(crate::sdk_error)?;
-            let mut state = work.lock().unwrap();
-            state.last_terminal_stop = Some(tokio::time::Instant::now());
-            if let Some(term) = state.terminals.get_mut(id) {
-                term.stop_requested = true;
-            }
-        }
-        Kind::Subagent => {
-            let _guard = authorized()?;
-            if id == session.0.as_ref() {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Cannot target the parent Session",
-                ));
-            }
-            connection
-                .send_notification(schema::CancelSessionNotification::new(id))
-                .map_err(crate::sdk_error)?;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-#[path = "work_tests.rs"]
-mod tests;

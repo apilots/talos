@@ -84,7 +84,7 @@ impl WorkerExecutionStore {
         for key in keys {
             let digest = key.verified_digest()?;
             // Version 9 predates the prepared command columns and submission path.
-            if version >= 10 {
+            if version >= 14 {
                 let row = load_admission_row(tx, &key.delivery_id).await?;
                 let prepared = row.prepared_submission()?;
                 if matches!(

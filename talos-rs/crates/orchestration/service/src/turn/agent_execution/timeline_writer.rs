@@ -33,7 +33,7 @@ impl AgentExecutionDriver {
                     if let Err(error) = self.project_worker(&active.session).await { return self.recover_failed_execution(&active, &error).await.map(Some); }
                 }
                 input = inputs.recv(), if inputs_open => match input {
-                    Some(mut input) => {
+                    Some(input) => {
                         let driver = self.clone();
                         let session = active.session.clone();
                         let identity = active.identity.clone();
@@ -41,9 +41,6 @@ impl AgentExecutionDriver {
                             let result = async {
                                 input.permit.consume().await?;
                                 if let Err(error)=driver.project_worker(&session).await {driver.report_warning(&identity,error).await;}
-                                if let Some(queued) = input.queued_input.take() {
-                                    if let Err(error) = queued.commit() { driver.report_warning(&identity, error.context("remove a committed queued input")).await; }
-                                }
                                 Ok(())
                             }.await;
                             let _ = input.result_tx.send(result.clone());

@@ -49,28 +49,31 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
         .await
         .expect("active turn should load after interrupt")
         .is_none());
-    let queue = service
-        .message_queue
-        .add(
-            "session-interrupt-queue",
-            crate::test_support::test_user_input("continue explicitly"),
-        )
-        .unwrap();
-    assert!(service
-        .turns
-        .try_dispatch_next("session-interrupt-queue")
-        .await
-        .unwrap()
-        .is_none());
-
     let session = service
         .access
         .load_session(&actor, "session-interrupt-queue")
         .await
         .expect("session should be readable");
-    service
+    let reply = service
         .turns
-        .start_queued_message(session, Some(&queue.messages[0].id))
+        .queue_command(
+            &session,
+            agent_protocol::QueueCommand::Add(crate::test_support::test_user_input(
+                "continue explicitly",
+            )),
+        )
+        .await
+        .unwrap();
+    assert!(reply.started.is_none());
+    let queue = reply.queue;
+    service
+        .start_queued_message(
+            &actor,
+            MessageQueueStartRequest {
+                session_id: session.id,
+                message_id: Some(queue.messages[0].id.clone()),
+            },
+        )
         .await
         .expect("explicit start should resume queue execution");
 

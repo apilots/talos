@@ -100,6 +100,11 @@ impl WorkerExecutionStore {
                 params,
             )
             .await?;
+            if let Some(origin) = &params.automation_origin {
+                super::automation::admit(&mut tx, &identity, origin).await?;
+            }
+            Self::register_tree_admission(&mut tx, session, &params.context, first.occurred_at)
+                .await?;
             if let (
                 Some(limit),
                 talos_types::SessionTreeIdentity::Subagent {
@@ -284,10 +289,36 @@ impl WorkerExecutionStore {
         if terminal {
             sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=?")
                 .bind(&session.session_id).bind(generation as i64).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
+            sqlx::query(
+                "UPDATE child_sessions SET last_activity=MAX(last_activity, ?) WHERE session_id=?",
+            )
+            .bind(last.occurred_at.saturating_mul(1000))
+            .bind(&session.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         }
-        self.commit_index(tx, lease).await
+        if !terminal && !matches!(last.payload, AgentEventPayload::WaitingForInput(_)) {
+            return self.commit_index(tx, lease).await;
+        }
+        let signals = self.cancellations.clone();
+        let terminals = self.terminals.clone();
+        let identity = last.identity.clone();
+        self.commit_index_then(tx, lease, move || {
+            let mut signals = signals.lock().expect("Turn cancellation signals");
+            if signals
+                .get(&identity.session_id)
+                .is_some_and(|(turn, _)| turn == &identity.turn_id)
+            {
+                signals.remove(&identity.session_id);
+            }
+            if terminal {
+                let _ = terminals.send(identity);
+            }
+        })
+        .await
     }
 
     pub async fn advance_memory_progress(
@@ -485,7 +516,35 @@ impl WorkerExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
+        if !retire {
+            // Definitions outlive history, but references granting authority
+            // to a particular invocation end with its generation.
+            sqlx::query(
+                "UPDATE automation_definitions SET activation_turn_id=NULL,
+                activation_call_id=NULL,pending_turn_id=NULL WHERE session_id=?",
+            )
+            .bind(&session.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        }
         if retire {
+            sqlx::query("DELETE FROM automation_sessions WHERE session_id=?")
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            sqlx::query("DELETE FROM child_tree_owners WHERE root_id=?")
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            sqlx::query("DELETE FROM child_sessions WHERE session_id=? OR root_id=?")
+                .bind(&session.session_id)
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
             sqlx::query("DELETE FROM worktree_bindings WHERE session_id=?")
                 .bind(&session.session_id)
                 .execute(&mut *tx)
@@ -509,26 +568,52 @@ async fn append(
     generation: u64,
     events: &[AgentEvent],
     ranges: &[RecordRange],
-    settlement: Option<AgentExecutionSettlement>,
+    mut settlement: Option<AgentExecutionSettlement>,
     admission: Option<&AgentExecutionCommand>,
 ) -> TalosResult<(i64, i64)> {
     let first = events.first().ok_or_else(conflict)?;
     let previous: Option<i64> = sqlx::query_scalar("SELECT MAX(sequence) FROM agent_events WHERE session_id = ? AND generation = ? AND turn_id = ?")
         .bind(&first.identity.session_id).bind(generation as i64).bind(&first.identity.turn_id).fetch_one(&mut **tx).await.map_err(database_error)?;
     let mut sequence = previous.unwrap_or(0) as u64;
+    let mut automation_pending = false;
     let execution_purpose = match admission {
         Some(command) => super::command_purpose(command),
         None => {
-            let request: Option<String> = sqlx::query_scalar(
-                "SELECT request_json FROM turn_admissions WHERE session_id=? AND generation=? AND turn_id=? ORDER BY first_offset LIMIT 1",
-            )
+            // The original admission and any Tool activation are final under the same
+            // writer transaction that seals the terminal event. A later clear cannot
+            // change the notice delivered by replay.
+            let (request, activated, loop_created) = sqlx::query_as::<_, (String, bool, bool)>(
+                "SELECT request_json, activated_goal_json IS NOT NULL,
+                 CASE WHEN ? THEN EXISTS(SELECT 1 FROM automation_definitions d
+                     WHERE d.session_id=a.session_id AND d.activation_turn_id=a.turn_id) ELSE 0 END
+                 FROM turn_admissions a WHERE session_id=? AND generation=? AND turn_id=? ORDER BY first_offset LIMIT 1",
+            ).bind(settlement.is_some())
             .bind(&first.identity.session_id).bind(generation as i64).bind(&first.identity.turn_id)
-            .fetch_optional(&mut **tx).await.map_err(database_error)?;
-            super::command_purpose(&decode::<AgentExecutionCommand>(
-                request
-                    .as_deref()
-                    .ok_or_else(|| TalosError::internal("Worker event admission is missing."))?,
-            )?)
+            .fetch_optional(&mut **tx).await.map_err(database_error)?
+            .ok_or_else(||TalosError::internal("Worker event admission is missing."))?;
+            let command = decode::<AgentExecutionCommand>(&request)?;
+            let purpose = super::command_purpose(&command);
+            let bound = activated
+                || matches!(
+                    &command, AgentExecutionCommand::Run { params } if params.automation_origin.is_some()
+                );
+            automation_pending = bound || loop_created;
+            if let Some(AgentExecutionSettlement::Finished {
+                missing_registration,
+                ..
+            }) = &mut settlement
+            {
+                *missing_registration = if !bound
+                    && matches!(
+                        events.last().map(|e| &e.payload),
+                        Some(AgentEventPayload::TurnCompleted(_))
+                    ) {
+                    super::automation::missing_registration(command, loop_created)
+                } else {
+                    None
+                };
+            }
+            purpose
         }
     };
     let mut first_offset = 0;
@@ -587,10 +672,10 @@ async fn append(
                 "Agent event exceeds the bounded execution event limit.",
             ));
         }
-        let offset: i64 = sqlx::query_scalar("INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json,capture_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_offset")
+        let offset: i64 = sqlx::query_scalar("INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json,capture_json,automation_pending) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_offset")
             .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64)
             .bind(range.offset).bind(range.bytes).bind(metadata.kind).bind(metadata.message_id).bind(metadata.role).bind(metadata.has_title_text)
-            .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).fetch_one(&mut **tx).await.map_err(database_error)?;
+            .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).bind(terminal_metadata.is_some() && automation_pending).fetch_one(&mut **tx).await.map_err(database_error)?;
         if let AgentEventPayload::MessageCompleted(message) = &event.payload {
             for block in &message.blocks {
                 let (call_id, tool_name) = match &block.content {

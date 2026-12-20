@@ -37,6 +37,7 @@ export interface MessageQueueController {
 
 export interface ChatComposerProps {
   placeholder?: string;
+  nativeSlashPassthrough?: boolean;
   nodeId?: string;
   draft: string;
   initialFileIds?: string[];
@@ -55,6 +56,7 @@ export interface ChatComposerProps {
   disabled?: boolean;
   attachmentsDisabled?: boolean;
   submitDisabled?: boolean;
+  modelSetupRequired?: boolean;
   defaultPermissionMode?: UserPermissionMode;
   permissionMode?: UserPermissionMode | null;
   permissionModeDisabled?: boolean;

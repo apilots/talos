@@ -19,6 +19,24 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
         .await
         .unwrap();
     let actor = talos_service::Actor::auth_disabled();
+    let avatar = runtime
+        .service
+        .files
+        .upload(
+            &actor,
+            FileUploadRequest {
+                filename: "avatar.png".into(),
+                scope: FileScope::Personal,
+                tags: vec![],
+                metadata: Default::default(),
+            },
+            Box::pin(futures_util::stream::iter([Ok(bytes::Bytes::from_static(
+                b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+            ))])),
+        )
+        .await
+        .unwrap()
+        .file;
     let request = AgentCreateRequest {
         agent_ref: AgentRef {
             node_id: "embedded".into(),
@@ -28,9 +46,8 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
         enabled: true,
         description: String::new(),
         provider_kind: AgentProviderKind::Kernel,
-        avatar: AgentAvatar::Preset {
-            shape: AgentAvatarShape::Orbit,
-            color: AgentAvatarColor::Ink,
+        avatar: AgentAvatar::Image {
+            file_id: avatar.file_id,
         },
         model_selection: None,
     };

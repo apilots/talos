@@ -345,22 +345,23 @@ def lease_expiry(cluster):
 
 def parity(cluster):
     token = cluster.users['alice']['access_token']
-    models = data(http(cluster.url + '/v1/models?nodeId=' + cluster.nodes['alice-a']['node_id'], token=token))['models']
+    node_id = cluster.nodes['alice-a']['node_id']
+    models = data(http(cluster.url + '/v1/models?nodeId=' + node_id, token=token))['models']
     image_model = os.environ.get('TALOS_E2E_IMAGE_MODEL', 'deepseek-flash')
     cluster.model = next(model for model in models if model['id'] == image_model)
     marker = 'attached_' + uuid.uuid4().hex
     attachment = ROOT / 'talos-e2e/fixtures/multi-node-parity-blue.png'
     upload = subprocess.run(['curl', '-sS', '--noproxy', '*', '-X', 'POST', cluster.url + '/v1/files',
-                             '-H', f'Authorization: Bearer {token}',
+                             '-H', f'Authorization: Bearer {token}', '-H', f'x-talos-computer: {node_id}',
                              '-F', 'metadata={"filename":"attached.png","scope":{"type":"personal"},"tags":[],"metadata":{}};type=application/json',
                              '-F', f'file=@{attachment};type=image/png'], check=False, capture_output=True)
     require(upload.returncode == 0, f'Attachment upload transport failed: curl exit {upload.returncode}')
     file_id = data(json.loads(upload.stdout))['file']['fileId']
-    session, response = cluster.start_turn('alice', f'Describe the dominant non-white color in the attached image, in English. Remember this session identifier: {marker}. Include it in your answer.', file_ids=[file_id])
+    session, response = cluster.start_turn('alice', f'Describe the dominant non-white color in the attached image, in English. Remember this session identifier: {marker}. Include it in your answer.', file_ids=[file_id], node_id=node_id)
     events = cluster.events('alice', session, data(response)['turnId'], 90)
     require(events[-1]['payload']['type'] == 'turnCompleted', 'Attached input failed remotely')
     require('blue' in final_answer(events).lower() and marker in final_answer(events), 'Worker did not receive and describe the attached image')
-    passed('attachment_resolved_through_authorized_control_plane_port')
+    passed('attachment_resolved_by_selected_worker')
 
     data(http(f'{cluster.url}/v1/sessions/{session}/compact', {}, token, timeout=90))
     workspace = cluster.nodes['alice-a']['home'] / 'workspace-talos' / cluster.users['alice']['user']['user_id']

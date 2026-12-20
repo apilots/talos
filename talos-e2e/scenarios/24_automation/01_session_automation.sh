@@ -35,13 +35,15 @@ python3 "${TALOS_E2E_DIR}/scripts/automation_cli_acceptance.py" \
   exit 1
 }
 cat "${evidence}/cli.log"
+mkdir -p "${case_dir}/transport-workspace"
+git init --quiet "${case_dir}/transport-workspace"
 for transport in app-server embedded; do
   export TALOS_HOME="${case_dir}/${transport}-home" TALOS_CONFIG="${case_dir}/${transport}-home/conf/talos.yaml"
   export TALOS_AUTOMATION_TRANSPORT="${transport}"
   prepare_talos_home
   scenario=automation-e2e
   [[ "${transport}" != embedded ]] || scenario=automation-embedded-e2e
-  if ! timeout 360 "${TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN}" "${scenario}" >"${evidence}/${transport}.log" 2>&1; then
+  if ! (cd "${case_dir}/transport-workspace" && timeout 360 "${TALOS_E2E_APP_SERVER_TEST_CLIENT_BIN}" "${scenario}") >"${evidence}/${transport}.log" 2>&1; then
     cat "${evidence}/${transport}.log" >&2
     exit 1
   fi

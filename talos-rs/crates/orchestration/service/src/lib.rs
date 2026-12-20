@@ -7,11 +7,9 @@ mod agent_node;
 pub mod automation;
 #[cfg(feature = "product")]
 mod desktop;
-pub mod file;
 #[cfg(feature = "product")]
 mod history;
-#[cfg(feature = "product")]
-mod message_queue;
+
 #[cfg(feature = "product")]
 mod model;
 #[cfg(feature = "product")]
@@ -24,8 +22,6 @@ mod project;
 mod service;
 #[cfg(feature = "product")]
 mod session;
-#[cfg(feature = "product")]
-mod subagent;
 #[cfg(feature = "product")]
 mod timeline;
 #[cfg(feature = "product")]
@@ -44,13 +40,11 @@ pub use agent_node::{
     CreateNodeRequest, GetNodeRequest, ListNodesRequest, ProductNodeAccess,
     RotateCredentialRequest, UpdateNodeRequest,
 };
+pub use agent_protocol::managed_files::{FileByteStream, FileContent};
 #[cfg(feature = "product")]
 pub use desktop::DesktopIngress;
-pub use file::{FileByteStream, FileContent, FileService};
 #[cfg(feature = "product")]
 pub use history::SessionHistoryService;
-#[cfg(feature = "product")]
-pub use message_queue::SessionMessageQueueService;
 #[cfg(feature = "product")]
 pub use native_jobs::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
@@ -58,7 +52,9 @@ pub use native_jobs::{
 #[cfg(feature = "product")]
 pub use profile::{ProfileService, ProfileUsageRetention};
 #[cfg(feature = "product")]
-pub use service::{McpPersonalCallback, ServiceResult, TalosService};
+pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
+#[cfg(all(feature = "product", test))]
+pub(crate) use talos_worker::agent::message_queue::SessionMessageQueueService;
 #[cfg(feature = "product")]
 pub use timeline::{
     TimelineCursorStatus, TimelineEventService, TimelineEventStream, TimelineSubscribeCommand,

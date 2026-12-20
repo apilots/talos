@@ -97,13 +97,43 @@ async fn reasoning_mock_app(effort: ReasoningEffort) -> (TuiApp, Arc<MockGateway
 
 #[test]
 fn test_command_suggestions_expose_sessions_without_history_alias() {
-    let commands = CommandSuggestion::all()
+    let commands = CommandSuggestion::all(false)
         .into_iter()
         .map(|command| command.insert_text)
         .collect::<Vec<_>>();
 
     assert!(commands.contains(&"/sessions".to_string()));
     assert!(!commands.contains(&"/history".to_string()));
+}
+
+#[test]
+fn native_command_visibility_and_routing_distinguish_settings_from_passthrough() {
+    let mut app = create_embedded_app();
+    app.native_session = true;
+    app.command_input_buffer = "/".into();
+    app.update_command_suggestions();
+    let visible = app
+        .command_suggestions
+        .iter()
+        .map(|cmd| cmd.insert_text.as_str())
+        .collect::<Vec<_>>();
+    for name in ["/sessions", "/status", "/goal", "/loop", "/clear"] {
+        assert!(visible.contains(&name), "{name}");
+        app.input_buffer = name.into();
+        assert!(app.is_command_input(), "{name}");
+    }
+    for name in [
+        "/model",
+        "/models",
+        "/permissions",
+        "/modes",
+        "/s",
+        "/compact",
+    ] {
+        assert!(!visible.contains(&name), "{name}");
+        app.input_buffer = format!("{name} arg");
+        assert_eq!(app.is_command_input(), name != "/compact", "{name}");
+    }
 }
 
 #[test]
@@ -118,6 +148,8 @@ fn test_model_catalog_uses_explicit_default_instead_of_first_entry() {
         agent_capabilities: None,
         agent_input: vec![],
         agent_options: vec![],
+        account_status: None,
+        refreshed_at: None,
         models: vec![first, default],
         default_model_selection: talos_sdk::ModelSelection::without_reasoning(
             talos_sdk::ModelRef {
@@ -376,6 +408,7 @@ async fn resumed_session_reads_permissions_from_its_worker() {
             agent_id: Some("reviewer".into()),
             node_id: Some("other".into()),
             provider_kind: None,
+            refresh: false,
         })
     );
 }
@@ -570,6 +603,18 @@ async fn test_help_command_writes_transcript() {
     let transcript = interactive_transcript_text(&app);
     assert!(transcript.contains("/help"));
     assert!(transcript.contains("Commands: /help /model /models /permissions /sessions"));
+}
+
+#[tokio::test]
+async fn native_help_lists_only_visible_commands() {
+    let mut app = create_embedded_app();
+    app.native_session = true;
+    app.execute_command("/help").await.unwrap();
+    let transcript = interactive_transcript_text(&app);
+    assert!(transcript.contains("Commands: /help /sessions /status /clear"));
+    for hidden in ["/model", "/permissions", "/compact"] {
+        assert!(!transcript.contains(hidden), "{hidden}");
+    }
 }
 
 #[tokio::test]

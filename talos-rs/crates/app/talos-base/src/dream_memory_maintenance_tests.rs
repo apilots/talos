@@ -258,7 +258,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .expect("memory file operator")
         .finish();
     let file_service = Arc::new(
-        talos_service::FileService::new(
+        talos_worker::manager::files::FileService::new(
             file_store,
             project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
@@ -304,29 +304,32 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             )),
         talos_worker::TalosWorkerResources {
             attachment_reader: file_service.clone(),
-            tool_image_store: Arc::new(crate::tool_images::ToolImages(file_service.clone())),
-            agent_control: None,
-            automation_control: None,
+            tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
+                file_service.clone(),
+            ),
+            session_owner: None,
         },
     )
     .await
     .unwrap();
     worker.use_local_resources({
-        let data = crate::agent_node_resources_rpc::NodeSessionDataRpc::local(
-            sessions.clone(),
-            file_service.clone(),
-        );
+        let sessions = sessions.clone();
         let files = file_service.clone();
         move |context| {
-            let data = data.clone();
+            let sessions = sessions.clone();
             let files = files.clone();
             Box::pin(async move {
-                data.authorize_local_session(&context).await?;
+                crate::agent_resource_authorization::authorize_local_session(
+                    sessions.as_ref(),
+                    &context,
+                )
+                .await?;
                 Ok(talos_worker::TalosWorkerResources {
                     attachment_reader: files.clone(),
-                    tool_image_store: Arc::new(crate::tool_images::ToolImages(files)),
-                    agent_control: None,
-                    automation_control: None,
+                    tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(
+                        files,
+                    ),
+                    session_owner: None,
                 })
             })
         }
@@ -374,7 +377,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         sessions.clone(),
         project_store,
         profiles.clone(),
-        file_service,
         Arc::new(talos_service::TimelineEventService::new(sessions.clone())),
         config.clone(),
         auth,
@@ -827,6 +829,7 @@ async fn seed_worker_turn(
                 metrics: Default::default(),
             },
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

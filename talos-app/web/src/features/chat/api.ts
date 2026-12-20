@@ -24,6 +24,10 @@ export function isActiveTurnRunningError(error: unknown) {
   return error instanceof TalosApiError && error.code === ACTIVE_TURN_RUNNING_CODE;
 }
 
+export function isModelNotConfigured(error: unknown) {
+  return error instanceof TalosApiError && error.apiError.localization?.type === "modelNotConfigured";
+}
+
 export function isSessionNotFound(error: unknown) {
   return error instanceof TalosApiError && (error.code === "resourceNotFound" || error.code === "sessionNotFound");
 }
@@ -55,9 +59,16 @@ function readOnlyClient(sessionId: string, computerId?: string) {
   return getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
 }
 
-export async function listModels(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
+export async function listModels(
+  nodeId?: string,
+  agentId?: string,
+  providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind,
+  refresh?: boolean,
+) {
   const client = nodeId ? await getTalosClient({ nodeId, service: "models" }) : getTalosClient();
-  return agentId || providerKind ? client.models.list({ agentId, providerKind }) : client.models.list();
+  return agentId || providerKind || refresh
+    ? client.models.list({ agentId, providerKind, ...(refresh ? { refresh: true } : {}) })
+    : client.models.list();
 }
 
 export async function listProjects(nodeId: string) {

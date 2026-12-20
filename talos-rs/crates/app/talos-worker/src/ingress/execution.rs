@@ -26,6 +26,11 @@ pub(crate) mod rpc;
 mod session_gate;
 
 pub type ResourceGuardFuture = agent_protocol::AgentFuture<'static, TalosResult<Box<dyn Send>>>;
+pub(crate) type QueueResourceBinder = Arc<
+    dyn Fn(&NodeAuth, &agent_protocol::AgentSessionContext, &str) -> ResourceGuardFuture
+        + Send
+        + Sync,
+>;
 pub type LocalResourceBinder = Arc<
     dyn Fn(&NodeAuth, &agent_protocol::AgentSessionContext) -> ResourceGuardFuture + Send + Sync,
 >;
@@ -51,6 +56,8 @@ pub type ManagedDesktopAdmission = Arc<
         + Sync,
 >;
 
+use crate::agent::session::BoundSession;
+
 struct ActiveInterrupt {
     harness: Arc<dyn AgentHarness>,
     cleanup_confirmed: bool,
@@ -72,6 +79,13 @@ struct Lease {
 }
 
 impl Lease {
+    fn account(&self) -> Option<&str> {
+        match &self.owner {
+            AuthorizationOwner::Host => None,
+            AuthorizationOwner::User(user) => Some(user),
+        }
+    }
+
     fn expired(&self) -> bool {
         self.owner != AuthorizationOwner::Host && *self.deadline.borrow() <= Instant::now()
     }
@@ -96,10 +110,20 @@ impl Lease {
 /// Serves a node's existing Harness instances without owning product state.
 #[derive(Clone)]
 pub struct WorkerExecution {
+    pub(crate) management_agents: Option<Arc<std::collections::HashSet<String>>>,
+    pub(crate) automation_mutations: Arc<tokio::sync::RwLock<()>>,
+    pub(crate) automation:
+        Arc<std::sync::OnceLock<crate::agent::automation::SessionAutomationService>>,
+    automation_lease:
+        Arc<Mutex<Option<tokio::sync::watch::Receiver<Option<super::AgentNodeLeaseUpdate>>>>>,
+    #[cfg(feature = "test-support")]
+    queue_delivery: Option<Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>>,
+    pub(crate) message_queue: crate::agent::message_queue::SessionMessageQueueService,
+    pub(crate) queue_dispatch: crate::agent::message_queue::Dispatches,
     node_id: String,
     session_gate: session_gate::SessionGate,
-    execution_store: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
-    environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
+    pub(crate) execution_store: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
+    pub(crate) environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
     session_idle_hook: Option<SessionIdleHook>,
     managed_desktop_admission: Option<ManagedDesktopAdmission>,
@@ -110,10 +134,171 @@ pub struct WorkerExecution {
     local_auth: Arc<Mutex<Option<Lease>>>,
     active: Arc<Mutex<HashMap<TurnKey, AuthorizationOwner>>>,
     cleanup_failure: Arc<Mutex<Option<TalosError>>>,
-    session_owner: talos_run_control::SessionOwner,
+    pub(crate) session_owner: talos_run_control::SessionOwner,
 }
 
 impl WorkerExecution {
+    pub(crate) fn automation_auth(&self, owner: &str) -> Option<NodeAuth> {
+        let current = self.automation_lease.lock().expect("lease observer");
+        let update = current.as_ref()?.borrow();
+        let lease = update.as_ref()?;
+        (lease.owner_user_id == owner && lease.deadline > Instant::now())
+            .then(|| lease.auth.clone())
+    }
+    pub(crate) fn has_queued_messages(&self) -> bool {
+        self.message_queue.has_messages()
+    }
+
+    pub(crate) fn with_queue_write<T>(
+        &self,
+        auth: &NodeAuth,
+        operation: impl FnOnce() -> TalosResult<T>,
+    ) -> TalosResult<T> {
+        self.session_gate.with_queue_write(|| {
+            self.authorize(auth)?;
+            operation()
+        })
+    }
+    pub(crate) fn subagent_limit(
+        &self,
+        context: &agent_protocol::AgentContext,
+    ) -> Option<std::num::NonZeroU32> {
+        matches!(
+            context.tree_identity,
+            talos_types::SessionTreeIdentity::Subagent { .. }
+        )
+        .then(|| {
+            self.config
+                .read()
+                .expect("Worker config lock")
+                .agent
+                .subagent_admission
+                .max_active_turns
+        })
+    }
+    pub(crate) fn subagent_store(
+        &self,
+        auth: &NodeAuth,
+        root: &agent_protocol::AgentSessionContext,
+        children: &[agent_protocol::ChildSession],
+    ) -> TalosResult<(Arc<talos_agent_store::WorkerExecutionStore>, Option<String>)> {
+        let lease = self.authorize(auth)?;
+        self.harness(&root.agent_id)?;
+        self.session_gate.check_owner(root, lease.account())?;
+        for child in children {
+            let session = agent_protocol::AgentSessionContext {
+                session_id: child.subagent.session_id.clone(),
+                agent_id: child.agent_id.clone(),
+                definition: None,
+                workspace: root.workspace.clone(),
+            };
+            self.session_gate.check_owner(&session, lease.account())?;
+        }
+        let store = self.execution_store.clone().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker Session journal is unavailable.",
+            )
+        })?;
+        Ok((store, lease.account().map(str::to_owned)))
+    }
+
+    fn check_management_agent(&self, id: &str) -> TalosResult<()> {
+        if self
+            .management_agents
+            .as_ref()
+            .is_some_and(|agents| agents.contains(id))
+        {
+            return Ok(());
+        }
+        self.harness(id).map(drop)
+    }
+
+    pub(crate) fn authorize_queue(
+        &self,
+        auth: &NodeAuth,
+        session: &agent_protocol::AgentSessionContext,
+    ) -> TalosResult<Option<String>> {
+        let account = self.authorized_account(auth)?;
+        self.check_management_agent(&session.agent_id)?;
+        self.session_gate.read(session)?;
+        Ok(account)
+    }
+
+    pub(crate) fn current_queue_binding(&self, binding: &Arc<BoundSession>) -> bool {
+        self.session_gate.ensure_current(binding).is_ok()
+    }
+
+    pub(crate) fn check_session_binding(
+        &self,
+        auth: &NodeAuth,
+        session: &agent_protocol::AgentSessionContext,
+        binding: &BoundSession,
+    ) -> TalosResult<()> {
+        let trusted = &binding.context.session;
+        if self.authorize(auth)?.account() != binding.owner.as_deref()
+            || session.agent_id != trusted.agent_id
+            || session.workspace.workspace_id != trusted.workspace.workspace_id
+            || session.workspace.user_id != trusted.workspace.user_id
+            || session.session_id != trusted.session_id
+        {
+            return Err(unauthenticated());
+        }
+        Ok(())
+    }
+
+    // A scan or a definition edit must not replace the policy held by an
+    // active Turn or invalidate a queued message prepared more recently.
+    pub(crate) fn automation_binding(
+        &self,
+        auth: &NodeAuth,
+        context: agent_protocol::AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        let session = &context.session;
+        if let Ok(current) = self.session_gate.active_binding(&session.session_id) {
+            self.check_session_binding(auth, session, &current)?;
+            return Ok(current);
+        }
+        self.bind_session(auth, context, peer)
+    }
+
+    /// Resolve trusted Session policy even when the Session has no Turn yet.
+    pub fn bind_session(
+        &self,
+        auth: &NodeAuth,
+        mut context: agent_protocol::AgentContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        let lease = self.authorize(auth)?;
+        if uuid::Uuid::parse_str(peer).is_err() || context.session.session_id.is_empty() {
+            return Err(invalid_request());
+        }
+        self.check_management_agent(&context.session.agent_id)?;
+        let config = self.config.read().expect("Worker config lock");
+        context.session.workspace = config.resolve_workspace(
+            &context.session.workspace.workspace_id,
+            &context.session.workspace.user_id,
+        )?;
+        self.bind_resolved_session(context, peer, &lease)
+    }
+
+    fn bind_resolved_session(
+        &self,
+        mut context: agent_protocol::AgentContext,
+        peer: &str,
+        lease: &Lease,
+    ) -> TalosResult<Arc<BoundSession>> {
+        context.turn_id.clear();
+        context.history_cursor = None;
+        context.model = None;
+        self.session_gate.bind_session(BoundSession {
+            context,
+            peer: peer.to_owned(),
+            owner: lease.account().map(str::to_owned),
+        })
+    }
+
     /// Bind the existing typed Harness API to this host's authorization and
     /// causal gate. Shares state with remote ingress; never opens a listener.
     pub(crate) fn local_harness(
@@ -128,7 +313,7 @@ impl WorkerExecution {
         {
             return Err(unauthenticated());
         }
-        self.harness(&agent_id)?;
+        self.check_management_agent(&agent_id)?;
         Ok(Arc::new(execution_state::LocalAgentHarness {
             host: self.clone(),
             bind,
@@ -149,7 +334,24 @@ impl WorkerExecution {
             .talos_paths()
             .data_dir
             .clone();
+        let queue_limit = config
+            .read()
+            .expect("Worker config lock")
+            .agent
+            .message_queue
+            .max_messages_per_session;
         Self {
+            #[cfg(feature = "test-support")]
+            queue_delivery: None,
+            management_agents: None,
+            message_queue: crate::agent::message_queue::SessionMessageQueueService::new(
+                queue_limit,
+            )
+            .expect("validated Worker queue capacity"),
+            queue_dispatch: Default::default(),
+            automation_mutations: Default::default(),
+            automation: Default::default(),
+            automation_lease: Default::default(),
             session_gate: session_gate::SessionGate::new(
                 data_dir.join("worker/execution-admission"),
             ),
@@ -171,6 +373,82 @@ impl WorkerExecution {
             active: Arc::new(Mutex::new(HashMap::new())),
             cleanup_failure: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Reproduce the causal marker for a fixture that wrote its waiting
+    /// checkpoint directly to the journal instead of executing a provider.
+    #[cfg(feature = "test-support")]
+    pub(crate) async fn seed_waiting_marker(
+        &self,
+        identity: &talos_agent_api::AgentTurnRef,
+        peer: &str,
+    ) -> TalosResult<()> {
+        let store = self.execution_store.as_ref().expect("fixture journal");
+        let scope = store
+            .session_scope(&identity.session_id)
+            .await?
+            .expect("fixture Session");
+        let state = store.execution_state(&scope).await?.expect("fixture state");
+        assert_eq!(
+            store.active_turn_state(&identity.session_id).await?,
+            Some((
+                identity.clone(),
+                talos_agent_api::ActiveTurnState::WaitingForInput
+            ))
+        );
+        let mut reservation = self.session_gate.reserve(
+            &scope,
+            identity,
+            peer,
+            &state.history_cursor,
+            session_gate::RunAdmission::NewTurn,
+        )?;
+        reservation.consuming(identity)?;
+        self.session_gate.cleaned(identity)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn test_harness(
+        self,
+        agent_id: String,
+        queue: crate::agent::message_queue::SessionMessageQueueService,
+        store: Arc<talos_agent_store::WorkerExecutionStore>,
+        delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
+    ) -> TalosResult<Arc<dyn AgentHarness>> {
+        self.test_automation_harness(agent_id, queue, store, delivery)
+            .map(|(h, _)| h)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn test_automation_harness(
+        self,
+        agent_id: String,
+        queue: crate::agent::message_queue::SessionMessageQueueService,
+        store: Arc<talos_agent_store::WorkerExecutionStore>,
+        delivery: Arc<dyn Fn(bool) -> TalosResult<()> + Send + Sync>,
+    ) -> TalosResult<(
+        Arc<dyn AgentHarness>,
+        crate::agent::automation::test_support::AutomationWorker,
+    )> {
+        let mut worker = self.with_execution_store(store);
+        worker.message_queue = queue;
+        worker.queue_delivery = Some(delivery);
+        let auth = NodeAuth {
+            node_id: worker.node_id.clone(),
+            token: uuid::Uuid::new_v4().to_string(),
+        };
+        worker.install_local_auth(&auth)?;
+        let peer = uuid::Uuid::new_v4().to_string();
+        let client = worker.local_harness(
+            agent_id,
+            auth.clone(),
+            peer.clone(),
+            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+        )?;
+        Ok((
+            client,
+            crate::agent::automation::test_support::AutomationWorker::new(worker, auth, peer),
+        ))
     }
 
     /// The host supplies its journal for per-Session crash recovery.
@@ -198,6 +476,13 @@ impl WorkerExecution {
 
     pub(crate) fn authorize_caller(&self, auth: &NodeAuth) -> TalosResult<()> {
         self.authorize(auth).map(|_| ())
+    }
+
+    pub(crate) fn authorized_account(&self, auth: &NodeAuth) -> TalosResult<Option<String>> {
+        Ok(match self.authorize(auth)?.owner {
+            AuthorizationOwner::Host => None,
+            AuthorizationOwner::User(user) => Some(user),
+        })
     }
 
     fn authorize(&self, auth: &NodeAuth) -> TalosResult<Lease> {
@@ -247,7 +532,7 @@ impl WorkerExecution {
         self
     }
 
-    fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
+    pub(crate) fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
         self.router.harness(agent_id)
     }
 
@@ -280,7 +565,45 @@ impl WorkerExecution {
         }
     }
 
-    async fn interrupt_typed(
+    pub(crate) fn child_parent(
+        &self,
+        auth: &NodeAuth,
+        caller: &agent_protocol::AgentSessionContext,
+        peer: &str,
+    ) -> TalosResult<Arc<BoundSession>> {
+        let binding = self.session_gate.active_binding(&caller.session_id)?;
+        self.check_session_binding(auth, caller, &binding)?;
+        if binding.peer != peer {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(binding)
+    }
+
+    pub(crate) fn subagent_depth(&self) -> usize {
+        self.config
+            .read()
+            .expect("Worker config lock")
+            .agent
+            .subagent_admission
+            .max_depth
+            .get()
+    }
+
+    pub(crate) fn active_caller_peer(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+        caller: &talos_types::AgentCaller,
+    ) -> TalosResult<String> {
+        let state = self.session_gate.read(session)?;
+        if state.active_turn.as_ref() != Some(&caller.turn_ref()) {
+            return Err(TalosError::authorization_denied());
+        }
+        state
+            .coordinator_id
+            .ok_or_else(TalosError::authorization_denied)
+    }
+
+    pub(crate) async fn interrupt_typed(
         &self,
         auth: &NodeAuth,
         params: AgentInterruptParams,

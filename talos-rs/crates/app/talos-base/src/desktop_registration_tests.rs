@@ -62,18 +62,9 @@ impl DesktopFixture {
             crate::agent_node_rpc::RemoteNodePublisher::new(
                 coordinator.clone(),
                 uuid::Uuid::new_v4().to_string(),
+                sessions.automation_store(),
             )
             .unwrap(),
-            NodeResourceServices {
-                session_data: NodeSessionDataRpc::new(
-                    nodes.clone(),
-                    sessions,
-                    Arc::new(TestAttachments),
-                ),
-                agent_control: Arc::new(TestAgentControl),
-                automation_control: Arc::new(TestAutomationControl),
-                tool_images: NodeToolImageRpc::new(nodes.clone(), Arc::new(TestToolImages), 1024),
-            },
         )
         .unwrap();
         let stop = CancellationToken::new();

@@ -1,0 +1,52 @@
+syntax = "proto3";
+package talos.agent.v1;
+
+import "common/primitives.proto";
+import "resources.proto";
+
+message ManagedFileCommand {
+  oneof command {
+    ManagedFileQuery list_files = 1;
+    ManagedFileRead read_file = 2;
+    ManagedFileUpdate update_file = 3;
+    ManagedFileDelete delete_file = 4;
+    ManagedFileRange read_file_range = 5;
+    ManagedFileUpload begin_file_upload = 6;
+    ManagedFileChunk write_file_chunk = 7;
+    ManagedFileFinish finish_file_upload = 8;
+    ManagedFileProject check_project_files = 9;
+  }
+}
+message ManagedFileReply {
+  oneof reply {
+    ManagedFilePage list_files = 1;
+    ToolFileInfo read_file = 2;
+    ToolFileInfo update_file = 3;
+    ManagedFileDeleted delete_file = 4;
+    ManagedFileBytes read_file_range = 5;
+    ManagedFileTicket begin_file_upload = 6;
+    Empty write_file_chunk = 7;
+    ManagedFileFinished finish_file_upload = 8;
+    Empty check_project_files = 9;
+  }
+}
+message ManagedFileTags { repeated string values = 1; }
+message ManagedFileMetadata { map<string, string> values = 1; }
+message ManagedFileQuery { ManagedFileList request = 1; reserved 2; reserved "references"; }
+message ManagedFileList {
+  optional string session_id = 1; optional string cursor = 2; optional uint32 limit = 3;
+  FileScope scope = 4; ManagedFileTags tags = 5;
+}
+message ManagedFilePage { repeated ToolFileInfo data = 1; optional string next_cursor = 2; }
+message ManagedFileRead { string file_id = 1; }
+message ManagedFileUpdate { string file_id = 1; ManagedFileTags tags = 2; ManagedFileMetadata metadata = 3; }
+message ManagedFileDelete { string file_id = 1; }
+message ManagedFileDeleted { string file_id = 1; }
+message ManagedFileRange { string file_id = 1; uint64 offset = 2; uint64 limit = 3; bool attachment = 4; }
+message ManagedFileBytes { ToolFileInfo file = 1; bytes data = 2; }
+message ManagedFileUpload { string filename = 1; FileScope scope = 2; repeated string tags = 3; map<string, string> metadata = 4; }
+message ManagedFileTicket { string upload_id = 1; }
+message ManagedFileChunk { string upload_id = 1; uint64 offset = 2; bytes data = 3; }
+message ManagedFileFinish { string upload_id = 1; uint64 size = 2; bool abort = 3; }
+message ManagedFileFinished { ToolFileInfo file = 1; }
+message ManagedFileProject { string project_id = 1; }

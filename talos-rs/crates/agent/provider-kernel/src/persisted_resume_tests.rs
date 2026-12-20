@@ -351,9 +351,6 @@ impl AttachmentReader for TestFileReader {
         file_ids: &'a [String],
     ) -> Pin<Box<dyn Future<Output = TalosResult<Vec<ResolvedAttachment>>> + Send + 'a>> {
         Box::pin(async move {
-            if file_ids.is_empty() {
-                return Ok(vec![]);
-            }
             assert_eq!(scope.owner_user_id, "user-1");
             assert_eq!(file_ids, ["file-1"]);
             if !self.0.load(Ordering::Relaxed) {

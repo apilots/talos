@@ -38,7 +38,7 @@ export function AgentAvatar({ avatar, nodeId, className, interactionRef }: { ava
       reset();
     };
   }, [avatar.type, interactionRef]);
-  if (avatar.type === "image") return <AgentImageAvatar className={className} fileId={avatar.fileId} nodeId={nodeId} />;
+  if (avatar.type === "image") return nodeId ? <AgentImageAvatar className={className} fileId={avatar.fileId} nodeId={nodeId} /> : <ImageOff aria-hidden className={className} />;
   const shape = avatarShapes.find(item => item.id === avatar.shape)!;
   return <span aria-hidden="true" className={cn("agent-avatar", className)} data-tone={avatar.color} ref={element}>
     <span className="agent-avatar-object">
@@ -52,15 +52,17 @@ export function AgentAvatar({ avatar, nodeId, className, interactionRef }: { ava
   </span>;
 }
 
-function AgentImageAvatar({ className, fileId, nodeId }: { className?: string; fileId: string; nodeId?: string }) {
+function AgentImageAvatar({ className, fileId, nodeId }: { className?: string; fileId: string; nodeId: string }) {
   const { t } = useTranslation("agents");
   const scope = useProductScope();
-  const [source, setSource] = useState<string>();
-  const file = useQuery({ queryKey: ["talos", scope, "agent-avatar", nodeId, fileId], queryFn: async () => (await getTalosClient({ service: "server" })).files.content({ fileId }), staleTime: Infinity, retry: false });
+
+  const file = useQuery({ queryKey: ["talos", scope, "agent-avatar", nodeId, fileId], queryFn: async () => (await getTalosClient({ service: "files", nodeId })).files.content({ fileId }), staleTime: Infinity, retry: false });
+  const [image, setImage] = useState<{ data: typeof file.data; url: string }>();
+  const source = image?.data === file.data ? image?.url : undefined;
   useEffect(() => {
     if (!file.data) return;
     const url = URL.createObjectURL(new Blob([new Uint8Array(file.data.data).buffer], { type: file.data.file.mimeType }));
-    setSource(url);
+    setImage({ data: file.data, url });
     return () => URL.revokeObjectURL(url);
   }, [file.data]);
   return <span aria-hidden="true" className={cn("agent-avatar agent-avatar-image bg-hover", className)} title={file.error ? userVisibleErrorMessage(file.error, t("imageReadFailed")) : undefined}>{file.error ? <ImageOff className="size-full p-2 text-muted" /> : source ? <img alt="" src={source} /> : null}</span>;

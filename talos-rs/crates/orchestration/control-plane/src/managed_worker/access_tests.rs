@@ -279,12 +279,11 @@ async fn managed_background_wake_requires_a_current_cloud_proof_before_changing_
         .is_code(ErrorCode::PermissionDenied));
 }
 
-#[tokio::test]
-async fn managed_worker_publication_uses_its_lease_while_user_management_stays_restricted() {
-    use agent_protocol::{HeartbeatParams, NodeHealth};
+async fn register_managed_worker(
+    service: &AgentNodeService,
+    record: &ManagedWorkerRecord,
+) -> (NodeAuth, talos_types::NodeSystemInfo) {
     use talos_types::{NodeOperatingSystem, NodeSystemInfo};
-
-    let (service, record) = seeded_service().await;
     let report = NodeSystemInfo {
         os: NodeOperatingSystem::Linux,
         os_version: Some("Ubuntu".into()),
@@ -341,6 +340,14 @@ async fn managed_worker_publication_uses_its_lease_while_user_management_stays_r
         node_id: record.node_id.clone(),
         token: registration.lease_token,
     };
+    (auth, report)
+}
+
+#[tokio::test]
+async fn managed_worker_publication_uses_its_lease_while_user_management_stays_restricted() {
+    use agent_protocol::{HeartbeatParams, NodeHealth};
+    let (service, record) = seeded_service().await;
+    let (auth, report) = register_managed_worker(&service, &record).await;
     assert_eq!(
         service
             .read_registered_computer(&auth)
@@ -426,8 +433,43 @@ async fn managed_worker_info_reports_configured_idle_timeout_seconds() {
 
 #[tokio::test]
 async fn background_maintenance_cannot_wake_a_manually_stopped_worker() {
+    let (service, mut record) = managed_service_with_runtime().await;
+    record.desired = Desired::ManualStop;
+    service
+        .store
+        .write_managed_worker(&record, record.generation, Write::Checkpoint)
+        .await
+        .unwrap();
+    service
+        .wake_for_managed_dispatch("owner", &record.node_id)
+        .await
+        .unwrap();
+    let error = service
+        .acquire_managed_dispatch("owner", &record.node_id)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.is_code(ErrorCode::ServiceUnavailable));
+    let actor = Actor::regular("owner").with_user_type(UserType::Max);
+    let error = service
+        .acquire_managed_worker(&actor, &record.node_id)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.is_code(ErrorCode::ServiceUnavailable));
+    let unchanged = service
+        .store
+        .managed_worker("owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(unchanged.desired == Desired::ManualStop);
+    assert_eq!(unchanged.generation, record.generation);
+}
+
+async fn managed_service_with_runtime() -> (AgentNodeService, ManagedWorkerRecord) {
     use std::sync::atomic::Ordering;
-    let (service, mut record) = seeded_service().await;
+    let (service, record) = seeded_service().await;
     let auth = Arc::new(ManagedAuth::default());
     auth.0.store(true, Ordering::SeqCst);
     service
@@ -446,24 +488,65 @@ async fn background_maintenance_cannot_wake_a_manually_stopped_worker() {
             None,
         )
         .unwrap();
-    record.desired = Desired::ManualStop;
+
+    (service, record)
+}
+
+#[tokio::test]
+async fn idle_sleep_requires_a_live_worker_acknowledgement() {
+    use agent_protocol::RegistrationAdmission;
+    let (service, mut record) = managed_service_with_runtime().await;
+    let (auth, _) = register_managed_worker(&service, &record).await;
+    record.desired = Desired::Running;
     service
         .store
         .write_managed_worker(&record, record.generation, Write::Checkpoint)
         .await
         .unwrap();
-    let error = service
-        .acquire_managed_dispatch("owner", &record.node_id)
+    let generation = record.generation;
+    update_intent(&mut record, Action::Sleep).unwrap();
+    record.desired = Desired::IdleSleep;
+    record.step = Step::Stop;
+    assert!(service
+        .suspend_managed_worker_with_admission(&record, generation)
         .await
-        .err()
+        .is_err());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    service
+        .mark_registration_published(
+            &auth,
+            Arc::new(|| Box::pin(async {})),
+            Arc::new(move |action| {
+                tx.send(action).unwrap();
+                Box::pin(async move {
+                    if matches!(action, RegistrationAdmission::SleepManaged { .. }) {
+                        return Err(TalosError::new(ErrorCode::Timeout, "No acknowledgement."));
+                    }
+                    Ok(())
+                })
+            }),
+        )
+        .await
         .unwrap();
-    assert!(error.is_code(ErrorCode::ServiceUnavailable));
+    assert!(service
+        .suspend_managed_worker_with_admission(&record, generation)
+        .await
+        .is_err());
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        RegistrationAdmission::SleepManaged { .. }
+    ));
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        RegistrationAdmission::Unblock
+    ));
     let unchanged = service
         .store
         .managed_worker("owner")
         .await
         .unwrap()
         .unwrap();
-    assert!(unchanged.desired == Desired::ManualStop);
-    assert_eq!(unchanged.generation, record.generation);
+    assert!(unchanged.desired == Desired::Running);
+    assert_eq!(unchanged.generation, generation);
+    service.authenticate_lease(&auth).await.unwrap();
 }

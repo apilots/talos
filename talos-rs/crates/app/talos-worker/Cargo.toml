@@ -18,6 +18,7 @@ acp-claude = ["acp-provisioning", "dep:talos-agent-provider-claude"]
 test-support = []
 
 [dependencies]
+talos-worker-files.workspace = true
 talos-run-control.workspace = true
 subtle = "2.6"
 tonic.workspace = true
@@ -76,6 +77,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+talos-store = { workspace = true, features = ["test-support"] }
 talos-agent = { workspace = true, features = ["test-support"] }
 talos-agent-provider-acp.workspace = true
 flate2 = "1"

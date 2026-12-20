@@ -5,7 +5,7 @@ import type { AppProtocol } from "@talos/sdk-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentEditorDialog } from "./AgentEditorDialog";
 
-const api = vi.hoisted(() => ({ agents: { create: vi.fn(), update: vi.fn() }, agentProviders: { list: vi.fn() }, workspaceDocs: { get: vi.fn(), put: vi.fn() } }));
+const api = vi.hoisted(() => ({ files: { upload: vi.fn(), content: vi.fn() }, agents: { create: vi.fn(), update: vi.fn() }, agentProviders: { list: vi.fn() }, workspaceDocs: { get: vi.fn(), put: vi.fn() } }));
 const getClient = vi.hoisted(() => vi.fn(() => api));
 const models = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: getClient }));
@@ -17,7 +17,7 @@ vi.mock("../computers/hooks", () => ({
 vi.mock("../chat", () => ({ useModelsQuery: models.query }));
 vi.mock("../chat/api", () => ({ generateSessionId: () => "new-agent" }));
 
-vi.mock("./AgentAvatar", () => ({ AgentAvatar: () => null }));
+
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   api.agentProviders.list.mockResolvedValue({ data: [
@@ -171,4 +171,20 @@ it("keeps the confirmed management revision and draft when identity saving fails
   expect(getClient).toHaveBeenCalledWith({ service: "server" });
   expect(getClient).toHaveBeenCalledWith({ nodeId: "worker" });
   cache.clear();
+});
+
+it("uploads and reads a new agent's avatar on its Computer before a session exists", async () => {
+  api.files.upload.mockResolvedValue({ file: { fileId: "avatar" } });
+  api.files.content.mockRejectedValue(new Error("offline"));
+  render(<QueryClientProvider client={new QueryClient()}><AgentEditorDialog initialNodeId="worker" onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Choose avatar" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Upload" }));
+  getClient.mockClear();
+  fireEvent.change(screen.getByLabelText("Drop image or browse", { selector: "input" }), {
+    target: { files: [new File(["image"], "avatar.png", { type: "image/png" })] },
+  });
+  await waitFor(() => expect(api.files.content).toHaveBeenCalledWith({ fileId: "avatar" }));
+  expect(getClient).toHaveBeenNthCalledWith(1, { service: "files", nodeId: "worker" });
+  expect(getClient).toHaveBeenNthCalledWith(2, { service: "files", nodeId: "worker" });
+  expect(api.files.content).toHaveBeenCalledTimes(1);
 });

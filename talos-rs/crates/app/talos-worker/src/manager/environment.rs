@@ -1,9 +1,11 @@
 //! Protocol adaptation for Worker-owned management APIs.
 use super::*;
+mod managed_files;
 use agent_protocol::{
     AgentFuture, WorkerEnvironment, WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared,
     WorkerPluginUpdate,
 };
+pub(super) use managed_files::Uploads;
 use talos_types::*;
 
 macro_rules! plugin_environment_method {
@@ -32,7 +34,130 @@ macro_rules! plugin_environment_method {
         }
     };
 }
+use agent_protocol::managed_files::*;
 impl WorkerEnvironment for Manager {
+    fn upload_file_stream(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileUploadRequest,
+        body: FileByteStream,
+    ) -> AgentFuture<'_, TalosResult<talos_types::FileUploadResponse>> {
+        Box::pin(async move { self.files()?.upload(&actor(&context)?, request, body).await })
+    }
+
+    fn read_file_content(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::FileReadRequest,
+        max_bytes: u64,
+    ) -> AgentFuture<'_, TalosResult<FileContent>> {
+        Box::pin(async move {
+            self.files()?
+                .read_content(&actor(&context)?, request, max_bytes)
+                .await
+        })
+    }
+
+    fn list_files(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: ManagedFileQuery,
+    ) -> AgentFuture<'_, TalosResult<FileListResponse>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+            let files = self.files()?;
+            files.list(&actor, params.request).await
+        })
+    }
+    fn read_file(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: FileReadRequest,
+    ) -> AgentFuture<'_, TalosResult<FileInfo>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+            let files = self.files()?;
+            Ok(files.read(&actor, params).await?.file)
+        })
+    }
+    fn update_file(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: FileUpdateRequest,
+    ) -> AgentFuture<'_, TalosResult<FileInfo>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+            let files = self.files()?;
+            Ok(files.update(&actor, params).await?.file)
+        })
+    }
+    fn delete_file(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: FileDeleteRequest,
+    ) -> AgentFuture<'_, TalosResult<FileDeleteResponse>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+            let files = self.files()?;
+            files.delete(&actor, params).await
+        })
+    }
+    fn check_project_files(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: ManagedFileProject,
+    ) -> AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            let _ = actor(&context)?;
+            let files = self.files()?;
+            files.ensure_project_has_no_files(&params.project_id).await
+        })
+    }
+    fn read_file_range(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: ManagedFileRange,
+    ) -> AgentFuture<'_, TalosResult<ManagedFileBytes>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+            let files = self.files()?;
+            managed_files::read(files, &actor, params).await
+        })
+    }
+    fn begin_file_upload(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: FileUploadRequest,
+    ) -> AgentFuture<'_, TalosResult<ManagedFileTicket>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+            let files = self.files()?;
+            self.uploads.begin(files.clone(), actor, params)
+        })
+    }
+    fn write_file_chunk(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: ManagedFileChunk,
+    ) -> AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+
+            self.uploads.write(&actor, params).await
+        })
+    }
+    fn finish_file_upload(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: ManagedFileFinish,
+    ) -> AgentFuture<'_, TalosResult<ManagedFileFinished>> {
+        Box::pin(async move {
+            let actor = actor(&context)?;
+
+            self.uploads.finish(&actor, params).await
+        })
+    }
+
     fn session_activity(
         &self,
         context: WorkerEnvironmentContext,
@@ -74,12 +199,6 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            let home = self
-                .config
-                .read()
-                .expect("Worker config lock")
-                .talos_paths()
-                .talos_home;
             Ok(AgentProviderListResponse {
                 data: [
                     AgentProviderKind::Kernel,
@@ -90,8 +209,12 @@ impl WorkerEnvironment for Manager {
                 ]
                 .into_iter()
                 .map(|provider_kind| {
-                    let unavailable_reason =
-                        crate::definitions::unavailable_reason(&home, provider_kind);
+                    // Server-only environments expose the kernel catalog without Agent management.
+                    let unavailable_reason = match &self.definitions {
+                        Some(agents) => agents.unavailable_reason(provider_kind),
+                        None if provider_kind == AgentProviderKind::Kernel => None,
+                        None => Some(AgentProviderUnavailableReason::NotBundled),
+                    };
                     AgentProviderAvailability {
                         provider_kind,
                         available: unavailable_reason.is_none(),
@@ -331,6 +454,7 @@ impl WorkerEnvironment for Manager {
                         agent_protocol::ModelListParams {
                             agent_id: None,
                             provider_kind: Some(*provider_kind),
+                            refresh: false,
                         },
                     )
                     .await?;
@@ -505,14 +629,14 @@ impl WorkerEnvironment for Manager {
                                 "Agent definitions unavailable",
                             )
                         })?
-                        .provider_models(&context, kind)
+                        .provider_models(&context, kind, params.refresh)
                         .await;
                 }
             }
             if let (Some(id), Some(agents)) = (params.agent_id, &self.definitions) {
                 let harness = agents.catalog_harness(&id)?;
                 if let Some(catalog) = harness
-                    .model_catalog(agents.workspace(&context, &id)?)
+                    .model_catalog(agents.workspace(&context, &id)?, params.refresh)
                     .await?
                 {
                     return Ok(catalog);

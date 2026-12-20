@@ -99,16 +99,10 @@ pub struct AppServerClient {
 }
 
 #[derive(Clone)]
-enum ProductHttpScope {
-    Computer(String),
-    SourcePeer(String),
-}
-
-#[derive(Clone)]
 struct ProductHttpTransport {
     client: reqwest::Client,
     origin: reqwest::Url,
-    scope: ProductHttpScope,
+    computer_id: String,
     access_token: String,
     tasks: Arc<std::sync::Mutex<HashMap<String, tokio::task::JoinHandle<()>>>>,
 }

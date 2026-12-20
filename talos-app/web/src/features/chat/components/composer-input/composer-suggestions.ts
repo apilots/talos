@@ -17,6 +17,16 @@ interface ComposerSkillSuggestion {
 
 export type ComposerSuggestion = ComposerCommandSuggestion | ComposerSkillSuggestion;
 
+export function exactNativeLocalCommand(
+  suggestions: readonly ComposerSuggestion[],
+  query: string,
+): ComposerCommandSuggestion | undefined {
+  const name = query.toLowerCase();
+  return suggestions.find((item): item is ComposerCommandSuggestion =>
+    item.type === "command" && item.id !== "compact" && item.id === name,
+  );
+}
+
 export function availableComposerCommands({
   hasModels,
   hasSessionCommands,

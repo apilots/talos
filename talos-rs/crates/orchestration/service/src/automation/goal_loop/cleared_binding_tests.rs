@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
     for admitted_work in [false, true] {
-        let (service, store, journal) = fixture_with_worker().await;
+        let (service, store) = fixture().await;
         let db = store.automation_store();
         let definition = goal("bound-goal", "alice", GoalStatus::Active);
         let origin = AutomationTurnOrigin::Goal {
@@ -27,7 +27,6 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
         let (identity, commit) = admitted(
             &service,
             &store,
-            &journal,
             admitted_work.then_some(origin.clone()),
             input,
         )
@@ -35,33 +34,20 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
         if !admitted_work {
             db.create_goal(&definition, Some(&identity)).await.unwrap();
         }
-        service
-            .execute_automation(
-                &Actor::regular("alice"),
-                AutomationRequest {
-                    session_id: "alice".into(),
-                    action: AutomationAction::Goal {
-                        action: GoalAction::Clear {
-                            goal_id: definition.id.clone(),
-                        },
-                    },
+        execute_as_alice(
+            &service,
+            AutomationAction::Goal {
+                action: GoalAction::Clear {
+                    goal_id: definition.id.clone(),
                 },
-            )
-            .await
-            .unwrap();
+            },
+        )
+        .await;
         assert!(db.snapshot("alice").await.unwrap().goal.is_none());
         let result = service
-            .execute_automation_model(AutomationModelRequest {
-                caller: AgentCaller {
-                    session_id: "alice".into(),
-                    turn_id: identity.turn_id.clone(),
-                    agent_id: store
-                        .get_session_record("alice")
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .agent_id,
-                },
+            .automation_worker()
+            .model(AutomationModelRequest {
+                caller: caller(&store, &identity).await,
                 call_id: "resumed-binding-read".into(),
                 action: AutomationAction::Goal {
                     action: GoalAction::Read {},
@@ -79,24 +65,21 @@ async fn cleared_goal_read_retains_exact_registration_or_work_binding() {
             admitted_work.then_some(identity.turn_id.clone())
         );
         // A real registration remains a receipt after the user clears it.
-        let event = normal_end(&service, &store, &journal, identity, commit).await;
-        service
-            .turns
-            .automation_service()
-            .unwrap()
-            .settle(
-                &store.get_session_record("alice").await.unwrap().unwrap(),
-                &event,
-                None,
-            )
-            .await
-            .unwrap();
+        let event = normal_end(&store, identity, commit).await;
+        assert_eq!(
+            service
+                .automation_worker()
+                .settle(&event, None)
+                .await
+                .unwrap(),
+            None
+        );
     }
 }
 
 #[tokio::test]
 async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registration() {
-    let (service, store, journal) = fixture_with_worker().await;
+    let (service, store) = fixture().await;
     let input = AgentUserInput {
         content: vec![
             AgentUserContent::Text {
@@ -108,7 +91,7 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
             },
         ],
     };
-    let (identity, commit) = admitted(&service, &store, &journal, None, input).await;
+    let (identity, commit) = admitted(&service, &store, None, input).await;
     let waiting = crate::test_support::canonical_event(
         identity,
         commit.events.last().unwrap().event.sequence + 1,
@@ -118,32 +101,41 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
             prompt: "Which repository should the Goal use?".into(),
         }),
     );
-    service
-        .turns
-        .automation_service()
-        .unwrap()
-        .settle(
-            &store.get_session_record("alice").await.unwrap().unwrap(),
-            &waiting,
-            None,
-        )
-        .await
-        .unwrap();
+    crate::test_worker::seed_worker_events(
+        (service.access.coordinator(), &service.test_worker),
+        service.sessions.as_ref(),
+        &store,
+        &store.journal,
+        vec![waiting.clone()],
+        Some(talos_agent_api::AgentContinuationRef {
+            opaque_id: "clarification".into(),
+        }),
+    )
+    .await;
+    assert_eq!(
+        service
+            .automation_worker()
+            .settle(&waiting, None)
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 #[tokio::test]
 async fn successful_loop_registration_is_not_missing_after_completion_or_clear() {
     for clear_before_completion in [false, true] {
-        let (service, store, journal) = fixture_with_worker().await;
+        let (service, store) = fixture().await;
         let session = store.get_session_record("alice").await.unwrap().unwrap();
-        let automation = service.turns.automation_service().unwrap();
+        let automation = service.automation_worker();
         let input = automation
-            .skill_input(&session, AutomationMode::Loop, "Check CI".into())
+            .skill_input(&session.id, AutomationMode::Loop, "Check CI".into())
             .await
             .unwrap();
-        let (identity, commit) = admitted(&service, &store, &journal, None, input).await;
+        let (identity, commit) = admitted(&service, &store, None, input).await;
         let created = service
-            .execute_automation_model(AutomationModelRequest {
+            .automation_worker()
+            .model(AutomationModelRequest {
                 caller: AgentCaller {
                     session_id: session.id.clone(),
                     turn_id: identity.turn_id.clone(),
@@ -169,18 +161,13 @@ async fn successful_loop_registration_is_not_missing_after_completion_or_clear()
             .unwrap()
             .is_none());
         if clear_before_completion {
-            service
-                .execute_automation(
-                    &Actor::regular("alice"),
-                    AutomationRequest {
-                        session_id: session.id.clone(),
-                        action: AutomationAction::Loop {
-                            action: LoopAction::Clear { loop_id },
-                        },
-                    },
-                )
-                .await
-                .unwrap();
+            execute_as_alice(
+                &service,
+                AutomationAction::Loop {
+                    action: LoopAction::Clear { loop_id },
+                },
+            )
+            .await;
             assert!(store
                 .automation_store()
                 .snapshot(&session.id)
@@ -189,7 +176,7 @@ async fn successful_loop_registration_is_not_missing_after_completion_or_clear()
                 .loops
                 .is_empty());
         }
-        let event = normal_end(&service, &store, &journal, identity, commit).await;
-        automation.settle(&session, &event, None).await.unwrap();
+        let event = normal_end(&store, identity, commit).await;
+        assert_eq!(automation.settle(&event, None).await.unwrap(), None);
     }
 }

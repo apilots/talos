@@ -9,6 +9,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   ChatComposer,
+  isModelNotConfigured,
   SessionClearConfirmationDialog,
   UserActionDock,
   useChatSession,
@@ -90,10 +91,13 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     if (isTaloSession || agentRef) return;
     if (session?.nodeId) selectComputer(scope, session.nodeId);
   }, [isTaloSession, session?.nodeId, sessionId, scope, selectComputer, agentRef]);
-  const { data: modelCatalog, refetch: refreshModels, isError: catalogError } = useModelsQuery(
+  const catalog = useModelsQuery(
     agentRef?.nodeId ?? session?.nodeId ?? reservedTalo?.nodeId ?? "",
     agentRef?.agentId ?? session?.agentId ?? undefined,
   );
+  const { data: modelCatalog, refetch: refreshModels, isError: catalogError } = catalog;
+  const modelSetupRequired = reservedTalo && isModelNotConfigured(catalog.error);
+  const waitingForModel = Boolean(reservedTalo && (catalog.isPending || modelSetupRequired));
   const computerOffline = computer?.status !== "disabled" &&
     (computerError ? isServiceUnavailable(computerError) : computer?.available === false);
   const stageOfflineAttachments = Boolean(!canSend && isDesktopRuntime() && session?.sessionKind === "standard" &&
@@ -138,8 +142,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   const submitUserAction = useSubmitUserActionMutation(sessionId);
   const sessionHistoryError = sessionHistoryQuery.error;
   const shouldShowMessageList =
-    firstTaloTurn || blocks.length > 0 ||
-    (sessionHistoryQuery.isSuccess && !sessionHistoryError);
+    blocks.length > 0 || (!waitingForModel && (firstTaloTurn || (sessionHistoryQuery.isSuccess && !sessionHistoryError)));
   const autoScroll = useChatSessionAutoScroll({
     blocks,
     isStreaming,
@@ -214,7 +217,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           renderTurnActions={!agentRef && session?.sessionKind === "standard" && session.modelSelection?.agentOptions == null
             ? (turnId, standalone) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} standalone={standalone} />
             : undefined}
-          canRetryResponse={canRetryResponse}
+          canRetryResponse={canRetryResponse && !waitingForModel}
           contentRef={autoScroll.contentRef}
           endRef={autoScroll.endRef}
           isCancelling={isCancelling}
@@ -282,6 +285,9 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}
+            nativeSlashPassthrough={native}
+            submitDisabled={waitingForModel}
+            modelSetupRequired={modelSetupRequired}
             placeholder={composerPlaceholder}
           />
         </div>

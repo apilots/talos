@@ -24,10 +24,8 @@ fn uploading(file_id: &str, owner_user_id: &str, project_id: Option<&str>, at: i
         file_id: file_id.to_string(),
         owner_user_id: owner_user_id.to_string(),
         project_id: project_id.map(str::to_string),
-        location: crate::file::FileLocation::Local {
-            storage_id: "local".to_string(),
-            object_key: format!("files/{file_id}/content.pdf"),
-        },
+        storage_id: "local".to_string(),
+        object_key: format!("files/{file_id}/content.pdf"),
         original_filename: format!("{file_id}.pdf"),
         mime_type: None,
         size_bytes: None,
@@ -131,6 +129,7 @@ async fn file_list_applies_project_and_all_tag_filters() {
     let actual = store
         .list_files_for_owner(FileListQuery {
             session_id: None,
+            session_file_ids: None,
             owner_user_id: "user-1".to_string(),
             scope: Some(FileScope::Project {
                 project_id: "project-1".to_string(),
@@ -154,6 +153,7 @@ async fn file_list_cursor_is_stable_for_equal_timestamps() {
     let first_page = store
         .list_files_for_owner(FileListQuery {
             session_id: None,
+            session_file_ids: None,
             owner_user_id: "user-1".to_string(),
             scope: None,
             tags: Vec::new(),
@@ -165,6 +165,7 @@ async fn file_list_cursor_is_stable_for_equal_timestamps() {
     let second_page = store
         .list_files_for_owner(FileListQuery {
             session_id: None,
+            session_file_ids: None,
             owner_user_id: "user-1".to_string(),
             scope: None,
             tags: Vec::new(),
@@ -242,10 +243,7 @@ async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
     let store = store().await;
     let first = uploading("file-a", "user-1", Some("project-1"), 100);
     let mut second = uploading("file-b", "user-2", Some("project-1"), 200);
-    second.location = crate::file::FileLocation::Local {
-        storage_id: "archive".to_string(),
-        object_key: second.local_location().unwrap().1.to_owned(),
-    };
+    second.storage_id = "archive".to_string();
     store.create_file(first.clone()).await.unwrap();
     store.create_file(second.clone()).await.unwrap();
 
@@ -272,4 +270,40 @@ async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
             BTreeSet::from(["archive".to_string(), "local".to_string()]),
         )
     );
+}
+
+#[tokio::test]
+async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("files.sqlite");
+    let open = || async {
+        DatabaseFileStore::standalone(
+            talos_storage::SqliteStorage::new(db.to_str().unwrap())
+                .await
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+    };
+    let store = open().await;
+    let old = make_ready(&store, uploading("old", "user", Some("project"), 1)).await;
+    make_ready(&store, uploading("new", "user", Some("project"), 2)).await;
+    make_ready(&store, uploading("other", "other", Some("project"), 3)).await;
+    drop(store);
+    let records = open()
+        .await
+        .list_files_for_owner(FileListQuery {
+            session_id: Some("session".into()),
+            session_file_ids: Some(["old".into(), "other".into()].into_iter().collect()),
+            owner_user_id: "user".into(),
+            scope: Some(FileScope::Project {
+                project_id: "project".into(),
+            }),
+            tags: Vec::new(),
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .unwrap();
+    assert_eq!(records, vec![old]);
 }

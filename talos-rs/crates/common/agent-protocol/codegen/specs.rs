@@ -2,7 +2,6 @@
 pub fn enum_domain(name: &str) -> Option<String> {
     let path = match name {
         // Resource transfers use this prost enum directly.
-        "ToolFilePurpose" => return None,
         "AutomationGoalStatus" => "talos_types::GoalStatus",
         "AutomationGoalPauseReason" => "talos_types::GoalPauseReason",
         "AutomationLoopStatus" => "talos_types::LoopStatus",
@@ -43,7 +42,8 @@ pub fn enum_domain(name: &str) -> Option<String> {
         "TaskStatus" => "talos_types::TalosToolTaskStatus",
         "ConnectionMode" => "talos_types::TalosConnectionMode",
         "AgentCommandKind" => "talos_types::IdempotentCommand",
-        "AgentRunIntent" => "crate::AgentRunIntent",
+        // RunParams.admission also carries a retry source. Decode the oneof together.
+        "AgentRunIntent" => return None,
         "BashOutputCaptureStatus" => "talos_types::talos::BashOutputCaptureStatus",
         _ => return Some(format!("talos_types::{name}")),
     };
@@ -318,6 +318,22 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
 #[rustfmt::skip]
 pub const STRUCT_SPECS: &[StructSpec] = &[
     // Skills
+    StructSpec::new("ChildSession", "crate::ChildSession", HARNESS_INV, false, true).rules(&[("model_selection", FieldRule::Expr {
+        enc: "value.model_selection.map(crate::harness_pb::encode_model_selection)",
+        dec: "value.model_selection.map(|selection| crate::harness_pb::decode_model_selection(Some(selection))).transpose()?",
+    })]),
+    StructSpec::new("SubagentPage", "talos_types::SessionSubagentsRequest", HARNESS_INV, true, true).rules(&[("limit", FieldRule::OptTryInto)]),
+    StructSpec::new("SubagentPageResult", "crate::ChildPage", HARNESS_INV, false, true),
+    StructSpec::new("PublicSubagentPage", "talos_types::SessionSubagentsResponse", HARNESS_INV, false, true),
+    StructSpec::new("SessionSubagent", "talos_types::SessionSubagent", HARNESS_INV, false, true).rules(&[("model_selection", FieldRule::Expr {
+        enc: "Some(crate::harness_pb::encode_model_selection(value.model_selection))",
+        dec: "crate::harness_pb::decode_model_selection(value.model_selection)?",
+    })]),
+    StructSpec::new("QueueInput", "talos_types::AgentUserInput", HARNESS_INV, false, true),
+    StructSpec::new("QueuedMessage", "talos_types::QueuedMessage", HARNESS_INV, false, true),
+    StructSpec::new("MessageQueue", "talos_types::MessageQueue", HARNESS_INV, false, true),
+    StructSpec::new("StartTurnResponse", "talos_types::StartTurnResponse", HARNESS_INV, false, true),
+    StructSpec::new("QueueReply", "crate::QueueReply", HARNESS_INV, false, true).rules(&[("started", FieldRule::Opt)]),
     StructSpec::new("SkillsListParams", "talos_types::SkillsListRequest", ENV_INV, true, true).extra(&[("node_id", "None")]),
     StructSpec::new("SkillsRefreshParams", "talos_types::SkillsRefreshRequest", ENV_INV, true, true).extra(&[("node_id", "None")]),
     StructSpec::new("SkillsSuggestParams", "talos_types::SkillsSuggestRequest", ENV_INV, true, true).extra(&[("node_id", "None")]).rules(&[("limit", FieldRule::OptTryInto)]),
@@ -348,7 +364,13 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("ListNodesRequest", "crate::ListNodesRequest", NODE_REQ_INV, false, false).named("node_list_request").rules(&[("owner_only", FieldRule::Skip)]),
     StructSpec::new("UpdateNodeRequest", "crate::UpdateNodeRequest", NODE_REQ_INV, false, true).named("node_update_request"),
     // Automation (automation_pb.rs / facts.rs)
-    StructSpec::new("AutomationModelParams", "talos_types::AutomationModelRequest", AUTO_INV, true, true).checks(Some("crate::automation_pb::validate_identity"), Some("crate::automation_pb::validate_identity")),
+    StructSpec::new("AutomationImport", "crate::AutomationImport", AUTO_INV, false, true),
+    StructSpec::new("ImportedLoop", "crate::ImportedLoop", AUTO_INV, false, true),
+    StructSpec::new("ImportedOrigin", "crate::ImportedOrigin", AUTO_INV, false, true).rules(&[("loop_decision", FieldRule::Opt)]),
+    StructSpec::new("WorkerAutomationCommand", "crate::WorkerAutomationCommand", AUTO_INV, false, true),
+    StructSpec::new("WorkerAutomationReply", "crate::WorkerAutomationReply", AUTO_INV, false, true).rules(&[("result", FieldRule::Opt),("list", FieldRule::Opt)]),
+    StructSpec::new("AutomationListRequest", "talos_types::AutomationListRequest", AUTO_INV, false, true),
+    StructSpec::new("AutomationListResponse", "talos_types::AutomationListResponse", AUTO_INV, false, true),
     StructSpec::new("AutomationGoal", "talos_types::SessionGoal", AUTO_INV, false, true).checks(None, Some("crate::automation_pb::facts::validate_goal")),
     StructSpec::new("AutomationLoop", "talos_types::SessionLoop", AUTO_INV, false, true).checks(None, Some("crate::automation_pb::facts::validate_loop")),
     StructSpec::new("AutomationSessionSnapshot", "talos_types::SessionAutomationSnapshot", AUTO_INV, false, true).named("automation_snapshot").rules(&[("goal", FieldRule::Opt)]).checks(None, Some("crate::automation_pb::facts::validate_snapshot")),
@@ -450,7 +472,16 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("WorkspaceInfo", "talos_types::WorkspaceInfoResponse", ENV_INV, true, true).checks(None, Some("crate::environment_pb::validate_workspace")),
     StructSpec::new("AgentConfigChoice", "talos_types::AgentConfigChoice", ENV_INV, false, true),
     StructSpec::new("AgentConfigOption", "talos_types::AgentConfigOption", ENV_INV, false, true),
-    StructSpec::new("ModelCatalog", "talos_types::ModelListResponse", ENV_INV, true, true).rules(&[("agent_capabilities", FieldRule::Opt)]),
+    StructSpec::new("ModelCatalog", "talos_types::ModelListResponse", ENV_INV, true, true).rules(&[
+        ("agent_capabilities", FieldRule::Opt),
+        ("account_status", FieldRule::OptExt {
+            enc: "encode_agent_account_status_infallible",
+            dec: "decode_agent_account_status",
+            enc_fallible: false,
+            dec_fallible: true,
+            dec_takes_option: false,
+        }),
+    ]),
     StructSpec::new("DirectoryReadParams", "talos_types::FsDirectoryReadRequest", ENV_INV, true, true).extra(&[("wake_if_sleeping", "None"), ("node_id", "None")]).rules(&[("path", FieldRule::OptPath)]),
     StructSpec::new("DirectoryCreateParams", "talos_types::FsDirectoryCreateRequest", ENV_INV, true, true).extra(&[("node_id", "None")]).rules(&[("parent", FieldRule::Path)]),
     StructSpec::new("DirectoryEntry", "talos_types::FsDirectoryEntry", ENV_INV, true, true).rules(&[("path", FieldRule::Path)]),
@@ -481,12 +512,22 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("WorktreeResult", "talos_types::WorktreeResult", ENV_INV, true, true).rules(&[("binding", FieldRule::Opt)]),
     // Resources (resources_pb.rs)
     StructSpec::new("AgentCaller", "talos_types::AgentCaller", "crate::resources_pb::invalid", false, true).checks(None, Some("crate::resources_pb::validate_caller")),
-    StructSpec::new("SpawnSubagentParams", "talos_types::SpawnSubagentRequest", "crate::resources_pb::invalid", false, true).rules(&[("model_selection", FieldRule::Opt)]),
-    StructSpec::new("SendSubagentMessageParams", "talos_types::SendSubagentMessageRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("WaitSubagentParams", "talos_types::WaitSubagentRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("InterruptSubagentParams", "talos_types::InterruptSubagentRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("FollowUpSubagentParams", "talos_types::FollowUpSubagentRequest", "crate::resources_pb::invalid", false, true).rules(SUBAGENT_TARGET),
-    StructSpec::new("ListSubagentsParams", "talos_types::ListSubagentsRequest", "crate::resources_pb::invalid", false, true),
+    // Managed files
+    StructSpec::new("ManagedFileQuery", "crate::managed_files::ManagedFileQuery", ENV_INV, true, true),
+    StructSpec::new("ManagedFileList", "talos_types::FileListRequest", ENV_INV, true, true).rules(&[("tags", FieldRule::Expr { enc: "value.tags.map(|values| pb::ManagedFileTags { values })", dec: "value.tags.map(|tags| tags.values)" }), ("scope", FieldRule::Opt)]),
+    StructSpec::new("ManagedFilePage", "talos_types::FileListResponse", ENV_INV, true, true),
+    StructSpec::new("ManagedFileRead", "talos_types::FileReadRequest", ENV_INV, true, true),
+    StructSpec::new("ManagedFileUpdate", "talos_types::FileUpdateRequest", ENV_INV, true, true).rules(&[("tags", FieldRule::Expr { enc: "value.tags.map(|values| pb::ManagedFileTags { values })", dec: "value.tags.map(|tags| tags.values)" }), ("metadata", FieldRule::Expr { enc: "value.metadata.map(|values| pb::ManagedFileMetadata { values: values.into_iter().collect() })", dec: "value.metadata.map(|metadata| metadata.values.into_iter().collect())" })]),
+    StructSpec::new("ManagedFileDelete", "talos_types::FileDeleteRequest", ENV_INV, true, true),
+    StructSpec::new("ManagedFileDeleted", "talos_types::FileDeleteResponse", ENV_INV, true, true),
+    StructSpec::new("ManagedFileUpload", "talos_types::FileUploadRequest", ENV_INV, true, true),
+    StructSpec::new("ManagedFileRange", "crate::managed_files::ManagedFileRange", ENV_INV, true, true),
+    StructSpec::new("ManagedFileBytes", "crate::managed_files::ManagedFileBytes", ENV_INV, true, true).rules(&[("data", FieldRule::Bytes)]),
+    StructSpec::new("ManagedFileTicket", "crate::managed_files::ManagedFileTicket", ENV_INV, true, true),
+    StructSpec::new("ManagedFileChunk", "crate::managed_files::ManagedFileChunk", ENV_INV, true, true).rules(&[("data", FieldRule::Bytes)]),
+    StructSpec::new("ManagedFileFinish", "crate::managed_files::ManagedFileFinish", ENV_INV, true, true),
+    StructSpec::new("ManagedFileFinished", "crate::managed_files::ManagedFileFinished", ENV_INV, true, true).rules(&[("file", FieldRule::Opt)]),
+    StructSpec::new("ManagedFileProject", "crate::managed_files::ManagedFileProject", ENV_INV, true, true),
     StructSpec::new("ToolFileInfo", "talos_types::FileInfo", "crate::resources_pb::invalid", true, true).checks(None, Some("crate::resources_pb::validate_tool_file")),
     // Dream & ExecutionState & Memory
     StructSpec::new("AgentSessionEventsPage", "crate::AgentSessionEventsResult", REPLAY_INV, true, true).rules(&[("active_turn", FieldRule::Opt)]).checks(None, Some("crate::execution_events_pb::validate_page")),
@@ -556,8 +597,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
 ];
 
 #[rustfmt::skip]
-const SUBAGENT_TARGET: &[(&str, FieldRule)] = &[("target", FieldRule::Expr { enc: "crate::resources_pb::encode_target(value.target)", dec: "crate::resources_pb::decode_target(value.target)?" })];
-#[rustfmt::skip]
 const INSTALLED_PLUGIN: VariantShape = VariantShape::Struct { rename: None, rules: &[("install_id", FieldRule::Newtype("talos_types::PluginInstallId")), ("installed_path", FieldRule::Path)] };
 #[rustfmt::skip]
 const BROWSER_REV: VariantShape = VariantShape::Struct { rename: None, rules: &[("expected_revision", FieldRule::Checked("crate::environment_browser_pb::checked"))] };
@@ -587,6 +626,17 @@ pub const ONEOF_SPECS: &[OneofSpec] = &[
         ("forward", VariantShape::Struct { rename: None, rules: &[] }),
     ]),
 
+    OneofSpec::harness("queued_message_source", "QueuedMessageSource", "talos_types::QueuedMessageSource", &[
+        ("loop_task", VariantShape::Struct { rename: Some("Loop"), rules: &[] }),
+    ]),
+    OneofSpec::harness("worker_automation_action", "WorkerAutomationAction", "crate::WorkerAutomationAction", &[]),
+    OneofSpec::harness("automation_list_entry", "AutomationListEntry", "talos_types::AutomationListEntry", &[("goal",VariantShape::Named("goal")), ("loop_task",VariantShape::RenamedNamed("Loop","loop_task"))]),
+    OneofSpec::harness("queue_command", "QueueCommand", "crate::QueueCommand", &[
+        ("update", VariantShape::Struct { rename: None, rules: &[] }),
+        ("reorder", VariantShape::Struct { rename: None, rules: &[] }),
+        ("start", VariantShape::Struct { rename: None, rules: &[] }),
+        ("steer", VariantShape::Struct { rename: None, rules: &[("command", FieldRule::Opt)] }),
+    ]),
     OneofSpec { fn_stem: "session_activity_result", pb_msg: "SessionActivityResult", domain_ty: "talos_types::SessionActivityResponse", invalid_fn: ENV_INV, enc_fallible: true, dec_fallible: true,
         variants: &[("cancel_work", VariantShape::Named("item")), ("account_status", VariantShape::Named("status"))], post_decode: None },
     OneofSpec::harness("agent_config_value", "AgentConfigValue", "talos_types::AgentConfigValue", &[]),

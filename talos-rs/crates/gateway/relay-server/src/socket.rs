@@ -28,11 +28,8 @@ impl RelayServer {
             .map_err(|error| {
                 TalosError::internal_with_source("Read product relay authentication.", error)
             })?;
-        let HostToRelay::Hello {
-            version: _,
-            auth,
-            host_id,
-        } = decode(hello)?.ok_or_else(|| invalid("Product relay authentication is required."))?
+        let HostToRelay::Hello { auth, .. } =
+            decode(hello)?.ok_or_else(|| invalid("Product relay authentication is required."))?
         else {
             return Err(invalid("Product relay authentication is required."));
         };
@@ -42,7 +39,7 @@ impl RelayServer {
         self.require_personal(&Actor::regular(owner), &auth.node_id)
             .await?;
         let lifetime = self.inner.nodes.lease_cancellation(&auth).await?;
-        let (connection, receivers) = Connection::new(auth, host_id);
+        let (connection, receivers) = Connection::new(auth);
         let previous = self
             .inner
             .connections

@@ -351,104 +351,6 @@ async fn lease_revocation_fails_pending_delivery_without_replacing_worker_public
 }
 
 #[tokio::test]
-async fn source_peer_alias_is_account_scoped_and_duplicate_live_hosts_are_rejected() {
-    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
-    let _first = fixture.host().await;
-    assert_eq!(
-        fixture
-            .relay
-            .resolve_source_peer(&fixture.owner, "host")
-            .await
-            .unwrap(),
-        fixture.auth.node_id
-    );
-    assert!(fixture
-        .relay
-        .resolve_source_peer(&Actor::regular("bob"), "host")
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::ResourceNotFound));
-    let created = fixture
-        .nodes
-        .create_node(
-            &fixture.owner,
-            CreateNodeRequest {
-                display_name: "Second computer".into(),
-                endpoint: None,
-                owner_user_id: None,
-                credential_expires_at: chrono_now() + 3600,
-            },
-        )
-        .await
-        .unwrap();
-    let auth = NodeAuth {
-        node_id: created.credential.node_id,
-        token: created.credential.token,
-    };
-    let principal = fixture
-        .nodes
-        .authenticate_registration(&auth)
-        .await
-        .unwrap();
-    let registration = fixture
-        .nodes
-        .register(
-            &principal,
-            RegisterParams {
-                node_type: talos_types::NodeType::Personal,
-                deployments: vec![Deployment {
-                    agent_id: "default".into(),
-                }],
-                system_info: None,
-            },
-        )
-        .await
-        .unwrap();
-    let (mut second, _) = tokio_tungstenite::connect_async(&fixture.endpoint)
-        .await
-        .unwrap();
-    send(
-        &mut second,
-        HostToRelay::Hello {
-            version: RELAY_VERSION,
-            host_id: "host".into(),
-            auth: NodeAuth {
-                node_id: auth.node_id,
-                token: registration.lease_token,
-            },
-        },
-    )
-    .await;
-    assert!(matches!(next(&mut second).await, RelayToHost::Ready { .. }));
-    assert!(fixture
-        .relay
-        .resolve_source_peer(&fixture.owner, "host")
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    let principal = fixture
-        .nodes
-        .authenticate_lease(&fixture.auth)
-        .await
-        .unwrap();
-    fixture.nodes.unregister(&principal).await.unwrap();
-    assert_ne!(
-        fixture
-            .relay
-            .resolve_source_peer(&fixture.owner, "host")
-            .await
-            .unwrap(),
-        fixture.auth.node_id
-    );
-}
-fn chrono_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
-}
-
-#[tokio::test]
 async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid() {
     let fixture = Fixture::new(talos_types::NodeType::Personal).await;
     let mut host = fixture.host().await;
@@ -488,11 +390,6 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
         .authenticate_lease(&fixture.auth)
         .await
         .is_ok());
-    assert!(fixture
-        .relay
-        .resolve_source_peer(&fixture.owner, "host")
-        .await
-        .is_err());
 }
 
 #[tokio::test]

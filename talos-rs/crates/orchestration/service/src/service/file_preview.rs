@@ -47,19 +47,20 @@ impl TalosService {
         actor: &Actor,
         request: FilePreviewPrepareRequest,
     ) -> TalosResult<FilePreviewDescriptor> {
+        let mut target = actor.clone();
         let mut _admission = None;
         let (source, entry_path, metadata, worker) = match request.source {
             FilePreviewSource::File { file_id, node_id } => {
-                let file = self
-                    .files
-                    .read(
-                        actor,
-                        FileReadRequest {
-                            file_id: file_id.clone(),
-                        },
-                    )
-                    .await?
-                    .file;
+                let node =
+                    node_id.unwrap_or_else(|| super::FileGateway::selected(actor).to_owned());
+                if !actor.matches_selected_computer(&node) {
+                    return Err(preview_not_found());
+                }
+                target.selected_computer = Some(node);
+                let actor = &target;
+                let FileReadResponse { file } =
+                    self.files.read(actor, FileReadRequest { file_id }).await?;
+                let file_id = file.file_id;
                 let metadata = FilePreviewMetadata {
                     name: file.original_filename,
                     mime_type: file.mime_type,
@@ -69,7 +70,7 @@ impl TalosService {
                     && metadata.size_bytes <= self.files.limits().max_upload_bytes
                 {
                     let (admission, environment) = self
-                        .active_worker_environment(actor, node_id.as_deref())
+                        .active_worker_environment(actor, actor.selected_computer.as_deref())
                         .await?;
                     _admission = admission;
                     let context = crate::access::worker_environment_context(actor);
@@ -114,6 +115,7 @@ impl TalosService {
             }
             FilePreviewSource::SessionPath { session_id, path } => {
                 let session = self.access.load_session(actor, &session_id).await?;
+                target.selected_computer = Some(session.execution_node_id.clone());
                 let (admission, environment) = self
                     .active_worker_environment(actor, Some(&session.execution_node_id))
                     .await?;
@@ -207,7 +209,7 @@ impl TalosService {
             expires_at: chrono::Utc::now().timestamp() + PREVIEW_LIFETIME_SECONDS,
         };
         let mut grant = PreviewGrant {
-            actor: actor.clone(),
+            actor: target,
             descriptor: descriptor.clone(),
             source,
             worker,
@@ -274,7 +276,9 @@ impl TalosService {
         if grant.actor.user_id != actor.user_id {
             return Err(preview_not_found());
         }
-        self.read_preview_grant(&grant, actor, request).await
+        let mut actor = actor.clone();
+        actor.selected_computer = grant.actor.selected_computer.clone();
+        self.read_preview_grant(&grant, &actor, request).await
     }
 
     /// Only resource-origin transports use the scoped opaque capability directly.

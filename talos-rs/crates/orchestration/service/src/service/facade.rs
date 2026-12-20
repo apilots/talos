@@ -8,26 +8,25 @@ use talos_store::profile::ProfileStore;
 use talos_store::project::ProjectStore;
 use talos_store::session::{AgentExecutionStore, SessionRecord, SessionStore};
 use talos_types::{
-    AgentTreeSnapshot, FollowUpSubagentRequest, InterruptSubagentRequest, ListSubagentsRequest,
     MessageQueue, MessageQueueAddRequest, MessageQueueDeleteRequest, MessageQueueListRequest,
     MessageQueueReorderRequest, MessageQueueStartRequest, MessageQueueUpdateRequest,
-    OptionalCurrentDirectoryPatch, RetryTurnRequest as SharedRetryTurnRequest, SendMessageResult,
-    SendSubagentMessageRequest, SessionConfigOverridePolicy, SessionInfo, SessionListRequest,
-    SessionPatch, SpawnSubagentRequest, StartTurnRequest, StartTurnResponse, SubagentSnapshot,
-    SubagentSpawnResult, TalosConfig, WaitSubagentRequest,
+    OptionalCurrentDirectoryPatch, RetryTurnRequest as SharedRetryTurnRequest,
+    SessionConfigOverridePolicy, SessionInfo, SessionListRequest, SessionPatch, StartTurnRequest,
+    StartTurnResponse, TalosConfig,
 };
 
 use super::types::ServiceResult;
 use crate::access::{CreateSessionRequest, ResourceAccessService};
-use crate::file::FileService;
+#[path = "file_gateway/mod.rs"]
+mod file_gateway;
 use crate::project::ProjectService;
 use crate::session::SessionService;
-use crate::subagent::SubagentService;
 use crate::turn::{StartTurnReservation, TurnRetryParams, TurnService};
 use crate::{
-    AccountService, Actor, ProfileService, SessionHistoryService, SessionMessageQueueService,
-    TimelineEventService, TimelineSubscriptionService,
+    AccountService, Actor, ProfileService, SessionHistoryService, TimelineEventService,
+    TimelineSubscriptionService,
 };
+pub use file_gateway::FileGateway;
 
 #[path = "../automation/goal_loop/facade.rs"]
 mod automation_api;
@@ -61,12 +60,8 @@ mod message_queue;
 mod plugins;
 #[path = "project_fs.rs"]
 mod project_fs;
-#[path = "queue_priority.rs"]
-mod queue_priority;
 #[path = "session_deletion.rs"]
 mod session_deletion;
-#[path = "session_send.rs"]
-mod session_send;
 
 #[path = "file_preview.rs"]
 mod file_preview;
@@ -103,12 +98,14 @@ pub struct TalosService {
     pub account: AccountService,
     pub nodes: crate::ProductNodeAccess,
     pub profile: ProfileService,
-    turns: TurnService,
+    turns: Arc<TurnService>,
     pub events: TimelineSubscriptionService,
     history: SessionHistoryService,
-    message_queue: SessionMessageQueueService,
-    subagents: SubagentService,
-    pub files: Arc<FileService>,
+    #[cfg(test)]
+    message_queue: crate::SessionMessageQueueService,
+    #[cfg(test)]
+    test_worker: crate::test_worker::WorkerSlot,
+    pub files: Arc<FileGateway>,
     execution_gate: Arc<agent_protocol::NodeAdmissionGates>,
     native_jobs: Arc<std::sync::OnceLock<Arc<crate::automation::native_jobs::NativeJobService>>>,
 }
@@ -130,6 +127,20 @@ impl TalosService {
         self.sessions.set_coordinator_id(peer_id);
     }
 
+    /// Share the local runtime fence with the cohosted Worker through composition.
+    pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
+        self.turns.set_session_owner(owner);
+    }
+
+    /// Configure product scheduling independently of the local runtime fence.
+    pub fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
+        self.turns.set_session_scan_scope(scope);
+    }
+
+    pub fn background_scan_enabled(&self) -> bool {
+        self.turns.background_scan_enabled()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         coordinator: Arc<dyn AgentCoordinator>,
@@ -138,7 +149,6 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: Arc<FileService>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -151,7 +161,6 @@ impl TalosService {
             agent_execution_store,
             project_store,
             profile_store,
-            files,
             event_service,
             base_config,
             auth_service,
@@ -167,7 +176,6 @@ impl TalosService {
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         profile_store: Arc<dyn ProfileStore>,
-        files: Arc<FileService>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -189,10 +197,6 @@ impl TalosService {
         });
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
-        let message_queue = SessionMessageQueueService::new(
-            base_config.agent.message_queue.max_messages_per_session,
-        )
-        .expect("message queue config must be validated before service assembly");
         let turns = TurnService::new(
             crate::turn::AgentExecutionDriver::new(
                 coordinator.clone(),
@@ -201,18 +205,24 @@ impl TalosService {
                 sessions.clone(),
             ),
             profile_store.clone(),
-            message_queue.clone(),
             base_config.clone(),
             execution_gate.clone(),
         )
-        .with_managed_workers(nodes.clone());
+        .with_managed_workers(nodes.clone())
+        .shared();
         let history = SessionHistoryService::new(event_service.clone());
-        let subagents = SubagentService::new(
+        let access = ResourceAccessService::with_services(
+            coordinator.clone(),
             sessions.clone(),
-            Arc::new(turns.clone()),
-            event_service.clone(),
+            projects,
+            restrict_embedded,
+            Some(nodes.clone()),
         );
-
+        let files = Arc::new(FileGateway {
+            limits: base_config.storage.files.limits.clone(),
+            access: access.clone(),
+            nodes: nodes.clone(),
+        });
         Self {
             product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
                 base_config.source_path(),
@@ -230,13 +240,7 @@ impl TalosService {
             desktop_ingress: Default::default(),
             desktop_routes: Default::default(),
             nodes: nodes.clone(),
-            access: ResourceAccessService::with_services(
-                coordinator.clone(),
-                sessions.clone(),
-                projects,
-                restrict_embedded,
-                Some(nodes),
-            ),
+            access,
             sessions,
             account: AccountService::new(
                 auth_service,
@@ -252,8 +256,10 @@ impl TalosService {
             ),
             events: TimelineSubscriptionService::new(event_service.clone()),
             history,
-            message_queue,
-            subagents,
+            #[cfg(test)]
+            message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
+            #[cfg(test)]
+            test_worker: Default::default(),
             files,
             execution_gate,
         }
@@ -265,6 +271,7 @@ impl TalosService {
         self.events
             .set_shared_home(owner == talos_types::NodeType::Personal);
         self.access.set_node_type(owner);
+        Arc::make_mut(&mut self.files).access.set_node_type(owner);
         self.sessions.set_node_type(owner);
         self
     }
@@ -282,7 +289,14 @@ impl TalosService {
                 .session_for_client(actor, self.sessions.session_info(&updated).await?)
                 .await;
         }
-        let updated = self.patch_execution_settings(session, patch, true).await?;
+        let _ownership = self.turns.pin_session(session_id)?;
+        let _execution_guard = self
+            .execution_gate
+            .for_node(&session.execution_node_id)
+            .write_owned()
+            .await;
+        self.turns.preflight_projected_turn(&session).await?;
+        let updated = self.access.patch_session(session, patch).await?;
         self.session_for_client(actor, self.sessions.session_info(&updated).await?)
             .await
     }
@@ -383,7 +397,32 @@ impl TalosService {
         request: talos_types::SessionSubagentsRequest,
     ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
         let root = self.access.load_session(actor, &request.session_id).await?;
-        self.subagents.session_page(&root, request).await
+        self.sessions.session_subagents(&root, request).await
+    }
+
+    async fn prepare_history_read(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
+        let session = self.access.load_history_session(actor, session_id).await?;
+        if self.sessions.supports_worker_execution(&session.id).await? {
+            self.prepare_worker_timeline_read(&session).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn get_session_history(
+        &self,
+        actor: &Actor,
+        request: talos_types::SessionHistoryRequest,
+    ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
+        self.prepare_history_read(actor, &request.session_id)
+            .await?;
+        self.history
+            .read_sorted(
+                &request.session_id,
+                request.cursor.as_deref(),
+                request.limit,
+                request.sort.unwrap_or_default(),
+            )
+            .await
     }
 
     pub async fn get_active_turn(
@@ -391,7 +430,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        let _session = self.access.load_history_session(actor, session_id).await?;
+        self.prepare_history_read(actor, session_id).await?;
         self.events.read_active_turn(session_id).await
     }
 
@@ -556,7 +595,7 @@ impl TalosService {
         if self.turns.session_owner().is_some() {
             self.turns.recover_if_orphan(&session).await?;
         }
-        self.patch_execution_settings(session, patch, false).await
+        self.access.patch_session(session, patch).await
     }
 
     fn existing_turn_metadata(
@@ -648,54 +687,6 @@ impl TalosService {
             .await
     }
 
-    /// Starts one child Session owned by the caller's active parent turn.
-    pub async fn spawn_subagent(
-        &self,
-        request: SpawnSubagentRequest,
-    ) -> ServiceResult<SubagentSpawnResult> {
-        self.subagents.spawn(request).await
-    }
-
-    /// Sends a message to one authorized running child Turn.
-    pub async fn send_subagent_message(
-        &self,
-        request: SendSubagentMessageRequest,
-    ) -> ServiceResult<SendMessageResult> {
-        self.subagents.send_message(request).await
-    }
-
-    /// Waits until one selected child reaches a terminal state or the timeout expires.
-    pub async fn wait_subagent(
-        &self,
-        request: WaitSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.wait(request).await
-    }
-
-    /// Requests cancellation of one authorized descendant Session.
-    pub async fn interrupt_subagent(
-        &self,
-        request: InterruptSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.interrupt(request).await
-    }
-
-    /// Starts another turn in an idle authorized descendant Session.
-    pub async fn follow_up_subagent(
-        &self,
-        request: FollowUpSubagentRequest,
-    ) -> ServiceResult<SubagentSnapshot> {
-        self.subagents.follow_up(request).await
-    }
-
-    /// Lists the complete Agent tree rooted at the caller's collaboration root.
-    pub async fn list_subagents(
-        &self,
-        request: ListSubagentsRequest,
-    ) -> ServiceResult<AgentTreeSnapshot> {
-        self.subagents.list(request).await
-    }
-
     async fn submit_retry(
         &self,
         actor: &Actor,
@@ -755,13 +746,8 @@ impl TalosService {
             .write_owned()
             .await;
         self.ensure_session_write_allowed(&session).await?;
-        self.turns.prepare_session_destruction(&session).await?;
-        let info = self.access.clear_session(session.clone()).await?;
-        self.turns.mark_session_queue_priority_dirty(&session);
-        self.turns
-            .publish_session_queue_priority_best_effort(&session)
-            .await;
-        Ok(info)
+        let cursor = self.turns.prepare_session_destruction(&session).await?;
+        self.access.clear_session(session, cursor).await
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
@@ -807,9 +793,6 @@ impl TalosService {
         self.turns.submit_turn_input(session, request).await
     }
 }
-
-#[path = "delivery_policy.rs"]
-mod delivery_policy;
 
 #[cfg(test)]
 #[path = "service_tests.rs"]

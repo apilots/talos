@@ -27,6 +27,7 @@ impl Fixture {
         let nodes = AgentNodeService::new(store.clone()).with_agent_catalog_store(catalog.clone());
         let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
         let publisher = RemoteNodePublisher {
+            wake_hints: sessions.automation_store(),
             coordinator_id: uuid::Uuid::new_v4().to_string(),
             connections: Arc::default(),
             coordinator: Arc::new(CoordinatorImpl::new(

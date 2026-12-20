@@ -1,15 +1,17 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use agent_protocol::{AgentInputParams, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
+use agent_protocol::{AgentRunIntent, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
 use talos_agent_api::{
-    ActiveTurnState, AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics,
-    AgentStopReason, AgentTurnRef, AgentUserContent, AgentUserInput,
+    AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics, AgentStopReason,
+    AgentTurnRef, AgentUserInput,
 };
 use talos_error::{TalosError, TalosResult};
 use talos_store::profile::{
     ModelCallUsageUpdate, ProfileStore, ProfileUsageUpdate, TurnUsageUpdate,
 };
-use talos_store::session::{CommandLease, SessionRecord};
+use talos_store::session::{
+    CommandLease, CommandReservation, IdempotencyReservation, IdempotentCommand, SessionRecord,
+};
 use talos_types::{
     ModelUsageKind, SessionInfo, StartTurnRequest, StartTurnResponse, TalosConfig,
     TurnCommandStatus, UserActionResponse, UserActionState,
@@ -17,54 +19,43 @@ use talos_types::{
 use tokio::sync::oneshot;
 use {tracing::error, uuid::Uuid};
 
-use crate::message_queue::MessageQueueReservation;
-use crate::SessionMessageQueueService;
+pub(crate) use message_queue::QueueRoute;
 
 use super::{
-    auto_dispatch_session_from_event, retry_idempotency_key, turn_submission_hash,
-    validate_active_turn_input, validate_retry_request, validate_user_input, AgentExecutionDriver,
+    retry_idempotency_key, start_response_from_idempotency_record, start_turn_hash,
+    turn_submission_hash, validate_retry_request, validate_user_input, AgentExecutionDriver,
     PreparedTurnSubmission, StartTurnReservation, TurnRetryParams,
 };
 
-#[path = "../automation/goal_loop/turn.rs"]
-mod automation_runtime;
+mod automation_route;
+use automation_route::AutomationRoute;
 mod completion;
 mod destruction;
 mod input;
 mod interrupt;
-mod managed_wake;
 mod message_queue;
-pub(crate) mod queue_priority;
 mod rebuild;
-mod retry;
-mod submission;
 
-#[path = "service_subagent.rs"]
-mod subagent;
 #[path = "user_action_resume.rs"]
 mod user_action_resume;
 
 #[path = "service/git_placement.rs"]
 mod git_placement;
 pub(crate) use git_placement::WorkerPlacementAccepted;
-pub(super) use submission::TurnSubmission;
-use submission::{PreparedExecutionSubmission, SubmissionPreparation, TURN_SUBMISSION_LEASE_MS};
+
+const TURN_SUBMISSION_LEASE_MS: i64 = 30_000;
 
 #[derive(Clone)]
 pub(crate) struct TurnService {
     pub(super) execution: AgentExecutionDriver,
-    automation:
-        Arc<std::sync::OnceLock<Arc<crate::automation::goal_loop::SessionAutomationService>>>,
+    pub(crate) automation: Arc<std::sync::OnceLock<AutomationRoute>>,
     profile_store: Arc<dyn ProfileStore>,
-    message_queue: SessionMessageQueueService,
+    pub(crate) message_queue: QueueRoute,
     base_config: TalosConfig,
     execution_gate: Arc<NodeAdmissionGates>,
     nodes: Option<crate::ProductNodeAccess>,
-    wake_dispatches:
-        Arc<std::sync::Mutex<std::collections::HashSet<(String, managed_wake::WakeCandidate)>>>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
     scan_policy: Arc<std::sync::RwLock<SessionScanPolicy>>,
-    queue_priority: queue_priority::QueuePriorityOwner,
 }
 
 struct SessionScanPolicy {
@@ -81,11 +72,23 @@ impl Default for SessionScanPolicy {
     }
 }
 
+struct TurnSubmission {
+    input: AgentUserInput,
+    intent: AgentRunIntent,
+    git_placement: Option<talos_types::GitPlacement>,
+}
+
 impl TurnService {
-    pub(crate) fn track_admission(
-        &self,
-    ) -> TalosResult<tokio_util::task::task_tracker::TaskTrackerToken> {
-        self.execution.track_admission()
+    /// The journal reader may discover Worker-started children. Keep the link
+    /// weak so background delivery cannot retain a stopped product runtime.
+    pub(crate) fn shared(self) -> Arc<Self> {
+        let service = Arc::new(self);
+        assert!(service
+            .execution
+            .child_observer
+            .set(Arc::downgrade(&service))
+            .is_ok());
+        service
     }
 
     pub(crate) fn begin_execution_drain(&self) {
@@ -94,32 +97,27 @@ impl TurnService {
 
     pub(crate) async fn drain_execution_delivery(&self) {
         self.execution.drain_delivery().await;
-        self.release_session_queue_owner_best_effort().await;
     }
 
     /// Assemble turn policy around the existing execution driver and its shared dependencies.
     pub fn new(
         execution: AgentExecutionDriver,
         profile_store: Arc<dyn ProfileStore>,
-        message_queue: SessionMessageQueueService,
+
         base_config: TalosConfig,
         execution_gate: Arc<NodeAdmissionGates>,
     ) -> Self {
-        let queue_priority = queue_priority::QueuePriorityOwner::default();
         Self {
-            execution: execution
-                .with_message_queue(message_queue.clone())
-                .with_queue_priority(queue_priority.clone()),
+            message_queue: QueueRoute::new(),
+            execution,
             automation: Default::default(),
             profile_store,
-            message_queue,
+
             base_config,
             execution_gate,
             nodes: None,
-            wake_dispatches: Default::default(),
             session_owner: Default::default(),
             scan_policy: Default::default(),
-            queue_priority,
         }
     }
 
@@ -148,9 +146,6 @@ impl TurnService {
             .write()
             .expect("Session scan policy lock")
             .scope = scope;
-        if let Some(port) = self.queue_priority.embedded_port() {
-            port.set_delivery_scan_scope(scope);
-        }
     }
 
     pub(crate) fn background_scan_enabled(&self) -> bool {
@@ -162,19 +157,9 @@ impl TurnService {
     }
 
     pub(crate) fn select_session_for_scan(&self, session_id: &str) {
-        let selected = {
-            let mut policy = self.scan_policy.write().expect("Session scan policy lock");
-            if policy.scope == agent_protocol::SessionScanScope::Selected {
-                policy.selected_session = Some(session_id.to_owned());
-                true
-            } else {
-                false
-            }
-        };
-        if selected {
-            if let Some(port) = self.queue_priority.embedded_port() {
-                port.select_delivery_scan_session(session_id);
-            }
+        let mut policy = self.scan_policy.write().expect("Session scan policy lock");
+        if policy.scope == agent_protocol::SessionScanScope::Selected {
+            policy.selected_session = Some(session_id.to_owned());
         }
     }
 
@@ -225,7 +210,7 @@ impl TurnService {
             .await?;
         let session_id = session.id.clone();
         let outcome = self.execution.compact(context).await?;
-        let settlement = self.recover_worker_settlements(&session_id, false).await;
+        let settlement = self.recover_worker_settlements(&session_id).await;
         if let Err(error) = outcome {
             if let Err(settlement_error) = settlement {
                 talos_logging::report_error(&settlement_error);
@@ -251,6 +236,83 @@ impl TurnService {
         validate_user_input(&request.input)
     }
 
+    pub(crate) async fn reserve_start_turn(
+        &self,
+        request: &StartTurnRequest,
+        idempotency_key: Option<&str>,
+        wake_wait: Duration,
+    ) -> TalosResult<StartTurnReservation> {
+        let command = idempotency_key
+            .map(|key| start_turn_hash(request).map(|hash| (key, hash)))
+            .transpose()?;
+        self.reserve_turn_submission(&request.session_id, command, wake_wait)
+            .await
+    }
+
+    async fn reserve_turn_submission(
+        &self,
+        session_id: &str,
+        command: Option<(&str, String)>,
+        wake_wait: Duration,
+    ) -> TalosResult<StartTurnReservation> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let prepared = PreparedTurnSubmission {
+            request_id: format!("req_{}", Uuid::new_v4().simple()),
+            turn_id: format!("turn_{}", Uuid::new_v4().simple()),
+            message_id: format!("msg_{}", Uuid::new_v4().simple()),
+            command: None,
+        };
+        let Some((key, request_hash)) = command else {
+            return Ok(StartTurnReservation::Ready(prepared));
+        };
+        if key.trim().is_empty() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Idempotency-Key must not be empty",
+            ));
+        }
+        let reservation = self
+            .execution
+            .reserve_command(CommandReservation {
+                session_id: session_id.to_owned(),
+                command: IdempotentCommand::TurnSubmission,
+                idempotency_key: key.to_string(),
+                request_hash,
+                request_id: prepared.request_id,
+                turn_id: prepared.turn_id,
+                message_id: prepared.message_id,
+                lease_id: format!("lease_{}", Uuid::new_v4().simple()),
+                now: now_ms,
+                lease_expires_at: now_ms
+                    .saturating_add(TURN_SUBMISSION_LEASE_MS + wake_wait.as_millis() as i64),
+                record_expires_at: Some(now_ms.saturating_add(
+                    (self.base_config.agent.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
+                )),
+            })
+            .await?;
+        match reservation {
+            IdempotencyReservation::Reserved(command) => {
+                Ok(StartTurnReservation::Ready(PreparedTurnSubmission {
+                    request_id: command.request_id.clone(),
+                    turn_id: command.turn_id.clone(),
+                    message_id: command.message_id.clone(),
+                    command: Some(command),
+                }))
+            }
+            IdempotencyReservation::Completed(record) => Ok(StartTurnReservation::Completed(
+                start_response_from_idempotency_record(record)?,
+            )),
+            IdempotencyReservation::InProgress => Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "The idempotent Turn submission is still in progress",
+            )),
+        }
+    }
+
+    pub(crate) async fn release_start_turn(&self, prepared: PreparedTurnSubmission) {
+        self.release_command(prepared.command).await;
+    }
+
     pub async fn submit_start_turn(
         &self,
         session: SessionRecord,
@@ -261,38 +323,27 @@ impl TurnService {
         self.submit_turn(
             session,
             TurnSubmission {
-                origin: None,
-                delivery_input: None,
-                queue_message_id: None,
                 input: request.input,
-                retry_of_message_id: None,
+                intent: AgentRunIntent::Start,
                 git_placement: request.git_placement,
             },
             None,
             Some(prepared),
-            None,
         )
         .await
     }
 
-    pub(super) async fn submit_turn(
+    async fn submit_turn(
         &self,
         session: SessionRecord,
         submission: TurnSubmission,
         idempotency_key: Option<String>,
         prepared: Option<PreparedTurnSubmission>,
-        auto_dispatch_ready: Option<oneshot::Receiver<()>>,
     ) -> TalosResult<StartTurnResponse> {
         let service = self.clone();
         await_admission(self.execution.track_admission()?, async move {
             service
-                .submit_turn_owned(
-                    session,
-                    submission,
-                    idempotency_key,
-                    prepared,
-                    auto_dispatch_ready,
-                )
+                .submit_turn_owned(session, submission, idempotency_key, prepared)
                 .await
         })
         .await
@@ -303,32 +354,98 @@ impl TurnService {
         session: SessionRecord,
         submission: TurnSubmission,
         idempotency_key: Option<String>,
-        prepared: Option<PreparedTurnSubmission>,
-        auto_dispatch_ready: Option<oneshot::Receiver<()>>,
+        mut prepared: Option<PreparedTurnSubmission>,
     ) -> TalosResult<StartTurnResponse> {
-        let prepared = match self
-            .prepare_turn_submission(&session, submission, idempotency_key, prepared)
-            .await?
-        {
-            SubmissionPreparation::Ready(prepared) => prepared,
-            SubmissionPreparation::Completed(response) => return Ok(response),
+        // Recover before taking the gates used by terminal product settlement.
+        // Keep the same file lock from recovery through new execution.
+        let ownership = async {
+            let ownership = self.pin_session(&session.id)?;
+            if ownership.is_some() && submission.intent == AgentRunIntent::Start {
+                self.recover_if_orphan(&session).await?;
+            }
+            self.import_before_admission(&session).await?;
+            Ok(ownership)
+        }
+        .await;
+        let ownership = match ownership {
+            Ok(ownership) => ownership,
+            Err(error) => {
+                if let Some(prepared) = prepared.take() {
+                    self.release_start_turn(prepared).await;
+                }
+                return Err(error);
+            }
         };
-        let PreparedExecutionSubmission {
-            ownership,
-            _delivery_gate_guard,
-            _automation_guard,
-            _admission_guard,
-            request_id,
-            turn_id,
-            message_id,
-            mut command_lease,
-            input,
-            origin,
-            delivery_input,
-            git_placement,
-        } = *prepared;
-
+        let _admission_guard = self
+            .execution_gate
+            .for_node(&session.execution_node_id)
+            .read_owned()
+            .await;
+        validate_user_input(&submission.input)?;
         let session_id = session.id.clone();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let mut request_id = format!("req_{}", Uuid::new_v4().simple());
+        let mut turn_id = format!("turn_{}", Uuid::new_v4().simple());
+        let mut message_id = format!("msg_{}", Uuid::new_v4().simple());
+        let mut command_lease = None;
+
+        let has_prepared = prepared.is_some();
+        if let Some(prepared) = prepared {
+            request_id = prepared.request_id;
+            turn_id = prepared.turn_id;
+            message_id = prepared.message_id;
+            command_lease = prepared.command;
+        }
+
+        if let (false, Some(key)) = (has_prepared, idempotency_key.as_ref()) {
+            let record_expires_at = now_ms.saturating_add(
+                (self.base_config.agent.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
+            );
+            let lease_expires_at = now_ms.saturating_add(TURN_SUBMISSION_LEASE_MS);
+            match self
+                .execution
+                .reserve_command(CommandReservation {
+                    session_id: session_id.clone(),
+                    command: IdempotentCommand::TurnSubmission,
+                    idempotency_key: key.clone(),
+                    request_hash: turn_submission_hash(&session_id, &submission.input)?,
+                    request_id: request_id.clone(),
+                    turn_id: turn_id.clone(),
+                    message_id: message_id.clone(),
+                    lease_id: format!("lease_{}", Uuid::new_v4().simple()),
+                    now: now_ms,
+                    lease_expires_at,
+                    record_expires_at: Some(record_expires_at),
+                })
+                .await?
+            {
+                IdempotencyReservation::Reserved(lease) => {
+                    request_id = lease.request_id.clone();
+                    turn_id = lease.turn_id.clone();
+                    message_id = lease.message_id.clone();
+                    command_lease = Some(lease);
+                }
+                IdempotencyReservation::Completed(record) => {
+                    return start_response_from_idempotency_record(record);
+                }
+                IdempotencyReservation::InProgress => {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "The idempotent Turn submission is still in progress",
+                    ));
+                }
+            }
+        }
+        let validation = if matches!(submission.intent, AgentRunIntent::Retry { .. }) {
+            self.preflight_projected_turn(&session).await
+        } else {
+            self.reject_active_turn(&session_id).await
+        };
+        if let Err(error) = validation {
+            self.release_command(command_lease.take()).await;
+            return Err(error);
+        }
+
         let identity = AgentTurnRef::new(&session_id, &turn_id);
         let submitted_at = command_lease.as_ref().map_or_else(
             || chrono::Utc::now().timestamp(),
@@ -336,7 +453,6 @@ impl TurnService {
         );
 
         let mut placement_completed = false;
-        let prepared_delivery_input = delivery_input.clone();
         let prepare = async {
             let sessions = &self.execution.sessions;
             let session = sessions.load_record(&session_id).await?.ok_or_else(|| {
@@ -345,8 +461,13 @@ impl TurnService {
                     "The Session no longer exists.",
                 )
             })?;
-            let input =
-                super::completed_agent_user_input(&turn_id, &message_id, input, submitted_at)?;
+            let git_placement = submission.git_placement;
+            let input = super::completed_agent_user_input(
+                &turn_id,
+                &message_id,
+                submission.input,
+                submitted_at,
+            )?;
             let context = if let Some(placement) = git_placement {
                 let context = self
                     .prepare_placement(&session, identity.clone(), placement)
@@ -362,30 +483,14 @@ impl TurnService {
                 subagent_limit: None,
                 command: None,
                 automation_origin: None,
-                delivery_input: prepared_delivery_input.clone(),
                 context,
                 input,
-                intent: agent_protocol::AgentRunIntent::Start,
+                intent: submission.intent,
             })
         };
-        let automation_object = origin
-            .as_ref()
-            .map(crate::automation::goal_loop::automation_object);
-        let subagent_limit = matches!(
-            session.tree_identity,
-            talos_store::session::SessionTreeIdentity::Subagent { .. }
-        )
-        .then_some(self.base_config.agent.subagent_admission.max_active_turns);
         let execution_result = self
             .execution
-            .start(
-                identity.clone(),
-                prepare,
-                command_lease.clone(),
-                origin,
-                delivery_input,
-                subagent_limit,
-            )
+            .start(identity.clone(), prepare, command_lease.clone())
             .await
             .map_err(|error| {
                 if placement_completed {
@@ -414,27 +519,110 @@ impl TurnService {
                 return Err(error);
             }
         };
-        if let Some(automation) = self.automation.get() {
-            if let Some(object) = automation_object {
-                automation.forget_explicit_dispatch(&session_id, &object);
-            }
-            automation.emit(&session_id);
-        }
-        self.spawn_turn_completion(
-            identity,
-            &session.execution_node_id,
-            auto_dispatch_ready,
-            completion,
-            ownership,
-        );
+        self.spawn_turn_completion(identity, &session.execution_node_id, completion, ownership);
 
         Ok(StartTurnResponse {
             request_id,
-            message_id: Some(message_id),
+            message_id: Some(message_id.clone()),
             session_id,
             turn_id,
             status: TurnCommandStatus::Accepted,
         })
+    }
+
+    // Only a sleeping Talo needs a projected wake candidate. The Worker
+    // still verifies the authoritative journal under its admission reservation.
+    pub(super) async fn check_retry_wake_source(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> TalosResult<()> {
+        let terminal = self
+            .execution
+            .execution_store
+            .get_agent_terminal_event_by_initial_message(session_id, message_id)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::RetrySourceMismatch,
+                    "retry_of_message_id does not identify the initial message of a terminal turn.",
+                )
+            })?;
+        if matches!(
+            terminal.event.payload,
+            talos_agent_api::AgentEventPayload::TurnCompleted(_)
+        ) {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::RetrySourceCompleted,
+                "The original turn has already completed; refresh session history instead.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn submit_retry(
+        &self,
+        actor: &crate::Actor,
+        session: SessionRecord,
+        request: TurnRetryParams,
+    ) -> TalosResult<StartTurnResponse> {
+        validate_retry_request(&request)?;
+        validate_user_input(&request.input)?;
+        let idempotency_key = retry_idempotency_key(&request);
+        let mut prepared = None;
+        if let Some(nodes) = &self.nodes {
+            let wake_wait = nodes
+                .managed_request_wait(&session.execution_node_id)
+                .await?;
+            if !wake_wait.is_zero() {
+                let hash = turn_submission_hash(&session.id, &request.input)?;
+                let reservation = self
+                    .reserve_turn_submission(&session.id, Some((&idempotency_key, hash)), wake_wait)
+                    .await?;
+                let submission = match reservation {
+                    StartTurnReservation::Ready(submission) => submission,
+                    StartTurnReservation::Completed(response) => return Ok(response),
+                };
+                let readiness = async {
+                    let _ownership = self.pin_session(&session.id)?;
+                    if nodes
+                        .read_managed_worker(actor)
+                        .await?
+                        .instance
+                        .is_some_and(|worker| {
+                            worker.node_id == session.execution_node_id
+                                && worker.phase == talos_types::ManagedWorkerPhase::Sleeping
+                        })
+                    {
+                        self.check_retry_wake_source(&session.id, &request.retry_of_message_id)
+                            .await?;
+                    }
+                    nodes
+                        .acquire_managed_worker(actor, &session.execution_node_id)
+                        .await?;
+                    Ok(())
+                }
+                .await;
+                if let Err(error) = readiness {
+                    self.release_start_turn(submission).await;
+                    return Err(error);
+                }
+                prepared = Some(submission);
+            }
+        }
+        self.submit_turn(
+            session,
+            TurnSubmission {
+                input: request.input,
+                intent: AgentRunIntent::Retry {
+                    retry_of_message_id: request.retry_of_message_id,
+                },
+                git_placement: None,
+            },
+            Some(idempotency_key),
+            prepared,
+        )
+        .await
     }
 
     pub(crate) async fn recover_if_orphan(&self, session: &SessionRecord) -> TalosResult<()> {
@@ -467,6 +655,16 @@ impl TurnService {
         Ok(())
     }
 
+    async fn reject_active_turn(&self, session_id: &str) -> TalosResult<()> {
+        if self.canonical_active_turn(session_id).await?.is_none() {
+            return Ok(());
+        }
+        Err(TalosError::new(talos_error::ErrorCode::ActiveTurnRunning,
+            "A turn is already active for this session; reconnect to the existing event stream instead."
+                .to_string(),
+        ))
+    }
+
     pub(crate) fn is_turn_execution_active(&self, identity: &AgentTurnRef) -> bool {
         self.execution.has_active_turn(identity)
     }
@@ -491,6 +689,20 @@ impl TurnService {
             return Ok(None);
         }
         operation().await.map(Some)
+    }
+
+    async fn release_command(&self, command: Option<CommandLease>) {
+        let Some(command) = command else {
+            return;
+        };
+        if let Err(error) = self
+            .execution
+            .execution_store
+            .release_command(command, talos_store::session::CommandRelease::Discard)
+            .await
+        {
+            error!(error = %error, "failed to release uncommitted idempotency lease");
+        }
     }
 }
 

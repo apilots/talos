@@ -10,13 +10,7 @@ import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
 import { ToolResultRenderer } from "@/widgets/message-list/ToolResultRenderer";
 import { useModelsQuery } from "../chat/hooks/useChatQueries";
 import { useProductScope } from "../computers/hooks";
-
-function quotaWindowLabel(value: string | null, locale: string) {
-  const period = value?.match(/^P(?:(\d+)D|T(\d+)H)$/);
-  if (!period) return value;
-  return new Intl.NumberFormat(locale, { style: "unit", unit: period[1] ? "day" : "hour", unitDisplay: "long" })
-    .format(Number(period[1] ?? period[2]));
-}
+import { quotaWindowLabel } from "./quotaFormat";
 
 export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompletedEventSeq }: {
   sessionId: string; nodeId: string; agentId: string; lastCompletedEventSeq?: number;

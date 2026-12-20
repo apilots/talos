@@ -20,13 +20,15 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
         .unwrap()
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
+    let files = talos_worker::manager::files::FileService::open_standalone(&config)
+        .await
+        .unwrap();
     let worker = talos_worker::TalosWorker::build(
         config,
         talos_worker::TalosWorkerResources {
-            attachment_reader: Arc::new(TestAttachments),
-            tool_image_store: Arc::new(TestToolImages),
-            agent_control: None,
-            automation_control: None,
+            attachment_reader: files.clone(),
+            tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(files),
+            session_owner: None,
         },
     )
     .await

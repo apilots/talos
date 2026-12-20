@@ -16,6 +16,26 @@ use std::sync::Arc;
 use std::time::Duration;
 use talos_error::{ApiError, ErrorCode, TalosResult};
 
+// This adapter handles only the local product. Remote targets must have
+// already been routed by the product host.
+fn local_actor<'a>(
+    actor: &'a Actor,
+    target: Option<&str>,
+) -> ApplicationResult<std::borrow::Cow<'a, Actor>> {
+    if target.is_none() {
+        return Ok(std::borrow::Cow::Borrowed(actor));
+    }
+    if target != Some("embedded") || !actor.matches_selected_computer("embedded") {
+        return Err(talos_error_to_api_error(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Remote product routing is not assembled in this host.",
+        )));
+    }
+    let mut local = actor.clone();
+    local.selected_computer = Some("embedded".into());
+    Ok(std::borrow::Cow::Owned(local))
+}
+
 /// Abstraction for draining application-owned background tasks during shutdown.
 #[async_trait::async_trait]
 pub trait BackgroundTaskDrain: Send + Sync {
@@ -91,16 +111,8 @@ pub trait AppServerApplication: Send + Sync + 'static {
         params: SubscribeTimelineRequest,
         computer_id: Option<String>,
     ) -> ApplicationResult<TimelineSubscription> {
-        if computer_id
-            .as_deref()
-            .is_some_and(|target| target != "embedded")
-        {
-            return Err(talos_error_to_api_error(talos_error::TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Remote product subscriptions are not assembled in this host.",
-            )));
-        }
-        self.subscribe_timeline_events(actor, params).await
+        let scoped = local_actor(actor, computer_id.as_deref())?;
+        self.subscribe_timeline_events(&scoped, params).await
     }
 
     async fn cancel_active_turn(

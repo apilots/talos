@@ -109,40 +109,11 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
 
 #[tokio::test]
 async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
-    let agent_execution = Arc::new(RecordingAgentExecution::default());
-    *agent_execution.turn_errors_remaining.lock().unwrap() = 1;
-    let coordinator = Arc::new(RecordingAgentCoordinator);
-    let (service, _event_service, store, _message_queue) =
-        test_service_with_coordinator(agent_execution.clone(), coordinator.clone()).await;
-    create_test_session_record(store.clone()).await;
-    seed_worker_fixture(
-        &service,
-        store.as_ref(),
-        agent_execution.as_ref(),
+    let store = cancel_pending_action(
         pending_sandbox_approval_events(),
+        UserActionResponse::SandboxApproval(SandboxApprovalDecision::Cancel),
     )
     .await;
-    let response = UserActionResponse::SandboxApproval(SandboxApprovalDecision::Cancel);
-
-    let accepted = service
-        .submit_user_action(
-            test_session(),
-            "turn-original",
-            "action-1",
-            response.clone(),
-            None,
-        )
-        .await
-        .expect("cancel response should be accepted once");
-    assert_eq!(accepted, UserActionState::Resuming);
-    wait_for_canonical_terminal(store.as_ref()).await;
-
-    let replay = service
-        .submit_user_action(test_session(), "turn-original", "action-1", response, None)
-        .await
-        .expect("same canonical response should be idempotent");
-    assert_eq!(replay, UserActionState::Cancelled);
-
     let events = store
         .list_agent_turn_events(&AgentTurnRef::new("s1", "turn-original"), 64)
         .await
@@ -173,12 +144,6 @@ async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
 
 #[tokio::test]
 async fn form_cancel_marks_user_action_state_cancelled_on_failed_turn() {
-    let agent_execution = Arc::new(RecordingAgentExecution::default());
-    *agent_execution.turn_errors_remaining.lock().unwrap() = 1;
-    let coordinator = Arc::new(RecordingAgentCoordinator);
-    let (service, _event_service, store, _message_queue) =
-        test_service_with_coordinator(agent_execution.clone(), coordinator).await;
-    create_test_session_record(store.clone()).await;
     let pending_action = PendingUserAction {
         action_id: "action-1".to_string(),
         call_id: "call-1".to_string(),
@@ -196,15 +161,22 @@ async fn form_cancel_marks_user_action_state_cancelled_on_failed_turn() {
             }],
         }),
     };
-    seed_worker_fixture(
-        &service,
-        store.as_ref(),
-        agent_execution.as_ref(),
+    cancel_pending_action(
         canonical_pending_action_events(pending_action, "tool-original", "AskUserForm"),
+        UserActionResponse::Form(talos_types::UserFormResponse::Cancelled),
     )
     .await;
-    let response = UserActionResponse::Form(talos_types::UserFormResponse::Cancelled);
+}
 
+async fn cancel_pending_action(
+    events: Vec<CanonicalAgentEvent>,
+    response: UserActionResponse,
+) -> Arc<DatabaseSessionStore> {
+    let execution = Arc::new(RecordingAgentExecution::default());
+    *execution.turn_errors_remaining.lock().unwrap() = 1;
+    let (service, _, store, _) = test_service(execution.clone()).await;
+    create_test_session_record(store.clone()).await;
+    seed_worker_fixture(&service, &store, &execution, events).await;
     let accepted = service
         .submit_user_action(
             test_session(),
@@ -214,15 +186,17 @@ async fn form_cancel_marks_user_action_state_cancelled_on_failed_turn() {
             None,
         )
         .await
-        .expect("form cancel response should be accepted");
+        .expect("cancel response should be accepted once");
     assert_eq!(accepted, UserActionState::Resuming);
     wait_for_canonical_terminal(store.as_ref()).await;
 
     let replay = service
         .submit_user_action(test_session(), "turn-original", "action-1", response, None)
         .await
-        .expect("replaying cancelled form response should return Cancelled");
+        .expect("same canonical response should be idempotent");
     assert_eq!(replay, UserActionState::Cancelled);
+
+    store
 }
 
 #[tokio::test]

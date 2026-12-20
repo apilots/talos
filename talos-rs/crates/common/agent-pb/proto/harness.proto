@@ -5,13 +5,18 @@ import "common/error.proto";
 import "common/auth.proto";
 import "common/execution_types.proto";
 import "memory.proto";
+import "automation.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
+  rpc Automation(AutomationRequest) returns (AutomationResponse);
+  rpc MessageQueue(MessageQueueRequest) returns (MessageQueueResponse);
+  rpc ImportSubagents(ImportSubagentsRequest) returns (EmptyResponse);
+  rpc SessionSubagents(SessionSubagentsRequest) returns (SessionSubagentsResponse);
   rpc ForkSessionHistory(ForkSessionHistoryRequest) returns (ForkSessionHistoryResponse);
   rpc ReadSessionEvents(ReadSessionEventsRequest) returns (ReadSessionEventsResponse);
   rpc ReadExecutionPayload(ReadExecutionPayloadRequest) returns (ReadExecutionPayloadResponse);
-  rpc SetRegistrationAdmission(SetRegistrationAdmissionRequest) returns (EmptyResponse);
+  rpc SetRegistrationAdmission(SetRegistrationAdmissionRequest) returns (SetRegistrationAdmissionResponse);
   rpc ReadSessionExecutionState(ReadSessionExecutionStateRequest) returns (SessionExecutionStateResponse);
   rpc Start(stream StartRequest) returns (stream RunResponse);
   rpc SubmitInput(stream SubmitInputRequest) returns (stream InputResponse);
@@ -101,6 +106,11 @@ message ReadSessionExecutionStateRequest { NodeAuth auth = 1; SessionContext par
 message SessionExecutionStateResponse { oneof result { SessionExecutionState state = 1; Failure failure = 2; } }
 
 // The control plane excludes renewal while preparing an owned registration deletion.
+// Idle sleep is acknowledged under the same fence as the queue check.
+message ManagedWakeHint { string session_id = 1; int64 due_at = 2; }
+message SetRegistrationAdmissionResponse {
+  oneof result { Empty completed = 1; Failure failure = 2; ManagedWakeHint wake = 3; }
+}
 message SetRegistrationAdmissionRequest {
   NodeAuth auth = 1;
   bool blocked = 2;
@@ -122,7 +132,7 @@ message ReadSessionEventsRequest { NodeAuth auth = 1; SessionContext params = 2;
 message ReadSessionEventsResponse { oneof result { AgentSessionEventsPage page = 1; Failure failure = 2; } }
 
 message AgentMemoryModelUsage { string request_id = 1; ModelSelection model_ref = 2; TokenUsage usage = 3; int64 completed_at = 4; string timezone = 5; }
-message AgentFinishedSettlement { RunMetrics metrics = 1; repeated AgentMemoryModelUsage memory_usage = 2; }
+message AgentFinishedSettlement { RunMetrics metrics = 1; repeated AgentMemoryModelUsage memory_usage = 2; optional AutomationMode missing_registration = 3; }
 
 message ReadExecutionPayloadParams {SessionContext session=1;TurnRef identity=2;string payload_id=3;uint64 offset=4;uint32 limit=5;}
 message ReadExecutionPayloadRequest {NodeAuth auth=1;CoordinatorCallContext caller=2;ReadExecutionPayloadParams params=3;}
@@ -139,4 +149,84 @@ message AgentSessionTitleResult {
 }
 message GenerateSessionTitleResponse {
   oneof result { AgentSessionTitleResult generated = 1; Empty no_input = 2; Failure failure = 3; }
+}
+
+message AutomationRequest {
+  NodeAuth auth = 1;
+  AgentContext context = 2;
+  CoordinatorCallContext caller = 3;
+  WorkerAutomationCommand command = 4;
+}
+message AutomationResponse { oneof result { WorkerAutomationReply reply = 1; Failure failure = 2; } }
+message MessageQueueRequest {
+  NodeAuth auth = 1;
+  AgentContext context = 2;
+  CoordinatorCallContext caller = 3;
+  QueueCommand command = 4;
+}
+message MessageQueueResponse { oneof result { QueueReply reply = 1; Failure failure = 2; } }
+message QueueCommand {
+  reserved 8, 9, 10, 12;
+  oneof command {
+    Empty list = 1;
+    QueueInput add = 2;
+    QueueUpdate update = 3;
+    string delete = 4;
+    QueueReorder reorder = 5;
+    QueueStart start = 6;
+    QueueSteer steer = 7;
+    uint64 watch = 11;
+    Empty refresh_binding = 13;
+  }
+}
+message QueueInput { repeated UserContent content = 1; }
+message QueueUpdate { string message_id = 1; QueueInput input = 2; }
+message QueueReorder { repeated string message_ids = 1; }
+message QueueStart { optional string message_id = 1; }
+message QueueSteer { string message_id = 1; string turn_id = 2; AgentCommandIdentity command = 3; }
+message QueueReply {
+  MessageQueue queue = 1;
+  StartTurnResponse started = 2;
+  reserved 3;
+  uint64 revision = 4;
+  bool active = 5;
+}
+message MessageQueue { uint64 revision = 1; uint32 max_messages = 2; repeated QueuedMessage messages = 3; }
+message QueuedMessage { string id = 1; QueueInput input = 2; QueuedMessageSource source = 3; }
+message QueuedMessageSource { oneof source { Empty user = 1; QueuedLoop loop_task = 2; } }
+message QueuedLoop { string loop_id = 1; string occurrence_id = 2; }
+message StartTurnResponse {
+  string request_id = 1;
+  optional string message_id = 2;
+  string session_id = 3;
+  string turn_id = 4;
+  TurnCommandStatus status = 5;
+}
+enum TurnCommandStatus {
+  TURN_COMMAND_STATUS_UNSPECIFIED = 0;
+  TURN_COMMAND_STATUS_PENDING = 1;
+  TURN_COMMAND_STATUS_ACCEPTED = 2;
+  TURN_COMMAND_STATUS_FAILED = 3;
+  TURN_COMMAND_STATUS_FAILED_NO_FIRST_EVENT = 4;
+}
+
+message ImportSubagentsRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; repeated ChildSession children = 4; }
+
+
+message SessionSubagentsRequest { NodeAuth auth = 1; SessionContext root = 2; CoordinatorCallContext caller = 3; SubagentPage page = 4; }
+
+message ChildSession { SubagentRef subagent = 1; string agent_id = 2; ModelSelection model_selection = 3; uint64 last_activity = 4; uint64 created_at = 5; }
+message SubagentPage { string session_id = 1; optional string cursor = 2; optional uint64 limit = 3; }
+message SessionSubagentsResponse { oneof result { SubagentPageResult page = 1; Failure failure = 2; } }
+message SubagentPageResult { PublicSubagentPage page = 1; repeated ChildSession children = 2; }
+message PublicSubagentPage { repeated SessionSubagent data = 1; optional string next_cursor = 2; }
+message SessionSubagent { SubagentRef subagent = 1; ModelSelection model_selection = 2; SessionSubagentStatus status = 3; int64 status_at = 4; }
+enum SessionSubagentStatus {
+  SESSION_SUBAGENT_STATUS_UNSPECIFIED = 0;
+  SESSION_SUBAGENT_STATUS_RUNNING = 1;
+  SESSION_SUBAGENT_STATUS_WAITING_USER_ACTION = 2;
+  SESSION_SUBAGENT_STATUS_CANCELLING = 3;
+  SESSION_SUBAGENT_STATUS_COMPLETED = 4;
+  SESSION_SUBAGENT_STATUS_FAILED = 5;
+  SESSION_SUBAGENT_STATUS_INTERRUPTED = 6;
 }

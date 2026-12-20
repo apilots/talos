@@ -47,7 +47,7 @@ async fn first_queue_schema_upgrades_reserved_ids_without_preparation_columns() 
         .await
         .unwrap();
     store.pool.close().await;
-    let mut db = legacy_copy(&dir, 9).await;
+    let mut db = legacy_copy(&dir, 13).await;
     sqlx::query("INSERT INTO session_deliveries
         SELECT fifo_seq,delivery_id,?,request_fingerprint,requester_kind,user_id,client_request_id,
                caller_session_id,caller_turn_id,caller_agent_id,caller_call_id,caller_generation,
@@ -105,7 +105,7 @@ async fn inconsistent_legacy_admission_rolls_back_then_retry_preserves_random_id
         .await
         .unwrap();
     store.pool.close().await;
-    let mut db = legacy_copy(&dir, 14).await;
+    let mut db = legacy_copy(&dir, 18).await;
     db.execute("INSERT INTO session_deliveries
         SELECT fifo_seq,delivery_id,request_key,request_fingerprint,requester_kind,user_id,client_request_id,
                caller_session_id,caller_turn_id,caller_agent_id,caller_call_id,caller_generation,

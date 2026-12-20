@@ -136,6 +136,20 @@ async fn cleared_generation_rejects_old_command_and_retired_session_never_reopen
         .unwrap()
         .unwrap()
         .history_cursor;
+    let mut stale = before.clone();
+    stale.completed_event_sequence += 1;
+    assert!(harness
+        .clear_session(scope.clone(), stale)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::EventCursorExpired));
+    let mut foreign = scope.clone();
+    foreign.workspace.user_id = "another-user".into();
+    assert!(harness
+        .clear_session(foreign, before.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
     harness
         .clear_session(scope.clone(), before.clone())
         .await

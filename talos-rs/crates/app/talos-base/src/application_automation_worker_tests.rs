@@ -1,4 +1,4 @@
-//! Real registered Worker/Automation callback acceptance; requires the controlled upstream.
+//! Registered Worker automation with a local model tool; requires the controlled upstream.
 use super::*;
 use std::{
     path::{Path, PathBuf},
@@ -118,20 +118,6 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         runtime.node_service.clone().expect("Server authority"),
         Arc::new(TestAuth),
         runtime.remote_publisher.clone(),
-        NodeResourceServices {
-            session_data: NodeSessionDataRpc::new(
-                runtime.node_service.clone().expect("Server authority"),
-                runtime.session_store.clone(),
-                runtime.attachment_reader.clone(),
-            ),
-            agent_control: runtime.agent_control.clone(),
-            automation_control: runtime.automation_control.clone(),
-            tool_images: NodeToolImageRpc::new(
-                runtime.node_service.clone().expect("Server authority"),
-                runtime.tool_image_store.clone(),
-                1024 * 1024,
-            ),
-        },
     )
     .unwrap();
     let stop = CancellationToken::new();

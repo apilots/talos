@@ -123,65 +123,12 @@ impl SessionService {
     ) -> TalosResult<talos_types::SessionHistoryCursor> {
         self.ensure_execution_product_binding(record).await?;
         let session = self.build_agent_session_context(record).await?;
-        let state = self
-            .coordinator
-            .read_session_execution_state(session)
-            .await?;
-        if state
-            .as_ref()
-            .is_some_and(|state| state.active_turn.is_some())
-        {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                "Session has a nonterminal Turn on its Worker.",
-            ));
-        }
-        Ok(state.map_or_else(Default::default, |state| state.history_cursor))
-    }
-
-    pub(crate) async fn remote_active_target(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<Option<agent_protocol::ActiveSessionTarget>> {
-        let peer = self
-            .ownership
-            .read()
-            .expect("Session ownership lock")
-            .peer_id
-            .clone();
-        let Some(peer) = peer else {
-            return Ok(None);
-        };
-        let session = self.build_agent_session_context(record).await?;
-        let Some(state) = self
-            .coordinator
+        self.coordinator
             .read_session_execution_state(session)
             .await?
-        else {
-            return Ok(None);
-        };
-        let Some(identity) = state.active_turn else {
-            return Ok(None);
-        };
-        let Some(coordinator_id) = state.coordinator_id else {
-            return Ok(None);
-        };
-        if coordinator_id == peer {
-            return Ok(None);
-        }
-        let computer_id = self.execution_computer_id(record).await?;
-        Ok(Some(agent_protocol::ActiveSessionTarget {
-            computer_id,
-            coordinator_id,
-            identity,
-        }))
-    }
-
-    pub(crate) async fn execution_computer_id(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<String> {
-        Ok(record.execution_node_id.clone())
+            .map(agent_protocol::SessionExecutionState::into_idle_cursor)
+            .transpose()
+            .map(Option::unwrap_or_default)
     }
 
     pub(crate) fn set_coordinator_id(&self, peer_id: String) {

@@ -1,111 +1,21 @@
-use crate::agent_node_resources_rpc::tests::{session_record, TestAttachments};
+use crate::agent_resource_authorization::tests::session_record;
 
 use agent_client::{AgentNodeClient, AgentSessionDataClient};
 use agent_pb as pb;
 use agent_pb::agent_node_control_server::AgentNodeControl;
 use agent_pb::agent_node_management_server::AgentNodeManagement;
-use agent_protocol::{AttachmentReader, TurnFileScope};
 use talos_worker::AgentNodeRunner;
 
 use talos_auth::{RequestIdentity, UserRole};
 use talos_coordinator::AgentCoordinator;
 use talos_error::TalosResult;
-use talos_llm_provider::{Attachment, AttachmentKind};
 use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore};
-use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
-use talos_tools::{AgentControl, AgentControlFuture, ToolImageStore};
-use talos_types::{
-    AgentTreeSnapshot, FileInfo, FileScope, FollowUpSubagentRequest, InterruptSubagentRequest,
-    ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest,
-    SubagentSnapshot, SubagentSpawnResult, WaitSubagentRequest,
-};
+use talos_store::session::{DatabaseSessionStore, SessionStore};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
 
 struct TestAuth;
-
-struct TestAutomationControl;
-
-impl talos_tools::AutomationControl for TestAutomationControl {
-    fn execute(
-        &self,
-        _: talos_types::AutomationModelRequest,
-    ) -> talos_tools::AutomationControlFuture<'_> {
-        Box::pin(async {
-            Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Automation is not installed in this resource-only fixture",
-            ))
-        })
-    }
-}
-
-struct TestAgentControl;
-
-impl AgentControl for TestAgentControl {
-    fn spawn(&self, _: SpawnSubagentRequest) -> AgentControlFuture<'_, SubagentSpawnResult> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn send_message(
-        &self,
-        _: SendSubagentMessageRequest,
-    ) -> AgentControlFuture<'_, SendMessageResult> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn wait(&self, _: WaitSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn interrupt(&self, _: InterruptSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn follow_up(&self, _: FollowUpSubagentRequest) -> AgentControlFuture<'_, SubagentSnapshot> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-
-    fn list(&self, _: ListSubagentsRequest) -> AgentControlFuture<'_, AgentTreeSnapshot> {
-        Box::pin(async { Ok(AgentTreeSnapshot { children: vec![] }) })
-    }
-}
-
-struct TestToolImages;
-
-impl ToolImageStore for TestToolImages {
-    fn save<'a>(
-        &'a self,
-        user_id: &'a str,
-        images: Vec<Attachment>,
-    ) -> futures_util::future::BoxFuture<'a, TalosResult<Vec<FileInfo>>> {
-        Box::pin(async move {
-            assert_eq!(user_id, "user-1");
-            assert_eq!(images.len(), 1);
-            assert_eq!(images[0].bytes, bytes::Bytes::from_static(b"image"));
-            Ok(vec![FileInfo {
-                file_id: "image-1".into(),
-                scope: FileScope::Personal,
-                original_filename: images[0].filename.clone(),
-                mime_type: images[0].media_type.clone(),
-                size_bytes: images[0].bytes.len() as u64,
-                tags: vec!["mcp".into()],
-                metadata: Default::default(),
-                created_at: 1,
-                updated_at: 1,
-            }])
-        })
-    }
-
-    fn read<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a [String],
-    ) -> futures_util::future::BoxFuture<'a, TalosResult<Vec<Attachment>>> {
-        Box::pin(async { Err(TalosError::internal("unused test operation")) })
-    }
-}
 
 #[tonic::async_trait]
 impl AuthService for TestAuth {
@@ -150,12 +60,14 @@ async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
     let storage = talos_store::in_memory_storage().await.unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
     let nodes = AgentNodeService::new(store.clone());
+    let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
     let coordinator = Arc::new(CoordinatorImpl::new(
         Arc::new(talos_router::RouterImpl::new()),
-        Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
+        sessions.clone(),
         store,
     ));
     let publisher = RemoteNodePublisher {
+        wake_hints: sessions.automation_store(),
         coordinator_id: uuid::Uuid::new_v4().to_string(),
         connections: Arc::default(),
         coordinator: coordinator.clone(),
@@ -328,8 +240,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let mut session = session_record();
     session.execution_node_id = node_id.clone();
     sessions.insert_session_record(&session).await.unwrap();
-    let session_data =
-        NodeSessionDataRpc::new(nodes.clone(), sessions.clone(), Arc::new(TestAttachments));
     let coordinator = Arc::new(CoordinatorImpl::new(
         Arc::new(talos_router::RouterImpl::new()),
         sessions.clone(),
@@ -346,14 +256,9 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         crate::agent_node_rpc::RemoteNodePublisher::new(
             coordinator.clone(),
             uuid::Uuid::new_v4().to_string(),
+            sessions.automation_store(),
         )
         .unwrap(),
-        NodeResourceServices {
-            session_data,
-            agent_control: Arc::new(TestAgentControl),
-            automation_control: Arc::new(TestAutomationControl),
-            tool_images: NodeToolImageRpc::new(nodes.clone(), Arc::new(TestToolImages), 1024),
-        },
     )
     .unwrap();
     let stop_server = CancellationToken::new();
@@ -450,44 +355,43 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     })
     .await
     .unwrap();
-    let attachments = AttachmentReader::read(
-        &resources,
-        &TurnFileScope {
-            owner_user_id: "ignored-by-wire".into(),
-            project_id: Some("project-1".into()),
-        },
-        &["file-1".into()],
-    )
-    .await
-    .unwrap();
-    assert_eq!(attachments[0].bytes, bytes::Bytes::from_static(b"content"));
-    assert!(AgentControl::list(
-        &talos_worker::WorkerSessionResources::new(resources.clone()),
-        ListSubagentsRequest {
-            caller: talos_types::AgentCaller {
-                session_id: "session-1".into(),
-                turn_id: "turn-1".into(),
-                agent_id: "talos".into(),
-            },
-        },
-    )
-    .await
-    .unwrap()
-    .children
-    .is_empty());
-    let files = ToolImageStore::save(
-        &talos_worker::WorkerSessionResources::new(resources.clone()),
-        "ignored-by-wire",
-        vec![Attachment::new(
-            AttachmentKind::Image,
-            "image.png",
-            "image/png",
-            bytes::Bytes::from_static(b"image"),
-        )],
-    )
-    .await
-    .unwrap();
-    assert_eq!(files[0].file_id, "image-1");
+    // The published legacy method must not expose a reverse file transport.
+    let channel = tonic::transport::Endpoint::from_shared(format!("https://{address}"))
+        .unwrap()
+        .tls_config(tonic::transport::ClientTlsConfig::new().ca_certificate(
+            tonic::transport::Certificate::from_pem(certificate_pem.as_bytes()),
+        ))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    let mut legacy = pb::agent_session_data_rpc_client::AgentSessionDataRpcClient::new(channel);
+    let auth = resources.current_auth();
+    let status = legacy
+        .resolve_attachments(pb::ResolveAttachmentsRequest {
+            auth: Some(pb::NodeAuth {
+                node_id: auth.node_id,
+                token: auth.token,
+            }),
+            params: Some(pb::ResolveAttachmentsParams {
+                project_id: None,
+                file_ids: vec!["file-1".into()],
+            }),
+            caller: Some(pb::CoordinatorCallContext {
+                session: Some(agent_protocol::harness_pb::encode_session_context(
+                    agent_protocol::AgentSessionContext::from_saved_ids(
+                        session.agent_id,
+                        session.id,
+                        session.workspace_id,
+                        session.user_id,
+                    ),
+                )),
+                ..Default::default()
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), tonic::Code::Unimplemented);
     stop_node.cancel();
     node_task.await.unwrap().unwrap();
     assert_eq!(*lease_events.lock().unwrap(), vec![true, false]);
@@ -512,11 +416,5 @@ mod lifecycle;
 #[path = "desktop_registration_tests.rs"]
 mod desktop_registration_tests;
 
-#[path = "agent_resource_automation_tests.rs"]
-mod automation_resources;
-
 #[path = "application_automation_worker_tests.rs"]
 mod automation_worker_business;
-
-#[path = "application_automation_skill_tests.rs"]
-mod automation_skill_resolution;

@@ -234,6 +234,7 @@ mod tests {
             automation_input: None,
             delivery_input: None,
             settlement: Some(AgentExecutionSettlement::Finished {
+                missing_registration: Some(talos_types::AutomationMode::Goal),
                 metrics: Default::default(),
                 memory_usage: vec![crate::AgentMemoryModelUsage {
                     request_id: "memory-request".into(),

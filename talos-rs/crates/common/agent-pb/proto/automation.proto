@@ -1,28 +1,7 @@
 syntax = "proto3";
 package talos.agent.v1;
 import "common/primitives.proto";
-import "common/error.proto";
-import "common/auth.proto";
 import "common/execution_types.proto";
-
-// Invocation-bound Goal/Loop operations over the existing resource channels.
-// Native maintenance Job management is deliberately not part of this service.
-service AgentAutomationControlRpc {
-  rpc ExecuteAutomation(ExecuteAutomationRequest) returns (ExecuteAutomationResponse);
-}
-message ExecuteAutomationRequest {
-  NodeAuth auth = 1;
-  AutomationModelParams params = 2;
-  CoordinatorCallContext caller = 3;
-}
-message ExecuteAutomationResponse {
-  oneof result { AutomationControlResult accepted = 1; Failure failure = 2; }
-}
-message AutomationModelParams {
-  AgentCaller caller = 1;
-  string call_id = 2;
-  AutomationAction action = 3;
-}
 message AutomationAction {
   oneof target { AutomationGoalAction goal = 1; AutomationLoopAction loop_task = 2; }
 }
@@ -92,3 +71,30 @@ message AutomationLoop {
   optional string reason = 8; optional int64 next_due_at = 9;
   optional string latest_turn_id = 11; int64 created_at = 12; int64 updated_at = 13;
 }
+message WorkerAutomationCommand { string owner = 1; WorkerAutomationAction action = 2; }
+message WorkerAutomationAction {
+  reserved 6;
+  oneof action {
+    Empty snapshot = 1;
+    AutomationAction execute = 2;
+    AutomationListRequest list = 3;
+    AutomationImport import = 4;
+    uint64 watch = 5;
+    Empty select = 7;
+  }
+}
+message WorkerAutomationReply {
+  AutomationSessionSnapshot snapshot = 1;
+  AutomationControlResult result = 2;
+  AutomationListResponse list = 3;
+  uint64 revision = 4;
+  reserved 5;
+}
+enum AutomationMode { AUTOMATION_MODE_UNSPECIFIED = 0; AUTOMATION_MODE_GOAL = 1; AUTOMATION_MODE_LOOP = 2; }
+enum AutomationListScope { AUTOMATION_LIST_SCOPE_UNSPECIFIED = 0; AUTOMATION_LIST_SCOPE_UNFINISHED = 1; AUTOMATION_LIST_SCOPE_ENDED = 2; }
+message AutomationListRequest { optional string session_id = 1; AutomationListScope scope = 2; optional string cursor = 3; optional uint32 limit = 4; }
+message AutomationListResponse { repeated AutomationListEntry data = 1; optional string next_cursor = 2; }
+message AutomationListEntry { oneof entry { AutomationGoal goal = 1; AutomationLoop loop_task = 2; } }
+message AutomationImport { repeated AutomationGoal goals = 1; repeated ImportedLoop loops = 2; repeated ImportedOrigin turns = 3; }
+message ImportedLoop { AutomationLoop definition = 1; optional string activation_turn_id = 2; optional string activation_call_id = 3; optional string pending_turn_id = 4; bool cleared = 5; }
+message ImportedOrigin { string turn_id = 1; AutomationInputOrigin input = 2; uint64 accounted_tokens = 3; AutomationLoopDecision loop_decision = 4; }

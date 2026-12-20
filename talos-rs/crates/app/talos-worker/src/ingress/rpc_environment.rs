@@ -65,6 +65,13 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
         let result: TalosResult<pb::talos_response::Result> = async {
             let (lease, context, environment) = self.environment_context(request.header)?;
             let payload = request.payload.ok_or_else(wire::invalid)?;
+            if matches!(&payload, pb::talos_request::Payload::Files(_))
+                && lease
+                    .account()
+                    .is_some_and(|owner| owner != context.user_id)
+            {
+                return Err(TalosError::authorization_denied());
+            }
             let execution = &self.execution;
             agent_protocol::for_each_submit_rpc!(
                 submit_dispatch,

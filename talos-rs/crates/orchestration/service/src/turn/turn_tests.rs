@@ -58,9 +58,6 @@ mod user_action_recovery_tests;
 #[path = "user_action_turn_tests.rs"]
 mod user_action_turn_tests;
 
-#[path = "delivery_input_tests.rs"]
-mod delivery_input_tests;
-
 #[test]
 fn turn_input_rejects_duplicate_file_references() {
     assert!(validate_user_input(&AgentUserInput {
@@ -109,7 +106,19 @@ async fn assert_input_replay(
     assert_eq!(replay, first);
 }
 
-pub(super) async fn test_service(
+async fn start_next_queued(
+    service: &TurnService,
+) -> talos_error::TalosResult<talos_types::StartTurnResponse> {
+    let reply = service
+        .queue_command(
+            &test_session(),
+            agent_protocol::QueueCommand::Start { message_id: None },
+        )
+        .await?;
+    Ok(reply.started.expect("queue admission receipt"))
+}
+
+async fn test_service(
     agent_execution: Arc<RecordingAgentExecution>,
 ) -> (
     TurnService,
@@ -158,25 +167,38 @@ async fn test_service_with_storage(
     );
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault(
+    let worker = crate::test_worker::WorkerSlot::default();
+    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
         coordinator,
         RecordingProvider::new(agent_execution.clone()),
         agent_execution.admission_fault.clone(),
+        message_queue.clone(),
+        config.clone(),
+        worker.clone(),
     )
     .await;
+    coordinator
+        .session_harness(
+            &sessions
+                .build_agent_session_context(&test_session())
+                .await
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    worker
+        .get()
+        .unwrap()
+        .install(Arc::new(queue_dispatch_tests::TestAutomationSkills));
     *agent_execution.worker_store.lock().unwrap() = Some(journal);
-    (
-        TurnService::new(
-            AgentExecutionDriver::new(coordinator, store.clone(), event_service.clone(), sessions),
-            profile_store,
-            message_queue.clone(),
-            config,
-            Arc::new(agent_protocol::NodeAdmissionGates::default()),
-        ),
-        event_service,
-        store,
-        message_queue,
-    )
+    *agent_execution.worker.lock().unwrap() = Arc::downgrade(&worker);
+    let service = TurnService::new(
+        AgentExecutionDriver::new(coordinator, store.clone(), event_service.clone(), sessions),
+        profile_store,
+        config,
+        Arc::new(agent_protocol::NodeAdmissionGates::default()),
+    );
+    (service, event_service, store, message_queue)
 }
 
 async fn insert_pending_dynamic_action(store: &DatabaseSessionStore, item_id: Option<&str>) {
@@ -361,7 +383,9 @@ async fn seed_worker_fixture(
     events: Vec<CanonicalAgentEvent>,
 ) {
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    let worker = execution.worker.lock().unwrap().upgrade().unwrap();
     crate::test_worker::seed_worker_events(
+        (service.execution.coordinator.as_ref(), &worker),
         service.execution.sessions.as_ref(),
         product,
         journal.as_ref(),
@@ -410,6 +434,7 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
             events,
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                missing_registration: None,
                 metrics: reducer.checkpoint().metrics.clone(),
                 memory_usage: Vec::new(),
             }),
