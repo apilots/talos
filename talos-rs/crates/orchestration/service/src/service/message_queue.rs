@@ -8,7 +8,7 @@ impl TalosService {
         id: &str,
         command: QueueCommand,
     ) -> ServiceResult<QueueReply> {
-        let session = self.access.load_session(actor, id).await?;
+        let session = self.access.load_session_binding(actor, id).await?;
         if !matches!(command, QueueCommand::List) {
             self.sessions.ensure_execution_supported(id).await?;
         }
@@ -16,6 +16,7 @@ impl TalosService {
             .nodes
             .acquire_managed_worker(actor, &session.execution_node_id)
             .await?;
+        let session = self.sessions.resolve_settings(session).await?;
         self.turns.queue_command(&session, command).await
     }
     pub async fn add_queued_message(

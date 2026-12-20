@@ -452,15 +452,18 @@ impl TalosService {
             request.node_id = Some(self.connect_selected_computer(actor, &node).await?);
         }
         let session_id = request.session_id.clone();
-        let existing_session = match self.access.load_session(actor, &session_id).await {
-            Ok(session) => Some((Self::existing_turn_metadata(&session, &request)?, session)),
+        let existing_session = match self.access.load_session_binding(actor, &session_id).await {
+            Ok(session) => {
+                Self::validate_turn_binding(&session, &request)?;
+                Some(session)
+            }
             Err(error) if error.is_code(talos_error::ErrorCode::ResourceNotFound) => None,
             Err(error) => return Err(error),
         };
         let _ownership = self.turns.pin_session(&session_id)?;
         let computer = existing_session
             .as_ref()
-            .map(|(_, session)| session.execution_node_id.as_str())
+            .map(|session| session.execution_node_id.as_str())
             .or(request.node_id.as_deref())
             .unwrap_or("embedded");
         let computer = self.connect_selected_computer(actor, computer).await?;
@@ -477,7 +480,7 @@ impl TalosService {
             StartTurnReservation::Ready(prepared) => prepared,
             StartTurnReservation::Completed(response) => {
                 if existing_session.is_none() {
-                    self.access.load_session(actor, &session_id).await?;
+                    self.access.load_session_binding(actor, &session_id).await?;
                 }
                 if self.node_type == talos_types::NodeType::Personal && computer == "embedded" {
                     // The admission receipt can outlive the process projecting its result.
@@ -498,7 +501,7 @@ impl TalosService {
         // A materialized Talo conversation is the shared destination for concurrent sends.
         let creating_session = existing_session.is_none();
         let session_result = match existing_session {
-            Some((patch, session)) => self.apply_start_turn_patch(session, patch).await,
+            Some(session) => self.apply_start_turn_patch(session, &request).await,
             None => {
                 self.access
                     .create_session(
@@ -524,9 +527,9 @@ impl TalosService {
                     && error.is_code(talos_error::ErrorCode::AlreadyExists) =>
             {
                 async {
-                    let session = self.access.load_session(actor, &session_id).await?;
-                    let patch = Self::existing_turn_metadata(&session, &request)?;
-                    self.apply_start_turn_patch(session, patch).await
+                    let session = self.access.load_session_binding(actor, &session_id).await?;
+                    Self::validate_turn_binding(&session, &request)?;
+                    self.apply_start_turn_patch(session, &request).await
                 }
                 .await
             }
@@ -569,22 +572,10 @@ impl TalosService {
         result
     }
 
-    async fn apply_start_turn_patch(
-        &self,
-        session: SessionRecord,
-        patch: SessionPatch,
-    ) -> ServiceResult<SessionRecord> {
-        self.turns.settle_pending_if_idle(&session.id).await?;
-        if patch == SessionPatch::default() {
-            return Ok(session);
-        }
-        self.access.patch_session(session, patch).await
-    }
-
-    fn existing_turn_metadata(
+    fn validate_turn_binding(
         session: &SessionRecord,
         request: &StartTurnRequest,
-    ) -> ServiceResult<SessionPatch> {
+    ) -> ServiceResult<()> {
         if request
             .agent_id
             .as_ref()
@@ -615,6 +606,16 @@ impl TalosService {
                 format!("session '{}' project binding is immutable", session.id),
             ));
         }
+        Ok(())
+    }
+
+    async fn apply_start_turn_patch(
+        &self,
+        binding: SessionRecord,
+        request: &StartTurnRequest,
+    ) -> ServiceResult<SessionRecord> {
+        // Only a new submission needs settings from the now-awake Worker.
+        let session = self.sessions.resolve_settings(binding).await?;
         if request.user_permission_mode.is_some()
             && request.user_permission_mode != session.conf.user_permission_mode
             && matches!(&session.conf.model_selection, Some(m) if m.agent_options.is_some())
@@ -656,7 +657,11 @@ impl TalosService {
             }
         }
 
-        Ok(patch)
+        self.turns.settle_pending_if_idle(&session.id).await?;
+        if patch == SessionPatch::default() {
+            return Ok(session);
+        }
+        self.access.patch_session(session, patch).await
     }
 
     pub async fn start_turn(
@@ -676,7 +681,7 @@ impl TalosService {
         session_id: &str,
         request: TurnRetryParams,
     ) -> ServiceResult<StartTurnResponse> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session_binding(actor, session_id).await?;
         self.turns.submit_retry(actor, session, request).await
     }
 
