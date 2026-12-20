@@ -17,6 +17,9 @@ export function sessionReadErrorMessage(error: unknown, fallback: string) {
     return userVisibleErrorMessage(error, fallback);
   }
   if (isReadConflict(error)) return i18n.t("errors:sessionReadConflict");
+  if (error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.ServiceUnavailable) {
+    return i18n.t("errors:sessionUnavailable");
+  }
   if (isServiceUnavailable(error) ||
       (error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.InternalError)) {
     return fallback;

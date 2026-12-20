@@ -101,6 +101,7 @@ describe("ChatSessionPage automation admission", () => {
 
   it.each([
     ["internalError", "会话加载失败。"],
+    ["serviceUnavailable", "会话暂时不可用，请检查电脑连接后重试。"],
     ["conflict", "会话已更新，请重试。"],
   ] as const)("localizes %s and retries only the failed session read", async (code, message) => {
     mocks.session = undefined;

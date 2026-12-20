@@ -245,12 +245,31 @@ def run(cluster):
         driver.call('a', 'wait', expression='Boolean(document.querySelector("textarea:disabled"))')
         passed('overflow_search_pagination_and_offline_computer_view')
 
+        session_api = f'/v1/sessions/{remote_session}'
+        history = data(public(cluster, session_api + '/history'))['data']
         cluster.stop(remote['process'])
         wait_for(lambda: not data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Worker disconnected')
-        navigate('a', f'/sessions/{remote_session}?computerId={remote_id}')
+        for path in (session_api, session_api + '/history'):
+            require(public(cluster, path).get('error', {}).get('code') == 'serviceUnavailable',
+                    f'Offline read did not report the unavailable Worker: {path}')
+        route = f'/sessions/{remote_session}?computerId={remote_id}'
+        navigate('a', route)
+        driver.call('a', 'wait', expression='Array.from(document.querySelectorAll("main [role=alert]")).some(node=>node.textContent.includes("This session is unavailable."))')
+        require(driver.call('a', 'evaluate', expression='location.pathname + location.search') == route,
+                'Offline Session redirected to another Computer')
+        require(driver.call('a', 'evaluate', expression='Boolean(document.querySelector("main textarea:disabled")) && Boolean(document.querySelector("main [data-smoke=chat-composer-send]:disabled"))'),
+                'Offline Session accepted input')
+        driver.call('a', 'screenshot', path=str(REPORT / 'session-unavailable.png'))
+
+        cluster.start_worker('alice-b')
+        wait_for(lambda: data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Remote Worker rejoins')
+        driver.click('a', 'Retry now')
         driver.wait_final('a', 'SECOND_WORKER_OK')
-        driver.call('a', 'wait', expression='Boolean(document.querySelector("textarea:disabled"))')
-        require(data(public(cluster, f'/v1/sessions/{remote_session}'))['session']['nodeId'] == remote_id, 'Offline history retargeted')
+        driver.call('a', 'wait', expression='Boolean(document.querySelector("main textarea:enabled"))')
+        require(driver.call('a', 'evaluate', expression='location.pathname + location.search') == route,
+                'Recovered Session redirected to another Computer')
+        require(data(public(cluster, session_api))['session']['nodeId'] == remote_id, 'Offline history retargeted')
+        require(data(public(cluster, session_api + '/history'))['data'] == history, 'Recovered Session history changed')
         passed('offline_session_preserves_history_and_computer_binding')
         driver.call('a', 'select', nodeId=local_id)
         for name, theme in [('a', 'light'), ('web', 'dark')]:
