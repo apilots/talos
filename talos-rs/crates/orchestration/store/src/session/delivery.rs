@@ -94,6 +94,34 @@ pub(super) async fn commit(
         if fact.cursor.offset <= current {
             continue;
         }
+        // Match Worker display accounting, including inherited Fork history.
+        // The user input and its terminal event can arrive on separate pages.
+        let identity = &fact.event.identity;
+        match &fact.event.payload {
+            AgentEventPayload::MessageCompleted(message)
+                if message.role == talos_agent_api::AgentMessageRole::User =>
+            {
+                tx.execute(
+                    "INSERT INTO profile_message_usage(session_id,turn_id,messages)
+                     VALUES(?,?,0) ON CONFLICT DO NOTHING",
+                    &[&params.session_id, &identity.turn_id],
+                )
+                .await?;
+            }
+            AgentEventPayload::TurnCompleted(_)
+                if matches!(
+                    fact.settlement,
+                    Some(AgentExecutionSettlement::Finished { .. })
+                ) =>
+            {
+                tx.execute(
+                    "UPDATE profile_message_usage SET messages=2 WHERE session_id=? AND turn_id=?",
+                    &[&params.session_id, &identity.turn_id],
+                )
+                .await?;
+            }
+            _ => {}
+        }
         if fact.cursor.offset > fork_cutoff {
             admission::complete(tx.as_mut(), &fact).await?;
             if let Some(settlement) = &fact.settlement {

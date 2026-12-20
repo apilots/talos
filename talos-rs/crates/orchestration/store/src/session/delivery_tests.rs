@@ -101,6 +101,36 @@ async fn cursor_and_facts_commit_together_and_replay_deduplicates() {
     );
 }
 #[tokio::test]
+async fn profile_counts_only_completed_user_turns_and_tracks_session_lifetime() {
+    let (s, _dir) = store().await;
+    s.commit_delivery(params(admission())).await.unwrap();
+    assert_eq!(s.profile_counts("user-1", false).await.unwrap(), (1, 0));
+    let mut failed = completed();
+    failed.last_mut().unwrap().event.payload =
+        AgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
+            error: TalosError::new(ErrorCode::Cancelled, "Cancelled.").to_api_error(),
+            retryable: false,
+        });
+    s.commit_delivery(params(failed)).await.unwrap();
+    assert_eq!(s.profile_counts("user-1", false).await.unwrap(), (1, 0));
+
+    let (s, _dir) = store().await;
+    s.commit_delivery(params(admission())).await.unwrap();
+    for _ in 0..2 {
+        s.commit_delivery(params(completed())).await.unwrap();
+        assert_eq!(s.profile_counts("user-1", false).await.unwrap(), (1, 2));
+        assert_eq!(s.profile_counts("other", false).await.unwrap(), (0, 0));
+    }
+    let receipt = s.pending_worker_settlements("session-1").await.unwrap();
+    s.complete_worker_settlement(&receipt[0].cursor)
+        .await
+        .unwrap();
+    s.clear_session_history("session-1", 20).await.unwrap();
+    assert_eq!(s.profile_counts("user-1", false).await.unwrap(), (1, 0));
+    s.delete_session_record("session-1").await.unwrap();
+    assert_eq!(s.profile_counts("user-1", false).await.unwrap(), (0, 0));
+}
+#[tokio::test]
 async fn terminal_settlement_is_recoverable_until_applied() {
     let (s, _dir) = store().await;
     let events = completed();

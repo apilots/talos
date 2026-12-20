@@ -65,6 +65,16 @@ pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosRes
         .fetch_one(&mut *db)
         .await
         .map_err(apply_migration_error)?;
+    if pending && version < 202612200019 && all.iter().any(|m| m.version == 202612200019) {
+        sqlx::query(
+            "CREATE TEMP TABLE legacy_profile_messages AS
+            SELECT resource AS session_id, json_extract(payload,'$.count') AS messages
+            FROM pending_handoffs WHERE kind='session' AND json_extract(payload,'$.count')>0",
+        )
+        .execute(&mut *db)
+        .await
+        .map_err(apply_migration_error)?;
+    }
     let sql = if pending {
         include_str!("handoff/guard.sql")
     } else {

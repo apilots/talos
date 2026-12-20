@@ -251,7 +251,7 @@ impl TalosService {
             ),
             turns,
             profile: ProfileService::new(
-                sessions,
+                session_store,
                 project_store,
                 profile_store,
                 base_config.agent.kernel.timezone.clone(),

@@ -78,6 +78,8 @@ pub trait SessionStore: Send + Sync {
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
 
+    async fn profile_counts(&self, user: &str, worker_only: bool) -> TalosResult<(u64, u64)>;
+
     /// Atomically removes canonical conversation facts and resets one idle Session summary.
     async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool>;
 
@@ -378,6 +380,35 @@ impl SessionStore for DatabaseSessionStore {
             ));
         }
         Ok(records)
+    }
+
+    async fn profile_counts(&self, user: &str, worker_only: bool) -> TalosResult<(u64, u64)> {
+        use crate::sqlite_helpers::StorageRowExt;
+        let mut sql = String::from(
+            "SELECT COUNT(*) AS total, COALESCE(SUM((
+                SELECT SUM(messages) FROM profile_message_usage WHERE session_id=sessions.session_key
+             )),0) AS messages FROM sessions",
+        );
+        let mut params = Vec::new();
+        append_session_filters(
+            &SessionQuery {
+                user_id: Some(user.into()),
+                worker_execution_only: worker_only,
+                tree_scope: SessionTreeScope::Primary,
+                ..Default::default()
+            },
+            &mut sql,
+            &mut params,
+        );
+        let row = self
+            .storage
+            .query_opt(&sql, &params.iter().map(String::as_str).collect::<Vec<_>>())
+            .await?
+            .ok_or_else(|| TalosError::internal("Missing Profile counts."))?;
+        Ok((
+            row.req_u64("total", "Invalid Session total.")?,
+            row.req_u64("messages", "Invalid message total.")?,
+        ))
     }
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize> {

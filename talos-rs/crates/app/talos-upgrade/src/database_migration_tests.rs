@@ -253,8 +253,8 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
     .await
     .unwrap();
     for node in ["online", "offline"] {
-        sqlx::query("INSERT INTO sessions(session_key,user_id,execution_node_id,agent_id,workspace_id,source_type,source_provider,created_at,last_activity,title,pinned,environment_json,conf_json,usage_json)
-          VALUES(?,'owner',?,'agent','ws','http','http',1,2,?,1,'null','{}','{}')")
+        sqlx::query("INSERT INTO sessions(session_key,user_id,execution_node_id,agent_id,workspace_id,source_type,source_provider,created_at,last_activity,title,pinned,environment_json,conf_json,usage_json,message_count)
+          VALUES(?,'owner',?,'agent','ws','http','http',1,2,?,1,'null','{}','{}',4)")
           .bind(node).bind(node).bind(format!("private-{node}")).execute(&pool).await.unwrap();
     }
     for _ in 0..2 {
@@ -263,6 +263,11 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
             .await
             .unwrap();
     }
+    let messages: i64 = sqlx::query_scalar("SELECT SUM(messages) FROM profile_message_usage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(messages, 8);
     let jobs:Vec<(String,String,String,String)>=sqlx::query_as("SELECT receipt,kind,resource,payload FROM pending_handoffs WHERE owner='owner' AND node='online'").fetch_all(&pool).await.unwrap();
     assert_eq!(jobs.len(), 1);
     let (receipt, kind, resource_id, payload) = jobs.into_iter().next().unwrap();
