@@ -1,5 +1,5 @@
-//! Optional personal-product HTTP relay. This library owns ephemeral transport
-//! state only; product Stores, scheduling and execution remain with their owners.
+//! Talos Relay Server provides shared HTTP transport across features.
+//! It owns live connections and bounded delivery with transient state only.
 mod forward;
 mod socket;
 mod state;

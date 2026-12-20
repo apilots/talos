@@ -161,7 +161,8 @@ the product session and sends Worker RPCs over the outbound Agent Connect
 stream. The account owns the Computer. Enrollment does not provision a Talo
 or give the Server control of the local systemd or launchd service.
 
-Desktop and TUI host their own product services and register as `Personal`.
-Only those hosts use Product Relay for cross-machine product requests.
+Desktop can register its Computer as `Personal` and connect to Talos Relay
+Server for remote access. TUI uses local-only registration and leaves the
+Desktop lease untouched.
 A failed or interrupted exchange may require a fresh code. Never log the
 code or pass it in a URL.
