@@ -30,7 +30,7 @@ def events(database, session):
         rows = db.execute('SELECT generation,turn_id,body_offset,body_bytes FROM execution_events WHERE session_id=? ORDER BY event_offset', (session,)).fetchall()
     result = []
     for generation, turn, offset, size in rows:
-        path = Path(str(database) + '.history') / f'{hashlib.sha256(session.encode()).hexdigest()}-{generation}.jsonl'
+        path = database.parent / 'worker/execution.sqlite.history' / f'{hashlib.sha256(session.encode()).hexdigest()}-{generation}.jsonl'
         with path.open('rb') as log:
             log.seek(offset)
             event = json.loads(log.read(size))
