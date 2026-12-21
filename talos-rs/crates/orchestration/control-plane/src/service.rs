@@ -61,6 +61,14 @@ pub struct AgentNodeService {
     managed: Arc<std::sync::OnceLock<managed_worker::ManagedWorkers>>,
     managed_runtime_update: Arc<Mutex<bool>>,
     managed_intent: Arc<KeyedGates>,
+    retry_grants: Arc<std::sync::Mutex<RetryWakeGrants>>,
+}
+
+// A restart discards wake authority. Execution facts stay on the Worker.
+type RetryWakeGrants = HashMap<(String, String), RetryWakeAuthorization>;
+struct RetryWakeAuthorization {
+    nonce: String,
+    expires_at: i64,
 }
 
 struct CurrentRegistration {
@@ -103,6 +111,7 @@ impl AgentNodeService {
             current: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: Default::default(),
             admission: Default::default(),
+            retry_grants: Default::default(),
             managed: Default::default(),
             managed_runtime_update: Default::default(),
             managed_intent: Default::default(),

@@ -230,37 +230,14 @@ impl AgentNodeService {
     }
 }
 
-// Only short-lived wake authority is retained in memory. Execution facts and
-// causal history positions stay on the Worker, and restart discards all grants.
-struct RetryWakeAuthorization {
-    service: std::sync::Weak<crate::NodeAdmissionGates>,
-    nonce: String,
-    expires_at: i64,
-}
-
-type RetryWakeAuthorizations =
-    std::collections::HashMap<(usize, String, String), RetryWakeAuthorization>;
-fn retry_wake_authorizations() -> &'static std::sync::Mutex<RetryWakeAuthorizations> {
-    static AUTHORIZATIONS: std::sync::OnceLock<std::sync::Mutex<RetryWakeAuthorizations>> =
-        std::sync::OnceLock::new();
-    AUTHORIZATIONS.get_or_init(Default::default)
-}
-
 impl AgentNodeService {
-    fn retry_wake_grant_key(&self, node: &str, session: &str) -> (usize, String, String) {
-        (
-            Arc::as_ptr(&self.admission) as usize,
-            node.into(),
-            session.into(),
-        )
-    }
-
     #[cfg(test)]
     pub(super) fn expire_retry_wake_grant(&self, node: &str, session: &str) {
-        if let Some(grant) = retry_wake_authorizations()
+        if let Some(grant) = self
+            .retry_grants
             .lock()
             .unwrap()
-            .get_mut(&self.retry_wake_grant_key(node, session))
+            .get_mut(&(node.into(), session.into()))
         {
             grant.expires_at = now() - 1;
         }
@@ -279,51 +256,31 @@ impl AgentNodeService {
     /// Capture wake authority before checking the Worker's current failed Turn.
     /// A later confirmed Session mutation invalidates even an in-flight issuer.
     pub fn begin_retry_wake_grant(&self, node: &str, session: &str) -> String {
-        let mut grants = retry_wake_authorizations()
-            .lock()
-            .expect("retry wake lock poisoned");
-        grants.retain(|_, grant| grant.expires_at > now() && grant.service.strong_count() > 0);
+        let mut grants = self.retry_grants.lock().expect("retry wake lock poisoned");
+        grants.retain(|_, grant| grant.expires_at > now());
         let grant = grants
-            .entry(self.retry_wake_grant_key(node, session))
+            .entry((node.into(), session.into()))
             .or_insert_with(|| RetryWakeAuthorization {
-                service: Arc::downgrade(&self.admission),
                 nonce: uuid::Uuid::new_v4().to_string(),
                 expires_at: now() + 300,
             });
-        if !grant
-            .service
-            .upgrade()
-            .is_some_and(|service| Arc::ptr_eq(&service, &self.admission))
-        {
-            *grant = RetryWakeAuthorization {
-                service: Arc::downgrade(&self.admission),
-                nonce: uuid::Uuid::new_v4().to_string(),
-                expires_at: now() + 300,
-            };
-        }
         grant.nonce.clone()
     }
 
     /// Revoke wake permission only; this records no execution or history state.
     pub fn invalidate_retry_wake_tokens(&self, node: &str, session: &str) {
-        retry_wake_authorizations()
+        self.retry_grants
             .lock()
             .expect("retry wake lock poisoned")
-            .remove(&self.retry_wake_grant_key(node, session));
+            .remove(&(node.into(), session.into()));
     }
 
     fn retry_wake_expiry(&self, node: &str, session: &str, nonce: &str) -> Option<i64> {
-        retry_wake_authorizations()
+        self.retry_grants
             .lock()
             .expect("retry wake lock poisoned")
-            .get(&self.retry_wake_grant_key(node, session))
+            .get(&(node.into(), session.into()))
             .filter(|grant| grant.nonce == nonce && grant.expires_at > now())
-            .filter(|grant| {
-                grant
-                    .service
-                    .upgrade()
-                    .is_some_and(|service| Arc::ptr_eq(&service, &self.admission))
-            })
             .map(|grant| grant.expires_at)
     }
 
