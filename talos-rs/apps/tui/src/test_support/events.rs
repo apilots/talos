@@ -472,6 +472,7 @@ pub(crate) fn timeline_event(
 ) -> TimelineEvent {
     let event_id = format!("ev_{sequence}");
     TimelineEvent {
+        retry_wake_token: None,
         event_id,
         event_seq: sequence as i64,
         persisted_at: sequence as i64,

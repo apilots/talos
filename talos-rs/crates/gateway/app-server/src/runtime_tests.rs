@@ -1001,6 +1001,7 @@ fn timeline_event(event_id: &str, event_seq: i64) -> TimelineEvent {
         payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
     };
     TimelineEvent {
+        retry_wake_token: None,
         event_id: event_id.to_string(),
         event_seq,
         persisted_at: 100 + event_seq,

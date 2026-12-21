@@ -16262,6 +16262,13 @@
         "retryOfMessageId": {
           "type": "string"
         },
+        "retryWakeToken": {
+          "description": "Echo the timeline token when retrying on a sleeping Worker.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sessionId": {
           "type": "string"
         }
@@ -20579,6 +20586,13 @@
         "persistedAt": {
           "format": "int64",
           "type": "integer"
+        },
+        "retryWakeToken": {
+          "description": "Opaque authorization for waking a sleeping Worker to retry this Turn.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

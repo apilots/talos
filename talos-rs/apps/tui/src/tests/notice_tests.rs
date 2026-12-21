@@ -18,6 +18,7 @@ fn late_notice_preserves_success_and_history_deduplicates_session_delivery() {
         },
     };
     let envelope = talos_sdk::TimelineEvent {
+        retry_wake_token: None,
         event_id: "ev_10".into(),
         event_seq: 10,
         persisted_at: 10,

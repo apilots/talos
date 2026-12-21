@@ -531,7 +531,11 @@ userPermissionMode: UserPermissionMode | null, projectId?: string | null, curren
 
 export type StartTurnResponse = { requestId: string, messageId: string | null, sessionId: string, turnId: string, status: TurnCommandStatus, };
 
-export type RetryTurnRequest = { sessionId: string, input: AgentUserInput, clientMessageId: string, retryOfMessageId: string, };
+export type RetryTurnRequest = { sessionId: string, input: AgentUserInput, clientMessageId: string, retryOfMessageId: string,
+/**
+ * Echo the timeline token when retrying on a sleeping Worker.
+ */
+retryWakeToken?: string, };
 
 export type InterruptTurnRequest = { identity: AgentTurnRef, };
 
@@ -1256,7 +1260,11 @@ export type OptionalCurrentDirectoryPatch = { "type": "set", path: string, } | {
 
 export type SessionConf = { modelSelection: ModelSelection | null, userPermissionMode: UserPermissionMode | null, };
 
-export type TimelineEvent = { eventId: string, eventSeq: number, persistedAt: number, event: TimelineEventPayload, };
+export type TimelineEvent = { eventId: string, eventSeq: number, persistedAt: number, event: TimelineEventPayload,
+/**
+ * Opaque authorization for waking a sleeping Worker to retry this Turn.
+ */
+retryWakeToken?: string, };
 
 export type TimelineEventPayload = { "type": "agent", "data": AgentEvent } | { "type": "systemNotice", "data": TimelineSystemNotice };
 

@@ -31,6 +31,10 @@ pub struct TimelineEvent {
     #[ts(type = "number")]
     pub persisted_at: i64,
     pub event: TimelineEventPayload,
+    /// Opaque authorization for waking a sleeping Worker to retry this Turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retry_wake_token: Option<String>,
 }
 
 /// Timeline combines execution facts and product notices in one durable cursor.
