@@ -158,6 +158,17 @@ Reuse [Gateway](../../talos-rs/crates/gateway/core/src/lib.rs) across adapters. 
 4. **Switch reads and delivery.** Use Worker reads for [history delivery](../../talos-rs/crates/orchestration/service/src/turn/agent_execution/delivery.rs) and [Agent catalog joins](../../talos-rs/crates/orchestration/store/src/personal_agent/catalog.rs). Verify legacy cursor translation, outstanding usage delivery and mapping repair. Retrying after a crash must converge on one writer.
 5. **Remove redundant paths.** Purge confirmed legacy copies. Remove unused writers, callbacks, mirrors and tests of retired plumbing while preserving behavioral regression tests. Drop shared legacy tables only when every affected binding has migrated. In the PR, identify the replacement owner, removed path and verification for each responsibility. Treat every compatibility reader, staging table and dual-format branch as temporary. Complete the transfer for all bindings and remove these paths before declaring the refactor complete. The final runtime has one format and no compatibility fallback.
 
+## Server cleanup checklist for PR #343
+
+Use the smallest durable record that preserves each behavior. Count tables in a fresh Server database separately from embedded Worker catalogs and unfinished upgrades. Keep old migrations immutable. Preserve the original data on any failed upgrade.
+
+- Consolidate Computer deletion, managed Delete replay and local retirement. Keep only the owner, deleted identity, retry generation and the boundary needed to detach old local bindings. Remove credentials and leases. Prevent resurrection, cross-account retries and reassignment of work created after removal. Verify restart during retirement and immediate creation of a new Talo.
+- Retire the unused local account, token, routing and Sync tables. Preserve any existing consent, credentials and identity required by the upgrade contract. Open file metadata only for a Worker. Preserve attachment ownership and Project deletion checks.
+- Remove the Session architecture discriminator and redundant admission checks. Preserve read-only replicas, namespace isolation, child authorization and source routing. Keep Channel removal separate. Retain generation, delivery and Fork cutoffs only for Clear, Retry, replay and usage deduplication.
+- Keep one wake hint per managed Computer. Leave scheduling, execution, titles, history and details on Worker. Keep native maintenance controls separate from user automation.
+- Review command receipts, outstanding settlements and profile counters by failure boundary. Acknowledging one request, consuming one paid call and counting messages are distinct operations. Remove duplicate decisions without losing offline accounting, crash recovery or idempotency. Never add a Server projection.
+- Reuse existing code and tests. Verify touched behavior with focused tests and relevant end-to-end scenarios. Report any retained storage with its consumer and failure case. A table-count target never overrides data integrity.
+
 ## Compatibility risks
 
 - [Personal Agents](../feat-064-personal-agents/design.md) previously allowed offline detail from observations. This decision retires that fallback. Clients must distinguish an unavailable Computer from an empty list. Preserve the global view with authorized live reads and test pagination when a target disconnects.
