@@ -71,15 +71,18 @@ async fn upsert(tx: &mut sqlx::SqliteConnection, node: &NodeInfo) -> TalosResult
     if existing.is_some_and(|(owner, mode)| owner != node.owner_user_id || mode != "remote") {
         return Err(TalosError::authorization_denied());
     }
-    let deletion: Option<String> =
-        sqlx::query_scalar("SELECT owner_user_id FROM computer_deletions WHERE node_id=?")
+    let deletion: Option<(String,bool)> =
+        sqlx::query_as("SELECT owner_user_id,instance_id IS NOT NULL OR session_limit IS NOT NULL FROM computer_deletions WHERE node_id=?")
             .bind(&node.node_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(storage_error("read Computer cache deletion"))?;
-    if let Some(owner) = deletion {
+    if let Some((owner, retired)) = deletion {
         if Some(&owner) != node.owner_user_id.as_ref() {
             return Err(TalosError::authorization_denied());
+        }
+        if retired {
+            return Ok(());
         }
         // A fresh authenticated Server result overrides legacy Sync-only markers.
         sqlx::query("DELETE FROM computer_deletions WHERE node_id=? AND owner_user_id=?")
