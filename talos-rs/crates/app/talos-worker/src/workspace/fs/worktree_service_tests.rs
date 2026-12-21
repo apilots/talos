@@ -754,3 +754,79 @@ PATH="$ORIGINAL_GIT_PATH" exec git "$@"
         .expect_err("a peer successfully claimed the checkout that Git removed")
         .is_code(ErrorCode::ResourceNotFound));
 }
+
+#[tokio::test]
+async fn nested_project_keeps_its_directory_and_protects_the_linked_checkout() {
+    use crate::agent::execution_history::tests::scope;
+    use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnStarted};
+
+    let f = Fixture::new().await;
+    let root = f.home.join("linked");
+    git(
+        &f.repository,
+        &["worktree", "add", "--detach", root.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    let nested = root.join("project");
+    tokio::fs::create_dir(&nested).await.unwrap();
+    let mut config = talos_config::Config::default();
+    crate::test_support::configure_model(&mut config);
+    let mut params = crate::test_support::run_params(&config, scope(), "message");
+    params.context.project_id = Some("project".into());
+    params.context.working_directory = Some(nested.clone());
+    f.owner
+        .prepare_admission(&params.context, AgentProviderKind::Kernel)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.owner
+            .current_checkout("alice", "session-1")
+            .await
+            .unwrap(),
+        None
+    );
+    let mut peer = params.context.clone();
+    peer.session.session_id = "peer".into();
+    peer.working_directory = Some(root.clone());
+    let event = AgentEvent {
+        identity: params.context.identity(),
+        sequence: 1,
+        occurred_at: 1,
+        payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+    };
+    f.owner
+        .store
+        .admit(
+            &scope(),
+            &agent_protocol::AgentExecutionCommand::Run {
+                params: Box::new(params),
+            },
+            vec![event],
+            &agent_protocol::AgentRunCheckpoint {
+                last_sequence: 1,
+                messages: vec![],
+                metrics: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(f
+        .owner
+        .prepare_admission(&peer, AgentProviderKind::Kernel)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    let remove = f.request(
+        "peer",
+        WorktreeCommand::Remove {
+            checkout: root,
+            delete_branch: false,
+        },
+    );
+    assert!(execute(&f.owner, remove)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(nested.is_dir());
+}

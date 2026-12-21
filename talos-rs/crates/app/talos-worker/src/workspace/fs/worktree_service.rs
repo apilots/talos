@@ -87,7 +87,15 @@ impl WorkerWorktreeService {
                     {
                         let binding = linked_checkout(&root).await?;
                         self.ensure_available(&root, Some(owner)).await?;
-                        self.store.claim_worktree(user, owner, &binding).await?;
+                        // A binding overrides the project directory for the prompt, tools and
+                        // preview. A nested project uses the checkout without selecting its root.
+                        if tokio::fs::canonicalize(directory)
+                            .await
+                            .map_err(super::worktree::path_error)?
+                            == root
+                        {
+                            self.store.claim_worktree(user, owner, &binding).await?;
+                        }
                     }
                 }
             }
@@ -511,6 +519,27 @@ impl WorkerWorktreeService {
                 ErrorCode::Conflict,
                 "Another Session already owns this worktree.",
             ));
+        }
+        // Nested projects do not have a binding. Protect their active Turns under
+        // the same Worker lock as admission, placement and removal.
+        if tokio::fs::metadata(checkout.join(".git"))
+            .await
+            .is_ok_and(|entry| entry.is_file())
+        {
+            for active in self.store.active_worktree_contexts().await? {
+                let owner = checkout_owner(&active.tree_identity, &active.session.session_id);
+                if Some(owner) != session_id
+                    && active
+                        .working_directory
+                        .as_deref()
+                        .is_some_and(|path| path.starts_with(checkout))
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Another Session is using this worktree.",
+                    ));
+                }
+            }
         }
         Ok(())
     }

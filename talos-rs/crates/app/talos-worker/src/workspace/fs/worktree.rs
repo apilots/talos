@@ -116,7 +116,7 @@ pub(super) async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<Str
         .map_err(|error| TalosError::internal_with_source("Decode Git worktree metadata.", error))
 }
 
-fn path_error(error: std::io::Error) -> TalosError {
+pub(super) fn path_error(error: std::io::Error) -> TalosError {
     match error.kind() {
         std::io::ErrorKind::NotFound => TalosError::new(
             ErrorCode::ResourceNotFound,
