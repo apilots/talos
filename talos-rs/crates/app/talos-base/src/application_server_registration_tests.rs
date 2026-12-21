@@ -412,7 +412,8 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
                 token: created.credential.token,
             },
             params: agent_protocol::RegisterParams {
-                node_type: talos_types::NodeType::Personal,
+                // Personal Computers receive product commands through Relay.
+                node_type: talos_types::NodeType::Managed,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),
                 }],
@@ -437,11 +438,34 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         node_id: id.clone(),
         token: registration.lease_token.clone(),
     };
-    let adapter = talos_worker::AgentHarnessRpcAdapter::new(talos_worker::WorkerExecution::new(
-        id.clone(),
-        Arc::new(std::sync::RwLock::new(config.clone())),
-        Vec::new(),
-    ));
+    let worker_home = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(worker_home.path().into());
+    paths.ensure_base_dirs().unwrap();
+    let mut settings = Config::default().with_runtime_paths(paths);
+    settings.apply_derived_paths();
+    settings.agent.kernel.plugins.sources.clear();
+    crate::tests::persist_fixture_config(&settings);
+    let files = talos_worker::manager::files::FileService::connect(&settings)
+        .await
+        .unwrap();
+    let runtime = talos_worker::TalosWorker::build(
+        settings.clone(),
+        talos_worker::TalosWorkerResources {
+            attachment_reader: files.clone(),
+            tool_image_store: talos_worker::manager::files::InvocationFiles::for_worker(files),
+            session_owner: None,
+        },
+    )
+    .await
+    .unwrap();
+    let adapter = talos_worker::AgentHarnessRpcAdapter::new(
+        talos_worker::WorkerExecution::new(
+            id.clone(),
+            Arc::new(std::sync::RwLock::new(settings)),
+            Vec::new(),
+        )
+        .with_environment(runtime.environment()),
+    );
     adapter
         .install_registration(
             registration,
@@ -499,9 +523,10 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         .await
         .unwrap();
     assert!(status["data"]["nodeId"].is_null());
+    gateway.list_computers(OWNER_TOKEN, None).await.unwrap();
     let policy: Value = client
-        .put(format!("{url}/v1/config"))
-        .bearer_auth(ADMIN_TOKEN)
+        .put(format!("{url}/v1/config?nodeId={id}"))
+        .bearer_auth(OWNER_TOKEN)
         .json(&json!({"type":"sessionMessageSendPolicy","value":"steer"}))
         .send()
         .await
@@ -509,9 +534,11 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         .json()
         .await
         .unwrap();
-    assert_eq!(policy["status"], "success");
+    assert_eq!(policy["status"], "success", "{policy}");
     let policy: Value = client
-        .get(format!("{url}/v1/config/sessionMessageSendPolicy"))
+        .get(format!(
+            "{url}/v1/config/sessionMessageSendPolicy?nodeId={id}"
+        ))
         .bearer_auth(ADMIN_TOKEN)
         .send()
         .await
@@ -519,7 +546,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         .json()
         .await
         .unwrap();
-    assert_eq!(policy["data"]["policy"], "steer");
+    assert_eq!(policy["data"]["policy"], "steer", "{policy}");
     let jobs: Value = client
         .post(format!("{url}/v1/builtin-job/list"))
         .bearer_auth(ADMIN_TOKEN)
@@ -560,17 +587,25 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         .unwrap();
     assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
     let denied = client
-        .get(format!("{url}/v1/config/sessionMessageSendPolicy"))
+        .get(format!(
+            "{url}/v1/config/sessionMessageSendPolicy?nodeId={id}"
+        ))
         .bearer_auth(TOKEN)
         .send()
         .await
         .unwrap();
-    assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
+    // A foreign Computer is indistinguishable from a missing one.
+    assert_eq!(denied.status(), reqwest::StatusCode::NOT_FOUND);
+    assert_eq!(
+        denied.json::<Value>().await.unwrap()["error"]["code"],
+        "resourceNotFound"
+    );
 
     assert!(host.worker_registration.lock().await.is_none());
     assert!(config.reload().unwrap().agent_node.runner.is_none());
     worker_stop.cancel();
     worker.await.unwrap().unwrap();
+    runtime.shutdown().await.unwrap();
     handle.shutdown().await.unwrap();
     task.await.unwrap().unwrap();
     auth_server.abort();
