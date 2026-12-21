@@ -39,6 +39,15 @@ async fn input_admission_blocks_delivery_until_permit() {
     assert!(provider.input_received.load(Ordering::Acquire));
 }
 
+fn steering_command() -> agent_protocol::AgentCommandIdentity {
+    agent_protocol::AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnInput,
+        idempotency_key: "steer".into(),
+        request_id: "steer".into(),
+        request_hash: "same-input".into(),
+    }
+}
+
 #[tokio::test]
 async fn losing_a_duplicate_input_admission_keeps_the_turn_running() {
     let provider = FakeProvider::new(FakeMode::Input);
@@ -46,12 +55,7 @@ async fn losing_a_duplicate_input_admission_keeps_the_turn_running() {
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let settlement = start_execution(&harness, &provider, identity.clone()).await;
     let mut first = input_params(&identity, "message-2");
-    first.command = Some(agent_protocol::AgentCommandIdentity {
-        command: talos_types::IdempotentCommand::TurnInput,
-        idempotency_key: "steer".into(),
-        request_id: "steer".into(),
-        request_hash: "same-input".into(),
-    });
+    first.command = Some(steering_command());
     let mut second = input_params(&identity, "message-3");
     second.command = first.command.clone();
     let invocation = harness.running_invocation(&identity).unwrap();
@@ -85,6 +89,58 @@ async fn losing_a_duplicate_input_admission_keeps_the_turn_running() {
         }
     ));
     assert!(provider.input_received.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn cleared_input_key_does_not_cancel_the_next_turn() {
+    let provider = FakeProvider::new(FakeMode::Input);
+    let (_directory, harness) = harness_fixture(provider.clone()).await;
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let settlement = start_execution(&harness, &provider, identity.clone()).await;
+    let mut input = input_params(&identity, "message-2");
+    input.command = Some(steering_command());
+    harness
+        .submit_input(input)
+        .await
+        .unwrap()
+        .permit
+        .consume()
+        .await
+        .unwrap();
+    settlement.recv().await.unwrap();
+
+    let store = &harness.inner.execution_store;
+    let scope = context(identity).session;
+    store.clear(&scope, 0).await.unwrap();
+    let next = AgentTurnRef::new("session-1", "turn-2");
+    let mut params = run_params(next.clone(), "message-3");
+    params.context.history_cursor = Some(
+        store
+            .execution_state(&scope)
+            .await
+            .unwrap()
+            .unwrap()
+            .history_cursor,
+    );
+    let provider = FakeProvider::new(FakeMode::Release);
+    let harness = Harness::new(scope.agent_id, provider.clone(), store.clone());
+    let run = harness.start(params).await.unwrap();
+    run.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    let mut stale = input_params(&next, "message-4");
+    stale.command = Some(steering_command());
+    let admission = harness.submit_input(stale).await.unwrap();
+    assert!(admission
+        .permit
+        .consume()
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::IdempotencyConflict));
+    provider.release.notify_one();
+    assert!(matches!(
+        run.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
 }
 
 #[tokio::test]

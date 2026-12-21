@@ -84,9 +84,11 @@ where
                 .commit_admitted(&command, persisted_events)
                 .await
             {
-                // A concurrent admission can win after preflight. The losing
-                // reservation rolls back without delivering anything to the Provider.
-                if !talos_agent_store::WorkerExecutionStore::is_duplicate_admission(&error) {
+                // Reused or cleared keys reject only this reservation. The
+                // Provider has not received the input, so its Turn can continue.
+                if !error.is_code(talos_error::ErrorCode::IdempotencyConflict)
+                    && !talos_agent_store::WorkerExecutionStore::is_duplicate_admission(&error)
+                {
                     permit_failure.send_replace(Some(error.clone()));
                 }
                 return Err(error);
