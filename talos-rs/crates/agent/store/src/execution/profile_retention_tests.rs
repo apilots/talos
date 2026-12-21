@@ -56,7 +56,7 @@ async fn retention_stops_after_configured_batch_limit() {
         2
     );
 
-    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profile_turn_usage")
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage")
         .fetch_one(&execution.pool)
         .await
         .unwrap();

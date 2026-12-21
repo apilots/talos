@@ -50,8 +50,8 @@ requests=[json.loads(line) for line in (root/'requests.jsonl').read_text().split
 assert len(requests)==2 and [r['followup'] for r in requests]==[False,True], requests
 database = worker_database(sys.argv[2])
 with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
-    sessions = db.execute("SELECT DISTINCT session_id FROM agent_events").fetchall()
-    captures = [json.loads(row[0]) for row in db.execute("SELECT capture_json FROM agent_events WHERE capture_json IS NOT NULL")]
+    sessions = db.execute("SELECT DISTINCT session_id FROM execution_events").fetchall()
+    captures = [json.loads(row[0]) for row in db.execute("SELECT capture_json FROM execution_events WHERE capture_json IS NOT NULL")]
 payloads = [event["payload"] for session, in sessions for event in worker_events(database, session)]
 events = json.dumps(payloads)
 results=[block['content']['data'] for event in payloads if event['type']=='messageCompleted'

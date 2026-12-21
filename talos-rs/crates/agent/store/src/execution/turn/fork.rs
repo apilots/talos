@@ -33,7 +33,7 @@ impl WorkerExecutionStore {
         let second = Arc::new(self.session_gate(sessions[1])?.write_owned().await);
 
         let existing: Option<(String, Option<String>, Option<String>, bool)> = sqlx::query_as(
-            "SELECT binding_json,forked_from_session_id,forked_at_turn_id,retired FROM sessions WHERE session_id=?",
+            "SELECT binding_json,forked_from_session_id,forked_at_turn_id,retired FROM execution_sessions WHERE session_id=?",
         )
         .bind(&target.session_id)
         .fetch_optional(&self.pool)
@@ -46,7 +46,7 @@ impl WorkerExecutionStore {
                 && boundary.as_deref() == Some(turn)
             {
                 let cutoff: Option<i64> = sqlx::query_scalar(
-                    "SELECT MAX(event_offset) FROM agent_events WHERE session_id=? AND generation=0 AND turn_id=?
+                    "SELECT MAX(event_offset) FROM execution_events WHERE session_id=? AND generation=0 AND turn_id=?
                      AND json_extract(settlement_json,'$.type')='finished'",
                 ).bind(&target.session_id).bind(turn).fetch_one(&self.pool).await.map_err(database_error)?;
                 return Ok(cutoff.unwrap_or_default());
@@ -57,13 +57,13 @@ impl WorkerExecutionStore {
         let mut snapshot = self.pool.begin().await.map_err(database_error)?;
         let (generation, _) = Self::binding(&mut snapshot, source).await?;
         let source_binding_json: String =
-            sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_id = ?")
+            sqlx::query_scalar("SELECT binding_json FROM execution_sessions WHERE session_id = ?")
                 .bind(&source.session_id)
                 .fetch_one(&mut *snapshot)
                 .await
                 .map_err(database_error)?;
         let boundary: Option<i64> = sqlx::query_scalar(
-            "SELECT event_offset FROM agent_events
+            "SELECT event_offset FROM execution_events
              WHERE session_id=? AND generation=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'
              ORDER BY event_offset DESC LIMIT 1",
         )
@@ -80,7 +80,7 @@ impl WorkerExecutionStore {
             )
         })?;
         let source_records: Vec<(i64, i64, i64)> = sqlx::query_as(
-            "SELECT event_offset,body_offset,body_bytes FROM agent_events
+            "SELECT event_offset,body_offset,body_bytes FROM execution_events
              WHERE session_id=? AND generation=? AND event_offset<=? ORDER BY event_offset",
         )
         .bind(&source.session_id)
@@ -92,7 +92,7 @@ impl WorkerExecutionStore {
         let checkpoints: Vec<ForkCheckpoint> = sqlx::query_as(
             "SELECT c.turn_id,c.last_sequence,c.metrics_json,c.anchor_offset,c.anchor_bytes FROM turn_checkpoints c
              WHERE c.session_id=? AND c.generation=? AND EXISTS(
-                 SELECT 1 FROM agent_events e WHERE e.session_id=c.session_id AND e.generation=c.generation
+                 SELECT 1 FROM execution_events e WHERE e.session_id=c.session_id AND e.generation=c.generation
                  AND e.turn_id=c.turn_id AND e.event_offset<=? AND json_extract(e.settlement_json,'$.type')='finished')
              ORDER BY c.turn_id",
         ).bind(&source.session_id).bind(generation as i64).bind(cutoff)
@@ -149,7 +149,7 @@ impl WorkerExecutionStore {
 
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         sqlx::query(
-            "INSERT INTO sessions(session_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
+            "INSERT INTO execution_sessions(session_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
              VALUES (?,?,?,?,?)",
         )
         .bind(&target.session_id)
@@ -169,9 +169,9 @@ impl WorkerExecutionStore {
             source_records.into_iter().zip(&ranges)
         {
             let new: i64 = sqlx::query_scalar(
-                    "INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json)
+                    "INSERT INTO execution_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json)
                      SELECT ?,0,turn_id,sequence,?,?,event_kind,message_id,message_role,has_title_text,settlement_json
-                     FROM agent_events WHERE event_offset=? RETURNING event_offset",
+                     FROM execution_events WHERE event_offset=? RETURNING event_offset",
                 )
                 .bind(&target.session_id)
                 .bind(offset)
@@ -241,9 +241,9 @@ impl WorkerExecutionStore {
         }
 
         let copied_through = *offsets.get(&cutoff).ok_or_else(conflict)?;
-        sqlx::query("UPDATE agent_events SET settled=1 WHERE session_id=? AND event_offset<=? AND settlement_json IS NOT NULL")
+        sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id=? AND event_offset<=? AND settlement_json IS NOT NULL")
             .bind(&target.session_id).bind(copied_through).execute(&mut *tx).await.map_err(database_error)?;
-        sqlx::query("UPDATE sessions SET memory_processed_until=? WHERE session_id=?")
+        sqlx::query("UPDATE execution_sessions SET memory_processed_until=? WHERE session_id=?")
             .bind(copied_through)
             .bind(&target.session_id)
             .execute(&mut *tx)

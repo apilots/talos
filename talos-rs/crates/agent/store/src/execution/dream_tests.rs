@@ -42,7 +42,7 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
     };
     let cursor = {
         let mut writer = store.pool.begin().await.unwrap();
-        sqlx::query("UPDATE sessions SET generation=generation WHERE session_id=?")
+        sqlx::query("UPDATE execution_sessions SET generation=generation WHERE session_id=?")
             .bind("session")
             .execute(&mut *writer)
             .await

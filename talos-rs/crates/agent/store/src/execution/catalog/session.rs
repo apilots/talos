@@ -97,7 +97,7 @@ impl WorkerExecutionStore {
             context.tree_identity,
             talos_types::SessionTreeIdentity::Primary
         ) && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=?1)
+            "SELECT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id=?1)
                  OR EXISTS(SELECT 1 FROM automation_sessions WHERE session_id=?1)",
         )
         .bind(&session.session_id)
@@ -136,7 +136,7 @@ impl WorkerExecutionStore {
         } = request;
         // A missing generation reads the Worker's current history in this transaction.
         let current: Option<i64> =
-            sqlx::query_scalar("SELECT generation FROM sessions WHERE session_id=?")
+            sqlx::query_scalar("SELECT generation FROM execution_sessions WHERE session_id=?")
                 .bind(&session_id)
                 .fetch_optional(&mut **tx)
                 .await
@@ -193,7 +193,7 @@ impl WorkerExecutionStore {
              AND json_extract(t.result_json,'$.outcome.type')='generated' ORDER BY t.rowid LIMIT 1),?5),
             COALESCE(d.pinned,0),d.settings,s.active_turn_id IS NOT NULL
             FROM (SELECT ?1 AS session_id) b
-            LEFT JOIN sessions s USING(session_id)
+            LEFT JOIN execution_sessions s USING(session_id)
             LEFT JOIN session_display d USING(session_id)
             WHERE (s.session_id IS NULL OR (s.retired=0 AND s.generation=?4
               AND json_extract(s.binding_json,'$.workspace.user_id')=?2 AND json_extract(s.binding_json,'$.agent_id')=?3))
@@ -264,10 +264,10 @@ async fn session_usage(
 ) -> TalosResult<(talos_types::SessionUsage, u64, u64, bool)> {
     let scope: Option<(i64, Option<i64>)> = sqlx::query_as(
         "SELECT COALESCE(json_extract(s.binding_json,'$._execution_scope.last_activity'),0),
-            (SELECT MAX(e.event_offset) FROM agent_events e
+            (SELECT MAX(e.event_offset) FROM execution_events e
              WHERE e.session_id=s.session_id AND e.generation=0 AND e.turn_id=s.forked_at_turn_id
                AND e.event_kind='turnCompleted')
-         FROM sessions s WHERE s.session_id=? AND s.generation=?",
+         FROM execution_sessions s WHERE s.session_id=? AND s.generation=?",
     )
     .bind(id)
     .bind(generation)
@@ -277,11 +277,11 @@ async fn session_usage(
     let (activity, inherited) = scope.unwrap_or_default();
     let rows: Vec<(i64, String, bool)> = sqlx::query_as(
         "SELECT e.event_offset,json_extract(e.settlement_json,'$.metrics'),
-          EXISTS(SELECT 1 FROM agent_events u WHERE u.session_id=e.session_id
+          EXISTS(SELECT 1 FROM execution_events u WHERE u.session_id=e.session_id
             AND u.generation=e.generation AND u.turn_id=e.turn_id
             AND u.event_kind='messageCompleted' AND u.message_role='user'
             AND u.event_offset<e.event_offset)
-         FROM agent_events e WHERE e.session_id=? AND e.generation=?
+         FROM execution_events e WHERE e.session_id=? AND e.generation=?
            AND e.event_kind='turnCompleted' AND json_extract(e.settlement_json,'$.type')='finished'
          ORDER BY e.event_offset",
     )

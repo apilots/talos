@@ -39,7 +39,7 @@ impl WorkerExecutionStore {
             s.retired=0 AND s.generation=?4 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
             AND json_extract(s.binding_json,'$.agent_id')=?3
             ELSE d.session_id IS NOT NULL AND d.user_id=?2 AND d.agent_id=?3 AND d.generation=?4 END
-            FROM (SELECT ?1 AS session_id) b LEFT JOIN sessions s USING(session_id)
+            FROM (SELECT ?1 AS session_id) b LEFT JOIN execution_sessions s USING(session_id)
             LEFT JOIN session_display d USING(session_id)")
             .bind(id).bind(user).bind(&request.agent_id).bind(generation)
             .fetch_one(&mut *tx).await.map_err(database_error)?;
@@ -64,7 +64,7 @@ impl WorkerExecutionStore {
                 talos_agent_api::SystemNoticeContent::GitPlacement(_)
             );
             let seq:Option<(i64,i64)>=sqlx::query_as("INSERT INTO timeline(session_id,generation,turn_id,notice_json,notice_key)
-                SELECT ?1,?2,?3,?4,?5 WHERE ?6 OR EXISTS(SELECT 1 FROM agent_events WHERE session_id=?1 AND generation=?2 AND turn_id=?3)
+                SELECT ?1,?2,?3,?4,?5 WHERE ?6 OR EXISTS(SELECT 1 FROM execution_events WHERE session_id=?1 AND generation=?2 AND turn_id=?3)
                 ON CONFLICT(session_id,generation,turn_id,notice_key) DO NOTHING RETURNING event_seq,persisted_at")
                 .bind(id).bind(generation).bind(turn).bind(body).bind(&request.notice_key).bind(placement)
                 .fetch_optional(&mut *tx).await.map_err(database_error)?;
@@ -100,7 +100,7 @@ impl WorkerExecutionStore {
                 exact.filter(|_| reply.positions.is_empty() && request.limit == Some(1))
             {
                 let foreign: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM timeline t JOIN sessions s USING(session_id)
+                    "SELECT EXISTS(SELECT 1 FROM timeline t JOIN execution_sessions s USING(session_id)
                      WHERE t.event_seq=? AND t.session_id<>? AND t.generation=s.generation
                        AND s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?)",
                 )
@@ -118,7 +118,7 @@ impl WorkerExecutionStore {
                 }
             }
             if let Some(offset) = reply.positions.iter().find_map(|row| row.worker_offset) {
-                reply.previous_offset=sqlx::query_scalar("SELECT MAX(event_offset) FROM agent_events WHERE session_id=? AND generation=? AND event_offset<?")
+                reply.previous_offset=sqlx::query_scalar("SELECT MAX(event_offset) FROM execution_events WHERE session_id=? AND generation=? AND event_offset<?")
                   .bind(id).bind(generation).bind(offset).fetch_one(&mut *tx).await.map_err(database_error)?;
             }
         }

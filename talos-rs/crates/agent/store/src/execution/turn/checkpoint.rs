@@ -50,7 +50,7 @@ impl WorkerExecutionStore {
 
         while (reducer.next_sequence() as i64) <= last_sequence {
             let ranges: Vec<(i64, i64)> = sqlx::query_as(
-                "SELECT body_offset,body_bytes FROM agent_events
+                "SELECT body_offset,body_bytes FROM execution_events
                  WHERE session_id=? AND generation=? AND turn_id=? AND sequence BETWEEN ? AND ?
                  ORDER BY sequence LIMIT 128",
             )

@@ -60,7 +60,7 @@ async fn filters_before_paging_and_breaks_activity_ties_by_id() {
         .entries
         .is_empty());
     // Legacy Sessions sort by admission time, not an all-zero timestamp.
-    sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._execution_scope')")
+    sqlx::query("UPDATE execution_sessions SET binding_json=json_remove(binding_json, '$._execution_scope')")
         .execute(&store.pool)
         .await
         .unwrap();
@@ -133,7 +133,7 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
 
     // Simulate a binding written before execution scope was stored.
     sqlx::query(
-        "UPDATE sessions SET binding_json = json_remove(binding_json, '$._execution_scope')",
+        "UPDATE execution_sessions SET binding_json = json_remove(binding_json, '$._execution_scope')",
     )
     .execute(&store.pool)
     .await
@@ -146,7 +146,7 @@ async fn legacy_scope_survives_fork_clear_and_restart() {
         .fork_session_history(&source, &fork, "turn", async { Ok(()) })
         .await
         .unwrap();
-    sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._execution_scope') WHERE session_id='fork'")
+    sqlx::query("UPDATE execution_sessions SET binding_json=json_remove(binding_json, '$._execution_scope') WHERE session_id='fork'")
         .execute(&store.pool).await.unwrap();
     let mut query = project_query();
     query.scope.session_id = Some("fork".into());
@@ -202,7 +202,7 @@ async fn corrupt_binding_fails_closed() {
         .await
         .unwrap();
     start(&store, "corrupt", Some("project"), 10).await;
-    sqlx::query("UPDATE sessions SET binding_json = '{not-json'")
+    sqlx::query("UPDATE execution_sessions SET binding_json = '{not-json'")
         .execute(&store.pool)
         .await
         .unwrap();

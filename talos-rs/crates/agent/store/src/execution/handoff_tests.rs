@@ -55,7 +55,7 @@ async fn handoff_validates_unmapped_history_before_committing_public_positions()
         serde_json::json!({"generation":0,"agent":"agent","user":"alice","memory":23}).to_string();
     store.import_handoff("alice", memory).await.unwrap();
     let offset: i64 = sqlx::query_scalar(
-        "SELECT memory_processed_until FROM sessions WHERE session_id='session'",
+        "SELECT memory_processed_until FROM execution_sessions WHERE session_id='session'",
     )
     .fetch_one(&store.pool)
     .await

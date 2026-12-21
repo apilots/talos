@@ -59,7 +59,7 @@ impl WorkerExecutionStore {
                 AND json_extract(s.binding_json,'$.agent_id')=?3
              WHEN d.session_id IS NOT NULL THEN d.user_id=?2 AND d.agent_id=?3
              ELSE 1 END, a.request_json
-             FROM (SELECT ?1 AS session_id) b LEFT JOIN sessions s USING(session_id)
+             FROM (SELECT ?1 AS session_id) b LEFT JOIN execution_sessions s USING(session_id)
              LEFT JOIN session_display d USING(session_id)
              LEFT JOIN turn_admissions a ON a.session_id=s.session_id
                 AND a.generation=s.generation AND a.input_id=?4",

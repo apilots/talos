@@ -233,12 +233,12 @@ for name in ("control", "replica"):
     data.mkdir(parents=True)
     with sqlite3.connect(data / "talos.db") as db:
         db.executescript('''
-          CREATE TABLE profile_turn_usage (
+          CREATE TABLE turn_usage (
             user_id, session_id, turn_id, last_request_id, usage_kind,
             model_provider, model_id, usage_available, finalized, input_tokens,
             output_tokens, total_tokens, cache_read_input_tokens, cache_creation_input_tokens
           );
-          INSERT INTO profile_turn_usage VALUES
+          INSERT INTO turn_usage VALUES
             ('user', 'session', 'turn', 'request', 'turn', 'fixture', 'model',
              1, 1, 1000, 200, 1200, 400, NULL);
         ''')

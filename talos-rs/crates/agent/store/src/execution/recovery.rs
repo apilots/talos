@@ -6,11 +6,11 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use super::{conflict, database_error, decode, WorkerExecutionStore};
 
 const INTERRUPTED: &str = "
-    SELECT s.binding_json, s.active_turn_id FROM sessions s
+    SELECT s.binding_json, s.active_turn_id FROM execution_sessions s
     JOIN turn_checkpoints c ON c.session_id=s.session_id
         AND c.generation=s.generation AND c.turn_id=s.active_turn_id
     WHERE s.active_turn_id IS NOT NULL AND (c.cancellation_requested = 1 OR COALESCE((
-        SELECT json_extract(e.settlement_json, '$.type') FROM agent_events e
+        SELECT json_extract(e.settlement_json, '$.type') FROM execution_events e
         WHERE e.session_id=s.session_id AND e.generation=s.generation AND e.turn_id=s.active_turn_id
         ORDER BY e.event_offset DESC LIMIT 1
     ), '') <> 'waitingForInput')";
@@ -18,7 +18,7 @@ const INTERRUPTED: &str = "
 impl WorkerExecutionStore {
     pub async fn active_session_ids(&self) -> TalosResult<Vec<String>> {
         sqlx::query_scalar(
-            "SELECT session_id FROM sessions WHERE retired=0 AND active_turn_id IS NOT NULL",
+            "SELECT session_id FROM execution_sessions WHERE retired=0 AND active_turn_id IS NOT NULL",
         )
         .fetch_all(&self.pool)
         .await
@@ -30,7 +30,7 @@ impl WorkerExecutionStore {
         sqlx::query(
             "UPDATE turn_checkpoints SET cancellation_requested=1
              WHERE session_id=? AND turn_id=? AND generation=(
-                 SELECT generation FROM sessions WHERE session_id=? AND active_turn_id=?
+                 SELECT generation FROM execution_sessions WHERE session_id=? AND active_turn_id=?
              )",
         )
         .bind(&identity.session_id)

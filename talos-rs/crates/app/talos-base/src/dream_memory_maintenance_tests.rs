@@ -378,16 +378,15 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     };
     let worker_pool = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(runtime_home.path().join("data/worker/execution.sqlite")),
+            .filename(runtime_home.path().join("data/talos.db")),
     )
     .await
     .unwrap();
-    let usage_models: Vec<(String, String)> = sqlx::query_as(
-        "SELECT model_provider,model_id FROM profile_turn_usage WHERE usage_kind='dream'",
-    )
-    .fetch_all(&worker_pool)
-    .await
-    .unwrap();
+    let usage_models: Vec<(String, String)> =
+        sqlx::query_as("SELECT model_provider,model_id FROM turn_usage WHERE usage_kind='dream'")
+            .fetch_all(&worker_pool)
+            .await
+            .unwrap();
     assert_eq!(usage_models.len(), 2);
     assert!(usage_models
         .iter()
@@ -417,7 +416,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await
         .expect("load session")
         .expect("session record");
-    sqlx::query("CREATE TRIGGER fail_dream_usage BEFORE INSERT ON profile_turn_usage WHEN NEW.usage_kind='dream' BEGIN SELECT RAISE(ABORT,'injected Worker usage failure'); END")
+    sqlx::query("CREATE TRIGGER fail_dream_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='dream' BEGIN SELECT RAISE(ABORT,'injected Worker usage failure'); END")
         .execute(&worker_pool).await.unwrap();
 
     maintenance
@@ -448,12 +447,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await
         .unwrap());
     assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM profile_turn_usage WHERE usage_kind='dream'"
-        )
-        .fetch_one(&worker_pool)
-        .await
-        .unwrap(),
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='dream'")
+            .fetch_one(&worker_pool)
+            .await
+            .unwrap(),
         3,
         "consumed Worker usage must not be charged again"
     );
@@ -481,12 +478,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         pending_cursor
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM profile_turn_usage WHERE usage_kind='dream'"
-        )
-        .fetch_one(&worker_pool)
-        .await
-        .unwrap(),
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='dream'")
+            .fetch_one(&worker_pool)
+            .await
+            .unwrap(),
         4,
         "paid model usage survives formation failure"
     );
@@ -526,7 +521,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .unwrap()
         .extend(["Worker-owned title".into(), "  ".into()]);
     let requests_before_title = model.requests.lock().unwrap().len();
-    sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON profile_turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected Worker title usage failure'); END")
+    sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected Worker title usage failure'); END")
         .execute(&worker_pool).await.unwrap();
     harness
         .generate_session_title(title.clone())
@@ -578,12 +573,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         "Paid malformed title usage must remain replayable"
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM profile_turn_usage WHERE usage_kind='title'"
-        )
-        .fetch_one(&worker_pool)
-        .await
-        .unwrap(),
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='title'")
+            .fetch_one(&worker_pool)
+            .await
+            .unwrap(),
         2,
         "successful and malformed paid titles are each charged once"
     );

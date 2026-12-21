@@ -111,7 +111,7 @@ async fn finish(store: &WorkerExecutionStore, sequence: u64, failed: bool) -> i6
         )
         .await
         .unwrap();
-    sqlx::query_scalar("SELECT MAX(event_offset) FROM agent_events WHERE session_id='session'")
+    sqlx::query_scalar("SELECT MAX(event_offset) FROM execution_events WHERE session_id='session'")
         .fetch_one(&store.pool)
         .await
         .unwrap()
@@ -172,7 +172,7 @@ async fn acknowledged_journal_cursor_replays_without_creating_another_fact() {
     let page = store.session_timeline("alice", request()).await.unwrap();
     assert_eq!(page.previous_offset, Some(offset));
     let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agent_events WHERE session_id='session'")
+        sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id='session'")
             .fetch_one(&store.pool)
             .await
             .unwrap();
@@ -251,7 +251,7 @@ async fn terminal_effects_survive_restart_until_acknowledged_and_settled() {
         .pending
         .is_empty());
     let ledger: Vec<(String, i64)> =
-        sqlx::query_as("SELECT usage_kind,total_tokens FROM profile_turn_usage")
+        sqlx::query_as("SELECT usage_kind,total_tokens FROM turn_usage")
             .fetch_all(&reopened.pool)
             .await
             .unwrap();
@@ -314,7 +314,7 @@ async fn completion_counts_messages_once_and_clear_fences_old_cursors() {
             .message_count,
         0
     );
-    let ledger: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profile_turn_usage")
+    let ledger: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage")
         .fetch_one(&store.pool)
         .await
         .unwrap();
@@ -349,11 +349,10 @@ async fn failed_turn_does_not_count_messages_or_leave_turn_usage() {
         .await
         .unwrap();
     assert_eq!(display.statistics.unwrap().message_count, 0);
-    let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM profile_turn_usage WHERE usage_kind='turn'")
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE usage_kind='turn'")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
     assert_eq!(count, 0);
 }
 
@@ -398,7 +397,7 @@ async fn compaction_has_a_model_call_ledger_without_counting_a_user_turn() {
         settle(&store, offset).await;
     }
     let row: (String, i64, Option<String>) =
-        sqlx::query_as("SELECT usage_kind,total_tokens,turn_id FROM profile_turn_usage")
+        sqlx::query_as("SELECT usage_kind,total_tokens,turn_id FROM turn_usage")
             .fetch_one(&store.pool)
             .await
             .unwrap();

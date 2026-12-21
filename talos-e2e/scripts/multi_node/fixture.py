@@ -267,20 +267,20 @@ class Cluster:
             return connection.execute(sql, args).fetchall()
 
     def worker_query(self, name, sql, args=()):
-        path = self.nodes[name]['home'] / 'data/worker/execution.sqlite'
+        path = self.nodes[name]['home'] / 'data/talos.db'
         with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as connection:
             return connection.execute(sql, args).fetchall()
 
     def active_turns(self, session):
         return [row for name in self.nodes for row in self.worker_query(
-            name, 'SELECT active_turn_id FROM sessions WHERE session_id=? AND active_turn_id IS NOT NULL', (session,))]
+            name, 'SELECT active_turn_id FROM execution_sessions WHERE session_id=? AND active_turn_id IS NOT NULL', (session,))]
 
     def last_worker_event(self, name, session):
         generation, offset, size = self.worker_query(name,
-            'SELECT generation, body_offset, body_bytes FROM agent_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1',
+            'SELECT generation, body_offset, body_bytes FROM execution_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1',
             (session,))[0]
         digest = hashlib.sha256(session.encode()).hexdigest()
-        path = self.nodes[name]['home'] / 'data/worker/execution.sqlite.history' / f'{digest}-{generation}.jsonl'
+        path = self.nodes[name]['home'] / 'data/talos.db.history' / f'{digest}-{generation}.jsonl'
         with path.open('rb') as source:
             source.seek(offset)
             return json.loads(source.read(size))

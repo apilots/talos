@@ -90,7 +90,7 @@ from automation_observation import events, worker_database
 
 database = worker_database(sys.argv[1])
 with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
-    active = db.execute("SELECT active_turn_id FROM sessions WHERE session_id=?", (sys.argv[2],)).fetchone()
+    active = db.execute("SELECT active_turn_id FROM execution_sessions WHERE session_id=?", (sys.argv[2],)).fetchone()
 if active and active[0]:
     print("active")
 else:

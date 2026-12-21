@@ -51,7 +51,7 @@ async fn history_query_enforces_utf8_bytes_before_returning_message_bodies() {
         (vec![message], true, bytes)
     );
     // A persisted malformed oversized record must be rejected before decoding.
-    sqlx::query("UPDATE agent_events SET body_bytes=? WHERE sequence=2")
+    sqlx::query("UPDATE execution_events SET body_bytes=? WHERE sequence=2")
         .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64 + 1)
         .execute(&store.pool)
         .await

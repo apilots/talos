@@ -93,12 +93,12 @@ class Fixture(BaseHTTPRequestHandler):
             if case == "checkpoint-unreadable":
                 # Rewind a committed product delivery checkpoint while the Worker runs.
                 with sqlite3.connect(self.server.database) as db:
-                    old = db.execute("SELECT delivered_offset FROM sessions WHERE session_key=?",
+                    old = db.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?",
                                      (self.server.unreadable_session,)).fetchone()
                     assert old and old[0] > 0, old
-                    db.execute("UPDATE sessions SET delivered_offset=0 WHERE session_key=?",
+                    db.execute("UPDATE execution_sessions SET delivered_offset=0 WHERE session_id=?",
                                (self.server.unreadable_session,))
-                    assert db.execute("SELECT delivered_offset FROM sessions WHERE session_key=?",
+                    assert db.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?",
                                       (self.server.unreadable_session,)).fetchone() == (0,)
                 self.server.checkpoint_lag = True
             chunks = chat_chunks(call, "off", True)
@@ -145,8 +145,10 @@ def check_replay_after_worker_commit(server, environment, workspace, run):
     session = str(uuid4())
     worker_db = worker_database(environment["TALOS_HOME"])
     with sqlite3.connect(server.database) as product:
-        # Fail the product settlement receipt while retaining the Worker commit.
-        product.execute("""CREATE TRIGGER hold_terminal_projection BEFORE INSERT ON settlement_receipts
+        # Retain the Worker terminal while rejecting its delivery checkpoint.
+        product.execute("""CREATE TRIGGER hold_terminal_projection BEFORE UPDATE OF delivered_offset ON execution_sessions
+            WHEN NEW.delivered_offset>OLD.delivered_offset AND EXISTS(
+                SELECT 1 FROM execution_events WHERE session_id=NEW.session_id AND event_offset=NEW.delivered_offset AND settlement_json IS NOT NULL)
             BEGIN SELECT RAISE(FAIL, 'settlement delivery unavailable'); END""")
         command = [environment["TALOS_E2E_CLI_BIN"], "exec", "--session", session,
                    "--model", f"{PROVIDER}:{MODEL}", "--request-id", "gap-request", "projection-gap"]
@@ -156,14 +158,14 @@ def check_replay_after_worker_commit(server, environment, workspace, run):
             with sqlite3.connect(worker_db) as worker:
                 deadline = time.monotonic() + 30
                 while True:
-                    row = worker.execute("""SELECT turn_id,event_offset FROM agent_events WHERE session_id=?
+                    row = worker.execute("""SELECT turn_id,event_offset FROM execution_events WHERE session_id=?
                         AND json_extract(settlement_json, '$.type')='finished'""", (session,)).fetchone()
                     if row:
                         break
                     assert time.monotonic() < deadline, "Worker did not commit the terminal result"
                     time.sleep(.05)
-            assert not product.execute("SELECT 1 FROM settlement_receipts WHERE session_id=?", (session,)).fetchone()
-            delivered = product.execute("SELECT delivered_offset FROM sessions WHERE session_key=?", (session,)).fetchone()
+            assert not product.execute("SELECT 1 FROM execution_events WHERE session_id=? AND settlement_json IS NOT NULL AND settled=1", (session,)).fetchone()
+            delivered = product.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?", (session,)).fetchone()
             assert delivered and delivered[0] < row[1], (delivered, row)
         finally:
             owner.kill()
@@ -306,7 +308,10 @@ def exercise(root, work, report):
                 ("checkpoint-unreadable", "title", "PROTOCOL_OK:call_checkpoint-unreadable"),
             ], (server.checkpoint_effects, server.checkpoint_details)
             with sqlite3.connect(server.database) as db:
-                assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_events'").fetchone()
+                # Same-Home composition shares one physical database and one Worker index.
+                assert db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='execution_events'").fetchone() == (1,)
+                assert not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('agent_events','settlement_receipts','profile_turn_usage','session_dream_cursors')").fetchone()
+                assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_nodes','managed_workers','management_host_identity','projects','agent_bindings','sessions')")} == {'agent_nodes','managed_workers','management_host_identity','projects','agent_bindings','sessions'}
             titles = {session: server.checkpoint_details[case]["title"][0] for session, case in (
                 (readable_session, "checkpoint-effects"), (server.unreadable_session, "checkpoint-unreadable"))}
             terminal = [event["payload"]["type"] for event in worker_events(server.worker_database, server.unreadable_session)
@@ -316,11 +321,11 @@ def exercise(root, work, report):
             assert server.checkpoint_lag and server.checkpoint_details["checkpoint-unreadable"]["userStatus"] == "completed", server.checkpoint_details
             assert terminal == ["turnCompleted"], terminal
             with sqlite3.connect(server.worker_database) as worker:
-                terminal_offset = worker.execute("""SELECT event_offset FROM agent_events WHERE session_id=?
+                terminal_offset = worker.execute("""SELECT event_offset FROM execution_events WHERE session_id=?
                     AND json_extract(settlement_json,'$.type')='finished' ORDER BY event_offset DESC LIMIT 1""",
                     (server.unreadable_session,)).fetchone()
             with sqlite3.connect(server.database) as product:
-                delivered = product.execute("SELECT delivered_offset FROM sessions WHERE session_key=?",
+                delivered = product.execute("SELECT delivered_offset FROM execution_sessions WHERE session_id=?",
                                             (server.unreadable_session,)).fetchone()
             assert terminal_offset and delivered and delivered[0] >= terminal_offset[0], (delivered, terminal_offset)
 

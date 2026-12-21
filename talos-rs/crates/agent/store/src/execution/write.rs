@@ -37,18 +37,21 @@ impl WorkerExecutionStore {
             )
             .await?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        sqlx::query("INSERT OR IGNORE INTO sessions(session_id, binding_json) VALUES (?, ?)")
-            .bind(&session.session_id)
-            .bind(encode(session)?)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO execution_sessions(session_id, binding_json) VALUES (?, ?)",
+        )
+        .bind(&session.session_id)
+        .bind(encode(session)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
         let (generation, active) = Self::binding(&mut tx, session).await?;
-        let retired: i64 = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_id=?")
-            .bind(&session.session_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        let retired: i64 =
+            sqlx::query_scalar("SELECT retired FROM execution_sessions WHERE session_id=?")
+                .bind(&session.session_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
         if retired != 0 {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
@@ -101,9 +104,9 @@ impl WorkerExecutionStore {
                 },
             ) = (params.subagent_limit, &params.context.tree_identity)
             {
-                let completed:i64=sqlx::query_scalar("SELECT COUNT(*) FROM agent_events WHERE session_id=? AND generation=? AND json_extract(settlement_json,'$.type')='finished'").bind(&session.session_id).bind(generation as i64).fetch_one(&mut *tx).await.map_err(database_error)?;
+                let completed:i64=sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id=? AND generation=? AND json_extract(settlement_json,'$.type')='finished'").bind(&session.session_id).bind(generation as i64).fetch_one(&mut *tx).await.map_err(database_error)?;
                 if completed == 0 {
-                    let active:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT s.session_id) FROM sessions s JOIN turn_admissions a ON a.session_id=s.session_id AND a.generation=s.generation AND a.turn_id=s.active_turn_id WHERE s.active_turn_id IS NOT NULL AND json_extract(a.request_json,'$.params.context.tree_identity.tree_root_session_id')=?").bind(tree_root_session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
+                    let active:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT s.session_id) FROM execution_sessions s JOIN turn_admissions a ON a.session_id=s.session_id AND a.generation=s.generation AND a.turn_id=s.active_turn_id WHERE s.active_turn_id IS NOT NULL AND json_extract(a.request_json,'$.params.context.tree_identity.tree_root_session_id')=?").bind(tree_root_session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
                     if active >= i64::from(limit.get()) {
                         return Err(TalosError::new(
                             ErrorCode::SessionBudgetExceeded,
@@ -124,13 +127,15 @@ impl WorkerExecutionStore {
         sqlx::query("INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES (?,?,?,?,?,?,?)")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).bind(input_id).bind(request).bind(first_offset).bind(last_offset)
             .execute(&mut *tx).await.map_err(database_error)?;
-        sqlx::query("UPDATE sessions SET active_turn_id = ?,log_end=? WHERE session_id = ?")
-            .bind(&identity.turn_id)
-            .bind(ranges.last().copied().ok_or_else(conflict)?.end())
-            .bind(&session.session_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE execution_sessions SET active_turn_id = ?,log_end=? WHERE session_id = ?",
+        )
+        .bind(&identity.turn_id)
+        .bind(ranges.last().copied().ok_or_else(conflict)?.end())
+        .bind(&session.session_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
         let event_activity = events
             .iter()
             .map(|event| event.occurred_at)
@@ -211,7 +216,7 @@ impl WorkerExecutionStore {
             )
             .await?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        sqlx::query("UPDATE sessions SET log_end=? WHERE session_id = ?")
+        sqlx::query("UPDATE execution_sessions SET log_end=? WHERE session_id = ?")
             .bind(ranges.last().copied().ok_or_else(conflict)?.end())
             .bind(&session.session_id)
             .execute(&mut *tx)
@@ -279,7 +284,7 @@ impl WorkerExecutionStore {
             .await
             .map_err(database_error)?;
             update_session_scope(&mut tx, &session.session_id, None, last.occurred_at).await?;
-            sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
+            sqlx::query("UPDATE execution_sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         }
         if !terminal && !matches!(last.payload, AgentEventPayload::WaitingForInput(_)) {
@@ -306,17 +311,18 @@ impl WorkerExecutionStore {
     pub async fn append_supplement(&self, supplement: SessionHistorySupplement) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let session_id = supplement.identity.session_id.clone();
-        sqlx::query("UPDATE sessions SET generation = generation WHERE session_id = ?")
+        sqlx::query("UPDATE execution_sessions SET generation = generation WHERE session_id = ?")
             .bind(&session_id)
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        let value: Option<(i64, Option<String>)> =
-            sqlx::query_as("SELECT generation, active_turn_id FROM sessions WHERE session_id = ?")
-                .bind(&session_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(database_error)?;
+        let value: Option<(i64, Option<String>)> = sqlx::query_as(
+            "SELECT generation, active_turn_id FROM execution_sessions WHERE session_id = ?",
+        )
+        .bind(&session_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
         let (generation, active) = value.ok_or_else(conflict)?;
         if active.as_deref() != Some(supplement.identity.turn_id.as_str()) {
             return Err(conflict());
@@ -367,20 +373,22 @@ impl WorkerExecutionStore {
         self.reclaim_session_log(&session.session_id, lease.clone())
             .await?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        sqlx::query("UPDATE sessions SET generation = generation WHERE session_id = ?")
+        sqlx::query("UPDATE execution_sessions SET generation = generation WHERE session_id = ?")
             .bind(&session.session_id)
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        sqlx::query("INSERT OR IGNORE INTO sessions(session_id,binding_json) VALUES (?,?)")
-            .bind(&session.session_id)
-            .bind(encode(session)?)
-            .execute(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO execution_sessions(session_id,binding_json) VALUES (?,?)",
+        )
+        .bind(&session.session_id)
+        .bind(encode(session)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
         let (generation, active) = Self::binding(&mut tx, session).await?;
         let (retired, log_end): (bool, i64) =
-            sqlx::query_as("SELECT retired,log_end FROM sessions WHERE session_id=?")
+            sqlx::query_as("SELECT retired,log_end FROM execution_sessions WHERE session_id=?")
                 .bind(&session.session_id)
                 .fetch_one(&mut *tx)
                 .await
@@ -417,7 +425,7 @@ impl WorkerExecutionStore {
         // within the same exact next-generation retry fence.
         let generation_increment = if retire && generation > 0 {
             let has_payloads: i64 = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM agent_events WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_admissions WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_checkpoints WHERE session_id=?) OR EXISTS(SELECT 1 FROM session_history_supplements WHERE session_id=?)",
+                "SELECT EXISTS(SELECT 1 FROM execution_events WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_admissions WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_checkpoints WHERE session_id=?) OR EXISTS(SELECT 1 FROM session_history_supplements WHERE session_id=?)",
             ).bind(&session.session_id).bind(&session.session_id).bind(&session.session_id)
                 .bind(&session.session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
             i64::from(has_payloads != 0)
@@ -426,7 +434,7 @@ impl WorkerExecutionStore {
         };
         if !retire {
             let (binding_json, initial): (String, Option<Vec<u8>>) = sqlx::query_as(
-                "SELECT s.binding_json,d.initial_statistics FROM sessions s
+                "SELECT s.binding_json,d.initial_statistics FROM execution_sessions s
                  LEFT JOIN session_display d USING(session_id) WHERE s.session_id=?",
             )
             .bind(&session.session_id)
@@ -460,7 +468,7 @@ impl WorkerExecutionStore {
             .await?
             {
                 scope.last_activity = now.timestamp();
-                sqlx::query("UPDATE sessions SET binding_json = json_set(binding_json, '$._execution_scope', json(?)) WHERE session_id = ?")
+                sqlx::query("UPDATE execution_sessions SET binding_json = json_set(binding_json, '$._execution_scope', json(?)) WHERE session_id = ?")
                     .bind(encode(&scope)?).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
             }
             sqlx::query(
@@ -481,11 +489,11 @@ impl WorkerExecutionStore {
                     .await?
             {
                 sqlx::query(
-                    "UPDATE sessions SET binding_json=json_set(binding_json, '$._cleared_context',
+                    "UPDATE execution_sessions SET binding_json=json_set(binding_json, '$._cleared_context',
                         json_remove(?, '$.session', '$.turn_id', '$.history_cursor', '$.model'))
                      WHERE session_id=?
-                       AND NOT EXISTS (SELECT 1 FROM automation_sessions a WHERE a.session_id=sessions.session_id)
-                       AND NOT EXISTS (SELECT 1 FROM child_sessions c WHERE c.session_id=sessions.session_id)",
+                       AND NOT EXISTS (SELECT 1 FROM automation_sessions a WHERE a.session_id=execution_sessions.session_id)
+                       AND NOT EXISTS (SELECT 1 FROM child_sessions c WHERE c.session_id=execution_sessions.session_id)",
                 )
                 .bind(context).bind(&session.session_id)
                 .execute(&mut *tx).await.map_err(database_error)?;
@@ -493,12 +501,12 @@ impl WorkerExecutionStore {
         }
         for table in [
             "timeline",
-            "agent_events",
+            "execution_events",
             "turn_admissions",
             "turn_checkpoints",
             "session_history_supplements",
             "dream_formations",
-            "session_dream_cursors",
+            "dream_cursors",
             "session_title_results",
         ] {
             sqlx::query(&format!("DELETE FROM {table} WHERE session_id = ?"))
@@ -520,7 +528,7 @@ impl WorkerExecutionStore {
             .map_err(database_error)?;
         }
         if retire {
-            sqlx::query("UPDATE sessions SET binding_json=json_remove(binding_json, '$._cleared_context') WHERE session_id=?")
+            sqlx::query("UPDATE execution_sessions SET binding_json=json_remove(binding_json, '$._cleared_context') WHERE session_id=?")
                 .bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
             sqlx::query("DELETE FROM session_display WHERE session_id=?")
                 .bind(&session.session_id)
@@ -554,7 +562,7 @@ impl WorkerExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
-        sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, dream_ready_offset = 0, retired = ?, retired_log_generation=?,log_end=0 WHERE session_id = ?")
+        sqlx::query("UPDATE execution_sessions SET generation = generation + ?, memory_processed_until = 0, dream_ready_offset = 0, retired = ?, retired_log_generation=?,log_end=0 WHERE session_id = ?")
             .bind(generation_increment).bind(i64::from(retire)).bind(generation as i64).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
         self.commit_index(tx, lease.clone()).await?;
         self.reclaim_session_log(&session.session_id, lease).await
@@ -570,7 +578,7 @@ async fn append(
     admission: Option<&AgentExecutionCommand>,
 ) -> TalosResult<(i64, i64)> {
     let first = events.first().ok_or_else(conflict)?;
-    let previous: Option<i64> = sqlx::query_scalar("SELECT MAX(sequence) FROM agent_events WHERE session_id = ? AND generation = ? AND turn_id = ?")
+    let previous: Option<i64> = sqlx::query_scalar("SELECT MAX(sequence) FROM execution_events WHERE session_id = ? AND generation = ? AND turn_id = ?")
         .bind(&first.identity.session_id).bind(generation as i64).bind(&first.identity.turn_id).fetch_one(&mut **tx).await.map_err(database_error)?;
     let mut sequence = previous.unwrap_or(0) as u64;
     let mut automation_pending = false;
@@ -689,7 +697,7 @@ async fn append(
                 Some(AgentExecutionSettlement::Finished { .. })
             )
         {
-            sqlx::query("UPDATE sessions SET dream_ready_offset=MAX(dream_ready_offset,?) WHERE session_id=?")
+            sqlx::query("UPDATE execution_sessions SET dream_ready_offset=MAX(dream_ready_offset,?) WHERE session_id=?")
                 .bind(offset).bind(&event.identity.session_id)
                 .execute(&mut **tx).await.map_err(database_error)?;
         }
@@ -727,7 +735,7 @@ pub(super) async fn index_event(
     let metadata = EventIndex::from(event);
     let terminal_metadata = fact.settlement.as_ref();
     let capture_json = fact.history_supplement.as_ref().map(encode).transpose()?;
-    sqlx::query_scalar("INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json,capture_json,automation_pending) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_offset")
+    sqlx::query_scalar("INSERT INTO execution_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json,capture_json,automation_pending) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_offset")
             .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64)
             .bind(range.offset).bind(range.bytes).bind(metadata.kind).bind(metadata.message_id).bind(metadata.role).bind(metadata.has_title_text)
             .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).bind(terminal_metadata.is_some() && automation_pending).fetch_one(&mut **tx).await.map_err(database_error)
@@ -773,7 +781,7 @@ async fn update_session_scope(
     event_activity: i64,
 ) -> TalosResult<()> {
     let binding_json: String =
-        sqlx::query_scalar("SELECT binding_json FROM sessions WHERE session_id = ?")
+        sqlx::query_scalar("SELECT binding_json FROM execution_sessions WHERE session_id = ?")
             .bind(session_id)
             .fetch_one(&mut **tx)
             .await
@@ -794,7 +802,7 @@ async fn update_session_scope(
         },
         (None, None) => return Ok(()),
     };
-    sqlx::query("UPDATE sessions SET binding_json = json_set(json_remove(binding_json, '$._cleared_context'), '$._execution_scope', json(?)) WHERE session_id = ?")
+    sqlx::query("UPDATE execution_sessions SET binding_json = json_set(json_remove(binding_json, '$._cleared_context'), '$._execution_scope', json(?)) WHERE session_id = ?")
         .bind(encode(&updated)?)
         .bind(session_id)
         .execute(&mut **tx)

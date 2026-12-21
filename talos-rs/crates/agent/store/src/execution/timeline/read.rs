@@ -26,7 +26,7 @@ pub(super) async fn positions(
         "SELECT t.event_seq AS event_seq, t.persisted_at,
          t.worker_offset, t.notice_json, t.turn_id, e.sequence,
          COALESCE(json_extract(e.settlement_json,'$.type')='finished',0) AS terminal
-         FROM timeline t LEFT JOIN agent_events e ON e.event_offset=t.worker_offset
+         FROM timeline t LEFT JOIN execution_events e ON e.event_offset=t.worker_offset
          WHERE t.session_id=",
     );
     query.push_bind(&request.session_id);

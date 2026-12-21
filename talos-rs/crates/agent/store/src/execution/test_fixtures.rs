@@ -120,7 +120,7 @@ pub fn history_supplement() -> (
 /// Exercise retry after an interrupted automation receipt transaction.
 pub async fn reject_automation_receipts(store: &super::WorkerExecutionStore, reject: bool) {
     let sql = if reject {
-        "CREATE TRIGGER reject_automation_receipt BEFORE UPDATE OF automation_pending ON agent_events
+        "CREATE TRIGGER reject_automation_receipt BEFORE UPDATE OF automation_pending ON execution_events
          WHEN OLD.automation_pending = 1 AND NEW.automation_pending = 0
          BEGIN SELECT RAISE(FAIL,'automation-receipt-unavailable'); END"
     } else {
@@ -146,7 +146,7 @@ pub async fn seed_events(
         ..session()
     };
     let lease = std::sync::Arc::new(store.session_gate(session_id)?.write_owned().await);
-    sqlx::query("INSERT INTO sessions(session_id,binding_json,generation) VALUES(?,?,?)
+    sqlx::query("INSERT INTO execution_sessions(session_id,binding_json,generation) VALUES(?,?,?)
         ON CONFLICT(session_id) DO UPDATE SET generation=excluded.generation,active_turn_id=NULL,log_end=0
         WHERE generation<excluded.generation")
         .bind(session_id).bind(encode(&binding)?).bind(generation as i64)
@@ -187,7 +187,7 @@ pub async fn seed_events(
         .await?;
     }
     let active = (!last.event.payload.is_terminal()).then_some(&last.event.identity.turn_id);
-    sqlx::query("UPDATE sessions SET active_turn_id=?,log_end=? WHERE session_id=?")
+    sqlx::query("UPDATE execution_sessions SET active_turn_id=?,log_end=? WHERE session_id=?")
         .bind(active)
         .bind(ranges.last().unwrap().end())
         .bind(session_id)
@@ -249,7 +249,7 @@ fn admission(
 /// Lose the final committed record without invalidating the timeline cursor.
 pub async fn truncate_event_log(store: &WorkerExecutionStore, id: &str) {
     let (generation, offset): (i64, i64) = sqlx::query_as(
-        "SELECT generation,body_offset FROM agent_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1",
+        "SELECT generation,body_offset FROM execution_events WHERE session_id=? ORDER BY event_offset DESC LIMIT 1",
     )
     .bind(id)
     .fetch_one(&store.pool)
@@ -320,7 +320,7 @@ pub async fn delivery_cursor(
     store: &WorkerExecutionStore,
     id: &str,
 ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
-    let row:Option<(i64,i64)>=sqlx::query_as("SELECT generation,delivered_offset FROM sessions WHERE session_id=? AND delivered_offset>0").bind(id).fetch_optional(&store.pool).await.map_err(database_error)?;
+    let row:Option<(i64,i64)>=sqlx::query_as("SELECT generation,delivered_offset FROM execution_sessions WHERE session_id=? AND delivered_offset>0").bind(id).fetch_optional(&store.pool).await.map_err(database_error)?;
     Ok(row.map(
         |(generation, offset)| agent_protocol::AgentSessionEventCursor {
             session_id: id.into(),

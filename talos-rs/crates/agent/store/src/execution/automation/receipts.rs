@@ -34,7 +34,7 @@ pub(in crate::execution) fn missing_registration(
 
 impl WorkerAutomationStore {
     pub async fn pending_settlements(&self, id: Option<&str>) -> TalosResult<Vec<AgentEvent>> {
-        let rows:Vec<(String,i64,i64,i64)>=sqlx::query_as("SELECT session_id,generation,body_offset,body_bytes FROM agent_events WHERE automation_pending=1 AND (? IS NULL OR session_id=?) ORDER BY event_offset LIMIT 128")
+        let rows:Vec<(String,i64,i64,i64)>=sqlx::query_as("SELECT session_id,generation,body_offset,body_bytes FROM execution_events WHERE automation_pending=1 AND (? IS NULL OR session_id=?) ORDER BY event_offset LIMIT 128")
             .bind(id).bind(id).fetch_all(&self.history.pool).await.map_err(database_error)?;
         let mut events = Vec::with_capacity(rows.len());
         for (session, generation, offset, bytes) in rows {
@@ -52,7 +52,7 @@ impl WorkerAutomationStore {
     }
 
     pub async fn mark_settled(&self, event: &AgentEvent) -> TalosResult<()> {
-        sqlx::query("UPDATE agent_events SET automation_pending=0 WHERE session_id=? AND turn_id=? AND sequence=? AND automation_pending=1")
+        sqlx::query("UPDATE execution_events SET automation_pending=0 WHERE session_id=? AND turn_id=? AND sequence=? AND automation_pending=1")
             .bind(&event.identity.session_id).bind(&event.identity.turn_id)
             .bind(event.sequence as i64).execute(&self.history.pool).await.map_err(database_error)?;
         Ok(())

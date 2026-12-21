@@ -73,7 +73,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
     };
     {
         let mut writer = store.pool.begin().await.unwrap();
-        sqlx::query("UPDATE sessions SET generation=generation WHERE session_id=?")
+        sqlx::query("UPDATE execution_sessions SET generation=generation WHERE session_id=?")
             .bind("session")
             .execute(&mut *writer)
             .await

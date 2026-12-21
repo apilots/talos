@@ -238,8 +238,13 @@ impl Fixture {
     }
 
     async fn usage(&self, session_id: &str) -> (i64, i64) {
-        sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(total_tokens),0) FROM profile_turn_usage WHERE session_id=?")
-            .bind(session_id).fetch_one(talos_agent_store::test_fixtures::pool(&self.journal)).await.unwrap()
+        sqlx::query_as(
+            "SELECT COUNT(*), COALESCE(SUM(total_tokens),0) FROM turn_usage WHERE session_id=?",
+        )
+        .bind(session_id)
+        .fetch_one(talos_agent_store::test_fixtures::pool(&self.journal))
+        .await
+        .unwrap()
     }
 
     async fn destroy(&self, session_id: &str, delete: bool) -> TalosResult<()> {
@@ -470,13 +475,13 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     assert!(cursor.is_some());
     let checkpoint = fixture.journal.checkpoint(&source.identity).await.unwrap();
     let source_events = fixture.journal.turn_events(&source.identity).await.unwrap();
-    sqlx::query("DELETE FROM profile_turn_usage WHERE session_id='pending-billing'")
+    sqlx::query("DELETE FROM turn_usage WHERE session_id='pending-billing'")
         .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
-    sqlx::query("UPDATE agent_events SET usage_pending=1 WHERE session_id='pending-billing' AND settlement_json IS NOT NULL")
+    sqlx::query("UPDATE execution_events SET usage_pending=1 WHERE session_id='pending-billing' AND settlement_json IS NOT NULL")
         .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
-    sqlx::query("CREATE TRIGGER reject_destruction_profile BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'profile-unavailable'); END")
+    sqlx::query("CREATE TRIGGER reject_destruction_profile BEFORE INSERT ON turn_usage BEGIN SELECT RAISE(FAIL,'profile-unavailable'); END")
         .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
 
     fixture
@@ -611,7 +616,7 @@ async fn policy_changes_do_not_write_server_settings() {
     let id = "binding-update";
     let source = fixture.finished_source(id).await;
     fixture.project(&source).await;
-    let columns: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('conf_json','title','usage_json','current_directory','pinned','message_count','last_activity')")
+    let columns: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('execution_sessions') WHERE name IN ('conf_json','title','usage_json','current_directory','pinned','message_count','last_activity')")
         .fetch_one(fixture.storage.pool()).await.unwrap();
     assert_eq!(columns, 0);
     let before = fixture
@@ -655,7 +660,7 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
     f.finished_turn(id, "first", "one").await;
     f.finished_turn(id, "second", "two").await;
     f.service.turns.reconcile_worker_events(id).await.unwrap();
-    let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('agent_events','agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
+    let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('execution_events','agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
     assert_eq!(indexes, 0);
     let replay = f
         .service

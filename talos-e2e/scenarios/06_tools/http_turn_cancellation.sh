@@ -142,7 +142,7 @@ if ! bash_pids="$(wait_for_bash_process)"; then
 fi
 
 running_json="$(active_turn_json)"
-database_path="${TALOS_HOME}/data/worker/execution.sqlite"
+database_path="${TALOS_HOME}/data/talos.db"
 ACTIVE_JSON="${running_json}" DATABASE_PATH="${database_path}" SESSION_ID="${session_id}" TURN_ID="${turn_id}" python3 - <<'PY'
 import json
 import os
@@ -155,7 +155,7 @@ assert active["state"] == "running", active
 with sqlite3.connect(f"file:{os.environ['DATABASE_PATH']}?mode=ro", uri=True) as connection:
     row = connection.execute(
         """SELECT s.active_turn_id, c.waiting_sequence, c.cancellation_requested
-           FROM sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id
+           FROM execution_sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id
              AND c.generation=s.generation AND c.turn_id=s.active_turn_id
            WHERE s.session_id=? AND s.retired=0""",
         (os.environ["SESSION_ID"],),
@@ -226,7 +226,7 @@ assert bash_call_indexes[0] < terminal_indexes[0], (bash_call_indexes, terminal_
 
 with sqlite3.connect(f"file:{os.environ['DATABASE_PATH']}?mode=ro", uri=True) as connection:
     active_row = connection.execute(
-        "SELECT active_turn_id FROM sessions WHERE session_id=? AND retired=0",
+        "SELECT active_turn_id FROM execution_sessions WHERE session_id=? AND retired=0",
         (os.environ["SESSION_ID"],),
     ).fetchone()
 

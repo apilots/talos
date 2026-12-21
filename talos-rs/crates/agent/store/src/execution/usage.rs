@@ -14,7 +14,7 @@ pub(super) async fn ensure_settled(
     generation: u64,
 ) -> TalosResult<()> {
     let pending: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM agent_events e JOIN sessions s USING(session_id,generation)
+        "SELECT EXISTS(SELECT 1 FROM execution_events e JOIN execution_sessions s USING(session_id,generation)
         WHERE e.session_id=? AND e.generation=? AND e.settlement_json IS NOT NULL AND
         (e.usage_pending=1 OR (e.settled=0 AND e.event_offset<=s.delivered_offset)))",
     )
@@ -44,7 +44,7 @@ impl WorkerExecutionStore {
         }
         let expected = i64::try_from(expected).map_err(|_| conflict())?;
         let next = i64::try_from(next).map_err(|_| conflict())?;
-        let changed = sqlx::query("UPDATE sessions SET memory_processed_until = ? WHERE session_id = ? AND memory_processed_until = ? AND ? <= COALESCE((SELECT MAX(event_offset) FROM agent_events WHERE session_id = ? AND generation = sessions.generation),0)")
+        let changed = sqlx::query("UPDATE execution_sessions SET memory_processed_until = ? WHERE session_id = ? AND memory_processed_until = ? AND ? <= COALESCE((SELECT MAX(event_offset) FROM execution_events WHERE session_id = ? AND generation = execution_sessions.generation),0)")
             .bind(next).bind(session_id).bind(expected).bind(next).bind(session_id).execute(&self.pool).await.map_err(database_error)?.rows_affected();
         if changed != 1 {
             return Err(conflict());
@@ -70,7 +70,7 @@ impl WorkerExecutionStore {
             return attempt.commit().await.map_err(database_error);
         }
         attempt.rollback().await.map_err(database_error)?;
-        sqlx::query("UPDATE agent_events SET usage_pending=1 WHERE event_offset=?")
+        sqlx::query("UPDATE execution_events SET usage_pending=1 WHERE event_offset=?")
             .bind(position.1)
             .execute(&mut **tx)
             .await
@@ -86,8 +86,8 @@ impl WorkerExecutionStore {
         offset: i64,
     ) -> TalosResult<()> {
         let row: Option<(String, i64, i64, String)> = sqlx::query_as(
-            "SELECT s.binding_json,e.body_offset,e.body_bytes,e.settlement_json FROM agent_events e
-             JOIN sessions s USING(session_id,generation)
+            "SELECT s.binding_json,e.body_offset,e.body_bytes,e.settlement_json FROM execution_events e
+             JOIN execution_sessions s USING(session_id,generation)
              WHERE e.session_id=? AND e.generation=? AND e.event_offset=? AND e.usage_pending=1",
         )
         .bind(id)
@@ -117,7 +117,7 @@ impl WorkerExecutionStore {
                 &decode(&settlement)?,
             )
             .await?;
-            sqlx::query("UPDATE agent_events SET usage_pending=0 WHERE event_offset=?")
+            sqlx::query("UPDATE execution_events SET usage_pending=0 WHERE event_offset=?")
                 .bind(offset)
                 .execute(&mut **tx)
                 .await
@@ -146,7 +146,7 @@ impl WorkerExecutionStore {
             .read()
             .expect("Worker usage timezone")
             .clone();
-        let timezone: Option<String> = sqlx::query_scalar("SELECT timezone FROM profile_turn_usage WHERE usage_kind='turn' AND session_id=? AND turn_id=?")
+        let timezone: Option<String> = sqlx::query_scalar("SELECT timezone FROM turn_usage WHERE usage_kind='turn' AND session_id=? AND turn_id=?")
             .bind(&session.session_id).bind(&event.identity.turn_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
         let timezone = timezone.unwrap_or(configured_timezone);
         let (metrics, waiting, memory) = match settlement {
@@ -165,7 +165,7 @@ impl WorkerExecutionStore {
                 ));
             }
             if let Some(model_ref) = model {
-                let recorded: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM profile_turn_usage WHERE user_id=? AND usage_kind='compact' AND last_request_id=?)")
+                let recorded: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turn_usage WHERE user_id=? AND usage_kind='compact' AND last_request_id=?)")
                     .bind(user).bind(format!("worker-compact:{}:{generation}:{offset}", session.session_id))
                     .fetch_one(&mut **tx).await.map_err(database_error)?;
                 if recorded {
@@ -221,8 +221,14 @@ impl WorkerExecutionStore {
             },
             _ if waiting => StopReason::WaitingUserAction,
             _ => {
-                sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind='turn' AND session_id=? AND turn_id=?")
-                    .bind(&session.session_id).bind(&event.identity.turn_id).execute(&mut **tx).await.map_err(database_error)?;
+                sqlx::query(
+                    "DELETE FROM turn_usage WHERE usage_kind='turn' AND session_id=? AND turn_id=?",
+                )
+                .bind(&session.session_id)
+                .bind(&event.identity.turn_id)
+                .execute(&mut **tx)
+                .await
+                .map_err(database_error)?;
                 return Ok(());
             }
         };
@@ -300,7 +306,7 @@ mod tests {
                 ..Default::default()
             },
         };
-        sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage unavailable'); END")
+        sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON turn_usage BEGIN SELECT RAISE(FAIL,'usage unavailable'); END")
             .execute(&store.pool).await.unwrap();
         store
             .append(&binding, vec![terminal], &checkpoint(2), Some(settlement))
@@ -314,7 +320,7 @@ mod tests {
             .active_turn
             .is_none());
         let offset: i64 =
-            sqlx::query_scalar("SELECT event_offset FROM agent_events WHERE usage_pending=1")
+            sqlx::query_scalar("SELECT event_offset FROM execution_events WHERE usage_pending=1")
                 .fetch_one(&store.pool)
                 .await
                 .unwrap();
@@ -336,7 +342,7 @@ mod tests {
         store.pool.close().await;
         let reopened = WorkerExecutionStore::open(&path).await.unwrap();
         let rows: Vec<(String, i64, String)> =
-            sqlx::query_as("SELECT user_id,total_tokens,timezone FROM profile_turn_usage")
+            sqlx::query_as("SELECT user_id,total_tokens,timezone FROM turn_usage")
                 .fetch_all(&reopened.pool)
                 .await
                 .unwrap();

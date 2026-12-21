@@ -15,7 +15,7 @@ pub(super) async fn usage_summary(
                 COUNT(DISTINCT CASE WHEN usage_kind = 'turn' THEN session_id END) AS usage_session_count,
                 {USAGE_AGGREGATE_COLUMNS},
                 MIN(completed_at_ms) AS usage_started_at
-         FROM profile_turn_usage
+         FROM turn_usage
          WHERE user_id = ? AND finalized = 1"
     );
     let row = sqlx::query(&sql)
@@ -47,7 +47,7 @@ pub(super) async fn daily_usage(
 ) -> TalosResult<Vec<ProfileDailyUsageSummary>> {
     let sql = format!(
         "SELECT usage_date, {USAGE_AGGREGATE_COLUMNS}
-         FROM profile_turn_usage
+         FROM turn_usage
          WHERE user_id = ? AND finalized = 1 AND usage_date BETWEEN ? AND ?
          GROUP BY usage_date
          ORDER BY usage_date ASC"
@@ -81,7 +81,7 @@ pub(super) async fn model_usage(
                 COUNT(*) AS usage_count,
                 SUM(CASE WHEN usage_kind = 'turn' THEN 1 ELSE 0 END) AS turn_count,
                 {USAGE_AGGREGATE_COLUMNS}
-         FROM profile_turn_usage
+         FROM turn_usage
          WHERE user_id = ? AND finalized = 1
          GROUP BY model_provider, model_id
          ORDER BY total_tokens DESC, usage_count DESC, model_provider ASC, model_id ASC

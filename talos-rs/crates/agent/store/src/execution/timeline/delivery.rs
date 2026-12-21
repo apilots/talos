@@ -11,7 +11,7 @@ pub(super) async fn apply(
     let id = &request.session_id;
     let generation = request.generation as i64;
     let current: i64 = sqlx::query_scalar(
-        "SELECT delivered_offset FROM sessions WHERE session_id=? AND generation=?",
+        "SELECT delivered_offset FROM execution_sessions WHERE session_id=? AND generation=?",
     )
     .bind(id)
     .bind(generation)
@@ -29,8 +29,8 @@ pub(super) async fn apply(
             ));
         }
         if end > current {
-            let changed=sqlx::query("UPDATE sessions SET delivered_offset=?1 WHERE session_id=?2 AND generation=?3
-                AND EXISTS(SELECT 1 FROM agent_events WHERE session_id=?2 AND generation=?3 AND event_offset=?1)")
+            let changed=sqlx::query("UPDATE execution_sessions SET delivered_offset=?1 WHERE session_id=?2 AND generation=?3
+                AND EXISTS(SELECT 1 FROM execution_events WHERE session_id=?2 AND generation=?3 AND event_offset=?1)")
                 .bind(end).bind(id).bind(generation).execute(&mut **tx).await.map_err(database_error)?;
             if changed.rows_affected() != 1 {
                 return Err(expired());
@@ -45,14 +45,14 @@ pub(super) async fn apply(
         store
             .retry_usage(tx, id, request.generation, offset)
             .await?;
-        sqlx::query("UPDATE agent_events SET settled=1 WHERE session_id=? AND generation=? AND event_offset=? AND settlement_json IS NOT NULL")
+        sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id=? AND generation=? AND event_offset=? AND settlement_json IS NOT NULL")
             .bind(id).bind(generation).bind(offset).execute(&mut **tx).await.map_err(database_error)?;
     }
     if request.pending_effects {
         let rows: Vec<(String, i64, i64, bool, Option<String>)> = sqlx::query_as(
             "SELECT e.turn_id,e.event_offset,t.persisted_at,e.event_kind='turnCompleted',
              json_extract(e.settlement_json,'$.missing_registration')
-             FROM agent_events e JOIN timeline t ON t.worker_offset=e.event_offset
+             FROM execution_events e JOIN timeline t ON t.worker_offset=e.event_offset
              WHERE e.session_id=? AND e.generation=? AND e.event_offset<=?
              AND e.settlement_json IS NOT NULL AND e.settled=0 ORDER BY e.event_offset LIMIT 256",
         )

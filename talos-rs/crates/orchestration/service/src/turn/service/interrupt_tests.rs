@@ -46,11 +46,10 @@ async fn waiting_interrupt_discards_usage_without_dispatching_the_queue() {
         .interrupt_canonical_turn(&session, "turn-original")
         .await
         .unwrap();
-    let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM profile_turn_usage WHERE session_id = 's1'")
-            .fetch_one(talos_agent_store::test_fixtures::pool(&journal))
-            .await
-            .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turn_usage WHERE session_id = 's1'")
+        .fetch_one(talos_agent_store::test_fixtures::pool(&journal))
+        .await
+        .unwrap();
     assert_eq!(
         (
             outcome,

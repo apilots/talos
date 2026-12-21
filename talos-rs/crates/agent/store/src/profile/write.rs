@@ -30,7 +30,7 @@ pub(crate) async fn record_turn_usage_in(
     update: TurnUsageUpdate,
 ) -> TalosResult<()> {
     let existing = sqlx::query(
-            "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
+            "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
         )
         .bind(&update.session_id)
         .bind(&update.turn_id)
@@ -45,7 +45,7 @@ pub(crate) async fn record_turn_usage_in(
             .transpose()?
             .unwrap_or(false);
         if !finalized {
-            sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
+            sqlx::query("DELETE FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
                     .bind(&update.session_id)
                     .bind(&update.turn_id)
                     .execute(&mut *transaction)
@@ -66,7 +66,7 @@ pub(crate) async fn record_turn_usage_in(
         let usage = &update.usage;
         sqlx::query(
                 r#"
-                UPDATE profile_turn_usage
+                UPDATE turn_usage
                 SET last_request_id = ?, input_tokens = ?, output_tokens = ?, total_tokens = ?,
                     reasoning_tokens = ?, cache_creation_input_tokens = ?, cache_read_input_tokens = ?,
                     usage_available = ?, finalized = ?,
@@ -96,7 +96,7 @@ pub(crate) async fn record_turn_usage_in(
     } else {
         sqlx::query(
                 r#"
-                INSERT INTO profile_turn_usage (
+                INSERT INTO turn_usage (
                     user_id, usage_kind, session_id, turn_id, last_request_id, model_provider, model_id,
                     input_tokens, output_tokens, total_tokens, reasoning_tokens,
                     cache_creation_input_tokens, cache_read_input_tokens, usage_available,
@@ -134,12 +134,14 @@ pub(super) async fn discard_turn_usage(
     turn_id: &str,
 ) -> TalosResult<()> {
     let _writer = storage.lock_writer().await;
-    sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
-        .bind(session_id)
-        .bind(turn_id)
-        .execute(storage.pool())
-        .await
-        .map_err(storage_error("discard failed profile turn usage"))?;
+    sqlx::query(
+        "DELETE FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
+    )
+    .bind(session_id)
+    .bind(turn_id)
+    .execute(storage.pool())
+    .await
+    .map_err(storage_error("discard failed profile turn usage"))?;
     Ok(())
 }
 
@@ -170,7 +172,7 @@ pub(crate) async fn record_model_call_usage_in(
         SELECT session_id, model_provider, model_id, input_tokens, output_tokens, total_tokens,
                reasoning_tokens, cache_creation_input_tokens, cache_read_input_tokens,
                usage_available, timezone, completed_at_ms, usage_date
-        FROM profile_turn_usage
+        FROM turn_usage
         WHERE user_id = ? AND usage_kind = ? AND last_request_id = ?
         "#,
     )
@@ -201,7 +203,7 @@ pub(crate) async fn record_model_call_usage_in(
 
     sqlx::query(
         r#"
-        INSERT INTO profile_turn_usage (
+        INSERT INTO turn_usage (
             user_id, usage_kind, session_id, turn_id, last_request_id,
             model_provider, model_id, input_tokens, output_tokens, total_tokens, reasoning_tokens,
             cache_creation_input_tokens, cache_read_input_tokens, usage_available,
@@ -240,10 +242,10 @@ pub(super) async fn delete_finalized_before(
     let limit = super::validate_positive_limit(limit, "profile usage retention batch size")?;
     let result = sqlx::query(
         r#"
-        DELETE FROM profile_turn_usage
+        DELETE FROM turn_usage
         WHERE id IN (
             SELECT id
-            FROM profile_turn_usage
+            FROM turn_usage
             WHERE finalized = 1 AND completed_at_ms < ?
             ORDER BY completed_at_ms ASC, id ASC
             LIMIT ?

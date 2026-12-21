@@ -53,7 +53,7 @@ impl WorkerExecutionStore {
             "SELECT json_set(json_extract(binding_json, '$._cleared_context'),
                         '$.session', json_remove(binding_json, '$._cleared_context', '$._execution_scope'),
                         '$.turn_id', '')
-             FROM sessions WHERE session_id=? AND generation=? AND retired=0
+             FROM execution_sessions WHERE session_id=? AND generation=? AND retired=0
                AND json_type(binding_json, '$._cleared_context')='object'",
         )
         .bind(id)
@@ -71,9 +71,9 @@ impl WorkerExecutionStore {
         id: &str,
     ) -> TalosResult<AgentMessage> {
         let _reader = self.session_gate(&turn.session_id)?.read_owned().await;
-        let row:Option<(i64,i64)>=sqlx::query_as("SELECT body_offset,body_bytes FROM agent_events e
+        let row:Option<(i64,i64)>=sqlx::query_as("SELECT body_offset,body_bytes FROM execution_events e
             WHERE session_id=? AND generation=? AND turn_id=? AND message_id=? AND event_kind='messageCompleted'
-            AND EXISTS (SELECT 1 FROM agent_events t WHERE t.session_id=e.session_id AND t.generation=e.generation
+            AND EXISTS (SELECT 1 FROM execution_events t WHERE t.session_id=e.session_id AND t.generation=e.generation
             AND t.turn_id=e.turn_id AND json_extract(t.settlement_json,'$.type')='finished') LIMIT 1")
             .bind(&turn.session_id).bind(generation as i64).bind(&turn.turn_id).bind(id)
             .fetch_optional(&self.pool).await.map_err(database_error)?;
@@ -143,7 +143,7 @@ impl WorkerExecutionStore {
         }
         if let Some((turn, generation)) = &origin.source {
             let live: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM sessions
+                "SELECT EXISTS(SELECT 1 FROM execution_sessions
                  WHERE session_id=? AND generation=? AND retired=0)",
             )
             .bind(&turn.session_id)

@@ -53,7 +53,7 @@ with sqlite3.connect(database_path) as connection:
     rows = connection.execute(
         """
         SELECT usage_kind, user_id, model_provider, model_id, input_tokens, output_tokens, total_tokens
-        FROM profile_turn_usage
+        FROM turn_usage
         WHERE session_id = ? AND usage_kind = 'turn'
         ORDER BY id ASC
         """,
@@ -124,7 +124,7 @@ inner_model = yaml.safe_load(Path(config_path).read_text())["agent"]["inner_mode
 provider, model = inner_model["provider"], inner_model["id"]
 with sqlite3.connect(database_path) as connection:
     rows = connection.execute(
-        "SELECT model_provider, model_id FROM profile_turn_usage WHERE session_id = ? AND usage_kind = 'title'",
+        "SELECT model_provider, model_id FROM turn_usage WHERE session_id = ? AND usage_kind = 'title'",
         (session_id,),
     ).fetchall()
 assert rows == [(provider, model)], f"Title must use configured Inner Model {provider}:{model}: {rows}"

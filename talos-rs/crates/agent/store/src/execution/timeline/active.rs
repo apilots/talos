@@ -17,7 +17,7 @@ pub(super) async fn active(
                 (SELECT a.request_json FROM turn_admissions a
                  WHERE a.session_id=s.session_id AND a.generation=s.generation
                    AND a.turn_id=s.active_turn_id ORDER BY a.first_offset LIMIT 1)
-         FROM sessions s JOIN agent_events e ON e.session_id=s.session_id
+         FROM execution_sessions s JOIN execution_events e ON e.session_id=s.session_id
            AND e.generation=s.generation AND e.turn_id=s.active_turn_id
          JOIN timeline t ON t.worker_offset=e.event_offset
          LEFT JOIN turn_checkpoints c ON c.session_id=s.session_id

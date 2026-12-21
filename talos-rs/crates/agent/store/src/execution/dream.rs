@@ -13,7 +13,7 @@ impl WorkerExecutionStore {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let (generation, active) = Self::binding(&mut tx, &params.session).await?;
         let (retired, processed_until): (i64, i64) = sqlx::query_as(
-            "SELECT retired,memory_processed_until FROM sessions WHERE session_id=?",
+            "SELECT retired,memory_processed_until FROM execution_sessions WHERE session_id=?",
         )
         .bind(&params.session.session_id)
         .fetch_one(&mut *tx)
@@ -104,14 +104,20 @@ impl WorkerExecutionStore {
         .last_insert_rowid();
         tx.commit().await.map_err(database_error)?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        Self::record_model_usage_in(
+        // The model observer must not abort formation after its call merely
+        // because accounting is unavailable. The durable formation retains the
+        // usage; finish and replay retry it before consumption can advance.
+        match Self::record_model_usage_in(
             &mut tx,
             session,
             talos_types::ModelUsageKind::Dream,
             &formation.model_usage,
         )
-        .await?;
-        tx.commit().await.map_err(database_error)?;
+        .await
+        {
+            Ok(()) => tx.commit().await.map_err(database_error)?,
+            Err(_) => tx.rollback().await.map_err(database_error)?,
+        }
         Ok(DreamMemoryCursor { generation, offset })
     }
 
@@ -133,6 +139,17 @@ impl WorkerExecutionStore {
         if changed != 1 {
             return Err(conflict());
         }
+        // Persist the successful formation before a retryable accounting error
+        // can reach the caller, so replay never invokes the model a second time.
+        tx.commit().await.map_err(database_error)?;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        Self::record_model_usage_in(
+            &mut tx,
+            session,
+            talos_types::ModelUsageKind::Dream,
+            &formation.model_usage,
+        )
+        .await?;
         tx.commit().await.map_err(database_error)
     }
 }
@@ -153,7 +170,7 @@ impl WorkerExecutionStore {
         }
         let (retired, child): (bool, bool) = sqlx::query_as(
             "SELECT retired, EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_id)
-             FROM sessions s WHERE session_id=?",
+             FROM execution_sessions s WHERE session_id=?",
         )
         .bind(&session.session_id)
         .fetch_one(&mut *tx)
@@ -166,7 +183,7 @@ impl WorkerExecutionStore {
             ));
         }
         let row: Option<(i64, i64, i64)> = sqlx::query_as(
-            "SELECT generation,formation_offset,covered_until_source_seq FROM session_dream_cursors WHERE session_id=?"
+            "SELECT generation,formation_offset,covered_until_source_seq FROM dream_cursors WHERE session_id=?"
         ).bind(&session.session_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
         let (cursor, covered) = match row {
             Some((g, offset, covered)) if g == generation as i64 => {
@@ -205,12 +222,13 @@ impl WorkerExecutionStore {
                 return Ok((cursor, false));
             }
         }
-        let ready: i64 =
-            sqlx::query_scalar("SELECT dream_ready_offset FROM sessions WHERE session_id=?")
-                .bind(&session.session_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(database_error)?;
+        let ready: i64 = sqlx::query_scalar(
+            "SELECT dream_ready_offset FROM execution_sessions WHERE session_id=?",
+        )
+        .bind(&session.session_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
         let retained: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dream_formations WHERE session_id=? AND generation=? AND formation_offset>?)")
             .bind(&session.session_id).bind(generation as i64).bind(cursor.as_ref().map_or(0, |c| c.offset))
             .fetch_one(&mut *tx).await.map_err(database_error)?;
@@ -229,18 +247,19 @@ impl WorkerExecutionStore {
         if active.is_some() || generation != cursor.generation || cursor.offset < 0 {
             return Err(conflict());
         }
-        let retired: bool = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_id=?")
-            .bind(&session.session_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database_error)?;
+        let retired: bool =
+            sqlx::query_scalar("SELECT retired FROM execution_sessions WHERE session_id=?")
+                .bind(&session.session_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
         if retired {
             return Err(TalosError::new(
                 ErrorCode::SessionNotFound,
                 "Worker Session was permanently deleted.",
             ));
         }
-        let current: Option<(i64, i64)> = sqlx::query_as("SELECT formation_offset,covered_until_source_seq FROM session_dream_cursors WHERE session_id=? AND generation=?")
+        let current: Option<(i64, i64)> = sqlx::query_as("SELECT formation_offset,covered_until_source_seq FROM dream_cursors WHERE session_id=? AND generation=?")
             .bind(&session.session_id).bind(generation as i64).fetch_optional(&mut *tx).await.map_err(database_error)?;
         let (previous, covered) = current.unwrap_or((0, 0));
         if cursor.offset < previous {
@@ -261,7 +280,7 @@ impl WorkerExecutionStore {
             }
         } else if next.is_none() {
             let processed: i64 = sqlx::query_scalar(
-                "SELECT memory_processed_until FROM sessions WHERE session_id=?",
+                "SELECT memory_processed_until FROM execution_sessions WHERE session_id=?",
             )
             .bind(&session.session_id)
             .fetch_one(&mut *tx)
@@ -269,7 +288,7 @@ impl WorkerExecutionStore {
             .map_err(database_error)?;
             covered = covered.max(processed);
         }
-        sqlx::query("INSERT INTO session_dream_cursors(session_id,generation,formation_offset,covered_until_source_seq) VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET generation=excluded.generation,formation_offset=excluded.formation_offset,covered_until_source_seq=excluded.covered_until_source_seq")
+        sqlx::query("INSERT INTO dream_cursors(session_id,generation,formation_offset,covered_until_source_seq) VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET generation=excluded.generation,formation_offset=excluded.formation_offset,covered_until_source_seq=excluded.covered_until_source_seq")
             .bind(&session.session_id).bind(generation as i64).bind(cursor.offset).bind(covered)
             .execute(&mut *tx).await.map_err(database_error)?;
         tx.commit().await.map_err(database_error)
@@ -280,8 +299,8 @@ impl WorkerExecutionStore {
     /// Find pending Dream work for a managed owner and its root routing binding.
     pub async fn pending_dream_root(&self, owner: &str) -> TalosResult<Option<String>> {
         let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT s.binding_json,s.session_id FROM sessions s
-             LEFT JOIN session_dream_cursors d ON d.session_id=s.session_id AND d.generation=s.generation
+            "SELECT s.binding_json,s.session_id FROM execution_sessions s
+             LEFT JOIN dream_cursors d ON d.session_id=s.session_id AND d.generation=s.generation
              WHERE s.retired=0 AND NOT EXISTS(SELECT 1 FROM child_sessions c WHERE c.session_id=s.session_id)
                AND json_extract(s.binding_json,'$.workspace.user_id')=?
                AND (s.dream_ready_offset>COALESCE(d.covered_until_source_seq,0)

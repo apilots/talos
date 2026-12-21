@@ -234,21 +234,21 @@ def workspace(cluster):
     require(any(marker in path.read_text() for path in memories), 'Automatic reflection did not persist MEMORY.md on Worker')
     _, answer, _ = cluster.turn('alice', 'What is my required report identifier? Reply only with the identifier.')
     require(marker in answer, 'New remote Session cannot read Worker Memory')
-    wait_for(lambda: cluster.worker_query('alice-a', 'SELECT covered_until_source_seq FROM session_dream_cursors WHERE session_id=? AND covered_until_source_seq>0', (session,)),
+    wait_for(lambda: cluster.worker_query('alice-a', 'SELECT covered_until_source_seq FROM dream_cursors WHERE session_id=? AND covered_until_source_seq>0', (session,)),
              'scheduled Dream Memory commits on bound Worker and product consumes its result', 90)
     dream_files = [path for path in node_workspace.rglob('*.md') if path.name != 'MEMORY.md']
     require(any(marker in path.read_text() for path in dream_files), 'Dream Memory content was not persisted on Worker')
-    usage = cluster.query('SELECT DISTINCT usage_kind FROM profile_turn_usage WHERE session_id=?', (session,))
+    usage = cluster.worker_query('alice-a', 'SELECT DISTINCT usage_kind FROM turn_usage WHERE session_id=?', (session,))
     require({('memory',), ('dream',)} <= set(usage), f'Memory model usage not accounted on control plane: {usage}')
     worker_config = yaml.safe_load((cluster.nodes['alice-a']['home'] / 'conf/talos.yaml').read_text())
     selected = worker_config['agent'].get('inner_model') or {
         'provider': worker_config['llm']['provider'], 'id': worker_config['llm']['model']}
-    recorded = cluster.query(
-        "SELECT model_provider,model_id,last_request_id,total_tokens FROM profile_turn_usage WHERE session_id=? AND usage_kind='dream'",
+    recorded = cluster.worker_query(
+        'alice-a', "SELECT model_provider,model_id,last_request_id,total_tokens FROM turn_usage WHERE session_id=? AND usage_kind='dream'",
         (session,))
     require(recorded and all(row[:2] == (selected['provider'], selected['id']) for row in recorded),
             f'Dream usage did not retain the target Worker model: {recorded}')
-    with sqlite3.connect(f"file:{cluster.nodes['alice-a']['home']}/data/worker/execution.sqlite?mode=ro", uri=True) as source:
+    with sqlite3.connect(f"file:{cluster.nodes['alice-a']['home']}/data/talos.db?mode=ro", uri=True) as source:
         source_calls = {json.loads(row[0])['modelUsage']['requestId'] for row in source.execute(
             'SELECT formation_json FROM dream_formations WHERE session_id=?', (session,))}
     require(all(row[2] in source_calls for row in recorded), 'Product Dream accounting lost the Worker call identity')
@@ -256,12 +256,12 @@ def workspace(cluster):
             'Pure control-plane Server instantiated a local Worker execution namespace')
     require(cluster.query('SELECT workspace_id FROM sessions WHERE session_key=?', (session,)) == [('remote-team',)],
             'Session lost the Worker-only Workspace identity')
-    title_usage = cluster.query(
-        "SELECT model_provider,model_id,last_request_id FROM profile_turn_usage WHERE session_id=? AND usage_kind='title'",
+    title_usage = cluster.worker_query(
+        'alice-a', "SELECT model_provider,model_id,last_request_id FROM turn_usage WHERE session_id=? AND usage_kind='title'",
         (session,))
     require(title_usage and all(row[:2] == (selected['provider'], selected['id']) for row in title_usage),
             'Title generation did not use the target Worker model')
-    with sqlite3.connect(f"file:{cluster.nodes['alice-a']['home']}/data/worker/execution.sqlite?mode=ro", uri=True) as source:
+    with sqlite3.connect(f"file:{cluster.nodes['alice-a']['home']}/data/talos.db?mode=ro", uri=True) as source:
         title_calls = {json.loads(row[0])['modelUsage']['requestId'] for row in source.execute(
             'SELECT result_json FROM session_title_results WHERE session_id=?', (session,))}
     require(all(row[2] in title_calls for row in title_usage), 'Product title accounting lost the Worker call identity')
@@ -316,7 +316,7 @@ def rpc_boundaries(cluster):
         require(not list(cluster.nodes['alice-a']['home'].rglob(forbidden_file)), 'Shutdown waited for Unregister before cancelling execution')
     finally:
         cluster.server.send_signal(signal.SIGCONT)
-    completed = cluster.worker_query('alice-a', "SELECT count(*) FROM agent_events WHERE session_id=? AND event_kind='turnCompleted'", (session,))
+    completed = cluster.worker_query('alice-a', "SELECT count(*) FROM execution_events WHERE session_id=? AND event_kind='turnCompleted'", (session,))
     require(completed == [(0,)], 'Interrupted transport fabricated completion')
     passed('graceful_shutdown_revokes_locally_before_unregister')
 

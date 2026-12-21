@@ -15,7 +15,7 @@ pub(super) async fn import(
             s.retired=0 AND s.generation=?2 AND json_extract(s.binding_json,'$.workspace.user_id')=?3
             AND json_extract(s.binding_json,'$.agent_id')=?4
             ELSE ?5 AND d.session_id IS NOT NULL AND d.user_id=?3 AND d.agent_id=?4 AND d.generation=?2 END
-         FROM (SELECT ?1 AS session_id) b LEFT JOIN sessions s USING(session_id)
+         FROM (SELECT ?1 AS session_id) b LEFT JOIN execution_sessions s USING(session_id)
          LEFT JOIN session_display d USING(session_id)",
     )
     .bind(id)
@@ -33,7 +33,7 @@ pub(super) async fn import(
         "dream" => {
             let offset = data["offset"].as_i64().unwrap_or_default();
             if offset > 0 {
-                let changed=sqlx::query("INSERT INTO session_dream_cursors(session_id,generation,formation_offset,covered_until_source_seq)
+                let changed=sqlx::query("INSERT INTO dream_cursors(session_id,generation,formation_offset,covered_until_source_seq)
                     SELECT session_id,generation,formation_offset,? FROM dream_formations WHERE session_id=? AND generation=? AND formation_offset=?
                     ON CONFLICT(session_id) DO UPDATE SET formation_offset=MAX(formation_offset,excluded.formation_offset),
                     covered_until_source_seq=MAX(covered_until_source_seq,excluded.covered_until_source_seq) WHERE generation=excluded.generation")
@@ -42,7 +42,7 @@ pub(super) async fn import(
                     return Err(invalid());
                 }
             }
-            sqlx::query("UPDATE sessions SET dream_ready_offset=MAX(dream_ready_offset,?) WHERE session_id=?")
+            sqlx::query("UPDATE execution_sessions SET dream_ready_offset=MAX(dream_ready_offset,?) WHERE session_id=?")
                 .bind(number(data,"ready")?).bind(id).execute(&mut **tx).await.map_err(database_error)?;
         }
         "memory" => {
@@ -59,7 +59,7 @@ pub(super) async fn import(
             .await
             .map_err(database_error)?
             .ok_or_else(invalid)?;
-            sqlx::query("UPDATE sessions SET memory_processed_until=MAX(memory_processed_until,?) WHERE session_id=?")
+            sqlx::query("UPDATE execution_sessions SET memory_processed_until=MAX(memory_processed_until,?) WHERE session_id=?")
                 .bind(offset).bind(id).execute(&mut **tx).await.map_err(database_error)?;
         }
         "timeline" => {
@@ -114,7 +114,7 @@ async fn import_position(
         } else {
             let sequence = number(row, "seq")?;
             let (offset, start, bytes): (i64, i64, i64) = sqlx::query_as(
-                "SELECT event_offset,body_offset,body_bytes FROM agent_events
+                "SELECT event_offset,body_offset,body_bytes FROM execution_events
              WHERE session_id=? AND generation=? AND turn_id=? AND sequence=?",
             )
             .bind(id)

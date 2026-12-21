@@ -35,7 +35,7 @@ export TALOS_TEST_ENV_TEMPLATE="${case_dir}/empty.env"
 export TALOS_TEST_INNER_MODEL_PROVIDER=automation-fixture TALOS_TEST_INNER_MODEL_ID=automation-controlled
 prepare_talos_home
 export TALOS_CONFIG="${TALOS_HOME}/conf/talos.yaml"
-database="${TALOS_HOME}/data/worker/execution.sqlite"
+database="${TALOS_HOME}/data/talos.db"
 mkdir -p "${case_dir}/workspace"
 tmux new-session -d -s "${TUI_SESSION_NAME}" -x 140 -y 40 \
   "cd '${case_dir}/workspace' && '${TALOS_E2E_CLI_BIN}' 2>'${SCENARIO_REPORT_DIR}/stderr.txt'"

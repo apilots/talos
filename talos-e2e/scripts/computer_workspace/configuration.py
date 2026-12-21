@@ -81,11 +81,11 @@ def configuration(cluster):
     events = cluster.events('alice', session, ack['turnId'], 90)
     require(events[-1]['payload']['type'] == 'turnCompleted', 'Active execution did not settle')
     [(offset,)] = cluster.worker_query('alice-a',
-        "SELECT event_offset FROM agent_events WHERE session_id=? AND turn_id=? AND event_kind='turnCompleted'",
+        "SELECT event_offset FROM execution_events WHERE session_id=? AND turn_id=? AND event_kind='turnCompleted'",
         (session, ack['turnId']))
-    wait_for(lambda: cluster.query(
-        'SELECT 1 FROM sessions WHERE session_key=? AND delivered_offset>=? '
-        'AND NOT EXISTS (SELECT 1 FROM settlement_receipts WHERE session_id=? AND turn_id=?)',
+    wait_for(lambda: cluster.worker_query('alice-a',
+        'SELECT 1 FROM execution_sessions WHERE session_id=? AND delivered_offset>=? '
+        'AND NOT EXISTS (SELECT 1 FROM execution_events WHERE session_id=? AND turn_id=? AND settlement_json IS NOT NULL AND settled=0)',
         (session, offset, session, ack['turnId'])), 'Active Turn settlement applied before configuration reload', seconds=30)
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token))
     passed('active_node_rejects_reload_while_other_node_commits_and_executes')

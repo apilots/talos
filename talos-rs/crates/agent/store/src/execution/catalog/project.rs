@@ -29,7 +29,7 @@ impl WorkerExecutionStore {
             ));
         }
         sqlx::query(
-            "INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at)
+            "INSERT INTO project_details(project_id,user_id,name,directory,created_at,updated_at)
             VALUES(?,?,?,?,?,?) ON CONFLICT(project_id) DO NOTHING",
         )
         .bind(&project.project_id)
@@ -68,7 +68,7 @@ impl WorkerExecutionStore {
         user: &str,
         ids: Vec<String>,
     ) -> TalosResult<agent_protocol::ProjectDetailsList> {
-        let rows = sqlx::query_as("SELECT project_id,name,directory,created_at,updated_at FROM projects
+        let rows = sqlx::query_as("SELECT project_id,name,directory,created_at,updated_at FROM project_details
             WHERE user_id=? AND directory IS NOT NULL AND project_id IN (SELECT value FROM json_each(?))
             ORDER BY created_at DESC,project_id")
             .bind(user).bind(encode(&ids)?).fetch_all(&self.pool).await.map_err(database_error)?;
@@ -98,7 +98,7 @@ impl WorkerExecutionStore {
         user: &str,
         id: &str,
     ) -> TalosResult<ProjectDetails> {
-        let (name,directory,created_at,updated_at) = sqlx::query_as("SELECT name,directory,created_at,updated_at FROM projects WHERE project_id=? AND user_id=? AND directory IS NOT NULL")
+        let (name,directory,created_at,updated_at) = sqlx::query_as("SELECT name,directory,created_at,updated_at FROM project_details WHERE project_id=? AND user_id=? AND directory IS NOT NULL")
             .bind(id).bind(user).fetch_optional(db).await.map_err(database_error)?
             .ok_or_else(|| TalosError::new(ErrorCode::ResourceNotFound,"Project not found."))?;
         Ok(ProjectDetails {
@@ -116,7 +116,7 @@ impl WorkerExecutionStore {
         id: &str,
         name: &str,
     ) -> TalosResult<ProjectDetails> {
-        sqlx::query("UPDATE projects SET name=?, updated_at=? WHERE project_id=? AND user_id=? AND directory IS NOT NULL AND name<>?")
+        sqlx::query("UPDATE project_details SET name=?, updated_at=? WHERE project_id=? AND user_id=? AND directory IS NOT NULL AND name<>?")
             .bind(name).bind(chrono::Utc::now().timestamp_millis()).bind(id).bind(user).bind(name)
             .execute(&self.pool).await.map_err(database_error)?;
         self.read_project(user, id).await
@@ -124,7 +124,7 @@ impl WorkerExecutionStore {
 
     pub async fn retire_project(&self, user: &str, id: &str) -> TalosResult<()> {
         if sqlx::query(
-            "UPDATE projects SET name=NULL,directory=NULL WHERE project_id=? AND user_id=?",
+            "UPDATE project_details SET name=NULL,directory=NULL WHERE project_id=? AND user_id=?",
         )
         .bind(id)
         .bind(user)

@@ -82,7 +82,7 @@ impl WorkerExecutionStore {
             return Err(conflict());
         }
         let (generation, _) = Self::binding(tx, &params.session).await?;
-        let completed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_events e JOIN sessions s ON s.session_id=e.session_id AND s.generation=e.generation WHERE e.session_id=? AND e.turn_id=? AND s.retired=0 AND e.event_kind='turnCompleted' AND e.settlement_json IS NOT NULL")
+        let completed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM execution_events e JOIN execution_sessions s ON s.session_id=e.session_id AND s.generation=e.generation WHERE e.session_id=? AND e.turn_id=? AND s.retired=0 AND e.event_kind='turnCompleted' AND e.settlement_json IS NOT NULL")
             .bind(&params.session.session_id).bind(&params.identity.turn_id).fetch_one(&mut **tx).await.map_err(database_error)?;
         if completed != 1 {
             return Err(conflict());

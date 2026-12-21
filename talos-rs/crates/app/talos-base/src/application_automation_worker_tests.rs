@@ -175,10 +175,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         trusted_ca_file: Some(cert.clone()),
     });
     persist(&worker_config);
-    let execution_path = worker_config
-        .talos_paths()
-        .data_dir
-        .join("worker/execution.sqlite");
+    let execution_path = worker_config.talos_paths().data_dir.join("talos.db");
     let worker = talos_worker::RegisteredWorker::start(worker_config)
         .await
         .unwrap();
@@ -288,15 +285,16 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         )
         .await
         .unwrap();
-        let cursor: (i64, i64) =
-            sqlx::query_as("SELECT generation,delivered_offset FROM sessions WHERE session_id=?")
-                .bind(&session)
-                .fetch_one(source.pool())
-                .await
-                .unwrap();
+        let cursor: (i64, i64) = sqlx::query_as(
+            "SELECT generation,delivered_offset FROM execution_sessions WHERE session_id=?",
+        )
+        .bind(&session)
+        .fetch_one(source.pool())
+        .await
+        .unwrap();
         let source_turn = source
             .query(
-                "SELECT active_turn_id FROM sessions WHERE session_id=?",
+                "SELECT active_turn_id FROM execution_sessions WHERE session_id=?",
                 &[&session],
             )
             .await
@@ -308,7 +306,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
             source_turn.as_deref(),
             Some(active.active_turn.identity.turn_id.as_str())
         );
-        let terminal = "SELECT event_kind FROM agent_events WHERE session_id=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'";
+        let terminal = "SELECT event_kind FROM execution_events WHERE session_id=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'";
         assert!(source
             .query(terminal, &[&session, &active.active_turn.identity.turn_id])
             .await
@@ -338,7 +336,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         assert_eq!(finished, "turnCompleted");
         assert_eq!(
             sqlx::query_as::<_, (i64, i64)>(
-                "SELECT generation,delivered_offset FROM sessions WHERE session_id=?"
+                "SELECT generation,delivered_offset FROM execution_sessions WHERE session_id=?"
             )
             .bind(&session)
             .fetch_one(source.pool())

@@ -149,11 +149,11 @@ impl WorkerExecutionStore {
             "SELECT s.binding_json, s.generation, s.retired, s.active_turn_id,
                 CASE WHEN c.turn_id IS NOT NULL THEN c.waiting_sequence IS NOT NULL AND c.waiting_sequence = c.last_sequence END,
                 CASE WHEN ? THEN COALESCE((
-                    SELECT MAX(event_offset) FROM agent_events e
+                    SELECT MAX(event_offset) FROM execution_events e
                     WHERE e.session_id = s.session_id AND e.generation = s.generation
                       AND json_extract(e.settlement_json, '$.type') = 'finished'
                 ), 0) ELSE 0 END
-             FROM sessions s LEFT JOIN turn_checkpoints c ON c.session_id=s.session_id
+             FROM execution_sessions s LEFT JOIN turn_checkpoints c ON c.session_id=s.session_id
                AND c.generation=s.generation AND c.turn_id=s.active_turn_id
              WHERE s.session_id = ?",
         )
@@ -201,7 +201,7 @@ impl WorkerExecutionStore {
         until: i64,
     ) -> TalosResult<bool> {
         sqlx::query_scalar(
-            "SELECT COUNT(*) = 2 FROM agent_events
+            "SELECT COUNT(*) = 2 FROM execution_events
              WHERE session_id = ? AND generation = ? AND event_offset IN (?, ?)
                AND (json_extract(settlement_json, '$.type') = 'finished'
                     OR (event_offset = ? AND event_kind IN ('messageStarted','messageCompleted')))",
@@ -261,7 +261,7 @@ impl WorkerExecutionStore {
                              AND json_extract(a.request_json, '$.type') IN ('run','compaction')
                            ORDER BY a.first_offset LIMIT 1
                        )) AS scope
-                FROM sessions s
+                FROM execution_sessions s
                 WHERE s.retired = 0
                   AND json_extract(s.binding_json, '$.session_id') = s.session_id
                   AND json_extract(s.binding_json, '$.workspace.user_id') = ?1

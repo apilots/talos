@@ -7,7 +7,7 @@ import sqlite3
 
 
 def worker_database(home):
-    return Path(home) / 'data/worker/execution.sqlite'
+    return Path(home) / 'data/talos.db'
 
 
 def definition(database, mode, marker):
@@ -27,7 +27,7 @@ def definition(database, mode, marker):
 def events(database, session):
     database = Path(database)
     with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as db:
-        rows = db.execute('SELECT generation,turn_id,body_offset,body_bytes FROM agent_events WHERE session_id=? ORDER BY event_offset', (session,)).fetchall()
+        rows = db.execute('SELECT generation,turn_id,body_offset,body_bytes FROM execution_events WHERE session_id=? ORDER BY event_offset', (session,)).fetchall()
     result = []
     for generation, turn, offset, size in rows:
         path = Path(str(database) + '.history') / f'{hashlib.sha256(session.encode()).hexdigest()}-{generation}.jsonl'
@@ -60,10 +60,10 @@ def session_display(database, session):
         generation, settings, initial, title = row
         turns = db.execute("""
             SELECT json_extract(e.settlement_json,'$.metrics.usage.total_tokens'),
-                   EXISTS(SELECT 1 FROM agent_events u WHERE u.session_id=e.session_id
+                   EXISTS(SELECT 1 FROM execution_events u WHERE u.session_id=e.session_id
                           AND u.generation=e.generation AND u.turn_id=e.turn_id
                           AND u.message_role='user' AND u.event_offset<e.event_offset)
-            FROM agent_events e WHERE e.session_id=? AND e.generation=?
+            FROM execution_events e WHERE e.session_id=? AND e.generation=?
               AND e.event_kind='turnCompleted' AND json_extract(e.settlement_json,'$.type')='finished'
         """, (session, generation)).fetchall()
 

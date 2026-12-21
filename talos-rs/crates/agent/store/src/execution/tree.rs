@@ -39,7 +39,7 @@ impl WorkerExecutionStore {
     ) -> TalosResult<Option<(u64, AgentTurnRef, ActiveTurnState)>> {
         let row: Option<(i64, String, bool)> = sqlx::query_as(
             "SELECT s.generation, s.active_turn_id, c.waiting_sequence IS NOT NULL AND c.waiting_sequence = c.last_sequence
-             FROM sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id AND c.generation=s.generation
+             FROM execution_sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id AND c.generation=s.generation
              AND c.turn_id=s.active_turn_id WHERE s.session_id=? AND s.retired=0")
             .bind(session_id).fetch_optional(executor).await.map_err(database_error)?;
         Ok(row.map(|(generation, id, waiting)| {
@@ -75,7 +75,7 @@ impl WorkerExecutionStore {
     pub async fn turn_started_at(&self, identity: &AgentTurnRef) -> TalosResult<i64> {
         let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
         let generation = self.current_generation(&identity.session_id).await?;
-        let (offset,bytes):(i64,i64)=sqlx::query_as("SELECT body_offset,body_bytes FROM agent_events WHERE session_id=? AND generation=? AND turn_id=? ORDER BY sequence LIMIT 1")
+        let (offset,bytes):(i64,i64)=sqlx::query_as("SELECT body_offset,body_bytes FROM execution_events WHERE session_id=? AND generation=? AND turn_id=? ORDER BY sequence LIMIT 1")
             .bind(&identity.session_id).bind(generation as i64).bind(&identity.turn_id).fetch_one(&self.pool).await.map_err(database_error)?;
         Ok(self
             .read_turn_event(
@@ -125,7 +125,7 @@ impl WorkerExecutionStore {
             String,
         );
         let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.agent_id,c.parent_json,c.model_json,c.created_at,c.last_activity,
-            s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id FROM child_sessions c LEFT JOIN sessions s ON c.session_id=s.session_id
+            s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id FROM child_sessions c LEFT JOIN execution_sessions s ON c.session_id=s.session_id
             WHERE c.root_id=? AND (? IS NULL OR c.agent_path=?) ORDER BY c.last_activity DESC,c.session_id ASC LIMIT ?")
             .bind(root).bind(path.map(AgentPath::as_str)).bind(path.map(AgentPath::as_str)).bind(limit.map_or(-1,|n|n as i64))
             .fetch_all(&self.pool).await.map_err(database_error)?;
@@ -300,7 +300,7 @@ impl WorkerExecutionStore {
         // After cutover only a registered identity can admit. A late attempt
         // cannot recreate a child already discarded by failed-start cleanup.
         let root: Option<String> = sqlx::query_scalar(
-            "SELECT binding_json FROM sessions WHERE session_id=? AND retired=0
+            "SELECT binding_json FROM execution_sessions WHERE session_id=? AND retired=0
              AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id=?)
              AND (NOT EXISTS (SELECT 1 FROM child_tree_owners WHERE root_id=?)
                   OR EXISTS (SELECT 1 FROM child_sessions WHERE session_id=? AND root_id=?))",
@@ -373,7 +373,7 @@ async fn check_scope(
     agent: &str,
 ) -> TalosResult<()> {
     let existing: Option<(String, bool)> =
-        sqlx::query_as("SELECT binding_json,retired FROM sessions WHERE session_id=?")
+        sqlx::query_as("SELECT binding_json,retired FROM execution_sessions WHERE session_id=?")
             .bind(id)
             .fetch_optional(&mut **tx)
             .await

@@ -10,7 +10,7 @@ use super::{database_error, decode, WorkerExecutionStore};
 // byte/record boundary is known. An admitted completed input may have no start.
 pub(super) const MESSAGE_FACTS: &str = "WITH matching AS (
     SELECT event_offset,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text
-    FROM agent_events WHERE session_id=? AND turn_id=? AND generation=? AND message_id IS NOT NULL
+    FROM execution_events WHERE session_id=? AND turn_id=? AND generation=? AND message_id IS NOT NULL
 ), starts AS (
     SELECT message_id,min(event_offset) AS creation_offset
     FROM matching WHERE event_kind='messageStarted' GROUP BY message_id
@@ -77,12 +77,12 @@ impl WorkerExecutionStore {
         let _reader = self.session_gate(session)?.read_owned().await;
         // One extra terminal supplies the next boundary even for empty Turns.
         let turns: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT turn_id, event_offset FROM agent_events
+            "SELECT turn_id, event_offset FROM execution_events
              WHERE session_id=?1 AND generation=?2 AND json_extract(settlement_json, '$.type')='finished'
                AND event_offset<=?4 AND event_offset<=(
-                   SELECT event_offset FROM agent_events
+                   SELECT event_offset FROM execution_events
                    WHERE session_id=?1 AND generation=?2 AND json_extract(settlement_json, '$.type')='finished'
-                     AND turn_id=(SELECT turn_id FROM agent_events WHERE session_id=?1 AND generation=?2 AND event_offset=?3)
+                     AND turn_id=(SELECT turn_id FROM execution_events WHERE session_id=?1 AND generation=?2 AND event_offset=?3)
                )
              ORDER BY event_offset DESC LIMIT 17"
         ).bind(session).bind(generation as i64).bind(before).bind(until)
@@ -286,8 +286,8 @@ impl WorkerExecutionStore {
         identity: &AgentTurnRef,
         tool_names: &[&str],
     ) -> TalosResult<bool> {
-        let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_events e JOIN agent_event_tools tool ON tool.event_offset=e.event_offset
-            WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM sessions WHERE session_id=?)
+        let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_events e JOIN agent_event_tools tool ON tool.event_offset=e.event_offset
+            WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM execution_sessions WHERE session_id=?)
               AND tool.successful_tool_name IN (SELECT value FROM json_each(?)))")
             .bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).bind(super::encode(&tool_names)?).fetch_one(&self.pool).await.map_err(database_error)?;
         Ok(exists != 0)
@@ -313,7 +313,7 @@ impl WorkerExecutionStore {
 
     /// Metrics are bounded independently from the potentially large message list.
     pub async fn history_metrics(&self, identity: &AgentTurnRef) -> TalosResult<AgentRunMetrics> {
-        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT CASE WHEN length(CAST(metrics_json AS BLOB))<=? THEN metrics_json END FROM turn_checkpoints WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?)")
+        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT CASE WHEN length(CAST(metrics_json AS BLOB))<=? THEN metrics_json END FROM turn_checkpoints WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM execution_sessions WHERE session_id=?)")
             .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id)
             .bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         let (body,) =
