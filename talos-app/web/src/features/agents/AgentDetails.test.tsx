@@ -2,12 +2,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { AgentDetails } from "./AgentDetails";
 
 const api = vi.hoisted(() => ({
   models: { list: () => ({ agentCapabilities: { backgroundWork: true, accountStatus: false, nativeHistory: true, dynamicInput: true } }) },
+  files: { list: vi.fn() },
   sessions: {
-    get: ({ sessionId }: { sessionId: string }) => ({ session: { id: sessionId, title: "Review", nodeId: "local", agentId: "reviewer" } }),
+    get: vi.fn(({ sessionId }: { sessionId: string }) => ({ session: { id: sessionId, title: "Review", nodeId: "local", agentId: "reviewer" } })),
     activity: vi.fn(),
     activeTurn: vi.fn(),
     cancel: vi.fn(),
@@ -172,4 +174,33 @@ it("pauses failed task reads and never refreshes a hidden or previous Session", 
     cache.clear();
     vi.useRealTimers();
   }
+});
+
+it("waits for the first Agent turn before listing files and preserves file errors", async () => {
+  const missing = new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "Missing", localization: null });
+  api.sessions.get.mockRejectedValueOnce(missing);
+  api.files.list.mockRejectedValueOnce(missing);
+  const cache = new QueryClient();
+  const view = render(nativeDetails(cache));
+  try {
+    fireEvent.click(screen.getByRole("tab", { name: "Library" }));
+    await screen.findByText("No files yet");
+    expect(api.files.list).not.toHaveBeenCalled();
+    await act(async () => { await cache.invalidateQueries(); });
+    await screen.findByRole("alert");
+    expect(api.files.list).toHaveBeenCalledWith({ sessionId: "s1", limit: 50 });
+  } finally { view.unmount(); cache.clear(); }
+});
+
+it("keeps a denied Agent conversation visible as a Library error", async () => {
+  api.sessions.get.mockRejectedValueOnce(new TalosApiError({
+    code: AppProtocol.ErrorCode.PermissionDenied, message: "Denied", localization: null,
+  }));
+  const cache = new QueryClient();
+  const view = render(nativeDetails(cache));
+  try {
+    fireEvent.click(screen.getByRole("tab", { name: "Library" }));
+    await screen.findByRole("alert");
+    expect(screen.queryByText("No files yet")).toBeNull();
+  } finally { view.unmount(); cache.clear(); }
 });
