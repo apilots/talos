@@ -209,11 +209,6 @@ impl TurnService {
         session: SessionRecord,
         identity: AgentTurnRef,
     ) -> TalosResult<SessionInfo> {
-        let _admission_guard = self
-            .execution_gate
-            .for_node(&session.execution_node_id)
-            .read_owned()
-            .await;
         let context = self
             .execution
             .sessions

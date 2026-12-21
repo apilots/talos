@@ -708,8 +708,10 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        let (_activity, session) = self.access.load_session(actor, session_id).await?;
+        let (activity, session) = self.access.load_session(actor, session_id).await?;
         let ownership = self.turns.pin_session(session_id)?;
+        // Only the session lease spans the Worker operation.
+        drop(activity);
         let operation_id = uuid::Uuid::new_v4().simple().to_string();
         self.turns
             .compact_session(

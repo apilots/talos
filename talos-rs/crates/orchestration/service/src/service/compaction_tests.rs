@@ -21,6 +21,10 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
         .create_http_session(&actor, session_id)
         .await
         .unwrap();
+    service
+        .create_http_session(&actor, "another-session")
+        .await
+        .unwrap();
     let locks = tempfile::tempdir().unwrap();
     service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Server));
     let peer = SessionOwner::new(locks.path(), SessionOwnerKind::Tui);
@@ -32,6 +36,15 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
             reached.expect("background compaction must reach the coordinator");
         }
     }
+    let gate = service.execution_gate.for_node("embedded");
+    drop(gate.try_write().expect("compact must not pin the node"));
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        service.get_session(&actor, "another-session"),
+    )
+    .await
+    .expect("an unrelated session must remain readable")
+    .unwrap();
     service.set_session_scan_scope(agent_protocol::SessionScanScope::Selected);
     service.turns.select_session_for_scan("another-session");
     assert!(peer
