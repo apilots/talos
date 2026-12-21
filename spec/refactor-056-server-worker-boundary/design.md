@@ -6,11 +6,11 @@ Status: draft
 
 ## Decision and scope
 
-Server authenticates the caller, checks resource ownership and finds the selected Computer. The owning Worker supplies **all Project, Agent and Session details** and commits every execution decision. Server keeps narrow indexes for authorization, routing and uniqueness, plus its own lifecycle and accounting records. This replaces the optional Server detail and history projections discussed in #335. Keep the business requirement in the issue and technical decisions here.
+Server authenticates the caller, checks resource ownership and finds the selected Computer. The owning Worker supplies **all Project, Agent and Session details** and commits every execution decision. Server keeps narrow indexes for authorization, routing and uniqueness, plus its own lifecycle records. This replaces the optional Server detail and history projections discussed in #335. Keep the business requirement in the issue and technical decisions here.
 
 Turn execution already runs on Worker. Today the Server can still reject commands from a stale active Turn, compensate a Worker configuration change after a failed catalog write and initiate recovery when event delivery fails. Deliver the complete split in one PR against main under #335, with ordered commits and no sub-issues. Reuse the business code and tests following [Worker ownership](../refactor-053-worker-ownership/design.md) and preserve [selected Computer semantics](../refactor-054-selected-computer/design.md).
 
-A new Agent capability belongs in Worker by default. Server changes only when the capability requires a public adapter, a control-plane decision or an accounting operation. A server-only deployment must handle every supported request through the same Gateway without a local Agent Harness or direct access to a Worker database.
+A new Agent capability belongs in Worker by default. Server changes only when the capability requires a public adapter or a control-plane decision. A server-only deployment must handle every supported request through the same Gateway without a local Agent Harness or direct access to a Worker database.
 
 ## Implementation constraints
 
@@ -27,7 +27,7 @@ A new Agent capability belongs in Worker by default. Server changes only when th
 | Layer | Owns | Boundary |
 | --- | --- | --- |
 | Gateway | HTTP/SSE, JSON-RPC over stdio, typed in-process calls, authentication adapters, input validation, error and stream encoding | Establish the caller and requested Computer. Keep transport-specific code here. |
-| Service | Account, Computer, Catalog and Usage | Authorize the operation and scope. Handle Server-owned operations directly. Delegate resource operations using the authorized target. |
+| Service | Account, Computer and Catalog | Authorize the operation and scope. Handle Server-owned operations directly. Delegate resource operations using the authorized target. |
 | Routing | Canonical Computer resolution, current connection lookup and dispatch | Check the authorized binding against the selected Computer and live lease. Resolve the destination once. Never search another Computer or fall back to embedded. |
 | Infrastructure | Server stores, authenticated Worker transports, embedded library bindings, managed runtimes and Relay integration | Provide persistence and connectivity. Keep live connections in memory. |
 
@@ -55,7 +55,7 @@ For a remote personal Computer, the authenticated entry resolves and authorizes 
 | Account | Users, credential verifiers, tokens, roles, access grants and account preferences | Agent configuration and Worker provider secrets |
 | Computer | Ownership, registration and system snapshot, heartbeat and health, trust, lease and revocation records, managed instance lifecycle, wake hints and retirement progress | Live sockets, Agent state and per-Session schedules |
 | Catalog | Authorized resource mappings and Agent name claims | Display names, avatars, titles, pins, paths, settings, model selection, activity summaries and history |
-| Usage | Account usage facts, attribution IDs, aggregates and deduplication receipts | Prompts, completion text, event payloads and execution settlement state |
+| Profile | Authorize and route the selected Computer | All usage, counters, attribution and deduplication |
 
 ### Control-plane indexes and Worker reads
 
@@ -64,11 +64,11 @@ Computer registration and health belong to the control plane. For Project, Agent
 | Resource or index | Minimum Server data and consumer | Read through Worker API |
 | --- | --- | --- |
 | `projects` | Owner, Computer and Project IDs for access and placement | Name, directory, Git, workspace and timestamps. Move the [per-owner directory constraint](../../conf/migrations/sqlite/202610110002_project_node_affinity.sql) to the selected Worker before removing the path. |
-| `agent_bindings`, `agent_name_reservations` | Owner-scoped (Computer, Agent) reference, name claim and fixed conversation Session ID when present. Keep the system classification only where required for authorization or naming. | Display name, enabled state, provider, availability, avatar, model preference, activity and definition or metadata revisions. Worker enforces optimistic edits. |
+| `agent_bindings` | Owner-scoped (Computer, Agent) reference, name claim and fixed conversation Session ID when present. Keep the system classification only where required for authorization or naming. | Display name, enabled state, provider, availability, avatar, model preference, activity and definition or metadata revisions. Worker enforces optimistic edits. |
 | `sessions` | Owner, Computer, Session, Agent and optional Project IDs. Preserve managed conversation and child access rules below. | Titles, pins, paths, environment, model, permissions, activity, counters, workspace contents, full child tree, Fork history and execution state. |
 | `agent_nodes` and managed instances | Registration, `system_info`, last heartbeat and health, canonical alias, ownership, routing mode, lease, managed instance generation, lifecycle and fixed conversation ID. | No additional call for registered system information. |
 | `managed_workers.wake_session_id` and `wake_due_at` | One earliest Worker-published wake hint on the managed instance. Use its existing lifecycle and generation checks. | Goals, Loops, prompts, deadlines per job, progress, retry state and scheduling decisions. |
-| `profile_turn_usage` and delivery receipts | [Usage accounting](../../talos-rs/crates/orchestration/store/src/profile/types.rs) needs scoped outcome IDs, usage kind, provider/model identifiers for usage aggregation, token totals, availability, time bucket and consumption progress. | Session model choice, full model configuration, requests, outputs, raw metrics and settlement payloads. |
+| Profile | No Server usage data | Each Computer records and exposes its own history, daily totals and model breakdown. Cross-Computer aggregation is future work. |
 
 **Computer information.** Serve authorized Computer list and detail reads from the last [registered system snapshot](../../talos-rs/crates/common/types/src/node.rs), including OS, hardware, hostname, network interfaces and runtime version. The [registration client](../../talos-rs/crates/app/talos-worker/src/ingress/runner.rs) sends the snapshot on registration when available. The [node store](../../talos-rs/crates/orchestration/store/src/node/store.rs) replaces it on a new report and retains the previous value when omitted. If no snapshot exists, leave the field absent. Embedded hosts can use their existing in-process snapshot. No per-read remote call is needed.
 
@@ -85,7 +85,7 @@ The [heartbeat contract](../../talos-rs/crates/common/agent-protocol/src/node.rs
 ### Preventing detail replicas
 
 - Reduce [Agent inventory](../../talos-rs/crates/common/agent-protocol/src/agent_publication.rs) to the binding and claim fields above at ingestion. Never persist the observation object. Allow only scoped IDs, operation identity and required ordering or deletion markers in repair receipts. Edits to avatars, titles, pins or model preferences require no Catalog write. Agent renames change the name claim.
-- Retire `agent_events`, `agent_active_turns`, the legacy event projection, projection rebuild rows and execution command revisions after cutover. [Delivery](../../talos-rs/crates/orchestration/store/src/session/delivery.rs) retains only outstanding accounting facts and a durable consumption position. Acknowledge after committing usage and deduplication together. Never use this position for client history or execution recovery.
+- Remove event projections, position indexes, active Turn indexes, rebuild state and command revisions. Stream Worker facts without retaining a Server copy. Resume from Worker-owned cursors.
 - Server uses bounded buffers for the current request or subscription. Release detail data when delivery ends. Do not retain it in a process-wide cache. Keep details out of durable caches, indexes, request logs, diagnostics, change journals, sync snapshots and retry queues. Audit legacy `resource_revisions.changes_json`, `sync_*` and file catalogs before removal. Apply this boundary to embedded hosts too. Worker files, journals and databases remain Worker-owned even on a shared host.
 
 ### Worker API coverage before cutover
@@ -112,19 +112,19 @@ Server Catalog enforces the [existing ownership domain](../feat-064-personal-age
 | Configure Session | Forward the requested change and return the result. | Resolve Provider, model, working directory and policy. Validate the expected revision and commit the effective binding used by queued work. |
 | Cancel and recover | Return the confirmed outcome or explicit unavailability. | Persist cancellation intent, interrupt, confirm cleanup and recover after restart. Missing execution or transport failure alone cannot confirm cancellation. |
 | Clear, Fork and retire | Check access and apply only changed identity mappings. | Check idleness and pending settlement, commit generation or Fork cutoff, perform workspace effects and retain the mutation receipt. |
-| Queue, Subagents, Goal, Loop, Dream Memory, compaction and titles | Relay authorized requests, consume usage and wake eligible Computers. | Own eligibility, scheduling, execution, progress, retries, queue advancement and recovery. |
+| Queue, Subagents, Goal, Loop, Dream Memory, compaction and titles | Relay authorized requests and wake eligible Computers. | Own eligibility, scheduling, execution, progress, retries, queue advancement and recovery. |
 
 A missing or stale Server execution projection must never block an authorized command. A missing authorization binding still requires verified reconciliation before access. Server may wait for delivery, but no observer, projection write or product settlement can grant admission or decide a terminal state.
 
 ## Request and failure semantics
 
-**Managed Talo interaction.** Every authorized user operation against an idle-sleeping Talo waits for the owning Worker to register before accessing its data. This includes the first message from the Talo entry point, follow-up messages, opening an existing conversation by URL, desktop, automation, queue, preview and maintenance operations. Resolve the actual binding and validate input and ownership first. Return an accepted command receipt before Wake. Concurrent requests share the same Wake. Hand off the node admission permit before acquiring the same gate exclusively. Manual stop requires an explicit Start. Passive discovery, prefetch, reconnect and polling must never invoke an interactive endpoint to wake a Worker.
+**Managed Talo interaction.** Every authorized user operation against an idle-sleeping Talo waits for the owning Worker to register before accessing its data. This includes the first message from the Talo entry point, follow-up messages, opening an existing conversation by URL, desktop, automation, queue, preview and maintenance operations. Resolve the actual binding and validate input and ownership first. A repeated submission can wake the Worker. Return the original admission without executing twice. Concurrent requests share the same Wake. Hand off the node admission permit before acquiring the same gate exclusively. Manual stop requires an explicit Start. Passive discovery, prefetch, reconnect and polling must never invoke an interactive endpoint to wake a Worker.
 
-**Retry.** A failed Turn on a managed Computer can authorize a later Wake. The failure stream carries an optional `retryWakeToken` bound to the registered Computer credential, Session, history generation, failed delivery offset and original user message from the Worker journal. A later delivery advances the existing checkpoint and invalidates the grant. The client returns it on Retry. An invalid or missing grant cannot start sleeping compute. While online, the Worker can validate an opaque message ID directly. Credential rotation or Clear invalidates prior grants. Reopen the Session to retry online when a grant is unavailable. The Worker always makes the final decision. Never persist grants, message indexes or terminal outcomes on Server.
+**Retry.** A failed Turn on a managed Computer can authorize a later Wake. The failure stream carries an optional `retryWakeToken` bound to the registered Computer credential, Session, history generation, failed delivery offset and original user message from the Worker journal. Later activity invalidates the grant. Worker owns the checkpoint. The client returns it on Retry. An invalid or missing grant cannot start sleeping compute. While online, the Worker can validate an opaque message ID directly. Credential rotation or Clear invalidates prior grants. Reopen the Session to retry online when a grant is unavailable. The Worker always makes the final decision. Never persist grants, message indexes or terminal outcomes on Server.
 
 1. **Detail or list.** Authorize the owner, Computer and resource scope before dispatch. Worker filters, sorts and pages within that scope. Stream details and history from the owner. An unavailable owner yields an explicit unavailable result. A mapping can identify an offline resource but cannot supply a name or last known state. Offline does not mean deleted.
 2. **All Computers.** Preserve the [Agent list ordering and filters](../../talos-rs/crates/orchestration/store/src/personal_agent/catalog.rs). Resolve authorized eligible Computers once per page, deduplicate local aliases and apply the same search and cursor boundary on each target. Merge bounded pages by activity descending, then Computer ID and Agent ID ascending. Use creation time when conversation activity is missing. Return the cursor of the last emitted row when another row exists. Discard unconsumed rows at request completion. The [current response](../../talos-rs/crates/common/types/src/personal_agent.rs) cannot express partial results. If a required source is unavailable, return an availability error without advancing the cursor. The same availability rule applies to unscoped Project and Session lists, whose responses also lack partial-result metadata. An explicit Computer filter or the authenticated selected Computer isolates the request from unrelated offline Computers.
-3. **Command identity.** Scope the caller key to the authenticated owner, bound Computer, resource and operation. Fingerprint the original request before host-local defaults. On retry, check authorization and the original receipt before evaluating mutable execution state. Return the same receipt for a matching request and conflict for a changed payload. An old key cannot admit work in a later generation after Clear. Preserve client request identifiers through both transports.
+3. **Command identity.** A client retries a lost response with the original request identifier. Worker owns admission, conflict detection, execution and replay for both `turn_submission` and `turn_input`. Check the fingerprint before changing settings or workspaces. A matching replay returns the same IDs, even after restart. Reject changed payloads and pre-Clear keys. Server never reserves a command, stores a receipt or decides whether it executed.
 4. **Side effects.** For first send, creation, Fork and deletion, persist the operation identity before external effects. Tie Git placement and workspace changes to that identity. Recover interrupted effects from the existing operation before retrying. Commit the mutation and its stable result together on Worker. If the response or mapping write is lost, reconcile the original IDs from that Worker. Never roll back a committed Worker configuration on a Server write failure. Clear preserves the Session mapping.
 5. **Observation and usage.** A lost observer after commit cannot cancel or restart execution. Handle lease revocation separately. Resume from Worker cursors. Retain unacknowledged usage independently of cleared history. Replaying delivery cannot advance a queue or settle a Turn again.
 
@@ -139,7 +139,7 @@ gateway/
   core/  http/  app-protocol/  app-server/  sdk/  relay-server/
 server/
   service/
-    account/  computer/  catalog/{project,agent,session}/  usage/
+    account/  computer/  catalog/{project,agent,session}/
   routing/
     resolver/  registry/  dispatch/
   control-plane/
@@ -160,24 +160,22 @@ Reuse [Gateway](../../talos-rs/crates/gateway/core/src/lib.rs) across adapters. 
 
 ## Server cleanup checklist for PR #343
 
-Use the smallest durable record that preserves each behavior. Count tables in a fresh Server database separately from embedded Worker catalogs and unfinished upgrades. Keep old migrations immutable. Preserve the original data on any failed upgrade.
+A fresh standalone Server has exactly six application tables. Exclude SQLite and SQLx metadata, co-located Worker catalogs and incomplete upgrade handoffs. Keep historical migrations immutable. Never move a projection to another table, packed field or cache.
 
-- Consolidate Computer deletion, managed Delete replay and local retirement. Keep only the owner, deleted identity, retry generation and the boundary needed to detach old local bindings. Remove credentials and leases. Prevent resurrection, cross-account retries and reassignment of work created after removal. Verify restart during retirement and immediate creation of a new Talo.
-- Retire the unused local account, token, routing and Sync tables. Preserve any existing consent, credentials and identity required by the upgrade contract. Open file metadata only for a Worker. Preserve attachment ownership and Project deletion checks.
-- Remove the Session architecture discriminator and redundant admission checks. Preserve read-only replicas, namespace isolation, child authorization and source routing. Keep Channel removal separate. Retain generation, delivery and Fork cutoffs only for Clear, Retry, replay and usage deduplication.
-- Keep one wake hint per managed Computer. Leave scheduling, execution, titles, history and details on Worker. Keep native maintenance controls separate from user automation.
-- Review command receipts, outstanding settlements and profile counters by failure boundary. Acknowledging one request, consuming one paid call and counting messages are distinct operations. Remove duplicate decisions without losing offline accounting, crash recovery or idempotency. Never add a Server projection.
-- Reuse existing code and tests. Verify touched behavior with focused tests and relevant end-to-end scenarios. Report any retained storage with its consumer and failure case. A table-count target never overrides data integrity.
+| Table | Required fields and constraints |
+| --- | --- |
+| `agent_nodes` | `node_id`, `owner_user_id`, `display_name`, `mode`, `endpoint`, `status`, `health`, credential and lease hashes and expiry, `last_heartbeat_at`, `system_info`, `created_at`, `updated_at`, `product_owner`. Retain only revocation, managed retry identity and local retirement bounds after deletion. Clear credentials, release names and slots and reject registration resurrection. |
+| `managed_workers` | `instance_id`, `node_id`, `short_id`, `image`, `revision`, `generation`, `desired`, `operation`, `step`, `home_ready`, `last_activity_at`, `operation_at`, `error`, `conversation_session_id`, `wake_session_id`, `wake_due_at`. Keep `owner_user_id` for the unique account slot unless another atomic constraint enforces one instance per owner. |
+| `management_host_identity` | `singleton`, `host_id`. Native job controls belong to the scheduler running each callback. Preserve pause across restarts. |
+| `projects` | `project_id`, `user_id`, `execution_node_id`, `id` for ordering and retirement. Retain `state` for create and delete reconciliation. |
+| `agent_bindings` | `node_id`, `agent_id`, `conversation_session_id`, `name_key`, `system`, `created_at` for pagination. Retain retirement and pending claims to fence late publications, protect both names during rename and serialize account-wide uniqueness. |
+| `sessions` | `session_key`, `user_id`, `execution_node_id`, `agent_id`, `project_id`, `workspace_id`, `workspace_user_id`, `tree_root_session_id`, `session_kind`. Preserve `id` and `created_at` for retirement and pagination, `read_only` for replicas, `source_type` and `source_provider` until separate Channel removal. |
 
-### Fresh Server storage
-
-A fresh standalone Server has 13 application tables, excluding SQLite and SQLx metadata.
-
-- Computer identity and lifecycle use `management_host_identity`, `agent_nodes`, `managed_workers` and `computer_deletions`. Deleting a live registration revokes credentials and releases its slot. The single revocation row retains only the node and owner, optional managed instance and generation for retry, and local retirement bounds. It cannot authenticate a Worker.
-- Placement and naming use `projects`, `agent_bindings`, `agent_name_reservations` and `sessions`. A read-only bit prevents execution of imported replicas. Activity, interruption and maintenance use the authorized binding without fetching display settings first.
-- Native maintenance policy uses `automation_native_job_controls`. Replay and billing use `agent_command_idempotency`, `settlement_receipts`, `profile_turn_usage` and `profile_message_usage`.
-
-An embedded Worker adds `files` and `file_tags`. Preserve populated legacy catalogs and account data on upgrade. Only incomplete transfers need `pending_handoffs`.
+- Remove `computer_deletions` and `agent_name_reservations` as independent tables. Verify retries after restart, cross-account isolation, immediate slot reuse and stale cache refresh.
+- Remove `history_generation`, `fork_copied_through` and `delivered_offset` from Server. Move recovery, Clear isolation, Fork attribution and delivery progress to Worker. Test stale Retry without Wake and interrupted cleanup.
+- Delete `agent_command_idempotency` and all Server command leases. Worker alone admits each command once. Malformed submissions and invalid Retry never wake a sleeping instance.
+- Move `settlement_receipts`, `profile_turn_usage`, `profile_message_usage` and native maintenance off Server. Keep Worker accounting through Clear and restart, suppress inherited Fork costs and preserve retention. Offline Profile reads report an unavailable Computer. Never fabricate an empty result.
+- Preserve populated legacy data until the owning Worker acknowledges transfer. Drop empty legacy catalogs on standalone Server. Reuse code and tests, move modules with their owners and remove redundant implementations.
 
 ## Compatibility risks
 
@@ -186,7 +184,7 @@ An embedded Worker adds `files` and `file_tags`. Preserve populated legacy catal
 
 ## Verification
 
-- Exercise sleeping Talo first send, follow-up, concurrent detail opens and eligible Retry. Assert one Wake per sleeping generation. Check malformed, missing, successful and mismatched Retry sources and accepted command replays leave the sleeping generation unchanged. Check reconnect, manual stop and registration timeout separately.
+- Exercise sleeping Talo first send, follow-up, concurrent detail opens and eligible Retry. Assert one Wake per sleeping generation. Check malformed, missing, successful and mismatched Retry sources leave the sleeping generation unchanged. Repeat a successful submission from sleep and verify the original IDs and exactly one execution. Check reconnect, manual stop and registration timeout separately.
 
 ### Code reduction required for acceptance
 
@@ -205,7 +203,7 @@ Compare the complete PR with its merge base on `main`. Include the following evi
 - Exercise fixed conversations before first send. Reject substituted IDs, unauthorized child mutations, hidden roots and cross-workspace history. Verify directory uniqueness on Worker and reject late inventory after retirement.
 - Restart Server with a sleeping managed instance. Verify one valid wake, stale hint rejection, cancellation of the hint and no execution on Server. Test explicit stop and retirement.
 - Register a Computer with system information, send a health heartbeat, then disconnect. Verify authorized list and detail reads keep the snapshot without an outbound call. Re-register with changed and omitted information and verify replacement and retention respectively. Check a first registration without a snapshot.
-- Populate distinctive names, titles, avatars, paths, prompts and settings. Inspect Server tables, rebuilds, logs and retry storage after cutover. Allow only the enumerated control and usage fields, including the normalized Agent key. Change Worker display fields without publishing inventory and verify fresh list and detail reads. Disconnect Worker and verify explicit unavailability with no stale fallback.
+- Populate distinctive names, titles, avatars, paths, prompts and settings. Inspect Server tables, rebuilds, logs and retry storage after cutover. Allow only the enumerated control fields, including the normalized Agent key. Change Worker display fields without publishing inventory and verify fresh list and detail reads. Disconnect Worker and verify explicit unavailability with no stale fallback.
 - Drop responses after first send, Fork, Clear and deletion. Restart each process independently. Verify stable IDs, one admission, one workspace effect, mapping convergence and no duplicate usage. Test conflicting retries and replay after Clear. Restart during pending cancellation and verify success is withheld until cleanup is confirmed. Verify a configuration change survives delivery failure and queued work uses the committed revision.
 - Interrupt observation during execution, reconnect across cursor boundaries and replay usage delivery. Verify a single terminal outcome and queue advance. Test lease revocation independently.
 - Race two creates or renames with equivalent names on different Computers of one owner. Verify one winner, local rejection with the other Computer offline, independent namespaces for different owners and recovery of pending claims after a lost reply.

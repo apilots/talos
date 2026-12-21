@@ -396,6 +396,9 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
 
     sleeping = wait(lambda: phase(base, "sleeping"), "idle sleep before queued Turn", seconds=65)
     assert start_first_turn() == first_turn
+    assert phase(base, "ready")["generation"] == sleeping["generation"] + 1
+    assert len(data(http(base + f"/v1/sessions/{session}/history"))["data"]) == 1
+    sleeping = wait(lambda: phase(base, "sleeping"), "idle after replay", seconds=65)
     invalid_start = http(base + "/v1/turns/start", {
         "sessionId": session, "nodeId": node, "projectId": "wrong-project",
         "input": {"content": [{"type": "text", "text": "Invalid binding must not wake Talo"}]},
@@ -409,7 +412,7 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
     assert malformed.get("error", {}).get("code") == "invalidRequest", malformed
     assert phase(base, "sleeping")["generation"] == sleeping["generation"]
     evidence.append({"case": "turn-command-validation", "replayedOriginalTurn": True, "invalidBindingsStayedAsleep": True})
-    print("PASS accepted Turn replays and malformed commands are rejected without waking Talo", flush=True)
+    print("PASS accepted Turn replay wakes once and malformed commands leave Talo asleep", flush=True)
 
     # Missing and successful messages cannot authorize a cold start.
     retry = http(base + "/v1/turns/retry", {**retry_payload, "retryOfMessageId": "missing-message"})
