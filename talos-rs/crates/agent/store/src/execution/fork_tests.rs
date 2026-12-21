@@ -236,7 +236,7 @@ async fn handoff_restores_failed_fork_boundary_without_charging_inherited_histor
         kind: "execution_authority".into(),
         resource_id: "child".into(),
         payload: serde_json::json!({"user":"alice","agent":"agent","generation":0,
-            "fork":cutoff,"delivered":cutoff,"pending":[],"messages":[]})
+            "fork":cutoff,"delivered":cutoff,"pending":[{"generation":0,"offset":3,"turn":"turn"}],"messages":[]})
         .to_string(),
     };
     for _ in 0..2 {

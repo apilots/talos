@@ -44,8 +44,25 @@ pub(super) async fn authority(
         return Err(invalid());
     }
     let delivered = number(data, "delivered")?;
+    // The copied prefix belongs to the parent even if delivery was interrupted.
+    let cutoff = if generation == 0 {
+        number(data, "fork")?
+    } else {
+        0
+    };
+    if cutoff > 0 {
+        let turn: Option<String> = sqlx::query_scalar("SELECT turn_id FROM execution_events WHERE session_id=? AND generation=0 AND event_offset=? AND json_extract(settlement_json,'$.type')='finished'")
+                .bind(id).bind(cutoff).fetch_optional(&mut **tx).await.map_err(database_error)?;
+        let turn = turn.ok_or_else(invalid)?;
+        sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id=? AND generation=0 AND event_offset<=? AND settlement_json IS NOT NULL")
+                .bind(id).bind(cutoff).execute(&mut **tx).await.map_err(database_error)?;
+        sqlx::query("UPDATE execution_sessions SET forked_at_turn_id=COALESCE(forked_at_turn_id,?) WHERE session_id=?")
+                .bind(turn).bind(id).execute(&mut **tx).await.map_err(database_error)?;
+    }
     for receipt in rows(data, "pending")? {
-        if number(receipt, "generation")? != generation {
+        if number(receipt, "generation")? != generation
+            || (cutoff > 0 && number(receipt, "offset")? <= cutoff)
+        {
             continue;
         }
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_events WHERE session_id=? AND generation=? AND event_offset=? AND turn_id=? AND settlement_json IS NOT NULL)")
@@ -88,14 +105,6 @@ pub(super) async fn authority(
             .bind(delivered).bind(id).bind(generation).execute(&mut **tx).await.map_err(database_error)?;
         sqlx::query("UPDATE execution_events SET settled=1 WHERE session_id=? AND generation=? AND event_offset<=? AND settlement_json IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(?) r WHERE json_extract(r.value,'$.generation')=execution_events.generation AND json_extract(r.value,'$.offset')=execution_events.event_offset)")
             .bind(id).bind(generation).bind(delivered).bind(encode(&data["pending"])?).execute(&mut **tx).await.map_err(database_error)?;
-        let cutoff = number(data, "fork")?;
-        if cutoff > 0 && generation == 0 {
-            let turn: Option<String> = sqlx::query_scalar("SELECT turn_id FROM execution_events WHERE session_id=? AND generation=0 AND event_offset=? AND json_extract(settlement_json,'$.type')='finished'")
-                .bind(id).bind(cutoff).fetch_optional(&mut **tx).await.map_err(database_error)?;
-            let turn = turn.ok_or_else(invalid)?;
-            sqlx::query("UPDATE execution_sessions SET forked_at_turn_id=COALESCE(forked_at_turn_id,?) WHERE session_id=?")
-                .bind(turn).bind(id).execute(&mut **tx).await.map_err(database_error)?;
-        }
     }
     // Imported aggregate messages are only the amount absent from the journal
     // already delivered to the old product. Later Worker completions add normally.
