@@ -35,15 +35,37 @@ impl WorkerExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
-        let valid:bool=sqlx::query_scalar("SELECT CASE WHEN s.session_id IS NOT NULL THEN
-            s.retired=0 AND s.generation=?4 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
-            AND json_extract(s.binding_json,'$.agent_id')=?3
-            ELSE d.session_id IS NOT NULL AND d.user_id=?2 AND d.agent_id=?3 AND d.generation=?4 END
-            FROM (SELECT ?1 AS session_id) b LEFT JOIN execution_sessions s USING(session_id)
-            LEFT JOIN session_display d USING(session_id)")
-            .bind(id).bind(user).bind(&request.agent_id).bind(generation)
-            .fetch_one(&mut *tx).await.map_err(database_error)?;
-        if !valid {
+        let (valid, retired): (bool, bool) = sqlx::query_as(
+            "SELECT generation=?4 AND json_extract(binding_json,'$.workspace.user_id')=?2
+                    AND json_extract(binding_json,'$.agent_id')=?3, retired
+             FROM execution_sessions WHERE session_id=?1
+             UNION ALL SELECT generation=?4 AND user_id=?2 AND agent_id=?3, 0
+             FROM session_display WHERE session_id=?1
+               AND NOT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id=?1)",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(&request.agent_id)
+        .bind(generation)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .unwrap_or_default();
+        // A failed binding deletion can retry after retirement. The journal has
+        // no remaining effects, but must reject all history reads and writes.
+        if valid
+            && retired
+            && request.delivery
+            && request.acknowledge_offset.is_none()
+            && request.settled_offset.is_none()
+            && request.notice_json.is_none()
+        {
+            return Ok(SessionTimeline {
+                generation: request.generation,
+                ..Default::default()
+            });
+        }
+        if !valid || retired {
             return Err(expired());
         }
         let mut reply = SessionTimeline {

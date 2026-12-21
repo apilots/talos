@@ -388,6 +388,24 @@ impl TurnService {
             message_id,
             command,
         } = prepared;
+        // Placement runs before admission. Reuse the Worker operation and its
+        // timeline notices if the client retries before a Turn exists.
+        let turn_id = match (&submission.git_placement, &command) {
+            (Some(_), Some(key)) => {
+                use sha2::{Digest, Sha256};
+                let generation = self
+                    .execution
+                    .sessions
+                    .product_history_generation(&session_id)
+                    .await?;
+                let mut hash = Sha256::new();
+                hash.update(session_id.as_bytes());
+                hash.update(generation.to_le_bytes());
+                hash.update(key.idempotency_key.as_bytes());
+                format!("turn_{:.32}", format!("{:x}", hash.finalize()))
+            }
+            _ => turn_id,
+        };
         let identity = AgentTurnRef::new(&session_id, &turn_id);
         let submitted_at = chrono::Utc::now().timestamp();
         let replay = command.clone();
