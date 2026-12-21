@@ -76,3 +76,20 @@ it("does not inspect unused local capabilities when binding a deferred product c
   expect(resolve).toHaveBeenCalledTimes(1);
   expect(readFiles).not.toHaveBeenCalled();
 });
+
+
+it("binds Profile reads to the selected Computer and resolves explicit targets", async () => {
+  const selectedRead = vi.fn().mockResolvedValue({ sessionCount: 1 });
+  const otherRead = vi.fn().mockResolvedValue({ sessionCount: 2 });
+  const selected = { profile: { read: selectedRead } } as unknown as TalosWebClient;
+  const other = { profile: { read: otherRead } } as unknown as TalosWebClient;
+  const resolve = vi.fn((nodeId: string) => Promise.resolve(nodeId === "worker-c" ? other : selected));
+  const bound = bindComputerTarget(selected, "worker-b", resolve);
+
+  await expect(bound.profile.read()).resolves.toEqual({ sessionCount: 1 });
+  await expect(bound.profile.read({ nodeId: "worker-c" })).resolves.toEqual({ sessionCount: 2 });
+
+  expect(resolve.mock.calls).toEqual([["worker-b"], ["worker-c"]]);
+  expect(selectedRead).toHaveBeenCalledWith({ nodeId: "worker-b" });
+  expect(otherRead).toHaveBeenCalledWith({ nodeId: "worker-c" });
+});

@@ -215,7 +215,7 @@ export const GATEWAY_HTTP_ROUTES = {
   "computer/stopManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/stop", "jsonRest"],
   "computer/resetManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/reset", "jsonRest"],
   "computer/deleteManagedWorker": ["POST", "/v1/computers/managed-worker/{instanceId}/delete", "jsonRest"],
-  "profile/read": ["GET", "/v1/profile", "none"],
+  "profile/read": ["GET", "/v1/profile", "query", "computer"],
   "trajectory/capabilities": ["GET", "/v1/trajectory/capabilities", "none"],
   "trajectory/readTurn": ["POST", "/v1/trajectory/turn/read", "json"],
   "trajectory/readRequest": ["POST", "/v1/trajectory/request/read", "json"],

@@ -147,7 +147,7 @@ fn http_route_spec(
         "computer/rotateCredential" => ("POST", "/v1/computers/{nodeId}/credential", "json"),
         "computer/readManagedWorker" => ("GET", "/v1/computers/managed-worker", "none"),
         "computer/createManagedWorker" => ("POST", "/v1/computers/managed-worker", "emptyObj"),
-        "profile/read" => ("GET", "/v1/profile", "none"),
+        "profile/read" => ("GET", "/v1/profile", "query"),
         "trajectory/capabilities" => ("GET", "/v1/trajectory/capabilities", "none"),
         "trajectory/readTurn" => ("POST", "/v1/trajectory/turn/read", "json"),
         "trajectory/readRequest" => ("POST", "/v1/trajectory/request/read", "json"),
