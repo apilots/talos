@@ -24,12 +24,29 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
     // A later handoff guard can reject the upgrade. Keep the original schema,
     // data and SQLx ledger together so the previous release can still open it.
     let mut transaction = pool.begin().await.map_err(apply_migration_error)?;
-    crate::handoff::stage(&mut transaction, &migrator).await?;
+    let ledger: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_sqlx_migrations')",
+    )
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(apply_migration_error)?;
+    let (version, retired_legacy): (i64, bool) = if ledger {
+        sqlx::query_as(
+            "SELECT coalesce(max(version),0), coalesce(max(version=202612200024),0)
+             FROM _sqlx_migrations WHERE success",
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(apply_migration_error)?
+    } else {
+        (0, false)
+    };
+    crate::handoff::stage(&mut transaction, &migrator, version).await?;
     migrator
         .run_direct(&mut *transaction)
         .await
         .map_err(apply_migration_error)?;
-    if migrator.iter().any(|m| m.version == 202612200024) {
+    if !retired_legacy && migrator.iter().any(|m| m.version == 202612200024) {
         retire_empty_tables(&mut transaction).await?;
     }
     transaction.commit().await.map_err(apply_migration_error)
@@ -38,34 +55,22 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
 // SQLite DDL cannot conditionally drop a table based on its contents. Keep
 // historical credentials and consent available to recovery tools if present.
 async fn retire_empty_tables(db: &mut sqlx::SqliteConnection) -> TalosResult<()> {
-    for table in [
-        "users",
-        "user_tokens",
-        "bindings",
-        "sync_account_preferences",
-        "sync_bindings",
-        "sync_identity",
-    ] {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-        )
-        .bind(table)
-        .fetch_one(&mut *db)
-        .await
-        .map_err(apply_migration_error)?;
-        if exists {
-            let populated: bool =
-                sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))
-                    .fetch_one(&mut *db)
-                    .await
-                    .map_err(apply_migration_error)?;
-            if !populated {
-                sqlx::query(&format!("DROP TABLE {table}"))
-                    .execute(&mut *db)
-                    .await
-                    .map_err(apply_migration_error)?;
-            }
-        }
+    let empty_tables: Vec<String> = sqlx::query_scalar(
+        "SELECT 'users' WHERE NOT EXISTS (SELECT 1 FROM users)
+         UNION ALL SELECT 'user_tokens' WHERE NOT EXISTS (SELECT 1 FROM user_tokens)
+         UNION ALL SELECT 'bindings' WHERE NOT EXISTS (SELECT 1 FROM bindings)
+         UNION ALL SELECT 'sync_account_preferences' WHERE NOT EXISTS (SELECT 1 FROM sync_account_preferences)
+         UNION ALL SELECT 'sync_bindings' WHERE NOT EXISTS (SELECT 1 FROM sync_bindings)
+         UNION ALL SELECT 'sync_identity' WHERE NOT EXISTS (SELECT 1 FROM sync_identity)",
+    )
+    .fetch_all(&mut *db)
+    .await
+    .map_err(apply_migration_error)?;
+    for table in empty_tables {
+        sqlx::query(&format!("DROP TABLE {table}"))
+            .execute(&mut *db)
+            .await
+            .map_err(apply_migration_error)?;
     }
     Ok(())
 }

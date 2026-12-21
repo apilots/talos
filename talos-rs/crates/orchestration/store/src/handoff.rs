@@ -5,24 +5,14 @@ use sqlx::{migrate::Migrator, SqliteConnection};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::Storage;
 
-pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosResult<()> {
+pub(crate) async fn stage(
+    db: &mut SqliteConnection,
+    all: &Migrator,
+    version: i64,
+) -> TalosResult<()> {
     if !all.iter().any(|m| m.version == 202612200017) {
         return Ok(());
     }
-    let ledger: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_sqlx_migrations')",
-    )
-    .fetch_one(&mut *db)
-    .await
-    .map_err(apply_migration_error)?;
-    let version: i64 = if ledger {
-        sqlx::query_scalar("SELECT coalesce(max(version),0) FROM _sqlx_migrations WHERE success")
-            .fetch_one(&mut *db)
-            .await
-            .map_err(apply_migration_error)?
-    } else {
-        0
-    };
     if version >= 202612200017 {
         let queued: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='pending_handoffs')",
