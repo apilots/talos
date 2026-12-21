@@ -3,11 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { AppProtocol } from "@talos/sdk-browser";
 
 import { useProductScope, useSelectedComputerId } from "@/features/computers";
-import {
-  isSendPolicyReadDenied,
-  sessionMessageSendPolicyOptions,
-  updateSessionMessageSendPolicy,
-} from "@/shared/api/session-message-send-policy";
+import { sessionMessageSendPolicyOptions, updateSessionMessageSendPolicy } from "@/shared/api/session-message-send-policy";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Panel } from "@/shared/ui/Panel";
 import { selectionClasses } from "@/shared/ui/controlStyles";
@@ -25,8 +21,6 @@ export function SettingsComposerSection({ canManageConfig }: { canManageConfig: 
     mutationFn: ({ nodeId, value }: { nodeId: string; value: AppProtocol.SessionMessageSendPolicy }) =>
       updateSessionMessageSendPolicy(nodeId, value),
   });
-  // A Computer owner may manage Worker settings without access to this product policy.
-  if (isSendPolicyReadDenied(policy.error)) return null;
   const error = (update.variables?.nodeId === nodeId ? update.error : null) ?? policy.error;
 
   return (

@@ -5,33 +5,64 @@ import { QueryClient } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { resetTalosClientFactory, setTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
+import { useCanManageComputer } from "@/features/computers";
+import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-send-policy";
+import { useAppStore } from "@/shared/store/app-store";
+import { connectionScope } from "@/shared/store/connection-scope";
 import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { SettingsComposerSection } from "./SettingsComposerSection";
 
-vi.mock("@/features/computers", () => ({
-  useProductScope: () => "test",
-  useSelectedComputerId: () => "worker",
-}));
+function OwnerSettings() {
+  const canManage = useCanManageComputer();
+  return <SettingsComposerSection canManageConfig={canManage === true} />;
+}
 
 afterEach(() => {
   cleanup();
   resetTalosClientFactory();
+  useAppStore.setState(useAppStore.getInitialState());
 });
 
 const denied = new TalosApiError({ code: AppProtocol.ErrorCode.PermissionDenied, message: "Denied", localization: null });
 
 function renderComposer(get: ReturnType<typeof vi.fn>, update = vi.fn()) {
-  setTalosClientFactory(() => ({ config: { get, update } }) as unknown as TalosWebClient);
+  const connection = {
+    ...useAppStore.getInitialState().connection,
+    authStatus: "authenticated" as const,
+    authRole: "user" as const,
+    userId: "alice",
+  };
+  const scope = connectionScope(connection);
+  useAppStore.setState({ connection, selectedComputers: { [scope]: "worker" } });
+  const computer = { nodeId: "worker", ownerUserId: "alice", mode: "remote" };
+  const computers = {
+    read: vi.fn().mockResolvedValue(computer),
+    list: vi.fn().mockResolvedValue({ data: [computer], total: 1, nextCursor: null }),
+    local: vi.fn().mockResolvedValue({ nodeId: null }),
+  };
+  setTalosClientFactory(() => ({ computers, config: { get, update } }) as unknown as TalosWebClient);
   const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
-  render(<SettingsComposerSection canManageConfig />, { wrapper: createQueryWrapper(client) });
+  render(<OwnerSettings />, { wrapper: createQueryWrapper(client) });
+  return { client, scope };
 }
 
-it("hides the product policy without retrying when a Computer owner cannot read it", async () => {
-  const get = vi.fn().mockRejectedValue(denied);
-  renderComposer(get);
-  await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+it("lets a non-admin Computer owner switch follow-up behavior only for the selected Computer", async () => {
+  const get = vi.fn().mockResolvedValue({ type: "sessionMessageSendPolicy", policy: "queue" });
+  const update = vi.fn().mockResolvedValue({ type: "sessionMessageSendPolicy", policy: "steer" });
+  const { client, scope } = renderComposer(get, update);
+  const selected = sessionMessageSendPolicyOptions(scope, "worker").queryKey;
+  const other = sessionMessageSendPolicyOptions(scope, "other").queryKey;
+  client.setQueryData(other, "queue");
+  const queue = await screen.findByRole("button", { pressed: true });
   expect(get).toHaveBeenCalledWith("sessionMessageSendPolicy", { nodeId: "worker" });
-  expect(get).toHaveBeenCalledTimes(1);
+  const steer = screen.getByRole("button", { pressed: false });
+  await waitFor(() => expect(steer.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(steer);
+  await waitFor(() => expect(steer.getAttribute("aria-pressed")).toBe("true"));
+  expect(queue.getAttribute("aria-pressed")).toBe("false");
+  expect(update).toHaveBeenCalledWith({ type: "sessionMessageSendPolicy", value: "steer" }, { nodeId: "worker" });
+  expect(client.getQueryData(selected)).toBe("steer");
+  expect(client.getQueryData(other)).toBe("queue");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -47,7 +78,9 @@ it("shows a readable policy and reports denied updates", async () => {
   const update = vi.fn().mockRejectedValue(denied);
   renderComposer(get, update);
   await screen.findByRole("button", { pressed: true });
-  fireEvent.click(screen.getByRole("button", { pressed: false }));
+  const steer = screen.getByRole("button", { pressed: false });
+  await waitFor(() => expect(steer.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(steer);
   expect((await screen.findByRole("alert")).textContent).toBeTruthy();
   expect(update).toHaveBeenCalledWith({ type: "sessionMessageSendPolicy", value: "steer" }, { nodeId: "worker" });
 });
