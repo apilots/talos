@@ -61,10 +61,13 @@ it("shows fixed Agent access without offering a permission picker", () => {
     models: [], agentOptions: [], defaultPermissionMode: "fullAccess", permissionModes: ["fullAccess"],
     defaultModelSelection: { modelRef: { provider: "pi", id: "" }, reasoningEffort: null, agentOptions: {} },
   });
-  render(<MemoryRouter><AgentChatHome executionAvailable agent={{
+  const { container } = render(<MemoryRouter><AgentChatHome executionAvailable agent={{
     agentRef: { nodeId: "build-worker", agentId: "pi" }, activity: null, name: "Pi", conversationSessionId: "bot-session",
     enabled: true, available: true, system: false, providerKind: "pi", definitionRevision: 1, metadata: null,
   }} onStarted={vi.fn()} /></MemoryRouter>);
   expect(screen.getByText("Full access")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Full access" })).toBeNull();
+  const emptyRoot = container.querySelector(".agent-chat-empty");
+  expect(emptyRoot).toHaveClass("pl-5", "sm:px-5");
+  expect(emptyRoot?.firstElementChild).toHaveClass("mx-auto", "w-full", "max-w-[920px]", "px-4", "sm:px-7");
 });
