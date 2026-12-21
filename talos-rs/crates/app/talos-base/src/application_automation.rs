@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use talos_automation::{Automation, AutomationJob, AutomationJobControl};
-use talos_config::{DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig, TalosTimezone};
+use talos_config::Config;
 use talos_error::TalosResult;
 #[cfg(feature = "server")]
 use talos_gateway_http::{ServerLifecycle, ServerLifecycleState};
@@ -104,18 +104,19 @@ impl TalosApplicationRuntime {
 pub(super) async fn start_maintenance(
     nodes: Arc<dyn AgentNodeStore>,
     service: Arc<talos_service::TalosService>,
-    profile_config: ProfileUsageRetentionConfig,
+    config: &Config,
     memory: DreamMemoryMaintenance,
-    memory_config: DreamMemoryMaintenanceConfig,
-    timezone: TalosTimezone,
     initial_paused: Vec<talos_types::BuiltinJobId>,
-    loop_service: Option<std::sync::Weak<talos_service::TalosService>>,
+    loop_scan_enabled: bool,
 ) -> TalosResult<Automation> {
+    let timezone = talos_config::parse_timezone(&config.timezone)?;
+    let loop_service = loop_scan_enabled.then(|| Arc::downgrade(&service));
+    let profile_config = &config.automation.profile_usage_retention;
     let retention = ProfileUsageRetention::new(nodes, service, profile_config.clone());
     let mut jobs = vec![
         AutomationJob::cron_on_start(
             "profile-usage-retention",
-            profile_config.cron,
+            profile_config.cron.clone(),
             timezone,
             move || {
                 let retention = retention.clone();
@@ -128,7 +129,7 @@ pub(super) async fn start_maintenance(
         }),
         AutomationJob::cron(
             "dream-memory-maintenance",
-            memory_config.cron,
+            config.automation.dream_memory_maintenance.cron.clone(),
             timezone,
             move || {
                 let memory = memory.clone();

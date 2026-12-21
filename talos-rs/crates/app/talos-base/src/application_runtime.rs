@@ -312,12 +312,10 @@ pub(crate) async fn build_application_runtime_with_policy(
     let automation = application_automation::start_maintenance(
         node_store,
         service.clone(),
-        config.automation.profile_usage_retention.clone(),
+        &config,
         dream_memory_maintenance,
-        config.automation.dream_memory_maintenance.clone(),
-        talos_config::parse_timezone(&config.timezone)?,
         initial_paused,
-        loop_scan_enabled.then(|| Arc::downgrade(&service)),
+        loop_scan_enabled,
     )
     .await?;
 
