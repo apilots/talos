@@ -57,6 +57,7 @@ if os.environ.get("TALOS_E2E_ADMIN_ACCOUNT") == "1":
     USER["role"] = "admin"
 
 blocked = Event()
+failed_once = Event()
 
 class RegistrationRelay(socketserver.BaseRequestHandler):
     def handle(self):
@@ -80,6 +81,9 @@ class ManagedFixture(Fixture):
 
     def chat_completion(self, request):
         if request.get("stream"):
+            if not failed_once.is_set() and "TALO_FAIL_ONCE" in json.dumps(request["messages"]):
+                failed_once.set()
+                return self.reply({"error": {"message": "Deliberate failed attempt", "type": "invalid_request_error"}}, 400)
             return self.stream_completion("talo-fixture", self.chat_parts(request), created=1, flush=False)
         try:
             answer = auxiliary_response(request)
@@ -407,13 +411,22 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
     evidence.append({"case": "turn-command-validation", "replayedOriginalTurn": True, "invalidBindingsStayedAsleep": True})
     print("PASS accepted Turn replays and malformed commands are rejected without waking Talo", flush=True)
 
-    # Only the Worker journal can validate an opaque source ID. Wake must not admit a missing source.
+    # Missing and successful messages cannot authorize a cold start.
     retry = http(base + "/v1/turns/retry", {**retry_payload, "retryOfMessageId": "missing-message"})
     assert retry.get("error", {}).get("code") == "retrySourceMismatch", retry
+    assert phase(base, "sleeping")["generation"] == sleeping["generation"]
+    completed = http(base + "/v1/turns/retry", {**retry_payload, "retryOfMessageId": first_turn["messageId"]})
+    assert completed["error"]["code"] == "retrySourceMismatch", completed
+    assert phase(base, "sleeping")["generation"] == sleeping["generation"]
+    with ThreadPoolExecutor(max_workers=4) as clients:
+        details = list(clients.map(lambda _: data(http(base + f"/v1/sessions/{session}"))["session"], range(4)))
+    assert all(item["id"] == session and item["nodeId"] == node for item in details)
+    assert phase(base, "ready")["generation"] == sleeping["generation"] + 1
+    evidence.append({"case": "concurrent-detail-wake", "requests": 4, "wakes": 1})
     history = base + f"/v1/sessions/{session}/history"
     original = data(http(history))["data"]
     assert len(original) == 1
-    sleeping = wait(lambda: phase(base, "sleeping"), "idle sleep after retry validation", seconds=65)
+    sleeping = wait(lambda: phase(base, "sleeping"), "idle sleep after concurrent detail access", seconds=65)
     http(faults + "/fault/drop")
     add_payload = {
         "sessionId": session,
@@ -525,8 +538,40 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
     if probe := os.environ.get("TALOS_E2E_TALO_DESKTOP_PROBE"):
         subprocess.run([probe, base, node, str(REPORT), "after-reset"], check=True, timeout=100)
         wait(lambda: phase(base, "ready"), "ready after replacement desktop")
+    verify_retry_wake(base, session, node)
+    evidence.append({"case": "retry-wake", "tamperedStayedAsleep": True, "validRetryCompleted": True})
     (REPORT / "managed-talo-recovery.json").write_text(json.dumps(evidence, indent=2))
     print("PASS offline Reset replaces compute and preserves Home, Computer, model configuration and Session", flush=True)
+
+
+def verify_retry_wake(base, session, node):
+    def terminal(turn):
+        url = base + f"/v1/sessions/{session}/events?limit=1000&turn_id={turn['turnId']}"
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {TOKEN}"})
+        with urllib.request.urlopen(request, timeout=45) as response:
+            for event, line in agent_frames(response):
+                if event["payload"]["type"] in TERMINAL_EVENTS:
+                    return event["payload"]["type"], json.loads(line[6:])
+        raise AssertionError("Missing terminal event")
+
+    sleeping = wait(lambda: phase(base, "sleeping"), "sleep before follow-up", seconds=65)
+    payload = {"sessionId": session, "input": {"content": [{"type": "text", "text": "TALO_FAIL_ONCE"}]}}
+    attempt = data(http(base + "/v1/turns/start", {**payload, "nodeId": node}))
+    assert phase(base, "ready")["generation"] == sleeping["generation"] + 1
+    status, event = terminal(attempt)
+    assert status == "turnFailed" and event.get("retryWakeToken"), status
+    sleeping = wait(lambda: phase(base, "sleeping"), "sleep before retry", seconds=65)
+    retry = {**payload, "clientMessageId": "retry-wake", "retryOfMessageId": attempt["messageId"],
+             "retryWakeToken": event["retryWakeToken"]}
+    url = base + "/v1/turns/retry"
+    rejected = http(url, {**retry, "retryOfMessageId": "another-source"})
+    assert rejected["error"]["code"] == "retrySourceMismatch", rejected
+    assert phase(base, "sleeping")["generation"] == sleeping["generation"]
+    accepted = data(http(url, retry))
+    assert phase(base, "ready")["generation"] == sleeping["generation"] + 1
+    assert terminal(accepted)[0] == "turnCompleted"
+    assert data(http(url, retry)) == accepted
+    print("PASS follow-up and verified retry wake a sleeping Talo, unrelated sources stay asleep", flush=True)
 
 
 def server_healthy(container, base):
