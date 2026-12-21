@@ -12,7 +12,7 @@ impl AgentHarnessRpcAdapter {
             self.execution.harness(&session.agent_id)?;
             session
         } else {
-            self.execution.authorize(&node_pb::decode_auth(auth)?)?;
+            let lease = self.execution.authorize(&node_pb::decode_auth(auth)?)?;
             let context = context.ok_or_else(invalid_request)?;
             if context.agent_id.is_empty()
                 || context.session_id.is_empty()
@@ -21,12 +21,16 @@ impl AgentHarnessRpcAdapter {
             {
                 return Err(invalid_request());
             }
-            agent_protocol::AgentSessionContext::from_saved_ids(
+            let session = agent_protocol::AgentSessionContext::from_saved_ids(
                 context.agent_id,
                 context.session_id,
                 context.workspace_id,
                 context.user_id,
-            )
+            );
+            self.execution
+                .session_gate
+                .check_owner(&session, lease.account())?;
+            session
         };
         self.coordinator_id(caller, &session)?;
         Ok(session)

@@ -113,7 +113,7 @@ impl AgentHarnessRpcAdapter {
         context: Option<pb::SessionContext>,
     ) -> TalosResult<(NodeAuth, agent_protocol::AgentSessionContext)> {
         let auth = node_pb::decode_auth(auth)?;
-        self.execution.authorize(&auth)?;
+        let lease = self.execution.authorize(&auth)?;
         let session = harness_pb::decode_session_context(
             context,
             &self
@@ -122,6 +122,9 @@ impl AgentHarnessRpcAdapter {
                 .read()
                 .expect("Worker config lock poisoned"),
         )?;
+        self.execution
+            .session_gate
+            .check_owner(&session, lease.account())?;
         Ok((auth, session))
     }
 }

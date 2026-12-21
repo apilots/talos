@@ -27,6 +27,8 @@ mod acp;
 mod connect;
 #[path = "rpc_replay_tests.rs"]
 mod replay;
+#[path = "rpc_retirement_tests.rs"]
+mod retirement;
 #[path = "rpc_session_send_tests.rs"]
 mod session_send;
 
@@ -114,6 +116,10 @@ fn auth() -> NodeAuth {
 }
 
 fn register(adapter: &AgentHarnessRpcAdapter, seconds: u32) {
+    register_as(adapter, seconds, "user-1");
+}
+
+fn register_as(adapter: &AgentHarnessRpcAdapter, seconds: u32, owner: &str) {
     adapter
         .install_registration(
             Registration {
@@ -122,7 +128,7 @@ fn register(adapter: &AgentHarnessRpcAdapter, seconds: u32) {
                     expires_at: seconds.into(),
                     server_at: 0,
                 },
-                owner_user_id: "user-1".into(),
+                owner_user_id: owner.into(),
             },
             Instant::now() + Duration::from_secs(seconds.into()),
         )

@@ -269,7 +269,10 @@ impl LocalAgentHarness {
         &self,
         mut session: agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        self.host.authorize(&self.auth)?;
+        let lease = self.host.authorize(&self.auth)?;
+        self.host
+            .session_gate
+            .check_owner(&session, lease.account())?;
         if session.agent_id != self.agent_id || session.session_id.is_empty() {
             return Err(invalid_request());
         }

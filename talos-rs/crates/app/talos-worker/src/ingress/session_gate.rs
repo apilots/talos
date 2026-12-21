@@ -375,6 +375,13 @@ impl SessionGate {
         session: &AgentSessionContext,
         owner: Option<&str>,
     ) -> TalosResult<()> {
+        // An idle or restarted Worker may have no live binding. Claimed local
+        // Sessions retain their original filesystem namespace.
+        let user = session.workspace.user_id.as_str();
+        if owner.is_some_and(|account| account != user && !matches!(user, "anonymous" | "embedded"))
+        {
+            return Err(TalosError::authorization_denied());
+        }
         let state = self.state.lock().expect("Worker Session gate lock");
         if let Some(marker) = self.load(&state, &session.session_id)? {
             binding(&marker, session)?;
@@ -384,11 +391,8 @@ impl SessionGate {
             .get(&session.session_id)
             .and_then(std::sync::Weak::upgrade)
         {
-            let saved = &binding.context.session;
             if binding.owner.as_deref() != owner
-                || saved.agent_id != session.agent_id
-                || saved.workspace.workspace_id != session.workspace.workspace_id
-                || saved.workspace.user_id != session.workspace.user_id
+                || Binding::from(&binding.context.session) != Binding::from(session)
             {
                 return Err(TalosError::authorization_denied());
             }
