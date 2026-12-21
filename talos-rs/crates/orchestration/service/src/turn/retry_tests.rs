@@ -123,14 +123,28 @@ async fn retry_uses_worker_terminal_while_product_still_shows_running() {
         .await
         .unwrap_err();
     assert!(err.is_code(talos_error::ErrorCode::ActiveTurnRunning));
-    let cursor = store.delivery_cursor("s1").await.unwrap().unwrap();
+    let cursor = service
+        .execution
+        .event_service
+        .delivery_cursor("s1")
+        .await
+        .unwrap()
+        .unwrap();
     fail_worker_fixture(&execution, talos_error::ErrorCode::InternalError).await;
     assert!(worker_journal(&execution)
         .active_turn_state("s1")
         .await
         .unwrap()
         .is_none());
-    assert_eq!(store.delivery_cursor("s1").await.unwrap(), Some(cursor));
+    assert_eq!(
+        service
+            .execution
+            .event_service
+            .delivery_cursor("s1")
+            .await
+            .unwrap(),
+        Some(cursor)
+    );
     let response = service
         .submit_retry(&actor, test_session(), retry())
         .await

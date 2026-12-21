@@ -338,4 +338,72 @@ mod compaction_tests {
             })
         );
     }
+
+    #[tokio::test]
+    async fn compaction_usage_is_owned_by_the_worker_and_requires_an_execution_model() {
+        use crate::profile::ProfileStore;
+        use talos_agent_api::{
+            AgentEventPayload, AgentStopReason, AgentTurnCompleted, AgentTurnStarted,
+        };
+        use test_fixtures::{checkpoint, event, session};
+        for model_id in ["", "sonnet"] {
+            let directory = tempfile::tempdir().unwrap();
+            let journal = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+                .await
+                .unwrap();
+            journal
+                .admit(
+                    &session(),
+                    &compaction_command(model_id),
+                    vec![event(
+                        1,
+                        AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+                    )],
+                    &checkpoint(1),
+                )
+                .await
+                .unwrap();
+            let mut metrics = talos_agent_api::AgentRunMetrics::default();
+            metrics.usage = talos_types::TokenUsage {
+                input_tokens: 4,
+                output_tokens: 2,
+                total_tokens: 6,
+                ..Default::default()
+            };
+            journal
+                .append(
+                    &session(),
+                    vec![event(
+                        2,
+                        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+                            stop_reason: AgentStopReason::EndTurn,
+                        }),
+                    )],
+                    &checkpoint(2),
+                    Some(agent_protocol::AgentExecutionSettlement::Finished {
+                        metrics,
+                        missing_registration: None,
+                        memory_usage: vec![],
+                    }),
+                )
+                .await
+                .unwrap();
+            let usage = journal
+                .profile_store()
+                .model_usage("alice", 10)
+                .await
+                .unwrap();
+            if model_id.is_empty() {
+                assert!(
+                    usage.is_empty(),
+                    "Compaction without an execution model has no Profile attribution"
+                );
+            } else {
+                assert_eq!(usage.len(), 1);
+                assert_eq!(usage[0].model_ref.provider, "acp");
+                assert_eq!(usage[0].model_ref.id, "sonnet");
+                assert_eq!(usage[0].usage.total_tokens, 6);
+            }
+        }
+    }
 }

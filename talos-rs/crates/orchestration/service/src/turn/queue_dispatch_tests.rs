@@ -63,8 +63,8 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     )
     .await;
     create_test_session_record(&service, store).await;
-    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM settlement_receipts WHERE settlement_kind='finished' ORDER BY worker_offset LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
-        .execute(storage.pool()).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_profile BEFORE INSERT ON profile_turn_usage WHEN NEW.turn_id = (SELECT turn_id FROM turn_admissions ORDER BY first_offset LIMIT 1) BEGIN SELECT RAISE(FAIL, 'profile-write-sentinel'); END")
+        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
     queue.add("s1", test_user_input("first")).unwrap();
     queue.add("s1", test_user_input("next")).unwrap();
     let mut first_client = timeline.subscribe_live_events();
@@ -141,12 +141,12 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
 
 async fn fail_turn_with_usage(
     execution: &RecordingAgentExecution,
-    storage: &SqliteStorage,
+    _storage: &SqliteStorage,
     identity: &AgentTurnRef,
 ) {
-    fail_worker_fixture(execution, talos_error::ErrorCode::InternalError).await;
-    DatabaseProfileStore::new(storage)
-        .record_turn_usage(talos_store::profile::TurnUsageUpdate {
+    worker_journal(execution)
+        .profile_store()
+        .record_turn_usage(talos_agent_store::profile::TurnUsageUpdate {
             user_id: "u1".into(),
             session_id: identity.session_id.clone(),
             turn_id: identity.turn_id.clone(),
@@ -164,6 +164,7 @@ async fn fail_turn_with_usage(
         })
         .await
         .unwrap();
+    fail_worker_fixture(execution, talos_error::ErrorCode::InternalError).await;
 }
 
 #[tokio::test]
@@ -191,9 +192,9 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         canonical_user_admission(identity.clone(), input, 1, true),
     )
     .await;
-    fail_turn_with_usage(&execution, &storage, &identity).await;
     sqlx::query("CREATE TRIGGER reject_profile_discard BEFORE DELETE ON profile_turn_usage BEGIN SELECT RAISE(FAIL, 'profile-discard-sentinel'); END")
-        .execute(storage.pool()).await.unwrap();
+        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
+    fail_turn_with_usage(&execution, &storage, &identity).await;
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
     let scope = journal.session_scope("s1").await.unwrap().unwrap();
     let original_settlement = journal.settlement(&identity).await.unwrap().unwrap();
@@ -220,12 +221,15 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .unwrap();
     assert!(queue.list("s1").unwrap().messages.is_empty());
     wait_for_stream_requests(execution.as_ref(), 1).await;
+    let usage_journal = worker_journal(&execution);
     let usage_count = || async {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM profile_turn_usage WHERE session_id='s1' AND turn_id='failed-turn'")
-            .fetch_one(storage.pool()).await.unwrap()
+            .fetch_one(talos_agent_store::test_fixtures::pool(&usage_journal)).await.unwrap()
     };
     assert_eq!(usage_count().await, 1);
-    let receipt = store
+    let receipt = service
+        .execution
+        .event_service
         .pending_worker_settlements("s1")
         .await
         .unwrap()
@@ -279,12 +283,16 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         talos_agent_api::AgentMessageBlockContent::UserContent(talos_agent_api::AgentUserContent::Text { text }) if text == "next"));
 
     sqlx::query("DROP TRIGGER reject_profile_discard")
-        .execute(storage.pool())
+        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(
+            &execution,
+        )))
         .await
         .unwrap();
     service.recover_worker_settlements("s1").await.unwrap();
     assert_eq!(usage_count().await, 0);
-    assert!(store
+    assert!(service
+        .execution
+        .event_service
         .pending_worker_settlements("s1")
         .await
         .unwrap()
@@ -546,7 +554,9 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
             .len(),
         1
     );
-    assert!(store
+    assert!(service
+        .execution
+        .event_service
         .pending_worker_settlements("s1")
         .await
         .unwrap()
@@ -577,7 +587,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     let remaining_usage: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM profile_turn_usage WHERE session_id='s1' AND turn_id='recovered-turn'",
     )
-    .fetch_one(storage.pool())
+    .fetch_one(talos_agent_store::test_fixtures::pool(&worker_journal(&execution)))
     .await
     .unwrap();
     assert_eq!(remaining_usage, 0);
@@ -631,7 +641,9 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
         );
         service.recover_worker_settlements("s1").await.unwrap();
         service.recover_worker_settlements("s1").await.unwrap();
-        assert!(store
+        assert!(service
+            .execution
+            .event_service
             .pending_worker_settlements("s1")
             .await
             .unwrap()
@@ -700,7 +712,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     )
     .await;
     create_test_session_record(&service, store.clone()).await;
-    sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(storage.pool()).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF delivered_offset ON sessions BEGIN SELECT RAISE(FAIL,'projection-unavailable'); END").execute(talos_agent_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
     *execution.hold_running_turn.lock().unwrap() = true;
     let request = StartTurnRequest {
         agent_id: None,
@@ -774,15 +786,19 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     assert_eq!(retained, first);
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
     sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
-        .execute(storage.pool()).await.unwrap();
+        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
     sqlx::query("DROP TRIGGER reject_projection")
-        .execute(storage.pool())
+        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(
+            &execution,
+        )))
         .await
         .unwrap();
     wait_for_stream_requests(execution.as_ref(), 2).await;
     wait_for_canonical_terminal(&execution).await;
     sqlx::query("DROP TRIGGER reject_usage")
-        .execute(storage.pool())
+        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(
+            &execution,
+        )))
         .await
         .unwrap();
     // Both the original projection and its usage recover without a new request.
@@ -792,7 +808,7 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
                 "SELECT EXISTS(SELECT 1 FROM profile_turn_usage WHERE session_id='s1' AND turn_id=?)",
             )
             .bind(&first.turn_id)
-            .fetch_one(storage.pool())
+            .fetch_one(talos_agent_store::test_fixtures::pool(&worker_journal(&execution)))
             .await
             .unwrap();
             if recorded {

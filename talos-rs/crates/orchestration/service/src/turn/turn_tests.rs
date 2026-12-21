@@ -14,13 +14,11 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentToolCall,
     AgentToolCallArguments, AgentTurnCompleted, AgentTurnFailed, AgentUserContent, AgentUserInput,
 };
+use talos_agent_store::profile::ProfileStore;
 use talos_coordinator::AgentCoordinator;
 use talos_storage::SqliteStorage;
-use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{
-    AgentExecutionStore, DatabaseSessionStore, SessionRecord, SessionStore,
-};
+use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, StopReason};
 use talos_types::{
     DynamicToolResult, DynamicToolResultParams, ModelRef, ModelSelection, PendingUserAction,
@@ -147,7 +145,6 @@ async fn test_service_with_storage(
     SessionMessageQueueService,
 ) {
     run_test_migrations(storage.pool()).await;
-    let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let config = test_config();
     let message_queue =
@@ -200,9 +197,7 @@ async fn test_service_with_storage(
     *agent_execution.worker_store.lock().unwrap() = Some(journal);
     *agent_execution.worker.lock().unwrap() = Arc::downgrade(&worker);
     let service = TurnService::new(
-        AgentExecutionDriver::new(coordinator, store.clone(), event_service.clone(), sessions),
-        profile_store,
-        config,
+        AgentExecutionDriver::new(coordinator, event_service.clone(), sessions),
         Arc::new(agent_protocol::NodeAdmissionGates::default()),
     );
     let timeline = crate::TimelineSubscriptionService::new(event_service)
@@ -503,7 +498,9 @@ async fn provider_default_without_model_id_settles_the_turn() {
     let terminal = events.last().unwrap();
     assert_eq!(terminal.identity, identity);
     assert!(terminal.payload.is_terminal());
-    assert!(store
+    assert!(service
+        .execution
+        .event_service
         .pending_worker_settlements("s1")
         .await
         .unwrap()
@@ -548,7 +545,9 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
         .await
         .unwrap()
         .is_none());
-    assert!(store
+    assert!(service
+        .execution
+        .event_service
         .pending_worker_settlements("s1")
         .await
         .unwrap()

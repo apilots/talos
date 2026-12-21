@@ -47,7 +47,6 @@ async fn restarted_manager() -> (
         .unwrap();
     service.execution = AgentExecutionDriver::new(
         service.execution.coordinator.clone(),
-        store.clone(),
         events,
         service.execution.sessions.clone(),
     );
@@ -97,20 +96,36 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
         .await
         .unwrap()
         .unwrap();
-    let projected = store.delivery_cursor("s1").await.unwrap().unwrap();
+    let projected = service
+        .execution
+        .event_service
+        .delivery_cursor("s1")
+        .await
+        .unwrap()
+        .unwrap();
     // Leave a terminal in the Worker journal, beyond the product's active-turn cursor.
     fail_worker_fixture(execution.as_ref(), ErrorCode::InternalError).await;
     service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
     let failure = service.reconcile_worker_events("s1").await.unwrap_err();
     assert_eq!(failure.error_code(), ErrorCode::SessionHeld);
-    assert_eq!(store.delivery_cursor("s1").await.unwrap(), Some(projected));
+    assert_eq!(
+        service
+            .execution
+            .event_service
+            .delivery_cursor("s1")
+            .await
+            .unwrap(),
+        Some(projected)
+    );
     let events = worker_journal(&execution)
         .turn_events(&active)
         .await
         .unwrap();
     assert!(events.last().unwrap().payload.is_terminal());
-    assert!(store
+    assert!(service
+        .execution
+        .event_service
         .pending_worker_settlements("s1")
         .await
         .unwrap()
@@ -139,7 +154,9 @@ async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
         .await
         .unwrap()
         .is_none());
-    assert!(store
+    assert!(service
+        .execution
+        .event_service
         .pending_worker_settlements("s1")
         .await
         .unwrap()
