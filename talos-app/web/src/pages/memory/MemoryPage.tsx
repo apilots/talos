@@ -255,11 +255,14 @@ export function MemoryPage() {
                   </div>
 
                   {viewMode === "edit" && canEdit ? (
-                    <Textarea
-                      className="mt-4 min-h-[440px] rounded-[var(--radius-panel)] border-border bg-card font-mono text-sm leading-6 shadow-none"
-                      onChange={(event) => setEditorContent(event.target.value)}
-                      value={editorContent}
-                    />
+                    <>
+                      <p className="mt-4 text-sm text-muted">{t("memory:documentFormatHint")}</p>
+                      <Textarea
+                        className="mt-3 min-h-[440px] rounded-[var(--radius-panel)] border-border bg-card font-mono text-sm leading-6 shadow-none"
+                        onChange={(event) => setEditorContent(event.target.value)}
+                        value={editorContent}
+                      />
+                    </>
                   ) : (
                     <div className="mt-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/[0.36] p-5">
                       {selectedDetail.content.trim() ? (
@@ -271,7 +274,7 @@ export function MemoryPage() {
                   )}
 
                   {saveError ? (
-                    <div className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">
+                    <div role="alert" className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">
                       {saveError}
                     </div>
                   ) : null}

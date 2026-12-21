@@ -112,6 +112,9 @@ export function MemoryDailyDetail({
         </div>
         {canEdit ? <MemorySaveControls editorMode={editorMode} memory={memory} setEditorMode={setEditorMode} /> : null}
       </div>
+      {canEdit && editorMode === "edit" ? (
+        <p className="mt-4 text-sm text-muted">{t("memory:documentFormatHint")}</p>
+      ) : null}
       <AgentWorkspaceDocumentBody
         canEdit={canEdit}
         draft={memory.editorContent}

@@ -168,6 +168,26 @@ describe("useMemoryPage helpers", () => {
     });
   });
 
+  it("keeps the draft and reports a rejected document save without an unhandled rejection", async () => {
+    putMemoryFile.mockRejectedValueOnce(new Error("Dream Memory generated metadata is required"));
+    const { result } = renderHook(() => useMemoryPage(), {
+      wrapper: createQueryWrapper(),
+    });
+    await waitFor(() => expect(result.current.selectedDetail.version_token).toBe("token-1"));
+    const draft = "# Neon memory test\n\nWorker verification note";
+    act(() => result.current.setEditorContent(draft));
+
+    await act(async () => {
+      await expect(result.current.saveCurrent()).resolves.toBeUndefined();
+    });
+
+    await waitFor(() => expect(result.current.saveError).toBe("Dream Memory generated metadata is required"));
+    expect(result.current.editorContent).toBe(draft);
+    expect(result.current.selectedDetail.content).toBe("# Existing memory");
+    expect(result.current.isDirty).toBe(true);
+    expect(result.current.isSaving).toBe(false);
+  });
+
   it("loads a search result by memory id before opening its daily file", async () => {
     const { result } = renderHook(() => useMemoryPage(), {
       wrapper: createQueryWrapper(),

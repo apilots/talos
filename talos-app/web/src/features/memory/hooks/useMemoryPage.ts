@@ -198,6 +198,14 @@ export function useMemoryPage() {
     selectDate(getTodayDateString());
   }
 
+  async function saveCurrent() {
+    try {
+      await saveMutation.mutateAsync();
+    } catch {
+      // Mutation state exposes the error in both editors; retain the draft for correction.
+    }
+  }
+
   return {
     query,
     setQuery,
@@ -212,7 +220,7 @@ export function useMemoryPage() {
     selectDate,
     selectMemory,
     openToday,
-    saveCurrent: () => saveMutation.mutateAsync(),
+    saveCurrent,
     isDirty,
     isLoadingList: listQuery.isLoading,
     isLoadingDetail: detailQuery.isLoading,

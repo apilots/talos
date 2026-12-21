@@ -84,6 +84,7 @@ describe("MemoryPage", () => {
 
     expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument();
     expect(screen.getByDisplayValue("# Shared memory")).toBeInTheDocument();
+    expect(screen.getByText(/请编辑完整的每日记忆文档/)).toBeInTheDocument();
   });
 
   it("loads a search hit by id and opens its source file explicitly", async () => {
