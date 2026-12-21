@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
     let (service, store, journal) = test_application_with_worker(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )

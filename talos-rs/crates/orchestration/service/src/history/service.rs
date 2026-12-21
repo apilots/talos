@@ -236,16 +236,23 @@ impl SessionHistoryService {
         let event = self
             .event_service
             .get_event(session_id, event_seq)
-            .await
-            .map_err(|error| {
-                if error.is_code(ErrorCode::InvalidCursor) {
-                    invalid_history_cursor()
-                } else {
-                    error
-                }
-            })?
-            .filter(|event| event.identity.session_id == session_id)
-            .ok_or_else(invalid_history_cursor)?;
+            .await?
+            .filter(|event| event.identity.session_id == session_id);
+        let Some(event) = event else {
+            if self
+                .event_service
+                .history_generation(session_id)
+                .await?
+                .unwrap_or_default()
+                > 0
+            {
+                return Err(TalosError::new(
+                    ErrorCode::EventCursorExpired,
+                    "Session history has been cleared.",
+                ));
+            }
+            return Err(invalid_history_cursor());
+        };
         if terminal_required && !event.terminal {
             return Err(invalid_history_cursor());
         }

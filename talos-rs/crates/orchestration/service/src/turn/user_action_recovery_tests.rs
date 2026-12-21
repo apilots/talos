@@ -1,5 +1,4 @@
 use super::*;
-use crate::test_support::commit_test_running_turn;
 use talos_agent_api::{ActiveTurnState, AgentTurnRef};
 
 #[tokio::test]
@@ -133,22 +132,30 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
 }
 
 #[tokio::test]
-async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
+async fn unconfirmed_cursor_without_worker_facts_cannot_manufacture_a_terminal() {
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
-    let identity = AgentTurnRef::new("s1", "unconfirmed");
-    let input = completed_agent_user_input(
-        &identity.turn_id,
-        "message-unconfirmed",
-        test_user_input("run"),
-        1,
-    )
-    .unwrap();
-    commit_test_running_turn(store.as_ref(), identity.clone(), input).await;
-    let failure = service.reconcile_worker_events("s1").await.unwrap_err();
-    // The Worker rejects a product cursor that has no matching execution facts.
+    let session = service
+        .execution
+        .sessions
+        .build_agent_session_context(&test_session())
+        .await
+        .unwrap();
+    let failure = worker_journal(&execution)
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session,
+            after_cursor: Some(agent_protocol::AgentSessionEventCursor {
+                session_id: "s1".into(),
+                generation: 0,
+                offset: 1,
+            }),
+            limit: 1,
+        })
+        .await
+        .unwrap_err();
     assert_eq!(failure.error_code(), talos_error::ErrorCode::InvalidCursor);
+    service.reconcile_worker_events("s1").await.unwrap();
     assert!(worker_journal(&execution)
         .session_scope("s1")
         .await

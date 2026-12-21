@@ -744,6 +744,7 @@ async fn retry_wake_expires_on_restart_timeout_and_credential_rotation() {
         .unwrap();
     let mut restarted = service.clone();
     restarted.admission = Default::default();
+    restarted.retry_grants = Default::default();
     assert!(restarted
         .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
         .await
