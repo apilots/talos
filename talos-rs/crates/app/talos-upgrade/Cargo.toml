@@ -12,7 +12,6 @@ talos-store.workspace = true
 talos-agent-store.workspace = true
 talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
-talos-agent-kernel = { workspace = true }
 talos-logging = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
