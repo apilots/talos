@@ -167,15 +167,18 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
             .await
             .unwrap()
             .is_some());
-        assert!(fixture
+        // The Worker resets its cursor atomically with retirement. Only the
+        // Server bindings must remain intact until the entire tree succeeds.
+        let cursor = fixture
             .service
             .events
             .event_service()
             .delivery_cursor(&source.identity.session_id)
             .await
-            .unwrap()
-            .is_some());
+            .unwrap();
+        assert_eq!(cursor.is_some(), !is_retired);
         if is_retired {
+            fixture.assert_source_removed(source, true).await;
             assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
         }
     }
