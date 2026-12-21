@@ -39,7 +39,7 @@ pub use turn::{RecordRange, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
 
 pub const EXECUTION_ACTIVATION: &str =
-    "CREATE TRIGGERreset_delivery AFTER UPDATE OF generation ON execution_sessions
+    "CREATE TRIGGER reset_delivery AFTER UPDATE OF generation ON execution_sessions
 WHEN NEW.generation <> OLD.generation BEGIN
     UPDATE execution_sessions SET delivered_offset=0 WHERE session_id=NEW.session_id;
 END;
