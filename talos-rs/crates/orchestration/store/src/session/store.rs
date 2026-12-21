@@ -327,7 +327,7 @@ impl SessionStore for DatabaseSessionStore {
             .list_session_bindings(query)
             .await?
             .into_iter()
-            .map(|(record, _, _)| record)
+            .map(|(record, _)| record)
             .collect())
     }
 
