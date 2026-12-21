@@ -62,14 +62,20 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
         .map_err(database_error)?;
     match version {
         0 => {
-            legacy.ensure_importable()?;
-            install(&mut db, &legacy.source).await?;
+            let source = match &legacy {
+                Some(legacy) => legacy.import_source()?,
+                None => None,
+            };
+            install(&mut db, source).await?;
         }
         // Only phase 2 proves that the source was copied before a crash.
         2 => (),
         1 => {
-            legacy.ensure_no_source()?;
-            return legacy.remove_locks().await;
+            if let Some(legacy) = legacy {
+                legacy.ensure_no_source()?;
+                legacy.remove_locks().await?;
+            }
+            return Ok(());
         }
         _ => {
             return Err(TalosError::new(
@@ -78,7 +84,9 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
             ))
         }
     }
-    legacy.verify_and_remove(&mut db).await?;
+    if let Some(legacy) = legacy {
+        legacy.verify_and_remove(&mut db).await?;
+    }
     sqlx::query("PRAGMA user_version=1")
         .execute(&mut db)
         .await
@@ -86,11 +94,8 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
     db.close().await.map_err(database_error)
 }
 
-async fn install(db: &mut SqliteConnection, source: &Path) -> TalosResult<()> {
-    let import = source
-        .try_exists()
-        .map_err(|error| TalosError::internal_with_source("Inspect legacy journal.", error))?;
-    if import {
+async fn install(db: &mut SqliteConnection, source: Option<&Path>) -> TalosResult<()> {
+    if let Some(source) = source {
         run_worker_execution_upgrade(source).await?;
         sqlx::query("ATTACH DATABASE ? AS prior")
             .bind(
@@ -106,7 +111,7 @@ async fn install(db: &mut SqliteConnection, source: &Path) -> TalosResult<()> {
     sqlx::Executor::execute(&mut *tx, EXECUTION_SCHEMA)
         .await
         .map_err(database_error)?;
-    if import {
+    if source.is_some() {
         // Append triggers must not assign new public positions to imported events.
 
         for &table in TABLES {
@@ -142,7 +147,7 @@ async fn install(db: &mut SqliteConnection, source: &Path) -> TalosResult<()> {
         .await
         .map_err(database_error)?;
     tx.commit().await.map_err(database_error)?;
-    if import {
+    if source.is_some() {
         sqlx::query("DETACH DATABASE prior")
             .execute(&mut *db)
             .await

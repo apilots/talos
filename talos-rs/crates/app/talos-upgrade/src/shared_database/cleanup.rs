@@ -6,12 +6,12 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::{std_fs, FileLock, FileSystem};
 
 pub(super) struct LegacyExecution {
-    pub source: PathBuf,
+    source: PathBuf,
     locks: Vec<(PathBuf, FileLock)>,
 }
 
 impl LegacyExecution {
-    pub fn acquire(target: &Path) -> TalosResult<Self> {
+    pub fn acquire(target: &Path) -> TalosResult<Option<Self>> {
         let directory = target.with_file_name("worker");
         let source = directory.join("execution.sqlite");
         let paths = [
@@ -19,36 +19,41 @@ impl LegacyExecution {
             directory.join("execution.lock"),
             source.with_added_extension("worktrees.lock"),
         ];
+        let mut found = false;
+        for path in paths.iter().chain(source_files(&source).iter()) {
+            if exists(path)? {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Ok(None);
+        }
         let mut locks = Vec::new();
         // Fence old-version starts as well as already running old Workers.
         for path in paths {
             let lock = std_fs().try_file_lock(&path)?.ok_or_else(held)?;
             locks.push((path, lock));
         }
-        Ok(Self { source, locks })
+        Ok(Some(Self { source, locks }))
     }
 
-    pub fn ensure_importable(&self) -> TalosResult<()> {
-        if !exists(&self.source)? {
-            self.ensure_no_source()?;
+    pub fn import_source(&self) -> TalosResult<Option<&Path>> {
+        if exists(&self.source)? {
+            return Ok(Some(&self.source));
         }
-        Ok(())
+        self.ensure_no_source()?;
+        Ok(None)
     }
 
     pub fn ensure_no_source(&self) -> TalosResult<()> {
-        if [
-            self.source.clone(),
-            auxiliary(&self.source, "-wal"),
-            auxiliary(&self.source, "-shm"),
-        ]
-        .iter()
-        .try_fold(false, |found, path| {
-            Ok::<_, TalosError>(exists(path)? || found)
-        })? {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Legacy execution data has no committed import receipt.",
-            ));
+        for path in source_files(&self.source) {
+            if exists(&path)? {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Legacy execution data has no committed import receipt.",
+                ));
+            }
         }
         Ok(())
     }
@@ -99,29 +104,27 @@ impl LegacyExecution {
                 .await
                 .map_err(database_error)?;
         }
-        self.remove().await
+        for path in source_files(&self.source) {
+            remove_file(&path).await?;
+        }
+        self.remove_locks().await
     }
 
     pub async fn remove_locks(self) -> TalosResult<()> {
-        for (path, _) in &self.locks {
+        // Keep the startup fence in place until the other legacy names are gone.
+        for (path, _) in self.locks.iter().rev() {
             remove_file(path).await?;
         }
         Ok(())
     }
+}
 
-    pub async fn remove(self) -> TalosResult<()> {
-        for path in [
-            auxiliary(&self.source, "-wal"),
-            auxiliary(&self.source, "-shm"),
-            self.source.clone(),
-        ]
-        .iter()
-        .chain(self.locks.iter().map(|(path, _)| path))
-        {
-            remove_file(path).await?;
-        }
-        Ok(())
-    }
+fn source_files(source: &Path) -> [PathBuf; 3] {
+    [
+        auxiliary(source, "-wal"),
+        auxiliary(source, "-shm"),
+        source.to_owned(),
+    ]
 }
 
 fn auxiliary(source: &Path, suffix: &str) -> PathBuf {

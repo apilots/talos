@@ -35,7 +35,7 @@ async fn connection(path: &Path) -> SqliteConnection {
 
 async fn interrupted_import(target: &Path, source: &Path) {
     let mut db = connection(target).await;
-    install(&mut db, source).await.unwrap();
+    install(&mut db, Some(source)).await.unwrap();
     let phase: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&mut db)
         .await
@@ -47,6 +47,16 @@ async fn interrupted_import(target: &Path, source: &Path) {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn fresh_and_current_databases_do_not_create_the_legacy_namespace() {
+    let home = tempfile::tempdir().unwrap();
+    let target = home.path().join("talos.db");
+    for _ in 0..2 {
+        prepare_execution_database(&target).await.unwrap();
+        assert!(!home.path().join("worker").exists());
+    }
 }
 
 #[tokio::test]
