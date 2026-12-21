@@ -48,23 +48,22 @@ impl DatabaseAutomationStore {
         node: &str,
         hint: Option<(&str, i64)>,
     ) -> TalosResult<()> {
-        let mut tx = self.storage.begin_transaction().await?;
-        tx.execute("DELETE FROM automation_routes WHERE session_id IN (SELECT session_key FROM sessions WHERE execution_node_id=?)",&[node]).await?;
-        if let Some((session_id, due)) = hint {
-            let changed = tx
-                .execute(
-                    "INSERT INTO automation_routes(session_id,due_at)
-                SELECT session_key,? FROM sessions WHERE session_key=? AND execution_node_id=?
-                    AND read_only=0 AND tree_root_session_id IS NULL",
-                    &[&due.to_string(), session_id, node],
-                )
-                .await?;
-            if changed != 1 {
-                tx.rollback().await?;
-                return Err(TalosError::authorization_denied());
-            }
+        let Some((session, due)) = hint else {
+            self.storage.execute(
+                "UPDATE managed_workers SET wake_session_id=NULL,wake_due_at=NULL WHERE node_id=?",
+                &[node],
+            ).await?;
+            return Ok(());
+        };
+        let changed = self.storage.execute(
+            "UPDATE managed_workers SET wake_session_id=?1,wake_due_at=?2 WHERE node_id=?3
+             AND EXISTS (SELECT 1 FROM sessions WHERE session_key=?1 AND execution_node_id=?3
+                AND user_id=managed_workers.owner_user_id AND read_only=0 AND tree_root_session_id IS NULL)",
+            &[session,&due.to_string(),node],
+        ).await?;
+        if changed != 1 {
+            return Err(TalosError::authorization_denied());
         }
-        tx.commit().await?;
         Ok(())
     }
 
@@ -72,12 +71,11 @@ impl DatabaseAutomationStore {
         let rows = self
             .storage
             .query(
-                "SELECT r.session_id FROM automation_routes r
-             JOIN sessions s ON s.session_key=r.session_id
-             JOIN managed_workers m ON m.node_id=s.execution_node_id
-             WHERE r.due_at<=CAST(? AS INTEGER) AND m.desired='idle_sleep'
+                "SELECT s.session_key AS session_id FROM managed_workers m
+             JOIN sessions s ON s.session_key=m.wake_session_id AND s.execution_node_id=m.node_id
+             WHERE m.wake_due_at<=CAST(? AS INTEGER) AND m.desired='idle_sleep'
              AND m.owner_user_id=s.user_id AND s.read_only=0
-             AND s.tree_root_session_id IS NULL ORDER BY r.session_id",
+             AND s.tree_root_session_id IS NULL ORDER BY s.session_key",
                 &[&now.to_string()],
             )
             .await?;

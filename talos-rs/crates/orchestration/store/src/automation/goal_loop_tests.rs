@@ -12,6 +12,10 @@ async fn wake_hints_are_node_scoped_and_only_wake_sleeping_workers() {
         .replace_wake_hint(&session.execution_node_id, Some(("old", 12)))
         .await
         .unwrap();
+    assert!(store
+        .replace_wake_hint(&session.execution_node_id, Some(("missing", 9)))
+        .await
+        .is_err());
     assert!(store.due_sessions(11).await.unwrap().is_empty());
     assert_eq!(store.due_sessions(12).await.unwrap(), vec!["old"]);
     store
