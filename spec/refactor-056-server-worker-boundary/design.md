@@ -64,10 +64,10 @@ Computer registration and health belong to the control plane. For Project, Agent
 | Resource or index | Minimum Server data and consumer | Read through Worker API |
 | --- | --- | --- |
 | `projects` | Owner, Computer and Project IDs for access and placement | Name, directory, Git, workspace and timestamps. Move the [per-owner directory constraint](../../conf/migrations/sqlite/202610110002_project_node_affinity.sql) to the selected Worker before removing the path. |
-| `agents`, `agent_definition_observations`, `agent_name_reservations` | Owner-scoped (Computer, Agent) reference, name claim and fixed conversation Session ID when present. Keep the system classification only where required for authorization or naming. | Display name, enabled state, provider, availability, avatar, model preference, activity and definition or metadata revisions. Worker enforces optimistic edits. |
+| `agent_bindings`, `agent_name_reservations` | Owner-scoped (Computer, Agent) reference, name claim and fixed conversation Session ID when present. Keep the system classification only where required for authorization or naming. | Display name, enabled state, provider, availability, avatar, model preference, activity and definition or metadata revisions. Worker enforces optimistic edits. |
 | `sessions` | Owner, Computer, Session, Agent and optional Project IDs. Preserve managed conversation and child access rules below. | Titles, pins, paths, environment, model, permissions, activity, counters, workspace contents, full child tree, Fork history and execution state. |
 | `agent_nodes` and managed instances | Registration, `system_info`, last heartbeat and health, canonical alias, ownership, routing mode, lease, managed instance generation, lifecycle and fixed conversation ID. | No additional call for registered system information. |
-| `automation_routes` | For sleeping managed instances retain the earliest Worker-published wake time per Computer, its generation and update ordering. Keep migration acknowledgements separately. | Goals, Loops, prompts, deadlines per job, progress, retry state and scheduling decisions. |
+| `managed_workers.wake_session_id` and `wake_due_at` | One earliest Worker-published wake hint on the managed instance. Use its existing lifecycle and generation checks. | Goals, Loops, prompts, deadlines per job, progress, retry state and scheduling decisions. |
 | `profile_turn_usage` and delivery receipts | [Usage accounting](../../talos-rs/crates/orchestration/store/src/profile/types.rs) needs scoped outcome IDs, usage kind, provider/model identifiers for usage aggregation, token totals, availability, time bucket and consumption progress. | Session model choice, full model configuration, requests, outputs, raw metrics and settlement payloads. |
 
 **Computer information.** Serve authorized Computer list and detail reads from the last [registered system snapshot](../../talos-rs/crates/common/types/src/node.rs), including OS, hardware, hostname, network interfaces and runtime version. The [registration client](../../talos-rs/crates/app/talos-worker/src/ingress/runner.rs) sends the snapshot on registration when available. The [node store](../../talos-rs/crates/orchestration/store/src/node/store.rs) replaces it on a new report and retains the previous value when omitted. If no snapshot exists, leave the field absent. Embedded hosts can use their existing in-process snapshot. No per-read remote call is needed.
@@ -130,7 +130,7 @@ A missing or stale Server execution projection must never block an authorized co
 
 ## Target layout and migration
 
-Use domain names inside each service. Omit redundant `worker_` and `Worker` prefixes from internal tables, indexes, modules and types. For example, use `automation_routes` for wake hints. Retire obsolete event projection tables and their cursors without introducing renamed copies. Migrate surviving names and their references together in forward migrations. Keep published migration files, public protocol names and binary identities stable.
+Use domain names inside each service. Omit redundant `worker_` and `Worker` prefixes from internal tables, indexes, modules and types. Retire obsolete event projection tables and their cursors without introducing renamed copies. Migrate surviving names and their references together in forward migrations. Keep published migration files, public protocol names and binary identities stable.
 
 The following tree describes ownership under `talos-rs/crates`. Keep binaries in `bin` and clients in `apps`. Move implementations with their callers and tests. Physical crate renames can follow the ownership changes.
 
@@ -168,6 +168,16 @@ Use the smallest durable record that preserves each behavior. Count tables in a 
 - Keep one wake hint per managed Computer. Leave scheduling, execution, titles, history and details on Worker. Keep native maintenance controls separate from user automation.
 - Review command receipts, outstanding settlements and profile counters by failure boundary. Acknowledging one request, consuming one paid call and counting messages are distinct operations. Remove duplicate decisions without losing offline accounting, crash recovery or idempotency. Never add a Server projection.
 - Reuse existing code and tests. Verify touched behavior with focused tests and relevant end-to-end scenarios. Report any retained storage with its consumer and failure case. A table-count target never overrides data integrity.
+
+### Fresh Server storage
+
+A fresh standalone Server has 13 application tables, excluding SQLite and SQLx metadata.
+
+- Computer identity and lifecycle use `management_host_identity`, `agent_nodes`, `managed_workers` and `computer_deletions`. Deleting a live registration revokes credentials and releases its slot. The single revocation row retains only the node and owner, optional managed instance and generation for retry, and local retirement bounds. It cannot authenticate a Worker.
+- Placement and naming use `projects`, `agent_bindings`, `agent_name_reservations` and `sessions`. A read-only bit prevents execution of imported replicas. Activity, interruption and maintenance use the authorized binding without fetching display settings first.
+- Native maintenance policy uses `automation_native_job_controls`. Replay and billing use `agent_command_idempotency`, `settlement_receipts`, `profile_turn_usage` and `profile_message_usage`.
+
+An embedded Worker adds `files` and `file_tags`. Preserve populated legacy catalogs and account data on upgrade. Only incomplete transfers need `pending_handoffs`.
 
 ## Compatibility risks
 
