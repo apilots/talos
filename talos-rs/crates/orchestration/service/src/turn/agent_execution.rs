@@ -27,7 +27,7 @@ struct ActiveTimelineStream {
 
 #[derive(Clone)]
 enum LiveExecution {
-    Admitting(AgentTurnRef),
+    Admitting(AgentTurnRef, watch::Sender<()>),
     Running(Box<ActiveTimelineStream>),
     Maintenance { operation_id: String },
 }
@@ -35,7 +35,7 @@ enum LiveExecution {
 impl LiveExecution {
     fn matches_turn(&self, identity: &AgentTurnRef) -> bool {
         match self {
-            Self::Admitting(active) => active == identity,
+            Self::Admitting(active, _) => active == identity,
             Self::Running(active) => active.identity == *identity,
             Self::Maintenance { .. } => false,
         }
@@ -250,7 +250,7 @@ impl AgentExecutionDriver {
                 LiveExecution::Running(active) if active.identity == *identity => {
                     Some(active.terminal_commit_tx.subscribe())
                 }
-                LiveExecution::Admitting(_)
+                LiveExecution::Admitting(..)
                 | LiveExecution::Running(_)
                 | LiveExecution::Maintenance { .. } => None,
             })
@@ -301,6 +301,20 @@ impl AgentExecutionDriver {
         Ok(())
     }
 
+    /// The sender drops on admission or rejection, before the Turn runs to completion.
+    pub(super) async fn wait_for_admission(&self, session: &str) {
+        let mut pending = match self
+            .active
+            .lock()
+            .expect("active Timeline stream lock")
+            .get(session)
+        {
+            Some(LiveExecution::Admitting(_, tx)) => tx.subscribe(),
+            _ => return,
+        };
+        let _ = pending.changed().await;
+    }
+
     async fn begin_admission(&self, identity: AgentTurnRef) -> TalosResult<()> {
         self.ensure_accepting()?;
         let previous = self
@@ -341,7 +355,7 @@ impl AgentExecutionDriver {
         }
         active.insert(
             identity.session_id.clone(),
-            LiveExecution::Admitting(identity),
+            LiveExecution::Admitting(identity, watch::channel(()).0),
         );
         Ok(())
     }

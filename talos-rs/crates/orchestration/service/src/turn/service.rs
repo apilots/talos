@@ -4,7 +4,7 @@ use agent_protocol::{AgentRunIntent, AgentRunParams, AgentRunSettlement, NodeAdm
 use talos_agent_api::{
     AgentEventPayload as CanonicalAgentEventPayload, AgentTurnRef, AgentUserInput,
 };
-use talos_error::{TalosError, TalosResult};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
 use talos_types::{
     SessionInfo, StartTurnRequest, StartTurnResponse, TurnCommandStatus, UserActionResponse,
@@ -65,6 +65,13 @@ struct TurnSubmission {
     input: AgentUserInput,
     intent: AgentRunIntent,
     git_placement: Option<talos_types::GitPlacement>,
+}
+
+fn admission_conflict(error: &TalosError) -> bool {
+    matches!(
+        error.error_code(),
+        ErrorCode::ActiveTurnRunning | ErrorCode::Conflict | ErrorCode::IdempotencyConflict
+    )
 }
 
 impl TurnService {
@@ -298,6 +305,14 @@ impl TurnService {
         let Some(command) = &prepared.command else {
             return Ok(None);
         };
+        self.replay_submission(session, command).await
+    }
+
+    async fn replay_submission(
+        &self,
+        session: &SessionRecord,
+        command: &agent_protocol::AgentCommandIdentity,
+    ) -> TalosResult<Option<StartTurnResponse>> {
         let Some(reply) = self.command_replay(session, command).await? else {
             return Ok(None);
         };
@@ -375,6 +390,7 @@ impl TurnService {
         } = prepared;
         let identity = AgentTurnRef::new(&session_id, &turn_id);
         let submitted_at = chrono::Utc::now().timestamp();
+        let replay = command.clone();
         let mut placement_completed = false;
         let prepare = async {
             let sessions = &self.execution.sessions;
@@ -423,6 +439,15 @@ impl TurnService {
                     error
                 }
             });
+        if let (Err(error), Some(command)) = (&execution_result, replay) {
+            if admission_conflict(error) {
+                drop(_admission_guard);
+                self.execution.wait_for_admission(&session_id).await;
+                if let Some(reply) = self.replay_submission(&session, &command).await? {
+                    return Ok(reply);
+                }
+            }
+        }
         let completion = execution_result?;
         self.spawn_turn_completion(identity, &session.execution_node_id, completion, ownership);
 

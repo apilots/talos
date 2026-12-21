@@ -69,7 +69,8 @@ impl TurnService {
             None
         };
         let identity = request.identity;
-        match request.input {
+        let replay = command.clone().map(|command| (session.clone(), command));
+        let result = match request.input {
             SubmitTurnInput::Message { input } => {
                 let message = crate::turn::completed_agent_user_input(
                     &identity.turn_id,
@@ -101,7 +102,19 @@ impl TurnService {
                 .submit_user_action(session, &identity.turn_id, &action_id, response, command)
                 .await
                 .map(|_| ()),
-        }?;
+        };
+        if let (Err(error), Some((session, command))) = (&result, replay) {
+            if super::admission_conflict(error) || error.is_code(ErrorCode::ResourceNotFound) {
+                if let Some(reply) = self.command_replay(&session, command).await? {
+                    return Ok(SubmitTurnInputResponse {
+                        request_id: reply.request_id,
+                        identity,
+                        message_id: reply.message_id,
+                    });
+                }
+            }
+        }
+        result?;
         Ok(SubmitTurnInputResponse {
             request_id,
             identity,
