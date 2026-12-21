@@ -351,6 +351,7 @@ async fn get_session_by_id(
     GatewayClient::get_session(
         client,
         SessionGetRequest {
+            passive: false,
             session_id: session_id.to_string(),
             include_agent_identity: false,
         },

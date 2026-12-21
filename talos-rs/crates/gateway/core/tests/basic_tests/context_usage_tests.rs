@@ -443,6 +443,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         .get_session(
             &actor,
             SessionGetRequest {
+                passive: false,
                 session_id: SESSION_ID.to_string(),
                 include_agent_identity: false,
             },
@@ -455,6 +456,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         .get_session(
             &actor,
             SessionGetRequest {
+                passive: false,
                 session_id: SESSION_ID.to_string(),
                 include_agent_identity: true,
             },

@@ -87,7 +87,11 @@ hasActiveTurn: boolean, agentId?: string | null, nodeId: string, id: string, ses
 
 export type SessionListResponse = { sessions: Array<SessionListEntry>, };
 
-export type SessionGetRequest = { sessionId: string, includeAgentIdentity?: boolean, };
+export type SessionGetRequest = {
+/**
+ * Background refreshes may only read an already running Worker.
+ */
+passive?: boolean, sessionId: string, includeAgentIdentity?: boolean, };
 
 export type SessionGetResponse = { session: SessionInfo, };
 
@@ -263,6 +267,10 @@ export type SessionSubagentStatus = "running" | "waitingUserAction" | "cancellin
 export type SessionHistorySort = "asc" | "desc";
 
 export type SessionHistoryRequest = {
+/**
+ * Background refreshes may only read an already running Worker.
+ */
+passive?: boolean,
 /**
  * Omitted or null selects ascending order. Keep the same sort across pages.
  */

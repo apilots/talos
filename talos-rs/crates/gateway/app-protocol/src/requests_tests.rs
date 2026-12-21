@@ -333,6 +333,7 @@ fn product_scope_binds_typed_defaults_and_rejects_conflicting_targets() {
 #[test]
 fn product_scope_never_rebinds_session_identity() {
     let mut request = ClientRequestParams::SessionGet(SessionGetRequest {
+        passive: false,
         session_id: "saved-session".into(),
         include_agent_identity: false,
     });

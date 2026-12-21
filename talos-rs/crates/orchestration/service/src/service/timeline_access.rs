@@ -57,12 +57,28 @@ impl TalosService {
         &self,
         actor: &Actor,
         session_id: &str,
-    ) -> ServiceResult<crate::timeline::TimelineSubscriptionService> {
+        passive: bool,
+    ) -> ServiceResult<(
+        Option<tokio::sync::OwnedRwLockReadGuard<()>>,
+        crate::timeline::TimelineSubscriptionService,
+    )> {
         let session = self.access.load_history_session(actor, session_id).await?;
         self.sessions.ensure_execution_supported(session_id).await?;
         self.sessions.ensure_session_source(&session).await?;
+        let admission = if passive {
+            self.nodes
+                .acquire_running_managed_worker(actor, &session.execution_node_id)
+                .await?
+        } else {
+            self.nodes
+                .acquire_managed_worker(actor, &session.execution_node_id)
+                .await?
+        };
         let scope = self.sessions.build_agent_session_context(&session).await?;
-        Ok(self.events.for_session(&self.sessions.coordinator, scope))
+        Ok((
+            admission,
+            self.events.for_session(&self.sessions.coordinator, scope),
+        ))
     }
 
     async fn prepare_timeline_observation(

@@ -94,6 +94,7 @@ async fn history_reads_session_input_provenance_from_the_worker() {
         .get_session_history(
             &actor,
             talos_types::SessionHistoryRequest {
+                passive: false,
                 session_id: id.into(),
                 cursor: None,
                 sort: None,

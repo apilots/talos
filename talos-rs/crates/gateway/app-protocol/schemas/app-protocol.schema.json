@@ -17381,6 +17381,10 @@
         "includeAgentIdentity": {
           "type": "boolean"
         },
+        "passive": {
+          "description": "Background refreshes may only read an already running Worker.",
+          "type": "boolean"
+        },
         "sessionId": {
           "type": "string"
         }
@@ -17523,6 +17527,10 @@
             "integer",
             "null"
           ]
+        },
+        "passive": {
+          "description": "Background refreshes may only read an already running Worker.",
+          "type": "boolean"
         },
         "sessionId": {
           "type": "string"

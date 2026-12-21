@@ -260,6 +260,7 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
         .get_session(
             &crate::server::access::shared_actor(&test_auth()),
             talos_types::SessionGetRequest {
+                passive: false,
                 session_id: "unknown-session".to_string(),
                 include_agent_identity: false,
             },
@@ -291,6 +292,7 @@ async fn test_get_session_handler_returns_session_usage() {
         ),
     ] {
         let request = talos_types::SessionGetRequest {
+            passive: false,
             session_id: "mock-session".into(),
             include_agent_identity: expected_agent.is_some(),
         };

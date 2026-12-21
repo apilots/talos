@@ -48,6 +48,7 @@ async fn ordinary_acp_route_is_always_present_but_other_agent_identities_are_opt
             .get_session_with_options(
                 &actor,
                 SessionGetRequest {
+                    passive: false,
                     session_id: record.id.clone(),
                     include_agent_identity: true,
                 },

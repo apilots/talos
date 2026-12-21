@@ -418,6 +418,13 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
     completed = http(base + "/v1/turns/retry", {**retry_payload, "retryOfMessageId": first_turn["messageId"]})
     assert completed["error"]["code"] == "retrySourceMismatch", completed
     assert phase(base, "sleeping")["generation"] == sleeping["generation"]
+    for path in ("?passive=true", "/history?passive=true", "/subagents"):
+        snapshot = http(base + f"/v1/sessions/{session}" + path)
+        assert snapshot.get("error", {}).get("code") == "serviceUnavailable", snapshot
+    for path in ("message-queue/list", "automation/read"):
+        snapshot = http(base + f"/v1/{path}", {"sessionId": session})
+        assert snapshot.get("error", {}).get("code") == "serviceUnavailable", snapshot
+    assert phase(base, "sleeping")["generation"] == sleeping["generation"]
     with ThreadPoolExecutor(max_workers=4) as clients:
         details = list(clients.map(lambda _: data(http(base + f"/v1/sessions/{session}"))["session"], range(4)))
     assert all(item["id"] == session and item["nodeId"] == node for item in details)
@@ -427,6 +434,9 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
     original = data(http(history))["data"]
     assert len(original) == 1
     sleeping = wait(lambda: phase(base, "sleeping"), "idle sleep after concurrent detail access", seconds=65)
+    assert data(http(history))["data"] == original
+    assert phase(base, "ready")["generation"] == sleeping["generation"] + 1
+    sleeping = wait(lambda: phase(base, "sleeping"), "idle sleep after history access", seconds=65)
     http(faults + "/fault/drop")
     add_payload = {
         "sessionId": session,
@@ -445,7 +455,7 @@ def recovery(base, faults, instance, node, ready, action, worker_model, session,
             wait(lambda: phase(base, "waitingForRegistration"), "queued Turn starts Wake")
             time.sleep(5)
             assert not pending.done(), "Add succeeded before Worker acknowledgement"
-            assert http(history).get("error", {}).get("code") == "serviceUnavailable"
+            assert http(history + "?passive=true").get("error", {}).get("code") == "serviceUnavailable"
         finally:
             http(faults + "/fault/restore")
         pending.result(timeout=60)

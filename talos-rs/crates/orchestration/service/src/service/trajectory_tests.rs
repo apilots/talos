@@ -237,6 +237,7 @@ async fn terminal_pages_preserve_utf8_raw_arguments_scope_and_immutable_position
         .get_session_history(
             &actor,
             talos_types::SessionHistoryRequest {
+                passive: false,
                 session_id: id.session_id.clone(),
                 cursor: None,
                 limit: Some(1),

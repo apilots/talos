@@ -326,6 +326,10 @@ pub struct SessionInfo {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionGetRequest {
+    /// Background refreshes may only read an already running Worker.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub passive: bool,
     pub session_id: String,
     // Opt in to the persisted Agent identity in this response.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -405,6 +409,10 @@ pub enum SessionHistorySort {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionHistoryRequest {
+    /// Background refreshes may only read an already running Worker.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub passive: bool,
     /// Omitted or null selects ascending order. Keep the same sort across pages.
     #[ts(optional = nullable)]
     pub sort: Option<SessionHistorySort>,

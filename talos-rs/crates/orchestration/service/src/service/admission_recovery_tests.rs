@@ -100,6 +100,7 @@ async fn concurrent_snapshots_do_not_wait_for_execution_reconciliation() {
             service.get_session_history(
                 &actor,
                 talos_types::SessionHistoryRequest {
+                    passive: false,
                     session_id: id.into(),
                     cursor: None,
                     limit: None,

@@ -214,6 +214,7 @@ async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanu
         .get_session_history(
             &actor,
             talos_types::SessionHistoryRequest {
+                passive: false,
                 sort: None,
                 session_id: session.id.clone(),
                 cursor: None,

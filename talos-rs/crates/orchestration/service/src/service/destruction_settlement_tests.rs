@@ -674,6 +674,7 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
         f.service.get_session_history(
             &f.actor,
             talos_types::SessionHistoryRequest {
+                passive: false,
                 session_id: id.into(),
                 sort: Some(sort),
                 cursor,
@@ -704,6 +705,7 @@ async fn first_history_page_observes_worker_clear_before_server_acknowledgement(
         f.service.get_session_history(
             &f.actor,
             talos_types::SessionHistoryRequest {
+                passive: false,
                 session_id: id.into(),
                 sort: None,
                 cursor,

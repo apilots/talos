@@ -330,6 +330,7 @@ impl TalosService {
         self.get_session_with_options(
             actor,
             talos_types::SessionGetRequest {
+                passive: false,
                 session_id: session_id.to_owned(),
                 include_agent_identity: false,
             },
@@ -342,7 +343,10 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionGetRequest,
     ) -> ServiceResult<SessionInfo> {
-        let (_activity, record) = self.access.load_session(actor, &request.session_id).await?;
+        let (_activity, record) = self
+            .access
+            .load_session_for_read(actor, &request.session_id, request.passive)
+            .await?;
         let mut info = self.sessions.session_info(&record).await?;
         if request.include_agent_identity {
             info.agent_id = Some(record.agent_id);
@@ -387,7 +391,10 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionSubagentsRequest,
     ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
-        let (_activity, root) = self.access.load_session(actor, &request.session_id).await?;
+        let (_activity, root) = self
+            .access
+            .load_session_for_read(actor, &request.session_id, true)
+            .await?;
         self.sessions.session_subagents(&root, request).await
     }
 
@@ -396,7 +403,9 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionHistoryRequest,
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        let events = self.history_reader(actor, &request.session_id).await?;
+        let (_admission, events) = self
+            .history_reader(actor, &request.session_id, request.passive)
+            .await?;
         SessionHistoryService::new(events.event_service().clone())
             .read_sorted(
                 &request.session_id,
@@ -412,11 +421,8 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        self.history_reader(actor, session_id)
-            .await?
-            .event_service()
-            .read_active_turn(session_id)
-            .await
+        let (_admission, events) = self.history_reader(actor, session_id, true).await?;
+        events.event_service().read_active_turn(session_id).await
     }
 
     async fn submit_start_turn(

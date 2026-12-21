@@ -388,6 +388,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
         SdkGatewayClient::get_session(
             client.client(),
             SessionGetRequest {
+                passive: false,
                 session_id: session_id.to_string(),
                 include_agent_identity: true,
             },
@@ -599,6 +600,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
         let mut history = SdkGatewayClient::get_session_history(
             client.client(),
             SessionHistoryRequest {
+                passive: false,
                 sort: Some(talos_sdk::SessionHistorySort::Desc),
                 session_id: session_id.to_string(),
                 cursor: None,
