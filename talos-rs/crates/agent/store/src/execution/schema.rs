@@ -22,12 +22,10 @@ impl WorkerExecutionStore {
         .map_err(database_error)?;
         if empty {
             let mut tx = pool.begin().await.map_err(database_error)?;
-            sqlx::raw_sql(EXECUTION_SCHEMA)
-                .execute(&mut *tx)
+            sqlx::Executor::execute(&mut *tx, EXECUTION_SCHEMA)
                 .await
                 .map_err(database_error)?;
-            sqlx::raw_sql(EXECUTION_ACTIVATION)
-                .execute(&mut *tx)
+            sqlx::Executor::execute(&mut *tx, EXECUTION_ACTIVATION)
                 .await
                 .map_err(database_error)?;
             tx.commit().await.map_err(database_error)?;

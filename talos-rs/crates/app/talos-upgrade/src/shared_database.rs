@@ -50,8 +50,7 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
             .map_err(database_error)?;
     }
     let mut tx = db.begin().await.map_err(database_error)?;
-    sqlx::raw_sql(EXECUTION_SCHEMA)
-        .execute(&mut *tx)
+    sqlx::Executor::execute(&mut *tx, EXECUTION_SCHEMA)
         .await
         .map_err(database_error)?;
     if import {
@@ -104,8 +103,7 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
                 .bind(table).bind(old).execute(&mut *tx).await.map_err(database_error)?;
         }
     }
-    sqlx::raw_sql(talos_agent_store::EXECUTION_ACTIVATION)
-        .execute(&mut *tx)
+    sqlx::Executor::execute(&mut *tx, talos_agent_store::EXECUTION_ACTIVATION)
         .await
         .map_err(database_error)?;
     tx.commit().await.map_err(database_error)
