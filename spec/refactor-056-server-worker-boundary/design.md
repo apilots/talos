@@ -48,6 +48,14 @@ For a remote personal Computer, the authenticated entry resolves and authorizes 
 
 [Talos Relay Server](../../talos-rs/crates/gateway/relay-server/README.md) is the existing independent `talos-relay-server` crate, optionally [assembled by Talos Server](../../talos-rs/crates/app/talos-base/src/server_product_routing.rs). It provides shared transport across features. The current remote Computer path is one use of that transport. Keep its existing wire paths and transient delivery semantics. It owns no resource database, execution queue or separate identity registry.
 
+### Computer ownership and settings
+
+An authenticated owner can use and configure their Computer without a Server Admin role. Apply the same account and Computer checks to settings, Agent and provider management, projects, workspaces, files, sessions and Computer-local automation. A Personal Computer reached from another client still requires its authenticated Relay route. Keep administrative checks for Server-wide deployment and runtime settings, management-host provisioning and Server-owned embedded resources. An account's directory privileges do not grant execution rights on another user's Computer.
+
+The selected Worker owns `sessionMessageSendPolicy`. This supersedes the product-level policy in [Spec 046](../refactor-046-worker-session-execution/design.md). Route `config/get` and `config/update` like model settings, including for an embedded Worker. Use its existing `agent.message_queue.default_send_policy` in `talos.yaml`. Saving during a Turn requires no runtime reload. Server keeps no policy store, copy or fallback for missing or offline Computers.
+
+Web and Desktop show Queue and Steer in General settings. Share the existing account- and Computer-scoped cache with the composer. Follow-ups use the Session's bound Computer. Queue waits for a subsequent Turn. Steer sends direct input to a running Turn that supports it. Preserve queuing when policy or dynamic input is unavailable. Surface genuine configuration errors.
+
 ## Server persistence contract
 
 | Service | Durable data | Excluded |
@@ -207,6 +215,8 @@ Compare the complete PR with its merge base on `main`. Include the following evi
 - For each substantial addition, identify the missing behavior and explain why existing code could not be moved or reused. If additions dominate after accounting for moves, or the combined production footprint has not fallen substantially, revise the implementation before acceptance. Preserve regression coverage throughout.
 
 ### Behavior and compatibility
+
+- Sign in as a regular Computer owner. Change Queue to Steer, refresh and restart the Worker. Verify only the selected Worker configuration changes. Exercise both an active Turn input and a queued follow-up, then restore the original setting. Verify another account cannot read or write the policy and a missing target never falls back to Server configuration.
 
 - With missing or stale execution projections, submit valid and invalid Start, Retry, Steer and approval requests. Verify Worker makes each execution decision after Server authorization. Reject invalid ownership before dispatch.
 - Page across two Computers with tied activity times and matching Agent IDs. Verify filters, stable order and no skipped or duplicate rows on unchanged data. Disconnect one source between pages, retry the same cursor after reconnect and verify selected-Computer queries remain independent.
