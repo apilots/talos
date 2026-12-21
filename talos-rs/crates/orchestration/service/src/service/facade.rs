@@ -354,18 +354,30 @@ impl TalosService {
         self.session_for_client(actor, info).await
     }
 
+    async fn acquire_session_worker(
+        &self,
+        actor: &Actor,
+        session: &SessionRecord,
+    ) -> ServiceResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+        self.sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
+        self.sessions.ensure_session_source(session).await?;
+        self.nodes
+            .acquire_managed_worker(actor, &session.execution_node_id)
+            .await
+    }
+
     pub async fn session_activity(
         &self,
         actor: &Actor,
         params: talos_types::SessionActivityParams,
     ) -> ServiceResult<talos_types::SessionActivityResponse> {
-        let (_activity, session) = self.access.load_session(actor, &params.session_id).await?;
-        self.sessions
-            .ensure_execution_supported(&session.id)
+        let session = self
+            .access
+            .load_session_binding(actor, &params.session_id)
             .await?;
-        self.sessions
-            .ensure_execution_product_binding(&session)
-            .await?;
+        let _activity = self.acquire_session_worker(actor, &session).await?;
         let environment = self
             .access
             .worker_environment(actor, &session.execution_node_id)
@@ -735,12 +747,7 @@ impl TalosService {
     ) -> ServiceResult<SessionInfo> {
         // A previous Clear may have committed on Worker before the mapping advanced.
         let session = self.access.load_session_binding(actor, session_id).await?;
-        self.sessions.ensure_execution_supported(session_id).await?;
-        self.sessions.ensure_session_source(&session).await?;
-        let _activity = self
-            .nodes
-            .acquire_managed_worker(actor, &session.execution_node_id)
-            .await?;
+        let _activity = self.acquire_session_worker(actor, &session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         drop(_activity);
         let _execution_guard = self

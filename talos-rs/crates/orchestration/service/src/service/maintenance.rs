@@ -8,7 +8,8 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        let (_activity, session) = self.access.load_session(actor, session_id).await?;
+        let session = self.access.load_session_binding(actor, session_id).await?;
+        let _activity = self.acquire_session_worker(actor, &session).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         drop(_activity);
         let _execution_guard = self
@@ -16,7 +17,6 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
-        self.sessions.ensure_execution_supported(session_id).await?;
         self.turns.refresh_worker_state(&session).await?;
         self.turns.settle_pending_if_idle(session_id).await?;
         let refreshed = self.sessions.resolve_settings(session).await?;
@@ -63,7 +63,7 @@ impl TalosService {
                 };
                 self.sessions.ensure_execution_supported(session_id).await?;
                 // Independently registered Workers have no managed process lease.
-                // Check the binding before fetching details from a different authority.
+                // Check the binding again after acquiring the dispatch lease.
                 if let Err(error) = self
                     .sessions
                     .ensure_execution_product_binding(&session)
@@ -76,7 +76,7 @@ impl TalosService {
                 }
                 let current = self
                     .sessions
-                    .load_record(session_id)
+                    .load_binding(session_id)
                     .await?
                     .ok_or_else(|| {
                         TalosError::new(
