@@ -8,10 +8,9 @@ impl WorkerExecutionStore {
         user: &str,
         project: ProjectDetails,
     ) -> TalosResult<ProjectDetails> {
-        let mut tx = self.pool.begin().await.map_err(database_error)?;
-        let saved = Self::import_project_in(&mut tx, user, project).await?;
-        tx.commit().await.map_err(database_error)?;
-        Ok(saved)
+        self.storage
+            .with_write_tx(async |tx| Self::import_project_in(tx, user, project).await)
+            .await
     }
 
     pub(in crate::execution) async fn import_project_in(
@@ -72,6 +71,7 @@ impl WorkerExecutionStore {
         let fenced_ids = if query.interrupted_ids.is_empty() {
             Vec::new()
         } else {
+            self.storage.with_write_tx(async |tx| {
             sqlx::query_scalar(
                 "INSERT INTO project_details(project_id,user_id,created_at,updated_at)
                  SELECT value,?,0,0 FROM json_each(?) WHERE value IN (SELECT value FROM json_each(?))
@@ -82,9 +82,10 @@ impl WorkerExecutionStore {
             .bind(user)
             .bind(encode(&query.interrupted_ids)?)
             .bind(encode(&query.ids)?)
-            .fetch_all(&self.pool)
+            .fetch_all(&mut **tx)
             .await
-            .map_err(database_error)?
+            .map_err(database_error)
+            }).await?
         };
         let rows = sqlx::query_as("SELECT project_id,name,directory,created_at,updated_at FROM project_details
             WHERE user_id=? AND directory IS NOT NULL AND project_id IN (SELECT value FROM json_each(?))

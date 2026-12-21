@@ -219,28 +219,30 @@ impl ProjectService {
             created_at: now,
             updated_at: now,
         };
-        match worker.import_project(context.clone(), details).await {
-            Ok(details) if details.directory == path => {
-                Self::apply_details(self.project_store.as_ref(), p, details).await
+        let error = match worker.import_project(context.clone(), details).await {
+            Ok(details) if details.project_id == id && details.directory == path => {
+                return Self::apply_details(self.project_store.as_ref(), p, details).await;
             }
-            Ok(_) => Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Project receipt mismatch.",
-            )),
+            Ok(_) => TalosError::new(ErrorCode::Conflict, "Project receipt mismatch."),
             Err(error)
-                if error.is_code(ErrorCode::Conflict)
-                    || error.is_code(ErrorCode::InvalidRequest) =>
+                if matches!(
+                    error.error_code(),
+                    ErrorCode::Conflict | ErrorCode::InvalidRequest
+                ) =>
             {
                 self.project_store.discard_pending_project(&id).await?;
-                Err(error)
+                return Err(error);
             }
-            Err(error) => {
-                // If the Computer is unreachable, leave the binding for the next list or create.
-                match self.reconcile(worker, context, vec![p], Some(&id)).await {
-                    Ok(mut recovered) => recovered.pop().ok_or(error),
-                    Err(_) => Err(error),
-                }
-            }
+            Err(error) => error,
+        };
+        // Recheck an ambiguous or mismatched reply by the original binding ID.
+        // An unreachable owner leaves the reservation for the next list/create.
+        match self.reconcile(worker, context, vec![p], Some(&id)).await {
+            Ok(mut recovered) => recovered
+                .pop()
+                .filter(|p| p.directory == std::path::Path::new(&path))
+                .ok_or(error),
+            Err(_) => Err(error),
         }
     }
 
