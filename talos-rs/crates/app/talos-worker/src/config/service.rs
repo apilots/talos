@@ -42,7 +42,10 @@ impl ConfigService {
                     .map(|(kind, defaults)| (kind, defaults.into()))
                     .collect(),
             }),
-            ConfigPath::SessionMessageSendPolicy => Err(product_configuration_request()),
+            ConfigPath::SessionMessageSendPolicy => self
+                .config_store
+                .load_session_message_send_policy()
+                .map(|policy| ConfigResponse::SessionMessageSendPolicy { policy }),
         }
     }
 
@@ -97,7 +100,10 @@ impl ConfigService {
                     path: ConfigPath::AgentProviders,
                 })
             }
-            ConfigValue::SessionMessageSendPolicy(_) => Err(product_configuration_request()),
+            ConfigValue::SessionMessageSendPolicy(policy) => {
+                self.config_store.save_session_message_send_policy(policy)?;
+                Ok(ConfigResponse::SessionMessageSendPolicy { policy })
+            }
         }
     }
 
@@ -138,13 +144,6 @@ impl ConfigService {
             )),
         }
     }
-}
-
-fn product_configuration_request() -> TalosError {
-    TalosError::new(
-        talos_error::ErrorCode::InvalidRequest,
-        "Session sending policy must be managed through the product configuration API",
-    )
 }
 
 fn validate_web_search_config(web_search: &WebSearchToolConfig) -> TalosResult<()> {

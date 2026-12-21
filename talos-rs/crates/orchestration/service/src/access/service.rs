@@ -68,24 +68,17 @@ impl ResourceAccessService {
         self.coordinator.as_ref()
     }
 
-    pub(crate) async fn ensure_product_config_access(&self, actor: &Actor) -> TalosResult<()> {
-        if actor.user_id.trim().is_empty()
-            || (self.node_type == talos_types::NodeType::Managed && actor.auth_disabled)
-        {
-            return Err(talos_error::TalosError::new(
+    pub(crate) fn ensure_server_agent_admin(&self, actor: &Actor) -> TalosResult<()> {
+        if actor.user_id.trim().is_empty() || actor.auth_disabled {
+            return Err(TalosError::new(
                 talos_error::ErrorCode::Unauthenticated,
-                "Product configuration requires an authenticated actor.",
+                "Server Agent management requires an authenticated actor.",
             ));
         }
-        match self.node_type {
-            talos_types::NodeType::Personal => self.ensure_worker_access(actor, "embedded").await,
-            talos_types::NodeType::Managed => {
-                if actor.role != talos_auth::UserRole::Admin {
-                    return Err(talos_error::TalosError::authorization_denied());
-                }
-                Ok(())
-            }
+        if actor.role != talos_auth::UserRole::Admin {
+            return Err(TalosError::authorization_denied());
         }
+        Ok(())
     }
 
     pub(crate) fn with_services(
@@ -222,7 +215,7 @@ impl ResourceAccessService {
                 && execution_node_id == "embedded"
                 && self.node_type == talos_types::NodeType::Managed
             {
-                self.ensure_product_config_access(actor).await?;
+                self.ensure_server_agent_admin(actor)?;
             }
             if let Some(session_id) = &definition.conversation_session_id {
                 if session_id != &params.session_id

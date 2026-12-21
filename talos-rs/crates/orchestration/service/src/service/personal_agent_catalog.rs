@@ -54,7 +54,7 @@ impl TalosService {
         let include_embedded = if self.node_type == NodeType::Personal {
             true
         } else {
-            match self.access.ensure_product_config_access(actor).await {
+            match self.access.ensure_server_agent_admin(actor) {
                 Ok(()) => true,
                 Err(error)
                     if error.is_code(ErrorCode::PermissionDenied)

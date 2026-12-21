@@ -87,7 +87,7 @@ impl TalosService {
         node_id: &str,
     ) -> TalosResult<()> {
         if self.node_type == NodeType::Managed && node_id == "embedded" {
-            self.access.ensure_product_config_access(actor).await?;
+            self.access.ensure_server_agent_admin(actor)?;
         }
         Ok(())
     }

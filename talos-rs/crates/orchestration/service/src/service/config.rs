@@ -1,31 +1,14 @@
-//! Product policy is local to its owner; node configuration is routed to Worker.
+//! Route configuration to the selected Computer after checking its ownership.
 use super::TalosService;
 use crate::Actor;
 use talos_error::TalosResult;
 use talos_types::*;
 impl TalosService {
-    /// Selects the owning product's configuration backend independently of its Workers.
-    #[must_use]
-    pub fn with_product_config_store(
-        mut self,
-        store: std::sync::Arc<dyn talos_config::ConfigStore>,
-    ) -> Self {
-        self.product_config_store = store;
-        self
-    }
-
     pub async fn get_config(
         &self,
         actor: &Actor,
         mut request: ConfigGetRequest,
     ) -> TalosResult<ConfigResponse> {
-        if request.path == ConfigPath::SessionMessageSendPolicy {
-            self.access.ensure_product_config_access(actor).await?;
-            return self
-                .product_config_store
-                .load_session_message_send_policy()
-                .map(|policy| ConfigResponse::SessionMessageSendPolicy { policy });
-        }
         let node = request.node_id.take();
         let environment = if request.path == ConfigPath::AgentProviders {
             self.agent_management_environment(actor, node.as_deref().unwrap_or("embedded"))
@@ -42,12 +25,6 @@ impl TalosService {
         actor: &Actor,
         mut request: ConfigUpdateRequest,
     ) -> TalosResult<ConfigResponse> {
-        if let ConfigValue::SessionMessageSendPolicy(policy) = &request.value {
-            self.access.ensure_product_config_access(actor).await?;
-            self.product_config_store
-                .save_session_message_send_policy(*policy)?;
-            return Ok(ConfigResponse::SessionMessageSendPolicy { policy: *policy });
-        }
         let node = request
             .node_id
             .take()

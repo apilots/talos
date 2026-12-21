@@ -2,6 +2,59 @@
 use super::*;
 
 #[tokio::test]
+async fn send_policy_never_falls_back_to_server_config_for_an_inaccessible_computer() {
+    use talos_types::{
+        ConfigGetRequest, ConfigPath, ConfigUpdateRequest, ConfigValue, SessionMessageSendPolicy,
+    };
+
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
+    let computer = service
+        .nodes
+        .create_node(
+            &Actor::regular("owner"),
+            crate::CreateNodeRequest {
+                display_name: "Private Computer".into(),
+                endpoint: None,
+                owner_user_id: None,
+                credential_expires_at: chrono::Utc::now().timestamp() + 3600,
+            },
+        )
+        .await
+        .unwrap();
+    for (actor, node) in [
+        (Actor::regular("other"), computer.node.node_id),
+        (
+            Actor::regular("admin").with_role(talos_auth::UserRole::Admin),
+            "missing-computer".into(),
+        ),
+    ] {
+        let read = service
+            .get_config(
+                &actor,
+                ConfigGetRequest {
+                    node_id: Some(node.clone()),
+                    path: ConfigPath::SessionMessageSendPolicy,
+                },
+            )
+            .await
+            .unwrap_err();
+        let write = service
+            .update_config(
+                &actor,
+                ConfigUpdateRequest {
+                    node_id: Some(node),
+                    value: ConfigValue::SessionMessageSendPolicy(SessionMessageSendPolicy::Steer),
+                },
+            )
+            .await
+            .unwrap_err();
+        for error in [read, write] {
+            assert!(error.is_code(talos_error::ErrorCode::ResourceNotFound));
+        }
+    }
+}
+
+#[tokio::test]
 async fn product_ownership_rejects_personal_worker_without_relay_scope() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, store) = test_application_with_remote_worker(storage).await;

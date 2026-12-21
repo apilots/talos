@@ -80,7 +80,6 @@ mod personal_agents;
 #[derive(Clone)]
 pub struct TalosService {
     agent_metadata: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
-    product_config_store: Arc<dyn talos_config::ConfigStore>,
     file_preview_base_url: Option<String>,
     file_previews:
         Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<file_preview::PreviewGrant>>>>,
@@ -213,10 +212,6 @@ impl TalosService {
             nodes: nodes.clone(),
         });
         Self {
-            product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
-                base_config.source_path(),
-                base_config.talos_paths().env_file,
-            )),
             agent_metadata: None,
             file_preview_base_url: base_config.storage.files.preview_base_url.clone(),
             file_previews: Default::default(),
@@ -774,7 +769,3 @@ impl TalosService {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "product_config_tests.rs"]
-mod product_config_tests;

@@ -76,30 +76,45 @@ fn get_config_reads_web_search_variant() {
 }
 
 #[tokio::test]
-async fn worker_configuration_rejects_product_policy_without_writing_it() {
+async fn send_policy_is_local_and_does_not_reload_or_interrupt_a_turn() {
+    use talos_config::SessionMessageSendPolicy::{Queue, Steer};
+
+    let gate = Arc::new(tokio::sync::RwLock::new(()));
+    let _turn = gate.clone().read_owned().await;
     let store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
-    let service = new_service(store.clone());
-    let error = service
-        .update_config(ConfigUpdateRequest {
-            node_id: Some("different-node".into()),
-            value: ConfigValue::SessionMessageSendPolicy(
-                talos_config::SessionMessageSendPolicy::Steer,
-            ),
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);
-    assert_eq!(
-        store.load_session_message_send_policy().unwrap(),
-        talos_config::SessionMessageSendPolicy::Queue
+    let service = ConfigService::new(
+        store.clone(),
+        gate,
+        Arc::new(|_| panic!("send policy must not reload the Worker")),
     );
-    let error = service
-        .get_config(ConfigGetRequest {
-            node_id: None,
-            path: ConfigPath::SessionMessageSendPolicy,
-        })
-        .unwrap_err();
-    assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);
+    let other = test_service();
+    let read = |worker: &ConfigService| {
+        worker
+            .get_config(ConfigGetRequest {
+                node_id: None,
+                path: ConfigPath::SessionMessageSendPolicy,
+            })
+            .unwrap()
+    };
+    for policy in [Steer, Queue] {
+        let response = service
+            .update_config(ConfigUpdateRequest {
+                node_id: None,
+                value: ConfigValue::SessionMessageSendPolicy(policy),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            response,
+            ConfigResponse::SessionMessageSendPolicy { policy }
+        );
+        assert_eq!(store.load_session_message_send_policy().unwrap(), policy);
+        assert_eq!(read(&service), response);
+        assert_eq!(
+            read(&other),
+            ConfigResponse::SessionMessageSendPolicy { policy: Queue }
+        );
+    }
 }
 
 #[tokio::test]
