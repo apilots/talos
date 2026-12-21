@@ -486,24 +486,12 @@ impl TalosService {
             Err(error) => return Err(error),
         };
         let _ownership = self.turns.pin_session(&session_id)?;
-        let admission = if let Some(session) = &existing_session {
-            let computer = self
-                .connect_selected_computer(actor, &session.execution_node_id)
-                .await?;
-            let admission = self.nodes.acquire_managed_worker(actor, &computer).await?;
-            if let Some(response) = self.turns.replay_start_turn(session, &prepared).await? {
-                return Ok(response);
-            }
-            admission
-        } else {
-            // New bindings validate their Project before waking its actual Computer.
-            None
-        };
-        let mut creating_session = existing_session.is_none();
-        let session_result = match existing_session {
-            Some(session) => self.apply_start_turn_patch(session, &request).await,
+        let (session, creating_session) = match existing_session {
+            Some(session) => (session, false),
             None => {
-                self.access
+                // New bindings validate their Project before waking its actual Computer.
+                let created = self
+                    .access
                     .create_session(
                         actor,
                         CreateSessionRequest {
@@ -517,55 +505,65 @@ impl TalosService {
                             current_directory: request.current_directory.clone(),
                         },
                     )
-                    .await
-            }
-        };
-        let session_result = match session_result {
-            Err(error)
-                if (managed_conversation || prepared.command.is_some())
-                    && creating_session
-                    && error.is_code(talos_error::ErrorCode::AlreadyExists) =>
-            {
-                // Another caller created the binding. Only its creator may roll it back.
-                creating_session = false;
-                let session = self.access.load_session_binding(actor, &session_id).await?;
-                Self::validate_turn_binding(&session, &request)?;
-                if let Some(reply) = self.turns.replay_start_turn(&session, &prepared).await? {
-                    return Ok(reply);
+                    .await;
+                match created {
+                    Err(error)
+                        if (managed_conversation || prepared.command.is_some())
+                            && error.is_code(talos_error::ErrorCode::AlreadyExists) =>
+                    {
+                        let session = self.access.load_session_binding(actor, &session_id).await?;
+                        Self::validate_turn_binding(&session, &request)?;
+                        (session, false)
+                    }
+                    result => (result?, true),
                 }
-                self.apply_start_turn_patch(session, &request).await
             }
-            result => result,
         };
-        let session = session_result?;
+        let session = if creating_session {
+            session
+        } else {
+            let computer = self
+                .connect_selected_computer(actor, &session.execution_node_id)
+                .await?;
+            let _admission = self.nodes.acquire_managed_worker(actor, &computer).await?;
+            if let Some(reply) = self.turns.replay_start_turn(&session, &prepared).await? {
+                return Ok(reply);
+            }
+            self.apply_start_turn_patch(session, &request).await?
+        };
         let rollback_session = creating_session && !managed_conversation;
-        // The original Turn admission acquires its own shared execution guard.
-        drop(admission);
         let result = self
             .turns
             .submit_start_turn(session, request, prepared)
             .await;
         if let (true, Err(error)) = (rollback_session, &result) {
-            if agent_protocol::AgentAdmissionUnconfirmed::contains(error)
-                || crate::turn::WorkerPlacementAccepted::contains(error)
-            {
-                return result;
-            }
-            if let Err(error) = self
-                .turns
-                .run_when_session_idle(&session_id, || {
-                    self.sessions.discard_unstarted_session(&session_id)
-                })
-                .await
-            {
-                tracing::error!(
-                    session_id = %session_id,
-                    error = %error,
-                    "failed to discard newly created session after failed turn"
-                );
-            }
+            self.rollback_first_turn(&session_id, error).await;
         }
         result
+    }
+
+    async fn rollback_first_turn(&self, session_id: &str, error: &TalosError) {
+        // A competing admission may have already persisted placement notices
+        // even if it failed before a Turn was recorded and the Session is idle.
+        if error.is_code(talos_error::ErrorCode::ActiveTurnRunning)
+            || agent_protocol::AgentAdmissionUnconfirmed::contains(error)
+            || crate::turn::WorkerPlacementAccepted::contains(error)
+        {
+            return;
+        }
+        if let Err(error) = self
+            .turns
+            .run_when_session_idle(session_id, || {
+                self.sessions.discard_unstarted_session(session_id)
+            })
+            .await
+        {
+            tracing::error!(
+                session_id = %session_id,
+                error = %error,
+                "failed to discard newly created session after failed turn"
+            );
+        }
     }
 
     fn validate_turn_binding(

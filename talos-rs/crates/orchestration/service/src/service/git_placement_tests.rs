@@ -382,6 +382,18 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
             .unwrap_err();
         assert!(error.is_code(talos_error::ErrorCode::Conflict));
         if attempt == 0 {
+            // The binding creator lost admission and resumed after the competing
+            // placement failed. Its rollback must preserve the original notices.
+            service
+                .rollback_first_turn(
+                    session_id,
+                    &talos_error::TalosError::new(
+                        talos_error::ErrorCode::ActiveTurnRunning,
+                        "Competing first send",
+                    ),
+                )
+                .await;
+            assert_eq!(git_timeline(&service, &actor, session_id).await.0.len(), 2);
             git(&repository, &["branch", "-d", "already-exists"]);
         }
     }
