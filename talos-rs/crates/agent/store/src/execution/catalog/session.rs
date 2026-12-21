@@ -33,7 +33,8 @@ impl WorkerExecutionStore {
                 )
             })
             .collect();
-        let activity = self.binding_activity(user, &ids).await?;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let activity = Self::binding_activity(&mut *tx, user, &ids).await?;
         for (key, time) in keys.iter_mut().zip(activity) {
             if time != 0 {
                 key.baseline = time;
@@ -51,22 +52,23 @@ impl WorkerExecutionStore {
         });
         let mut rows = Vec::new();
         for key in keys.into_iter().take(query.limit as usize) {
-            let display = self
-                .session_display(
-                    user,
-                    agent_protocol::SessionDisplayRequest {
-                        session_id: key.session_id.clone(),
-                        agent_id: key.agent_id,
-                        generation: key.generation,
-                        ..Default::default()
-                    },
-                )
-                .await?;
+            let display = Self::display_in(
+                &mut tx,
+                user,
+                agent_protocol::SessionDisplayRequest {
+                    session_id: key.session_id.clone(),
+                    agent_id: key.agent_id,
+                    generation: key.generation,
+                    ..Default::default()
+                },
+            )
+            .await?;
             rows.push(agent_protocol::SessionDisplayRow {
                 session_id: key.session_id,
                 display: Some(display),
             });
         }
+        tx.commit().await.map_err(database_error)?;
         Ok(agent_protocol::SessionDisplayPage { rows })
     }
 

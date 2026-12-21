@@ -9,8 +9,8 @@ pub(super) use session::initial_statistics;
 impl WorkerExecutionStore {
     // A display can precede execution. Only fall back to it when there is no
     // execution row at all, never when a retired or foreign row failed the join.
-    async fn binding_activity(
-        &self,
+    async fn binding_activity<'e>(
+        db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
         user: &str,
         ids: &[(&str, &str, Option<u64>)],
     ) -> TalosResult<Vec<u64>> {
@@ -29,7 +29,7 @@ impl WorkerExecutionStore {
         .bind(encode(&ids)?)
         .bind(user)
         .bind(user)
-        .fetch_all(&self.pool)
+        .fetch_all(db)
         .await
         .map_err(database_error)?;
         rows.into_iter()

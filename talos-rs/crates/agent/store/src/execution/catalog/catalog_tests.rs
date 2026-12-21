@@ -52,11 +52,15 @@ async fn activity_uses_initial_display_only_when_no_execution_binding_exists() {
     let keys = [("session", "agent", None)];
     let before = chrono::Utc::now().timestamp_millis() as u64;
     store.clear(&session, 0).await.unwrap();
-    let cleared = store.binding_activity("alice", &keys).await.unwrap()[0];
+    let cleared = WorkerExecutionStore::binding_activity(&store.pool, "alice", &keys)
+        .await
+        .unwrap()[0];
     assert!(cleared >= before);
     store.clear(&session, 0).await.unwrap();
     assert_eq!(
-        store.binding_activity("alice", &keys).await.unwrap(),
+        WorkerExecutionStore::binding_activity(&store.pool, "alice", &keys)
+            .await
+            .unwrap(),
         [cleared]
     );
     store.retire(&session).await.unwrap();
@@ -71,11 +75,15 @@ async fn activity_uses_initial_display_only_when_no_execution_binding_exists() {
         ("session", "agent", None),
     ];
     assert_eq!(
-        store.binding_activity("alice", &ids).await.unwrap(),
+        WorkerExecutionStore::binding_activity(&store.pool, "alice", &ids)
+            .await
+            .unwrap(),
         [1234, 0, 0]
     );
     assert_eq!(
-        store.binding_activity("bob", &ids).await.unwrap(),
+        WorkerExecutionStore::binding_activity(&store.pool, "bob", &ids)
+            .await
+            .unwrap(),
         [0, 0, 0]
     );
 }

@@ -45,7 +45,9 @@ impl WorkerExecutionStore {
                 ))
             })
             .collect();
-        let mut activity = self.binding_activity(user, &ids).await?.into_iter();
+        let mut activity = Self::binding_activity(&self.pool, user, &ids)
+            .await?
+            .into_iter();
         let mut page = Vec::new();
         for (definition, created_at) in candidates {
             let time = definition
