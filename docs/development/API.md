@@ -64,6 +64,10 @@ must belong to the caller on the same Worker. Reuse the same request ID and
 payload after a lost response. The Worker returns the destination `messageId`
 and `turn` on acceptance. Completion is observed through the usual timeline.
 
+Interactive `session/get` and `session/history` requests wait for a sleeping
+Talo to wake. Background refreshes send `passive: true` to read only from
+an already running Worker without extending its idle deadline.
+
 A completed Turn can include multiple `sessionInputs` in `session/history`.
 Each pairs its destination message ID with the original message ID and the
 roles of the author and sender. Source Session and account IDs stay private.
