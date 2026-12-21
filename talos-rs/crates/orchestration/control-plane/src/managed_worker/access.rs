@@ -257,14 +257,26 @@ impl AgentNodeService {
     /// A later confirmed Session mutation invalidates even an in-flight issuer.
     pub fn begin_retry_wake_grant(&self, node: &str, session: &str) -> String {
         let mut grants = self.retry_grants.lock().expect("retry wake lock poisoned");
-        grants.retain(|_, grant| grant.expires_at > now());
-        let grant = grants
-            .entry((node.into(), session.into()))
-            .or_insert_with(|| RetryWakeAuthorization {
-                nonce: uuid::Uuid::new_v4().to_string(),
-                expires_at: now() + 300,
-            });
+        let key = (node.into(), session.into());
+        grants.retain(|k, grant| {
+            grant.expires_at > now() && (k != &key || grant.restricted_to.is_none())
+        });
+        let grant = grants.entry(key).or_insert_with(|| RetryWakeAuthorization {
+            restricted_to: None,
+            nonce: uuid::Uuid::new_v4().to_string(),
+            expires_at: now() + 300,
+        });
         grant.nonce.clone()
+    }
+
+    /// Activity ends general Retry authority. A grant already narrowed to one
+    /// request can only reconnect that request to the Worker until expiry.
+    pub fn end_retry_wake_window(&self, node: &str, session: &str) {
+        let mut grants = self.retry_grants.lock().expect("retry wake lock poisoned");
+        let key = (node.into(), session.into());
+        if grants.get(&key).is_some_and(|g| g.restricted_to.is_none()) {
+            grants.remove(&key);
+        }
     }
 
     /// Revoke wake permission only; this records no execution or history state.
@@ -307,6 +319,25 @@ impl AgentNodeService {
         )))
     }
 
+    fn restrict_retry_grant(
+        &self,
+        node: &str,
+        session: &str,
+        nonce: &str,
+        expiry: i64,
+        request: (&str, &str),
+    ) -> bool {
+        let mut grants = self.retry_grants.lock().expect("retry wake lock poisoned");
+        let Some(grant) = grants.get_mut(&(node.into(), session.into())) else {
+            return false;
+        };
+        if grant.nonce != nonce || grant.expires_at != expiry || expiry <= now() {
+            return false;
+        }
+        let scope = hash_token(&format!("{}:{}", request.0, request.1));
+        *grant.restricted_to.get_or_insert(scope) == scope
+    }
+
     pub async fn acquire_retry_worker(
         &self,
         actor: &Actor,
@@ -314,27 +345,23 @@ impl AgentNodeService {
         session: &str,
         message: &str,
         token: Option<&str>,
+        request: (&str, &str),
     ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         ensure_managed_worker_access(actor)?;
         if let Some(token) = token.filter(|token| token.len() <= 128) {
-            let parts = token.split('.').collect::<Vec<_>>();
-            if let [nonce, expiry, tag] = parts.as_slice() {
-                if let (Ok(expires_at), Ok(tag)) =
-                    (expiry.parse::<i64>(), URL_SAFE_NO_PAD.decode(tag))
+            let key = self.retry_key(node).await?;
+            let mut parts = token.split('.');
+            if let (Some(nonce), Some(expiry), Some(tag), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            {
+                let expiry = expiry.parse::<i64>().unwrap_or_default();
+                let tag = URL_SAFE_NO_PAD.decode(tag).unwrap_or_default();
+                let scope = retry_scope(node, session, message, nonce, expiry);
+                if ring::hmac::verify(&key, &scope, &tag).is_ok()
+                    && self.restrict_retry_grant(node, session, nonce, expiry, request)
                 {
-                    if self.retry_wake_expiry(node, session, nonce) == Some(expires_at) {
-                        let key = self.retry_key(node).await?;
-                        if ring::hmac::verify(
-                            &key,
-                            &retry_scope(node, session, message, nonce, expires_at),
-                            &tag,
-                        )
-                        .is_ok()
-                        {
-                            return self.acquire_managed_worker(actor, node).await;
-                        }
-                    }
+                    return self.acquire_managed_worker(actor, node).await;
                 }
             }
         }

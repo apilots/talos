@@ -436,7 +436,6 @@ impl TurnService {
         validate_user_input(&request.input)?;
         let idempotency_key = retry_idempotency_key(&request);
         let hash = turn_submission_hash(&session.id, &request.input)?;
-        let prepared = Self::prepare_submission(Some((&idempotency_key, hash)));
         let sessions = &self.execution.sessions;
         sessions.ensure_execution_supported(&session.id).await?;
         sessions.ensure_session_source(&session).await?;
@@ -457,6 +456,7 @@ impl TurnService {
                         &session.id,
                         &request.retry_of_message_id,
                         request.retry_wake_token.as_deref(),
+                        (&request.client_message_id, &hash),
                     )
                     .await?
             }
@@ -464,6 +464,7 @@ impl TurnService {
         };
         #[cfg(not(feature = "control-plane"))]
         let _ = actor;
+        let prepared = Self::prepare_submission(Some((&idempotency_key, hash)));
         if let Some(response) = self.replay_start_turn(&session, &prepared).await? {
             return Ok(response);
         }

@@ -147,10 +147,8 @@ impl AgentExecutionDriver {
                 #[cfg(feature = "control-plane")]
                 if let Some(nodes) = &self.sessions.managed_nodes {
                     if let Ok(server) = nodes.server() {
-                        server.invalidate_retry_wake_tokens(
-                            &record.execution_node_id,
-                            &session.session_id,
-                        );
+                        server
+                            .end_retry_wake_window(&record.execution_node_id, &session.session_id);
                     }
                 }
                 if let Err(error) = self

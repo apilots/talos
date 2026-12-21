@@ -665,7 +665,7 @@ async fn retry_wake_is_bound_to_its_session_message_and_current_wake_authority()
         .unwrap();
     for (id, source) in [("other", "failed"), ("session", "completed")] {
         let error = service
-            .acquire_retry_worker(&actor, node, id, source, Some(&grant))
+            .acquire_retry_worker(&actor, node, id, source, Some(&grant), ("client", "input"))
             .await
             .unwrap_err();
         assert!(error.is_code(ErrorCode::RetrySourceMismatch));
@@ -679,7 +679,14 @@ async fn retry_wake_is_bound_to_its_session_message_and_current_wake_authority()
         .unwrap()
         .is_none());
     let error = service
-        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .acquire_retry_worker(
+            &actor,
+            node,
+            "session",
+            "failed",
+            Some(&grant),
+            ("client", "input"),
+        )
         .await
         .unwrap_err();
     assert!(error.is_code(ErrorCode::RetrySourceMismatch));
@@ -687,7 +694,14 @@ async fn retry_wake_is_bound_to_its_session_message_and_current_wake_authority()
     let next = service.begin_retry_wake_grant(node, "session");
     assert_ne!(nonce, next);
     let error = service
-        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .acquire_retry_worker(
+            &actor,
+            node,
+            "session",
+            "failed",
+            Some(&grant),
+            ("client", "input"),
+        )
         .await
         .unwrap_err();
     assert!(error.is_code(ErrorCode::RetrySourceMismatch));
@@ -733,7 +747,14 @@ async fn retry_wake_expires_on_restart_timeout_and_credential_rotation() {
         .await
         .unwrap();
     assert!(service
-        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .acquire_retry_worker(
+            &actor,
+            node,
+            "session",
+            "failed",
+            Some(&grant),
+            ("client", "input")
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::RetrySourceMismatch));
@@ -746,13 +767,27 @@ async fn retry_wake_expires_on_restart_timeout_and_credential_rotation() {
     restarted.admission = Default::default();
     restarted.retry_grants = Default::default();
     assert!(restarted
-        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .acquire_retry_worker(
+            &actor,
+            node,
+            "session",
+            "failed",
+            Some(&grant),
+            ("client", "input")
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::RetrySourceMismatch));
     service.expire_retry_wake_grant(node, "session");
     assert!(service
-        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .acquire_retry_worker(
+            &actor,
+            node,
+            "session",
+            "failed",
+            Some(&grant),
+            ("client", "input")
+        )
         .await
         .unwrap_err()
         .is_code(ErrorCode::RetrySourceMismatch));
