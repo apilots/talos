@@ -79,7 +79,7 @@ pub trait SessionStore: Send + Sync {
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
 
-    async fn profile_counts(&self, user: &str, worker_only: bool) -> TalosResult<(u64, u64)>;
+    async fn profile_counts(&self, user: &str, exclude_read_only: bool) -> TalosResult<(u64, u64)>;
 
     /// Advance the generation and reset the delivery cursor after Worker Clear succeeds.
     async fn clear_session_history(&self, session_id: &str) -> TalosResult<bool>;
@@ -107,8 +107,7 @@ impl DatabaseSessionStore {
         fork_cutoff: i64,
     ) -> TalosResult<RowBuilder> {
         let mut row = RowBuilder::new();
-        row.str("execution_architecture", "worker")
-            .str("session_key", &record.id)
+        row.str("session_key", &record.id)
             .str("session_kind", record.session_kind.as_str())
             .str("user_id", &record.user_id)
             .str("source_type", record.source_type.as_str())
@@ -221,17 +220,13 @@ impl SessionStore for DatabaseSessionStore {
         let rows = self
             .storage
             .query(
-                "SELECT execution_architecture FROM sessions WHERE session_key = ?",
+                "SELECT read_only FROM sessions WHERE session_key = ?",
                 &[session_id],
             )
             .await?;
-        match rows
-            .first()
-            .and_then(|row| row.get_string("execution_architecture"))
-            .as_deref()
-        {
-            Some("worker") => Ok(()),
-            Some("legacy_read_only" | "replica_read_only") => Err(TalosError::new(
+        match rows.first().and_then(|row| row.get_i64("read_only")) {
+            Some(0) => Ok(()),
+            Some(1) => Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 "This Session is read-only history. Create a new Session to run an Agent.",
             )),
@@ -240,7 +235,7 @@ impl SessionStore for DatabaseSessionStore {
                 "Session not found.",
             )),
             Some(_) => Err(TalosError::internal(
-                "Session has an invalid execution architecture.",
+                "Session has an invalid read-only state.",
             )),
         }
     }
@@ -403,7 +398,7 @@ impl SessionStore for DatabaseSessionStore {
         Ok(records)
     }
 
-    async fn profile_counts(&self, user: &str, worker_only: bool) -> TalosResult<(u64, u64)> {
+    async fn profile_counts(&self, user: &str, exclude_read_only: bool) -> TalosResult<(u64, u64)> {
         use crate::sqlite_helpers::StorageRowExt;
         let mut sql = String::from(
             "SELECT COUNT(*) AS total, COALESCE(SUM((
@@ -414,7 +409,7 @@ impl SessionStore for DatabaseSessionStore {
         append_session_filters(
             &SessionQuery {
                 user_id: Some(user.into()),
-                worker_execution_only: worker_only,
+                exclude_read_only,
                 tree_scope: SessionTreeScope::Primary,
                 ..Default::default()
             },
@@ -518,8 +513,8 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
         }
         SessionTreeScope::All => {}
     }
-    if query.worker_execution_only {
-        clauses.push("execution_architecture = 'worker'");
+    if query.exclude_read_only {
+        clauses.push("read_only = 0");
     }
     for (clause, value) in [
         ("agent_id = ?", &query.agent_id),

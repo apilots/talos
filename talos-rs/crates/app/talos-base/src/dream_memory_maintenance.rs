@@ -51,7 +51,7 @@ impl DreamMemoryMaintenance {
             let mut records = self
                 .session_store
                 .list_session_records(&SessionQuery {
-                    worker_execution_only: true,
+                    exclude_read_only: true,
                     limit: Some(self.config.batch_size.saturating_add(1)),
                     after,
                     ..SessionQuery::default()

@@ -210,11 +210,11 @@ async fn creating_session_uses_actor_user_id() {
 }
 
 #[tokio::test]
-async fn legacy_history_is_local_only_even_for_the_same_authenticated_owner() {
+async fn read_only_history_is_local_only_even_for_the_same_authenticated_owner() {
     let (access, storage) = access_service([record_for("owner", "old")]).await;
     storage
         .execute(
-            "UPDATE sessions SET execution_architecture = 'legacy_read_only' WHERE session_key = ?",
+            "UPDATE sessions SET read_only = 1 WHERE session_key = ?",
             &["old"],
         )
         .await

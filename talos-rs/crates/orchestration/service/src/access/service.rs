@@ -288,7 +288,7 @@ impl ResourceAccessService {
             return Ok(Vec::new());
         }
         let query = SessionQuery {
-            worker_execution_only: actor.request_origin
+            exclude_read_only: actor.request_origin
                 == talos_auth::ProductRequestOrigin::RemoteProduct,
             tree_scope: talos_store::session::SessionTreeScope::Primary,
             user_id: Some(actor.user_id.clone()),

@@ -96,7 +96,7 @@ async fn binding_scan_uses_creation_time_and_id_across_pages() {
     }
     let mut query = SessionQuery {
         limit: Some(1),
-        worker_execution_only: true,
+        exclude_read_only: true,
         ..Default::default()
     };
     for expected in ["c", "a", "b", "d"] {
@@ -295,14 +295,19 @@ async fn test_list_projects_returns_session_count() {
 }
 
 #[tokio::test]
-async fn legacy_history_remains_readable_but_cannot_become_worker_execution() {
+async fn read_only_history_cannot_execute_or_enter_remote_list() {
     let store = store().await;
+    let missing = store
+        .ensure_worker_execution_session("missing")
+        .await
+        .unwrap_err();
+    assert!(missing.is_code(talos_error::ErrorCode::ResourceNotFound));
     let old = record("legacy", "alice", None, None);
     store.insert_session_record(&old).await.unwrap();
     store
         .storage
         .execute(
-            "UPDATE sessions SET execution_architecture='legacy_read_only' WHERE session_key=?",
+            "UPDATE sessions SET read_only=1 WHERE session_key=?",
             &["legacy"],
         )
         .await
@@ -328,7 +333,7 @@ async fn legacy_history_remains_readable_but_cannot_become_worker_execution() {
     store.ensure_worker_execution_session("new").await.unwrap();
     let remote = store
         .list_session_records(&SessionQuery {
-            worker_execution_only: true,
+            exclude_read_only: true,
             limit: Some(1),
             ..Default::default()
         })
@@ -341,6 +346,41 @@ async fn legacy_history_remains_readable_but_cannot_become_worker_execution() {
             .collect::<Vec<_>>(),
         vec!["new"]
     );
+}
+
+#[tokio::test]
+async fn migration_preserves_read_only_session_visibility() {
+    use crate::sqlite_helpers::sqlite_before_migration;
+    let storage = sqlite_before_migration(202612200023).await;
+    for (id, architecture) in [
+        ("legacy", "legacy_read_only"),
+        ("replica", "replica_read_only"),
+        ("live", "worker"),
+    ] {
+        sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,created_at,execution_architecture) VALUES (?,'alice','agent','workspace','http','http',1,?)")
+            .bind(id)
+            .bind(architecture)
+            .execute(storage.pool())
+            .await
+            .unwrap();
+    }
+    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
+        .await
+        .unwrap();
+    let store = DatabaseSessionStore::new(std::sync::Arc::new(storage))
+        .await
+        .unwrap();
+    assert_eq!(store.profile_counts("alice", false).await.unwrap().0, 3);
+    assert_eq!(store.profile_counts("alice", true).await.unwrap().0, 1);
+    for id in ["legacy", "replica"] {
+        assert!(store.get_session_record(id).await.unwrap().is_some());
+        assert!(store
+            .ensure_worker_execution_session(id)
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::InvalidRequest));
+    }
+    store.ensure_worker_execution_session("live").await.unwrap();
 }
 
 async fn with_projects(node: &str) -> DatabaseSessionStore {
