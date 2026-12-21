@@ -670,6 +670,21 @@ async fn retry_wake_is_bound_to_its_session_message_and_current_wake_authority()
             .unwrap_err();
         assert!(error.is_code(ErrorCode::RetrySourceMismatch));
     }
+    // A historical failure starts a scan but never passes Worker validation.
+    let expiry = grant.split('.').nth(1).unwrap().parse().unwrap();
+    let replay = ("client", "input");
+    assert!(service.restrict_retry_grant(node, "session", &nonce, expiry, replay));
+    let scan = service.begin_retry_wake_grant(node, "session");
+    assert_ne!(nonce, scan);
+    assert!(service.restrict_retry_grant(node, "session", &nonce, expiry, replay));
+    assert!(!service.restrict_retry_grant(node, "session", &nonce, expiry, ("other", "input")));
+    service.end_retry_wake_window(node, "session");
+    assert!(service
+        .retry_wake_token(node, "session", "failed", &scan)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(service.restrict_retry_grant(node, "session", &nonce, expiry, replay));
     // A confirmed subsequent message or Clear revokes the permission itself,
     // without retaining either operation's generation or delivery position.
     service.invalidate_retry_wake_tokens(node, "session");

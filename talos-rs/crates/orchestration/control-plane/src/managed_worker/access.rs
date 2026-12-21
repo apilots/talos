@@ -258,14 +258,21 @@ impl AgentNodeService {
     pub fn begin_retry_wake_grant(&self, node: &str, session: &str) -> String {
         let mut grants = self.retry_grants.lock().expect("retry wake lock poisoned");
         let key = (node.into(), session.into());
-        grants.retain(|k, grant| {
-            grant.expires_at > now() && (k != &key || grant.restricted_to.is_none())
-        });
+        grants.retain(|_, grant| grant.expires_at > now());
         let grant = grants.entry(key).or_insert_with(|| RetryWakeAuthorization {
+            pending_nonce: None,
             restricted_to: None,
             nonce: uuid::Uuid::new_v4().to_string(),
             expires_at: now() + 300,
         });
+        // A history scan is speculative. Keep a narrowed replay token usable
+        // until the Worker confirms a newer idle failure.
+        if grant.restricted_to.is_some() {
+            return grant
+                .pending_nonce
+                .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+                .clone();
+        }
         grant.nonce.clone()
     }
 
@@ -274,8 +281,11 @@ impl AgentNodeService {
     pub fn end_retry_wake_window(&self, node: &str, session: &str) {
         let mut grants = self.retry_grants.lock().expect("retry wake lock poisoned");
         let key = (node.into(), session.into());
-        if grants.get(&key).is_some_and(|g| g.restricted_to.is_none()) {
-            grants.remove(&key);
+        if let Some(grant) = grants.get_mut(&key) {
+            grant.pending_nonce = None;
+            if grant.restricted_to.is_none() {
+                grants.remove(&key);
+            }
         }
     }
 
@@ -287,13 +297,18 @@ impl AgentNodeService {
             .remove(&(node.into(), session.into()));
     }
 
-    fn retry_wake_expiry(&self, node: &str, session: &str, nonce: &str) -> Option<i64> {
-        self.retry_grants
-            .lock()
-            .expect("retry wake lock poisoned")
-            .get(&(node.into(), session.into()))
-            .filter(|grant| grant.nonce == nonce && grant.expires_at > now())
-            .map(|grant| grant.expires_at)
+    fn confirm_retry_wake_grant(&self, node: &str, session: &str, nonce: &str) -> Option<i64> {
+        let mut grants = self.retry_grants.lock().expect("retry wake lock poisoned");
+        let grant = grants.get_mut(&(node.into(), session.into()))?;
+        if grant.expires_at <= now() {
+            return None;
+        }
+        if grant.pending_nonce.as_deref() == Some(nonce) {
+            grant.nonce = grant.pending_nonce.take()?;
+            grant.restricted_to = None;
+            grant.expires_at = now() + 300;
+        }
+        (grant.nonce == nonce && grant.restricted_to.is_none()).then_some(grant.expires_at)
     }
 
     /// The caller has just verified the latest idle failed Turn on its Worker.
@@ -306,7 +321,7 @@ impl AgentNodeService {
     ) -> TalosResult<Option<String>> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let key = self.retry_key(node).await?;
-        let Some(expires_at) = self.retry_wake_expiry(node, session, nonce) else {
+        let Some(expires_at) = self.confirm_retry_wake_grant(node, session, nonce) else {
             return Ok(None);
         };
         let tag = ring::hmac::sign(
@@ -319,7 +334,7 @@ impl AgentNodeService {
         )))
     }
 
-    fn restrict_retry_grant(
+    pub(super) fn restrict_retry_grant(
         &self,
         node: &str,
         session: &str,

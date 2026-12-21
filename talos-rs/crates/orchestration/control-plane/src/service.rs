@@ -67,6 +67,7 @@ pub struct AgentNodeService {
 // A restart discards wake authority. Execution facts stay on the Worker.
 type RetryWakeGrants = HashMap<(String, String), RetryWakeAuthorization>;
 struct RetryWakeAuthorization {
+    pending_nonce: Option<String>,
     restricted_to: Option<[u8; 32]>,
     nonce: String,
     expires_at: i64,
