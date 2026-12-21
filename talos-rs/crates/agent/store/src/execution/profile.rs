@@ -132,7 +132,7 @@ impl WorkerExecutionStore {
             .format("%Y-%m-%d")
             .to_string();
         crate::profile::write::record_model_call_usage_in(
-            &mut **tx,
+            tx,
             crate::profile::ModelCallUsageUpdate {
                 user_id: session.workspace.user_id.clone(),
                 session_id: Some(session.session_id.clone()),

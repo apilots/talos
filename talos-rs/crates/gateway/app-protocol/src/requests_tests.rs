@@ -98,7 +98,7 @@ fn decodes_profile_read_params() {
         .expect("profile read request should decode");
     assert!(matches!(
         request.params,
-        ClientRequestParams::ProfileRead(ProfileReadRequest::default())
+        ClientRequestParams::ProfileRead(ProfileReadRequest { node_id: None })
     ));
 }
 

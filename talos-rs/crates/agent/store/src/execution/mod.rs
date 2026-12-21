@@ -382,11 +382,13 @@ mod compaction_tests {
                 )
                 .await
                 .unwrap();
-            let mut metrics = talos_agent_api::AgentRunMetrics::default();
-            metrics.usage = talos_types::TokenUsage {
-                input_tokens: 4,
-                output_tokens: 2,
-                total_tokens: 6,
+            let metrics = talos_agent_api::AgentRunMetrics {
+                usage: talos_types::TokenUsage {
+                    input_tokens: 4,
+                    output_tokens: 2,
+                    total_tokens: 6,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             journal
