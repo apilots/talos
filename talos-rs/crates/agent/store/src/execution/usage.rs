@@ -173,7 +173,7 @@ impl WorkerExecutionStore {
                 }
                 let (completed_at_ms, usage_date) = date(event.occurred_at, &timezone)?;
                 write::record_model_call_usage_in(
-                    tx,
+                    &mut **tx,
                     ModelCallUsageUpdate {
                         user_id: user.clone(),
                         session_id: Some(session.session_id.clone()),
@@ -197,7 +197,7 @@ impl WorkerExecutionStore {
         for call in memory {
             let (completed_at_ms, usage_date) = date(call.completed_at, &call.timezone)?;
             write::record_model_call_usage_in(
-                tx,
+                &mut **tx,
                 ModelCallUsageUpdate {
                     user_id: user.clone(),
                     session_id: Some(session.session_id.clone()),
@@ -234,7 +234,7 @@ impl WorkerExecutionStore {
         }
         let (completed_at_ms, usage_date) = date(event.occurred_at, &timezone)?;
         write::record_turn_usage_in(
-            tx,
+            &mut **tx,
             TurnUsageUpdate {
                 user_id: user.clone(),
                 session_id: session.session_id.clone(),
