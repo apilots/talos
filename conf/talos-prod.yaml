@@ -176,7 +176,6 @@ agent:
       compacted_retrieved_memory_max_chars: 800
       model: null
   agents: []
-  command_idempotency_ttl_hours: 24
   identity: null
   message_queue:
     max_messages_per_session: 10

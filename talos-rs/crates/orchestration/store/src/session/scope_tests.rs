@@ -148,7 +148,7 @@ async fn subagent_binding_roundtrips() {
 }
 
 #[tokio::test]
-async fn delete_session_tree_removes_runtime_rows_and_history() {
+async fn delete_session_tree_removes_session_bindings_and_usage() {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
@@ -161,7 +161,7 @@ async fn delete_session_tree_removes_runtime_rows_and_history() {
     for session_id in [&root.id, &child.id] {
         storage
             .execute(
-                "INSERT INTO agent_command_idempotency (session_id, command, idempotency_key, request_hash, request_id, turn_id, message_id, status, lease_id, lease_expires_at, created_at, updated_at) VALUES (?, 'turn_submission', 'key-1', 'hash-1', 'request-1', 'turn-1', 'message-1', 'reserved', 'lease-1', 2, 1, 1)",
+                "INSERT INTO profile_message_usage (session_id, turn_id, messages) VALUES (?, 'turn-1', 2)",
                 &[session_id],
             )
             .await
@@ -172,7 +172,7 @@ async fn delete_session_tree_removes_runtime_rows_and_history() {
 
     let counts = storage
         .query(
-            "SELECT (SELECT COUNT(*) FROM sessions) AS sessions, (SELECT COUNT(*) FROM agent_command_idempotency) AS idempotency_keys",
+            "SELECT (SELECT COUNT(*) FROM sessions) AS sessions, (SELECT COUNT(*) FROM profile_message_usage) AS message_usage",
             &[],
         )
         .await
@@ -180,7 +180,7 @@ async fn delete_session_tree_removes_runtime_rows_and_history() {
     assert_eq!(
         (
             counts[0].get_i64("sessions"),
-            counts[0].get_i64("idempotency_keys"),
+            counts[0].get_i64("message_usage"),
         ),
         (Some(0), Some(0))
     );

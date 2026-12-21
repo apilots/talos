@@ -1,4 +1,4 @@
-use super::{AgentExecutionStore, CommandLease, CommandReservation, IdempotencyReservation};
+use super::AgentExecutionStore;
 use crate::session::DatabaseSessionStore;
 use async_trait::async_trait;
 use talos_error::TalosResult;
@@ -58,20 +58,5 @@ impl AgentExecutionStore for DatabaseSessionStore {
         self.journal
             .get_or_init(crate::test_support::Journal::new)
             .await
-    }
-
-    async fn reserve_command(
-        &self,
-        reservation: CommandReservation,
-    ) -> TalosResult<IdempotencyReservation> {
-        super::idempotency::reserve(self, reservation).await
-    }
-
-    async fn release_command(
-        &self,
-        lease: CommandLease,
-        disposition: super::CommandRelease,
-    ) -> TalosResult<()> {
-        super::idempotency::release(self, lease, disposition).await
     }
 }

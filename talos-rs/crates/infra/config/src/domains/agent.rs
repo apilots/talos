@@ -310,9 +310,6 @@ pub struct AgentConfig {
     /// Maximum canonical events fetched for one replay page.
     pub timeline_replay_batch_size: usize,
 
-    /// Retention period for completed command idempotency facts.
-    pub command_idempotency_ttl_hours: u32,
-
     /// Default Kernel Provider settings.
     pub kernel: AgentKernelConfig,
 
@@ -347,7 +344,6 @@ impl Default for AgentConfig {
             message_queue: MessageQueueConfig::default(),
             subagent_admission: SubagentAdmissionConfig::default(),
             timeline_replay_batch_size: 1_024,
-            command_idempotency_ttl_hours: 24,
             kernel: AgentKernelConfig::default(),
             agents: Vec::new(),
         }

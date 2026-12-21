@@ -1,7 +1,5 @@
 //! Shared synthetic Worker facts for product-side projection tests.
-use crate::session::{
-    AgentExecutionStore, CommandLease, DatabaseSessionStore, DeliveryParams, SessionStore,
-};
+use crate::session::{AgentExecutionStore, DatabaseSessionStore, DeliveryParams, SessionStore};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor,
     AgentSessionEventsResult,
@@ -12,7 +10,6 @@ use talos_error::{TalosError, TalosResult};
 pub struct TestWorkerEvents {
     pub events: Vec<AgentEvent>,
     pub metrics: Option<AgentRunMetrics>,
-    pub command: Option<CommandLease>,
     pub automation_origin: Option<talos_types::AutomationTurnOrigin>,
     pub purpose: AgentExecutionPurpose,
     pub after_cursor: Option<Option<AgentSessionEventCursor>>,
@@ -23,7 +20,6 @@ impl TestWorkerEvents {
         Self {
             events,
             metrics: None,
-            command: None,
             automation_origin: None,
             purpose: AgentExecutionPurpose::Turn,
             after_cursor: None,
@@ -89,13 +85,6 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                         }
                     })
                 });
-                let command = user_message.and(batch.command.as_ref()).map(|lease| {
-                    agent_protocol::AgentCommandIdentity {
-                        command: lease.command,
-                        idempotency_key: lease.idempotency_key.clone(),
-                        request_id: lease.request_id.clone(),
-                    }
-                });
                 let metrics = batch.metrics.clone().unwrap_or_default();
                 let settlement = match &event.payload {
                     AgentEventPayload::WaitingForInput(_) => {
@@ -123,7 +112,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                     settlement,
                     execution_purpose: batch.purpose,
                     automation_input,
-                    command,
+                    command: None,
                     execution_model: None,
                     history_supplement,
                 }

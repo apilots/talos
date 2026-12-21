@@ -10,8 +10,6 @@ use talos_storage::StorageTransaction;
 
 use crate::sqlite_helpers::{encode_json, StorageRowExt, StorageTxQueryExt};
 
-mod admission;
-
 pub struct DeliveryParams {
     pub execution_node_id: String,
     pub session_id: String,
@@ -120,7 +118,6 @@ pub(super) async fn commit(
             _ => {}
         }
         if fact.cursor.offset > fork_cutoff {
-            admission::complete(tx.as_mut(), &fact).await?;
             if let Some(settlement) = &fact.settlement {
                 record_settlement(tx.as_mut(), &fact, settlement).await?;
             }

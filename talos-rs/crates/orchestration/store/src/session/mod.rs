@@ -10,10 +10,7 @@ mod types;
 #[cfg(test)]
 mod scope_tests;
 
-pub use agent_execution::{
-    AgentEventRecord, AgentExecutionStore, CommandLease, CommandRelease, CommandReservation,
-    IdempotencyRecord, IdempotencyReservation, IdempotentCommand, TimelineEventRecord,
-};
+pub use agent_execution::{AgentEventRecord, AgentExecutionStore, TimelineEventRecord};
 pub use store::{DatabaseSessionStore, SessionStore};
 pub use types::{
     SessionBinding, SessionPageCursor, SessionQuery, SessionRecord, SessionTreeIdentity,

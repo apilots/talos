@@ -1,10 +1,6 @@
 use async_trait::async_trait;
 use talos_agent_api::{AgentEvent, AgentTurnRef, TimelineEventPayload};
 use talos_error::{TalosError, TalosResult};
-pub use talos_types::IdempotentCommand;
-use talos_types::TurnCommandStatus;
-
-pub(crate) mod idempotency;
 mod sqlite;
 
 /// Store metadata for either execution or product facts; Service owns wire IDs.
@@ -38,71 +34,7 @@ impl From<AgentEventRecord> for TimelineEventRecord {
     }
 }
 
-/// Stable identities allocated before one idempotent command reaches the Agent runtime.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandReservation {
-    pub session_id: String,
-    pub command: IdempotentCommand,
-    pub idempotency_key: String,
-    pub request_hash: String,
-    pub request_id: String,
-    pub turn_id: String,
-    pub message_id: String,
-    pub lease_id: String,
-    pub now: i64,
-    pub lease_expires_at: i64,
-    pub record_expires_at: Option<i64>,
-}
-
-/// Exact lease that a named Store transaction must compare before committing a command.
-/// Actual durable effects determine whether a failed command can be retried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandRelease {
-    Discard,
-    Retain,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandLease {
-    /// True only when the Store transferred an expired original reservation.
-    pub reclaimed: bool,
-    /// Original reservation time; stable across lease reclaims, never sent to Worker.
-    pub created_at: i64,
-    pub session_id: String,
-    pub command: IdempotentCommand,
-    pub idempotency_key: String,
-    pub request_id: String,
-    pub turn_id: String,
-    pub message_id: String,
-    pub lease_id: String,
-}
-
-/// Private normalized persistence record for one idempotent product command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IdempotencyRecord {
-    pub session_id: String,
-    pub command: IdempotentCommand,
-    pub idempotency_key: String,
-    pub request_hash: String,
-    pub request_id: String,
-    pub turn_id: String,
-    pub message_id: Option<String>,
-    pub outcome: Option<TurnCommandStatus>,
-    pub lease_expires_at: Option<i64>,
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub record_expires_at: Option<i64>,
-}
-
-/// Result of reserving one exact idempotent command identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IdempotencyReservation {
-    Reserved(CommandLease),
-    Completed(IdempotencyRecord),
-    InProgress,
-}
-
-/// Command leases and settlement receipts for committed Worker facts.
+/// Delivery checkpoints and settlement receipts for committed Worker facts.
 #[async_trait]
 pub trait AgentExecutionStore: Send + Sync {
     async fn delivery_cursor(
@@ -155,25 +87,4 @@ pub trait AgentExecutionStore: Send + Sync {
 
     #[cfg(any(test, feature = "test-support"))]
     async fn test_journal(&self) -> &crate::test_support::Journal;
-
-    /// Reserve, replay, repair, or reclaim one idempotent product command.
-    async fn reserve_command(
-        &self,
-        reservation: CommandReservation,
-    ) -> TalosResult<IdempotencyReservation>;
-
-    /// Release an uncommitted lease after a pre-admission failure.
-    async fn release_command(
-        &self,
-        lease: CommandLease,
-        disposition: CommandRelease,
-    ) -> TalosResult<()>;
 }
-
-fn execution_conflict(message: impl Into<String>) -> TalosError {
-    TalosError::new(talos_error::ErrorCode::Conflict, message.into())
-}
-
-#[cfg(test)]
-#[path = "agent_execution_tests.rs"]
-mod tests;

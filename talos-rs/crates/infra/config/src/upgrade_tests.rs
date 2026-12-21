@@ -320,7 +320,6 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             (&["agent", "identity"][..], "PERSONA.md"),
             (&["agent", "message_queue", "max_messages_per_session"][..], "23"),
             (&["agent", "timeline_replay_batch_size"][..], "128"),
-            (&["agent", "command_idempotency_ttl_hours"][..], "72"),
             (&["agent", "agents"][..], "[{id: researcher, name: Researcher, enabled: true}]"),
             (&["agent", "kernel", "compaction", "model"][..], "deepseek-v4-flash"),
             (&["agent", "kernel", "tools", "bash", "default_timeout_ms"][..], "90000"),
@@ -346,6 +345,11 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
         remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
         let mut expected: Config = serde_yaml::from_value(saved.clone()).unwrap();
         expected.llm.openai.protocol = Some(crate::LlmProtocol::Responses);
+        set_path_for_test(
+            &mut saved,
+            &["agent", "command_idempotency_ttl_hours"],
+            yaml_parse("72"),
+        );
         expected.validate_runtime().unwrap();
         write_existing(&paths, &saved);
 
@@ -356,6 +360,12 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             report
                 .removed_paths
                 .contains(&"logging.timezone".to_string()),
+            "{profile}"
+        );
+        assert!(
+            report
+                .removed_paths
+                .contains(&"agent.command_idempotency_ttl_hours".to_string()),
             "{profile}"
         );
         assert_eq!(

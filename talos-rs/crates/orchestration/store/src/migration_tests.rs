@@ -413,11 +413,7 @@ async fn migration_initializes_base_schema_once() {
     .unwrap();
     assert_eq!(
         tables,
-        vec![
-            "agent_command_idempotency".to_string(),
-            "projects".to_string(),
-            "sessions".to_string(),
-        ]
+        vec!["projects".to_string(), "sessions".to_string(),]
     );
     let retired: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('agent_events','agent_active_turns','legacy_timeline_events')"
@@ -669,8 +665,13 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     }
     let activity: i64 = sqlx::query_scalar("SELECT json_extract(payload,'$.activity') FROM pending_handoffs WHERE kind='session' AND resource='old-session'").fetch_one(&pool).await.unwrap();
     assert_eq!(activity, 20);
-    let receipt:String=sqlx::query_scalar("SELECT request_id FROM agent_command_idempotency WHERE session_id='old-session' AND status='completed'").fetch_one(&pool).await.unwrap();
-    assert_eq!(receipt, "old-request");
+    let retired: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('agent_command_idempotency', 'sessions_cleanup_after_delete')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retired, 0);
     let body: String = sqlx::query_scalar(
         "SELECT json_extract(payload,'$.rows') FROM pending_handoffs WHERE resource='old-session' AND kind='timeline'",
     )

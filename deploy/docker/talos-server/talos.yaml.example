@@ -96,7 +96,6 @@ fs:
 # Worker execution settings. No desktop browser command or personal plugin root is included.
 agent:
   agents: []
-  command_idempotency_ttl_hours: 24
   identity: null
   inner_model:
     provider: deepseek
