@@ -22,6 +22,7 @@ impl AgentExecutionDriver {
             .ok_or_else(|| {
                 TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")
             })?;
+        let mut replayed_rewind = false;
         loop {
             let after = self
                 .event_service
@@ -110,7 +111,7 @@ impl AgentExecutionDriver {
             if page.events.is_empty() {
                 return Ok(());
             }
-            let progress = self
+            let progress = match self
                 .event_service
                 .timeline(
                     &session.session_id,
@@ -122,7 +123,26 @@ impl AgentExecutionDriver {
                         ..Default::default()
                     },
                 )
-                .await?;
+                .await
+            {
+                // Recovery can rewind delivery between reading a page and acknowledging it.
+                // Re-read once from the Worker, never acknowledge across a gap.
+                Err(error)
+                    if !replayed_rewind && requested > 0 && error.is_code(ErrorCode::Conflict) =>
+                {
+                    let current = self
+                        .event_service
+                        .delivery_cursor(&session.session_id)
+                        .await?;
+                    if current.is_some_and(|c| c.generation != generation || c.offset >= requested)
+                    {
+                        return Err(error);
+                    }
+                    replayed_rewind = true;
+                    continue;
+                }
+                result => result?,
+            };
             let previous = progress.previous_offset.unwrap_or_default();
             let mut events: Vec<_> = page
                 .events
