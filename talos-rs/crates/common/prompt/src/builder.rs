@@ -282,9 +282,6 @@ impl<'a> PromptBuilder<'a> {
                 continue;
             }
             let path = workspace_dir.join(kind.file_name());
-            if self.config.prompt.bootstrap.auto_create_missing_files && kind.should_auto_create() {
-                bootstrap::ensure_bootstrap_file(&path, kind.default_template()).await?;
-            }
             files.push(
                 Self::read_bootstrap_file(&path, *kind, BootstrapFileScope::Workspace).await?,
             );

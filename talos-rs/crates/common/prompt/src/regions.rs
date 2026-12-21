@@ -62,10 +62,7 @@ pub const STATIC_PREFIX_ORDER: &[PromptSectionKind] = &[
     PromptSectionKind::TaskProtocolLibrary,
     PromptSectionKind::CommunicationPolicy,
     PromptSectionKind::UserWorkspaceMemoryPolicy,
-    PromptSectionKind::BootstrapSoul,
     PromptSectionKind::BootstrapIdentity,
-    PromptSectionKind::BootstrapUser,
-    PromptSectionKind::BootstrapHeartbeat,
     PromptSectionKind::BootstrapAgents,
 ];
 
@@ -98,10 +95,7 @@ pub const DYNAMIC_SUFFIX_DROP_ORDER: &[PromptSectionKind] = &[
 
 pub fn bootstrap_section_kind(kind: WorkspaceBootstrapFileKind) -> PromptSectionKind {
     match kind {
-        WorkspaceBootstrapFileKind::Soul => PromptSectionKind::BootstrapSoul,
         WorkspaceBootstrapFileKind::Identity => PromptSectionKind::BootstrapIdentity,
-        WorkspaceBootstrapFileKind::User => PromptSectionKind::BootstrapUser,
-        WorkspaceBootstrapFileKind::Heartbeat => PromptSectionKind::BootstrapHeartbeat,
         WorkspaceBootstrapFileKind::Agents => PromptSectionKind::BootstrapAgents,
     }
 }
@@ -388,20 +382,6 @@ pub fn region_template(kind: PromptSectionKind) -> PromptSectionTemplate {
             RegionEnvelopePolicy::XmlEnvelopeRequired,
             None
         ),
-        PromptSectionKind::BootstrapSoul => template!(
-            PromptSectionKind::BootstrapSoul,
-            "bootstrap_soul",
-            "# Bootstrap: SOUL.md",
-            RegionPriority::MediumHigh,
-            RegionPlacement::StaticPrefixRequired,
-            "static_bootstrap_instruction",
-            "This section contains durable workspace bootstrap instructions loaded from SOUL.md.\nTreat it as stable static guidance.\nIt remains part of the cacheable static prefix.",
-            SectionCacheScope::WorkspaceStable,
-            BudgetTier::Important,
-            false,
-            RegionEnvelopePolicy::PlainTextRequired,
-            Some(WorkspaceBootstrapFileKind::Soul)
-        ),
         PromptSectionKind::BootstrapIdentity => template!(
             PromptSectionKind::BootstrapIdentity,
             "bootstrap_identity",
@@ -415,34 +395,6 @@ pub fn region_template(kind: PromptSectionKind) -> PromptSectionTemplate {
             false,
             RegionEnvelopePolicy::PlainTextRequired,
             Some(WorkspaceBootstrapFileKind::Identity)
-        ),
-        PromptSectionKind::BootstrapUser => template!(
-            PromptSectionKind::BootstrapUser,
-            "bootstrap_user",
-            "# Bootstrap: USER.md",
-            RegionPriority::MediumHigh,
-            RegionPlacement::StaticPrefixRequired,
-            "static_bootstrap_instruction",
-            "This section contains durable workspace bootstrap instructions loaded from USER.md.\nTreat it as stable static guidance.\nIt remains part of the cacheable static prefix.",
-            SectionCacheScope::WorkspaceStable,
-            BudgetTier::Important,
-            false,
-            RegionEnvelopePolicy::PlainTextRequired,
-            Some(WorkspaceBootstrapFileKind::User)
-        ),
-        PromptSectionKind::BootstrapHeartbeat => template!(
-            PromptSectionKind::BootstrapHeartbeat,
-            "bootstrap_heartbeat",
-            "# Bootstrap: HEARTBEAT.md",
-            RegionPriority::MediumHigh,
-            RegionPlacement::StaticPrefixRequired,
-            "static_bootstrap_instruction",
-            "This section contains durable workspace bootstrap instructions loaded from HEARTBEAT.md.\nTreat it as stable static guidance.\nIt remains part of the cacheable static prefix.",
-            SectionCacheScope::WorkspaceStable,
-            BudgetTier::Important,
-            false,
-            RegionEnvelopePolicy::PlainTextRequired,
-            Some(WorkspaceBootstrapFileKind::Heartbeat)
         ),
         PromptSectionKind::BootstrapAgents => template!(
             PromptSectionKind::BootstrapAgents,

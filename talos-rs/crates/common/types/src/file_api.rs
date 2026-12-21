@@ -223,20 +223,14 @@ pub struct MemoryFileDetail {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceDocKind {
-    Soul,
     Identity,
-    User,
-    Heartbeat,
     Memory,
 }
 
 impl WorkspaceDocKind {
     pub fn parse(raw: &str) -> talos_error::TalosResult<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "soul" => Ok(Self::Soul),
             "identity" => Ok(Self::Identity),
-            "user" => Ok(Self::User),
-            "heartbeat" => Ok(Self::Heartbeat),
             "memory" => Ok(Self::Memory),
             _ => Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -247,10 +241,7 @@ impl WorkspaceDocKind {
 
     pub fn file_name(self) -> &'static str {
         match self {
-            Self::Soul => "SOUL.md",
             Self::Identity => "IDENTITY.md",
-            Self::User => "USER.md",
-            Self::Heartbeat => "HEARTBEAT.md",
             Self::Memory => "MEMORY.md",
         }
     }

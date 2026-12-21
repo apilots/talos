@@ -520,16 +520,15 @@ async fn test_run_general_turn_blocks_session_when_budget_remains_exhausted() {
     let tool_registry = Arc::new(ToolRegistry::new());
     let workspace_dir = test_workspace_dir();
     std::fs::write(
-        workspace_dir.join("SOUL.md"),
-        "# SOUL\n\nThis bootstrap file intentionally contains a very long stable prefix block to keep the static prompt above a tiny context window.\n\n"
+        workspace_dir.join("IDENTITY.md"),
+        "# IDENTITY\n\nThis bootstrap file intentionally contains a very long stable prefix block to keep the static prompt above a tiny context window.\n\n"
             .repeat(64),
     )
-    .expect("soul file should exist");
+    .expect("identity file should exist");
     let memory_store = Arc::new(TestMemoryStore::new());
     seed_recent_user_message(memory_store.as_ref()).await;
 
     let mut config = workspace_kernel_config(&workspace_dir);
-    config.prompt.bootstrap.auto_create_missing_files = false;
     config.prompt.window.compaction_buffer_tokens = 8;
     config.prompt.window.reserved_output_tokens =
         talos_config::ReservedOutputPolicy::Fixed { tokens: 32 };

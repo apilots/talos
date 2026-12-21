@@ -9,11 +9,9 @@ use talos_llm_provider::{
 
 fn section_source(kind: PromptSectionKind) -> MessageInputSource {
     match kind {
-        PromptSectionKind::BootstrapSoul
-        | PromptSectionKind::BootstrapIdentity
-        | PromptSectionKind::BootstrapUser
-        | PromptSectionKind::BootstrapHeartbeat
-        | PromptSectionKind::BootstrapAgents => MessageInputSource::Workspace,
+        PromptSectionKind::BootstrapIdentity | PromptSectionKind::BootstrapAgents => {
+            MessageInputSource::Workspace
+        }
         PromptSectionKind::SkillCatalog | PromptSectionKind::ActiveSkillInstructions => {
             MessageInputSource::Skills
         }

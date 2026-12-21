@@ -29,8 +29,8 @@ fn test_derive_prompt_warnings_covers_all_active_kinds() {
             missing: true,
         },
         BootstrapFileDiagnostic {
-            kind: WorkspaceBootstrapFileKind::Soul,
-            path: PathBuf::from("/tmp/SOUL.md"),
+            kind: WorkspaceBootstrapFileKind::Agents,
+            path: PathBuf::from("/tmp/AGENTS.md"),
             raw_chars: 100,
             injected_chars: 20,
             truncated: true,
@@ -96,8 +96,8 @@ fn test_derive_prompt_warnings_respects_bootstrap_warning_mode_once() {
             missing: false,
         },
         BootstrapFileDiagnostic {
-            kind: WorkspaceBootstrapFileKind::Soul,
-            path: PathBuf::from("/tmp/SOUL.md"),
+            kind: WorkspaceBootstrapFileKind::Identity,
+            path: PathBuf::from("/tmp/IDENTITY.md"),
             raw_chars: 120,
             injected_chars: 20,
             truncated: true,
@@ -131,8 +131,8 @@ fn test_derive_prompt_warnings_respects_bootstrap_warning_mode_always() {
             missing: false,
         },
         BootstrapFileDiagnostic {
-            kind: WorkspaceBootstrapFileKind::Soul,
-            path: PathBuf::from("/tmp/SOUL.md"),
+            kind: WorkspaceBootstrapFileKind::Identity,
+            path: PathBuf::from("/tmp/IDENTITY.md"),
             raw_chars: 120,
             injected_chars: 20,
             truncated: true,

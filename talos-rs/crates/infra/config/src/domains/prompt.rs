@@ -15,9 +15,6 @@ pub struct AgentKernelBootstrapPromptConfig {
     /// Enable workspace bootstrap prompt injection.
     pub enabled: bool,
 
-    /// Auto-create missing bootstrap files before reading them.
-    pub auto_create_missing_files: bool,
-
     /// Maximum characters injected per bootstrap file.
     pub max_chars_per_file: usize,
 
@@ -26,27 +23,17 @@ pub struct AgentKernelBootstrapPromptConfig {
 
     pub include_agents: bool,
 
-    pub include_soul: bool,
-
     pub include_identity: bool,
-
-    pub include_user: bool,
-
-    pub include_heartbeat: bool,
 }
 
 impl Default for AgentKernelBootstrapPromptConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            auto_create_missing_files: true,
             max_chars_per_file: 8_000,
             warning_mode: BootstrapPromptWarningMode::Once,
             include_agents: true,
-            include_soul: true,
             include_identity: true,
-            include_user: true,
-            include_heartbeat: true,
         }
     }
 }

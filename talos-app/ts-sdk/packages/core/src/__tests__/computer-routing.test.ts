@@ -102,8 +102,8 @@ describe("Computer routing through both client transports", () => {
     await client.memory.getEntry({ memoryId: "memory-1", ...target });
     await client.skills.refresh(target);
     await client.workspaceDocs.list({ ...target, agentId: "reviewer" });
-    await client.workspaceDocs.get("soul", { ...target, agentId: "reviewer" });
-    await client.workspaceDocs.put("soul", { content: "computer document", base_version: { mode: "must_not_exist" } }, { ...target, agentId: "reviewer" });
+    await client.workspaceDocs.get("identity", { ...target, agentId: "reviewer" });
+    await client.workspaceDocs.put("identity", { content: "computer document", base_version: { mode: "must_not_exist" } }, { ...target, agentId: "reviewer" });
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       "http://localhost:8080/v1/config/llm?nodeId=computer-b",
       "http://localhost:8080/v1/config/reload?nodeId=computer-b",
@@ -112,8 +112,8 @@ describe("Computer routing through both client transports", () => {
       "http://localhost:8080/v1/memory/entries/memory-1?nodeId=computer-b",
       "http://localhost:8080/v1/skills/refresh?nodeId=computer-b",
       "http://localhost:8080/v1/workspace/docs?nodeId=computer-b&agentId=reviewer",
-      "http://localhost:8080/v1/workspace/docs/soul?nodeId=computer-b&agentId=reviewer",
-      "http://localhost:8080/v1/workspace/docs/soul?nodeId=computer-b&agentId=reviewer",
+      "http://localhost:8080/v1/workspace/docs/identity?nodeId=computer-b&agentId=reviewer",
+      "http://localhost:8080/v1/workspace/docs/identity?nodeId=computer-b&agentId=reviewer",
     ]);
   });
 
@@ -172,16 +172,16 @@ describe("Computer routing through both client transports", () => {
     await client.readMemoryFile({ date: "2026-10-11", ...target });
     await client.refreshSkills(target);
     await client.listWorkspaceDocs(target);
-    await client.readWorkspaceDoc("soul", target);
-    await client.writeWorkspaceDoc("soul", "computer document", "version-1", target);
+    await client.readWorkspaceDoc("identity", target);
+    await client.writeWorkspaceDoc("identity", "computer document", "version-1", target);
     expect(transport.requests).toEqual([
       { method: "config/get", params: { path: "llm", ...target } },
       { method: "config/reload", params: target },
       { method: "memory/file/read", params: { date: "2026-10-11", ...target } },
       { method: "skills/refresh", params: target },
       { method: "workspace/doc/list", params: target },
-      { method: "workspace/doc/read", params: { kind: "soul", ...target } },
-      { method: "workspace/doc/write", params: { kind: "soul", content: "computer document", expected_version: "version-1", ...target } },
+      { method: "workspace/doc/read", params: { kind: "identity", ...target } },
+      { method: "workspace/doc/write", params: { kind: "identity", content: "computer document", expected_version: "version-1", ...target } },
     ]);
   });
 });
@@ -217,13 +217,13 @@ it("applies selected Computer scope once across special and generated endpoints"
   const scoped = createHttpClient(request).forComputer("computer-b");
   await scoped.llm.get();
   await scoped.config.get("llm");
-  await scoped.workspaceDocs.get("soul");
+  await scoped.workspaceDocs.get("identity");
   await scoped.models.list();
   await scoped.sessions.list();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     "http://localhost:8080/v1/llm?nodeId=computer-b",
     "http://localhost:8080/v1/config/llm?nodeId=computer-b",
-    "http://localhost:8080/v1/workspace/docs/soul?nodeId=computer-b",
+    "http://localhost:8080/v1/workspace/docs/identity?nodeId=computer-b",
     "http://localhost:8080/v1/models?nodeId=computer-b",
     "http://localhost:8080/v1/sessions?nodeId=computer-b",
   ]);

@@ -874,7 +874,7 @@ nodeId?: string, agentId?: string, kind: WorkspaceDocKind, content: string, expe
 
 export type WorkspaceDocWriteResponse = { doc: WorkspaceDocInfo, };
 
-export type WorkspaceDocKind = "soul" | "identity" | "user" | "heartbeat" | "memory";
+export type WorkspaceDocKind = "identity" | "memory";
 
 export type WorkspaceDocSummary = { kind: WorkspaceDocKind, path: string, exists: boolean, updated_at: number | null, version_token: string | null, };
 

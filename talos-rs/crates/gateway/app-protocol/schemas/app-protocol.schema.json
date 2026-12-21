@@ -21764,10 +21764,7 @@
     },
     "WorkspaceDocKind": {
       "enum": [
-        "soul",
         "identity",
-        "user",
-        "heartbeat",
         "memory"
       ],
       "type": "string"

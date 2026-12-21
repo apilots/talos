@@ -290,14 +290,6 @@ fn test_kernel_defaults() {
         2000
     );
     assert!(config.agent.kernel.prompt.bootstrap.enabled);
-    assert!(
-        config
-            .agent
-            .kernel
-            .prompt
-            .bootstrap
-            .auto_create_missing_files
-    );
     assert_eq!(
         config.agent.kernel.prompt.bootstrap.max_chars_per_file,
         8_000

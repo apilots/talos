@@ -495,10 +495,7 @@ fn warning_file(
     use talos_prompt::WorkspaceBootstrapFileKind;
     match kind {
         WorkspaceBootstrapFileKind::Agents => talos_agent_api::PromptWarningFile::Agents,
-        WorkspaceBootstrapFileKind::Soul => talos_agent_api::PromptWarningFile::Soul,
         WorkspaceBootstrapFileKind::Identity => talos_agent_api::PromptWarningFile::Identity,
-        WorkspaceBootstrapFileKind::User => talos_agent_api::PromptWarningFile::User,
-        WorkspaceBootstrapFileKind::Heartbeat => talos_agent_api::PromptWarningFile::Heartbeat,
     }
 }
 

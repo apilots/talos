@@ -7,7 +7,7 @@ import { useEnvironmentKey } from "@/features/computers";
 import { getTalosClient } from "@/shared/api/client";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 
-const DOC_KINDS: WorkspaceDocKind[] = ["soul", "identity", "user", "heartbeat", "memory"];
+const DOC_KINDS: WorkspaceDocKind[] = ["identity", "memory"];
 
 function emptyDoc(kind: WorkspaceDocKind): WorkspaceDocInfo {
   return {
@@ -65,10 +65,7 @@ export function useWorkspaceDocsPage() {
 
   const docLabels = useMemo<Record<WorkspaceDocKind, string>>(
     () => ({
-      soul: "Soul",
       identity: "Identity",
-      user: "User",
-      heartbeat: "Heartbeat",
       memory: "Memory",
     }),
     [],

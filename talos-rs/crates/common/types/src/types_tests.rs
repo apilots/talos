@@ -536,10 +536,7 @@ fn test_memory_file_summary_roundtrip() {
 #[test]
 fn test_workspace_doc_kind_file_name() {
     for (kind, name) in [
-        (WorkspaceDocKind::Soul, "SOUL.md"),
         (WorkspaceDocKind::Identity, "IDENTITY.md"),
-        (WorkspaceDocKind::User, "USER.md"),
-        (WorkspaceDocKind::Heartbeat, "HEARTBEAT.md"),
         (WorkspaceDocKind::Memory, "MEMORY.md"),
     ] {
         assert_eq!(kind.file_name(), name);
