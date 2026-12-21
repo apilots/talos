@@ -344,7 +344,10 @@ async fn migration_preserves_legacy_archive_until_handoff() {
     .unwrap();
 
     for _ in 0..2 {
-        assert!(run_migrations(&pool, &test_migrations_dir()).await.is_err());
+        let error = run_migrations(&pool, &test_migrations_dir())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("0.1.8 history repair"));
     }
     let archived: (String,String,String,i64) = sqlx::query_as(
         "SELECT turn_id,event_type,payload_json,created_at_ms FROM timeline_events WHERE session_id='settled-session'",

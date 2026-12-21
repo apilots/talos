@@ -61,6 +61,26 @@ pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosRes
                 .map_err(apply_migration_error)?;
         }
     }
+    // These rows have no verified destination. The transaction rolls back to
+    // the old schema so its own repair tool can still read the original data.
+    if version < 202612200013 {
+        let unresolved: Option<String> = sqlx::query_scalar(
+            "SELECT kind FROM session_transfers WHERE kind IN ('archive','unbound') LIMIT 1",
+        )
+        .fetch_optional(&mut *db)
+        .await
+        .map_err(apply_migration_error)?;
+        if let Some(kind) = unresolved {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                if kind == "archive" {
+                    "Back up the database and run the previous release's 0.1.8 history repair before upgrading."
+                } else {
+                    "Back up the database and restore missing Session bindings for orphaned events from a verified backup before upgrading."
+                },
+            ));
+        }
+    }
     // Retry unresolved journals after restart, including restored Worker backups.
     sqlx::query("UPDATE pending_handoffs SET kind='timeline' WHERE kind='blocked_timeline'")
         .execute(&mut *db)

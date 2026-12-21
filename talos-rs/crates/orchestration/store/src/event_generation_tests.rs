@@ -7,10 +7,17 @@ async fn event_generation_preserves_unmapped_history_without_reassigning_it() {
     let storage = Arc::new(crate::sqlite_helpers::sqlite_before_migration(202612200011).await);
     let pool = storage.pool();
     let usage = serde_json::to_string(&talos_types::SessionUsage::default()).unwrap();
-    sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,history_generation,execution_node_id) VALUES ('s','u','agent','workspace','http','http','null','{}',?,1,1,7,'node')")
-        .bind(usage).execute(pool).await.unwrap();
     sqlx::query(r#"INSERT INTO agent_events(event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation) VALUES (15,'s','t',1,1,1,'{"type":"turnStarted","data":{}}',7)"#)
         .execute(pool).await.unwrap();
+    let error = run_migrations(pool, &test_migrations_dir())
+        .await
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("restore missing Session bindings"));
+    // Restoring the original owner and generation lets the same event transfer once.
+    sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,history_generation,execution_node_id) VALUES ('s','u','agent','workspace','http','http','null','{}',?,1,1,7,'node')")
+        .bind(usage).execute(pool).await.unwrap();
     for _ in 0..2 {
         run_migrations(pool, &test_migrations_dir()).await.unwrap();
     }
