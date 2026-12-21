@@ -121,7 +121,7 @@ commands bypass managed discovery. Antigravity uses the built-in `agy acp`.
 Agent management is coordinated by the Server for every Computer. AgentRef keeps the public Computer identity across management calls.
 
 `agent/create` and `agent/update` return `PersonalAgentInfo` after the Worker
-definition and the Server metadata are both confirmed. Read `summary` and
+definition and the Worker presentation metadata are both confirmed. Read `summary` and
 `definition` under JSON-RPC `result.data` or HTTP `data`. Clients
 consuming the earlier development response must remove the intermediate
 `agent` lookup. `agent/delete` returns the deleted identity after the Server
@@ -135,11 +135,12 @@ no metadata record for the Agent. A stale metadata revision returns
 `conflict` before either write.
 
 A lost reply or storage failure can leave the outcome unknown because the
-Worker publishes its YAML separately from the Server's metadata transaction.
+Worker publishes its YAML separately from its presentation metadata. The
+Server retains the Agent binding and the normalized name for uniqueness.
 Keep the same Computer and Agent ID when retrying a create. Retry with the
-original fields and revisions. When only the Worker write succeeded, the
-identical Worker request reuses the committed definition and the Server can
-complete its write. When both writes committed, an identical retry returns the existing definition and metadata without changing revisions or the fixed Session. If the retry conflicts, use `agent/read` on the same
+original fields and revisions. When only the definition write succeeded, the
+Worker recognizes identical fields before checking the definition revision.
+The Server can then finish the binding and Worker presentation writes. When both writes committed, an identical retry returns the existing definition and metadata without changing revisions or the fixed Session. If the retry conflicts, use `agent/read` on the same
 identity to confirm the current definition and metadata before submitting
 any new changes. An identical delete can finish retiring the catalog entry
 after the Worker definition has already been removed.
