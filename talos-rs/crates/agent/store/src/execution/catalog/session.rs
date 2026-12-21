@@ -134,18 +134,6 @@ impl WorkerExecutionStore {
             expected_settings,
             initial_statistics,
         } = request;
-        // A missing generation reads the Worker's current history in this transaction.
-        let current: Option<i64> =
-            sqlx::query_scalar("SELECT generation FROM execution_sessions WHERE session_id=?")
-                .bind(&session_id)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(database_error)?;
-        let generation = generation
-            .map(i64::try_from)
-            .transpose()
-            .map_err(|_| TalosError::new(ErrorCode::InvalidRequest, "Invalid Session generation."))?
-            .unwrap_or_else(|| current.unwrap_or_default());
         if user.is_empty() || session_id.is_empty() || agent_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }
@@ -160,11 +148,30 @@ impl WorkerExecutionStore {
         } else {
             None
         };
-        if !initial_title.is_empty()
+        let writes_display = !initial_title.is_empty()
             || pinned.is_some()
             || initial_settings.is_some()
-            || expected_settings.is_some()
-        {
+            || expected_settings.is_some();
+        if writes_display {
+            // Reserve the writer before the generation read. A deferred read
+            // snapshot cannot upgrade while a concurrent initializer commits.
+            sqlx::query("UPDATE session_display SET generation=generation WHERE session_id=? AND user_id=? AND agent_id=?")
+                .bind(&session_id).bind(user).bind(&agent_id)
+                .execute(&mut **tx).await.map_err(database_error)?;
+        }
+        // A missing generation reads the Worker's current history in this transaction.
+        let current: Option<i64> =
+            sqlx::query_scalar("SELECT generation FROM execution_sessions WHERE session_id=?")
+                .bind(&session_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(database_error)?;
+        let generation = generation
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| TalosError::new(ErrorCode::InvalidRequest, "Invalid Session generation."))?
+            .unwrap_or_else(|| current.unwrap_or_default());
+        if writes_display {
             sqlx::query(
                 "INSERT INTO session_display(session_id,user_id,agent_id,generation,title,pinned,settings,initial_statistics)
                 VALUES(?1,?2,?3,?4,NULLIF(?5,''),COALESCE(?6,0),?7,?8)

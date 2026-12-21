@@ -172,3 +172,48 @@ async fn malformed_persisted_settings_fail_instead_of_returning_defaults() {
     let error = store.session_display("alice", request()).await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InternalError));
 }
+
+#[tokio::test]
+async fn display_mutation_waits_for_the_writer_before_reading_generation() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    store
+        .admit(
+            &session(),
+            &command(),
+            vec![event(
+                1,
+                AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+            )],
+            &checkpoint(1),
+        )
+        .await
+        .unwrap();
+    let mut writer = store.pool.begin().await.unwrap();
+    sqlx::query("UPDATE execution_sessions SET generation=generation WHERE session_id='session'")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let pending = store.session_display("alice", request());
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut pending)
+            .await
+            .is_err(),
+        "a mutating display must wait for the writer instead of upgrading a stale read snapshot"
+    );
+    let mut read = request();
+    read.initial_title.clear();
+    let display = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        store.session_display("alice", read),
+    )
+    .await
+    .expect("pure display reads must not acquire the writer")
+    .unwrap();
+    assert!(display.has_active_turn);
+    writer.commit().await.unwrap();
+    assert_eq!(pending.await.unwrap().title, "Initial title");
+}
