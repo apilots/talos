@@ -44,7 +44,6 @@ pub trait AgentNodeStore: Send + Sync {
     async fn finalize_managed_worker_deletion(
         &self,
         record: &ManagedWorkerRecord,
-        now_at: i64,
     ) -> TalosResult<()>;
     async fn managed_worker_deletion(
         &self,
@@ -67,7 +66,6 @@ pub trait AgentNodeStore: Send + Sync {
         node_id: &str,
         owner: &str,
         expected_lease_token_hash: Option<[u8; 32]>,
-        now_at: i64,
     ) -> TalosResult<()>;
     async fn list(&self, params: ListNodesParams) -> TalosResult<NodePageRecord>;
     async fn register(&self, params: RegisterNodeParams) -> TalosResult<NodeRecord>;
@@ -232,7 +230,6 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
     async fn finalize_managed_worker_deletion(
         &self,
         record: &ManagedWorkerRecord,
-        now_at: i64,
     ) -> TalosResult<()> {
         with_write_tx(&self.storage, async |tx| {
             let affected = sqlx::query("DELETE FROM managed_workers WHERE instance_id = ? AND generation = ? AND step = 'finalize_delete'")
@@ -253,17 +250,8 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
                 &record.node_id,
                 &record.owner_user_id,
                 /*expected_lease_token_hash*/ None,
-                now_at,
-            )
-            .await?;
-            sqlx::query("UPDATE computer_deletions SET instance_id=?,generation=? WHERE node_id=?")
-                .bind(&record.instance_id)
-                .bind(record.generation)
-                .bind(&record.node_id)
-                .execute(&mut **tx)
-                .await
-                .map_err(storage_error("retain Talo deletion receipt"))?;
-            Ok(())
+                Some((&record.instance_id,record.generation)),
+            ).await
         })
         .await
     }
@@ -289,10 +277,18 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         node_id: &str,
         owner: &str,
         expected_lease_token_hash: Option<[u8; 32]>,
-        now_at: i64,
     ) -> TalosResult<()> {
-        self.delete_registration(node_id, owner, expected_lease_token_hash, now_at)
+        with_write_tx(&self.storage, async |tx| {
+            super::deletion::delete_registration_in(
+                tx,
+                node_id,
+                owner,
+                expected_lease_token_hash,
+                None,
+            )
             .await
+        })
+        .await
     }
 
     async fn upsert_embedded(&self, status: NodeStatus, now_at: i64) -> TalosResult<NodeRecord> {

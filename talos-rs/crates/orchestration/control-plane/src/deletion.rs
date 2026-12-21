@@ -82,12 +82,7 @@ impl AgentNodeService {
             }
             if let Err(error) = self
                 .store
-                .delete_owned(
-                    &request.node_id,
-                    &actor.user_id,
-                    node.lease_token_hash,
-                    now(),
-                )
+                .delete_owned(&request.node_id, &actor.user_id, node.lease_token_hash)
                 .await
             {
                 if let Some(prepare) = prepare {

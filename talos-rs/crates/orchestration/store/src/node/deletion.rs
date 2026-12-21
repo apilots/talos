@@ -22,8 +22,8 @@ impl DatabaseAgentNodeStore {
                     "Computer belongs to another account.",
                 ));
             }
-            sqlx::query("INSERT INTO computer_deletions(node_id, owner_user_id, deleted_at) VALUES (?, ?, ?) ON CONFLICT(node_id) DO NOTHING")
-                .bind(node_id).bind(owner).bind(chrono::Utc::now().timestamp()).execute(&mut **tx).await.map_err(storage_error("retain authoritative Computer deletion"))?;
+            sqlx::query("INSERT INTO computer_deletions(node_id, owner_user_id) VALUES (?, ?) ON CONFLICT(node_id) DO NOTHING")
+                .bind(node_id).bind(owner).execute(&mut **tx).await.map_err(storage_error("retain authoritative Computer deletion"))?;
             sqlx::query(
                 "DELETE FROM agent_nodes WHERE node_id = ? AND owner_user_id = ? AND mode = 'remote'",
             )
@@ -44,20 +44,6 @@ impl DatabaseAgentNodeStore {
             .await
             .map_err(storage_error("read Computer deletion"))
     }
-
-    /// Retire the registration without removing Project, Session, attachment or disk data.
-    pub(super) async fn delete_registration(
-        &self,
-        node_id: &str,
-        owner: &str,
-        expected_lease_token_hash: Option<[u8; 32]>,
-        now_at: i64,
-    ) -> TalosResult<()> {
-        with_write_tx(&self.storage, async |tx| {
-            delete_registration_in(tx, node_id, owner, expected_lease_token_hash, now_at).await
-        })
-        .await
-    }
 }
 
 pub(super) async fn delete_registration_in(
@@ -65,7 +51,7 @@ pub(super) async fn delete_registration_in(
     node_id: &str,
     owner: &str,
     expected_lease_token_hash: Option<[u8; 32]>,
-    now_at: i64,
+    managed: Option<(&str, u32)>,
 ) -> TalosResult<()> {
     let affected = sqlx::query(
         "DELETE FROM agent_nodes WHERE node_id = ? AND owner_user_id = ? AND mode = 'remote' AND lease_token_hash IS ?",
@@ -84,11 +70,12 @@ pub(super) async fn delete_registration_in(
         ));
     }
     sqlx::query(
-        "INSERT INTO computer_deletions(node_id, owner_user_id, deleted_at) VALUES (?, ?, ?)",
+        "INSERT INTO computer_deletions(node_id, owner_user_id, instance_id, generation) VALUES (?, ?, ?, ?)",
     )
     .bind(node_id)
     .bind(owner)
-    .bind(now_at)
+    .bind(managed.map(|(id, _)| id))
+    .bind(managed.map(|(_, generation)| generation))
     .execute(&mut *tx)
     .await
     .map_err(storage_error("record Computer deletion"))?;

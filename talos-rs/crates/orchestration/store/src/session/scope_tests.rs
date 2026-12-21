@@ -122,7 +122,14 @@ async fn subagent_binding_roundtrips() {
         store.get_session_record("child-1").await.unwrap().unwrap(),
         child.clone().into_binding()
     );
-    store.storage.execute("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('retired','user-1',1)", &[]).await.unwrap();
+    store
+        .storage
+        .execute(
+            "INSERT INTO computer_deletions(node_id,owner_user_id) VALUES('retired','user-1')",
+            &[],
+        )
+        .await
+        .unwrap();
     assert!(store
         .list_session_records(&SessionQuery::default())
         .await

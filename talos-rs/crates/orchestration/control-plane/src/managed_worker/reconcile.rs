@@ -283,9 +283,7 @@ impl AgentNodeService {
                 Step::FinalizeDelete
             }
             Step::FinalizeDelete => {
-                self.store
-                    .finalize_managed_worker_deletion(record, now())
-                    .await?;
+                self.store.finalize_managed_worker_deletion(record).await?;
                 managed.changed.send_replace(());
                 return Ok(());
             }

@@ -349,8 +349,10 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
             .await
             .is_err()
     );
-    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('offline','owner',1)")
-        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id) VALUES('offline','owner')")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE projects SET state='retiring' WHERE project_id='p'; DELETE FROM projects WHERE project_id='p'")
         .execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM sessions WHERE session_key='offline'")

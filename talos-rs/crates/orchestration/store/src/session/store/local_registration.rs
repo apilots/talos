@@ -6,8 +6,8 @@ use talos_storage::StorageTransaction;
 async fn capture(tx: &mut dyn StorageTransaction, owner: &str, node: &str) -> TalosResult<()> {
     // Both tables use AUTOINCREMENT. Retrying after a crash must never advance these bounds.
     let changed = tx.execute(
-        "INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at,session_limit,project_limit)
-         SELECT ?1,?2,unixepoch(),(SELECT coalesce(max(id),0) FROM sessions),
+        "INSERT INTO computer_deletions(node_id,owner_user_id,session_limit,project_limit)
+         SELECT ?1,?2,(SELECT coalesce(max(id),0) FROM sessions),
                                   (SELECT coalesce(max(id),0) FROM projects)
          WHERE NOT EXISTS (SELECT 1 FROM agent_nodes WHERE node_id=?1 AND owner_user_id IS NOT ?2)
          ON CONFLICT(node_id) DO UPDATE SET session_limit=coalesce(session_limit,excluded.session_limit),
