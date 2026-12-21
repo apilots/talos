@@ -586,6 +586,10 @@ def verify_retry_wake(base, session, node):
     assert data(http(url, retry)) == accepted
     sleeping = wait(lambda: phase(base, "sleeping"), "sleep after retry", seconds=65)
     assert data(http(url, retry)) == accepted
+    assert phase(base, "ready")["generation"] == sleeping["generation"] + 1
+    history = data(http(base + f"/v1/sessions/{session}/history"))["data"]
+    assert sum(turn["identity"]["turnId"] == accepted["turnId"] for turn in history) == 1
+    sleeping = wait(lambda: phase(base, "sleeping"), "sleep after retry replay", seconds=65)
     stale = http(url, {**retry, "clientMessageId": "retry-stale"})
     assert stale["error"]["code"] == "retrySourceMismatch", stale
     assert phase(base, "sleeping")["generation"] == sleeping["generation"]
