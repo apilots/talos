@@ -222,16 +222,20 @@ async fn worker_schedules_title_after_commit_without_a_server_request() {
     let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
     let ready = Arc::new(tokio::sync::Notify::new());
     let signal = ready.clone();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let blocked = release.clone();
     drop(harness);
     let harness = Harness::new("agent-1".into(), provider.clone(), store.clone()).with_services(
         crate::AgentHarnessServices {
             generate_title: Some(Arc::new(move |params| {
                 let store = store.clone();
                 let signal = signal.clone();
+                let blocked = blocked.clone();
                 Box::pin(async move {
                     assert_eq!(params.identity.turn_id, "turn-title");
                     assert!(store.settlement(&params.identity).await?.is_some());
                     signal.notify_one();
+                    blocked.notified().await;
                     Ok(None)
                 })
             })),
@@ -242,10 +246,20 @@ async fn worker_schedules_title_after_commit_without_a_server_request() {
         AgentTurnRef::new("session-1", "turn-title"),
         "message-title",
     );
-    release_and_settle(harness.start(params).await.unwrap(), &provider).await;
+    let mut execution = harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    provider.release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(5), ready.notified())
         .await
         .expect("Worker must schedule the title locally");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while execution.events.recv().await.is_some() {}
+        execution.settlement.recv().await.unwrap();
+    })
+    .await
+    .expect("a slow title must not keep progress or settlement open");
+    release.notify_one();
 }
 
 #[tokio::test]

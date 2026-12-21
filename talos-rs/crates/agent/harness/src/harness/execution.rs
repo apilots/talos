@@ -482,6 +482,8 @@ where
             }
             (Some(error), _) | (None, Err(error)) => settle_failure(&pipeline, error).await,
         };
+        // Ingress drains progress to EOF before releasing its Session reservation.
+        drop(pipeline);
         let completed = matches!(
             &result,
             Ok(AgentRunSettlement::Finished { result: Ok(()), .. })
