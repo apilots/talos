@@ -138,6 +138,10 @@ export function useSessionStreaming(
   });
 
   const retryMutation = useMutation({
+    onMutate: () => {
+      const stream = useAppStore.getState().streams[sessionId];
+      return { activeMessageId: stream?.activeMessageId, retryWakeToken: stream?.retryWakeToken };
+    },
     mutationFn: async () => {
       const currentStream = useAppStore.getState().streams[sessionId];
       const input = currentStream?.activeInput;
@@ -177,8 +181,14 @@ export function useSessionStreaming(
         if (currentActor()) markPendingInputAccepted(sessionId, clientMessageId, messageId);
       });
     },
-    onError: (error) => {
+    onError: (error, _, source) => {
       if (!currentActor()) return;
+      const state = useAppStore.getState();
+      const stream = state.streams[sessionId];
+      if (source?.activeMessageId && stream?.pendingInput?.phase === "local" && !stream.activeMessageId) {
+        state.setStreamMeta(sessionId, { activeMessageId: source.activeMessageId });
+        state.setStreamMeta(sessionId, { retryWakeToken: source.retryWakeToken });
+      }
       useAppStore.getState().setPendingInput(sessionId, undefined);
       useAppStore.getState().setStreamError(
         sessionId,

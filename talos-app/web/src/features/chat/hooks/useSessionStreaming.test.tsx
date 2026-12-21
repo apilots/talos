@@ -163,6 +163,21 @@ describe("useSessionStreaming", () => {
     expect(useAppStore.getState().streams["sess-1"].retryWakeToken).toBeUndefined();
   });
 
+  it("reuses the failed source and client ID after a Retry admission timeout", async () => {
+    const state = useAppStore.getState();
+    state.setStreamMeta("sess-1", { activeMessageId: "failed", activeInput: { text: "Retry me", fileIds: [] } });
+    state.setStreamMeta("sess-1", { retryWakeToken: "opaque-token" });
+    mocks.retryTimelineTurn.mockRejectedValueOnce(new Error("Timeout"));
+    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper: createQueryWrapper() });
+    await act(async () => { await expect(result.current.retryResponse()).rejects.toThrow("Timeout"); });
+    expect(result.current.canRetryResponse).toBe(true);
+    await act(() => result.current.retryResponse());
+    const [first, second] = mocks.retryTimelineTurn.mock.calls;
+    expect(second[0]).toEqual(first[0]);
+    expect(second[0]).toMatchObject({ retryOfMessageId: "failed", retryWakeToken: "opaque-token" });
+    expect(useAppStore.getState().streams["sess-1"].retryWakeToken).toBeUndefined();
+  });
+
   it("does not refresh the Session when Retry admission is rejected", async () => {
     useAppStore.getState().setStreamMeta("sess-1", {
       activeMessageId: "missing", activeInput: { text: "Retry me", fileIds: [] },
