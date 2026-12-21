@@ -21,6 +21,7 @@ pub(crate) fn retained(
             let retained = history.read_session_title(&params).await?;
             if retained.is_some()
                 || params.mode == agent_protocol::AgentSessionTitleMode::ReadRetained
+                || !history.needs_session_title(&params).await?
             {
                 return Ok(retained);
             }

@@ -482,8 +482,26 @@ where
             }
             (Some(error), _) | (None, Err(error)) => settle_failure(&pipeline, error).await,
         };
+        let completed = matches!(
+            &result,
+            Ok(AgentRunSettlement::Finished { result: Ok(()), .. })
+        );
         let _ = settlement_tx.send(result);
         self.remove_exact(&identity);
+        // A lost Server connection must not suppress a local title or delay the next Turn.
+        if completed {
+            if let Some(generate) = &self.inner.services.generate_title {
+                if let Err(error) = generate(agent_protocol::AgentSessionTitleParams {
+                    session: session_context,
+                    identity,
+                    mode: agent_protocol::AgentSessionTitleMode::Generate,
+                })
+                .await
+                {
+                    talos_logging::report_error(&error);
+                }
+            }
+        }
     }
 
     async fn settle_execution_failure(

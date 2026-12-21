@@ -109,7 +109,7 @@ impl TurnService {
                 continue;
             }
             if needs_delivery {
-                match self.execution.sessions.load_record(session_id).await {
+                match self.execution.sessions.load_binding(session_id).await {
                     Ok(Some(session)) => match self.refresh_worker_state(&session).await {
                         Ok(_) => needs_delivery = false,
                         Err(error) => {
@@ -144,7 +144,7 @@ impl TurnService {
 
     pub(crate) async fn reconcile_worker_events(&self, session_id: &str) -> TalosResult<()> {
         let _ownership = self.pin_session(session_id)?;
-        let Some(record) = self.execution.sessions.load_record(session_id).await? else {
+        let Some(record) = self.execution.sessions.load_binding(session_id).await? else {
             return Ok(());
         };
         self.refresh_worker_state(&record).await?;
@@ -198,7 +198,7 @@ impl TurnService {
         let session = self
             .execution
             .sessions
-            .load_record(session_id)
+            .load_binding(session_id)
             .await?
             .ok_or_else(|| {
                 TalosError::new(
@@ -211,22 +211,11 @@ impl TurnService {
             if fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Compaction {
                 self.record_worker_compaction_usage(&session, &fact).await?;
             } else {
-                if fact.execution_model.is_none()
-                    && session
-                        .conf
-                        .model_selection
-                        .as_ref()
-                        .is_some_and(|selection| selection.agent_options.is_none())
-                {
-                    return Err(TalosError::internal(
-                        "Worker normal Turn is missing its admitted model selection.",
-                    ));
-                }
                 let profile_result = self.record_profile_turn_usage(&session, &fact).await;
                 let memory_result = self
-                    .record_worker_memory_usage(&session, &fact.memory_usage)
+                    .record_worker_model_usage(&session, ModelUsageKind::Memory, &fact.memory_usage)
                     .await;
-                let title_result = self.generate_worker_title(&session, &fact).await;
+                let title_result = self.consume_worker_title(&session, &fact).await;
                 let finish_result = self.finish_turn(&session, &fact).await;
                 let failed = profile_result.is_err()
                     || memory_result.is_err()
@@ -314,18 +303,19 @@ impl TurnService {
             .await
     }
 
-    async fn record_worker_memory_usage(
+    pub(super) async fn record_worker_model_usage(
         &self,
         session: &SessionRecord,
-        memory_usage: &[agent_protocol::AgentMemoryModelUsage],
+        kind: ModelUsageKind,
+        calls: &[agent_protocol::AgentMemoryModelUsage],
     ) -> TalosResult<()> {
-        for call in memory_usage {
+        for call in calls {
             let completed_at_ms = call.completed_at.checked_mul(1_000).ok_or_else(|| {
-                TalosError::internal("Worker Memory usage timestamp exceeds supported range.")
+                TalosError::internal("Worker model usage timestamp exceeds supported range.")
             })?;
             let timezone = talos_config::parse_timezone(&call.timezone)?;
             let date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
-                .ok_or_else(|| TalosError::internal("Worker Memory usage timestamp is invalid."))?
+                .ok_or_else(|| TalosError::internal("Worker model usage timestamp is invalid."))?
                 .with_timezone(&timezone)
                 .date_naive()
                 .format("%Y-%m-%d")
@@ -335,7 +325,7 @@ impl TurnService {
                     user_id: session.user_id.clone(),
                     session_id: Some(session.id.clone()),
                     request_id: call.request_id.clone(),
-                    kind: ModelUsageKind::Memory,
+                    kind,
                     model_ref: call.model_ref.clone(),
                     usage: call.usage.clone(),
                     usage_available: call.usage.is_available(),

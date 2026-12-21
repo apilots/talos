@@ -40,6 +40,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .await
         .unwrap();
     finish_turn(&store, &session(), "turn", 3).await;
+    assert!(store.needs_session_title(&params).await.unwrap());
     let text = store.session_title_text(&params).await.unwrap();
     assert_eq!(text.user_message, "\u{754c}".repeat(400));
     assert!(text.assistant_response.is_empty());
@@ -90,6 +91,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
     }
     store.pool.close().await;
     let store = WorkerExecutionStore::open(&path).await.unwrap();
+    assert!(!store.needs_session_title(&params).await.unwrap());
     assert_eq!(
         store.read_session_title(&params).await.unwrap(),
         Some(result)

@@ -5,7 +5,7 @@ pub use talos_types::SessionTreeIdentity;
 use serde::{Deserialize, Serialize};
 use talos_types::{
     talos::{SessionSourceProvider, SessionSourceType, TalosSessionEnvironment},
-    SessionConf, SessionKind, SessionUsage, DEFAULT_SESSION_TITLE,
+    SessionConf, SessionKind, SessionUsage,
 };
 
 /// The complete Session data available to routing and authorization without Worker I/O.
@@ -52,13 +52,6 @@ pub struct SessionRecord {
     pub current_directory: Option<PathBuf>,
     #[serde(default)]
     pub pinned: bool,
-}
-
-impl SessionRecord {
-    pub fn has_real_title(&self) -> bool {
-        let normalized = self.title.trim();
-        !normalized.is_empty() && normalized != DEFAULT_SESSION_TITLE
-    }
 }
 
 /// Selects the persisted Session tree relation for one Store query.

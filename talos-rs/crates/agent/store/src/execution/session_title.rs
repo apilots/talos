@@ -99,6 +99,23 @@ impl WorkerExecutionStore {
             .bind(&params.session.session_id).bind(generation as i64).bind(&params.identity.turn_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
         json.map(|json| decode(&json)).transpose()
     }
+    pub async fn needs_session_title(&self, params: &AgentSessionTitleParams) -> TalosResult<bool> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        let generation = Self::title_generation(&mut tx, params).await?;
+        let title: String = sqlx::query_scalar(
+            "SELECT COALESCE(
+                (SELECT title FROM session_display WHERE session_id=?1 AND generation=?2),
+                (SELECT json_extract(result_json,'$.outcome.title') FROM session_title_results
+                 WHERE session_id=?1 AND generation=?2 AND json_extract(result_json,'$.outcome.type')='generated'
+                 ORDER BY rowid LIMIT 1), '')",
+        )
+        .bind(&params.session.session_id)
+        .bind(generation as i64)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        Ok(title.trim().is_empty() || title.trim() == talos_types::DEFAULT_SESSION_TITLE)
+    }
     pub async fn save_session_title(
         &self,
         params: &AgentSessionTitleParams,

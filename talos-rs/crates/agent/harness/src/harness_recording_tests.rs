@@ -218,6 +218,34 @@ async fn waiting_interrupt_and_local_memory_usage_settle_at_the_worker() {
 }
 
 #[tokio::test]
+async fn worker_schedules_title_after_commit_without_a_server_request() {
+    let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let signal = ready.clone();
+    let harness = harness.with_services(crate::AgentHarnessServices {
+        generate_title: Some(Arc::new(move |params| {
+            let store = store.clone();
+            let signal = signal.clone();
+            Box::pin(async move {
+                assert_eq!(params.identity.turn_id, "turn-title");
+                assert!(store.settlement(&params.identity).await?.is_some());
+                signal.notify_one();
+                Ok(None)
+            })
+        })),
+        ..Default::default()
+    });
+    let params = run_params(
+        AgentTurnRef::new("session-1", "turn-title"),
+        "message-title",
+    );
+    release_and_settle(harness.start(params).await.unwrap(), &provider).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), ready.notified())
+        .await
+        .expect("Worker must schedule the title locally");
+}
+
+#[tokio::test]
 async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fact() {
     let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
     let observed = Arc::new(std::sync::atomic::AtomicBool::new(false));

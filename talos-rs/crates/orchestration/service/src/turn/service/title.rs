@@ -2,30 +2,24 @@
 use super::*;
 
 impl TurnService {
-    pub(super) async fn generate_worker_title(
+    pub(super) async fn consume_worker_title(
         &self,
         session: &SessionRecord,
         fact: &talos_store::session::SettlementReceipt,
     ) -> TalosResult<()> {
-        let Some(session) = self.execution.sessions.load_record(&session.id).await? else {
-            return Ok(());
-        };
         if fact.stop_reason.is_none() {
             return Ok(());
         }
         let context = self
             .execution
             .sessions
-            .build_agent_session_context(&session)
+            .build_agent_session_context(session)
             .await?;
         let harness = self.execution.coordinator.session_harness(&context).await?;
         let result = harness
             .generate_session_title(agent_protocol::AgentSessionTitleParams {
-                mode: if !session.has_real_title() {
-                    agent_protocol::AgentSessionTitleMode::Generate
-                } else {
-                    agent_protocol::AgentSessionTitleMode::ReadRetained
-                },
+                // Worker deduplicates live completion and recovery after an interrupted call.
+                mode: agent_protocol::AgentSessionTitleMode::Generate,
                 session: context,
                 identity: fact.identity.clone(),
             })
@@ -49,29 +43,7 @@ impl TurnService {
             Err(error) => return Err(error),
         };
         if let Some(call) = result.model_usage {
-            let completed_at_ms = call.completed_at.checked_mul(1_000).ok_or_else(|| {
-                TalosError::internal("Worker title usage timestamp exceeds supported range.")
-            })?;
-            let timezone = talos_config::parse_timezone(&call.timezone)?;
-            let usage_date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
-                .ok_or_else(|| TalosError::internal("Worker title usage timestamp is invalid."))?
-                .with_timezone(&timezone)
-                .date_naive()
-                .format("%Y-%m-%d")
-                .to_string();
-            self.profile_store
-                .record_usage(ProfileUsageUpdate::ModelCall(ModelCallUsageUpdate {
-                    user_id: session.user_id.clone(),
-                    session_id: Some(session.id.clone()),
-                    request_id: call.request_id,
-                    kind: ModelUsageKind::Title,
-                    model_ref: call.model_ref,
-                    usage_available: call.usage.is_available(),
-                    usage: call.usage,
-                    timezone: call.timezone,
-                    completed_at_ms,
-                    usage_date,
-                }))
+            self.record_worker_model_usage(session, ModelUsageKind::Title, &[call])
                 .await?;
         }
         if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = result.outcome {
