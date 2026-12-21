@@ -763,10 +763,15 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     })
     .await
     .expect("admitted input must leave the Worker queue");
-    assert!(service
-        .reserve_start_turn(&request, Some("durable-original"), Duration::ZERO)
-        .await
-        .is_err());
+    let retained = submit_test_start(
+        &service,
+        test_session(),
+        request.clone(),
+        Some("durable-original"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(retained, first);
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
     sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
         .execute(storage.pool()).await.unwrap();
@@ -893,7 +898,7 @@ async fn disconnected_dispatch(fault: crate::test_worker::AdmissionFault) {
 }
 
 #[tokio::test]
-async fn expired_unknown_command_replays_worker_admission_before_rebuilding_input() {
+async fn unknown_command_replays_worker_admission_before_rebuilding_input() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service_with_storage(
@@ -940,10 +945,6 @@ async fn expired_unknown_command_replays_worker_admission_before_rebuilding_inpu
     })
     .await
     .unwrap();
-    sqlx::query("UPDATE agent_command_idempotency SET lease_expires_at=1 WHERE status='reserved'")
-        .execute(storage.pool())
-        .await
-        .unwrap();
     // No background reconcile ran: this retry itself must find the original Worker receipt.
     let replay = submit_test_start(&service, test_session(), request, Some("expired-unknown"))
         .await

@@ -19,8 +19,7 @@ use talos_storage::SqliteStorage;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{
-    AgentExecutionStore, CommandReservation, DatabaseSessionStore, IdempotentCommand,
-    SessionRecord, SessionStore,
+    AgentExecutionStore, DatabaseSessionStore, SessionRecord, SessionStore,
 };
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, StopReason};
 use talos_types::{
@@ -78,15 +77,11 @@ async fn submit_test_start(
     request: StartTurnRequest,
     idempotency_key: Option<&str>,
 ) -> TalosResult<StartTurnResponse> {
-    match service
-        .reserve_start_turn(&request, idempotency_key, std::time::Duration::ZERO)
-        .await?
-    {
-        StartTurnReservation::Ready(prepared) => {
-            service.submit_start_turn(session, request, prepared).await
-        }
-        StartTurnReservation::Completed(response) => Ok(response),
+    let prepared = service.prepare_start_turn(&request, idempotency_key)?;
+    if let Some(response) = service.replay_start_turn(&session, &prepared).await? {
+        return Ok(response);
     }
+    service.submit_start_turn(session, request, prepared).await
 }
 
 async fn assert_input_replay(

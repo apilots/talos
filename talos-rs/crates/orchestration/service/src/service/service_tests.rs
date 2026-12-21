@@ -25,10 +25,7 @@ use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{
-    AgentExecutionStore, CommandReservation, DatabaseSessionStore, IdempotencyReservation,
-    IdempotentCommand, SessionStore,
-};
+use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
 use talos_types::talos::{
     ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger, SessionSource,
     TokenUsage,
@@ -892,32 +889,10 @@ async fn assert_session_absent(store: &DatabaseSessionStore, session_id: &str) {
         .is_none());
 }
 
-fn turn_submission_reservation(
-    session_id: &str,
-    idempotency_key: &str,
-    request_hash: &str,
-) -> CommandReservation {
-    let now = chrono::Utc::now().timestamp_millis();
-    CommandReservation {
-        session_id: session_id.to_string(),
-        command: IdempotentCommand::TurnSubmission,
-        idempotency_key: idempotency_key.to_string(),
-        request_hash: request_hash.to_string(),
-        request_id: "request-test".to_string(),
-        turn_id: "turn-test".to_string(),
-        message_id: "message-test".to_string(),
-        lease_id: "lease-test".to_string(),
-        now,
-        lease_expires_at: now.saturating_add(30_000),
-        record_expires_at: None,
-    }
-}
-
 async fn assert_session_creation_rolled_back(
     service: &TalosService,
     store: &DatabaseSessionStore,
     session_id: &str,
-    idempotency_key: Option<&str>,
 ) {
     assert_session_absent(store, session_id).await;
     let recovery_error = service
@@ -933,17 +908,6 @@ async fn assert_session_creation_rolled_back(
         .await
         .expect_err("a missing binding must reject active turn lookup");
     assert!(active_error.is_code(talos_error::ErrorCode::EventCursorExpired));
-    if let Some(key) = idempotency_key {
-        let reservation = store
-            .reserve_command(turn_submission_reservation(
-                session_id,
-                key,
-                "new-request-hash",
-            ))
-            .await
-            .expect("idempotency key should be reusable after rollback");
-        assert!(matches!(reservation, IdempotencyReservation::Reserved(_)));
-    }
 }
 
 #[path = "session_deletion_tests.rs"]
