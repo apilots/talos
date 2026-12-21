@@ -168,6 +168,7 @@ impl WorkerExecution {
                         command: talos_types::IdempotentCommand::TurnSubmission,
                         idempotency_key: format!("queued:{message_id}"),
                         request_id: request_id.clone(),
+                        request_hash: String::new(),
                     }),
                     automation_origin: origin,
                     intent: AgentRunIntent::Start,

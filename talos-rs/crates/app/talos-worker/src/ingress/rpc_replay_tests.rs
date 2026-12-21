@@ -423,6 +423,7 @@ async fn tls_retry_checks_only_the_initial_message_of_the_current_generation() {
             command: talos_types::IdempotentCommand::TurnSubmission,
             idempotency_key: "opaque".into(),
             request_id: "request".into(),
+            request_hash: String::new(),
         });
         params.intent = agent_protocol::AgentRunIntent::Retry {
             retry_of_message_id: source.into(),

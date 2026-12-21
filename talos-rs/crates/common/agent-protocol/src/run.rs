@@ -270,6 +270,8 @@ pub struct AgentCommandIdentity {
     pub command: talos_types::IdempotentCommand,
     pub idempotency_key: String,
     pub request_id: String,
+    #[serde(default)]
+    pub request_hash: String,
 }
 
 /// Local typed transport evidence: a Commit was sent but its admission result was lost.

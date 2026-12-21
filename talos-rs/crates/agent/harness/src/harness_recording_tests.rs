@@ -101,6 +101,7 @@ async fn same_command_replays_local_terminal_but_changed_payload_conflicts() {
         command: talos_types::IdempotentCommand::TurnSubmission,
         idempotency_key: "stable".into(),
         request_id: "request-1".into(),
+        request_hash: String::new(),
     });
     release_and_settle(harness.start(params.clone()).await.unwrap(), &provider).await;
     let replay = harness.start(params.clone()).await.unwrap();

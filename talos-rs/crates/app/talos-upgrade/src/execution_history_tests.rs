@@ -62,6 +62,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             command: talos_types::IdempotentCommand::TurnSubmission,
             idempotency_key: "start-key".into(),
             request_id: "start-request".into(),
+            request_hash: String::new(),
         }),
         automation_origin: None,
         context: AgentContext {

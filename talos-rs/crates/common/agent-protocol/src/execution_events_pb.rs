@@ -172,6 +172,7 @@ mod tests {
                 command: talos_types::IdempotentCommand::TurnSubmission,
                 idempotency_key: "command-key".into(),
                 request_id: "request-id".into(),
+                request_hash: String::new(),
             }),
             automation_input: None,
             settlement: None,

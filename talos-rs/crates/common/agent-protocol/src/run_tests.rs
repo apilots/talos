@@ -161,6 +161,7 @@ fn retry_carries_the_source_and_older_workers_cannot_decode_it_as_start() {
         command: talos_types::IdempotentCommand::TurnSubmission,
         idempotency_key: "opaque".into(),
         request_id: "request".into(),
+        request_hash: "payload-hash".into(),
     });
     let wire = crate::harness_pb::encode_run_params(params.clone()).unwrap();
     let previous = PreviousRun::decode(wire.encode_to_vec().as_slice()).unwrap();
@@ -177,4 +178,18 @@ fn retry_carries_the_source_and_older_workers_cannot_decode_it_as_start() {
         " ".into(),
     ));
     assert!(crate::harness_pb::decode_run_params(invalid, &config).is_err());
+}
+
+#[test]
+fn legacy_command_identity_defaults_missing_request_hash() {
+    let identity = crate::AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnSubmission,
+        idempotency_key: "key".into(),
+        request_id: "request".into(),
+        request_hash: "hash".into(),
+    };
+    let mut value = serde_json::to_value(identity).unwrap();
+    value.as_object_mut().unwrap().remove("request_hash");
+    let decoded: crate::AgentCommandIdentity = serde_json::from_value(value).unwrap();
+    assert!(decoded.request_hash.is_empty());
 }
