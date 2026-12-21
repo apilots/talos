@@ -406,7 +406,7 @@ async fn migration_initializes_base_schema_once() {
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let tables = sqlx::query_scalar::<_, String>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sessions', 'bindings', 'projects', 'users', 'user_tokens', 'timeline_events', 'active_turns', 'agent_command_idempotency', 'user_actions') ORDER BY name",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sessions', 'bindings', 'projects', 'users', 'user_tokens', 'sync_identity', 'sync_bindings', 'sync_account_preferences', 'timeline_events', 'active_turns', 'agent_command_idempotency', 'user_actions') ORDER BY name",
     )
     .fetch_all(&pool)
     .await
@@ -415,11 +415,8 @@ async fn migration_initializes_base_schema_once() {
         tables,
         vec![
             "agent_command_idempotency".to_string(),
-            "bindings".to_string(),
             "projects".to_string(),
             "sessions".to_string(),
-            "user_tokens".to_string(),
-            "users".to_string(),
         ]
     );
     let retired: i64 = sqlx::query_scalar(
@@ -793,4 +790,21 @@ async fn migration_preserves_untransferred_session_memory_progress() {
     assert!(!table_columns(pool, "sessions")
         .await
         .contains("memory_processed_until_event_seq"));
+}
+
+#[tokio::test]
+async fn migration_keeps_populated_legacy_accounts_and_consent() {
+    let storage = sqlite_before_migration(202612200024).await;
+    let pool = storage.pool();
+    sqlx::raw_sql("INSERT INTO users(user_id,username,password_hash,role,token_version,created_at,updated_at) VALUES ('owner','Owner','hash','admin',1,1,1);
+        INSERT INTO user_tokens(token_id,user_id,name,token_hash,prefix,created_at) VALUES ('token','owner','token','hash','prefix',1);
+        INSERT INTO sync_account_preferences(account_id,enabled) VALUES ('owner',0);")
+        .execute(pool).await.unwrap();
+    for _ in 0..2 {
+        run_migrations(pool, &test_migrations_dir()).await.unwrap();
+    }
+    let owner: (String, String, i64) = sqlx::query_as("SELECT users.user_id, user_tokens.token_id, sync_account_preferences.enabled FROM users JOIN user_tokens USING(user_id) JOIN sync_account_preferences ON account_id=users.user_id")
+        .fetch_one(pool).await.unwrap();
+    assert_eq!(owner, ("owner".into(), "token".into(), 0));
+    assert!(table_columns(pool, "bindings").await.is_empty());
 }

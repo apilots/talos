@@ -29,7 +29,45 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
         .run_direct(&mut *transaction)
         .await
         .map_err(apply_migration_error)?;
+    if migrator.iter().any(|m| m.version == 202612200024) {
+        retire_empty_tables(&mut transaction).await?;
+    }
     transaction.commit().await.map_err(apply_migration_error)
+}
+
+// SQLite DDL cannot conditionally drop a table based on its contents. Keep
+// historical credentials and consent available to recovery tools if present.
+async fn retire_empty_tables(db: &mut sqlx::SqliteConnection) -> TalosResult<()> {
+    for table in [
+        "users",
+        "user_tokens",
+        "bindings",
+        "sync_account_preferences",
+        "sync_bindings",
+        "sync_identity",
+    ] {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+        )
+        .bind(table)
+        .fetch_one(&mut *db)
+        .await
+        .map_err(apply_migration_error)?;
+        if exists {
+            let populated: bool =
+                sqlx::query_scalar(&format!("SELECT EXISTS(SELECT 1 FROM {table})"))
+                    .fetch_one(&mut *db)
+                    .await
+                    .map_err(apply_migration_error)?;
+            if !populated {
+                sqlx::query(&format!("DROP TABLE {table}"))
+                    .execute(&mut *db)
+                    .await
+                    .map_err(apply_migration_error)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_migration_error(
