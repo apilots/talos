@@ -1,4 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import {
@@ -18,6 +21,7 @@ import type { SidebarSessionItem } from "@/widgets/sidebar/SidebarSessionRow";
 import { sessionPath } from "@/shared/api/session-route";
 
 export function SidebarContainer({ computer, computerEntry }: { computer?: import("@talos/sdk-core").AppProtocol.NodeInfo; computerEntry?: ReactNode } = {}) {
+  const { t } = useTranslation(["errors", "common"]);
   const location = useLocation();
   const navigate = useNavigate();
   const connection = useAppStore((state) => state.connection);
@@ -28,14 +32,33 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
   const deleteSessionAlias = useAppStore((state) => state.deleteSessionAlias);
   const resetStream = useAppStore((state) => state.resetStream);
   const setSessionStatus = useAppStore((state) => state.setSessionStatus);
-  const sessionsQuery = useSessionsQuery();
+  const available = computer?.available !== false;
+  const sessionsQuery = useSessionsQuery(available);
   const deleteSession = useDeleteSessionMutation();
   const toggleSessionPin = useToggleSessionPinMutation();
   const [pendingPinSessionIds, setPendingPinSessionIds] = useState<Set<string>>(() => new Set());
   const deleteProject = useDeleteProjectMutation();
   const updateProjectName = useUpdateProjectNameMutation();
-  const projectsView = useProjectsView();
+  const projectsView = useProjectsView(undefined, available);
   const projects = projectsView.projects;
+  const loadError = sessionsQuery.error ?? projectsView.error;
+  const workspaceError = !available || loadError ? (
+    <div role="alert" className="px-3 py-2 text-xs text-danger">
+      {!available || isServiceUnavailable(loadError)
+        ? t("errors:workspaceOffline")
+        : userVisibleErrorMessage(loadError, t("errors:workspaceLoadFailed"))}
+      {available && (
+        <button type="button" className="ml-2 underline disabled:opacity-50"
+          disabled={sessionsQuery.isFetching || projectsView.isFetching}
+          onClick={() => {
+            void sessionsQuery.refetch();
+            void projectsView.refetch();
+          }}>
+          {t("common:retryNow")}
+        </button>
+      )}
+    </div>
+  ) : null;
 
   const sessions = sessionsQuery.data ?? [];
   const threads: SidebarSessionItem[] = sessions.map((session) => {
@@ -74,6 +97,7 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
     <Sidebar
       computer={computer}
       computerEntry={computerEntry}
+      workspaceError={workspaceError}
       showAccount={false}
       pinnedSessions={pinnedSessions}
       chats={chats}

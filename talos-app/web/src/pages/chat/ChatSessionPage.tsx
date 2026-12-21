@@ -1,6 +1,5 @@
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { useQuery } from "@tanstack/react-query";
-import { TaloConsole, type TaloConsoleActionRequest } from "@/features/computers";
 import { useTranslation } from "react-i18next";
 import { SessionTracingPanel, TraceTabs } from "@/features/tracing";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
@@ -20,12 +19,7 @@ import {
   useSessionQuery,
   useSubmitUserActionMutation,
 } from "@/features/chat";
-import {
-  useComputer,
-  useLocalComputer,
-  useManagedWorkerStatus,
-  useProductScope,
-} from "@/features/computers";
+import { TaloConsole, type TaloConsoleActionRequest, useComputer, useLocalComputer, useManagedWorkerStatus, useProductScope } from "@/features/computers";
 import { useAppStore } from "@/shared/store/app-store";
 import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-send-policy";
 import { isDesktopRuntime } from "@/shared/api/desktop-client";
@@ -99,8 +93,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     agentRef?.agentId ?? session?.agentId ?? undefined,
   );
   const { data: modelCatalog, refetch: refreshModels, isError: catalogError } = catalog;
-  const modelSetupRequired = reservedTalo && isModelNotConfigured(catalog.error);
-  const waitingForModel = Boolean(reservedTalo && (catalog.isPending || modelSetupRequired));
+  const modelSetupRequired = Boolean(reservedTalo && isModelNotConfigured(catalog.error));
   const computerOffline = computer?.status !== "disabled" &&
     (computerError ? isServiceUnavailable(computerError) : computer?.available === false);
   const stageOfflineAttachments = Boolean(!canSend && isDesktopRuntime() && session?.sessionKind === "standard" &&
@@ -117,7 +110,11 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   });
   const native = Boolean(session?.modelSelection.agentOptions || modelCatalog?.defaultModelSelection.agentOptions);
   const dynamicInput = modelCatalog?.agentCapabilities?.dynamicInput ?? (Boolean(session) && !native);
-  const chat = useChatSession(sessionId, session?.messageCount, workerPhase, sendPolicy, dynamicInput);
+  // A cached Session does not mean its Worker has finished waking for this visit.
+  const observeSession = sessionQuery.isFetchedAfterMount && !sessionQuery.error &&
+    (!isTaloSession || workerPhase === "ready");
+  const messageCount = observeSession ? session?.messageCount : undefined;
+  const chat = useChatSession(sessionId, messageCount, workerPhase, sendPolicy, dynamicInput);
   const streamingSession = useRef<string | null>(null);
   useEffect(() => {
     // Some Agents publish model choices only after their first prompt.
@@ -145,7 +142,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   const submitUserAction = useSubmitUserActionMutation(sessionId);
   const sessionHistoryError = sessionHistoryQuery.error;
   const shouldShowMessageList =
-    blocks.length > 0 || (!waitingForModel && (firstTaloTurn || (sessionHistoryQuery.isSuccess && !sessionHistoryError)));
+    blocks.length > 0 || (!modelSetupRequired && (firstTaloTurn || (sessionHistoryQuery.isSuccess && !sessionHistoryError)));
   const autoScroll = useChatSessionAutoScroll({
     blocks,
     isStreaming,
@@ -163,7 +160,8 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     session,
     sessionId,
     nodeId,
-    managedTalo: workerPhase != null,
+    managedTalo: isTaloSession,
+    observeSession,
     canSend,
     stageOfflineAttachments,
     taloConversation: Boolean(reservedTalo || agentRef),
@@ -223,7 +221,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           renderTurnActions={!agentRef && session?.sessionKind === "standard" && session.modelSelection?.agentOptions == null
             ? (turnId, standalone) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} standalone={standalone} />
             : undefined}
-          canRetryResponse={canRetryResponse && !waitingForModel}
+          canRetryResponse={canRetryResponse && !modelSetupRequired}
           contentRef={autoScroll.contentRef}
           endRef={autoScroll.endRef}
           isCancelling={isCancelling}
@@ -291,7 +289,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
             {...sessionComposer.props}
             nativeSlashPassthrough={native}
             worktreeRecovery={worktreeRecovery}
-            submitDisabled={waitingForModel}
+            submitDisabled={modelSetupRequired}
             modelSetupRequired={modelSetupRequired}
             placeholder={composerPlaceholder}
           />
@@ -300,7 +298,6 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
       <SessionClearConfirmationDialog {...sessionComposer.clearConfirmation} />
     </div>
   );
-  // History can arrive before session metadata. A new ordinary draft has neither.
   const attachmentSessionId = reservedTalo || session || blocks.length > 0 ? sessionId : undefined;
   return <AttachmentSessionContext.Provider value={attachmentSessionId}>{content}</AttachmentSessionContext.Provider>;
 }

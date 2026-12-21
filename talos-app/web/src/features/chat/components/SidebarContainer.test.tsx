@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient } from "@tanstack/react-query";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   sidebarProps: undefined as ComponentProps<typeof Sidebar> | undefined,
   deleteSession: vi.fn<typeof import("../api").deleteSession>(),
   toggleSessionPin: vi.fn(),
+  listSessions: vi.fn(),
+  listProjects: vi.fn(),
   deleteSessionAlias: vi.fn(),
   resetStream: vi.fn(),
   setSessionStatus: vi.fn(),
@@ -26,7 +28,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/widgets/sidebar/Sidebar", () => ({
   Sidebar: (props: ComponentProps<typeof Sidebar>) => {
     mocks.sidebarProps = props;
-    return <div data-testid="sidebar" />;
+    return <div data-testid="sidebar">{props.workspaceError}</div>;
   },
 }));
 
@@ -35,6 +37,8 @@ vi.mock("../hooks/useToggleSessionPinMutation", () => ({
 }));
 vi.mock("../api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../api")>(),
+  listProjects: mocks.listProjects,
+  listSessions: mocks.listSessions,
   deleteSession: (sessionId: string) => mocks.deleteSession(sessionId),
 }));
 vi.mock("@/features/auth", () => ({ useLogout: () => vi.fn(), logoutUser: vi.fn() }));
@@ -80,6 +84,36 @@ describe("SidebarContainer", () => {
     useAppStore.setState(useAppStore.getInitialState());
     mocks.sidebarProps = undefined;
     vi.clearAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("pauses both lists offline and recovers from a delayed Worker registration", async () => {
+    vi.useFakeTimers();
+    const state = useAppStore.getState();
+    state.selectComputer(connectionScope(state.connection), "worker");
+    mocks.listSessions.mockResolvedValue([]);
+    mocks.listProjects.mockRejectedValueOnce(new TypeError("Unavailable")).mockResolvedValue([]);
+    const sidebar = (available: boolean) => (
+      <MemoryRouter>
+        <SidebarContainer computer={{ nodeId: "worker", available } as import("@talos/sdk-core").AppProtocol.NodeInfo} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(sidebar(false), { wrapper: createQueryWrapper() });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(screen.getByRole("alert").textContent).toContain("offline");
+    expect(mocks.listProjects).not.toHaveBeenCalled();
+    expect(mocks.listSessions).not.toHaveBeenCalled();
+
+    rerender(sidebar(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(mocks.listProjects).toHaveBeenCalledExactlyOnceWith("worker");
+    expect(mocks.listSessions).toHaveBeenCalledExactlyOnceWith("worker");
+    expect(screen.getByRole("button", { name: "Retry now" })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mocks.listProjects).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(mocks.listProjects).toHaveBeenCalledTimes(2);
   });
 
   it("keeps sessions visible when their project is missing from the project list", () => {

@@ -8,8 +8,7 @@ import { productComputerRecord } from "./computer-target";
 export type ProductTarget = {
   nodeId?: string | null;
   sessionId?: string | null;
-  /** Only retained project metadata may fall back after an authoritative directory miss. */
-  readOnly?: boolean | "retainedProjects";
+  readOnly?: boolean;
   service?: "files" | "models";
 };
 

@@ -37,6 +37,7 @@ interface UseChatSessionComposerOptions {
   sessionId: string;
   nodeId?: string;
   managedTalo: boolean;
+  observeSession: boolean;
   canSend: boolean;
   stageOfflineAttachments: boolean;
   taloConversation?: boolean;
@@ -53,6 +54,7 @@ export function useChatSessionComposer({
   sessionId,
   nodeId,
   managedTalo,
+  observeSession,
   canSend,
   stageOfflineAttachments,
   taloConversation = false,
@@ -100,7 +102,7 @@ export function useChatSessionComposer({
     ?? currentModel
     ?? "Unknown";
 
-  const automation = { ...useSessionAutomation(sessionId, Boolean(session)), activeTurn: chat.automationTurn };
+  const automation = { ...useSessionAutomation(sessionId, Boolean(session) && observeSession, managedTalo), activeTurn: chat.automationTurn };
   const scope = useProductScope();
   const owner = JSON.stringify([scope, sessionId, session?.nodeId ?? nodeId]);
   const ownerRef = useRef<string | undefined>(owner);

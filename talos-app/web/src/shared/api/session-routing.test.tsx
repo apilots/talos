@@ -105,6 +105,26 @@ it.each([false, true])("opens and refreshes an explicit deep link before metadat
   expect(http.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-talos-computer"))).toEqual(["computer-a", "computer-a"]);
 });
 
+it.each([false, true])("opens a sleeping Talo once without reopening it on reconnect (Desktop=%s)", async desktop => {
+  const { scope, http } = account(desktop);
+  productQueries.setQueryData(managedWorkerKey(scope), {
+    instance: { nodeId: "talo", conversationSessionId: "managed", phase: "sleeping" },
+  });
+  productQueries.setQueryData(sessionDetailKey(scope, "managed", undefined, true), {
+    session: { id: "managed", nodeId: "talo" },
+  });
+  const { result } = renderHook(() => useSessionQuery("managed", true, { includeAgentIdentity: true }), {
+    wrapper: ({ children }) => <QueryClientProvider client={productQueries}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.isFetchedAfterMount).toBe(true));
+  expect(result.current.data?.title).toBe("Session on talo");
+  act(() => productQueries.getQueryCache().onOnline());
+  expect(productQueries.isFetching()).toBe(0);
+  expect(http).toHaveBeenCalledOnce();
+  expect(requestUrl(http.mock.calls[0][0])).toContain("/v1/sessions/managed");
+  expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe("talo");
+});
+
 it.each([false, true])("uses known Talo ownership while a personal Computer is selected (Desktop=%s)", async desktop => {
   const { scope, http } = account(desktop);
   productQueries.setQueryData(managedWorkerKey(scope), { instance: { nodeId: "talo", conversationSessionId: "managed" } });

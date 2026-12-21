@@ -1,5 +1,7 @@
 export const errorResources = {
   en: {
+    workspaceOffline: "Projects and chats are unavailable while this computer is offline.",
+    workspaceLoadFailed: "Unable to load projects and chats.",
     sessionReadConflict: "This session has changed. Try again.",
     sessionUnavailable: "This session is unavailable. Check the computer connection and try again.",
     sessionLoadFailed: "Unable to load this session.",
@@ -15,6 +17,8 @@ export const errorResources = {
     },
   },
   zh: {
+    workspaceOffline: "电脑已离线，暂时无法查看项目和会话。",
+    workspaceLoadFailed: "项目和会话加载失败。",
     sessionReadConflict: "会话已更新，请重试。",
     sessionUnavailable: "会话暂时不可用，请检查电脑连接后重试。",
     sessionLoadFailed: "会话加载失败。",

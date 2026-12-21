@@ -18,6 +18,7 @@ const mocks = {
   compactSession: vi.fn(),
   clearSession: vi.fn(),
   session: undefined as unknown,
+  catalogPending: false,
   catalogError: undefined as Error | undefined,
   sessionError: undefined as Error | undefined,
   sessionHistoryError: undefined as Error | undefined,
@@ -99,8 +100,9 @@ export async function createChatFeatureMock(
       },
     }),
     useModelsQuery: (nodeId?: string, agentId?: string) => ({
+      isPending: mocks.catalogPending,
       error: mocks.catalogError,
-      data: mocks.catalogError ? undefined : mocks.catalog(nodeId, agentId) ?? {
+      data: mocks.catalogPending || mocks.catalogError ? undefined : mocks.catalog(nodeId, agentId) ?? {
         defaultPermissionMode: "fullAccess",
         defaultModelSelection: {
           modelRef: { provider: "mock", id: "model-1" },
@@ -134,7 +136,7 @@ export async function createChatFeatureMock(
     useSessionQuery: (sessionId: string, enabled?: boolean, options?: { includeAgentIdentity?: boolean }) => {
       mocks.sessionQueryEnabled = enabled;
       if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled, options);
-      return { data: mocks.session, error: mocks.sessionError, refetch: mocks.refetchSession };
+      return { data: mocks.session, error: mocks.sessionError, refetch: mocks.refetchSession, isFetchedAfterMount: true };
     },
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),
     useUpdateSessionPermissionModeMutation: () => ({
@@ -178,6 +180,7 @@ export function resetChatSessionPageMocks() {
   };
   mocks.realComposer = false;
   mocks.realSessionQuery = false;
+  mocks.catalogPending = false;
   mocks.catalog.mockReset();
   mocks.catalogError = undefined;
   mocks.mutatePermissionMode.mockReset();

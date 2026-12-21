@@ -1,4 +1,5 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { retrySessionRead } from "../session-read";
 import type {
   ModelSelection,
@@ -48,12 +49,12 @@ export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?:
   });
 }
 
-export function useSessionsQuery() {
+export function useSessionsQuery(available = true) {
   const nodeId = useSelectedComputerId();
   const scope = useProductScope();
   const query = useQuery({
     queryKey: chatKeys.sessions(JSON.stringify([scope, nodeId])),
-    queryFn: () => listSessions(nodeId),
+    queryFn: available && nodeId ? () => listSessions(nodeId) : skipToken,
     refetchInterval: 5_000,
   });
 
@@ -67,18 +68,20 @@ export function useSessionsQuery() {
   };
 }
 
-export function useProjectsQuery(nodeId?: string) {
+export function useProjectsQuery(nodeId?: string, available?: boolean) {
   const selected = useSelectedComputerId();
   const target = nodeId ?? selected;
   const scope = useProductScope();
   return useQuery({
     queryKey: chatKeys.projects(JSON.stringify([scope, target])),
-    queryFn: target ? () => listProjects(target) : skipToken,
+    queryFn: available !== false && target ? () => listProjects(target) : skipToken,
+    // A local Worker may still be registering when its Computer first appears.
+    refetchInterval: query => available && isServiceUnavailable(query.state.error) ? 5_000 : false,
   });
 }
 
-export function useProjectsView(nodeId?: string) {
-  const query = useProjectsQuery(nodeId);
+export function useProjectsView(nodeId?: string, available?: boolean) {
+  const query = useProjectsQuery(nodeId, available);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const setActiveProjectId = useAppStore((state) => state.setActiveProjectId);
   const projects = normalizeProjects(query.data);
@@ -100,7 +103,8 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
       : chatKeys.session(connectionKey, sessionId, computerId),
     queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
     // A bound Agent has no stored Session until the first Turn.
-    ...(includeAgentIdentity && { retry: retrySessionRead }),
+    retry: retrySessionRead,
+    refetchOnReconnect: false,
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
   });

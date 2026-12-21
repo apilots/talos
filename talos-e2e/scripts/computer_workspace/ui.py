@@ -245,6 +245,7 @@ def run(cluster):
         driver.call('a', 'wait', expression='Boolean(document.querySelector("textarea:disabled"))')
         passed('overflow_search_pagination_and_offline_computer_view')
 
+        driver.call('a', 'select', nodeId=remote_id)
         session_api = f'/v1/sessions/{remote_session}'
         history = data(public(cluster, session_api + '/history'))['data']
         cluster.stop(remote['process'])
@@ -252,6 +253,9 @@ def run(cluster):
         for path in (session_api, session_api + '/history'):
             require(public(cluster, path).get('error', {}).get('code') == 'serviceUnavailable',
                     f'Offline read did not report the unavailable Worker: {path}')
+        driver.call('a', 'wait', expression='document.querySelector("aside [role=alert]")?.textContent.includes("Projects and chats are unavailable")')
+        require(driver.call('a', 'evaluate', expression='!document.querySelector("aside [data-sidebar-section]")'),
+                'Offline sidebar showed stale project or chat lists')
         route = f'/sessions/{remote_session}?computerId={remote_id}'
         navigate('a', route)
         driver.call('a', 'wait', expression='Array.from(document.querySelectorAll("main [role=alert]")).some(node=>node.textContent.includes("This session is unavailable."))')
@@ -263,7 +267,8 @@ def run(cluster):
 
         cluster.start_worker('alice-b')
         wait_for(lambda: data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Remote Worker rejoins')
-        driver.click('a', 'Retry now')
+        driver.call('a', 'wait', expression='!document.querySelector("aside [role=alert]") && Boolean(document.querySelector(`aside button[data-selected="true"]`))')
+        driver.click('a', 'Retry now', root='main')
         driver.wait_final('a', 'SECOND_WORKER_OK')
         driver.call('a', 'wait', expression='Boolean(document.querySelector("main textarea:enabled"))')
         require(driver.call('a', 'evaluate', expression='location.pathname + location.search') == route,

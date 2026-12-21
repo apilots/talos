@@ -28,6 +28,27 @@ function deferred<T>() {
   const promise = new Promise<T>((complete) => { resolve = complete; });
   return { promise, resolve };
 }
+it("refreshes managed automation from events without periodic wake requests", async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi.fn().mockResolvedValue({ sessionId: "s1", goal: null, loops: [] });
+    install({ read });
+    const { Wrapper, cache } = wrapper();
+    const { rerender } = renderHook((ready: boolean) => useSessionAutomation("s1", ready, true), {
+      wrapper: Wrapper, initialProps: true,
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(read).toHaveBeenCalledOnce();
+    const key = ["talos", "scope-a", "automation"];
+    await act(async () => { await cache.invalidateQueries({ queryKey: key }); });
+    expect(read).toHaveBeenCalledTimes(2);
+    rerender(false);
+    await act(async () => { await cache.invalidateQueries({ queryKey: key }); });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("reloads the command catalog when the Session changes within the same account", async () => {
   const commandCatalog = vi.fn<TalosWebClient["automation"]["commandCatalog"]>().mockResolvedValue({ data: [] });
   const read = vi.fn<TalosWebClient["automation"]["read"]>().mockImplementation(({ sessionId }) =>

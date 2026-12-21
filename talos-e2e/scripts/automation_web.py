@@ -404,15 +404,15 @@ def run(home):
             lambda: data(http(origin + '/v1/computers/local', token=AUTH_TOKEN))['nodeId'],
             'Administrator-owned local Worker enrollment',
         )
+        wait_for(lambda: data(http(origin + '/v1/computers/' + computer_id, token=AUTH_TOKEN))['available'],
+                 'Local Worker available')
         def projects():
             status, body = http_json_response(origin + '/v1/projects?nodeId=' + computer_id,
                                               token=AUTH_TOKEN, computer_id=computer_id)
-            if status == 503:
-                return None
+            assert status == 200, f"Available Worker project read failed with HTTP {status}"
             return data(body)['projects']
 
-        # The local UUID can be visible before the Worker has registered its product ownership.
-        wait_for(lambda: projects() is not None, 'Worker project access')
+        projects()
         project_directory = home / 'admission-project'
         project_directory.mkdir()
         with urllib.request.urlopen(urllib.request.Request(origin + '/v1/projects',
@@ -422,7 +422,7 @@ def run(home):
             assert response.status == 200
             project = json.load(response)['data']['project']
         listed = projects()
-        assert listed is not None and any(item['project_id'] == project['project_id'] for item in listed), (
+        assert any(item['project_id'] == project['project_id'] for item in listed), (
             'Created project missing from selected Computer list', project.get('nodeId'),
             [item.get('nodeId') for item in listed or []], computer_id)
         with sync_playwright() as playwright:

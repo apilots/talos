@@ -72,7 +72,7 @@ export async function listModels(
 }
 
 export async function listProjects(nodeId: string) {
-  const response = await (await getTalosClient({ nodeId, readOnly: "retainedProjects" })).projects.list({ nodeId });
+  const response = await (await getTalosClient({ nodeId, readOnly: true })).projects.list({ nodeId });
   return response.projects.map(mapProjectView);
 }
 

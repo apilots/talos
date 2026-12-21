@@ -84,6 +84,20 @@ describe("ChatSessionPage automation admission", () => {
     expect(apiMocks.list).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("sends to sleeping Talo before models load (first turn=%s)", async first => {
+    apiMocks.reserved = "sess-1";
+    apiMocks.phase = "sleeping";
+    mocks.session = first ? undefined : { ...mocks.session as object, nodeId: "personal-talo" };
+    mocks.sessionError = first ? sessionMissing() : undefined;
+    mocks.realComposer = true;
+    mocks.catalogPending = true;
+    mocks.draft = "Inspect CI";
+    renderSessionPage();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledOnce());
+    if (first) expect(mocks.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "personal-talo" }));
+  });
+
   it("starts the exact sleeping conversation reserved by Server on a direct link", async () => {
     mocks.session = undefined;
     mocks.sessionError = sessionMissing();
