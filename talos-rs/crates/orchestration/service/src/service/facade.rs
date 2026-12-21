@@ -291,6 +291,7 @@ impl TalosService {
                 .await;
         }
         let _ownership = self.turns.pin_session(session_id)?;
+        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
@@ -732,6 +733,7 @@ impl TalosService {
             .acquire_managed_worker(actor, &session.execution_node_id)
             .await?;
         let _ownership = self.turns.pin_session(session_id)?;
+        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
@@ -744,6 +746,7 @@ impl TalosService {
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
         let (_activity, session) = self.access.load_session(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
+        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)
@@ -763,6 +766,7 @@ impl TalosService {
             .load_session(actor, &identity.session_id)
             .await?;
 
+        drop(_activity);
         self.turns.submit_turn_input(session, request).await
     }
 }

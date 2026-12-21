@@ -10,6 +10,7 @@ impl TalosService {
     ) -> ServiceResult<SessionInfo> {
         let (_activity, session) = self.access.load_session(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
+        drop(_activity);
         let _execution_guard = self
             .execution_gate
             .for_node(&session.execution_node_id)

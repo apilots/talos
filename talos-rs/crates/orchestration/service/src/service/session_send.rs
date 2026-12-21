@@ -35,8 +35,10 @@ impl TalosService {
             }
         }
         let _ownership = self.turns.pin_session(&target.id)?;
-        let _admission = self.nodes.acquire_managed_worker(actor, node).await?;
-        let _guard = self.execution_gate.for_node(node).read_owned().await;
+        let _guard = match self.nodes.acquire_managed_worker(actor, node).await? {
+            Some(guard) => guard,
+            None => self.execution_gate.for_node(node).read_owned().await,
+        };
         let current = self
             .access
             .load_session_binding(actor, &request.session_id)

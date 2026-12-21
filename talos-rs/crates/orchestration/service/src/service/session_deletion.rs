@@ -18,16 +18,14 @@ impl TalosService {
             .sessions
             .execution_node_permanently_removed(&session)
             .await?;
-        let _admission = if removed {
-            None
-        } else {
+        if !removed {
             self.sessions
                 .ensure_execution_product_binding(&session)
                 .await?;
             self.nodes
                 .acquire_managed_worker(actor, &session.execution_node_id)
-                .await?
-        };
+                .await?;
+        }
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self
                 .execution_gate
