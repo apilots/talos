@@ -43,7 +43,11 @@ fn counted_binder() -> (Arc<ResourceCounts>, AgentInvocationResourceBinder) {
 
 #[tokio::test]
 async fn live_approval_holds_the_session_until_cancelled() {
-    let (home, _, _, owner) = library_client(FakeMode::LiveWaiting).await;
+    let (home, _, adapter, owner) = library_client(FakeMode::LiveWaiting).await;
+    let local = adapter
+        .execution()
+        .local_environment(embedded_auth())
+        .unwrap();
     let (_, _, peer) = library_client_in(home.path(), FakeMode::LiveWaiting, None).await;
     let identity = AgentTurnRef::new("session-1", "approval");
     waiting(
@@ -53,6 +57,10 @@ async fn live_approval_holds_the_session_until_cancelled() {
             .unwrap(),
     )
     .await;
+    assert_eq!(
+        local.local_active_session_ids().await.unwrap(),
+        ["session-1"]
+    );
     let interrupt = interrupt_params(identity);
     assert!(peer
         .interrupt(interrupt.clone())
@@ -65,6 +73,7 @@ async fn live_approval_holds_the_session_until_cancelled() {
     );
     let state = execution_state(peer.as_ref()).await;
     assert!(state.active_turn.is_none() && state.handoff_ready);
+    assert!(local.local_active_session_ids().await.unwrap().is_empty());
     waiting(
         peer.start(run_params(AgentTurnRef::new("session-1", "next"), "next"))
             .await
