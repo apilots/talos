@@ -101,6 +101,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   }, [catalogsReady, session?.projectId, session?.nodeId, refetchProjects]);
   const { data: sendPolicy } = useQuery({
     ...sessionMessageSendPolicyOptions(scope, nodeId),
+    ...(isTaloSession && { refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false }),
     enabled: Boolean(nodeId && ready),
   });
   const native = Boolean(session?.modelSelection.agentOptions || modelCatalog?.defaultModelSelection.agentOptions);

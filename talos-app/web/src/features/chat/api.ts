@@ -18,7 +18,6 @@ import { deriveProjectName, isUnboundProject } from "@/shared/types/domain";
 import type { ProjectView } from "@/shared/types/ui";
 
 const ACTIVE_TURN_RUNNING_CODE = AppProtocol.ErrorCode.ActiveTurnRunning;
-const PROJECT_DELETE_CONFLICT_CODE = AppProtocol.ErrorCode.Conflict;
 
 export function isActiveTurnRunningError(error: unknown) {
   return error instanceof TalosApiError && error.code === ACTIVE_TURN_RUNNING_CODE;
@@ -177,14 +176,7 @@ export async function clearSession(sessionId: string) {
 }
 
 export async function deleteProject(projectId: string) {
-  try {
-    await getTalosClient().projects.delete({ project_id: projectId });
-  } catch (error) {
-    if (error instanceof TalosApiError && error.code === PROJECT_DELETE_CONFLICT_CODE) {
-      throw new Error("PROJECT_DELETE_CONFLICT");
-    }
-    throw error;
-  }
+  await getTalosClient().projects.delete({ project_id: projectId });
 }
 
 export async function updateProjectName(projectId: string, name: string) {

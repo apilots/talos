@@ -1,4 +1,5 @@
 import { Pencil, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
 
 interface SidebarProjectActionsMenuProps {
@@ -10,13 +11,14 @@ export function SidebarProjectActionsMenu({
   onRemove,
   onRename,
 }: SidebarProjectActionsMenuProps) {
+  const { t } = useTranslation("sidebar");
   return (
     <div
       className="absolute right-2 top-8 z-40 w-[12.5rem] overflow-hidden rounded-[var(--radius-panel)] border border-border bg-card p-2 shadow-panel"
       data-sidebar-project-menu-root=""
     >
       <ProjectMenuButton icon={<Pencil aria-hidden="true" size={16} />} label="Rename project" onClick={onRename} />
-      <ProjectMenuButton icon={<X aria-hidden="true" size={16} />} label="Remove" onClick={onRemove} />
+      <ProjectMenuButton icon={<X aria-hidden="true" size={16} />} label={t("removeProject")} onClick={onRemove} />
     </div>
   );
 }

@@ -19,6 +19,7 @@ import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useSelectedComputerId, useEnvironmentKey, useProductScope } from "@/features/computers";
 import { normalizeProjects } from "@/shared/store/ui-slice";
+import { isProjectRemovalPending } from "@/shared/types/domain";
 import type { ProjectView } from "@/shared/types/ui";
 
 export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
@@ -52,20 +53,21 @@ export function useSessionsQuery(available = true) {
   };
 }
 
-export function useProjectsQuery(nodeId?: string, available?: boolean) {
+export function useProjectsQuery(nodeId?: string, available?: boolean, view: "selection" | "sidebar" = "selection") {
   const selected = useSelectedComputerId();
   const target = nodeId ?? selected;
   const scope = useProductScope();
   return useQuery({
     queryKey: chatKeys.projects(JSON.stringify([scope, target])),
     queryFn: available !== false && target ? () => listProjects(target) : skipToken,
+    select: projects => view === "sidebar" ? projects : projects.filter(project => !isProjectRemovalPending(project)),
     // A local Worker may still be registering when its Computer first appears.
     refetchInterval: query => available && isServiceUnavailable(query.state.error) ? 5_000 : false,
   });
 }
 
-export function useProjectsView(nodeId?: string, available?: boolean) {
-  const query = useProjectsQuery(nodeId, available);
+export function useProjectsView(nodeId?: string, available?: boolean, view: "selection" | "sidebar" = "selection") {
+  const query = useProjectsQuery(nodeId, available, view);
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const setActiveProjectId = useAppStore((state) => state.setActiveProjectId);
   const projects = normalizeProjects(query.data);

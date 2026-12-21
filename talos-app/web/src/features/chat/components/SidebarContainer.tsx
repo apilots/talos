@@ -39,7 +39,7 @@ export function SidebarContainer({ computer, computerEntry }: { computer?: impor
   const [pendingPinSessionIds, setPendingPinSessionIds] = useState<Set<string>>(() => new Set());
   const deleteProject = useDeleteProjectMutation();
   const updateProjectName = useUpdateProjectNameMutation();
-  const projectsView = useProjectsView(undefined, available);
+  const projectsView = useProjectsView(undefined, available, "sidebar");
   const projects = projectsView.projects;
   const loadError = sessionsQuery.error ?? projectsView.error;
   const workspaceError = !available || loadError ? (
