@@ -23,6 +23,7 @@ pub fn submit_request_timeout(request: &pb::TalosRequest) -> std::time::Duration
                     | Env::ReadProject(_)
                     | Env::ListSessionDisplays(_)
                     | Env::SessionTimeline(_)
+                    | Env::CommandReplay(_)
                     | Env::ListAgentCatalog(_)
                     | Env::ReadAgentDefinition(_)
                     | Env::ListAgentDefinitions(_),

@@ -728,6 +728,7 @@ impl WorkerEnvironment for Manager {
 
     store_method!(session_display(SessionDisplayRequest) -> SessionDisplay);
     store_method!(session_timeline(SessionTimelineRequest) -> SessionTimeline);
+    store_method!(command_replay(CommandReplayRequest) -> CommandReplay);
 
     fn agent_presentation(
         &self,

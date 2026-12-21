@@ -10,11 +10,11 @@ include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
 
 pub use agent_pb::{
     AgentPresentation, AgentPresentationRequest, AgentPresentationResult, CatalogBinding,
-    CatalogEntry, CatalogPage, CatalogQuery, HandoffBatch, HandoffReceipt, ProjectDetails,
-    ProjectDetailsList, ProjectKey, ProjectListQuery, ProjectRename, SessionDisplay,
-    SessionDisplayPage, SessionDisplayQuery, SessionDisplayRequest, SessionDisplayRow,
-    SessionListKey, SessionSettings, SessionStatistics, SessionTimeline, SessionTimelineRequest,
-    TimelineEntry,
+    CatalogEntry, CatalogPage, CatalogQuery, CommandReplay, CommandReplayRequest, HandoffBatch,
+    HandoffReceipt, ProjectDetails, ProjectDetailsList, ProjectKey, ProjectListQuery,
+    ProjectRename, SessionDisplay, SessionDisplayPage, SessionDisplayQuery, SessionDisplayRequest,
+    SessionDisplayRow, SessionListKey, SessionSettings, SessionStatistics, SessionTimeline,
+    SessionTimelineRequest, TimelineEntry,
 };
 mod automation;
 pub use automation::*;

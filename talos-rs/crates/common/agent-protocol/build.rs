@@ -110,6 +110,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "ProjectDetailsList",
                     "SessionDisplayRequest",
                     "SessionDisplay",
+                    "CommandReplayRequest",
+                    "CommandReplay",
                     "SessionTimelineRequest",
                     "SessionTimeline",
                     "TimelineEntry",

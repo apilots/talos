@@ -68,6 +68,20 @@ message TimelineEntry {
   optional uint64 sequence = 6;
   bool terminal = 7;
 }
+message CommandReplayRequest {
+  string session_id = 1;
+  string agent_id = 2;
+  string key = 3;
+  string request_hash = 4;
+  bool turn_input = 5;
+}
+
+message CommandReplay {
+  string request_id = 1;
+  string turn_id = 2;
+  string message_id = 3;
+}
+
 message SessionTimelineRequest {
   string session_id = 1;
   string agent_id = 2;
@@ -208,6 +222,7 @@ message EnvironmentCommand {
     SessionDisplayQuery list_session_displays = 216;
     ProjectListQuery list_project_details = 217;
     CatalogQuery list_agent_catalog = 218;
+    CommandReplayRequest command_replay = 219;
   }
 }
 
@@ -242,5 +257,6 @@ message EnvironmentReply {
     SessionDisplayPage list_session_displays = 216;
     ProjectDetailsList list_project_details = 217;
     CatalogPage list_agent_catalog = 218;
+    CommandReplay command_replay = 219;
   }
 }

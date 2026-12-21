@@ -1,0 +1,180 @@
+//! Resolve product commands against original Worker admissions.
+use super::{database_error, decode, encode, WorkerExecutionStore};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+
+impl WorkerExecutionStore {
+    /// Resolve a product command against the original admission in the current generation.
+    pub async fn command_replay(
+        &self,
+        user: &str,
+        request: agent_protocol::CommandReplayRequest,
+    ) -> TalosResult<agent_protocol::CommandReplay> {
+        use agent_protocol::AgentExecutionCommand;
+        use talos_types::IdempotentCommand;
+
+        if user.is_empty() || request.session_id.is_empty() || request.agent_id.is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
+        if request.key.is_empty() || request.request_hash.is_empty() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Missing command identity.",
+            ));
+        }
+        let _reader = self.session_gate(&request.session_id)?.read_owned().await;
+        let command = if request.turn_input {
+            IdempotentCommand::TurnInput
+        } else {
+            IdempotentCommand::TurnSubmission
+        };
+        let key = encode(&super::ExecutionCommandKey::Product {
+            command,
+            key: &request.key,
+        })?;
+        let (authorized, original): (bool, Option<String>) = sqlx::query_as(
+            "SELECT CASE WHEN s.session_id IS NOT NULL THEN
+                s.retired=0 AND json_extract(s.binding_json,'$.workspace.user_id')=?2
+                AND json_extract(s.binding_json,'$.agent_id')=?3
+             WHEN d.session_id IS NOT NULL THEN d.user_id=?2 AND d.agent_id=?3
+             ELSE 1 END, a.request_json
+             FROM (SELECT ?1 AS session_id) b LEFT JOIN sessions s USING(session_id)
+             LEFT JOIN session_display d USING(session_id)
+             LEFT JOIN turn_admissions a ON a.session_id=s.session_id
+                AND a.generation=s.generation AND a.input_id=?4",
+        )
+        .bind(&request.session_id)
+        .bind(user)
+        .bind(&request.agent_id)
+        .bind(key)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(database_error)?;
+        if !authorized {
+            return Err(TalosError::authorization_denied());
+        }
+        let Some(original) = original else {
+            return Ok(Default::default());
+        };
+        let original = decode::<AgentExecutionCommand>(&original)?;
+        let (identity, input) = match &original {
+            AgentExecutionCommand::Run { params } => (&params.command, &params.input),
+            AgentExecutionCommand::Input { params } => (&params.command, &params.input),
+            AgentExecutionCommand::Compaction { .. } => unreachable!("product command key"),
+        };
+        let identity = identity
+            .as_ref()
+            .filter(|identity| {
+                identity.command == command
+                    && identity.idempotency_key == request.key
+                    && identity.request_hash == request.request_hash
+            })
+            .ok_or_else(|| {
+                TalosError::new(
+            ErrorCode::IdempotencyConflict,
+            "Worker command identity was already admitted with different or unverifiable input.",
+        )
+            })?;
+        Ok(agent_protocol::CommandReplay {
+            request_id: identity.request_id.clone(),
+            turn_id: input.turn_id.clone(),
+            message_id: input.message_id.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::execution::test_fixtures::{checkpoint, command, event, session};
+    use agent_protocol::AgentExecutionCommand;
+    use talos_agent_api::{AgentEventPayload, AgentTurnStarted};
+    #[tokio::test]
+    async fn product_replay_resolves_only_the_original_authorized_command() {
+        use agent_protocol::{AgentCommandIdentity, CommandReplay, CommandReplayRequest};
+        use talos_types::IdempotentCommand;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("execution.sqlite");
+        let store = WorkerExecutionStore::open(&path).await.unwrap();
+        let mut original = command();
+        let AgentExecutionCommand::Input { params } = &mut original else {
+            unreachable!();
+        };
+        params.command = Some(AgentCommandIdentity {
+            command: IdempotentCommand::TurnInput,
+            idempotency_key: "key".into(),
+            request_id: "request".into(),
+            request_hash: "hash".into(),
+        });
+        let request = CommandReplayRequest {
+            session_id: "session".into(),
+            agent_id: "agent".into(),
+            key: "key".into(),
+            request_hash: "hash".into(),
+            turn_input: true,
+        };
+        assert_eq!(
+            store
+                .command_replay("alice", request.clone())
+                .await
+                .unwrap(),
+            CommandReplay::default()
+        );
+        store
+            .admit(
+                &session(),
+                &original,
+                vec![event(
+                    1,
+                    AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+                )],
+                &checkpoint(1),
+            )
+            .await
+            .unwrap();
+        store.pool.close().await;
+        let store = WorkerExecutionStore::open(&path).await.unwrap();
+        assert_eq!(
+            store
+                .command_replay("alice", request.clone())
+                .await
+                .unwrap(),
+            CommandReplay {
+                request_id: "request".into(),
+                turn_id: "turn".into(),
+                message_id: "message".into(),
+            }
+        );
+        assert!(store
+            .command_replay("bob", request.clone())
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+        let mut different = request.clone();
+        different.agent_id = "another".into();
+        assert!(store
+            .command_replay("alice", different)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+        let mut different = request.clone();
+        different.request_hash = "changed".into();
+        assert!(store
+            .command_replay("alice", different)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::IdempotencyConflict));
+        let mut different = request.clone();
+        different.turn_input = false;
+        assert_eq!(
+            store.command_replay("alice", different).await.unwrap(),
+            CommandReplay::default()
+        );
+        sqlx::query("UPDATE turn_admissions SET request_json=json_remove(request_json,'$.params.command.request_hash')")
+        .execute(&store.pool).await.unwrap();
+        assert!(store
+            .command_replay("alice", request)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::IdempotencyConflict));
+    }
+}
