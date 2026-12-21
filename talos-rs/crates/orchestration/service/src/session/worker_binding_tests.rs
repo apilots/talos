@@ -5,7 +5,7 @@ use talos_store::{
     project::{ProjectStore, StorageProjectStore},
     session::DatabaseSessionStore,
 };
-use talos_types::SessionConf;
+use talos_types::{SessionConf, TalosConfig};
 
 #[tokio::test]
 async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes() {

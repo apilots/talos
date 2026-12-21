@@ -78,7 +78,7 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
         std::io::Error::other("original transport failure"),
     );
     let coordinator = Arc::new(TestAgentCoordinator {});
-    let (service, store) = test_application_with_coordinator(
+    let (service, _store) = test_application_with_coordinator(
         TestAgentExecution::fixture(TestAgentExecutionMode::Compaction {
             usage: TokenUsage::default(),
             error: Some(original.clone()),

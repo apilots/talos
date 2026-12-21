@@ -394,8 +394,7 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     )
     .await
     .unwrap();
-    assert!(driver
-        .event_service
+    assert!(event_service
         .pending_worker_settlements(&child.session_id)
         .await
         .unwrap()
@@ -421,8 +420,7 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         .await
         .unwrap();
     assert_eq!(
-        driver
-            .event_service
+        event_service
             .delivery_cursor(&child.session_id)
             .await
             .unwrap()
