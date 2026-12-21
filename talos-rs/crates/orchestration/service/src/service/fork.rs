@@ -34,7 +34,7 @@ impl TalosService {
             .for_node(&format!("fork:{id}"))
             .write_owned()
             .await;
-        let child_exists = self.sessions.load_record(&id).await?.is_some();
+        let child_exists = self.sessions.load_binding(&id).await?.is_some();
         let binding_id = if child_exists {
             &id
         } else {
@@ -55,6 +55,10 @@ impl TalosService {
             .await?;
         self.connect_selected_computer(actor, &binding.execution_node_id)
             .await?;
+        let admission = self
+            .nodes
+            .acquire_managed_worker(actor, &binding.execution_node_id)
+            .await?;
         let binding = self.sessions.resolve_settings(binding).await?;
         let _child = self.turns.pin_session(&id)?;
         let (child, cutoff) = self
@@ -68,6 +72,7 @@ impl TalosService {
             )
             .await?;
         self.turns.project_fork_history(&child, cutoff).await?;
+        drop(admission);
         self.get_session(actor, &id).await
     }
 }

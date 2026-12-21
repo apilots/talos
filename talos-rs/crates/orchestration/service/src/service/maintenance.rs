@@ -19,7 +19,9 @@ impl TalosService {
         self.sessions.ensure_execution_supported(session_id).await?;
         self.turns.refresh_worker_state(&session).await?;
         self.turns.settle_pending_if_idle(session_id).await?;
-        self.get_session(actor, session_id).await
+        let refreshed = self.sessions.resolve_settings(session).await?;
+        self.session_for_client(actor, self.sessions.session_info(&refreshed).await?)
+            .await
     }
 
     /// Exclude local admissions before wake, then verify idleness on the owning Worker.
