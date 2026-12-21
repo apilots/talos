@@ -90,6 +90,11 @@ pub struct EmbeddedServerClient {
 }
 
 impl EmbeddedServerClient {
+    /// Local status must work while a separate Server owns the execution namespace.
+    pub async fn local_session_count(&self) -> TalosResult<usize> {
+        self.runtime.service.local_session_count(&self.actor).await
+    }
+
     pub async fn from_runtime(runtime: TalosApplicationRuntime) -> TalosResult<Self> {
         let auth_enabled = runtime.config.gateway.auth;
         Self::from_runtime_with_actor(

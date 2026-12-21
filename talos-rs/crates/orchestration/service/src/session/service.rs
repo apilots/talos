@@ -41,6 +41,18 @@ pub(crate) struct SessionService {
 }
 
 impl SessionService {
+    pub(crate) async fn local_session_count(&self, owner: &str) -> TalosResult<usize> {
+        self.session_store
+            .count_session_records(&SessionQuery {
+                user_id: Some(owner.into()),
+                execution_node_id: Some("embedded".into()),
+                tree_scope: SessionTreeScope::Primary,
+                exclude_read_only: true,
+                ..SessionQuery::default()
+            })
+            .await
+    }
+
     pub(crate) async fn reject_active_local_turns(&self, owner: &str) -> TalosResult<()> {
         let worker = self
             .coordinator

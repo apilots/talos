@@ -350,12 +350,10 @@ async fn execute_status_command(
     client: Arc<Mutex<EmbeddedServerClient>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Status only needs the primary Session count, even when Server owns the Worker.
-    let profile =
-        talos_sdk::GatewayClient::read_profile(&mut *client.lock().await, Default::default())
-            .await?;
+    let session_count = client.lock().await.local_session_count().await?;
     let models = client.list_models(Default::default()).await?.models;
     println!("Status: Talos runtime accessible");
-    println!("Active sessions: {}", profile.session_count);
+    println!("Active sessions: {session_count}");
     println!("Available models: {}", models.len());
     Ok(())
 }

@@ -278,6 +278,10 @@ impl TalosService {
             .await
     }
 
+    pub async fn local_session_count(&self, actor: &Actor) -> ServiceResult<usize> {
+        self.sessions.local_session_count(&actor.user_id).await
+    }
+
     pub async fn list_sessions(
         &self,
         actor: &Actor,
