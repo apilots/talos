@@ -200,3 +200,38 @@ async fn server_startup_without_embedded_worker_retires_empty_file_catalog() {
         assert_eq!(tables, expected);
     }
 }
+
+#[tokio::test]
+async fn shared_home_preserves_worker_facts_in_either_startup_order() {
+    let migrations =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+    for worker_first in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = TalosPaths::from_home(temp.path().to_owned());
+        fs::create_dir_all(&paths.data_dir).unwrap();
+        let path = &paths.sqlite_db;
+        let storage = SqliteStorage::new(path.to_str().unwrap()).await.unwrap();
+        if !worker_first {
+            talos_store::migration::run_migrations(storage.pool(), &migrations)
+                .await
+                .unwrap();
+        }
+        prepare_execution_database(path).await.unwrap();
+        sqlx::query("INSERT INTO execution_sessions(session_id,binding_json) VALUES('local','{}')")
+            .execute(storage.pool())
+            .await
+            .unwrap();
+        talos_store::migration::run_migrations(storage.pool(), &migrations)
+            .await
+            .unwrap();
+        prepare_execution_database(path).await.unwrap();
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM sessions), (SELECT COUNT(*) FROM execution_sessions)",
+        )
+        .fetch_one(storage.pool())
+        .await
+        .unwrap();
+        assert_eq!(counts, (0, 1));
+        assert!(!paths.data_dir.join("worker/execution.sqlite").exists());
+    }
+}
