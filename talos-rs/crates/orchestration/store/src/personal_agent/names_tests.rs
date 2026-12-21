@@ -184,3 +184,46 @@ async fn inventory_cannot_take_another_computers_committed_or_pending_name() {
         assert!(error.is_code(ErrorCode::Conflict));
     }
 }
+
+#[tokio::test]
+async fn multiple_pending_names_preserve_the_observed_binding_and_recover_independently() {
+    let (_, store) = setup().await;
+    let original = agent("node-a", "agent-a");
+    let other = agent("node-b", "agent-b");
+    store
+        .save_binding(&original, &definition(&original, "Old", 1))
+        .await
+        .unwrap();
+    for name in ["First", "Second"] {
+        store.reserve_name(&original, name).await.unwrap();
+    }
+    for name in ["Old", "First", "Second"] {
+        assert!(store
+            .reserve_name(&other, name)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+    }
+    let catalog = store
+        .query_catalog(AgentCatalogParams {
+            agent_id: None,
+            scope: crate::node::NodeListScope::All,
+            node_id: None,
+            local_alias: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(catalog.len(), 1);
+    store.release_name(&original, "First").await.unwrap();
+    store.reserve_name(&other, "First").await.unwrap();
+    store
+        .save_binding(&original, &definition(&original, "Second", 2))
+        .await
+        .unwrap();
+    store.reserve_name(&other, "Old").await.unwrap();
+    assert!(store
+        .reserve_name(&other, "Second")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+}

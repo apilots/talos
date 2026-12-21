@@ -17,21 +17,17 @@ impl StorageAgentMetadataStore {
     ) -> TalosResult<()> {
         let conflicting = transaction
             .query(
-                "WITH target AS (SELECT node_id, owner_user_id FROM agent_nodes WHERE node_id=?),
+                "WITH target AS (SELECT node_id, owner_user_id FROM agent_nodes WHERE node_id=? AND revoked=0),
                       domain AS (
                           SELECT n.node_id FROM agent_nodes n CROSS JOIN target t
-                          WHERE n.node_id=t.node_id OR n.owner_user_id=t.owner_user_id
+                          WHERE n.revoked=0 AND (n.node_id=t.node_id OR n.owner_user_id=t.owner_user_id)
                       )
                  SELECT 1 AS occupied
                  FROM agent_bindings a JOIN domain d ON d.node_id=a.node_id
                  WHERE a.retired=0 AND a.system=0 AND a.name_key=lower(?)
                    AND NOT (a.node_id=? AND a.agent_id=?)
-                 UNION ALL
-                 SELECT 1 AS occupied
-                 FROM agent_name_reservations r JOIN domain d ON d.node_id=r.node_id
-                 WHERE r.name_key=lower(?) AND NOT (r.node_id=? AND r.agent_id=?)
                  LIMIT 1",
-                &[node_id, name, node_id, agent_id, name, node_id, agent_id],
+                &[node_id, name, node_id, agent_id],
             )
             .await?;
         if !conflicting.is_empty() {
@@ -63,23 +59,28 @@ impl StorageAgentMetadataStore {
         }
         let inserted = transaction
             .execute(
-                "INSERT INTO agent_name_reservations(name_key,node_id,agent_id,lease_token_hash)
-                 VALUES(lower(?),?,?,(SELECT lease_token_hash FROM agent_nodes WHERE node_id=?))
-                 ON CONFLICT(name_key,node_id,agent_id) DO NOTHING",
+                "INSERT INTO agent_bindings(name_key,node_id,agent_id,system,retired,created_at,pending,lease_token_hash)
+                 SELECT lower(?),?,?,0,0,0,1,lease_token_hash FROM agent_nodes WHERE node_id=? AND revoked=0
+                 ON CONFLICT(node_id,agent_id,name_key) WHERE pending=1 DO NOTHING",
                 &[name, &target.node_id, &target.agent_id, &target.node_id],
             )
             .await?;
         let claim = if inserted == 1 {
             AgentNameClaim::New
         } else {
-            transaction
+            let updated = transaction
                 .execute(
-                    "UPDATE agent_name_reservations
+                    "UPDATE agent_bindings
                      SET lease_token_hash=(SELECT lease_token_hash FROM agent_nodes WHERE node_id=?)
-                     WHERE name_key=lower(?) AND node_id=? AND agent_id=?",
+                     WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?
+                       AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.node_id=agent_bindings.node_id AND n.revoked=0)",
                     &[&target.node_id, name, &target.node_id, &target.agent_id],
                 )
                 .await?;
+            if updated != 1 {
+                transaction.rollback().await?;
+                return Err(TalosError::authorization_denied());
+            }
             AgentNameClaim::Existing
         };
         transaction.commit().await?;
@@ -91,8 +92,8 @@ impl StorageAgentMetadataStore {
     pub async fn release_name(&self, target: &AgentRef, name: &str) -> TalosResult<()> {
         self.storage
             .execute(
-                "DELETE FROM agent_name_reservations
-                 WHERE name_key=lower(?) AND node_id=? AND agent_id=?",
+                "DELETE FROM agent_bindings
+                 WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?",
                 &[name.trim(), &target.node_id, &target.agent_id],
             )
             .await?;
@@ -108,14 +109,14 @@ impl StorageAgentMetadataStore {
     ) -> TalosResult<()> {
         transaction
             .execute(
-                "DELETE FROM agent_name_reservations AS r WHERE r.node_id=? AND (
+                "DELETE FROM agent_bindings AS r WHERE r.pending=1 AND r.node_id=? AND (
                      EXISTS (
                          SELECT 1 FROM agent_nodes n WHERE n.node_id=r.node_id
                            AND (n.mode='embedded' OR n.lease_token_hash IS NOT r.lease_token_hash)
                      ) OR EXISTS (
                          SELECT 1 FROM agent_bindings a
                          WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id
-                           AND a.retired=0 AND a.system=0 AND a.name_key=r.name_key
+                           AND a.pending=0 AND a.retired=0 AND a.system=0 AND a.name_key=r.name_key
                      )
                  )",
                 &[node_id],
@@ -133,9 +134,9 @@ impl StorageAgentMetadataStore {
     ) -> TalosResult<()> {
         transaction
             .execute(
-                "DELETE FROM agent_name_reservations
-                 WHERE name_key=lower(?) AND node_id=? AND agent_id=?",
-                &[name, &target.node_id, &target.agent_id],
+                "DELETE FROM agent_bindings
+                 WHERE pending=1 AND name_key=lower(?) AND node_id=? AND agent_id=?",
+                &[name.trim(), &target.node_id, &target.agent_id],
             )
             .await?;
         Ok(())

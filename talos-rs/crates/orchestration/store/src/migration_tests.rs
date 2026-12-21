@@ -752,12 +752,15 @@ async fn agent_bindings_keep_claims_and_conversations_without_definition_details
     for _ in 0..2 {
         run_migrations(pool, &test_migrations_dir()).await.unwrap();
     }
-    let binding: (String,String,String) = sqlx::query_as("SELECT a.name_key,a.conversation_session_id,r.name_key FROM agent_bindings a CROSS JOIN agent_name_reservations r").fetch_one(pool).await.unwrap();
+    let binding: (String,String,String) = sqlx::query_as("SELECT a.name_key,a.conversation_session_id,r.name_key FROM agent_bindings a CROSS JOIN agent_bindings r WHERE a.pending=0 AND r.pending=1").fetch_one(pool).await.unwrap();
     assert_eq!(
         binding,
         ("reviewer".into(), "fixed".into(), "planner".into())
     );
     assert!(table_columns(pool, "agent_definition_observations")
+        .await
+        .is_empty());
+    assert!(table_columns(pool, "agent_name_reservations")
         .await
         .is_empty());
     let columns = table_columns(pool, "agent_bindings").await;

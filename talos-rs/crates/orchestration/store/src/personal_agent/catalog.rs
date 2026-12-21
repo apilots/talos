@@ -37,7 +37,7 @@ impl StorageAgentMetadataStore {
         let rows=self.storage.query(
             "SELECT a.node_id,a.agent_id,a.conversation_session_id,a.created_at*1000 AS created_ms
              FROM agent_bindings a JOIN agent_nodes n ON n.node_id=a.node_id
-             WHERE a.retired=0 AND a.system=0
+             WHERE a.pending=0 AND a.retired=0 AND a.system=0 AND n.revoked=0
                AND (?='' OR a.agent_id=?)
                AND (? OR n.owner_user_id=? OR (? AND n.mode='embedded'))
                AND (?='' OR a.node_id=?)

@@ -192,7 +192,7 @@ impl SessionStore for DatabaseSessionStore {
     async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(
-                "SELECT 1 FROM agent_bindings WHERE node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
+                "SELECT 1 FROM agent_bindings WHERE pending=0 AND node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
                 &[&record.execution_node_id, &record.agent_id, &record.id],
             )
             .await

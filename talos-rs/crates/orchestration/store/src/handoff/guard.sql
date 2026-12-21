@@ -32,5 +32,5 @@ BEGIN
  DELETE FROM pending_handoffs WHERE owner=NEW.owner_user_id AND node=NEW.node_id AND kind='agent';
 END;
 CREATE TRIGGER IF NOT EXISTS protect_pending_agent BEFORE DELETE ON agent_bindings
-WHEN EXISTS(SELECT 1 FROM pending_handoffs WHERE node=OLD.node_id AND resource=OLD.agent_id AND kind='agent')
+WHEN OLD.pending=0 AND EXISTS(SELECT 1 FROM pending_handoffs WHERE node=OLD.node_id AND resource=OLD.agent_id AND kind='agent')
 BEGIN SELECT RAISE(ABORT,'Agent handoff pending'); END;
