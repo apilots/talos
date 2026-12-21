@@ -40,6 +40,21 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
         .fetch_one(&mut *transaction)
         .await
         .map_err(apply_migration_error)?;
+    // A standalone Worker can initialize the current catalog before the first
+    // product migration. Preserve remote locations across the immutable scripts
+    // that first create the older local-only schema and then replace it.
+    let worker_first = !applied && migrator.iter().any(|m| m.version == cutover)
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='execution_sessions')
+             AND EXISTS(SELECT 1 FROM pragma_table_info('files') WHERE name='storage_peer_id')",
+        ).fetch_one(&mut *transaction).await.map_err(apply_migration_error)?
+        && (!ledger || !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=202607220001)",
+        ).fetch_one(&mut *transaction).await.map_err(apply_migration_error)?);
+    if worker_first {
+        sqlx::Executor::execute(&mut *transaction, STAGE_FILES)
+            .await.map_err(apply_migration_error)?;
+    }
     migrator.run_direct(&mut *transaction).await.map_err(|error| {
         let reason = error.to_string();
         if reason.contains("legacy archive requires repair") {
@@ -52,6 +67,10 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
             apply_migration_error(error)
         }
     })?;
+    if worker_first {
+        sqlx::Executor::execute(&mut *transaction, RESTORE_FILES)
+            .await.map_err(apply_migration_error)?;
+    }
     if migrator.iter().any(|m| m.version == cutover) {
         crate::handoff::resume(&mut transaction).await?;
         if !applied {
@@ -95,26 +114,70 @@ async fn retire_empty_tables(db: &mut sqlx::SqliteConnection) -> TalosResult<()>
     Ok(())
 }
 
+const STAGE_FILES: &str = "CREATE TEMP TABLE worker_files AS SELECT * FROM files;
+            CREATE TEMP TABLE worker_tags AS SELECT * FROM file_tags;
+            DROP TABLE file_tags; DROP TABLE files;";
+
+const RESTORE_FILES: &str = "INSERT INTO files SELECT file_id,owner_user_id,project_id,
+            storage_id,object_key,storage_peer_id,original_filename,mime_type,size_bytes,
+            status,metadata_json,created_at,updated_at FROM worker_files;
+            INSERT INTO file_tags SELECT * FROM worker_tags;
+            DROP TABLE temp.worker_tags; DROP TABLE temp.worker_files;";
+
+/// Upgrade a v1 Worker or a previously re-enabled local-only catalog in place.
+pub async fn ensure_worker_file_catalog(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> TalosResult<()> {
+    let local_only: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='files')
+         AND NOT EXISTS(SELECT 1 FROM pragma_table_info('files') WHERE name='storage_peer_id')",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(apply_migration_error)?;
+    if local_only {
+        sqlx::query("ALTER TABLE files ADD COLUMN storage_peer_id TEXT")
+            .execute(&mut **tx)
+            .await
+            .map_err(apply_migration_error)?;
+        sqlx::Executor::execute(&mut **tx, STAGE_FILES)
+            .await
+            .map_err(apply_migration_error)?;
+    }
+    sqlx::Executor::execute(
+        &mut **tx,
+        include_str!("../../../../../conf/migrations/worker_files.sql"),
+    )
+    .await
+    .map_err(apply_migration_error)?;
+    if local_only {
+        sqlx::Executor::execute(&mut **tx, RESTORE_FILES)
+            .await
+            .map_err(apply_migration_error)?;
+    }
+    Ok(())
+}
+
 /// Reconcile the co-located file schema before assembling a product runtime.
 /// A local catalog shares the product write lock for Project retirement.
 pub async fn configure_local_file_catalog(pool: &SqlitePool, enabled: bool) -> TalosResult<()> {
     let mut tx = pool.begin().await.map_err(apply_migration_error)?;
-    let exists: bool = sqlx::query_scalar(
+    if enabled {
+        ensure_worker_file_catalog(&mut tx).await?;
+    } else if sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='files')",
     )
     .fetch_one(&mut *tx)
     .await
-    .map_err(apply_migration_error)?;
-    if enabled && !exists {
-        sqlx::raw_sql(include_str!("file/migrations/sqlite/0001_catalog.sql"))
-            .execute(&mut *tx)
-            .await
-            .map_err(apply_migration_error)?;
-    } else if !enabled && exists {
-        let populated: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM files)")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(apply_migration_error)?;
+    .map_err(apply_migration_error)?
+    {
+        let populated: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM files)
+            OR EXISTS(SELECT 1 FROM sqlite_master WHERE name='execution_sessions')",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(apply_migration_error)?;
         if !populated {
             sqlx::raw_sql("DROP TABLE file_tags; DROP TABLE files")
                 .execute(&mut *tx)

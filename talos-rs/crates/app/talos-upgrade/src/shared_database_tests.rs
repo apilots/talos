@@ -280,3 +280,99 @@ async fn cleanup_retains_source_deletions_that_are_not_reflected_in_the_committe
         .is_code(ErrorCode::Conflict));
     assert!(source.exists());
 }
+
+async fn legacy_files(target: &Path) -> std::path::PathBuf {
+    let path = target.with_file_name("worker-files.sqlite");
+    let mut db = connection(&path).await;
+    sqlx::raw_sql(concat!(
+        include_str!("shared_database/fixtures/0001_catalog.sql"),
+        "INSERT INTO files VALUES ('doc','user','project','local','body','doc.txt','text/plain',4,'ready','{}',1,2);
+         INSERT INTO file_tags VALUES ('doc','blue'),('doc','red');"
+    )).execute(&mut db).await.unwrap();
+    db.close().await.unwrap();
+    path
+}
+
+#[tokio::test]
+async fn standalone_catalog_joins_new_or_existing_execution_without_moving_objects() {
+    for schema in [
+        None,
+        Some(""),
+        Some(include_str!("shared_database/fixtures/0001_catalog.sql")),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let target = home.path().join("talos.db");
+        if let Some(schema) = schema {
+            prepare_execution_database(&target).await.unwrap();
+            let mut db = connection(&target).await;
+            sqlx::raw_sql("DROP TABLE file_tags; DROP TABLE files;")
+                .execute(&mut db)
+                .await
+                .unwrap();
+            if !schema.is_empty() {
+                sqlx::raw_sql(schema).execute(&mut db).await.unwrap();
+            }
+            db.close().await.unwrap();
+        }
+        let source = legacy_files(&target).await;
+        let object = home.path().join("body");
+        std::fs::write(&object, "data").unwrap();
+        for _ in 0..2 {
+            prepare_execution_database(&target).await.unwrap();
+        }
+        assert!(!source.exists());
+        assert_eq!(std::fs::read_to_string(object).unwrap(), "data");
+        let mut db = connection(&target).await;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT object_key,tag FROM files JOIN file_tags USING(file_id)
+             WHERE project_id='project' AND storage_peer_id IS NULL ORDER BY tag",
+        )
+        .fetch_all(&mut db)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("body".into(), "blue".into()),
+                ("body".into(), "red".into())
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn committed_catalog_import_restarts_only_for_identical_metadata_and_tags() {
+    let home = tempfile::tempdir().unwrap();
+    let target = home.path().join("talos.db");
+    prepare_execution_database(&target).await.unwrap();
+    let source = legacy_files(&target).await;
+    let mut db = connection(&target).await;
+    sqlx::query("ATTACH DATABASE ? AS prior")
+        .bind(source.to_str().unwrap())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    files::copy(&mut db).await.unwrap();
+    db.close().await.unwrap();
+    for change in [
+        "UPDATE files SET original_filename='changed'",
+        "UPDATE files SET original_filename='doc.txt'; DELETE FROM file_tags WHERE tag='red'",
+    ] {
+        let mut db = connection(&target).await;
+        sqlx::raw_sql(change).execute(&mut db).await.unwrap();
+        db.close().await.unwrap();
+        assert!(prepare_execution_database(&target)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::Conflict));
+        assert!(source.exists());
+    }
+    let mut db = connection(&target).await;
+    sqlx::query("INSERT INTO file_tags VALUES('doc','red')")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    prepare_execution_database(&target).await.unwrap();
+    assert!(!source.exists());
+}

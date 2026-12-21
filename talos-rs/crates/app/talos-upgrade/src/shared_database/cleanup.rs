@@ -11,7 +11,7 @@ pub(super) struct LegacyExecution {
 }
 
 impl LegacyExecution {
-    pub fn acquire(target: &Path) -> TalosResult<Option<Self>> {
+    pub fn acquire(target: &Path, catalog: &Path) -> TalosResult<Option<Self>> {
         let directory = target.with_file_name("worker");
         let source = directory.join("execution.sqlite");
         let paths = [
@@ -19,7 +19,7 @@ impl LegacyExecution {
             directory.join("execution.lock"),
             source.with_added_extension("worktrees.lock"),
         ];
-        let mut found = false;
+        let mut found = exists(catalog)?;
         for path in paths.iter().chain(source_files(&source).iter()) {
             if exists(path)? {
                 found = true;
@@ -91,22 +91,9 @@ impl LegacyExecution {
                     ));
                 }
             }
-            let (busy, _, _): (i64, i64, i64) =
-                sqlx::query_as("PRAGMA prior.wal_checkpoint(TRUNCATE)")
-                    .fetch_one(&mut *db)
-                    .await
-                    .map_err(database_error)?;
-            if busy != 0 {
-                return Err(held());
-            }
-            sqlx::query("DETACH DATABASE prior")
-                .execute(&mut *db)
-                .await
-                .map_err(database_error)?;
+            detach_checkpointed(db).await?;
         }
-        for path in source_files(&self.source) {
-            remove_file(&path).await?;
-        }
+        remove_source(&self.source).await?;
         self.remove_locks().await
     }
 
@@ -119,7 +106,29 @@ impl LegacyExecution {
     }
 }
 
-fn source_files(source: &Path) -> [PathBuf; 3] {
+pub(super) async fn detach_checkpointed(db: &mut SqliteConnection) -> TalosResult<()> {
+    let (busy, _, _): (i64, i64, i64) = sqlx::query_as("PRAGMA prior.wal_checkpoint(TRUNCATE)")
+        .fetch_one(&mut *db)
+        .await
+        .map_err(database_error)?;
+    if busy != 0 {
+        return Err(held());
+    }
+    sqlx::query("DETACH DATABASE prior")
+        .execute(&mut *db)
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
+pub(super) async fn remove_source(source: &Path) -> TalosResult<()> {
+    for path in source_files(source) {
+        remove_file(&path).await?;
+    }
+    Ok(())
+}
+
+pub(super) fn source_files(source: &Path) -> [PathBuf; 3] {
     [
         auxiliary(source, "-wal"),
         auxiliary(source, "-shm"),
@@ -132,7 +141,7 @@ fn auxiliary(source: &Path, suffix: &str) -> PathBuf {
     path.push(suffix);
     path.into()
 }
-fn exists(path: &Path) -> TalosResult<bool> {
+pub(super) fn exists(path: &Path) -> TalosResult<bool> {
     path.try_exists()
         .map_err(|error| TalosError::internal_with_source("Inspect legacy Worker storage.", error))
 }

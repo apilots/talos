@@ -87,8 +87,8 @@ async fn startup_runs_versioned_product_tasks_in_real_migration_order() {
 
 #[tokio::test]
 async fn desktop_upgrade_preserves_local_files_for_embedded_worker() {
+    use talos_agent_store::file::{DatabaseFileStore, FileOwnerKey, FileStore};
     use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
-    use talos_store::file::{DatabaseFileStore, FileOwnerKey, FileStore};
 
     let temp = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(temp.path().to_path_buf());
@@ -217,6 +217,14 @@ async fn shared_home_preserves_worker_facts_in_either_startup_order() {
                 .unwrap();
         }
         prepare_execution_database(path).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO files VALUES('remote','owner',NULL,NULL,NULL,'peer',
+            'photo','image/png',9,'ready','{}',1,1);
+            INSERT INTO file_tags VALUES('remote','retained');",
+        )
+        .execute(storage.pool())
+        .await
+        .unwrap();
         sqlx::query("INSERT INTO execution_sessions(session_id,binding_json) VALUES('local','{}')")
             .execute(storage.pool())
             .await
@@ -232,6 +240,12 @@ async fn shared_home_preserves_worker_facts_in_either_startup_order() {
         .await
         .unwrap();
         assert_eq!(counts, (0, 1));
+        let remote: (String, String) =
+            sqlx::query_as("SELECT storage_peer_id,tag FROM files JOIN file_tags USING(file_id)")
+                .fetch_one(storage.pool())
+                .await
+                .unwrap();
+        assert_eq!(remote, ("peer".into(), "retained".into()));
         assert!(!paths.data_dir.join("worker/execution.sqlite").exists());
     }
 }

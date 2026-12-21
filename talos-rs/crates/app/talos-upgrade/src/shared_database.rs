@@ -8,6 +8,7 @@ use std::path::Path;
 use talos_agent_store::EXECUTION_SCHEMA;
 use talos_error::{TalosError, TalosResult};
 mod cleanup;
+mod files;
 
 pub(super) const TABLES: &[&str] = &[
     "execution_sessions",
@@ -46,7 +47,8 @@ pub(super) fn legacy_table(table: &str) -> &str {
 }
 
 pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
-    let legacy = cleanup::LegacyExecution::acquire(path)?;
+    let catalog = path.with_file_name("worker-files.sqlite");
+    let legacy = cleanup::LegacyExecution::acquire(path, &catalog)?;
     let mut db = SqliteConnection::connect_with(
         &SqliteConnectOptions::new()
             .filename(path)
@@ -71,11 +73,9 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
         // Only phase 2 proves that the source was copied before a crash.
         2 => (),
         1 => {
-            if let Some(legacy) = legacy {
+            if let Some(legacy) = &legacy {
                 legacy.ensure_no_source()?;
-                legacy.remove_locks().await?;
             }
-            return Ok(());
         }
         _ => {
             return Err(TalosError::new(
@@ -84,13 +84,16 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
             ))
         }
     }
+    files::upgrade(&mut db, &catalog).await?;
     if let Some(legacy) = legacy {
         legacy.verify_and_remove(&mut db).await?;
     }
-    sqlx::query("PRAGMA user_version=1")
-        .execute(&mut db)
-        .await
-        .map_err(database_error)?;
+    if version != 1 {
+        sqlx::query("PRAGMA user_version=1")
+            .execute(&mut db)
+            .await
+            .map_err(database_error)?;
+    }
     db.close().await.map_err(database_error)
 }
 
