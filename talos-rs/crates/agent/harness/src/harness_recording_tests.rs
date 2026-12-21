@@ -222,19 +222,22 @@ async fn worker_schedules_title_after_commit_without_a_server_request() {
     let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
     let ready = Arc::new(tokio::sync::Notify::new());
     let signal = ready.clone();
-    let harness = harness.with_services(crate::AgentHarnessServices {
-        generate_title: Some(Arc::new(move |params| {
-            let store = store.clone();
-            let signal = signal.clone();
-            Box::pin(async move {
-                assert_eq!(params.identity.turn_id, "turn-title");
-                assert!(store.settlement(&params.identity).await?.is_some());
-                signal.notify_one();
-                Ok(None)
-            })
-        })),
-        ..Default::default()
-    });
+    drop(harness);
+    let harness = Harness::new("agent-1".into(), provider.clone(), store.clone()).with_services(
+        crate::AgentHarnessServices {
+            generate_title: Some(Arc::new(move |params| {
+                let store = store.clone();
+                let signal = signal.clone();
+                Box::pin(async move {
+                    assert_eq!(params.identity.turn_id, "turn-title");
+                    assert!(store.settlement(&params.identity).await?.is_some());
+                    signal.notify_one();
+                    Ok(None)
+                })
+            })),
+            ..Default::default()
+        },
+    );
     let params = run_params(
         AgentTurnRef::new("session-1", "turn-title"),
         "message-title",
