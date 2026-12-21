@@ -36,12 +36,27 @@ function useWebHostComputerId() {
   }).data ?? undefined;
 }
 
+function useDirectoryPolling(queryKey: readonly unknown[]) {
+  const client = useQueryClient();
+  return {
+    queryKey,
+    refetchInterval: 5_000,
+    retryDelay: 0,
+    // Only absorb a missed refresh. Initial reads (including placeholders)
+    // and recovery from a failed read keep their single-request timeout.
+    retry: (failures: number, error: unknown) =>
+      failures === 0 && error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.Timeout &&
+      client.getQueryState(queryKey)?.status === "success",
+  };
+}
+
 export function useComputerList(query = "") {
   const scope = useProductScope();
   const queryClient = useQueryClient();
   const managedNodeId = queryClient.getQueryData<AppProtocol.ManagedWorkerResponse>(managedWorkerKey(scope))?.instance?.nodeId;
   const list = useInfiniteQuery({
-    queryKey: ["talos", scope, "computers", query], initialPageParam: null as string | null,
+    ...useDirectoryPolling(["talos", scope, "computers", query]),
+    initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) => {
       const server = await getTalosClient({ service: "server" });
       return withManagementTimeout((signal) => server.computers.list({ query: query || null, cursor: pageParam, limit: 20 }, signal));
@@ -61,7 +76,7 @@ export function useComputerList(query = "") {
         ),
       };
     },
-    getNextPageParam: (page) => page.nextCursor ?? undefined, refetchInterval: 5_000, retry: false,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
   // Directory observations are memory-only and unusable after a failed read.
   return { ...list, data: list.error ? undefined : list.data };
@@ -84,12 +99,13 @@ function isDirectoryMiss(error: unknown) {
 export function useComputer(nodeId: string | undefined, listedNode?: AppProtocol.NodeInfo) {
   const scope = useProductScope();
   const listed = listedNode?.nodeId === nodeId ? listedNode : undefined;
-  const query = useQuery<AppProtocol.NodeInfo>({ queryKey: ["talos", scope, "computer", nodeId],
+  const query = useQuery<AppProtocol.NodeInfo>({
+    ...useDirectoryPolling(["talos", scope, "computer", nodeId]),
     placeholderData: listed,
     queryFn: async () => {
       const server = await getTalosClient({ service: "server" });
       return withManagementTimeout((signal) => server.computers.read({ nodeId: nodeId! }, signal));
-    }, enabled: Boolean(nodeId), refetchInterval: 5_000, retry: false });
+    }, enabled: Boolean(nodeId) });
   // Placeholders only bridge the initial read; failures withdraw cached detail.
   return { ...query, data: query.error ? undefined : query.data };
 }

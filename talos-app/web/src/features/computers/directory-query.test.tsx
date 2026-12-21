@@ -4,7 +4,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
-import { useComputer, useComputers } from "./hooks";
+import { useComputer, useComputerList, useComputers } from "./hooks";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { topologyNodes } from "@/shared/test/computer-topology.fixture";
@@ -76,6 +76,42 @@ afterEach(() => {
 
 describe.each(["Web", "Desktop"] as const)("%s directory failure", (environment) => {
   beforeEach(() => { desktop.active = environment === "Desktop"; });
+
+  it("does not retry the first directory or detail timeout", async () => {
+    const timeout = directoryError(AppProtocol.ErrorCode.Timeout);
+    computers.list.mockRejectedValueOnce(timeout);
+    computers.read.mockRejectedValueOnce(timeout);
+    const { result } = show(() => ({ list: useComputerList(), detail: useComputer(listed.nodeId, listed) }));
+    await waitFor(() => {
+      expect(result.current.list.error).toBe(timeout);
+      expect(result.current.detail.error).toBe(timeout);
+    });
+    expect(computers.list).toHaveBeenCalledTimes(1);
+    expect(computers.read).toHaveBeenCalledTimes(1);
+    expect(result.current.detail.data).toBeUndefined();
+  });
+
+  it("recovers a missed directory poll without dropping selection, but reports sustained timeouts", async () => {
+    select(listed.nodeId);
+    const { result } = show(() => ({ ...useComputers(), detail: useComputer(listed.nodeId) }));
+    await waitFor(() => expect(result.current.detail.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.selected?.nodeId).toBe(listed.nodeId));
+    const timeout = directoryError(AppProtocol.ErrorCode.Timeout);
+    computers.list.mockRejectedValueOnce(timeout);
+    computers.read.mockRejectedValueOnce(timeout);
+    const refresh = () => Promise.all([result.current.list.refetch(), result.current.detail.refetch()]);
+    await act(async () => { await refresh(); });
+    await waitFor(() => expect(result.current.error).toBeFalsy());
+    expect(computers.list).toHaveBeenCalledTimes(3);
+    expect(computers.read).toHaveBeenCalledTimes(3);
+    expect(result.current.selected?.nodeId).toBe(listed.nodeId);
+    computers.list.mockRejectedValue(timeout);
+    await act(async () => { await result.current.list.refetch(); });
+    await waitFor(() => expect(result.current.list.isError).toBe(true));
+    expect(computers.list).toHaveBeenCalledTimes(5);
+    expect(result.current.selected).toBeUndefined();
+    expect(result.current.selectedId).toBe(listed.nodeId);
+  });
 
   it.each(["initial", "refresh", "next-page", "denied"] as const)("withdraws remote rows after %s failure and restores them on retry", async (failure) => {
     select(listed.nodeId);
