@@ -428,11 +428,18 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         let result = async {
             let auth = node_pb::decode_auth(request.auth)?;
             let lease = self.execution.authorize(&auth)?;
-            let params = agent_protocol::session_title_pb::decode_params(request.params, &self.execution.config.read().expect("Worker config lock poisoned"))?;
+            let params = agent_protocol::session_title_pb::decode_params(
+                request.params,
+                &self
+                    .execution
+                    .config
+                    .read()
+                    .expect("Worker config lock poisoned"),
+            )?;
             self.coordinator_id(request.caller.as_ref(), &params.session)?;
-            let harness = self.execution.harness(&params.session.agent_id)?;
-            tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = harness.generate_session_title(params) => result }
-        }.await;
+            self.execution.session_title(lease, params).await
+        }
+        .await;
         Ok(Response::new(pb::GenerateSessionTitleResponse {
             result: Some(match result {
                 Ok(Some(value)) => pb::generate_session_title_response::Result::Generated(

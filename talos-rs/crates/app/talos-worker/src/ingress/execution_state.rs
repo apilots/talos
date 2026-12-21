@@ -1,5 +1,29 @@
 use super::*;
 impl WorkerExecution {
+    pub(super) async fn session_title(
+        &self,
+        lease: Lease,
+        mut params: agent_protocol::AgentSessionTitleParams,
+    ) -> TalosResult<Option<agent_protocol::AgentSessionTitleResult>> {
+        self.session_gate
+            .check_owner(&params.session, lease.account())?;
+        let request = async {
+            match self.harness(&params.session.agent_id) {
+                Ok(harness) => harness.generate_session_title(params).await,
+                // A late settlement can recover a retained title after Agent deletion.
+                Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
+                    let Some(store) = &self.execution_store else {
+                        return Err(error);
+                    };
+                    params.session = store.saved_session(&params.session).await?.ok_or(error)?;
+                    store.read_session_title(&params).await
+                }
+                Err(error) => Err(error),
+            }
+        };
+        tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = request => result }
+    }
+
     pub(crate) async fn durable_state(
         &self,
         session: &agent_protocol::AgentSessionContext,
@@ -554,11 +578,10 @@ impl AgentHarness for LocalAgentHarness {
     ) -> agent_protocol::AgentFuture<'_, TalosResult<Option<agent_protocol::AgentSessionTitleResult>>>
     {
         Box::pin(async move {
-            let session = self.session(params.session)?;
-            params.session = session;
-            let lease = self.host.authorize(&self.auth)?;
-            let harness = self.host.harness(&self.agent_id)?;
-            tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = harness.generate_session_title(params) => result }
+            params.session = self.management_session(params.session)?;
+            self.host
+                .session_title(self.host.authorize(&self.auth)?, params)
+                .await
         })
     }
 

@@ -154,7 +154,15 @@ async fn deleted_personal_agent_keeps_history_until_owner_deletes_the_session() 
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let model = axum::Router::new().route(
         "/v1/chat/completions",
-        axum::routing::post(|| async {
+        axum::routing::post(|axum::Json(request): axum::Json<serde_json::Value>| async move {
+            use axum::response::IntoResponse;
+            if request["stream"] != true {
+                return axum::Json(serde_json::json!({
+                    "id":"title", "model":"review",
+                    "choices":[{"index":0,"message":{"role":"assistant","content":"Review session"},"finish_reason":"stop"}],
+                    "usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}
+                })).into_response();
+            }
             (
                 [("content-type", "text/event-stream")],
                 concat!(
@@ -162,7 +170,7 @@ async fn deleted_personal_agent_keeps_history_until_owner_deletes_the_session() 
                     "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
                     "data: [DONE]\n\n",
                 ),
-            )
+            ).into_response()
         }),
     );
     let upstream = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
