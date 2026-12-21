@@ -79,3 +79,41 @@ async fn exclusive_worker_excludes_personal_startup() {
         .unwrap()
         .is_code(ErrorCode::SessionHeld));
 }
+
+#[tokio::test]
+async fn runtime_locks_use_the_unified_data_namespace() {
+    let home = tempfile::tempdir().unwrap();
+    let config = config(&home);
+    let startup = WorkerStartup::personal(&config).await.unwrap();
+    let directory = &config.talos_paths().data_dir;
+    assert!(directory.join("worker.startup.lock").exists());
+    assert!(directory.join("worker.execution.lock").exists());
+    assert!(!directory.join("worker/startup.lock").exists());
+    assert!(!directory.join("worker/execution.lock").exists());
+    let (_lease, store) = startup.initialize().await.unwrap();
+    let _worktree = store.lock_worktree_mutations().unwrap();
+    assert!(directory.join("talos.db.worktrees.lock").exists());
+    assert!(!directory
+        .join("worker/execution.sqlite.worktrees.lock")
+        .exists());
+    assert!(std_fs()
+        .try_file_lock(&directory.join("worker.execution.lock"))
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn initialization_rejects_a_live_legacy_worker_namespace() {
+    let home = tempfile::tempdir().unwrap();
+    let config = config(&home);
+    let old = config.talos_paths().data_dir.join("worker/execution.lock");
+    let _legacy = std_fs().try_shared_file_lock(&old).unwrap().unwrap();
+    let startup = WorkerStartup::personal(&config).await.unwrap();
+    assert!(startup
+        .initialize()
+        .await
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::SessionHeld));
+    assert!(old.exists());
+}

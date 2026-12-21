@@ -233,7 +233,7 @@ pub(crate) mod tests {
         let home = tempfile::tempdir().unwrap();
         let config = talos_config::Config::default()
             .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
-        let lock = config.talos_paths().data_dir.join("worker/execution.lock");
+        let lock = config.talos_paths().data_dir.join("worker.execution.lock");
         let worker = crate::TalosWorker::build(
             config,
             crate::TalosWorkerResources {

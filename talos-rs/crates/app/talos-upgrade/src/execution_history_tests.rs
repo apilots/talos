@@ -203,9 +203,6 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
 
     run_worker_execution_upgrade(&path).await.unwrap();
     run_worker_execution_upgrade(&path).await.unwrap();
-    crate::prepare_execution_database(&target).await.unwrap();
-    crate::prepare_execution_database(&target).await.unwrap();
-    let store = WorkerExecutionStore::open(&target).await.unwrap();
     let pool = SqlitePoolOptions::new()
         .connect_with(SqliteConnectOptions::new().filename(&path).read_only(true))
         .await
@@ -231,6 +228,22 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
     .await
     .unwrap();
     assert_eq!(staging_tables, 0);
+    pool.close().await;
+    crate::prepare_execution_database(&target).await.unwrap();
+    crate::prepare_execution_database(&target).await.unwrap();
+    assert!(
+        !path.exists(),
+        "only the committed unified database should remain"
+    );
+    let store = WorkerExecutionStore::open(&target).await.unwrap();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(&target)
+                .read_only(true),
+        )
+        .await
+        .unwrap();
     let page = store
         .read_events(AgentSessionEventsParams {
             session: session(),

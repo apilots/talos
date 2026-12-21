@@ -1,5 +1,4 @@
-//! Install execution tables once under the Worker startup lease. The Server
-//! SQLx ledger remains independent, including on a Worker-only Computer.
+//! Import once, then retire the source only after a committed, verifiable copy.
 use super::execution_history::{database_error, run_worker_execution_upgrade};
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
@@ -8,8 +7,46 @@ use sqlx::{
 use std::path::Path;
 use talos_agent_store::EXECUTION_SCHEMA;
 use talos_error::{TalosError, TalosResult};
+mod cleanup;
+
+pub(super) const TABLES: &[&str] = &[
+    "execution_sessions",
+    "turn_admissions",
+    "execution_events",
+    "turn_checkpoints",
+    "session_history_supplements",
+    "dream_formations",
+    "session_title_results",
+    "worktree_bindings",
+    "worktree_operations",
+    "agent_event_tools",
+    "child_sessions",
+    "child_tree_owners",
+    "automation_sessions",
+    "automation_definitions",
+    "project_details",
+    "agent_presentation",
+    "session_display",
+    "timeline",
+    "dream_cursors",
+    "handoff_receipts",
+    "cleared_session_inputs",
+    "turn_usage",
+];
+
+pub(super) fn legacy_table(table: &str) -> &str {
+    match table {
+        "execution_sessions" => "sessions",
+        "execution_events" => "agent_events",
+        "project_details" => "projects",
+        "dream_cursors" => "session_dream_cursors",
+        "turn_usage" => "profile_turn_usage",
+        _ => table,
+    }
+}
 
 pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
+    let legacy = cleanup::LegacyExecution::acquire(path)?;
     let mut db = SqliteConnection::connect_with(
         &SqliteConnectOptions::new()
             .filename(path)
@@ -24,8 +61,16 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
         .await
         .map_err(database_error)?;
     match version {
-        1 => return Ok(()),
-        0 => (),
+        0 => {
+            legacy.ensure_importable()?;
+            install(&mut db, &legacy.source).await?;
+        }
+        // Only phase 2 proves that the source was copied before a crash.
+        2 => (),
+        1 => {
+            legacy.ensure_no_source()?;
+            return legacy.remove_locks().await;
+        }
         _ => {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -33,19 +78,27 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
             ))
         }
     }
-    let source = path.with_file_name("worker").join("execution.sqlite");
+    legacy.verify_and_remove(&mut db).await?;
+    sqlx::query("PRAGMA user_version=1")
+        .execute(&mut db)
+        .await
+        .map_err(database_error)?;
+    db.close().await.map_err(database_error)
+}
+
+async fn install(db: &mut SqliteConnection, source: &Path) -> TalosResult<()> {
     let import = source
         .try_exists()
         .map_err(|error| TalosError::internal_with_source("Inspect legacy journal.", error))?;
     if import {
-        run_worker_execution_upgrade(&source).await?;
+        run_worker_execution_upgrade(source).await?;
         sqlx::query("ATTACH DATABASE ? AS prior")
             .bind(
                 source
                     .to_str()
                     .ok_or_else(|| TalosError::internal("Invalid journal path."))?,
             )
-            .execute(&mut db)
+            .execute(&mut *db)
             .await
             .map_err(database_error)?;
     }
@@ -56,38 +109,8 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
     if import {
         // Append triggers must not assign new public positions to imported events.
 
-        for table in [
-            "execution_sessions",
-            "turn_admissions",
-            "execution_events",
-            "turn_checkpoints",
-            "session_history_supplements",
-            "dream_formations",
-            "session_title_results",
-            "worktree_bindings",
-            "worktree_operations",
-            "agent_event_tools",
-            "child_sessions",
-            "child_tree_owners",
-            "automation_sessions",
-            "automation_definitions",
-            "project_details",
-            "agent_presentation",
-            "session_display",
-            "timeline",
-            "dream_cursors",
-            "handoff_receipts",
-            "cleared_session_inputs",
-            "turn_usage",
-        ] {
-            let old = match table {
-                "execution_sessions" => "sessions",
-                "execution_events" => "agent_events",
-                "project_details" => "projects",
-                "dream_cursors" => "session_dream_cursors",
-                "turn_usage" => "profile_turn_usage",
-                _ => table,
-            };
+        for &table in TABLES {
+            let old = legacy_table(table);
             // Copy only writable columns. SQLite recomputes virtual columns from the body.
             let columns: String = sqlx::query_scalar(
                 "SELECT group_concat(name, ',') FROM pragma_table_info(?, 'main')",
@@ -114,5 +137,20 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
     sqlx::Executor::execute(&mut *tx, talos_agent_store::EXECUTION_ACTIVATION)
         .await
         .map_err(database_error)?;
-    tx.commit().await.map_err(database_error)
+    sqlx::query("PRAGMA user_version=2")
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+    if import {
+        sqlx::query("DETACH DATABASE prior")
+            .execute(&mut *db)
+            .await
+            .map_err(database_error)?;
+    }
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "shared_database_tests.rs"]
+mod tests;

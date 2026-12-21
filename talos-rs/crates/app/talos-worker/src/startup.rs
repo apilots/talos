@@ -29,12 +29,12 @@ impl RuntimeLease {
 impl WorkerStartup {
     /// Elect a maintenance owner, or join an already running personal Worker.
     pub async fn personal(config: &Config) -> TalosResult<Self> {
-        let directory = config.talos_paths().data_dir.join("worker");
+        let directory = config.talos_paths().data_dir.clone();
         let database = config.talos_paths().sqlite_db.clone();
         let timezone = config.agent.kernel.timezone.clone();
         tokio::task::spawn_blocking(move || {
-            let admission = std_fs().with_file_lock(&directory.join("startup.lock"))?;
-            let path = directory.join("execution.lock");
+            let admission = std_fs().with_file_lock(&directory.join("worker.startup.lock"))?;
+            let path = directory.join("worker.execution.lock");
             let maintenance = std_fs().try_file_lock(&path)?.is_some();
             let runtime = std_fs().try_shared_file_lock(&path)?.ok_or_else(held)?;
             Ok(Self {
@@ -53,10 +53,10 @@ impl WorkerStartup {
     }
 
     pub fn exclusive(config: &Config) -> TalosResult<Self> {
-        let directory = config.talos_paths().data_dir.join("worker");
+        let directory = config.talos_paths().data_dir.clone();
         let database = config.talos_paths().sqlite_db.clone();
         let namespace = std_fs()
-            .try_file_lock(&directory.join("execution.lock"))?
+            .try_file_lock(&directory.join("worker.execution.lock"))?
             .ok_or_else(held)?;
         Ok(Self {
             database,
