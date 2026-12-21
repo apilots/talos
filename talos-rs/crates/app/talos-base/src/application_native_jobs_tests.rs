@@ -1,4 +1,5 @@
 use super::*;
+use crate::native_job_controls::YamlNativeJobControlStore;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
@@ -8,10 +9,7 @@ use talos_automation::{AutomationJob, AutomationJobControl};
 use talos_config::{Config, TalosPaths};
 use talos_service::automation::native_jobs::NativeJobService;
 use talos_storage::SqliteStorage;
-use talos_store::{
-    automation::native_jobs::DatabaseNativeJobControlStore,
-    session::{DatabaseSessionStore, SessionRecord, SessionStore},
-};
+use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::{
     talos::{SessionSourceProvider, SessionSourceType},
     BuiltinJobControlRequest, BuiltinJobListRequest, SessionConf, SessionUsage,
@@ -226,8 +224,8 @@ async fn execution_host_owner_can_manage_existing_jobs_with_historical_data() {
     let fixture = HostFixture::start().await;
     insert_session(fixture.storage.clone(), "anonymous").await;
     insert_usage(fixture.storage.as_ref(), FOREIGN, "memory", "1").await;
-    let controls = Arc::new(DatabaseNativeJobControlStore::new(
-        fixture.storage.pool().clone(),
+    let controls = Arc::new(YamlNativeJobControlStore::new(
+        fixture.runtime.config.source_path(),
     ));
     let host: Arc<dyn NativeJobHost> = fixture.host.clone();
     let service = NativeJobService::new(controls, Arc::downgrade(&host));

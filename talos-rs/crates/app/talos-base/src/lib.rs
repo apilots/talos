@@ -39,6 +39,7 @@ mod agent_node_rpc;
 mod agent_resource_authorization;
 mod application_native_jobs;
 mod desktop_relay;
+mod native_job_controls;
 #[cfg(feature = "server")]
 pub use agent_node_rpc::{NodeRpcServer, RemoteNodePublisher};
 mod application_account_refresh;

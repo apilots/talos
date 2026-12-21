@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Configuration for application-owned scheduled maintenance.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct AutomationConfig {
+    /// Pause state belongs to the host that owns the maintenance callback.
+    pub profile_usage_retention_paused_hosts: BTreeSet<String>,
+    pub dream_memory_maintenance_paused_hosts: BTreeSet<String>,
     pub profile_usage_retention: ProfileUsageRetentionConfig,
     pub dream_memory_maintenance: DreamMemoryMaintenanceConfig,
 }

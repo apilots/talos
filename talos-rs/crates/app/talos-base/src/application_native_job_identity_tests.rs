@@ -23,8 +23,8 @@ async fn enrolled_native_jobs_share_public_identity_across_local_entries() {
         .unwrap();
     let host: Arc<dyn NativeJobHost> = fixture.host.clone();
     let service = NativeJobService::new(
-        Arc::new(DatabaseNativeJobControlStore::new(
-            fixture.storage.pool().clone(),
+        Arc::new(YamlNativeJobControlStore::new(
+            fixture.runtime.config.source_path(),
         )),
         Arc::downgrade(&host),
     );

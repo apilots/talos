@@ -309,11 +309,9 @@ pub(crate) async fn build_application_runtime_with_policy(
         config.automation.dream_memory_maintenance.clone(),
     );
     use talos_store::automation::native_jobs::NativeJobControlStore;
-    let native_job_controls = Arc::new(
-        talos_store::automation::native_jobs::DatabaseNativeJobControlStore::new(
-            storage_connection.pool().clone(),
-        ),
-    );
+    let native_job_controls = Arc::new(crate::native_job_controls::YamlNativeJobControlStore::new(
+        config.source_path(),
+    ));
     let initial_paused = native_job_controls.load_paused(host_id.as_str()).await?;
     let automation = application_automation::start_maintenance(
         profile_store,

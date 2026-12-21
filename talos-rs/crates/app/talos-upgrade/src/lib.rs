@@ -11,6 +11,7 @@ use runner::UpgradeRunner;
 mod database_migration;
 mod dream_memory;
 mod execution_history;
+mod native_job_controls;
 mod preparation;
 mod runner;
 mod workspace_layout;
@@ -66,6 +67,12 @@ async fn run_startup_upgrades_for_version(
         "startup upgrade sequence started"
     );
     let database_started_at = Instant::now();
+    native_job_controls::migrate(
+        params.storage.pool(),
+        &params.config.source_path(),
+        params.database_migration_dir,
+    )
+    .await?;
     let database = database_migration::DatabaseMigrationRunner::new(
         params.storage.pool(),
         params.database_migration_dir,
