@@ -68,8 +68,6 @@ it("shows fixed Agent access without offering a permission picker", () => {
   expect(screen.getByText("Full access")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Full access" })).toBeNull();
   const emptyRoot = container.querySelector(".agent-chat-empty");
-  expect(emptyRoot?.className).toContain("pl-5 sm:px-5");
-  expect(emptyRoot?.firstElementChild?.className).toContain("max-w-[920px]");
-  expect(emptyRoot?.firstElementChild?.className).toContain("px-4");
-  expect(emptyRoot?.firstElementChild?.className).toContain("sm:px-7");
+  expect(emptyRoot).toHaveClass("pl-5", "sm:px-5");
+  expect(emptyRoot?.firstElementChild).toHaveClass("mx-auto", "w-full", "max-w-[920px]", "px-4", "sm:px-7");
 });
