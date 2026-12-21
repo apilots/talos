@@ -3,7 +3,7 @@ use bytes::Bytes;
 use futures_util::{stream, StreamExt};
 use std::io::{BufRead, Write};
 use std::process::Stdio;
-use talos_store::file::{DatabaseFileStore, FileStore};
+use talos_agent_store::file::{DatabaseFileStore, FileStore};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// The child writes two uploads. The parent lets one finish and kills the other.

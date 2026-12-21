@@ -118,17 +118,6 @@ impl WorkerEnvironment for Manager {
             files.delete(&actor, params).await
         })
     }
-    fn check_project_files(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: ManagedFileProject,
-    ) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            let _ = actor(&context)?;
-            let files = self.files()?;
-            files.ensure_project_has_no_files(&params.project_id).await
-        })
-    }
     fn read_file_range(
         &self,
         context: WorkerEnvironmentContext,
@@ -721,7 +710,7 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<agent_protocol::ProjectDetailsList>> {
         Box::pin(async move {
             self.execution_store()?
-                .list_project_details(&actor(&context)?.user_id, params.ids)
+                .list_project_details(&actor(&context)?.user_id, params)
                 .await
         })
     }

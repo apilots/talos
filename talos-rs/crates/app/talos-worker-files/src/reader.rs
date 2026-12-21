@@ -3,8 +3,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
+use talos_agent_store::file::{FileRecord, FileStatus};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::file::{FileRecord, FileStatus};
 
 use super::{
     service::{file_not_found, opendal_error},

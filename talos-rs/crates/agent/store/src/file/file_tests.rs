@@ -8,13 +8,23 @@ use super::{
 };
 
 async fn store() -> DatabaseFileStore {
-    let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
+    catalog().await.0
+}
+
+async fn catalog() -> (DatabaseFileStore, talos_storage::SqliteStorage) {
+    let storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
     let pool = storage.pool().clone();
-    sqlx::query("INSERT INTO projects (project_id,user_id) VALUES ('project-1','user-1')")
+    sqlx::raw_sql(crate::EXECUTION_SCHEMA)
         .execute(&pool)
         .await
         .unwrap();
-    DatabaseFileStore::new(&storage)
+    sqlx::query("INSERT INTO project_details(project_id,user_id,name,directory,created_at,updated_at) VALUES ('project-1','user-1','Project','/project',1,1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    (DatabaseFileStore::new(&storage), storage)
 }
 
 fn uploading(file_id: &str, owner_user_id: &str, project_id: Option<&str>, at: i64) -> FileRecord {
@@ -118,11 +128,12 @@ async fn file_list_applies_project_and_all_tag_filters() {
     let mut missing_tag = uploading("file-2", "user-1", Some("project-1"), 200);
     missing_tag.tags = vec!["alpha".to_string()];
     make_ready(&store, missing_tag).await;
-    make_ready(
-        &store,
-        uploading("file-3", "user-2", Some("project-1"), 300),
-    )
-    .await;
+    let foreign = uploading("file-3", "user-2", Some("project-1"), 300);
+    assert!(store
+        .create_file(foreign)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
 
     let actual = store
         .list_files_for_owner(FileListQuery {
@@ -238,9 +249,9 @@ async fn deleting_transition_is_idempotent_and_recoverable() {
 
 #[tokio::test]
 async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
-    let store = store().await;
+    let (store, storage) = catalog().await;
     let first = uploading("file-a", "user-1", Some("project-1"), 100);
-    let mut second = uploading("file-b", "user-2", Some("project-1"), 200);
+    let mut second = uploading("file-b", "user-1", Some("project-1"), 200);
     second.storage_id = "archive".to_string();
     store.create_file(first.clone()).await.unwrap();
     store.create_file(second.clone()).await.unwrap();
@@ -256,12 +267,13 @@ async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
         .await
         .unwrap();
 
+    let mut db = storage.pool().acquire().await.unwrap();
+    let count = super::project_file_count(&mut db, "project-1")
+        .await
+        .unwrap();
+    drop(db);
     assert_eq!(
-        (
-            after_first,
-            store.count_by_project("project-1").await.unwrap(),
-            store.list_storage_ids().await.unwrap(),
-        ),
+        (after_first, count, store.list_storage_ids().await.unwrap(),),
         (
             vec![second],
             2,
@@ -274,19 +286,43 @@ async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
 async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("files.sqlite");
+    let projects = crate::WorkerExecutionStore::open(&db).await.unwrap();
+    for user in ["user", "other"] {
+        projects
+            .import_project(
+                user,
+                agent_protocol::ProjectDetails {
+                    project_id: if user == "user" {
+                        "project"
+                    } else {
+                        "other-project"
+                    }
+                    .into(),
+                    name: "Project".into(),
+                    directory: "/project".into(),
+                    created_at: 1,
+                    updated_at: 1,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    drop(projects);
     let open = || async {
-        DatabaseFileStore::standalone(
-            talos_storage::SqliteStorage::new(db.to_str().unwrap())
+        DatabaseFileStore::new(
+            &talos_storage::SqliteStorage::new(db.to_str().unwrap())
                 .await
                 .unwrap(),
         )
-        .await
-        .unwrap()
     };
     let store = open().await;
     let old = make_ready(&store, uploading("old", "user", Some("project"), 1)).await;
     make_ready(&store, uploading("new", "user", Some("project"), 2)).await;
-    make_ready(&store, uploading("other", "other", Some("project"), 3)).await;
+    make_ready(
+        &store,
+        uploading("other", "other", Some("other-project"), 3),
+    )
+    .await;
     drop(store);
     let records = open()
         .await

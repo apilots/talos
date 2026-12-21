@@ -188,8 +188,15 @@ message SessionDisplayQuery {
 }
 message SessionDisplayRow { string session_id = 1; SessionDisplay display = 2; }
 message SessionDisplayPage { repeated SessionDisplayRow rows = 1; }
-message ProjectListQuery { repeated string ids = 1; }
-message ProjectDetailsList { repeated ProjectDetails projects = 1; }
+message ProjectListQuery {
+  repeated string ids = 1;
+  // Fence late imports only for interrupted creates that have no Worker receipt.
+  repeated string interrupted_ids = 2;
+}
+message ProjectDetailsList {
+  repeated ProjectDetails projects = 1;
+  repeated string fenced_ids = 2;
+}
 message ProjectKey { string project_id = 1; }
 message ProjectRename { string project_id = 1; string name = 2; }
 message ProjectDetails {

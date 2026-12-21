@@ -13,7 +13,6 @@ csv.workspace = true
 infer.workspace = true
 opendal = { workspace = true, features = ["reqwest-rustls-tls", "services-fs", "services-s3"] }
 talos-storage.workspace = true
-talos-store.workspace = true
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
 agent-protocol.workspace = true
 bytes.workspace = true
@@ -34,7 +33,6 @@ uuid.workspace = true
 [dev-dependencies]
 flate2 = "1"
 sqlx.workspace = true
-talos-store = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 

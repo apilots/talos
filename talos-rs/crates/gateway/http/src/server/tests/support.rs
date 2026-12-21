@@ -9,10 +9,9 @@ use talos_agent_api::{
     AgentToolCall, AgentToolCallArguments, AgentToolCallArgumentsDelta, AgentToolProgress,
     AgentTurnRef, AgentTurnStarted,
 };
+use talos_agent_store::file::DatabaseFileStore;
 use talos_app_protocol::requests::ClientRequestParams;
 use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
-use talos_store::file::DatabaseFileStore;
-use talos_store::project::ProjectStore;
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
 use talos_worker::manager::files::FileService;
@@ -145,15 +144,16 @@ pub(crate) fn test_config_reload_hook(
 }
 
 pub(crate) async fn test_file_service(
-    projects: std::sync::Arc<dyn ProjectStore>,
+    path: &std::path::Path,
     config: talos_config::FileStorageConfig,
 ) -> std::sync::Arc<FileService> {
-    let storage = talos_store::in_memory_storage().await.unwrap();
+    let storage = talos_storage::SqliteStorage::new(path.to_str().unwrap())
+        .await
+        .unwrap();
     let operator = Operator::new(Memory::default()).unwrap().finish();
     std::sync::Arc::new(
         FileService::new(
             std::sync::Arc::new(DatabaseFileStore::new(&storage)),
-            projects,
             BTreeMap::from([("local".to_string(), operator)]),
             config,
             std::env::temp_dir().join("talos-test-uploads"),

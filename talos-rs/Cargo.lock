@@ -7500,7 +7500,6 @@ dependencies = [
  "talos-error",
  "talos-fs",
  "talos-storage",
- "talos-store",
  "talos-types",
  "tempfile",
  "tokio",

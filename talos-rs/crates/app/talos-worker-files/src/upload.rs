@@ -1,7 +1,7 @@
 use futures_util::StreamExt;
 use opendal::Writer;
+use talos_agent_store::file::{FileReadyUpdate, FileRecord, FileStatus};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::file::{FileReadyUpdate, FileRecord, FileStatus};
 use talos_types::{FileUploadRequest, FileUploadResponse};
 
 use talos_auth::Actor;
@@ -42,7 +42,6 @@ impl FileService {
         request: FileUploadRequest,
         mut body: FileByteStream,
     ) -> TalosResult<FileUploadResponse> {
-        self.ensure_scope_access(actor, &request.scope).await?;
         let original_filename = validation::filename(request.filename, &self.limits)?;
         let tags = validation::tags(request.tags, &self.limits)?;
         validation::metadata(&request.metadata, &self.limits)?;

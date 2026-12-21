@@ -48,11 +48,6 @@ pub struct ManagedFileFinish {
 pub struct ManagedFileFinished {
     pub file: Option<FileInfo>,
 }
-#[derive(Debug, Clone)]
-pub struct ManagedFileProject {
-    pub project_id: String,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct ManagedFileQuery {
     pub request: talos_types::FileListRequest,

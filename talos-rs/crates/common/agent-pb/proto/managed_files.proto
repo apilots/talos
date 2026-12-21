@@ -5,6 +5,8 @@ import "common/primitives.proto";
 import "resources.proto";
 
 message ManagedFileCommand {
+  reserved 9;
+  reserved "check_project_files";
   oneof command {
     ManagedFileQuery list_files = 1;
     ManagedFileRead read_file = 2;
@@ -14,10 +16,11 @@ message ManagedFileCommand {
     ManagedFileUpload begin_file_upload = 6;
     ManagedFileChunk write_file_chunk = 7;
     ManagedFileFinish finish_file_upload = 8;
-    ManagedFileProject check_project_files = 9;
   }
 }
 message ManagedFileReply {
+  reserved 9;
+  reserved "check_project_files";
   oneof reply {
     ManagedFilePage list_files = 1;
     ToolFileInfo read_file = 2;
@@ -27,7 +30,6 @@ message ManagedFileReply {
     ManagedFileTicket begin_file_upload = 6;
     Empty write_file_chunk = 7;
     ManagedFileFinished finish_file_upload = 8;
-    Empty check_project_files = 9;
   }
 }
 message ManagedFileTags { repeated string values = 1; }
@@ -49,4 +51,3 @@ message ManagedFileTicket { string upload_id = 1; }
 message ManagedFileChunk { string upload_id = 1; uint64 offset = 2; bytes data = 3; }
 message ManagedFileFinish { string upload_id = 1; uint64 size = 2; bool abort = 3; }
 message ManagedFileFinished { ToolFileInfo file = 1; }
-message ManagedFileProject { string project_id = 1; }

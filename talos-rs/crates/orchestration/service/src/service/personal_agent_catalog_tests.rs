@@ -315,7 +315,7 @@ async fn catalog_worker() -> (
         .unwrap()
         .remove("connection_string");
     std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
-    let files = FileService::open_standalone(&config).await.unwrap();
+    let files = FileService::connect(&config).await.unwrap();
     let worker = TalosWorker::build(
         config.clone(),
         TalosWorkerResources {

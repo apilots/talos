@@ -2,13 +2,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use opendal::Operator;
-use talos_config::FileStorageConfig;
-use talos_error::{TalosError, TalosResult};
-use talos_store::file::{
+use talos_agent_store::file::{
     FileIncompleteCursor, FileListCursor, FileListQuery, FileOwnerKey, FileRecord,
     FileRecordUpdate, FileStatus, FileStore,
 };
-use talos_store::project::ProjectStore;
+use talos_config::FileStorageConfig;
+use talos_error::{TalosError, TalosResult};
 use talos_types::{
     FileDeleteRequest, FileDeleteResponse, FileInfo, FileListRequest, FileListResponse,
     FileReadRequest, FileReadResponse, FileScope, FileUpdateRequest, FileUpdateResponse,
@@ -46,17 +45,6 @@ impl FileService {
 
     pub fn new(
         store: Arc<dyn FileStore>,
-        projects: Arc<dyn ProjectStore>,
-        operators: BTreeMap<String, Operator>,
-        config: FileStorageConfig,
-        upload_dir: std::path::PathBuf,
-    ) -> TalosResult<Self> {
-        Self::from_catalog(store, Some(projects), operators, config, upload_dir)
-    }
-
-    pub(super) fn from_catalog(
-        store: Arc<dyn FileStore>,
-        projects: Option<Arc<dyn ProjectStore>>,
         operators: BTreeMap<String, Operator>,
         config: FileStorageConfig,
         upload_dir: std::path::PathBuf,
@@ -82,7 +70,6 @@ impl FileService {
             upload_dir,
             history: Default::default(),
             store,
-            projects,
             operators,
             default_storage_id: config.default,
             limits: config.limits,
@@ -101,9 +88,6 @@ impl FileService {
         request: FileListRequest,
     ) -> TalosResult<FileListResponse> {
         let limit = Self::list_limit(&request)?;
-        if let Some(scope) = request.scope.as_ref() {
-            self.ensure_scope_access(actor, scope).await?;
-        }
         let tags = match request.tags {
             None => Vec::new(),
             Some(tags) if tags.is_empty() => {
@@ -245,46 +229,6 @@ impl FileService {
                 file_id: record.file_id.clone(),
             });
         }
-    }
-
-    /// Rejects project deletion while any file record still references it.
-    pub async fn ensure_project_has_no_files(&self, project_id: &str) -> TalosResult<()> {
-        if self.store.count_by_project(project_id).await? != 0 {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::Conflict,
-                format!("project {project_id} still has files"),
-            ));
-        }
-        Ok(())
-    }
-
-    pub(super) async fn ensure_scope_access(
-        &self,
-        actor: &Actor,
-        scope: &FileScope,
-    ) -> TalosResult<()> {
-        let FileScope::Project { project_id } = scope else {
-            return Ok(());
-        };
-        // Only a standalone catalog receives project scope from the
-        // authenticated gateway instead of a co-located project directory.
-        let Some(projects) = &self.projects else {
-            if actor.user_id.is_empty() || project_id.trim().is_empty() {
-                return Err(TalosError::authorization_denied());
-            }
-            return Ok(());
-        };
-        projects
-            .get_project(project_id)
-            .await?
-            .filter(|project| project.user_id == actor.user_id)
-            .map(|_| ())
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Project {project_id} was not found."),
-                )
-            })
     }
 
     pub(super) fn operator(&self, storage_id: &str) -> TalosResult<&Operator> {

@@ -1,32 +1,23 @@
 //! The Worker owns local file metadata and resolves Library references from
 //! its authoritative journal before applying tags, cursor and page size.
-use super::{storage, FileService};
+use super::FileService;
 use std::{collections::BTreeSet, sync::Arc};
 use talos_agent_store::WorkerExecutionStore;
 use talos_error::{TalosError, TalosResult};
-use talos_store::file::DatabaseFileStore;
 
 impl FileService {
-    pub async fn open_standalone(config: &talos_config::Config) -> TalosResult<Arc<Self>> {
-        let data = config.talos_paths().data_dir;
-        tokio::fs::create_dir_all(&data)
-            .await
-            .map_err(|err| TalosError::internal_with_source("Create Worker data directory", err))?;
-        let path = data.join("worker-files.sqlite");
+    /// Connect before Worker startup. The runtime recovers uploads only after
+    /// the exclusive startup owner has installed the Worker schema.
+    pub async fn connect(config: &talos_config::Config) -> TalosResult<Arc<Self>> {
         let catalog = talos_storage::SqliteStorage::new(
-            path.to_str()
+            config
+                .talos_paths()
+                .sqlite_db
+                .to_str()
                 .ok_or_else(|| TalosError::internal("Invalid Worker catalog path"))?,
         )
         .await?;
-        let files = Arc::new(Self::from_catalog(
-            Arc::new(DatabaseFileStore::standalone(catalog).await?),
-            None,
-            storage::build_file_operators(&config.storage.files)?,
-            config.storage.files.clone(),
-            data.join("uploads"),
-        )?);
-        files.reconcile_incomplete().await?;
-        Ok(files)
+        Self::open(config, &catalog)
     }
 
     pub fn set_history(&self, store: Arc<WorkerExecutionStore>) {

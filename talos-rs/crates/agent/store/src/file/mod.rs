@@ -1,5 +1,6 @@
 mod store;
 mod types;
+pub(crate) use store::project_file_count;
 
 pub use store::{DatabaseFileStore, FileStore};
 pub use types::{

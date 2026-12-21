@@ -9,9 +9,11 @@ fn file_config(home: &std::path::Path) -> talos_config::Config {
 #[tokio::test]
 async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_failure() {
     let home = tempfile::tempdir().unwrap();
-    let service = FileService::open_standalone(&file_config(home.path()))
+    let config = file_config(home.path());
+    talos_agent_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
         .await
         .unwrap();
+    let service = FileService::connect(&config).await.unwrap();
     let images: Arc<dyn ToolImageStore> = InvocationFiles::for_worker(service.clone());
     let png = Attachment::new(
         AttachmentKind::Image,
@@ -66,7 +68,10 @@ async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_fai
 async fn registered_worker_keeps_tool_outputs_local_and_rejects_foreign_ids() {
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());
-    let service = FileService::open_standalone(&config).await.unwrap();
+    talos_agent_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+        .await
+        .unwrap();
+    let service = FileService::connect(&config).await.unwrap();
     let scoped = InvocationFiles::for_session(service.clone(), "owner".into());
     let png = Attachment::new(
         AttachmentKind::Image,
@@ -101,7 +106,7 @@ async fn registered_worker_keeps_tool_outputs_local_and_rejects_foreign_ids() {
         .is_code(talos_error::ErrorCode::ResourceNotFound));
     drop(scoped);
     drop(service);
-    let reopened = FileService::open_standalone(&config).await.unwrap();
+    let reopened = FileService::connect(&config).await.unwrap();
     let persisted = InvocationFiles::for_session(reopened, "owner".into());
     assert_eq!(
         AttachmentReader::read(persisted.as_ref(), &scope, &ids)
@@ -117,7 +122,10 @@ async fn library_filters_by_worker_session_before_pagination() {
     use talos_types::FileListRequest;
     let home = tempfile::tempdir().unwrap();
     let config = file_config(home.path());
-    let files = FileService::open_standalone(&config).await.unwrap();
+    talos_agent_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+        .await
+        .unwrap();
+    let files = FileService::connect(&config).await.unwrap();
     let images = InvocationFiles::for_worker(files.clone());
     let actor = Actor::regular("user-1");
     let png = Attachment::new(

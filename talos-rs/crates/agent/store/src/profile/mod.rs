@@ -1,4 +1,4 @@
-use talos_error::{TalosError, TalosResult};
+use crate::sqlite_helpers::validate_positive_limit;
 mod query;
 mod store;
 mod types;
@@ -14,18 +14,3 @@ pub use types::{
 #[cfg(test)]
 #[path = "profile_tests.rs"]
 mod tests;
-
-fn validate_positive_limit(limit: usize, label: &str) -> TalosResult<i64> {
-    if limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("{label} must be greater than zero"),
-        ));
-    }
-    i64::try_from(limit).map_err(|_| {
-        TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("{label} is too large"),
-        )
-    })
-}

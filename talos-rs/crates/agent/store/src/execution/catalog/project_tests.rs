@@ -58,7 +58,13 @@ async fn directory_uniqueness_is_scoped_to_owner() {
         .unwrap();
     assert!(store.read_project("bob", "first").await.is_err());
     let page = store
-        .list_project_details("bob", vec!["first".into(), "second".into()])
+        .list_project_details(
+            "bob",
+            agent_protocol::ProjectListQuery {
+                ids: vec!["first".into(), "second".into()],
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(page.projects, vec![project("second", "/workspace/shared")]);

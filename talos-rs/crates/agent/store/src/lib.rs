@@ -1,6 +1,7 @@
 //! Worker-owned resource catalog, execution journal, memory index and recovery storage.
 
 mod execution;
+pub mod file;
 pub mod memory;
 pub mod profile;
 mod sqlite_helpers;

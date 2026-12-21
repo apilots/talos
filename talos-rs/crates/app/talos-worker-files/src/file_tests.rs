@@ -7,11 +7,11 @@ use base64::Engine;
 use bytes::Bytes;
 use futures_util::stream;
 use opendal::{services::Fs, Operator};
+use talos_agent_store::file::{DatabaseFileStore, FileStatus, FileStore};
+use talos_agent_store::WorkerExecutionStore;
 use talos_config::{FileStorageConfig, FileStorageLimits};
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
-use talos_store::file::{DatabaseFileStore, FileStatus, FileStore};
-use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_types::{
     FileDeleteRequest, FileListRequest, FileReadRequest, FileScope, FileUpdateRequest,
     FileUploadRequest,
@@ -83,19 +83,24 @@ struct TestFiles {
     service: FileService,
     storage: Arc<SqliteStorage>,
     store: Arc<DatabaseFileStore>,
-    project_store: Arc<StorageProjectStore>,
+    projects: WorkerExecutionStore,
     operator: Operator,
     root: TempDir,
+    _home: TempDir,
 }
 
 impl TestFiles {
     async fn new(configure: impl FnOnce(&mut FileStorageConfig)) -> Self {
-        let storage = talos_store::in_memory_storage_with_max_connections(5)
-            .await
-            .unwrap();
-        let store = Arc::new(DatabaseFileStore::new(&storage));
-        let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
         let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let database = home.path().join("talos.db");
+        let projects = WorkerExecutionStore::open(&database).await.unwrap();
+        let storage = Arc::new(
+            SqliteStorage::new(database.to_str().unwrap())
+                .await
+                .unwrap(),
+        );
+        let store = Arc::new(DatabaseFileStore::new(&storage));
         let operator = Operator::new(Fs::default().root(root.path().to_str().unwrap()))
             .unwrap()
             .finish();
@@ -103,7 +108,6 @@ impl TestFiles {
         configure(&mut config);
         let service = FileService::new(
             store.clone(),
-            project_store.clone(),
             BTreeMap::from([("local".to_string(), operator.clone())]),
             config,
             root.path().join("uploads"),
@@ -113,10 +117,27 @@ impl TestFiles {
             service,
             storage,
             store,
-            project_store,
+            projects,
             operator,
             root,
+            _home: home,
         }
+    }
+
+    async fn project(&self, owner: &Actor) -> agent_protocol::ProjectDetails {
+        self.projects
+            .import_project(
+                &owner.user_id,
+                agent_protocol::ProjectDetails {
+                    project_id: "project".into(),
+                    name: "Project".into(),
+                    directory: self.root.path().to_str().unwrap().into(),
+                    created_at: 1,
+                    updated_at: 1,
+                },
+            )
+            .await
+            .unwrap()
     }
 
     async fn upload(&self, actor: &Actor, scope: FileScope) -> talos_types::FileInfo {
@@ -158,7 +179,7 @@ async fn local_files_complete_the_public_lifecycle_without_exposing_storage_deta
 
     let record = files
         .store
-        .get_file_for_owner(&talos_store::file::FileOwnerKey {
+        .get_file_for_owner(&talos_agent_store::file::FileOwnerKey {
             file_id: uploaded.file_id.clone(),
             owner_user_id: actor.user_id.clone(),
         })
@@ -415,11 +436,7 @@ async fn file_scope_and_owner_are_enforced_as_not_found() {
     let files = TestFiles::new(|_| {}).await;
     let owner = Actor::regular("user-1");
     let other = Actor::regular("user-2");
-    let project = files
-        .project_store
-        .create_project_for_owner("Project", files.root.path(), &owner.user_id)
-        .await
-        .unwrap();
+    let project = files.project(&owner).await;
     let uploaded = files
         .upload(
             &owner,
@@ -457,11 +474,7 @@ async fn file_scope_and_owner_are_enforced_as_not_found() {
 async fn project_file_relation_is_preserved_by_store_writes() {
     let files = TestFiles::new(|_| {}).await;
     let owner = Actor::regular("user-1");
-    let project = files
-        .project_store
-        .create_project_for_owner("Project", files.root.path(), &owner.user_id)
-        .await
-        .unwrap();
+    let project = files.project(&owner).await;
     let uploaded = files
         .upload(
             &owner,
@@ -472,7 +485,7 @@ async fn project_file_relation_is_preserved_by_store_writes() {
         .await;
     let record = files
         .store
-        .get_file_for_owner(&talos_store::file::FileOwnerKey {
+        .get_file_for_owner(&talos_agent_store::file::FileOwnerKey {
             file_id: uploaded.file_id,
             owner_user_id: owner.user_id.clone(),
         })
@@ -481,11 +494,19 @@ async fn project_file_relation_is_preserved_by_store_writes() {
         .unwrap();
 
     let conflict = files
-        .project_store
-        .begin_retirement(&project.project_id)
+        .projects
+        .retire_project(&owner.user_id, &project.project_id)
         .await
         .unwrap_err();
     assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
+    assert_eq!(
+        files
+            .projects
+            .read_project(&owner.user_id, &project.project_id)
+            .await
+            .unwrap(),
+        project
+    );
 
     files
         .service
@@ -498,19 +519,14 @@ async fn project_file_relation_is_preserved_by_store_writes() {
         .await
         .unwrap();
     files
-        .project_store
-        .begin_retirement(&project.project_id)
-        .await
-        .unwrap();
-    files
-        .project_store
-        .delete_project(&project.project_id)
+        .projects
+        .retire_project(&owner.user_id, &project.project_id)
         .await
         .unwrap();
 
     let missing_project = files
         .store
-        .create_file(talos_store::file::FileRecord {
+        .create_file(talos_agent_store::file::FileRecord {
             file_id: "file-after-project-delete".to_string(),
             object_key: "file-after-project-delete/content.png".to_string(),
             mime_type: None,
@@ -524,14 +540,49 @@ async fn project_file_relation_is_preserved_by_store_writes() {
 }
 
 #[tokio::test]
+async fn project_upload_and_retirement_cannot_both_commit_on_separate_connections() {
+    let files = TestFiles::new(|_| {}).await;
+    let owner = Actor::regular("owner");
+    let project = files.project(&owner).await;
+    let mut request = personal_upload_request("file.png");
+    request.scope = FileScope::Project {
+        project_id: project.project_id.clone(),
+    };
+    let (upload, retirement) = tokio::join!(
+        files.service.upload(&owner, request, bytes_stream(PNG)),
+        files
+            .projects
+            .retire_project(&owner.user_id, &project.project_id),
+    );
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE project_id=?")
+        .bind(&project.project_id)
+        .fetch_one(files.storage.pool())
+        .await
+        .unwrap();
+    let current = files
+        .projects
+        .read_project(&owner.user_id, &project.project_id)
+        .await;
+    match retirement {
+        Ok(()) => {
+            assert!(upload.unwrap_err().is_code(ErrorCode::ResourceNotFound));
+            assert!(current.unwrap_err().is_code(ErrorCode::ResourceNotFound));
+            assert_eq!(count, 0);
+        }
+        Err(error) => {
+            assert!(error.is_code(ErrorCode::Conflict));
+            upload.unwrap();
+            assert_eq!(current.unwrap(), project);
+            assert_eq!(count, 1);
+        }
+    }
+}
+
+#[tokio::test]
 async fn attachment_reader_preserves_order_and_allows_personal_plus_session_project() {
     let files = TestFiles::new(|_| {}).await;
     let owner = Actor::regular("user-1");
-    let project = files
-        .project_store
-        .create_project_for_owner("Project", files.root.path(), &owner.user_id)
-        .await
-        .unwrap();
+    let project = files.project(&owner).await;
     let personal = files.upload(&owner, FileScope::Personal).await;
     let project_file = files
         .upload(
@@ -567,11 +618,7 @@ async fn attachment_reader_preserves_order_and_allows_personal_plus_session_proj
 async fn attachment_reader_rejects_project_mismatch_and_count_limit() {
     let files = TestFiles::new(|config| config.limits.max_files_per_turn = 1).await;
     let owner = Actor::regular("user-1");
-    let project = files
-        .project_store
-        .create_project_for_owner("Project", files.root.path(), &owner.user_id)
-        .await
-        .unwrap();
+    let project = files.project(&owner).await;
     let project_file = files
         .upload(
             &owner,
@@ -616,7 +663,7 @@ async fn attachment_reader_rejects_an_oversized_object_before_loading_it() {
     let uploaded = files.upload(&owner, FileScope::Personal).await;
     let record = files
         .store
-        .get_file_for_owner(&talos_store::file::FileOwnerKey {
+        .get_file_for_owner(&talos_agent_store::file::FileOwnerKey {
             file_id: uploaded.file_id.clone(),
             owner_user_id: owner.user_id.clone(),
         })
@@ -790,7 +837,7 @@ async fn failed_object_delete_remains_recoverable() {
             .collect::<Vec<_>>(),
         vec![(
             uploaded.file_id.as_str(),
-            talos_store::file::FileStatus::Deleting
+            talos_agent_store::file::FileStatus::Deleting
         )]
     );
 
@@ -808,7 +855,7 @@ async fn failed_object_delete_remains_recoverable() {
 #[tokio::test]
 async fn recovery_rejects_records_for_unconfigured_storage() {
     let files = TestFiles::new(|_| {}).await;
-    let record = talos_store::file::FileRecord {
+    let record = talos_agent_store::file::FileRecord {
         file_id: "file-unknown-storage".to_string(),
         owner_user_id: "user-1".to_string(),
         project_id: None,
@@ -817,7 +864,7 @@ async fn recovery_rejects_records_for_unconfigured_storage() {
         original_filename: "content.png".to_string(),
         mime_type: None,
         size_bytes: None,
-        status: talos_store::file::FileStatus::Uploading,
+        status: talos_agent_store::file::FileStatus::Uploading,
         tags: Vec::new(),
         metadata: BTreeMap::new(),
         created_at: 1,
@@ -841,7 +888,7 @@ async fn recovery_removes_more_than_one_bounded_batch() {
         let file_id = format!("file-{index:03}");
         files
             .store
-            .create_file(talos_store::file::FileRecord {
+            .create_file(talos_agent_store::file::FileRecord {
                 file_id: file_id.clone(),
                 owner_user_id: "user-1".to_string(),
                 project_id: None,
@@ -850,7 +897,7 @@ async fn recovery_removes_more_than_one_bounded_batch() {
                 original_filename: "content.png".to_string(),
                 mime_type: None,
                 size_bytes: None,
-                status: talos_store::file::FileStatus::Uploading,
+                status: talos_agent_store::file::FileStatus::Uploading,
                 tags: Vec::new(),
                 metadata: BTreeMap::new(),
                 created_at: index,
@@ -985,16 +1032,12 @@ async fn configured_generated_files_round_trip_through_owned_file_storage() {
 
 #[tokio::test]
 async fn embedded_manager_reopens_existing_project_files_in_place() {
+    use talos_agent_store::file::FileOwnerKey;
     use talos_config::{FileStorageBackendConfig, FsFileStorageConfig};
-    use talos_store::file::FileOwnerKey;
 
     let files = TestFiles::new(|_| {}).await;
     let actor = Actor::regular("owner");
-    let project = files
-        .project_store
-        .create_project_for_owner("Project", files.root.path(), &actor.user_id)
-        .await
-        .unwrap();
+    let project = files.project(&actor).await;
     let scope = FileScope::Project {
         project_id: project.project_id,
     };
@@ -1019,9 +1062,8 @@ async fn embedded_manager_reopens_existing_project_files_in_place() {
         ("local".into(), backend(files.root.path().to_owned())),
         ("next".into(), backend(next.clone())),
     ]);
-    let reopened = FileService::open(&config, &files.storage, files.project_store)
-        .await
-        .unwrap();
+    let reopened = FileService::open(&config, &files.storage).unwrap();
+    reopened.reconcile_incomplete().await.unwrap();
     let request = FileListRequest {
         scope: Some(scope),
         ..Default::default()

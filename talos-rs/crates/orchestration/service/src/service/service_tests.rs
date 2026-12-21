@@ -18,11 +18,11 @@ use talos_agent_api::{
     AgentMessageBlockContent, AgentMessageBlockDeltaContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentTurnCompleted, AgentTurnRef,
 };
+use talos_agent_store::file::DatabaseFileStore;
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
-use talos_store::file::DatabaseFileStore;
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{DatabaseSessionStore, SessionStore};
 use talos_types::talos::{
@@ -507,22 +507,10 @@ async fn test_application_with_worker_storage(
 ) {
     run_test_migrations(storage.pool()).await;
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
-    let file_store = Arc::new(DatabaseFileStore::new(&storage));
     let nodes = crate::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
     ));
     let project_store = Arc::new(StorageProjectStore::new(storage).await.unwrap());
-    let file_operator = Operator::new(Memory::default()).unwrap().finish();
-    let files = Arc::new(
-        talos_worker::manager::files::FileService::new(
-            file_store,
-            project_store.clone(),
-            BTreeMap::from([("local".to_string(), file_operator)]),
-            talos_config::FileStorageConfig::default(),
-            std::env::temp_dir().join("talos-test-uploads"),
-        )
-        .unwrap(),
-    );
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
@@ -571,6 +559,18 @@ async fn test_application_with_worker_storage(
     } else {
         durable
     };
+    let file_operator = Operator::new(Memory::default()).unwrap().finish();
+    let files = Arc::new(
+        talos_worker::manager::files::FileService::new(
+            Arc::new(DatabaseFileStore::new(&SqliteStorage::from_pool(
+                talos_agent_store::test_fixtures::pool(&journal).clone(),
+            ))),
+            BTreeMap::from([("local".to_string(), file_operator)]),
+            talos_config::FileStorageConfig::default(),
+            std::env::temp_dir().join("talos-test-uploads"),
+        )
+        .unwrap(),
+    );
     files.set_history(journal.clone());
     let coordinator = if default_environment {
         crate::test_support::with_retained_worker_environment(

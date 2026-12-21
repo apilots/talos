@@ -650,14 +650,6 @@ impl ResourceAccessService {
         }
         let (_admission, worker) = self.acquire_environment(actor, node).await?;
         let context = crate::access::worker_environment_context(actor);
-        worker
-            .check_project_files(
-                context.clone(),
-                agent_protocol::managed_files::ManagedFileProject {
-                    project_id: id.into(),
-                },
-            )
-            .await?;
         self.projects
             .delete_project(worker.as_ref(), context, project)
             .await

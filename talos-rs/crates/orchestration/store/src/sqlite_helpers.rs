@@ -107,21 +107,6 @@ pub(crate) fn is_unique_violation(error: &sqlx::Error) -> bool {
         .is_some_and(|database| database.is_unique_violation())
 }
 
-pub(crate) fn validate_positive_limit(limit: usize, label: &str) -> TalosResult<i64> {
-    if limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("{label} must be greater than zero"),
-        ));
-    }
-    i64::try_from(limit).map_err(|_| {
-        TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("{label} is too large"),
-        )
-    })
-}
-
 pub(crate) fn finalize_keyset_page<T, C>(
     mut items: Vec<T>,
     limit: usize,

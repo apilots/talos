@@ -209,11 +209,6 @@ async fn state_with_journal(
     )
     .unwrap();
     memory.rebuild_known_scopes().await.unwrap();
-    let files = test_file_service(
-        project_store.clone(),
-        config.base_config.storage.files.clone(),
-    )
-    .await;
     let reload_hook = test_config_reload_hook(config.base_config.clone());
     let plugins = config.plugins.unwrap_or_else(|| {
         talos_worker::manager::plugins::PluginManagerService::new(
@@ -234,6 +229,11 @@ async fn state_with_journal(
         .await
         .unwrap(),
     );
+    let files = test_file_service(
+        &execution_directory.path().join("worker.db"),
+        config.base_config.storage.files.clone(),
+    )
+    .await;
     for (user, project) in config.worker_projects {
         worker_store.import_project(&user, project).await.unwrap();
     }

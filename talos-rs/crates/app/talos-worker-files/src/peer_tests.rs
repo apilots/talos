@@ -7,7 +7,7 @@ async fn legacy_peer_file_is_invisible_and_preserved() {
     let target = TestFiles::new(|_| {}).await;
     let actor = Actor::regular("file-owner");
     let file = source.upload(&actor, FileScope::Personal).await;
-    let key = talos_store::file::FileOwnerKey {
+    let key = talos_agent_store::file::FileOwnerKey {
         owner_user_id: actor.user_id.clone(),
         file_id: file.file_id.clone(),
     };
@@ -125,16 +125,18 @@ async fn legacy_peer_file_is_invisible_and_preserved() {
             .as_ref(),
         b"target-owned-object"
     );
+    let project = target.project(&actor).await;
     target
         .storage
         .execute(
-            "UPDATE files SET project_id = 'legacy-project' WHERE storage_peer_id IS NOT NULL",
-            &[],
+            "UPDATE files SET project_id = ? WHERE storage_peer_id IS NOT NULL",
+            &[&project.project_id],
         )
         .await
         .unwrap();
-    service
-        .ensure_project_has_no_files("legacy-project")
+    target
+        .projects
+        .retire_project(&actor.user_id, &project.project_id)
         .await
         .unwrap();
     let status: String = sqlx::query_scalar(

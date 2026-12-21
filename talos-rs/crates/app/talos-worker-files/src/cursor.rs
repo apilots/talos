@@ -1,7 +1,7 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use talos_agent_store::file::FileListCursor;
 use talos_error::{TalosError, TalosResult};
-use talos_store::file::FileListCursor;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

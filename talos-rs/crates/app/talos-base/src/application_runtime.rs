@@ -68,7 +68,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     // Only the execution runtime owns recovery of interrupted uploads.
     let file_service =
         if product != crate::LocalProduct::Server || config.agent_node.embedded_worker {
-            Some(FileService::open(&config, &storage_connection, project_store_impl.clone()).await?)
+            Some(FileService::open(&config, &storage_connection)?)
         } else {
             None
         };
@@ -93,6 +93,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         } else {
             TalosWorker::build_with_browser_host(config.clone(), resources, host).await?
         };
+        file_service.reconcile_incomplete().await?;
         Some(worker.with_files(file_service.clone())?)
     } else {
         None

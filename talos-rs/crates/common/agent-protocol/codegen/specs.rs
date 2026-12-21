@@ -520,7 +520,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("ManagedFileChunk", "crate::managed_files::ManagedFileChunk", ENV_INV, true, true).rules(&[("data", FieldRule::Bytes)]),
     StructSpec::new("ManagedFileFinish", "crate::managed_files::ManagedFileFinish", ENV_INV, true, true),
     StructSpec::new("ManagedFileFinished", "crate::managed_files::ManagedFileFinished", ENV_INV, true, true).rules(&[("file", FieldRule::Opt)]),
-    StructSpec::new("ManagedFileProject", "crate::managed_files::ManagedFileProject", ENV_INV, true, true),
     StructSpec::new("ToolFileInfo", "talos_types::FileInfo", "crate::resources_pb::invalid", true, true).checks(None, Some("crate::resources_pb::validate_tool_file")),
     // Dream & ExecutionState & Memory
     StructSpec::new("AgentSessionEventsPage", "crate::AgentSessionEventsResult", REPLAY_INV, true, true).rules(&[("active_turn", FieldRule::Opt)]).checks(None, Some("crate::execution_events_pb::validate_page")),

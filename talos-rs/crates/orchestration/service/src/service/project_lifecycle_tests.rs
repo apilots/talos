@@ -51,6 +51,14 @@ async fn assert_project_deletion(
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Conflict));
+    assert_eq!(
+        service
+            .get_project(actor, project_id)
+            .await
+            .unwrap()
+            .project_id,
+        project_id
+    );
     service
         .files
         .delete(actor, talos_types::FileDeleteRequest { file_id })
@@ -329,7 +337,7 @@ async fn remote_files() -> (
     let mut config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()));
     config.apply_derived_paths();
-    let catalog = talos_worker::manager::files::FileService::open_standalone(&config)
+    let catalog = talos_worker::manager::files::FileService::connect(&config)
         .await
         .unwrap();
     let manager = talos_worker::manager::Manager::new(
@@ -337,7 +345,7 @@ async fn remote_files() -> (
         Some(home.path().into()),
     )
     .with_execution_history(Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&home.path().join("history.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
             .await
             .unwrap(),
     ))
@@ -580,4 +588,87 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
         "Unreferenced uploads are outside the session library"
     );
     assert!(first.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn project_retry_recovers_lost_receipt_and_fences_only_interrupted_imports() {
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _, worker) = test_application_with_worker_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+        None,
+        storage.clone(),
+        None,
+    )
+    .await;
+    let projects = StorageProjectStore::new(storage).await.unwrap();
+    let actor = Actor::regular("member-user");
+    let directory = tempfile::tempdir().unwrap();
+    let interrupted = "00000000-0001-7000-8000-000000000000";
+    let committed = "00000000-0002-7000-8000-000000000000";
+    let in_flight = uuid::Uuid::now_v7().to_string();
+    for id in [interrupted, committed, &in_flight] {
+        projects
+            .reserve_project(id, &actor.user_id, "embedded")
+            .await
+            .unwrap();
+    }
+    let mut receipt = agent_protocol::ProjectDetails {
+        project_id: committed.into(),
+        name: "Recovered".into(),
+        directory: directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .into(),
+        created_at: 1,
+        updated_at: 1,
+    };
+    worker
+        .import_project(&actor.user_id, receipt.clone())
+        .await
+        .unwrap();
+    let recovered = service
+        .create_project(
+            &actor,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: receipt.name.clone(),
+                directory: directory.path().into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(recovered.project_id, committed);
+    assert!(
+        !projects
+            .get_project(committed)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    assert!(projects.get_project(interrupted).await.unwrap().is_none());
+    assert!(
+        projects
+            .get_project(&in_flight)
+            .await
+            .unwrap()
+            .unwrap()
+            .pending
+    );
+    receipt.project_id = interrupted.into();
+    receipt.directory = directory.path().join("late").to_str().unwrap().into();
+    assert!(worker
+        .import_project(&actor.user_id, receipt.clone())
+        .await
+        .is_err());
+    receipt.project_id = in_flight;
+    worker
+        .import_project(&actor.user_id, receipt)
+        .await
+        .unwrap();
 }

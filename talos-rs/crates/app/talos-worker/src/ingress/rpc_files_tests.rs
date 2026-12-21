@@ -8,7 +8,10 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
     let config = config(home.path());
     let mut settings = config.read().unwrap().clone();
     settings.apply_derived_paths();
-    let files = crate::manager::files::FileService::open_standalone(&settings)
+    talos_agent_store::WorkerExecutionStore::open(&settings.talos_paths().sqlite_db)
+        .await
+        .unwrap();
+    let files = crate::manager::files::FileService::connect(&settings)
         .await
         .unwrap();
     let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))

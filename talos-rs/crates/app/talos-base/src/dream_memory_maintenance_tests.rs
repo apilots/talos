@@ -9,6 +9,7 @@ use talos_agent_api::{
     AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentTurnCompleted, AgentTurnRef,
     AgentTurnStarted,
 };
+use talos_agent_store::file::DatabaseFileStore;
 use talos_auth::{AuthService, OpenModeUserService, RequestIdentity};
 use talos_coordinator::CoordinatorImpl;
 use talos_memory::{
@@ -16,7 +17,6 @@ use talos_memory::{
     MemoryAgentId, MemoryTimezone, MemoryUserId,
 };
 use talos_storage::SqliteStorage;
-use talos_store::file::DatabaseFileStore;
 
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{DatabaseSessionStore, SessionRecord};
@@ -182,7 +182,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let file_service = Arc::new(
         talos_worker::manager::files::FileService::new(
             file_store,
-            project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
             config.storage.files.clone(),
             std::env::temp_dir().join("talos-test-uploads"),

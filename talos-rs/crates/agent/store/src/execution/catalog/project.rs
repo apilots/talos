@@ -66,13 +66,32 @@ impl WorkerExecutionStore {
     pub async fn list_project_details(
         &self,
         user: &str,
-        ids: Vec<String>,
+        query: agent_protocol::ProjectListQuery,
     ) -> TalosResult<agent_protocol::ProjectDetailsList> {
+        // Race late imports on the same primary key. Never retire a committed project.
+        let fenced_ids = if query.interrupted_ids.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_scalar(
+                "INSERT INTO project_details(project_id,user_id,created_at,updated_at)
+                 SELECT value,?,0,0 FROM json_each(?) WHERE value IN (SELECT value FROM json_each(?))
+                 ON CONFLICT(project_id) DO UPDATE SET directory=NULL
+                 WHERE project_details.user_id=excluded.user_id AND project_details.directory IS NULL
+                 RETURNING project_id",
+            )
+            .bind(user)
+            .bind(encode(&query.interrupted_ids)?)
+            .bind(encode(&query.ids)?)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?
+        };
         let rows = sqlx::query_as("SELECT project_id,name,directory,created_at,updated_at FROM project_details
             WHERE user_id=? AND directory IS NOT NULL AND project_id IN (SELECT value FROM json_each(?))
             ORDER BY created_at DESC,project_id")
-            .bind(user).bind(encode(&ids)?).fetch_all(&self.pool).await.map_err(database_error)?;
+            .bind(user).bind(encode(&query.ids)?).fetch_all(&self.pool).await.map_err(database_error)?;
         Ok(agent_protocol::ProjectDetailsList {
+            fenced_ids,
             projects: rows
                 .into_iter()
                 .map(
@@ -93,7 +112,7 @@ impl WorkerExecutionStore {
         Self::read_project_on(&mut db, user, id).await
     }
 
-    async fn read_project_on(
+    pub(crate) async fn read_project_on(
         db: &mut sqlx::SqliteConnection,
         user: &str,
         id: &str,
@@ -123,23 +142,25 @@ impl WorkerExecutionStore {
     }
 
     pub async fn retire_project(&self, user: &str, id: &str) -> TalosResult<()> {
-        if sqlx::query(
-            "UPDATE project_details SET name=NULL,directory=NULL WHERE project_id=? AND user_id=?",
-        )
-        .bind(id)
-        .bind(user)
-        .execute(&self.pool)
-        .await
-        .map_err(database_error)?
-        .rows_affected()
-            == 0
-        {
-            return Err(TalosError::new(
-                ErrorCode::ResourceNotFound,
-                "Project not found.",
-            ));
-        }
-        Ok(())
+        self.storage.with_write_tx(async |tx| {
+            // A failed file check rolls back the tombstone. Upload admission
+            // takes the same SQLite writer lock before checking the Project.
+            let retired = sqlx::query(
+                "UPDATE project_details SET name=NULL,directory=NULL WHERE project_id=? AND user_id=?",
+            )
+            .bind(id)
+            .bind(user)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+            if retired.rows_affected() == 0 {
+                return Err(TalosError::new(ErrorCode::ResourceNotFound, "Project not found."));
+            }
+            if crate::file::project_file_count(tx, id).await? != 0 {
+                return Err(TalosError::new(ErrorCode::Conflict, format!("project {id} still has files")));
+            }
+            Ok(())
+        }).await
     }
 }
 

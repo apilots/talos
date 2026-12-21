@@ -9,7 +9,7 @@ use talos_storage::{Row, Storage};
 use talos_types::ProjectStatus;
 
 use super::ProjectRecord;
-use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt, StorageTxQueryExt};
+use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
 
 const PROJECT_SELECT: &str = "SELECT p.project_id,p.state,p.user_id,p.execution_node_id,
     (SELECT COUNT(*) FROM sessions s WHERE s.project_id=p.project_id) AS session_count
@@ -49,9 +49,12 @@ pub trait ProjectStore: Send + Sync {
         node_id: &str,
     ) -> TalosResult<ProjectRecord>;
 
+    async fn discard_pending_project(&self, id: &str) -> TalosResult<()>;
+    async fn pending_projects(&self, user: &str, node: &str) -> TalosResult<Vec<ProjectRecord>>;
     async fn reserve_project(&self, id: &str, user: &str, node: &str) -> TalosResult<()>;
     async fn confirm_project(&self, project: &ProjectRecord) -> TalosResult<()>;
     async fn begin_retirement(&self, project_id: &str) -> TalosResult<()>;
+    async fn cancel_retirement(&self, project_id: &str) -> TalosResult<()>;
 
     async fn delete_project(&self, project_id: &str) -> TalosResult<()>;
 }
@@ -183,6 +186,23 @@ impl ProjectStore for StorageProjectStore {
         Ok(record)
     }
 
+    async fn discard_pending_project(&self, id: &str) -> TalosResult<()> {
+        self.storage
+            .execute(
+                "DELETE FROM projects WHERE project_id=? AND state='pending'",
+                &[id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn pending_projects(&self, user: &str, node: &str) -> TalosResult<Vec<ProjectRecord>> {
+        let sql = format!("{PROJECT_SELECT} WHERE p.user_id=? AND p.execution_node_id=? AND p.state='pending'
+            AND NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)");
+        let rows = self.storage.query(&sql, &[user, node]).await?;
+        Ok(rows.iter().map(Self::parse_project_record).collect())
+    }
+
     async fn reserve_project(&self, id: &str, user: &str, node: &str) -> TalosResult<()> {
         let mut tx = self.storage.begin_transaction().await?;
         tx.execute("INSERT INTO projects(project_id,user_id,execution_node_id,state) VALUES(?,?,?,'pending')",&[id,user,node]).await?;
@@ -217,29 +237,28 @@ impl ProjectStore for StorageProjectStore {
             ));
         }
         let mut transaction = self.storage.begin_transaction().await?;
-        let mut update = String::from(
+        let deleted = transaction.execute(
             "UPDATE projects SET state='retiring' WHERE project_id = ?
              AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)",
-        );
-        if transaction
-            .exists(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'",
-                &[],
-            )
-            .await?
-        {
-            update.push_str(" AND (projects.execution_node_id <> 'embedded' OR NOT EXISTS (
-                SELECT 1 FROM files WHERE files.project_id = projects.project_id AND files.storage_id IS NOT NULL
-            ))");
-        }
-        let deleted = transaction.execute(&update, &[project_id]).await?;
+            &[project_id],
+        ).await?;
         transaction.commit().await?;
         if deleted == 0 {
             return Err(TalosError::new(
                 talos_error::ErrorCode::Conflict,
-                format!("project {project_id} still has bound sessions or files"),
+                format!("project {project_id} still has bound sessions"),
             ));
         }
+        Ok(())
+    }
+
+    async fn cancel_retirement(&self, project_id: &str) -> TalosResult<()> {
+        self.storage
+            .execute(
+                "UPDATE projects SET state='active' WHERE project_id=? AND state='retiring'",
+                &[project_id],
+            )
+            .await?;
         Ok(())
     }
 }

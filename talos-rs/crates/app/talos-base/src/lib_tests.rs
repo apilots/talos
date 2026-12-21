@@ -375,13 +375,13 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
         .session_automation(&talos_service::Actor::auth_disabled(), "missing")
         .await
         .unwrap_err();
-    use talos_store::file::FileStore;
+    use talos_agent_store::file::FileStore;
     let storage = super::application_storage::connect_application_storage(&config)
         .await
         .unwrap();
-    let files = talos_store::file::DatabaseFileStore::new(&storage);
+    let files = talos_agent_store::file::DatabaseFileStore::new(&storage);
     files
-        .create_file(talos_store::file::FileRecord {
+        .create_file(talos_agent_store::file::FileRecord {
             file_id: "live-upload".into(),
             owner_user_id: "owner".into(),
             project_id: None,
@@ -390,7 +390,7 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
             original_filename: "body.txt".into(),
             mime_type: None,
             size_bytes: None,
-            status: talos_store::file::FileStatus::Uploading,
+            status: talos_agent_store::file::FileStatus::Uploading,
             tags: vec![],
             metadata: Default::default(),
             created_at: 1,
@@ -406,14 +406,17 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     .await
     .unwrap();
     let upload = files
-        .get_file_for_owner(&talos_store::file::FileOwnerKey {
+        .get_file_for_owner(&talos_agent_store::file::FileOwnerKey {
             file_id: "live-upload".into(),
             owner_user_id: "owner".into(),
         })
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(upload.status, talos_store::file::FileStatus::Uploading);
+    assert_eq!(
+        upload.status,
+        talos_agent_store::file::FileStatus::Uploading
+    );
     drop(second);
     drop(files);
     drop(storage);

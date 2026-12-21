@@ -70,10 +70,42 @@ impl ProjectService {
         context: WorkerEnvironmentContext,
         bindings: Vec<ProjectRecord>,
     ) -> TalosResult<Vec<ProjectRecord>> {
+        self.reconcile(worker, context, bindings, None).await
+    }
+
+    async fn reconcile(
+        &self,
+        worker: &dyn WorkerEnvironment,
+        context: WorkerEnvironmentContext,
+        bindings: Vec<ProjectRecord>,
+        failed_import: Option<&str>,
+    ) -> TalosResult<Vec<ProjectRecord>> {
+        // Another Server sharing this database may still be importing a new reservation.
+        // Allow twice the 10s environment mutation timeout after a process crash.
+        let cutoff = chrono::Utc::now().timestamp() - 20;
+        let interrupted_ids = bindings
+            .iter()
+            .filter(|p| {
+                p.pending
+                    && (failed_import == Some(p.project_id.as_str())
+                        || uuid::Uuid::parse_str(&p.project_id)
+                            .ok()
+                            .and_then(|id| id.get_timestamp())
+                            .is_some_and(|t| (t.to_unix().0 as i64) < cutoff))
+            })
+            .map(|p| p.project_id.clone())
+            .collect();
         let ids = bindings.iter().map(|p| p.project_id.clone()).collect();
         let response = worker
-            .list_project_details(context, agent_protocol::ProjectListQuery { ids })
+            .list_project_details(
+                context,
+                agent_protocol::ProjectListQuery {
+                    ids,
+                    interrupted_ids,
+                },
+            )
             .await?;
+        let fenced: std::collections::HashSet<_> = response.fenced_ids.into_iter().collect();
         let mut details: std::collections::HashMap<_, _> = response
             .projects
             .into_iter()
@@ -84,7 +116,13 @@ impl ProjectService {
             match details.remove(&project.project_id) {
                 Some(row) => result
                     .push(Self::apply_details(self.project_store.as_ref(), project, row).await?),
-                None if project.pending => continue,
+                None if project.pending => {
+                    if fenced.contains(&project.project_id) {
+                        self.project_store
+                            .discard_pending_project(&project.project_id)
+                            .await?;
+                    }
+                }
                 None => {
                     return Err(TalosError::new(
                         ErrorCode::ResourceNotFound,
@@ -127,6 +165,23 @@ impl ProjectService {
         directory: PathBuf,
         node_id: String,
     ) -> TalosResult<ProjectRecord> {
+        let path = directory
+            .to_str()
+            .ok_or_else(|| TalosError::internal("Invalid project path"))?
+            .to_owned();
+        let pending = self
+            .project_store
+            .pending_projects(&context.user_id, &node_id)
+            .await?;
+        if !pending.is_empty() {
+            let recovered = self.list_details(worker, context.clone(), pending).await?;
+            if let Some(project) = recovered
+                .into_iter()
+                .find(|p| p.directory == directory && p.name == name)
+            {
+                return Ok(project);
+            }
+        }
         let now = chrono::Utc::now().timestamp_millis();
         let id = uuid::Uuid::now_v7().to_string();
         self.project_store
@@ -145,47 +200,38 @@ impl ProjectService {
             pending: true,
             retiring: false,
         };
-        let result = async {
-            let directory = p
-                .directory
-                .to_str()
-                .ok_or_else(|| TalosError::internal("Invalid project path"))?
-                .to_owned();
-            let details = worker
-                .import_project(
-                    context,
-                    ProjectDetails {
-                        project_id: p.project_id.clone(),
-                        name: p.name.clone(),
-                        directory: directory.clone(),
-                        created_at: p.created_at,
-                        updated_at: p.updated_at,
-                    },
-                )
-                .await?;
-            if details.project_id != p.project_id || details.directory != directory {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Project receipt mismatch.",
-                ));
+        let details = ProjectDetails {
+            project_id: id.clone(),
+            name: p.name.clone(),
+            directory: path.clone(),
+            created_at: now,
+            updated_at: now,
+        };
+        match worker.import_project(context.clone(), details).await {
+            Ok(details) if details.directory == path => {
+                Self::apply_details(self.project_store.as_ref(), p, details).await
             }
-            self.project_store.confirm_project(&p).await?;
-            let mut p = p;
-            p.pending = false;
-            p.name = details.name;
-            p.directory = details.directory.into();
-            p.created_at = details.created_at;
-            p.updated_at = details.updated_at;
-            Ok(p)
-        }
-        .await;
-        if let Err(e) = &result {
-            if e.is_code(ErrorCode::Conflict) || e.is_code(ErrorCode::InvalidRequest) {
-                self.project_store.delete_project(&id).await?;
+            Ok(_) => Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Project receipt mismatch.",
+            )),
+            Err(error)
+                if error.is_code(ErrorCode::Conflict)
+                    || error.is_code(ErrorCode::InvalidRequest) =>
+            {
+                self.project_store.discard_pending_project(&id).await?;
+                Err(error)
+            }
+            Err(error) => {
+                // If the Computer is unreachable, leave the binding for the next list or create.
+                match self.reconcile(worker, context, vec![p], Some(&id)).await {
+                    Ok(mut recovered) => recovered.pop().ok_or(error),
+                    Err(_) => Err(error),
+                }
             }
         }
-        result
     }
+
     pub(crate) async fn details(
         &self,
         worker: &dyn WorkerEnvironment,
@@ -212,14 +258,22 @@ impl ProjectService {
             self.details(worker, context.clone(), p, None).await?;
             self.project_store.begin_retirement(&id).await?;
         }
-        worker
+        if let Err(error) = worker
             .retire_project(
                 context,
                 ProjectKey {
                     project_id: id.clone(),
                 },
             )
-            .await?;
+            .await
+        {
+            // Only a definitive refusal can unfreeze the binding. A lost reply
+            // may follow a committed retirement, which must remain retryable.
+            if error.is_code(ErrorCode::Conflict) {
+                self.project_store.cancel_retirement(&id).await?;
+            }
+            return Err(error);
+        }
         self.project_store.delete_project(&id).await
     }
 }

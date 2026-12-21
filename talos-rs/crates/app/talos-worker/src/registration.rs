@@ -251,7 +251,7 @@ async fn prepare_registered_worker(
         },
     )
     .await?;
-    let files = crate::manager::files::FileService::open_standalone(&config).await?;
+    let files = crate::manager::files::FileService::connect(&config).await?;
     let worker = TalosWorker::build_with_browser_host(
         config.clone(),
         TalosWorkerResources {
@@ -261,8 +261,9 @@ async fn prepare_registered_worker(
         },
         talos_types::BrowserHostKind::Native,
     )
-    .await?
-    .with_files(files)?;
+    .await?;
+    files.reconcile_incomplete().await?;
+    let worker = worker.with_files(files)?;
     worker.use_remote_resource_rpc(resources.clone());
     worker
         .browser()
