@@ -161,7 +161,7 @@ export function ChatComposer({
           <textarea
             aria-label={t("chat:askTalos")}
             className={cn(
-              "[field-sizing:content] max-h-40 w-full resize-none overflow-y-auto border-0 bg-transparent px-5 text-[14px] leading-[1.6] text-ink outline-none placeholder:text-muted",
+              "[field-sizing:content] max-h-40 w-full resize-none overflow-y-auto border-0 bg-transparent px-4 sm:px-5 text-[14px] leading-[1.6] text-ink outline-none placeholder:text-muted",
               compact ? "min-h-10 py-3" : "min-h-12 py-4",
             )}
             data-smoke="chat-composer-input"
@@ -205,7 +205,7 @@ export function ChatComposer({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 px-3 pb-3 pt-1.5">
+        <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1.5 sm:px-3 sm:pb-3">
           <ComposerAttachments
             onAutomationMode={!disabled && (automationCommands ?? automation?.commands)?.length ? (mode) => { editMode(mode); editorRef.current?.focus(); } : undefined}
             availableFiles={attachmentDraft.availableFiles}
@@ -220,31 +220,28 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          {!modelSetupRequired && onPermissionModeChange && <ComposerPermissionModeSelect
-            defaultMode={disabled ? undefined : defaultPermissionMode}
-            disabled={permissionModeDisabled || submitting}
-            onChange={onPermissionModeChange}
-            modes={permissionModes}
-            value={permissionMode}
-          />}
+          {!modelSetupRequired && onPermissionModeChange && (
+            <div className="hidden sm:contents">
+              <ComposerPermissionModeSelect
+                defaultMode={disabled ? undefined : defaultPermissionMode}
+                disabled={permissionModeDisabled || submitting}
+                onChange={onPermissionModeChange}
+                modes={permissionModes}
+                value={permissionMode}
+              />
+            </div>
+          )}
 
           {pendingMode ? <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} /> : null}
           <ComposerRunControls
-            agentProviderPicker={agentProviderPicker} canSubmit={canSubmit} compact={compact}
-            contextUsage={contextUsage}
-            disabled={disabled}
-            isBusy={isBusy}
-            isCancelling={isCancelling}
-            modelTriggerRef={modelTriggerRef}
+            {...{
+              agentProviderPicker, canSubmit, compact, contextUsage, disabled, isBusy, isCancelling,
+              modelTriggerRef, onCancel, onModelChange, onReasoningLevelChange, reasoningLevel,
+              selectedModel, sessionTotalTokens,
+            }}
             models={modelSetupRequired ? undefined : models}
-            onCancel={onCancel}
-            onModelChange={onModelChange}
             onModelPickerOpenChange={setModelPickerOpen}
-            onReasoningLevelChange={onReasoningLevelChange}
             onSend={handleSend}
-            reasoningLevel={reasoningLevel}
-            selectedModel={selectedModel}
-            sessionTotalTokens={sessionTotalTokens}
           />
         </div>
 

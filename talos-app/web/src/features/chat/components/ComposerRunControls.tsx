@@ -1,6 +1,7 @@
 import type { SessionInfo } from "@talos/sdk-browser";
 import type { ReactNode, Ref } from "react";
 
+import { cn } from "@/shared/lib/cn";
 import type { ComposerModelOption } from "../model-selection";
 import type { ReasoningLevel } from "./ChatComposer.types";
 import { ComposerContextUsageIndicator } from "./ComposerContextUsageIndicator";
@@ -47,7 +48,10 @@ export function ComposerRunControls({
   sessionTotalTokens,
 }: ComposerRunControlsProps) {
   return (
-    <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_14rem] items-center justify-end gap-1">
+    <div className={cn(
+      "ml-auto flex min-w-0 max-w-full flex-[1_1_14rem] items-center justify-end gap-1",
+      !agentProviderPicker && "max-sm:basis-32",
+    )}>
       {agentProviderPicker}
       {!compact && models ? (
         <ComposerModelPicker
