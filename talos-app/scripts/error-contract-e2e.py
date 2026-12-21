@@ -188,7 +188,7 @@ def run():
                 # Fail one real completion effect without changing production code or Agent success.
                 database = artifacts / f"{mode}-home" / "data/talos.db"
                 with sqlite3.connect(database) as connection:
-                    connection.execute("CREATE TRIGGER fixture_usage_failure BEFORE INSERT ON profile_turn_usage WHEN NEW.usage_kind = 'turn' BEGIN SELECT RAISE(FAIL, 'fixture usage write failed'); END")
+                    connection.execute("CREATE TRIGGER fixture_usage_failure BEFORE INSERT ON turn_usage WHEN NEW.usage_kind = 'turn' BEGIN SELECT RAISE(FAIL, 'fixture usage write failed'); END")
                 Provider.status, Provider.success = 200, True
                 log_offset = log_path.stat().st_size
                 composer.fill("Produce a successful fixture answer with a usage warning.")
@@ -208,7 +208,7 @@ def run():
                 assert len(reports) == 1 and "fixture usage write failed" in reports[0] and "backtrace_status=Captured" in reports[0], reports
                 with sqlite3.connect(database) as connection:
                     connection.execute("DROP TRIGGER fixture_usage_failure")
-                    notices = connection.execute("SELECT payload_json FROM agent_events WHERE sequence IS NULL").fetchall()
+                    notices = connection.execute("SELECT json_extract(notice_json, '$.notice') FROM timeline WHERE notice_json IS NOT NULL").fetchall()
                     assert len(notices) == 1 and json.loads(notices[0][0])["content"]["data"]["code"] == "internalError", notices
                 Provider.success = False
                 print(f"{mode}: success retained beside one durable typed warning, including reload", flush=True)
