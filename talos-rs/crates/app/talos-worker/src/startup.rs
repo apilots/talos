@@ -8,7 +8,7 @@ use talos_fs::{std_fs, FileLock, FileSystem};
 
 /// Coordinates migration and recovery of the Worker execution store.
 pub(crate) struct WorkerStartup {
-    directory: PathBuf,
+    database: PathBuf,
     timezone: String,
     namespace: Arc<RuntimeLease>,
     maintenance: bool,
@@ -30,6 +30,7 @@ impl WorkerStartup {
     /// Elect a maintenance owner, or join an already running personal Worker.
     pub async fn personal(config: &Config) -> TalosResult<Self> {
         let directory = config.talos_paths().data_dir.join("worker");
+        let database = config.talos_paths().sqlite_db.clone();
         let timezone = config.agent.kernel.timezone.clone();
         tokio::task::spawn_blocking(move || {
             let admission = std_fs().with_file_lock(&directory.join("startup.lock"))?;
@@ -37,7 +38,7 @@ impl WorkerStartup {
             let maintenance = std_fs().try_file_lock(&path)?.is_some();
             let runtime = std_fs().try_shared_file_lock(&path)?.ok_or_else(held)?;
             Ok(Self {
-                directory,
+                database,
                 timezone,
                 namespace: Arc::new(RuntimeLease {
                     _lock: runtime,
@@ -53,11 +54,12 @@ impl WorkerStartup {
 
     pub fn exclusive(config: &Config) -> TalosResult<Self> {
         let directory = config.talos_paths().data_dir.join("worker");
+        let database = config.talos_paths().sqlite_db.clone();
         let namespace = std_fs()
             .try_file_lock(&directory.join("execution.lock"))?
             .ok_or_else(held)?;
         Ok(Self {
-            directory,
+            database,
             timezone: config.agent.kernel.timezone.clone(),
             namespace: Arc::new(RuntimeLease {
                 _lock: namespace,
@@ -74,10 +76,9 @@ impl WorkerStartup {
         // Cancellation of the caller must not release the namespace while a
         // blocking log repair, migration, or interrupted-Turn commit is in flight.
         tokio::spawn(async move {
-            let path = self.directory.join("execution.sqlite");
+            let path = self.database;
             let store = if self.maintenance {
-                WorkerExecutionStore::verify_upgrade_source(&path).await?;
-                talos_upgrade::run_worker_execution_upgrade(&path).await?;
+                talos_upgrade::prepare_execution_database(&path).await?;
                 let store = WorkerExecutionStore::open(&path).await?;
                 store.set_profile_timezone(&self.timezone)?;
                 store.recover_turn_logs().await?;
@@ -117,10 +118,7 @@ pub struct WorkerManagement {
 
 impl WorkerManagement {
     pub async fn open(config: &Config, coordinator: String) -> TalosResult<Option<Self>> {
-        let path = config
-            .talos_paths()
-            .data_dir
-            .join("worker/execution.sqlite");
+        let path = config.talos_paths().sqlite_db.clone();
         if !tokio::fs::try_exists(&path)
             .await
             .map_err(|e| TalosError::internal_with_source("Inspect Worker journal.", e))?

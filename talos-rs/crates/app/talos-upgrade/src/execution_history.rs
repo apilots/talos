@@ -4,10 +4,11 @@ use std::{borrow::Cow, path::Path};
 
 use sqlx::{migrate::Migrator, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use talos_agent_api::AgentEvent;
-use talos_agent_store::{TurnLog, TURN_LOG_SCHEMA_VERSION};
+use talos_agent_store::TurnLog;
+const TURN_LOG_SCHEMA_VERSION: i64 = 8;
 use talos_error::{TalosError, TalosResult};
 
-static MIGRATOR: Migrator = sqlx::migrate!("../../agent/store/src/execution/migrations/sqlite");
+static MIGRATOR: Migrator = sqlx::migrate!("./src/legacy_execution/sqlite");
 
 /// Run under the existing Worker namespace lock before opening its Store.
 pub async fn run_worker_execution_upgrade(path: &Path) -> TalosResult<()> {
@@ -23,6 +24,7 @@ pub async fn run_worker_execution_upgrade(path: &Path) -> TalosResult<()> {
     )
     .await
     .map_err(database_error)?;
+    validate_ledger(&mut connection).await?;
     let result = upgrade(&mut connection, path).await;
     let closed = connection.close().await.map_err(database_error);
     result.and(closed)
@@ -43,7 +45,10 @@ async fn upgrade(connection: &mut SqliteConnection, path: &Path) -> TalosResult<
         .await
         .map_err(database_error)?;
         if version >= TURN_LOG_SCHEMA_VERSION {
-            return Ok(());
+            return MIGRATOR
+                .run_direct(connection)
+                .await
+                .map_err(migration_error);
         }
     }
     let previous = Migrator {
@@ -205,7 +210,7 @@ async fn stage_checkpoints(connection: &mut SqliteConnection, log: TurnLog) -> T
     }
 }
 
-fn database_error(error: sqlx::Error) -> TalosError {
+pub(super) fn database_error(error: sqlx::Error) -> TalosError {
     TalosError::internal_with_source("Access Worker execution upgrade state.", error)
 }
 
@@ -216,3 +221,68 @@ fn migration_error(error: sqlx::migrate::MigrateError) -> TalosError {
 #[cfg(test)]
 #[path = "execution_history_tests.rs"]
 mod tests;
+
+// A migrator can fill in a missing migration before discovering a checksum
+// mismatch later in the ledger. Validate the entire applied prefix first.
+async fn validate_ledger(pool: &mut SqliteConnection) -> TalosResult<Option<i64>> {
+    let has_ledger: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_sqlx_migrations')",
+    )
+    .fetch_one(&mut *pool)
+    .await
+    .map_err(database_error)?;
+    if !has_ledger {
+        let nonempty: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name NOT GLOB 'sqlite_*')",
+        )
+        .fetch_one(&mut *pool)
+        .await
+        .map_err(database_error)?;
+        if nonempty {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Worker execution database has no migration ledger.",
+            ));
+        }
+        return Ok(None);
+    }
+    let applied: Vec<(i64, i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, success, checksum FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(pool)
+            .await
+            .map_err(database_error)?;
+    let mut applied = applied.into_iter();
+    let mut latest = 0;
+    for m in MIGRATOR
+        .iter()
+        .filter(|m| !m.migration_type.is_down_migration())
+    {
+        let Some((version, success, checksum)) = applied.next() else {
+            break;
+        };
+        if version < m.version {
+            return Err(ledger_error(version, "unknown"));
+        }
+        if version > m.version {
+            return Err(ledger_error(m.version, "missing"));
+        }
+        if success != 1 {
+            return Err(ledger_error(version, "dirty"));
+        }
+        if checksum != m.checksum.as_ref() {
+            return Err(ledger_error(version, "checksum mismatch"));
+        }
+        latest = version;
+    }
+    if let Some((version, ..)) = applied.next() {
+        return Err(ledger_error(version, "unknown"));
+    }
+    Ok(Some(latest))
+}
+
+fn ledger_error(version: i64, reason: &str) -> TalosError {
+    TalosError::new(
+        talos_error::ErrorCode::InvalidRequest,
+        format!("Worker execution storage migration {version} is {reason}."),
+    )
+}

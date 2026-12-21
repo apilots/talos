@@ -17,10 +17,11 @@ mod runner;
 mod workspace_layout;
 
 pub use database_migration::DatabaseMigrationReport;
-pub use execution_history::run_worker_execution_upgrade;
+mod shared_database;
 pub use preparation::{BeforeConfigLoadReport, RuntimeResourcesReport};
 pub use runner::clients::{ClientAccess, LocalProduct};
 pub use runner::UpgradeRunReport;
+pub use shared_database::prepare_execution_database;
 
 /// Inputs for the serial upgrade boundary executed before runtime assembly.
 pub struct StartupUpgradeParams<'a> {

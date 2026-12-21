@@ -20,7 +20,9 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
     };
 
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("execution.sqlite");
+    let target = directory.path().join("talos.db");
+    let path = directory.path().join("worker/execution.sqlite");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(
@@ -201,7 +203,9 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
 
     run_worker_execution_upgrade(&path).await.unwrap();
     run_worker_execution_upgrade(&path).await.unwrap();
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    crate::prepare_execution_database(&target).await.unwrap();
+    crate::prepare_execution_database(&target).await.unwrap();
+    let store = WorkerExecutionStore::open(&target).await.unwrap();
     let pool = SqlitePoolOptions::new()
         .connect_with(SqliteConnectOptions::new().filename(&path).read_only(true))
         .await
@@ -413,7 +417,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         payload
     );
     drop(store);
-    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    let reopened = WorkerExecutionStore::open(&target).await.unwrap();
     assert_eq!(
         reopened
             .admission(&session(), &events[0].identity, &start_command)
@@ -475,4 +479,31 @@ async fn failed_upgrade_preserves_legacy_data_without_staging_tables() {
     .await
     .unwrap();
     assert_eq!(staging_tables, 0);
+}
+
+#[tokio::test]
+async fn upgrade_rejects_inexact_ledgers_without_changing_them() {
+    for (mutation, reason, valid_prefix) in [
+        ("INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time) VALUES(9999,'future',1,x'00',0)", "unknown", false),
+        ("UPDATE _sqlx_migrations SET success=0 WHERE version=2", "dirty", false),
+        ("DELETE FROM _sqlx_migrations WHERE version=3", "missing", false),
+        ("DELETE FROM _sqlx_migrations WHERE version=(SELECT MAX(version) FROM _sqlx_migrations)", "missing", true),
+        ("UPDATE _sqlx_migrations SET checksum=x'00' WHERE version=1", "checksum mismatch", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("execution.sqlite");
+        let pool=SqlitePoolOptions::new().connect_with(SqliteConnectOptions::new().filename(&path).create_if_missing(true)).await.unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+        sqlx::query(mutation).execute(&pool).await.unwrap();
+        let ledger = || sqlx::query_as::<_, (i64,i64,Vec<u8>)>("SELECT version,success,checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&pool);
+        let damaged = ledger().await.unwrap();
+        let preflight = validate_ledger(&mut *pool.acquire().await.unwrap()).await;
+        if !valid_prefix {
+            assert!(preflight.as_ref().unwrap_err().to_string().contains(reason));
+        }
+        // Only a truncated tail is a valid older prefix. A gap in the middle,
+        // dirty row, changed checksum or future migration cannot be upgraded.
+        assert_eq!(preflight.is_ok(), valid_prefix);
+        assert_eq!(ledger().await.unwrap(), damaged);
+    }
 }

@@ -34,28 +34,20 @@ async fn join_never_creates_the_directory_database_or_ledger() {
 }
 
 #[tokio::test]
-async fn join_rejects_inexact_ledgers_without_changing_them() {
-    for (mutation, reason, valid_prefix) in [
-        ("INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time) VALUES(9999,'future',1,x'00',0)", "unknown", false),
-        ("UPDATE _sqlx_migrations SET success=0 WHERE version=2", "dirty", false),
-        ("DELETE FROM _sqlx_migrations WHERE version=3", "missing", false),
-        ("DELETE FROM _sqlx_migrations WHERE version=(SELECT MAX(version) FROM _sqlx_migrations)", "missing", true),
-        ("UPDATE _sqlx_migrations SET checksum=x'00' WHERE version=1", "checksum mismatch", false),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("execution.sqlite");
-        let owner = WorkerExecutionStore::open(&path).await.unwrap();
-        sqlx::query(mutation).execute(&owner.pool).await.unwrap();
-        let ledger = || sqlx::query_as::<_, (i64,i64,Vec<u8>)>("SELECT version,success,checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&owner.pool);
-        let damaged = ledger().await.unwrap();
-        let error = WorkerExecutionStore::open_current(&path).await.err().expect("join must fail closed");
-        assert!(error.is_code(ErrorCode::InvalidRequest) && error.to_string().contains(reason), "{error}");
-        let preflight = WorkerExecutionStore::verify_upgrade_source(&path).await;
-        // Only a truncated tail is a valid older prefix. A gap in the middle,
-        // dirty row, changed checksum or future migration cannot be upgraded.
-        assert_eq!(preflight.is_ok(), valid_prefix);
-        assert_eq!(ledger().await.unwrap(), damaged);
-    }
+async fn join_rejects_unknown_schema_without_modifying_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("talos.db");
+    let owner = WorkerExecutionStore::open(&path).await.unwrap();
+    sqlx::query("PRAGMA user_version=99")
+        .execute(&owner.pool)
+        .await
+        .unwrap();
+    assert!(WorkerExecutionStore::open_current(&path).await.is_err());
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&owner.pool)
+        .await
+        .unwrap();
+    assert_eq!(version, 99);
 }
 
 #[tokio::test]

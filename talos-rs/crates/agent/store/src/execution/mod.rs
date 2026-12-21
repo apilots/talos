@@ -38,10 +38,19 @@ pub use session_title::ExecutionTitleText;
 pub use turn::{RecordRange, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
 
-/// First Worker execution schema with JSONL bodies.
-pub const TURN_LOG_SCHEMA_VERSION: i64 = 8;
+pub const EXECUTION_ACTIVATION: &str =
+    "CREATE TRIGGERreset_delivery AFTER UPDATE OF generation ON execution_sessions
+WHEN NEW.generation <> OLD.generation BEGIN
+    UPDATE execution_sessions SET delivered_offset=0 WHERE session_id=NEW.session_id;
+END;
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./src/execution/migrations/sqlite");
+CREATE TRIGGER append_timeline AFTER INSERT ON execution_events BEGIN
+    INSERT INTO timeline(session_id,generation,turn_id,worker_offset)
+    VALUES(NEW.session_id,NEW.generation,NEW.turn_id,NEW.event_offset);
+END;
+
+PRAGMA user_version = 1;";
+pub const EXECUTION_SCHEMA: &str = include_str!("schema.sql");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenMode {
@@ -50,7 +59,7 @@ enum OpenMode {
 }
 
 /// One Worker's durable facts, shared by all of that Worker's ingress adapters.
-/// Opening this Store never opens or initializes the product Session database.
+/// The control plane and execution journal share a file, never tables.
 #[derive(Clone)]
 pub struct WorkerExecutionStore {
     open_mode: OpenMode,
@@ -91,12 +100,13 @@ impl WorkerExecutionStore {
     }
 
     fn from_pool(path: &Path, pool: SqlitePool, open_mode: OpenMode) -> Self {
+        let journal = journal_path(path);
         Self {
             open_mode,
             storage: talos_storage::SqliteStorage::from_pool(pool.clone()),
             pool,
-            turn_log: turn::TurnLog::new(path),
-            worktree_lock: path.with_added_extension("worktrees.lock"),
+            turn_log: turn::TurnLog::new(&journal),
+            worktree_lock: journal.with_added_extension("worktrees.lock"),
             cancellations: Default::default(),
             terminals: tokio::sync::broadcast::channel(256).0,
             session_gates: Default::default(),
@@ -110,7 +120,7 @@ impl WorkerExecutionStore {
         session: &AgentSessionContext,
     ) -> TalosResult<(u64, Option<String>)> {
         let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
-            "SELECT binding_json, generation, active_turn_id FROM sessions WHERE session_id = ?",
+            "SELECT binding_json, generation, active_turn_id FROM execution_sessions WHERE session_id = ?",
         )
         .bind(&session.session_id)
         .fetch_optional(&mut **tx)
@@ -135,7 +145,7 @@ impl WorkerExecutionStore {
         tx: &mut Transaction<'_, Sqlite>,
         session: &AgentSessionContext,
     ) -> TalosResult<(u64, Option<String>)> {
-        sqlx::query("UPDATE sessions SET generation = generation WHERE session_id = ?")
+        sqlx::query("UPDATE execution_sessions SET generation = generation WHERE session_id = ?")
             .bind(&session.session_id)
             .execute(&mut **tx)
             .await
@@ -150,6 +160,15 @@ fn encode<T: Serialize>(value: &T) -> TalosResult<String> {
 fn decode<T: DeserializeOwned>(value: &str) -> TalosResult<T> {
     crate::sqlite_helpers::decode_json(value, "Worker execution state")
 }
+// Keep existing JSONL and worktree locks in data/worker when sharing talos.db.
+fn journal_path(path: &Path) -> std::path::PathBuf {
+    if path.file_name().is_some_and(|name| name == "talos.db") {
+        path.with_file_name("worker").join("execution.sqlite")
+    } else {
+        path.to_owned()
+    }
+}
+
 fn connection_options(path: &Path) -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(path)

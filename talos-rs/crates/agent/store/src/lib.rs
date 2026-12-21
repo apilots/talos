@@ -10,7 +10,7 @@ pub use execution::{
     ExecutionHistoryMessages, ExecutionTitleText, PrimarySessionEntry, PrimarySessionPage,
     PrimarySessionState, RecordRange, SessionHistoryState, SessionListQuery, SessionPageCursor,
     SessionScope, TurnLog, WorkerExecutionStore, WorktreeOperationRecord, WorktreeRemoval,
-    TURN_LOG_SCHEMA_VERSION,
+    EXECUTION_ACTIVATION, EXECUTION_SCHEMA,
 };
 
 #[cfg(feature = "test-support")]
