@@ -80,7 +80,19 @@ impl AgentNodeService {
         if self.store.managed_worker_by_node(node_id).await?.is_none() {
             return Ok(None);
         }
-        self.acquire_running(ManagedCaller::Dispatch(owner), node_id)
+        self.acquire_running(ManagedCaller::Dispatch(owner), node_id, false)
+            .await
+    }
+
+    pub async fn acquire_running_managed_worker(
+        &self,
+        actor: &Actor,
+        node_id: &str,
+    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+        if node_id == "embedded" || self.store.managed_worker_by_node(node_id).await?.is_none() {
+            return Ok(None);
+        }
+        self.acquire_running(ManagedCaller::Request(actor), node_id, false)
             .await
     }
 
@@ -88,6 +100,7 @@ impl AgentNodeService {
         &self,
         caller: ManagedCaller<'_>,
         node_id: &str,
+        retry: bool,
     ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
         let admission = self.admission.for_node(node_id).read_owned().await;
         let current = self
@@ -97,7 +110,7 @@ impl AgentNodeService {
             .ok_or_else(not_found)?;
         caller.authorize(self.managed_runtime()?)?;
         ensure_owner(&current, caller.owner())?;
-        if matches!(caller, ManagedCaller::Request(_)) && current.desired == Desired::IdleSleep {
+        if retry && current.desired == Desired::IdleSleep {
             return Err(TalosError::new(
                 ErrorCode::RetrySourceMismatch,
                 "Open the Session to verify the original failed message before retrying.",
@@ -263,7 +276,7 @@ impl AgentNodeService {
                 return self.acquire_managed_worker(actor, node).await;
             }
         }
-        self.acquire_running(ManagedCaller::Request(actor), node)
+        self.acquire_running(ManagedCaller::Request(actor), node, true)
             .await
     }
 }

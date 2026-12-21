@@ -582,6 +582,12 @@ async fn background_poll_does_not_wake_an_idle_worker() {
         .write_managed_worker(&record, record.generation, Write::Checkpoint)
         .await
         .unwrap();
+    let actor = Actor::regular("owner").with_user_type(UserType::Max);
+    let error = service
+        .acquire_running_managed_worker(&actor, &record.node_id)
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::ServiceUnavailable));
     let error = service
         .acquire_running_managed_dispatch("owner", &record.node_id)
         .await

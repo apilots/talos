@@ -310,12 +310,26 @@ impl ResourceAccessService {
         actor: &Actor,
         session_id: &str,
     ) -> TalosResult<(Option<tokio::sync::OwnedRwLockReadGuard<()>>, SessionRecord)> {
+        self.load_session_for_read(actor, session_id, false).await
+    }
+
+    pub(crate) async fn load_session_for_read(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+        passive: bool,
+    ) -> TalosResult<(Option<tokio::sync::OwnedRwLockReadGuard<()>>, SessionRecord)> {
         let record = self.load_session_binding(actor, session_id).await?;
         if !self.sessions.supports_worker_execution(session_id).await? {
             return Ok((None, record));
         }
         self.sessions.ensure_session_source(&record).await?;
         let admission = match &self.nodes {
+            Some(nodes) if passive => {
+                nodes
+                    .acquire_running_managed_worker(actor, &record.execution_node_id)
+                    .await?
+            }
             Some(nodes) => {
                 nodes
                     .acquire_managed_worker(actor, &record.execution_node_id)

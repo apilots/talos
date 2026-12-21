@@ -365,6 +365,19 @@ impl ProductNodeAccess {
         local_only(node_id)?;
         Ok(None)
     }
+    pub async fn acquire_running_managed_worker(
+        &self,
+        actor: &Actor,
+        node_id: &str,
+    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+        #[cfg(feature = "control-plane")]
+        if let ProductNodes::Server(server) = &self.kind {
+            return server.acquire_running_managed_worker(actor, node_id).await;
+        }
+        let _ = actor;
+        local_only(node_id)?;
+        Ok(None)
+    }
     /// Acquire the existing lifecycle permit for already qualified background maintenance.
     pub async fn acquire_managed_dispatch(
         &self,
