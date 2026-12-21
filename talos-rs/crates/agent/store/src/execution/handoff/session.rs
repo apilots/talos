@@ -33,15 +33,31 @@ pub(super) async fn import(
             .map(pb::encode_session_environment)
             .transpose()?,
     };
+    // Legacy display statistics include completed Turns already present in the
+    // owning journal. Retain only the messages the journal cannot reconstruct.
+    let journal_messages: i64 = sqlx::query_scalar(
+        "SELECT 2*COUNT(*) FROM execution_events e WHERE e.session_id=? AND e.generation=?
+         AND e.event_kind='turnCompleted' AND EXISTS(SELECT 1 FROM execution_events u
+         WHERE u.session_id=e.session_id AND u.generation=e.generation AND u.turn_id=e.turn_id
+         AND u.event_kind='messageCompleted' AND u.message_role='user')",
+    )
+    .bind(id)
+    .bind(generation)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    let message_baseline = number(data, "count")?
+        .saturating_sub(journal_messages)
+        .max(0) as u64;
     let stats = SessionStatistics {
         tokens: Some(pb::encode_token_usage_infallible(usage.tokens)),
         context: usage.context.map(pb::encode_context_usage_infallible),
-        message_count: number(data, "count")? as u64,
+        message_count: message_baseline,
         created_at: number(data, "created")? as u64,
         last_activity: number(data, "activity")? as u64,
     };
     let result=sqlx::query("INSERT INTO session_display(session_id,user_id,agent_id,generation,title,pinned,settings,initial_statistics)
-        SELECT ?1,?2,?3,?4,NULLIF(?5,''),?6,?7,?8 WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE session_id=?1 AND
+        SELECT ?1,?2,?3,?4,NULLIF(?5,''),?6,?7,?8 WHERE NOT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id=?1 AND
           (retired=1 OR generation<>?4 OR json_extract(binding_json,'$.workspace.user_id')<>?2 OR json_extract(binding_json,'$.agent_id')<>?3))
         ON CONFLICT(session_id) DO UPDATE SET settings=COALESCE(settings,excluded.settings),initial_statistics=COALESCE(initial_statistics,excluded.initial_statistics)
         WHERE user_id=?2 AND agent_id=?3 AND generation=?4")
@@ -93,7 +109,7 @@ pub(super) async fn import(
             .bind(task.id).bind(id).bind(body).bind(row["activation"].as_str()).bind(row["call"].as_str()).bind(row["pending"].as_str())
             .bind(number(row,"cleared")?).execute(&mut **tx).await.map_err(database_error)?;
     }
-    sqlx::query("UPDATE agent_events SET automation_pending=1 WHERE session_id=? AND json_extract(settlement_json,'$.type')='finished'
+    sqlx::query("UPDATE execution_events SET automation_pending=1 WHERE session_id=? AND json_extract(settlement_json,'$.type')='finished'
         AND turn_id IN (SELECT pending_turn_id FROM automation_definitions WHERE session_id=? AND cleared=0 AND status='active')")
         .bind(id).bind(id).execute(&mut **tx).await.map_err(database_error)?;
     Ok(())
