@@ -77,7 +77,6 @@ it("does not inspect unused local capabilities when binding a deferred product c
   expect(readFiles).not.toHaveBeenCalled();
 });
 
-
 it("binds Profile reads to the selected Computer and resolves explicit targets", async () => {
   const selectedRead = vi.fn().mockResolvedValue({ sessionCount: 1 });
   const otherRead = vi.fn().mockResolvedValue({ sessionCount: 2 });

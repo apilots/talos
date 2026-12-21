@@ -4,34 +4,32 @@ import type { HttpAdapter, StreamAdapter } from "../adapters";
 import { TalosClient } from "../client";
 
 describe("TalosClient profile", () => {
-  it("reads Profile through the SDK resource API", async () => {
+  function fixture() {
     const request = vi.fn().mockResolvedValue({});
     const http: HttpAdapter = { request };
     const streamAdapter: StreamAdapter = {
       stream: vi.fn().mockResolvedValue(undefined),
     };
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080/");
+    return { request, client: new TalosClient(http, streamAdapter, "http://localhost:8080/") };
+  }
 
+  it("reads Profile through the SDK resource API", async () => {
+    const { client, request } = fixture();
     await client.profile.read();
 
     expect(request).toHaveBeenCalledWith("http://localhost:8080/v1/profile");
   });
 
   it("preserves an explicit Computer in the HTTP query", async () => {
-    const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
-    const stream = vi.fn<StreamAdapter["stream"]>().mockResolvedValue(undefined);
-    const client = new TalosClient({ request }, { stream }, "http://localhost:8080/");
-
+    const { client, request } = fixture();
     await client.profile.read({ nodeId: "computer-b" });
 
     expect(request).toHaveBeenCalledWith("http://localhost:8080/v1/profile?nodeId=computer-b");
   });
 
   it("keeps scoped and explicit Computer identities available to server validation", async () => {
-    const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
-    const stream = vi.fn<StreamAdapter["stream"]>().mockResolvedValue(undefined);
-    const client = new TalosClient({ request }, { stream }, "http://localhost:8080/").forComputer("computer-a");
-
+    const { client: root, request } = fixture();
+    const client = root.forComputer("computer-a");
     await client.profile.read();
     await client.profile.read({ nodeId: "computer-b" });
 
@@ -40,5 +38,4 @@ describe("TalosClient profile", () => {
       ["http://localhost:8080/v1/profile?nodeId=computer-b", { headers: { "x-talos-computer": "computer-a" } }],
     ]);
   });
-
 });
