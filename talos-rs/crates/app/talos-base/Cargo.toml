@@ -49,6 +49,7 @@ agent-client = { workspace = true }
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }
 talos-agent-api = { workspace = true }
+talos-agent-store.workspace = true
 talos-service = { workspace = true, default-features = false, features = ["product"] }
 talos-control-plane = { workspace = true, optional = true }
 talos-relay-server = { workspace = true, optional = true }
@@ -74,8 +75,9 @@ talos-upgrade = { workspace = true }
 talos-worker = { workspace = true }
 
 [dev-dependencies]
+sqlx.workspace = true
 opendal = { workspace = true, features = ["services-memory"] }
-talos-agent-store.workspace = true
+talos-agent-store = { workspace = true, features = ["test-support"] }
 talos-worker = { workspace = true, features = ["test-support"] }
 tower = { version = "0.4", features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
