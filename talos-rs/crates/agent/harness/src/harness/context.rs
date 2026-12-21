@@ -250,7 +250,7 @@ pub(super) fn guard_execution(
 
 pub(super) fn guard_admission(
     mut execution: crate::AgentRunExecution,
-    guard: Option<talos_fs::FileLock>,
+    guard: impl Send + 'static,
 ) -> crate::AgentRunExecution {
     let admission = execution.admission;
     execution.admission = crate::AgentAdmission {

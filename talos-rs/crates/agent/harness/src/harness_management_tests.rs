@@ -160,16 +160,25 @@ async fn admitted_compaction_failure_and_cancellation_close_the_journal() {
 #[tokio::test]
 async fn compaction_reuses_run_execution_and_returns_usage_in_metrics() {
     let (_journal_directory, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
-    let mut execution = harness
-        .compact_session(context(AgentTurnRef::new("session-1", "turn-compact-1")))
-        .await
-        .expect("admit compaction");
+    let gate = std::sync::Arc::new(tokio::sync::RwLock::new(()));
+    let harness = harness.with_services(crate::AgentHarnessServices {
+        execution_gate: Some(gate.clone()),
+        ..Default::default()
+    });
+    let mut execution = crate::AgentHarness::compact_session(
+        &harness,
+        context(AgentTurnRef::new("session-1", "turn-compact-1")),
+    )
+    .await
+    .expect("admit compaction");
+    assert!(gate.try_write().is_err());
     execution
         .admission
         .permit
         .consume()
         .await
         .expect("start compaction");
+    drop(gate.try_write().expect("release Worker gate at admission"));
 
     assert!(matches!(
         execution

@@ -190,11 +190,8 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
             let guard = self.execution_permit().await?;
             let workspace_guard = self.prepare_execution_workspace(&mut context).await?;
             let execution = Harness::compact_session(self, context).await?;
-            Ok(guard_execution(
-                guard_admission(execution, workspace_guard),
-                guard,
-                None,
-            ))
+            // Once admitted, the journal and session reservation protect compaction.
+            Ok(guard_admission(execution, (workspace_guard, guard)))
         })
     }
     fn interrupt(
