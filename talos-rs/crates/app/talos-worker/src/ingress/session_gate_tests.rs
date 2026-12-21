@@ -81,6 +81,15 @@ fn manager_transfer_requires_worker_terminal_settlement_and_idle_marker() {
     reservation.consuming(&identity).unwrap();
     gate.cleaned(&identity).unwrap();
     drop(reservation);
+    let restarted = SessionGate::new(root.clone());
+    let active = restarted.active_sessions().unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].session_id, scope.session_id);
+    assert_eq!(Binding::from(&active[0]), Binding::from(&scope));
+    assert!(restarted
+        .reserve_configuration()
+        .unwrap_err()
+        .is_code(ErrorCode::ActiveTurnRunning));
     let next = AgentTurnRef::new("session", "next");
     assert!(gate
         .reserve(
@@ -95,6 +104,7 @@ fn manager_transfer_requires_worker_terminal_settlement_and_idle_marker() {
         .unwrap();
     let reopened = SessionGate::new(root);
     assert!(reopened.read(&scope).unwrap().handoff_ready);
+    assert!(reopened.active_sessions().unwrap().is_empty());
     assert!(reopened
         .reserve(
             &scope,

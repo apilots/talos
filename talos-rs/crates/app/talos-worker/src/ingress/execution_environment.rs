@@ -23,14 +23,52 @@ impl WorkerExecution {
         reserve: bool,
         operation: impl FnOnce() -> F,
     ) -> TalosResult<T> {
-        let _configuration = reserve
-            .then(|| self.session_gate.reserve_configuration())
-            .transpose()?;
+        let _configuration = if reserve {
+            Some(self.reserve_configuration().await.map_err(|error| {
+                if error.is_code(ErrorCode::ActiveTurnRunning) {
+                    TalosError::from_source(
+                        ErrorCode::Conflict,
+                        "Computer configuration cannot change while execution is active",
+                        error,
+                    )
+                } else {
+                    error
+                }
+            })?)
+        } else {
+            None
+        };
         tokio::select! {
             biased;
             _ = lease.ended() => Err(unauthenticated()),
             result = operation() => result,
         }
+    }
+
+    async fn reserve_configuration(&self) -> TalosResult<session_gate::Reservation> {
+        let reservation = match self.session_gate.reserve_configuration() {
+            // Startup may have settled an interrupted Turn in the journal before
+            // its marker was reconciled. Retry once after checking active markers.
+            Err(error) if error.is_code(ErrorCode::ActiveTurnRunning) => {
+                for scope in self.session_gate.active_sessions()? {
+                    if self.durable_state(&scope).await?.active_turn.is_some() {
+                        return Err(error);
+                    }
+                }
+                self.session_gate.reserve_configuration()?
+            }
+            result => result?,
+        };
+        // Keep admission fenced while checking journal-only Turns as well.
+        if let Some(store) = &self.execution_store {
+            if !store.active_session_ids().await?.is_empty() {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "Worker journal contains unfinished Turns",
+                ));
+            }
+        }
+        Ok(reservation)
     }
 
     pub(crate) fn local_environment(
@@ -81,6 +119,27 @@ macro_rules! expand_local_submit_environment {
     };
 }
 impl WorkerEnvironment for LocalEnvironment {
+    fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
+        Box::pin(async move {
+            let lease = self.host.authorize(&self.auth)?;
+            self.host
+                .invoke_environment(&lease, false, || async {
+                    let mut ids: std::collections::HashSet<_> = self
+                        .host
+                        .session_gate
+                        .active_sessions()?
+                        .into_iter()
+                        .map(|scope| scope.session_id)
+                        .collect();
+                    if let Some(store) = &self.host.execution_store {
+                        ids.extend(store.active_session_ids().await?);
+                    }
+                    Ok(ids.into_iter().collect())
+                })
+                .await
+        })
+    }
+
     fn read_session_events(
         &self,
         params: agent_protocol::AgentSessionEventsParams,

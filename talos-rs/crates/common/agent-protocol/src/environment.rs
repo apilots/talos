@@ -57,6 +57,11 @@ pub fn valid_environment_context(context: &WorkerEnvironmentContext) -> bool {
 /// Callers authorize the selected node; network adapters additionally verify its lease
 /// and actor. Implementations own path validation and I/O, never product persistence.
 pub trait WorkerEnvironment: Send + Sync {
+    /// Host-only candidates for local registration retirement. Never exposed over RPC.
+    fn local_active_session_ids(&self) -> AgentFuture<'_, AgentResult<Vec<String>>> {
+        Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
+    }
+
     /// Read canonical Worker facts using an authorized saved Session identity.
     /// These reads remain available after the executable Agent definition is removed.
     fn read_session_events(

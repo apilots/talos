@@ -64,9 +64,6 @@ impl TalosService {
             None
         };
         let environment = self.worker_environment(actor, Some(&node)).await?;
-        if runtime_update {
-            self.sessions.reject_nonterminal_turns(&node).await?;
-        }
         environment
             .update_config(crate::access::worker_environment_context(actor), request)
             .await
@@ -83,7 +80,6 @@ impl TalosService {
         let node = self.resolve_computer_node(actor, &node).await?;
         let _guard = self.execution_gate.for_node(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;
-        self.sessions.reject_nonterminal_turns(&node).await?;
         environment
             .delete_config(crate::access::worker_environment_context(actor), request)
             .await
@@ -100,7 +96,6 @@ impl TalosService {
         let node = self.resolve_computer_node(actor, &node).await?;
         let _guard = self.execution_gate.for_node(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;
-        self.sessions.reject_nonterminal_turns(&node).await?;
         environment
             .reload_config(crate::access::worker_environment_context(actor), request)
             .await

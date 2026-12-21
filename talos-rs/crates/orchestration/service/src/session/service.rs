@@ -42,34 +42,29 @@ pub(crate) struct SessionService {
 }
 
 impl SessionService {
-    pub(crate) async fn reject_nonterminal_turns(&self, node_id: &str) -> TalosResult<()> {
-        self.reject_nonterminal_turns_for_owner(node_id, None).await
-    }
-
-    pub(crate) async fn reject_nonterminal_turns_for_owner(
-        &self,
-        node_id: &str,
-        user_id: Option<&str>,
-    ) -> TalosResult<()> {
-        let records = self
-            .session_store
-            .list_session_records(&SessionQuery {
-                execution_node_id: Some(node_id.to_owned()),
-                user_id: user_id.map(str::to_owned),
-                ..SessionQuery::default()
-            })
+    pub(crate) async fn reject_active_local_turns(&self, owner: &str) -> TalosResult<()> {
+        let worker = self
+            .coordinator
+            .worker_environment("embedded", owner)
             .await?;
-        for record in records {
+        // A claimed Session retains its original workspace namespace. Resolve
+        // ownership on the Server and reconcile only potentially active markers.
+        for id in worker.local_active_session_ids().await? {
+            let Some(record) = self.session_store.get_session_record(&id).await? else {
+                continue;
+            };
+            if record.user_id != owner || record.execution_node_id != "embedded" {
+                continue;
+            }
             let scope = self.build_agent_session_context(&record).await?;
-            if self
-                .coordinator
+            if worker
                 .read_session_execution_state(scope)
                 .await?
                 .is_some_and(|state| state.active_turn.is_some())
             {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::Conflict,
-                    "Computer configuration cannot change while an Agent Turn is non-terminal",
+                    "Local registration cannot retire while an Agent Turn is non-terminal",
                 ));
             }
         }

@@ -92,9 +92,7 @@ impl TalosService {
         owner: &str,
     ) -> ServiceResult<tokio::sync::OwnedRwLockWriteGuard<()>> {
         let guard = self.execution_gate.for_node("embedded").write_owned().await;
-        self.sessions
-            .reject_nonterminal_turns_for_owner("embedded", Some(owner))
-            .await?;
+        self.sessions.reject_active_local_turns(owner).await?;
         Ok(guard)
     }
 }

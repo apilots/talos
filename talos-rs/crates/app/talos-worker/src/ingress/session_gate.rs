@@ -153,30 +153,12 @@ impl SessionGate {
         if state.configuration_reserved || !state.reservations.is_empty() {
             return Err(busy());
         }
-        match std::fs::read_dir(&self.root) {
-            Ok(entries) => {
-                for entry in entries {
-                    let path = entry.map_err(io_error)?.path();
-                    if path.extension().is_none_or(|extension| extension != "json") {
-                        continue;
-                    }
-                    let marker: Marker = serde_json::from_slice(
-                        &std::fs::read(path).map_err(io_error)?,
-                    )
-                    .map_err(|error| {
-                        TalosError::internal_with_source(
-                            "Worker execution marker is invalid; recovery is required.",
-                            error,
-                        )
-                    })?;
-                    if marker.active.is_some() || !marker.cleanup_confirmed {
-                        return Err(busy());
-                    }
-                }
+        self.visit_markers(|marker| {
+            if marker.active.is_some() || !marker.cleanup_confirmed {
+                return Err(busy());
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_error(error)),
-        }
+            Ok(())
+        })?;
         state.configuration_reserved = true;
         if invalidate_bindings {
             state.bindings.clear();
@@ -188,6 +170,49 @@ impl SessionGate {
             consumed: true,
             previous_marker: None,
         })
+    }
+
+    fn decode_marker(bytes: &[u8]) -> TalosResult<Marker> {
+        serde_json::from_slice(bytes).map_err(|error| {
+            TalosError::internal_with_source(
+                "Worker execution marker is invalid; recovery is required.",
+                error,
+            )
+        })
+    }
+
+    fn visit_markers(&self, mut visit: impl FnMut(Marker) -> TalosResult<()>) -> TalosResult<()> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(io_error(error)),
+        };
+        for entry in entries {
+            let path = entry.map_err(io_error)?.path();
+            if path.extension() == Some(std::ffi::OsStr::new("json")) {
+                visit(Self::decode_marker(
+                    &std::fs::read(path).map_err(io_error)?,
+                )?)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn active_sessions(&self) -> TalosResult<Vec<AgentSessionContext>> {
+        let _state = self.state.lock().expect("Worker Session gate lock");
+        let mut sessions = Vec::new();
+        self.visit_markers(|marker| {
+            if let Some(turn) = marker.active {
+                sessions.push(AgentSessionContext::from_saved_ids(
+                    marker.binding.agent_id,
+                    turn.session_id,
+                    marker.binding.workspace_id,
+                    marker.binding.user_id,
+                ));
+            }
+            Ok(())
+        })?;
+        Ok(sessions)
     }
 
     pub(super) fn authorize_active(
@@ -300,12 +325,7 @@ impl SessionGate {
         }
         // Without a local reservation, another owner may have advanced the marker.
         match std::fs::read(self.path(session_id)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|error| {
-                TalosError::internal_with_source(
-                    "Worker execution marker is invalid; recovery is required.",
-                    error,
-                )
-            }),
+            Ok(bytes) => Self::decode_marker(&bytes).map(Some),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(io_error(error)),
         }

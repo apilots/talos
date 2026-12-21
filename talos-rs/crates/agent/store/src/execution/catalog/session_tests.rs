@@ -37,6 +37,7 @@ async fn display_preserves_title_and_pin_across_reopen_and_rejects_stale_scope()
     let initial = store.session_display("alice", request()).await.unwrap();
     assert_eq!(initial.title, "Initial title");
     assert!(initial.has_active_turn);
+    assert_eq!(store.active_session_ids().await.unwrap(), ["session"]);
     assert!(!initial.pinned);
     let mut pin = request();
     pin.pinned = Some(true);

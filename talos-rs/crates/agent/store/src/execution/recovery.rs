@@ -16,6 +16,15 @@ const INTERRUPTED: &str = "
     ), '') <> 'waitingForInput')";
 
 impl WorkerExecutionStore {
+    pub async fn active_session_ids(&self) -> TalosResult<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT session_id FROM sessions WHERE retired=0 AND active_turn_id IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)
+    }
+
     /// Persist intent under the Harness admission gate. A terminal commit wins the race.
     pub async fn request_cancellation(&self, identity: &AgentTurnRef) -> TalosResult<()> {
         sqlx::query(
