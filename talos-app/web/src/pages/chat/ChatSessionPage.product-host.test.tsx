@@ -84,3 +84,20 @@ it.each([
     expect(invoke).toHaveBeenCalledWith("model/list", expect.objectContaining({ nodeId: computerId, agentId: "reviewer" }), expect.anything());
   }
 });
+
+it("does not read models or projects for a sleeping Talo", async () => {
+  resetChatSessionPageMocks();
+  const mocks = getChatSessionPageMocks();
+  mocks.session = { ...mocks.session as object, id: "sess-1", sessionKind: "talo", nodeId: "talo", projectId: null };
+  const http = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(Response.json({
+    status: "success", data: { nodeId: "talo", available: false, managedWorkerPhase: "sleeping" },
+  })));
+  vi.stubGlobal("fetch", http);
+  useAppStore.getState().setConnection({ userId: "alice", authStatus: "authenticated", authToken: "token" });
+  window.history.replaceState(null, "", "/#/sessions/sess-1");
+  render(<QueryClientProvider client={productQueries}><HashRouter><Routes>
+    <Route path="/sessions/:sessionId" element={<ChatSessionPage />} />
+  </Routes></HashRouter></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByTestId("chat-composer")).toHaveAttribute("data-disabled", "false"));
+  expect(http.mock.calls.map(([url]) => requestUrl(url)).filter(path => /\/v1\/(models|projects)/.test(path))).toEqual([]);
+});

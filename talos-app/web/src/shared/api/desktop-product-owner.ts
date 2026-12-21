@@ -64,9 +64,9 @@ export function desktopProductOwner(
       ?? target.nodeId ?? (target.sessionId ? sessionComputer(queries, scope, target.sessionId) : undefined);
     return forNode(computer);
   };
-  const readSession = async (sessionId: string, includeAgentIdentity = false): Promise<SessionDetail> => {
+  const readSession = async (sessionId: string, includeAgentIdentity = false, passive = false): Promise<SessionDetail> => {
     const client = await resolve({ sessionId });
-    const response = await client.sessions.get({ sessionId, ...(includeAgentIdentity ? { includeAgentIdentity: true } : {}) });
+    const response = await client.sessions.get({ sessionId, ...(passive && { passive }), ...(includeAgentIdentity ? { includeAgentIdentity: true } : {}) });
     return { ...response,
       session: productComputerRecord(response.session, sessionComputer(queries, scope, sessionId) ?? selectedComputer),
       owner: client === local ? "desktop" : "server" };

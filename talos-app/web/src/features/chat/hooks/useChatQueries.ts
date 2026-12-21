@@ -1,30 +1,14 @@
+import { useRef } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { retrySessionRead } from "../session-read";
-import type {
-  ModelSelection,
-  SessionInfo,
-  UserActionResponse,
-  UserPermissionMode,
-  SessionHistoryResponse,
-} from "@talos/sdk-browser";
+import type { ModelSelection, SessionInfo, UserActionResponse, UserPermissionMode, SessionHistoryResponse } from "@talos/sdk-browser";
 
 import {
-  cancelActiveTurn,
-  clearSession,
-  compactSession,
-  createProject,
-  deleteProject,
-  deleteSession,
-  getActiveTurn,
-  submitTurnInput,
-  getSession,
-  listModels,
-  listProjects,
-  listSessions,
-  updateProjectName,
-  updateSessionModel,
-  updateSessionPermissionMode,
+  cancelActiveTurn, getActiveTurn, submitTurnInput,
+  clearSession, compactSession, deleteSession, getSession, listSessions,
+  createProject, deleteProject, listProjects, updateProjectName,
+  listModels, updateSessionModel, updateSessionPermissionMode,
 } from "../api";
 import { type SessionDetail } from "@/shared/api/product-queries";
 import { chatKeys, invalidateSessionsQueries, useConnectionKey } from "./chat-query-keys";
@@ -97,17 +81,33 @@ export function useProjectsView(nodeId?: string, available?: boolean) {
 export function useSessionQuery(sessionId: string, enabled = true, { includeAgentIdentity }: { includeAgentIdentity?: boolean } = {}) {
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
-  return useQuery({
+  const opened = useRef<string | undefined>(undefined);
+  // Only the first read of a visit and explicit retries may wake the Worker.
+  function readDetail() {
+    const visit = JSON.stringify([connectionKey, computerId, sessionId]);
+    const passive = !enabled || opened.current === visit;
+    opened.current = visit;
+    return getSession(sessionId, computerId, { includeAgentIdentity, passive });
+  }
+  const query = useQuery({
     queryKey: includeAgentIdentity
       ? chatKeys.conversation(connectionKey, sessionId)
       : chatKeys.session(connectionKey, sessionId, computerId),
-    queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
+    queryFn: readDetail,
+    refetchOnWindowFocus: false,
     // A bound Agent has no stored Session until the first Turn.
     retry: retrySessionRead,
     refetchOnReconnect: false,
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
   });
+  return {
+    ...query,
+    refetch: () => {
+      opened.current = undefined;
+      return query.refetch();
+    },
+  };
 }
 
 export function useActiveTurnQuery(sessionId: string, enabled = true, computerId = sessionRouteComputer(sessionId)) {

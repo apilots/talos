@@ -31,6 +31,8 @@ export function useSessionTracing(
     queryKey: ["trajectory", connection, sessionId, "capabilities"],
     queryFn: async () => (await api()).capabilities(),
     enabled: visible,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
     retry: false,
     staleTime: 60000,
   });
@@ -63,6 +65,8 @@ export function useSessionTracing(
         return { pages };
       },
       enabled: visible && capability.data?.supported === true,
+      refetchOnReconnect: false,
+      refetchOnWindowFocus: false,
       retry: false,
       staleTime: Infinity,
     })),
@@ -106,6 +110,8 @@ export function useSessionTracing(
       selection?.kind === "tool" &&
       tab !== "execution" &&
       turn.data?.pages[0]?.data != null,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
     retry: false,
   });
   const modelRequestId =
@@ -123,6 +129,8 @@ export function useSessionTracing(
     queryFn: async ({ signal }) =>
       (await api()).readRequest({ identity: { sessionId, turnId: turnId ?? "" }, modelRequestId: modelRequestId! }, signal),
     enabled: enabled && Boolean(modelRequestId),
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
     retry: false,
   });
   const callRecord =
@@ -175,6 +183,8 @@ export function useSessionTracing(
       enabled:
         enabled &&
         (bodyWanted || ref.payloadId === request.data?.parameters?.payloadId),
+      refetchOnReconnect: false,
+      refetchOnWindowFocus: false,
       retry: false,
       staleTime: Infinity,
       gcTime: 60000,

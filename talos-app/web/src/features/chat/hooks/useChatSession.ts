@@ -54,8 +54,7 @@ export function useChatSession(
   );
   const activeTurn = activeTurnQuery.data?.activeTurn;
   const activeTurnReadError = sessionAvailable && !streamState?.isStreaming ? activeTurnQuery.error : null;
-  // Managed queues sync on timeline open and revision notifications. Polling
-  // renews the activity lease even when the user has left the page idle.
+  // Managed queues sync on timeline open and revision notifications.
   const pollQueue = managedWorkerPhase == null && sessionAvailable && !streamState?.isStreaming;
   const messageQueue = useSessionMessageQueue(sessionId, pollQueue);
   const {

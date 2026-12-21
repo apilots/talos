@@ -7,17 +7,10 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
-  ChatComposer,
-  sessionReadErrorMessage,
-  isModelNotConfigured,
-  SessionClearConfirmationDialog,
-  UserActionDock,
-  useChatSession,
-  useConversationBlocks,
-  useModelsQuery,
-  useProjectsView,
-  useSessionQuery,
-  useSubmitUserActionMutation,
+  ChatComposer, SessionClearConfirmationDialog, UserActionDock,
+  isModelNotConfigured, sessionReadErrorMessage,
+  useChatSession, useConversationBlocks, useModelsQuery, useProjectsView,
+  useSessionQuery, useSubmitUserActionMutation,
 } from "@/features/chat";
 import { TaloConsole, type TaloConsoleActionRequest, useComputer, useLocalComputer, useManagedWorkerStatus, useProductScope } from "@/features/computers";
 import { useAppStore } from "@/shared/store/app-store";
@@ -88,8 +81,9 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     if (isTaloSession || agentRef) return;
     if (session?.nodeId) selectComputer(scope, session.nodeId);
   }, [isTaloSession, session?.nodeId, sessionId, scope, selectComputer, agentRef]);
+  const catalogsReady = !isTaloSession || Boolean(ready);
   const catalog = useModelsQuery(
-    agentRef?.nodeId ?? session?.nodeId ?? reservedTalo?.nodeId ?? "",
+    catalogsReady ? agentRef?.nodeId ?? session?.nodeId ?? reservedTalo?.nodeId ?? "" : "",
     agentRef?.agentId ?? session?.agentId ?? undefined,
   );
   const { data: modelCatalog, refetch: refreshModels, isError: catalogError } = catalog;
@@ -98,12 +92,12 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     (computerError ? isServiceUnavailable(computerError) : computer?.available === false);
   const stageOfflineAttachments = Boolean(!canSend && isDesktopRuntime() && session?.sessionKind === "standard" &&
     !sessionQuery.error && computerOffline);
-  const projectsView = useProjectsView(nodeId);
+  const projectsView = useProjectsView(nodeId, catalogsReady && Boolean(session || reservedTalo));
   const { refetch: refetchProjects } = projectsView;
   useEffect(() => {
     // Another client may have created this Project while the sidebar stayed mounted.
-    if (session?.projectId) void refetchProjects();
-  }, [session?.projectId, session?.nodeId, refetchProjects]);
+    if (catalogsReady && session?.projectId) void refetchProjects();
+  }, [catalogsReady, session?.projectId, session?.nodeId, refetchProjects]);
   const { data: sendPolicy } = useQuery({
     ...sessionMessageSendPolicyOptions(scope, nodeId),
     enabled: Boolean(nodeId && ready),
@@ -118,11 +112,11 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
   const streamingSession = useRef<string | null>(null);
   useEffect(() => {
     // Some Agents publish model choices only after their first prompt.
-    if (!chat.isStreaming && streamingSession.current === sessionId && modelCatalog?.agentCapabilities) {
+    if (catalogsReady && !chat.isStreaming && streamingSession.current === sessionId && modelCatalog?.agentCapabilities) {
       void refreshModels();
     }
     streamingSession.current = chat.isStreaming ? sessionId : null;
-  }, [chat.isStreaming, sessionId, modelCatalog?.agentCapabilities, refreshModels]);
+  }, [catalogsReady, chat.isStreaming, sessionId, modelCatalog?.agentCapabilities, refreshModels]);
   const {
     blocks: allBlocks,
     isStreaming,
@@ -236,7 +230,11 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           onRetryStream={retryStream}
           onScroll={autoScroll.handleScroll}
           onStopResponse={stopResponse}
-          onRetryHistory={() => void sessionHistoryQuery.refetch()}
+          onRetryHistory={() => {
+            if (workerPhase === "sleeping") {
+              void sessionQuery.refetch().then(({ isSuccess }) => { if (isSuccess) void sessionHistoryQuery.refetch(); });
+            } else void sessionHistoryQuery.refetch();
+          }}
           sessionHistoryError={session ? sessionHistoryError : undefined}
           showMessageList={shouldShowMessageList}
           showReconnectControls={showReconnectControls}

@@ -55,7 +55,7 @@ it("loads the latest page first and prepends older Turns without rewinding live 
   mocks.read.mockResolvedValueOnce(page(20, "older")).mockResolvedValueOnce(page(10, null));
   const { result } = renderHook(() => useSessionHistoryQuery("session-1"), { wrapper: harness() });
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  expect(mocks.read).toHaveBeenCalledExactlyOnceWith("session-1", undefined);
+  expect(mocks.read).toHaveBeenCalledExactlyOnceWith("session-1", undefined, null, true);
   expect(result.current.data?.data.map(turn => turn.completedEventSeq)).toEqual([20]);
   act(() => result.current.fetchNextPage());
   await waitFor(() => expect(mocks.read).toHaveBeenLastCalledWith("session-1", undefined, "older"));
@@ -92,7 +92,7 @@ it("fills a new multi-page gap before merging retained history", async () => {
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
   mocks.read.mockResolvedValueOnce(page(30, "gap")).mockResolvedValueOnce({ ...page(20, null), data: [page(20, null).data[0], page(10, null).data[0]] });
   await act(() => result.current.refetch());
-  expect(mocks.read).toHaveBeenLastCalledWith("session-1", undefined, "gap");
+  expect(mocks.read).toHaveBeenLastCalledWith("session-1", undefined, "gap", true);
   await waitFor(() => expect(result.current.data?.data.map(turn => turn.completedEventSeq)).toEqual([10, 20, 30]));
 });
 it("discards retained history when clear removes the previous terminal", async () => {

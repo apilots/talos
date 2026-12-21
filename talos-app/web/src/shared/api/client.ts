@@ -182,7 +182,7 @@ export function getTalosClient(target?: string | ClientTarget): TalosWebClient |
       return response.data.nodeId;
     }, nodeId ?? undefined);
   if (request) return routing.resolve({ ...request, nodeId }).then(bind);
-  const host = { ...local, sessions: { ...local.sessions, get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) => routing.readSession(request.sessionId, request.includeAgentIdentity) } };
+  const host = { ...local, sessions: { ...local.sessions, get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) => routing.readSession(request.sessionId, request.includeAgentIdentity, request.passive) } };
   const client = nodeId ? bindComputerTarget(deferProductClient(host, () => routing.resolve({ nodeId })), nodeId) : host;
-  return target === undefined ? { ...client, sessions: { ...client.sessions, get: request => routing.readSession(request.sessionId, request.includeAgentIdentity) } } : client;
+  return target === undefined ? { ...client, sessions: { ...client.sessions, get: request => routing.readSession(request.sessionId, request.includeAgentIdentity, request.passive) } } : client;
 }

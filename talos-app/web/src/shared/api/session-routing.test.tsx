@@ -123,6 +123,13 @@ it.each([false, true])("opens a sleeping Talo once without reopening it on recon
   expect(http).toHaveBeenCalledOnce();
   expect(requestUrl(http.mock.calls[0][0])).toContain("/v1/sessions/managed");
   expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe("talo");
+  expect(requestUrl(http.mock.calls[0][0])).not.toContain("passive");
+  await act(async () => { await productQueries.invalidateQueries({ queryKey: sessionDetailKey(scope, "managed", undefined, true) }); });
+  expect(http).toHaveBeenCalledTimes(2);
+  expect(requestUrl(http.mock.calls[1][0])).toContain("passive=true");
+  await act(async () => { await result.current.refetch(); });
+  expect(http).toHaveBeenCalledTimes(3);
+  expect(requestUrl(http.mock.calls[2][0])).not.toContain("passive");
 });
 
 it.each([false, true])("retries on the managed Computer without loading Session details (Desktop=%s)", async desktop => {

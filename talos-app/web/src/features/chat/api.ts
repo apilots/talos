@@ -83,10 +83,11 @@ export async function listSessions(nodeId?: string) {
 export async function getSession(
   sessionId: string,
   computerId?: string,
-  options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity"> = {},
+  options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity" | "passive"> = {},
 ) {
   return (await readOnlyClient(sessionId, computerId)).sessions.get({
     sessionId,
+    ...(options.passive && { passive: true }),
     ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
   });
 }
@@ -228,8 +229,8 @@ export async function getActiveTurn(sessionId: string, computerId?: string) {
   return (await readOnlyClient(sessionId, computerId)).sessions.activeTurn({ sessionId });
 }
 
-export async function getSessionHistory(sessionId: string, computerId?: string, cursor: string | null = null) {
-  return (await readOnlyClient(sessionId, computerId)).sessions.history({ sessionId, cursor, limit: 20, sort: "desc" });
+export async function getSessionHistory(sessionId: string, computerId?: string, cursor: string | null = null, passive = false) {
+  return (await readOnlyClient(sessionId, computerId)).sessions.history({ sessionId, cursor, limit: 20, sort: "desc", ...(passive && { passive }) });
 }
 
 async function runTurnWithAck(
