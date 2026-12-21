@@ -105,6 +105,7 @@ function AgentConversation({ agent, sessionId, executionAvailable }: { agent: Ap
   const cache = useQueryClient();
   const session = useSessionQuery(sessionId, true, { includeAgentIdentity: true });
   const { nodeId, agentId } = agent.agentRef;
+  const [firstTurnSent, setFirstTurnSent] = useState(false);
   const matchesAgent = session.data?.agentId === agentId && session.data.nodeId === nodeId;
   const lastActivity = matchesAgent ? session.data?.lastActivity : undefined;
   const previousActivity = useRef<number>(undefined);
@@ -119,10 +120,16 @@ function AgentConversation({ agent, sessionId, executionAvailable }: { agent: Ap
     if (previous !== undefined && previous !== lastActivity) refreshCatalog();
   }, [lastActivity, refreshCatalog]);
   function refreshStartedConversation() {
+    setFirstTurnSent(true);
     void session.refetch();
     refreshCatalog();
   }
-  if (isSessionNotFound(session.error)) return <AgentChatHome agent={agent} executionAvailable={executionAvailable} onStarted={refreshStartedConversation} />;
+  const awaitingSession = firstTurnSent && session.isPending;
+  if (isSessionNotFound(session.error) || awaitingSession) {
+    return <div className="flex min-h-0 flex-1 flex-col" inert={awaitingSession}>
+      <AgentChatHome agent={agent} executionAvailable={executionAvailable} onStarted={refreshStartedConversation} />
+    </div>;
+  }
   if (session.error) return <p role="alert" className="p-6 text-sm text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>;
   if (!session.data) return <p className="p-6 text-xs text-muted">{t("loading")}</p>;
   if (!matchesAgent) return <p role="alert" className="p-6 text-sm text-danger">{t("bindingMismatch")}</p>;

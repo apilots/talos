@@ -92,7 +92,7 @@ it("refreshes Agent availability when an observed Worker reconnects", () => {
   expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(true);
 });
 
-it("keeps sending available for an already-bound Session that has not been created yet", () => {
+it("keeps the Agent composer mounted and inert while the first message materializes the Session", () => {
   mocks.summary = { data: { ...agent, conversationSessionId: "fixed-session" }, error: null, isFetching: false };
   mocks.session = {
     data: undefined,
@@ -104,13 +104,21 @@ it("keeps sending available for an already-bound Session that has not been creat
   const summaryKey = ["talos", "test", "agent-summary", ref];
   cache.setQueryData(catalogKey, [agent]);
   cache.setQueryData(summaryKey, agent);
-  renderPage(cache);
-
-  fireEvent.click(screen.getByRole("button", { name: "Send agent message" }));
+  const page = renderPage(cache);
+  const send = screen.getByRole("button", { name: "Send agent message" });
+  expect(send.closest("[inert]")).toBeNull();
+  fireEvent.click(send);
   expect(mocks.refetch).toHaveBeenCalledOnce();
   expect(cache.getQueryState(catalogKey)?.isInvalidated).toBe(true);
   expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(true);
-  expect(screen.queryByText("This agent does not have a conversation yet.")).toBeNull();
+  mocks.session = { data: undefined, error: null, isPending: true };
+  page.update();
+  expect(screen.getByRole("button", { name: "Send agent message" })).toBe(send);
+  expect(send.closest("[inert]")).toBeTruthy();
+
+  mocks.session = { data: { id: "fixed-session", ...ref }, error: null, isPending: false };
+  page.update();
+  expect(screen.getByText("Bound agent conversation")).toBeTruthy();
 });
 
 it("requests Agent identity before accepting a bound conversation", () => {
