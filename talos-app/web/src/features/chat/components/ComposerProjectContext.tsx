@@ -1,5 +1,5 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, FolderOpen, FolderPlus, Plus, Search, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -41,6 +41,7 @@ export function ComposerProjectContext({
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<"list" | "add_menu">("list");
   const [directoryDialogMode, setDirectoryDialogMode] = useState<ProjectDirectoryDialogMode | null>(null);
+  const readDirectory = useCallback((path?: string | null) => readFsDirectory(path, nodeId), [nodeId]);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const activeProject = projects.find((project) => project.id === activeProjectId);
@@ -138,7 +139,7 @@ export function ComposerProjectContext({
                       {unavailable ? (
                         <TriangleAlert className="ml-auto shrink-0 text-danger" size={12} />
                       ) : !isUnboundProject(project.id) && project.directory ? (
-                        <span className="ml-auto shrink-0 text-muted">{describeProjectDirectory(project.directory)}</span>
+                        <span className="ml-auto max-w-[55%] truncate text-muted">{describeProjectDirectory(project.directory)}</span>
                       ) : null}
                     </button>
                   );
@@ -179,7 +180,7 @@ export function ComposerProjectContext({
           mode={directoryDialogMode}
           onClose={() => setDirectoryDialogMode(null)}
           onCreateProject={onCreateProject}
-          readDirectory={path => readFsDirectory(path, nodeId)}
+          readDirectory={readDirectory}
         />
       ) : null}
     </>
