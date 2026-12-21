@@ -3,18 +3,35 @@ use super::*;
 
 impl TalosService {
     /// Run bounded retention on an already running Computer without waking it.
-    pub async fn retain_worker_profile(
+    pub(crate) async fn retain_worker_profile(
         &self,
-        owner: Option<&str>,
-        node: &str,
+        target: &talos_store::node::NodeRecord,
         request: agent_protocol::WorkerProfileRetentionRequest,
     ) -> ServiceResult<Option<u64>> {
-        if !self.nodes.available_node_ids().await.contains(node) {
-            return Ok(None);
-        }
-        let actor = owner
+        let node = target.node_id.as_str();
+        let actor = target
+            .owner_user_id
+            .as_deref()
             .map(Actor::regular)
             .unwrap_or_else(Actor::auth_disabled);
+        if node == "embedded" {
+            if target.mode != talos_types::NodeMode::Embedded
+                || target.status != talos_types::NodeStatus::Enabled
+            {
+                return Ok(None);
+            }
+        } else {
+            if self.node_type != talos_types::NodeType::Managed
+                || target.node_type != Some(talos_types::NodeType::Managed)
+                || !self.nodes.available_node_ids().await.contains(node)
+            {
+                // Personal Computers run retention through their local Worker.
+                return Ok(None);
+            }
+            self.nodes
+                .ensure_execution_node_type(node, &actor.user_id, talos_types::NodeType::Managed)
+                .await?;
+        }
         let _dispatch = match self
             .nodes
             .acquire_running_managed_dispatch(&actor.user_id, node)
@@ -26,7 +43,13 @@ impl TalosService {
             }
             Err(error) => return Err(error),
         };
-        let environment = self.access.worker_environment(&actor, node).await?;
+        // Background maintenance already passed the owner/entitlement and running
+        // lifecycle fence above. Do not re-authorize it as a synthetic free user.
+        let environment = self
+            .access
+            .coordinator()
+            .worker_environment(node, &actor.user_id)
+            .await?;
         let result = environment
             .retain_profile(crate::access::worker_environment_context(&actor), request)
             .await?;
