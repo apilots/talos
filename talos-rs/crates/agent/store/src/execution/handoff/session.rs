@@ -13,7 +13,10 @@ pub(super) async fn import(
     let generation = number(data, "generation")?;
     let conf: talos_types::SessionConf = decode(text(data, "conf")?)?;
     let environment: Option<talos_types::talos::TalosSessionEnvironment> =
-        decode(text(data, "environment")?)?;
+        match text(data, "environment")? {
+            "{}" => None,
+            json => decode(json)?,
+        };
     let usage: talos_types::SessionUsage = match text(data, "usage")? {
         "{}" => Default::default(),
         json => decode(json)?,

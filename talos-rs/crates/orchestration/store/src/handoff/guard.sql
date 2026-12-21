@@ -1,3 +1,5 @@
+CREATE INDEX IF NOT EXISTS blocked_session_handoffs ON pending_handoffs(resource,owner,node)
+ WHERE kind='blocked_timeline';
 DROP TRIGGER IF EXISTS protect_pending_session;
 CREATE TRIGGER protect_pending_session BEFORE DELETE ON sessions
 BEGIN

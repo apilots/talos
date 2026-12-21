@@ -15,6 +15,7 @@ mod record;
 #[async_trait]
 pub trait SessionStore: Send + Sync {
     fn has_pending_handoffs(&self) -> bool;
+    async fn ensure_handoff_available(&self, id: &str) -> TalosResult<()>;
     async fn deliver_handoffs(
         &self,
         owner: &str,
@@ -156,6 +157,12 @@ impl DatabaseSessionStore {
 
 #[async_trait]
 impl SessionStore for DatabaseSessionStore {
+    async fn ensure_handoff_available(&self, id: &str) -> TalosResult<()> {
+        if self.has_pending_handoffs() {
+            crate::handoff::ensure_available(self.storage.as_ref(), id).await?;
+        }
+        Ok(())
+    }
     fn has_pending_handoffs(&self) -> bool {
         self.has_handoffs.load(Ordering::Relaxed)
     }
@@ -166,7 +173,17 @@ impl SessionStore for DatabaseSessionStore {
         worker: &dyn agent_protocol::WorkerEnvironment,
     ) -> TalosResult<()> {
         if self.has_pending_handoffs()
-            && !crate::handoff::deliver(self.storage.as_ref(), owner, node, worker).await?
+            && !crate::handoff::deliver(self.storage.as_ref(), owner, node, |batch| {
+                worker.import_handoff(
+                    agent_protocol::WorkerEnvironmentContext {
+                        user_id: owner.into(),
+                        username: None,
+                        workspace_id: None,
+                    },
+                    batch,
+                )
+            })
+            .await?
         {
             self.has_handoffs.store(false, Ordering::Relaxed);
         }
@@ -183,6 +200,7 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn get_history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
+        self.ensure_handoff_available(session_id).await?;
         AgentExecutionStore::history_generation(self, session_id).await
     }
 
@@ -199,6 +217,7 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()> {
+        self.ensure_handoff_available(session_id).await?;
         let rows = self
             .storage
             .query(
@@ -328,6 +347,7 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionBinding>> {
+        self.ensure_handoff_available(session_id).await?;
         let row = self.fetch_session_row(session_id).await?;
         row.as_ref().map(Self::parse_session_record).transpose()
     }

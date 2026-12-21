@@ -8,9 +8,24 @@ pub(super) async fn import(
     data: &Value,
 ) -> TalosResult<()> {
     let generation = number(data, "generation")?;
-    let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=? AND generation=? AND retired=0
-        AND json_extract(binding_json,'$.workspace.user_id')=? AND json_extract(binding_json,'$.agent_id')=?)")
-        .bind(id).bind(generation).bind(text(data,"user")?).bind(text(data,"agent")?).fetch_one(&mut **tx).await.map_err(database_error)?;
+    // A notice can precede the first admission. As in session_timeline,
+    // an execution binding always takes precedence over a display binding.
+    let valid: bool = sqlx::query_scalar(
+        "SELECT CASE WHEN s.session_id IS NOT NULL THEN
+            s.retired=0 AND s.generation=?2 AND json_extract(s.binding_json,'$.workspace.user_id')=?3
+            AND json_extract(s.binding_json,'$.agent_id')=?4
+            ELSE ?5 AND d.session_id IS NOT NULL AND d.user_id=?3 AND d.agent_id=?4 AND d.generation=?2 END
+         FROM (SELECT ?1 AS session_id) b LEFT JOIN sessions s USING(session_id)
+         LEFT JOIN session_display d USING(session_id)",
+    )
+    .bind(id)
+    .bind(generation)
+    .bind(text(data,"user")?)
+    .bind(text(data,"agent")?)
+    .bind(kind == "timeline")
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database_error)?;
     if !valid {
         return Err(invalid());
     }

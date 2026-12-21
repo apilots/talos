@@ -2,7 +2,7 @@
 use super::migration::apply_migration_error;
 use crate::sqlite_helpers::{StorageRowExt, StorageTxQueryExt};
 use sqlx::{migrate::Migrator, SqliteConnection};
-use talos_error::{TalosError, TalosResult};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::Storage;
 
 pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosResult<()> {
@@ -61,6 +61,11 @@ pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosRes
                 .map_err(apply_migration_error)?;
         }
     }
+    // Retry unresolved journals after restart, including restored Worker backups.
+    sqlx::query("UPDATE pending_handoffs SET kind='timeline' WHERE kind='blocked_timeline'")
+        .execute(&mut *db)
+        .await
+        .map_err(apply_migration_error)?;
     sqlx::query("DELETE FROM pending_handoffs WHERE kind='agent' AND EXISTS(
         SELECT 1 FROM computer_deletions WHERE owner_user_id=pending_handoffs.owner AND node_id=pending_handoffs.node)")
         .execute(&mut *db).await.map_err(apply_migration_error)?;
@@ -89,17 +94,45 @@ pub(crate) async fn stage(db: &mut SqliteConnection, all: &Migrator) -> TalosRes
     Ok(())
 }
 
-// Acknowledge the previous import and read the next job under the same writer
+pub(crate) async fn ensure_available(storage: &dyn Storage, id: &str) -> TalosResult<()> {
+    let mut tx = storage.begin_read_transaction().await?;
+    if tx
+        .exists(
+            "SELECT 1 FROM sqlite_master WHERE name='pending_handoffs'",
+            &[],
+        )
+        .await?
+        && tx
+            .exists(
+                "SELECT 1 FROM pending_handoffs WHERE resource=? AND kind='blocked_timeline'",
+                &[id],
+            )
+            .await?
+    {
+        return Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Session history requires the original Worker journal.",
+        ));
+    }
+    tx.commit().await
+}
+
+enum Outcome {
+    Imported(String),
+    Blocked(String),
+}
+
+// Record the previous outcome and read the next job under the same writer
 // lock. Never hold that lock across Worker I/O. Concurrent dispatchers may
 // return the same durable receipt after another dispatcher drained the table.
 async fn next(
     storage: &dyn Storage,
     owner: &str,
     node: &str,
-    ack: Option<&str>,
+    previous: Option<Outcome>,
 ) -> TalosResult<(Option<talos_storage::Row>, bool)> {
     // A pending import on an offline Computer must not serialize unrelated reads.
-    let mut tx = if ack.is_some() {
+    let mut tx = if previous.is_some() {
         storage.begin_transaction().await?
     } else {
         storage.begin_read_transaction().await?
@@ -114,17 +147,24 @@ async fn next(
         tx.commit().await?;
         return Ok((None, false));
     }
-    if let Some(receipt) = ack {
+    if let Some(Outcome::Imported(receipt)) = &previous {
         tx.execute(
             "DELETE FROM pending_handoffs WHERE receipt=? AND owner=? AND node=?",
             &[receipt, owner, node],
         )
         .await?;
     }
+    if let Some(Outcome::Blocked(receipt)) = &previous {
+        tx.execute("UPDATE pending_handoffs SET kind='blocked_timeline' WHERE receipt=? AND owner=? AND node=? AND kind='timeline'",
+            &[receipt, owner, node]).await?;
+    }
     let row = tx
         .query(
-            "SELECT receipt,kind,resource,payload FROM pending_handoffs
-            WHERE owner=? AND node=? ORDER BY rowid LIMIT 1",
+            "SELECT receipt,kind,resource,payload FROM pending_handoffs p
+            WHERE owner=? AND node=? AND (kind IN ('project','agent') OR NOT EXISTS(
+                SELECT 1 FROM pending_handoffs b WHERE b.kind='blocked_timeline'
+                AND b.resource=p.resource AND b.owner=p.owner AND b.node=p.node))
+            ORDER BY rowid LIMIT 1",
             &[owner, node],
         )
         .await?
@@ -134,7 +174,7 @@ async fn next(
             .exists("SELECT 1 FROM pending_handoffs LIMIT 1", &[])
             .await?;
     if !pending {
-        if ack.is_none() {
+        if previous.is_none() {
             // A deletion trigger drained the last binding. The queue only shrinks
             // after startup, and another reader may have retired it already.
             tx.commit().await?;
@@ -146,18 +186,20 @@ async fn next(
     Ok((row, pending))
 }
 
-pub(crate) async fn deliver(
+pub(crate) async fn deliver<'a>(
     storage: &dyn Storage,
     owner: &str,
     node: &str,
-    worker: &dyn agent_protocol::WorkerEnvironment,
+    import: impl Fn(
+        agent_protocol::HandoffBatch,
+    ) -> agent_protocol::AgentFuture<'a, TalosResult<agent_protocol::HandoffReceipt>>,
 ) -> TalosResult<bool> {
     if node.is_empty() || owner.is_empty() {
         return Err(TalosError::authorization_denied());
     }
-    let mut ack: Option<String> = None;
+    let mut previous = None;
     loop {
-        let (row, pending) = next(storage, owner, node, ack.as_deref()).await?;
+        let (row, pending) = next(storage, owner, node, previous).await?;
         let Some(row) = row else { return Ok(pending) };
         let receipt = row.req_str("receipt", "Missing handoff receipt")?;
         let batch = agent_protocol::HandoffBatch {
@@ -166,22 +208,22 @@ pub(crate) async fn deliver(
             resource_id: row.req_str("resource", "Missing handoff resource")?,
             payload: row.req_str("payload", "Missing handoff payload")?,
         };
-        let result = worker
-            .import_handoff(
-                agent_protocol::WorkerEnvironmentContext {
-                    user_id: owner.into(),
-                    username: None,
-                    workspace_id: None,
-                },
-                batch,
-            )
-            .await?;
+        // Missing admissions cannot be reconstructed from event bodies. Keep
+        // the receipt, payload and dependent batches until the journal matches.
+        let timeline = batch.kind == "timeline";
+        let result = match import(batch).await {
+            Err(error) if timeline && error.is_code(ErrorCode::Conflict) => {
+                previous = Some(Outcome::Blocked(receipt));
+                continue;
+            }
+            result => result?,
+        };
         if result.receipt != receipt {
             return Err(TalosError::internal(
                 "Missing Worker handoff acknowledgement.",
             ));
         }
-        ack = Some(receipt);
+        previous = Some(Outcome::Imported(receipt));
     }
 }
 

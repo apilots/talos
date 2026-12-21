@@ -116,6 +116,9 @@ impl CoordinatorImpl {
             self.session_store
                 .deliver_handoffs(&record.user_id, &record.execution_node_id, worker.as_ref())
                 .await?;
+            self.session_store
+                .ensure_handoff_available(session_id)
+                .await?;
         }
         Ok(record.execution_node_id)
     }
