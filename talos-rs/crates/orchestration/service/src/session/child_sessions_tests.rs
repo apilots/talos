@@ -49,7 +49,13 @@ async fn test_services() -> TestServices {
                 Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(workspace.path().to_path_buf()),
             )
-            .with_execution_history(journal.clone()),
+            .with_execution_history(journal.clone())
+            .with_worktrees(Arc::new(
+                talos_worker::workspace::WorkerWorktreeService::new(
+                    journal.clone(),
+                    workspace.path().to_path_buf(),
+                ),
+            )),
         ),
     );
     let projects = Arc::new(StorageProjectStore::new(storage).await.unwrap());
