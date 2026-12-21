@@ -76,10 +76,15 @@ impl SqliteStorage {
 
         info!("SQLite connection established");
 
-        Ok(Self {
+        Ok(Self::from_pool(pool))
+    }
+
+    /// Wrap an existing pool once and share its writer across the runtime.
+    pub fn from_pool(pool: Pool<Sqlite>) -> Self {
+        Self {
             pool,
             write_gate: Default::default(),
-        })
+        }
     }
 
     /// Get the connection pool

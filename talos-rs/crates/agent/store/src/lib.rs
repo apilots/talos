@@ -2,6 +2,7 @@
 
 mod execution;
 pub mod memory;
+pub mod profile;
 mod sqlite_helpers;
 
 pub use execution::WorkerAutomationStore;

@@ -10,6 +10,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 mod automation;
 mod command_replay;
+mod profile;
 pub use automation::WorkerAutomationStore;
 mod catalog;
 mod dream;
@@ -53,6 +54,7 @@ enum OpenMode {
 pub struct WorkerExecutionStore {
     open_mode: OpenMode,
     pool: SqlitePool,
+    storage: talos_storage::SqliteStorage,
     turn_log: turn::TurnLog,
     worktree_lock: std::path::PathBuf,
     cancellations: tree::Cancellations,
@@ -71,9 +73,14 @@ impl WorkerExecutionStore {
         self
     }
 
+    pub fn profile_store(&self) -> crate::profile::DatabaseProfileStore {
+        crate::profile::DatabaseProfileStore::new(&self.storage)
+    }
+
     fn from_pool(path: &Path, pool: SqlitePool, open_mode: OpenMode) -> Self {
         Self {
             open_mode,
+            storage: talos_storage::SqliteStorage::from_pool(pool.clone()),
             pool,
             turn_log: turn::TurnLog::new(path),
             worktree_lock: path.with_added_extension("worktrees.lock"),

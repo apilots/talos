@@ -3,7 +3,7 @@ use talos_storage::SqliteStorage;
 
 use super::usage::usage_from_row;
 use super::{ModelCallUsageUpdate, ProfileUsageUpdate, TurnUsageUpdate};
-use crate::sqlite_helpers::{storage_error, validate_positive_limit, with_write_tx, SqliteRowExt};
+use crate::sqlite_helpers::{storage_error, SqliteRowExt};
 
 /// Routes a shared Profile usage update to its lifecycle-specific persistence path.
 pub(super) async fn record_usage(
@@ -20,7 +20,7 @@ pub(super) async fn record_turn_usage(
     storage: &SqliteStorage,
     update: TurnUsageUpdate,
 ) -> TalosResult<()> {
-    with_write_tx(storage, async |transaction| {
+    storage.with_write_tx(async |transaction| {
         let existing = sqlx::query(
             "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
         )
@@ -221,7 +221,7 @@ pub(super) async fn delete_finalized_before(
     limit: usize,
 ) -> TalosResult<u64> {
     let _writer = storage.lock_writer().await;
-    let limit = validate_positive_limit(limit, "profile usage retention batch size")?;
+    let limit = super::validate_positive_limit(limit, "profile usage retention batch size")?;
     let result = sqlx::query(
         r#"
         DELETE FROM profile_turn_usage

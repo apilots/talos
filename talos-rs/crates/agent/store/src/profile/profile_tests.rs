@@ -6,8 +6,7 @@ use super::{
 };
 
 async fn store() -> DatabaseProfileStore {
-    let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
-    DatabaseProfileStore::new(&storage)
+    DatabaseProfileStore::in_memory().await.unwrap()
 }
 
 fn usage(input_tokens: u32, output_tokens: u32) -> TokenUsage {

@@ -4,7 +4,7 @@ use talos_types::{ModelRef, TokenUsage};
 
 use super::usage::{usage_from_row, USAGE_AGGREGATE_COLUMNS};
 use super::{ProfileDailyUsageSummary, ProfileModelUsageSummary, ProfileUsageSummary};
-use crate::sqlite_helpers::{storage_error, validate_positive_limit, SqliteRowExt};
+use crate::sqlite_helpers::{storage_error, SqliteRowExt};
 
 pub(super) async fn usage_summary(
     pool: &SqlitePool,
@@ -75,7 +75,7 @@ pub(super) async fn model_usage(
     user_id: &str,
     limit: usize,
 ) -> TalosResult<Vec<ProfileModelUsageSummary>> {
-    let limit = validate_positive_limit(limit.max(1), "profile model limit")?;
+    let limit = super::validate_positive_limit(limit.max(1), "profile model limit")?;
     let sql = format!(
         "SELECT model_provider, model_id,
                 COUNT(*) AS usage_count,

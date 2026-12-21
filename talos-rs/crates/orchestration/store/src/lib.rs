@@ -4,7 +4,7 @@ mod handoff;
 pub mod migration;
 pub mod node;
 pub mod personal_agent;
-pub mod profile;
+pub use talos_agent_store::profile;
 pub mod project;
 pub mod session;
 
