@@ -176,7 +176,7 @@ impl TurnService {
             if !reply.active {
                 if !self
                     .execution
-                    .execution_store
+                    .event_service
                     .pending_worker_settlements(id)
                     .await?
                     .is_empty()

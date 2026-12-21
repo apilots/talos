@@ -41,7 +41,6 @@ async fn reset_fixture() -> (
 }
 
 async fn clear_worker_history(store: &DatabaseSessionStore) {
-    use talos_store::session::AgentExecutionStore;
     let journal = store.test_journal().await;
     let context = agent_protocol::AgentSessionContext {
         session_id: "session-1".into(),

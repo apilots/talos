@@ -1,7 +1,4 @@
-use async_trait::async_trait;
 use talos_agent_api::{AgentEvent, AgentTurnRef, TimelineEventPayload};
-use talos_error::{TalosError, TalosResult};
-mod sqlite;
 
 /// Store metadata for either execution or product facts; Service owns wire IDs.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,59 +29,4 @@ impl From<AgentEventRecord> for TimelineEventRecord {
             event: TimelineEventPayload::Agent(record.event),
         }
     }
-}
-
-/// Delivery checkpoints and settlement receipts for committed Worker facts.
-#[async_trait]
-pub trait AgentExecutionStore: Send + Sync {
-    async fn delivery_cursor(
-        &self,
-        _session_id: &str,
-    ) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Worker event delivery is unavailable",
-        ))
-    }
-
-    /// Advance the delivery checkpoint together with unacknowledged settlement receipts.
-    async fn commit_delivery(
-        &self,
-        _params: super::DeliveryParams,
-    ) -> TalosResult<super::DeliveryCommit> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Worker event delivery is unavailable",
-        ))
-    }
-
-    async fn pending_worker_settlements(
-        &self,
-        _session_id: &str,
-    ) -> TalosResult<Vec<super::SettlementReceipt>> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Worker settlement delivery is unavailable",
-        ))
-    }
-
-    async fn complete_worker_settlement(
-        &self,
-        _cursor: &agent_protocol::AgentSessionEventCursor,
-    ) -> TalosResult<()> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Worker settlement delivery is unavailable",
-        ))
-    }
-
-    /// Observe the Session reset generation around multi-query canonical history reads.
-    /// Stores without destructive resets may leave this unsupported. Persistent
-    /// implementations must advance it atomically with removal of canonical facts.
-    async fn history_generation(&self, _session_id: &str) -> TalosResult<Option<u64>> {
-        Ok(None)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    async fn test_journal(&self) -> &crate::test_support::Journal;
 }

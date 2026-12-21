@@ -6,7 +6,7 @@ use talos_agent_api::{
     AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentTurnRef,
 };
 use talos_storage::SqliteStorage;
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
+use talos_store::session::DatabaseSessionStore;
 
 use super::SessionHistoryService;
 use crate::test_support::{
@@ -159,7 +159,17 @@ async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurn
     }
     let terminal = complete_test_turn(store, &identity, terminal_sequence, 13).await;
     store
-        .complete_worker_settlement(&terminal.cursor)
+        .test_journal()
+        .await
+        .timeline(
+            &terminal.cursor.session_id,
+            terminal.cursor.generation,
+            agent_protocol::SessionTimelineRequest {
+                delivery: true,
+                settled_offset: Some(terminal.cursor.offset),
+                ..Default::default()
+            },
+        )
         .await
         .expect("history fixture settlement should complete");
 }

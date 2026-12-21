@@ -5,9 +5,9 @@ impl TurnService {
     pub(super) async fn consume_worker_title(
         &self,
         session: &SessionRecord,
-        fact: &talos_store::session::SettlementReceipt,
+        fact: &crate::timeline::delivery::PendingEffect,
     ) -> TalosResult<()> {
-        if fact.stop_reason.is_none() {
+        if !fact.completed {
             return Ok(());
         }
         let context = self
@@ -42,10 +42,6 @@ impl TurnService {
             }
             Err(error) => return Err(error),
         };
-        if let Some(call) = result.model_usage {
-            self.record_worker_model_usage(session, ModelUsageKind::Title, &[call])
-                .await?;
-        }
         if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = result.outcome {
             self.execution
                 .publish_settlement_warning(fact, error)

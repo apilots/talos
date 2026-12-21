@@ -8,6 +8,30 @@ use talos_types::{ModelUsageKind, StopReason};
 use super::{conflict, database_error, decode, WorkerExecutionStore};
 use crate::profile::{write, ModelCallUsageUpdate, TurnUsageUpdate};
 
+pub(super) async fn ensure_settled(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    generation: u64,
+) -> TalosResult<()> {
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM agent_events e JOIN sessions s USING(session_id,generation)
+        WHERE e.session_id=? AND e.generation=? AND e.settlement_json IS NOT NULL AND
+        (e.usage_pending=1 OR (e.settled=0 AND e.event_offset<=s.delivered_offset)))",
+    )
+    .bind(id)
+    .bind(generation as i64)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(database_error)?;
+    if pending {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::Conflict,
+            "Session settlement is still pending.",
+        ));
+    }
+    Ok(())
+}
+
 impl WorkerExecutionStore {
     pub async fn advance_memory_progress(
         &self,

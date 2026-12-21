@@ -320,7 +320,6 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
         AgentMessageRole, AgentMessageStatus, AgentToolResult,
     };
-    use talos_store::session::AgentExecutionStore;
     use talos_types::{CollaborationToolResult, SubagentSpawnResult, TalosContentItem};
     let services = test_services().await;
     let parent = create_parent(&services, "parent-1", "turn-parent").await;

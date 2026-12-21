@@ -10,7 +10,7 @@ use talos_router::{Binding, MatchRule, Router, RouterImpl};
 use talos_service::{TalosService, TimelineEventService};
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_store::project::{ProjectStore, StorageProjectStore};
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
+use talos_store::session::{DatabaseSessionStore, SessionStore};
 use talos_worker::manager::files::FileService;
 
 use talos_worker::{TalosWorker, TalosWorkerResources};
@@ -207,7 +207,6 @@ pub(crate) async fn build_application_runtime_with_policy(
             coordinator.clone(),
             product_nodes,
             session_store.clone(),
-            session_store_impl.clone(),
             project_store,
             event_service.clone(),
             config.clone(),
@@ -532,8 +531,7 @@ async fn build_product_stores(
     let session_store_impl = Arc::new(DatabaseSessionStore::new(storage.clone()).await?);
     let node_store = Arc::new(DatabaseAgentNodeStore::new(&storage_connection));
     let project_store_impl = Arc::new(StorageProjectStore::new(storage.clone()).await?);
-    let agent_execution_store: Arc<dyn AgentExecutionStore> = session_store_impl.clone();
-    let event_service = Arc::new(TimelineEventService::new(agent_execution_store.clone()));
+    let event_service = Arc::new(TimelineEventService::new());
     Ok(ProductStores {
         storage_connection,
         storage,
@@ -609,7 +607,6 @@ pub(crate) async fn build_product_runtime(
         TalosService::new(
             coordinator.clone(),
             product_nodes,
-            stores.session_store_impl.clone(),
             stores.session_store_impl.clone(),
             stores.project_store_impl,
             stores.event_service.clone(),

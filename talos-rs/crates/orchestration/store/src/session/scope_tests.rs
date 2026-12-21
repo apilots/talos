@@ -148,7 +148,7 @@ async fn subagent_binding_roundtrips() {
 }
 
 #[tokio::test]
-async fn delete_session_tree_removes_session_bindings_and_usage() {
+async fn delete_session_tree_removes_root_and_child_bindings() {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
@@ -158,32 +158,10 @@ async fn delete_session_tree_removes_session_bindings_and_usage() {
     child.tree_root_session_id = Some(root.id.clone());
     store.insert_session_record(&root).await.unwrap();
     store.insert_session_record(&child).await.unwrap();
-    for session_id in [&root.id, &child.id] {
-        storage
-            .execute(
-                "INSERT INTO profile_message_usage (session_id, turn_id, messages) VALUES (?, 'turn-1', 2)",
-                &[session_id],
-            )
-            .await
-            .unwrap();
-    }
-
     assert!(store.delete_session_tree(&root.id).await.unwrap());
-
-    let counts = storage
-        .query(
-            "SELECT (SELECT COUNT(*) FROM sessions) AS sessions, (SELECT COUNT(*) FROM profile_message_usage) AS message_usage",
-            &[],
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        (
-            counts[0].get_i64("sessions"),
-            counts[0].get_i64("message_usage"),
-        ),
-        (Some(0), Some(0))
-    );
+    for id in [&root.id, &child.id] {
+        assert!(store.get_session_record(id).await.unwrap().is_none());
+    }
 }
 
 #[tokio::test]
@@ -377,8 +355,19 @@ async fn migration_preserves_read_only_session_visibility() {
     let store = DatabaseSessionStore::new(std::sync::Arc::new(storage))
         .await
         .unwrap();
-    assert_eq!(store.profile_counts("alice", false).await.unwrap().0, 3);
-    assert_eq!(store.profile_counts("alice", true).await.unwrap().0, 1);
+    for (exclude_read_only, expected) in [(false, 3), (true, 1)] {
+        assert_eq!(
+            store
+                .count_session_records(&SessionQuery {
+                    user_id: Some("alice".into()),
+                    exclude_read_only,
+                    ..Default::default()
+                })
+                .await
+                .unwrap(),
+            expected
+        );
+    }
     for id in ["legacy", "replica"] {
         assert!(store.get_session_record(id).await.unwrap().is_some());
         assert!(store

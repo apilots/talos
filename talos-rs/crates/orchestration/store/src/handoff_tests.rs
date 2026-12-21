@@ -123,7 +123,7 @@ async fn missing_journal_retains_history_without_blocking_another_sessions_notic
         assert_eq!(retained.as_slice(), std::slice::from_ref(&original));
         let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
         assert!(sessions
-            .get_history_generation("a")
+            .ensure_handoff_available("a")
             .await
             .unwrap_err()
             .is_code(ErrorCode::Conflict));

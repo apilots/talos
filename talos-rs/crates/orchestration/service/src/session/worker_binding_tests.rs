@@ -151,7 +151,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         .unwrap();
     service
         .session_store
-        .insert_session_with_fork_boundary(&fork, "anonymous", 1)
+        .insert_session_in_workspace(&fork, "anonymous")
         .await
         .unwrap();
     let scope = service.build_agent_session_context(&fork).await.unwrap();

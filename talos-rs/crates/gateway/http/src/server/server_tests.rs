@@ -22,7 +22,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_service::TalosService;
 use talos_service::TimelineEventService;
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
+use talos_store::session::DatabaseSessionStore;
 use talos_types::talos::TokenUsage;
 use talos_types::{
     DynamicToolResultParams, ModelInfo, PendingUserAction, SessionListRequest, UserActionParams,
@@ -191,7 +191,7 @@ async fn state_with_journal(
 ) {
     let (auth_service, user_service) = test_auth_services();
     let (store, nodes) = test_session_store().await;
-    let event_service = Arc::new(TimelineEventService::new(store.clone()));
+    let event_service = Arc::new(TimelineEventService::new());
     let project_store = match config.project_store {
         Some(store) => store,
         None => Arc::new(StorageProjectStore::in_memory().await.unwrap()),
@@ -278,16 +278,10 @@ async fn state_with_journal(
         .await
         .unwrap();
     if !config.timeline_events.is_empty() {
-        seed_timeline_fixture(
-            &worker_store,
-            store.as_ref(),
-            &config.base_config,
-            config.timeline_events,
-        )
-        .await;
+        seed_timeline_fixture(&worker_store, &config.base_config, config.timeline_events).await;
     }
     if let Some(fixture) = config.worker_fixture.take() {
-        seed_worker_fixture(&worker_store, store.as_ref(), &config.base_config, fixture).await;
+        seed_worker_fixture(&worker_store, &config.base_config, fixture).await;
     }
     let harness = http_fixture_harness(worker_store.clone(), config.held_turn);
     let worker_config =
@@ -331,7 +325,6 @@ async fn state_with_journal(
     let app = Arc::new(TalosService::new(
         coordinator,
         nodes,
-        store.clone(),
         store.clone(),
         project_store,
         event_service.clone(),
@@ -708,7 +701,6 @@ fn fixture_command(
 
 async fn seed_timeline_fixture(
     worker: &talos_agent_store::WorkerExecutionStore,
-    _product: &dyn AgentExecutionStore,
     config: &talos_types::TalosConfig,
     events: Vec<CanonicalAgentEvent>,
 ) {
@@ -803,7 +795,6 @@ async fn seed_timeline_fixture(
 
 async fn seed_worker_fixture(
     worker: &talos_agent_store::WorkerExecutionStore,
-    _product: &dyn AgentExecutionStore,
     config: &talos_types::TalosConfig,
     fixture: WorkerFixture,
 ) {

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
-use talos_store::session::AgentExecutionStore;
+
 use talos_worker::agent::message_queue::SessionMessageQueueService;
 
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
@@ -376,7 +376,7 @@ pub(crate) async fn seed_worker_events(
 
 pub(crate) async fn seed_worker_events_with_origin(
     sessions: &crate::session::SessionService,
-    product: &talos_store::session::DatabaseSessionStore,
+    _product: &talos_store::session::DatabaseSessionStore,
     journal: &talos_agent_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
@@ -400,7 +400,10 @@ pub(crate) async fn seed_worker_events_with_origin(
     };
     let scope = seed_journal(journal, context, events, continuation, origin).await;
     let mut projected = Vec::new();
-    let mut after = product.delivery_cursor(&identity.session_id).await.unwrap();
+    let mut after =
+        talos_agent_store::test_fixtures::delivery_cursor(journal, &identity.session_id)
+            .await
+            .unwrap();
     loop {
         let page = journal
             .read_events(AgentSessionEventsParams {
@@ -411,17 +414,17 @@ pub(crate) async fn seed_worker_events_with_origin(
             .await
             .unwrap();
         let more = page.has_more;
-        let commit = product
-            .commit_delivery(talos_store::session::DeliveryParams {
-                execution_node_id: session.execution_node_id.clone(),
-                session_id: identity.session_id.clone(),
-                after_cursor: after,
-                page,
-            })
+        talos_agent_store::test_fixtures::acknowledge(journal, &page)
             .await
             .unwrap();
-        projected.extend(commit.events);
-        after = Some(commit.cursor);
+        projected.extend(page.events.into_iter().map(|fact| {
+            talos_store::session::AgentEventRecord {
+                event_seq: fact.cursor.offset,
+                persisted_at: fact.event.occurred_at,
+                event: fact.event,
+            }
+        }));
+        after = Some(page.next_cursor);
         if !more {
             break;
         }

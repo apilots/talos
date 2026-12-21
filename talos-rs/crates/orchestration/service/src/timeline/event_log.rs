@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use talos_agent_api::{AgentTurnRef, TimelineEvent};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::{AgentEventRecord, AgentExecutionStore};
+use talos_store::session::AgentEventRecord;
 use tokio::sync::broadcast;
 
 use super::{mapping::map_timeline_record, TimelineEventId};
@@ -19,7 +19,8 @@ pub struct TimelineEventService {
         Arc<dyn talos_coordinator::AgentCoordinator>,
         agent_protocol::AgentSessionContext,
     )>,
-    pub(super) execution_store: Arc<dyn AgentExecutionStore>,
+    #[cfg(test)]
+    pub(super) execution_store: Arc<talos_store::session::DatabaseSessionStore>,
     #[cfg(test)]
     pub(crate) probe: Arc<crate::test_support::counting_storage::JournalProbe>,
     live_tx: broadcast::Sender<TimelineEvent>,
@@ -35,12 +36,15 @@ impl TimelineEventService {
             .map(|state| state.history_cursor.history_generation))
     }
 
-    pub fn new(execution_store: Arc<dyn AgentExecutionStore>) -> Self {
+    pub fn new(
+        #[cfg(test)] execution_store: Arc<talos_store::session::DatabaseSessionStore>,
+    ) -> Self {
         Self {
             #[cfg(test)]
             probe: Default::default(),
             source: None,
             sessions: None,
+            #[cfg(test)]
             execution_store,
             live_tx: broadcast::channel(1_024).0,
             active_tx: broadcast::channel(128).0,
@@ -316,7 +320,7 @@ impl TimelineEventService {
 
     pub(crate) async fn publish_settlement_warning(
         &self,
-        fact: &talos_store::session::SettlementReceipt,
+        fact: &crate::timeline::delivery::PendingEffect,
         warning: talos_agent_api::AgentSystemNotice,
     ) -> TalosResult<bool> {
         if self.history_generation(&fact.identity.session_id).await? != Some(fact.cursor.generation)
@@ -358,9 +362,7 @@ impl TimelineEventService {
         let (event, inserted) = self
             .append_notice(notice, Some(format!("settled:{}", cursor.offset)))
             .await?;
-        self.execution_store
-            .complete_worker_settlement(cursor)
-            .await?;
+        self.complete_worker_settlement(cursor).await?;
         if inserted {
             let _ = self.live_tx.send(event);
         }
@@ -452,3 +454,10 @@ pub(super) fn expired_cursor_error() -> TalosError {
 #[cfg(test)]
 #[path = "event_log_tests.rs"]
 mod tests;
+
+#[cfg(not(test))]
+impl Default for TimelineEventService {
+    fn default() -> Self {
+        Self::new()
+    }
+}

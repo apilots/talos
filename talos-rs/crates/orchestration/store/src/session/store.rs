@@ -6,10 +6,9 @@ use std::sync::{
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
 
-use super::{AgentExecutionStore, SessionBinding, SessionQuery, SessionRecord, SessionTreeScope};
+use super::{SessionBinding, SessionQuery, SessionRecord, SessionTreeScope};
 use crate::sqlite_helpers::{RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
-mod patch;
 mod record;
 
 #[async_trait]
@@ -32,13 +31,12 @@ pub trait SessionStore: Send + Sync {
         children: &[SessionRecord],
     ) -> TalosResult<()>;
 
-    async fn insert_session_with_fork_boundary(
+    async fn insert_session_in_workspace(
         &self,
         record: &SessionRecord,
         workspace_owner: &str,
-        fork_cutoff: i64,
     ) -> TalosResult<()> {
-        if workspace_owner != record.user_id || fork_cutoff != 0 {
+        if workspace_owner != record.user_id {
             return Err(TalosError::new(
                 talos_error::ErrorCode::ServiceUnavailable,
                 "The Session Store cannot publish Fork history.",
@@ -58,11 +56,6 @@ pub trait SessionStore: Send + Sync {
         Ok(false)
     }
 
-    /// Product history generation, independent of Worker event projection.
-    async fn get_history_generation(&self, _session_id: &str) -> TalosResult<Option<u64>> {
-        Ok(None)
-    }
-
     /// Original filesystem namespace, independently of the current business actor.
     /// A claimed Session may retain its original filesystem namespace.
     /// None means the namespace is the original SessionRecord.user_id.
@@ -75,14 +68,9 @@ pub trait SessionStore: Send + Sync {
     async fn list_session_bindings(
         &self,
         query: &SessionQuery,
-    ) -> TalosResult<Vec<(SessionBinding, String, u64)>>;
+    ) -> TalosResult<Vec<(SessionBinding, String)>>;
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
-
-    async fn profile_counts(&self, user: &str, exclude_read_only: bool) -> TalosResult<(u64, u64)>;
-
-    /// Advance the generation and reset the delivery cursor after Worker Clear succeeds.
-    async fn clear_session_history(&self, session_id: &str) -> TalosResult<bool>;
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool>;
 
@@ -101,11 +89,7 @@ pub struct DatabaseSessionStore {
 }
 
 impl DatabaseSessionStore {
-    fn session_row(
-        record: &SessionRecord,
-        workspace_owner: &str,
-        fork_cutoff: i64,
-    ) -> TalosResult<RowBuilder> {
+    fn session_row(record: &SessionRecord, workspace_owner: &str) -> TalosResult<RowBuilder> {
         let mut row = RowBuilder::new();
         row.str("session_key", &record.id)
             .str("session_kind", record.session_kind.as_str())
@@ -120,9 +104,6 @@ impl DatabaseSessionStore {
             .opt_str("project_id", record.project_id.clone());
         if workspace_owner != record.user_id {
             row.str("workspace_user_id", workspace_owner);
-        }
-        if fork_cutoff != 0 {
-            row.num("fork_copied_through", fork_cutoff);
         }
         Ok(row)
     }
@@ -198,11 +179,6 @@ impl SessionStore for DatabaseSessionStore {
             .await
     }
 
-    async fn get_history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
-        self.ensure_handoff_available(session_id).await?;
-        AgentExecutionStore::history_generation(self, session_id).await
-    }
-
     async fn get_workspace_user_id(&self, session_id: &str) -> TalosResult<Option<String>> {
         Ok(self
             .storage
@@ -241,17 +217,16 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()> {
-        self.insert_session_with_fork_boundary(record, &record.user_id, 0)
+        self.insert_session_in_workspace(record, &record.user_id)
             .await
     }
 
-    async fn insert_session_with_fork_boundary(
+    async fn insert_session_in_workspace(
         &self,
         record: &SessionRecord,
         workspace_owner: &str,
-        fork_cutoff: i64,
     ) -> TalosResult<()> {
-        let row = Self::session_row(record, workspace_owner, fork_cutoff)?;
+        let row = Self::session_row(record, workspace_owner)?;
         let (sql, params) = row.build_insert("sessions", " ON CONFLICT(session_key) DO NOTHING");
         let mut transaction = self.storage.begin_transaction().await?;
         if let Some(id) = record.project_id.as_deref() {
@@ -334,7 +309,7 @@ impl SessionStore for DatabaseSessionStore {
                 }
                 continue;
             }
-            let row = Self::session_row(child, workspace_owner, 0)?;
+            let row = Self::session_row(child, workspace_owner)?;
             let (sql, params) = row.build_insert("sessions", "");
             tx.execute(&sql, &params).await?;
         }
@@ -359,8 +334,11 @@ impl SessionStore for DatabaseSessionStore {
     async fn list_session_bindings(
         &self,
         query: &SessionQuery,
-    ) -> TalosResult<Vec<(SessionBinding, String, u64)>> {
-        let mut sql = format!("SELECT {},COALESCE(workspace_user_id,user_id) AS namespace,history_generation FROM sessions", record::SESSION_COLUMNS);
+    ) -> TalosResult<Vec<(SessionBinding, String)>> {
+        let mut sql = format!(
+            "SELECT {},COALESCE(workspace_user_id,user_id) AS namespace FROM sessions",
+            record::SESSION_COLUMNS
+        );
         let mut params = Vec::new();
         append_session_filters(query, &mut sql, &mut params);
         if query.limit.is_some() || query.offset.is_some() || query.after.is_some() {
@@ -389,42 +367,9 @@ impl SessionStore for DatabaseSessionStore {
             {
                 continue;
             }
-            records.push((
-                record,
-                row.get_string("namespace").unwrap_or_default(),
-                crate::sqlite_helpers::non_negative_i64_as(&row, "history_generation"),
-            ));
+            records.push((record, row.get_string("namespace").unwrap_or_default()));
         }
         Ok(records)
-    }
-
-    async fn profile_counts(&self, user: &str, exclude_read_only: bool) -> TalosResult<(u64, u64)> {
-        use crate::sqlite_helpers::StorageRowExt;
-        let mut sql = String::from(
-            "SELECT COUNT(*) AS total, COALESCE(SUM((
-                SELECT SUM(messages) FROM profile_message_usage WHERE session_id=sessions.session_key
-             )),0) AS messages FROM sessions",
-        );
-        let mut params = Vec::new();
-        append_session_filters(
-            &SessionQuery {
-                user_id: Some(user.into()),
-                exclude_read_only,
-                tree_scope: SessionTreeScope::Primary,
-                ..Default::default()
-            },
-            &mut sql,
-            &mut params,
-        );
-        let row = self
-            .storage
-            .query_opt(&sql, &params.iter().map(String::as_str).collect::<Vec<_>>())
-            .await?
-            .ok_or_else(|| TalosError::internal("Missing Profile counts."))?;
-        Ok((
-            row.req_u64("total", "Invalid Session total.")?,
-            row.req_u64("messages", "Invalid message total.")?,
-        ))
     }
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize> {
@@ -449,13 +394,8 @@ impl SessionStore for DatabaseSessionStore {
             .max(0) as usize)
     }
 
-    async fn clear_session_history(&self, session_id: &str) -> TalosResult<bool> {
-        self.clear_session_history_record(session_id).await
-    }
-
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        super::delivery::ensure_settled(&mut *transaction, &[session_id]).await?;
         let affected = transaction
             .execute("DELETE FROM sessions WHERE session_key = ?", &[session_id])
             .await?;
@@ -466,7 +406,6 @@ impl SessionStore for DatabaseSessionStore {
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
         let query = "DELETE FROM sessions WHERE session_key = ?1
-            AND delivered_offset = 0
             AND NOT EXISTS (SELECT 1 FROM sessions AS child
                             WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)";
         let affected = transaction.execute(query, &[session_id]).await?;
@@ -476,16 +415,6 @@ impl SessionStore for DatabaseSessionStore {
 
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        let rows = transaction.query("SELECT session_key FROM sessions WHERE session_key = ? OR tree_root_session_id = ?", &[tree_root_session_id, tree_root_session_id]).await?;
-        let session_ids: Vec<_> = rows
-            .iter()
-            .map(|row| row.get_string("session_key").expect("persisted Session ID"))
-            .collect();
-        super::delivery::ensure_settled(
-            &mut *transaction,
-            &session_ids.iter().map(String::as_str).collect::<Vec<_>>(),
-        )
-        .await?;
         let affected = transaction
             .execute(
                 "DELETE FROM sessions WHERE session_key = ? OR tree_root_session_id = ?",

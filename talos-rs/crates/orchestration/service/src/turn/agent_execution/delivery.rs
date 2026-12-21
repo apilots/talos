@@ -3,7 +3,7 @@ use super::AgentExecutionDriver;
 use agent_protocol::{AgentSessionContext, AgentSessionEventsParams};
 use talos_agent_api::AgentEventPayload;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::DeliveryParams;
+use talos_store::session::AgentEventRecord;
 
 impl AgentExecutionDriver {
     pub(crate) async fn deliver_events(&self, session: &AgentSessionContext) -> TalosResult<()> {
@@ -22,10 +22,9 @@ impl AgentExecutionDriver {
             .ok_or_else(|| {
                 TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")
             })?;
-        let mut published_through = None;
         loop {
             let after = self
-                .execution_store
+                .event_service
                 .delivery_cursor(&session.session_id)
                 .await?;
             if cutoff.is_some_and(|end| after.as_ref().map_or(0, |cursor| cursor.offset) >= end) {
@@ -41,12 +40,6 @@ impl AgentExecutionDriver {
                 })
                 .await?;
             let generation = page.next_cursor.generation;
-            if published_through.is_some_and(|(previous, _)| previous != generation) {
-                return Err(TalosError::new(
-                    ErrorCode::EventCursorExpired,
-                    "Timeline changed during delivery.",
-                ));
-            }
             if let Some(end) = cutoff {
                 page.events.retain(|fact| fact.cursor.offset <= end);
                 let last = page.events.last().ok_or_else(|| {
@@ -113,54 +106,53 @@ impl AgentExecutionDriver {
             } else {
                 None
             };
-            let result = self
-                .execution_store
-                .commit_delivery(DeliveryParams {
-                    execution_node_id: record.execution_node_id.clone(),
-                    session_id: session.session_id.clone(),
-                    after_cursor: after,
-                    page,
-                })
-                .await;
-            let mut commit = match result {
-                Ok(commit) => commit,
-                Err(error)
-                    if error.is_code(ErrorCode::Conflict)
-                        && requested > 0
-                        && published_through.is_none() =>
-                {
-                    // A restored checkpoint can fall behind an in-flight page. Re-read once
-                    // from the durable boundary without sending the same live events twice.
-                    let saved = self
-                        .execution_store
-                        .delivery_cursor(&session.session_id)
-                        .await?;
-                    if saved.is_some_and(|cursor| {
-                        cursor.generation != generation || cursor.offset >= requested
-                    }) {
-                        return Err(error);
-                    }
-                    published_through = Some((generation, requested));
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            if let Some((_, offset)) = published_through {
-                commit.events.retain(|event| event.event_seq > offset);
+            page.validate(&session.session_id, after.as_ref())?;
+            if page.events.is_empty() {
+                return Ok(());
             }
+            let progress = self
+                .event_service
+                .timeline(
+                    &session.session_id,
+                    agent_protocol::SessionTimelineRequest {
+                        delivery: true,
+                        generation,
+                        after_worker_offset: Some(requested),
+                        acknowledge_offset: Some(page.next_cursor.offset),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let previous = progress.previous_offset.unwrap_or_default();
+            let mut events: Vec<_> = page
+                .events
+                .into_iter()
+                .filter(|fact| fact.cursor.offset > previous)
+                .map(|fact| AgentEventRecord {
+                    event_seq: fact.cursor.offset,
+                    persisted_at: fact.event.occurred_at,
+                    event: fact.event,
+                })
+                .collect();
             if let Some(rows) = positions {
-                for (event, row) in commit.events.iter_mut().rev().zip(rows.iter().rev()) {
+                for (event, row) in events.iter_mut().rev().zip(rows.iter().rev()) {
                     event.event_seq = row.event_seq;
                     event.persisted_at = row.persisted_at;
                 }
             }
-            let changed = !commit.events.is_empty();
-            let identity = commit
-                .events
-                .last()
-                .map(|record| record.event.identity.clone());
-            self.event_service.publish_committed(commit.events);
+            let changed = !events.is_empty();
+            let identity = events.last().map(|record| record.event.identity.clone());
+            self.event_service.publish_committed(events);
             if changed {
+                #[cfg(feature = "control-plane")]
+                if let Some(nodes) = &self.sessions.managed_nodes {
+                    if let Ok(server) = nodes.server() {
+                        server.invalidate_retry_wake_tokens(
+                            &record.execution_node_id,
+                            &session.session_id,
+                        );
+                    }
+                }
                 if let Err(error) = self
                     .event_service
                     .publish_active_turn(&session.session_id)

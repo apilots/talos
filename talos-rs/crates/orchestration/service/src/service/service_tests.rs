@@ -24,7 +24,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
+use talos_store::session::{DatabaseSessionStore, SessionStore};
 use talos_types::talos::{
     ContextCompactionOutcome, ContextCompactionStage, ContextCompactionTrigger, SessionSource,
     TokenUsage,
@@ -597,7 +597,6 @@ async fn test_application_with_worker_storage(
     let service = TalosService::new(
         coordinator,
         nodes,
-        store.clone(),
         store.clone(),
         project_store,
         event_service,

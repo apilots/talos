@@ -59,14 +59,7 @@ impl TalosService {
             }
             tree.push(session.clone());
             if removed {
-                // Permanent CP revocation fences all future access to this deleted node.
-                // Only its idle product projection is removed; ordinary offline nodes still
-                // require the Worker retirement preflight below.
-                for record in &tree {
-                    self.turns
-                        .settle_product_before_destruction(&record.id)
-                        .await?;
-                }
+                // Revocation fences all future access. Only the local binding remains.
                 return Ok((session, (guard, leases)));
             }
             // Settle the entire tree before retiring any source. Retire exactly

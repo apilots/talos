@@ -411,6 +411,7 @@ impl WorkerExecutionStore {
                 "Worker Session must be idle before clearing execution history.",
             ));
         }
+        super::usage::ensure_settled(&mut tx, &session.session_id, generation).await?;
         // A failed product clear may be followed by deletion. Retire that already
         // cleared generation in place so another failed product commit remains
         // within the same exact next-generation retry fence.

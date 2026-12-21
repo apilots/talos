@@ -7,7 +7,7 @@ use agent_protocol::{
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::AgentExecutionStore;
+
 use tokio::sync::{oneshot, watch};
 
 use crate::timeline::TimelineEventService;
@@ -69,7 +69,7 @@ impl Drop for SessionMaintenanceGuard {
 pub(crate) struct AgentExecutionDriver {
     // Shared only with the sibling turn policy; assembly owns their identity.
     pub(super) coordinator: Arc<dyn AgentCoordinator>,
-    pub(super) execution_store: Arc<dyn AgentExecutionStore>,
+
     pub(super) event_service: Arc<TimelineEventService>,
     pub(super) sessions: Arc<crate::session::SessionService>,
     active: Arc<Mutex<HashMap<String, LiveExecution>>>,
@@ -143,13 +143,13 @@ impl AgentExecutionDriver {
 
     pub(crate) fn new(
         coordinator: Arc<dyn AgentCoordinator>,
-        execution_store: Arc<dyn AgentExecutionStore>,
+
         event_service: Arc<TimelineEventService>,
         sessions: Arc<crate::session::SessionService>,
     ) -> Self {
         Self {
             coordinator,
-            execution_store,
+
             event_service,
             sessions,
             active: Arc::new(Mutex::new(HashMap::new())),

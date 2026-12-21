@@ -185,9 +185,18 @@ async fn server_startup_without_embedded_worker_retires_empty_file_catalog() {
         let tables: Vec<String> = sqlx::query_scalar(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('sqlite_sequence','_sqlx_migrations') ORDER BY name",
         ).fetch_all(storage.pool()).await.unwrap();
-        assert_eq!(tables.len(), if enabled { 15 } else { 13 }, "{tables:?}");
-        for catalog in ["files", "file_tags"] {
-            assert_eq!(tables.iter().any(|name| name == catalog), enabled);
+        let mut expected = vec![
+            "agent_bindings",
+            "agent_nodes",
+            "managed_workers",
+            "management_host_identity",
+            "projects",
+            "sessions",
+        ];
+        if enabled {
+            expected.extend(["files", "file_tags"]);
+            expected.sort_unstable();
         }
+        assert_eq!(tables, expected);
     }
 }

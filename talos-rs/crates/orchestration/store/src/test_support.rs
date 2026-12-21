@@ -1,5 +1,5 @@
 //! Shared synthetic Worker facts for product-side projection tests.
-use crate::session::{AgentExecutionStore, DatabaseSessionStore, DeliveryParams, SessionStore};
+use crate::session::{DatabaseSessionStore, SessionStore};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor,
     AgentSessionEventsResult,
@@ -28,7 +28,14 @@ impl TestWorkerEvents {
     }
 }
 
-pub use crate::session::DeliveryCommit;
+use crate::session::AgentEventRecord;
+#[derive(Debug, PartialEq)]
+pub struct DeliveryCommit {
+    pub events: Vec<AgentEventRecord>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub active_turn: Option<talos_agent_api::TimelineActiveTurn>,
+    pub cursor: AgentSessionEventCursor,
+}
 
 pub fn last_projected_event(commit: DeliveryCommit) -> crate::session::AgentEventRecord {
     commit
@@ -51,18 +58,27 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             .first()
             .ok_or_else(|| TalosError::internal("Worker fixture needs events"))?;
         let session_id = first.identity.session_id.clone();
-        let session = self
-            .get_session_record(&session_id)
+        self.get_session_record(&session_id)
             .await?
             .ok_or_else(|| TalosError::internal("Worker fixture needs a product Session"))?;
+        let journal = self.test_journal().await;
+        let scope = agent_protocol::AgentSessionContext {
+            session_id: session_id.clone(),
+            ..talos_agent_store::test_fixtures::session()
+        };
+        let generation = journal
+            .worker
+            .execution_state(&scope)
+            .await?
+            .map(|state| state.history_cursor.history_generation)
+            .unwrap_or_default();
         let after_cursor = match batch.after_cursor {
             Some(cursor) => cursor,
-            None => self.delivery_cursor(&session_id).await?,
+            None => {
+                talos_agent_store::test_fixtures::delivery_cursor(&journal.worker, &session_id)
+                    .await?
+            }
         };
-        let generation = self
-            .history_generation(&session_id)
-            .await?
-            .unwrap_or_default();
         let offset = after_cursor.as_ref().map_or(0, |cursor| cursor.offset);
         let events = batch
             .events
@@ -131,19 +147,26 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             &events,
         )
         .await?;
-        let mut commit = self
-            .commit_delivery(DeliveryParams {
-                execution_node_id: session.execution_node_id,
-                session_id: session_id.clone(),
-                after_cursor,
-                page: AgentSessionEventsResult {
-                    events,
-                    next_cursor,
-                    has_more: false,
-                    active_turn: None,
-                },
-            })
-            .await?;
+        let page = AgentSessionEventsResult {
+            events,
+            next_cursor,
+            has_more: false,
+            active_turn: None,
+        };
+        talos_agent_store::test_fixtures::acknowledge(&journal.worker, &page).await?;
+        let mut commit = DeliveryCommit {
+            events: page
+                .events
+                .into_iter()
+                .map(|fact| AgentEventRecord {
+                    event_seq: fact.cursor.offset,
+                    persisted_at: fact.event.occurred_at,
+                    event: fact.event,
+                })
+                .collect(),
+            active_turn: None,
+            cursor: page.next_cursor,
+        };
         let page = journal
             .timeline(
                 &session_id,
@@ -255,5 +278,11 @@ impl crate::session::SessionRecord {
             created_at: self.created_at,
             project_id: self.project_id,
         }
+    }
+}
+
+impl DatabaseSessionStore {
+    pub async fn test_journal(&self) -> &Journal {
+        self.journal.get_or_init(Journal::new).await
     }
 }

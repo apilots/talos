@@ -315,3 +315,47 @@ pub(super) async fn start(
         .unwrap();
     binding
 }
+
+pub async fn delivery_cursor(
+    store: &WorkerExecutionStore,
+    id: &str,
+) -> TalosResult<Option<agent_protocol::AgentSessionEventCursor>> {
+    let row:Option<(i64,i64)>=sqlx::query_as("SELECT generation,delivered_offset FROM sessions WHERE session_id=? AND delivered_offset>0").bind(id).fetch_optional(&store.pool).await.map_err(database_error)?;
+    Ok(row.map(
+        |(generation, offset)| agent_protocol::AgentSessionEventCursor {
+            session_id: id.into(),
+            generation: generation as u64,
+            offset,
+        },
+    ))
+}
+
+pub async fn acknowledge(
+    store: &WorkerExecutionStore,
+    page: &agent_protocol::AgentSessionEventsResult,
+) -> TalosResult<()> {
+    let cursor = &page.next_cursor;
+    let scope = store
+        .session_scope(&cursor.session_id)
+        .await?
+        .ok_or_else(super::conflict)?;
+    store
+        .session_timeline(
+            &scope.workspace.user_id,
+            agent_protocol::SessionTimelineRequest {
+                session_id: cursor.session_id.clone(),
+                agent_id: scope.agent_id,
+                generation: cursor.generation,
+                delivery: true,
+                acknowledge_offset: Some(cursor.offset),
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(())
+}
+
+/// Access the fixture journal for deterministic persistence-failure injection.
+pub fn pool(store: &super::WorkerExecutionStore) -> &sqlx::SqlitePool {
+    &store.pool
+}

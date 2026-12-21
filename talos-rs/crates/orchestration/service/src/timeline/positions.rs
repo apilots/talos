@@ -40,7 +40,9 @@ impl TimelineEventService {
             .await?;
         request.session_id = binding.id;
         request.agent_id = binding.agent_id;
-        request.generation = sessions.product_history_generation(id).await?;
+        if request.acknowledge_offset.is_none() && request.settled_offset.is_none() {
+            request.generation = sessions.product_history_generation(id).await?;
+        }
         let context = agent_protocol::WorkerEnvironmentContext {
             user_id: scope.workspace.user_id,
             workspace_id: Some(binding.workspace_id),

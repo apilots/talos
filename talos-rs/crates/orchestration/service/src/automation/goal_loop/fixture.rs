@@ -54,7 +54,9 @@ impl AutomationStore {
         Ok(DeliveryCommit {
             events,
             active_turn: None,
-            cursor: self.product.delivery_cursor(&id).await?.unwrap(),
+            cursor: talos_agent_store::test_fixtures::delivery_cursor(&self.journal, &id)
+                .await?
+                .unwrap(),
         })
     }
 }

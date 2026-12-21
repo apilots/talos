@@ -2,16 +2,13 @@ use std::{sync::Arc, time::Duration};
 
 use agent_protocol::{AgentRunIntent, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
 use talos_agent_api::{
-    AgentEventPayload as CanonicalAgentEventPayload, AgentStopReason, AgentTurnRef, AgentUserInput,
+    AgentEventPayload as CanonicalAgentEventPayload, AgentTurnRef, AgentUserInput,
 };
 use talos_error::{TalosError, TalosResult};
-use talos_store::profile::{
-    ModelCallUsageUpdate, ProfileStore, ProfileUsageUpdate, TurnUsageUpdate,
-};
 use talos_store::session::SessionRecord;
 use talos_types::{
-    ModelUsageKind, SessionInfo, StartTurnRequest, StartTurnResponse, TalosConfig,
-    TurnCommandStatus, UserActionResponse, UserActionState,
+    SessionInfo, StartTurnRequest, StartTurnResponse, TurnCommandStatus, UserActionResponse,
+    UserActionState,
 };
 use tokio::sync::oneshot;
 use {tracing::error, uuid::Uuid};
@@ -42,9 +39,8 @@ pub(crate) use git_placement::WorkerPlacementAccepted;
 pub(crate) struct TurnService {
     pub(super) execution: AgentExecutionDriver,
     pub(crate) automation: Arc<std::sync::OnceLock<AutomationRoute>>,
-    profile_store: Arc<dyn ProfileStore>,
+
     pub(crate) message_queue: QueueRoute,
-    base_config: TalosConfig,
     execution_gate: Arc<NodeAdmissionGates>,
     nodes: Option<crate::ProductNodeAccess>,
     session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
@@ -106,20 +102,12 @@ impl TurnService {
     }
 
     /// Assemble turn policy around the existing execution driver and its shared dependencies.
-    pub fn new(
-        execution: AgentExecutionDriver,
-        profile_store: Arc<dyn ProfileStore>,
-
-        base_config: TalosConfig,
-        execution_gate: Arc<NodeAdmissionGates>,
-    ) -> Self {
+    pub fn new(execution: AgentExecutionDriver, execution_gate: Arc<NodeAdmissionGates>) -> Self {
         Self {
             message_queue: QueueRoute::new(),
             execution,
             automation: Default::default(),
-            profile_store,
 
-            base_config,
             execution_gate,
             nodes: None,
             session_owner: Default::default(),
@@ -463,20 +451,12 @@ impl TurnService {
             sessions.ensure_session_source(&session).await?;
             #[cfg(feature = "control-plane")]
             if let Some(nodes) = self.nodes.as_ref().filter(|_| !wake_wait.is_zero()) {
-                // A later delivery invalidates the grant without storing retry state.
-                let checkpoint = self
-                    .execution
-                    .execution_store
-                    .delivery_cursor(&session.id)
-                    .await?
-                    .map(|cursor| (cursor.generation, cursor.offset));
                 return nodes
                     .server()?
                     .acquire_retry_worker(
                         actor,
                         &session.execution_node_id,
                         &session.id,
-                        checkpoint,
                         &request.retry_of_message_id,
                         request.retry_wake_token.as_deref(),
                     )

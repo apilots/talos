@@ -11,7 +11,7 @@ use talos_service::TimelineEventService;
 use talos_service::{Actor, TalosService};
 use talos_storage::SqliteStorage;
 use talos_store::project::{ProjectStore, StorageProjectStore};
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
+use talos_store::session::{DatabaseSessionStore, SessionStore};
 use talos_types::talos::SessionSource;
 use talos_types::{AgentUserContent, AgentUserInput};
 use talos_types::{
@@ -250,7 +250,7 @@ async fn test_gateway_with_coordinator(
     let project_store_impl = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let session_store: Arc<dyn SessionStore> = store.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
-    let event_service = Arc::new(TimelineEventService::new(store.clone()));
+    let event_service = Arc::new(TimelineEventService::new());
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
     let user_service: Arc<dyn UserService> = auth;
@@ -258,7 +258,6 @@ async fn test_gateway_with_coordinator(
         coordinator,
         nodes,
         session_store,
-        store.clone() as Arc<dyn AgentExecutionStore>,
         project_store,
         event_service,
         config,
