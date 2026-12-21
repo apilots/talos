@@ -46,6 +46,9 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
         .run_direct(&mut *transaction)
         .await
         .map_err(apply_migration_error)?;
+    if version < 202612200030 && migrator.iter().any(|m| m.version == 202612200030) {
+        crate::handoff::finish_revocation_migration(&mut transaction).await?;
+    }
     if !retired_legacy && migrator.iter().any(|m| m.version == 202612200024) {
         retire_empty_tables(&mut transaction).await?;
     }

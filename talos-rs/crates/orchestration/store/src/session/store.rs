@@ -501,7 +501,7 @@ fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut V
     let mut clauses = Vec::new();
     // Explicit tree cleanup must still fence and settle every retired child.
     if !matches!(query.tree_scope, SessionTreeScope::SubagentTree { .. }) {
-        clauses.push("NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=sessions.execution_node_id AND d.owner_user_id=sessions.user_id)");
+        clauses.push("NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=sessions.execution_node_id AND d.owner_user_id=sessions.user_id)");
     }
     match &query.tree_scope {
         SessionTreeScope::Primary => clauses.push("tree_root_session_id IS NULL"),

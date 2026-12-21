@@ -106,7 +106,7 @@ impl ProjectStore for StorageProjectStore {
         node: Option<&str>,
     ) -> TalosResult<Vec<ProjectRecord>> {
         let mut sql = format!("{PROJECT_SELECT} WHERE p.user_id=? AND p.state <> 'retiring'
-          AND NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)");
+          AND NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)");
         let mut params = vec![owner];
         if let Some(node) = node {
             sql.push_str(" AND p.execution_node_id=?");
@@ -131,7 +131,7 @@ impl ProjectStore for StorageProjectStore {
             .storage
             .query_opt(
                 "SELECT COUNT(*) AS project_count FROM projects p WHERE user_id = ? AND state='active'
-                  AND NOT EXISTS (SELECT 1 FROM computer_deletions d WHERE d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)",
+                  AND NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)",
                 &[user_id],
             )
             .await?

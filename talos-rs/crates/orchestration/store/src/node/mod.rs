@@ -1,5 +1,5 @@
 mod cache;
-mod deletion;
+pub(crate) mod deletion;
 mod managed_worker;
 
 pub use managed_worker::{

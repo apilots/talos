@@ -258,3 +258,77 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
         0
     );
 }
+
+#[tokio::test]
+async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
+    let storage = crate::sqlite_helpers::sqlite_before_migration(202612200030).await;
+    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id) VALUES('cached','owner')")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
+        .await
+        .unwrap();
+    let nodes = DatabaseAgentNodeStore::new(&storage);
+    let mut computer = talos_types::NodeInfo {
+        node_id: "cached".into(),
+        owner_user_id: Some("owner".into()),
+        display_name: "Laptop".into(),
+        mode: NodeMode::Remote,
+        endpoint: None,
+        status: NodeStatus::Enabled,
+        health: NodeHealth::Unknown,
+        lease_expires_at: None,
+        last_heartbeat_at: None,
+        created_at: 10,
+        updated_at: 10,
+        available: true,
+        credential_expires_at: None,
+        managed_worker_phase: None,
+        system_info: None,
+    };
+    nodes.confirm_remote_computer(&computer).await.unwrap();
+    assert!(nodes.get("cached").await.unwrap().is_none());
+    computer.owner_user_id = Some("other".into());
+    assert!(nodes
+        .replace_remote_computers("other", &[computer.clone()])
+        .await
+        .is_err());
+    computer.owner_user_id = Some("owner".into());
+    nodes
+        .replace_remote_computers("owner", &[computer.clone()])
+        .await
+        .unwrap();
+    assert!(nodes.get("cached").await.unwrap().is_some());
+
+    sqlx::query("INSERT INTO agent_bindings(node_id,agent_id,name_key,system,retired,created_at,pending) VALUES('cached','agent','claimed',0,0,10,0),('cached','agent','pending',0,0,10,1)")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    nodes
+        .reconcile_deleted_registration("cached", "owner")
+        .await
+        .unwrap();
+    let bindings: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT name_key,retired,pending FROM agent_bindings WHERE node_id='cached'",
+    )
+    .fetch_all(storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(bindings, vec![(String::new(), 1, 0)]);
+    nodes.confirm_remote_computer(&computer).await.unwrap();
+    nodes
+        .replace_remote_computers("owner", &[computer])
+        .await
+        .unwrap();
+    assert!(nodes.get("cached").await.unwrap().is_none());
+    assert!(nodes.get_authentication("cached").await.unwrap().is_none());
+    assert!(nodes
+        .reconcile_deleted_registration("cached", "other")
+        .await
+        .is_err());
+    nodes
+        .reconcile_deleted_registration("cached", "owner")
+        .await
+        .unwrap();
+}

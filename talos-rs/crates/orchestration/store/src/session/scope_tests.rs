@@ -125,7 +125,7 @@ async fn subagent_binding_roundtrips() {
     store
         .storage
         .execute(
-            "INSERT INTO computer_deletions(node_id,owner_user_id) VALUES('retired','user-1')",
+            "INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,status,created_at,updated_at,revoked) VALUES('retired','user-1','','remote','disabled',0,0,1)",
             &[],
         )
         .await

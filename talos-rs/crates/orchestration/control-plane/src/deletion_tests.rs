@@ -104,7 +104,7 @@ async fn offline_deletion_is_owner_only_retryable_and_revokes_credentials() {
         .delete_computer(&Actor::regular("other"), request)
         .await
         .is_err());
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM computer_deletions")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_nodes WHERE revoked<>0")
         .fetch_one(storage.pool())
         .await
         .unwrap();

@@ -76,8 +76,13 @@ pub(crate) async fn stage(
         .execute(&mut *db)
         .await
         .map_err(apply_migration_error)?;
-    sqlx::query("DELETE FROM pending_handoffs WHERE kind='agent' AND EXISTS(
-        SELECT 1 FROM computer_deletions WHERE owner_user_id=pending_handoffs.owner AND node_id=pending_handoffs.node)")
+    let deletion_source = if version >= 202612200030 {
+        "agent_nodes WHERE revoked<>0 AND"
+    } else {
+        "computer_deletions WHERE"
+    };
+    sqlx::query(&format!("DELETE FROM pending_handoffs WHERE kind='agent' AND EXISTS(
+        SELECT 1 FROM {deletion_source} owner_user_id=pending_handoffs.owner AND node_id=pending_handoffs.node)"))
         .execute(&mut *db).await.map_err(apply_migration_error)?;
     let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_handoffs)")
         .fetch_one(&mut *db)
@@ -93,14 +98,32 @@ pub(crate) async fn stage(
         .await
         .map_err(apply_migration_error)?;
     }
-    let sql = if pending {
+    let sql = if pending && version >= 202612200030 {
         include_str!("handoff/guard.sql")
+    } else if pending {
+        include_str!("handoff/guard_legacy.sql")
     } else {
         include_str!("handoff/cleanup.sql")
     };
     sqlx::Executor::execute(&mut *db, sql)
         .await
         .map_err(apply_migration_error)?;
+    Ok(())
+}
+
+/// Reinstall the pending-handoff guards after the Computer revocation table changes.
+pub(crate) async fn finish_revocation_migration(db: &mut SqliteConnection) -> TalosResult<()> {
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='pending_handoffs')",
+    )
+    .fetch_one(&mut *db)
+    .await
+    .map_err(apply_migration_error)?;
+    if pending {
+        sqlx::Executor::execute(&mut *db, include_str!("handoff/guard.sql"))
+            .await
+            .map_err(apply_migration_error)?;
+    }
     Ok(())
 }
 

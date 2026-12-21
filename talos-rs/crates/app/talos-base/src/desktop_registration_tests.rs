@@ -717,7 +717,7 @@ async fn deleted_desktop_registration_preserves_local_worker_and_explicitly_enro
         .stores
         .storage
         .query(
-            "SELECT owner_user_id FROM computer_deletions WHERE node_id = ?",
+            "SELECT owner_user_id FROM agent_nodes WHERE node_id = ? AND revoked<>0",
             &[&old],
         )
         .await

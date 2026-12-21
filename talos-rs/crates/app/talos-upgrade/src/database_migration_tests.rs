@@ -349,7 +349,7 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
             .await
             .is_err()
     );
-    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id) VALUES('offline','owner')")
+    sqlx::query("INSERT INTO agent_nodes(node_id,owner_user_id,display_name,mode,status,created_at,updated_at,revoked) VALUES('offline','owner','','remote','disabled',0,0,1)")
         .execute(&pool)
         .await
         .unwrap();
