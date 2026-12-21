@@ -1,4 +1,4 @@
-//! Usage and the execution settlement commit together; copied history never enters this path.
+//! Commit usage with execution when possible. Reuse the journal on accounting failure.
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionContext};
 use sqlx::{Sqlite, Transaction};
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentStopReason};
@@ -28,6 +28,80 @@ impl WorkerExecutionStore {
         Ok(())
     }
 
+    pub(super) async fn try_usage(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        session: &AgentSessionContext,
+        position: (u64, i64),
+        event: &AgentEvent,
+        settlement: &AgentExecutionSettlement,
+    ) -> TalosResult<()> {
+        use sqlx::Acquire;
+        let mut attempt = tx.begin().await.map_err(database_error)?;
+        if self
+            .settle_usage(&mut attempt, session, position, event, settlement)
+            .await
+            .is_ok()
+        {
+            return attempt.commit().await.map_err(database_error);
+        }
+        attempt.rollback().await.map_err(database_error)?;
+        sqlx::query("UPDATE agent_events SET usage_pending=1 WHERE event_offset=?")
+            .bind(position.1)
+            .execute(&mut **tx)
+            .await
+            .map_err(database_error)?;
+        Ok(())
+    }
+
+    pub(super) async fn retry_usage(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        id: &str,
+        generation: u64,
+        offset: i64,
+    ) -> TalosResult<()> {
+        let row: Option<(String, i64, i64, String)> = sqlx::query_as(
+            "SELECT s.binding_json,e.body_offset,e.body_bytes,e.settlement_json FROM agent_events e
+             JOIN sessions s USING(session_id,generation)
+             WHERE e.session_id=? AND e.generation=? AND e.event_offset=? AND e.usage_pending=1",
+        )
+        .bind(id)
+        .bind(generation as i64)
+        .bind(offset)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(database_error)?;
+        if let Some((binding, start, bytes, settlement)) = row {
+            let event = self
+                .read_turn_events(
+                    id,
+                    generation,
+                    vec![super::RecordRange {
+                        offset: start,
+                        bytes,
+                    }],
+                )
+                .await?
+                .pop()
+                .ok_or_else(conflict)?;
+            self.settle_usage(
+                tx,
+                &decode(&binding)?,
+                (generation, offset),
+                &event,
+                &decode(&settlement)?,
+            )
+            .await?;
+            sqlx::query("UPDATE agent_events SET usage_pending=0 WHERE event_offset=?")
+                .bind(offset)
+                .execute(&mut **tx)
+                .await
+                .map_err(database_error)?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn settle_usage(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -43,11 +117,14 @@ impl WorkerExecutionStore {
         let command: AgentExecutionCommand = decode(&request)?;
         let (_, _, model) = super::command_metadata(&command, event);
         let purpose = super::command_purpose(&command);
-        let timezone = self
+        let configured_timezone = self
             .profile_timezone
             .read()
             .expect("Worker usage timezone")
             .clone();
+        let timezone: Option<String> = sqlx::query_scalar("SELECT timezone FROM profile_turn_usage WHERE usage_kind='turn' AND session_id=? AND turn_id=?")
+            .bind(&session.session_id).bind(&event.identity.turn_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
+        let timezone = timezone.unwrap_or(configured_timezone);
         let (metrics, waiting, memory) = match settlement {
             AgentExecutionSettlement::WaitingForInput { metrics } => (metrics, true, &[][..]),
             AgentExecutionSettlement::Finished {
@@ -64,6 +141,12 @@ impl WorkerExecutionStore {
                 ));
             }
             if let Some(model_ref) = model {
+                let recorded: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM profile_turn_usage WHERE user_id=? AND usage_kind='compact' AND last_request_id=?)")
+                    .bind(user).bind(format!("worker-compact:{}:{generation}:{offset}", session.session_id))
+                    .fetch_one(&mut **tx).await.map_err(database_error)?;
+                if recorded {
+                    return Ok(());
+                }
                 let (completed_at_ms, usage_date) = date(event.occurred_at, &timezone)?;
                 write::record_model_call_usage_in(
                     tx,
@@ -168,7 +251,7 @@ mod tests {
     use crate::execution::test_fixtures::{checkpoint, event, start};
 
     #[tokio::test]
-    async fn terminal_usage_commits_atomically_and_survives_clear_and_restart() {
+    async fn failed_usage_does_not_block_terminal_and_recovers_once_before_clear() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("worker.sqlite");
         let store = WorkerExecutionStore::open(&path).await.unwrap();
@@ -195,30 +278,36 @@ mod tests {
         };
         sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage unavailable'); END")
             .execute(&store.pool).await.unwrap();
-        assert!(store
-            .append(
-                &binding,
-                vec![terminal.clone()],
-                &checkpoint(2),
-                Some(settlement.clone())
-            )
+        store
+            .append(&binding, vec![terminal], &checkpoint(2), Some(settlement))
             .await
-            .is_err());
+            .unwrap();
         assert!(store
             .execution_state(&binding)
             .await
             .unwrap()
             .unwrap()
             .active_turn
-            .is_some());
+            .is_none());
+        let offset: i64 =
+            sqlx::query_scalar("SELECT event_offset FROM agent_events WHERE usage_pending=1")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
         sqlx::query("DROP TRIGGER reject_usage")
             .execute(&store.pool)
             .await
             .unwrap();
+        let mut tx = store.pool.begin().await.unwrap();
         store
-            .append(&binding, vec![terminal], &checkpoint(2), Some(settlement))
+            .retry_usage(&mut tx, "session", 0, offset)
             .await
             .unwrap();
+        store
+            .retry_usage(&mut tx, "session", 0, offset)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         store.clear(&binding, 0).await.unwrap();
         store.pool.close().await;
         let reopened = WorkerExecutionStore::open(&path).await.unwrap();

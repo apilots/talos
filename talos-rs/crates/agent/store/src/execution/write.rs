@@ -67,6 +67,7 @@ impl WorkerExecutionStore {
             .validate_session_send(&mut tx, command, &session.session_id, generation, &input_id)
             .await?;
         if !is_session_send {
+            super::command_replay::ensure_current(&mut tx, &session.session_id, &input_id).await?;
             let exists: Option<String> = sqlx::query_scalar(
                 "SELECT request_json FROM turn_admissions
                  WHERE session_id = ? AND generation = ? AND input_id = ?",
@@ -262,7 +263,7 @@ impl WorkerExecutionStore {
         )
         .await?;
         if let Some(settlement) = &settlement {
-            self.settle_usage(&mut tx, session, (generation, offset), last, settlement)
+            self.try_usage(&mut tx, session, (generation, offset), last, settlement)
                 .await?;
         }
         write_checkpoint(&mut tx, generation, &last.identity, checkpoint).await?;
@@ -464,7 +465,9 @@ impl WorkerExecutionStore {
             sqlx::query(
                 "INSERT OR IGNORE INTO cleared_session_inputs(input_id)
                  SELECT input_id FROM turn_admissions WHERE session_id=?
-                 AND json_type(request_json,'$.params.session_input')='object'",
+                 AND json_type(request_json,'$.params.session_input')='object'
+                 UNION ALL SELECT json_array(session_id,input_id) FROM turn_admissions WHERE session_id=?1
+                 AND json_type(request_json,'$.params.command')='object'",
             )
             .bind(&session.session_id)
             .execute(&mut *tx)

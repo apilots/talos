@@ -3,6 +3,7 @@ use super::*;
 use agent_protocol::PendingEffect;
 
 pub(super) async fn apply(
+    store: &WorkerExecutionStore,
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     request: &SessionTimelineRequest,
     reply: &mut SessionTimeline,
@@ -41,6 +42,9 @@ pub(super) async fn apply(
         if offset > current {
             return Err(expired());
         }
+        store
+            .retry_usage(tx, id, request.generation, offset)
+            .await?;
         sqlx::query("UPDATE agent_events SET settled=1 WHERE session_id=? AND generation=? AND event_offset=? AND settlement_json IS NOT NULL")
             .bind(id).bind(generation).bind(offset).execute(&mut **tx).await.map_err(database_error)?;
     }

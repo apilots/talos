@@ -52,7 +52,7 @@ impl WorkerExecutionStore {
             ..Default::default()
         };
         if request.delivery {
-            delivery::apply(&mut tx, &request, &mut reply).await?;
+            delivery::apply(self, &mut tx, &request, &mut reply).await?;
         } else if let Some(body) = &request.notice_json {
             let notice: TimelineSystemNotice = decode(body)?;
             let turn = &notice.identity.turn_id;

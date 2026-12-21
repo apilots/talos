@@ -2,6 +2,28 @@
 use super::{database_error, decode, encode, WorkerExecutionStore};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+pub(super) async fn ensure_current(
+    conn: &mut sqlx::SqliteConnection,
+    id: &str,
+    key: &str,
+) -> TalosResult<()> {
+    let cleared: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM cleared_session_inputs WHERE input_id=json_array(?,?))",
+    )
+    .bind(id)
+    .bind(key)
+    .fetch_one(conn)
+    .await
+    .map_err(database_error)?;
+    if cleared {
+        return Err(TalosError::new(
+            ErrorCode::IdempotencyConflict,
+            "The command belongs to cleared history.",
+        ));
+    }
+    Ok(())
+}
+
 impl WorkerExecutionStore {
     /// Resolve a product command against the original admission in the current generation.
     pub async fn command_replay(
@@ -45,7 +67,7 @@ impl WorkerExecutionStore {
         .bind(&request.session_id)
         .bind(user)
         .bind(&request.agent_id)
-        .bind(key)
+        .bind(&key)
         .fetch_one(&self.pool)
         .await
         .map_err(database_error)?;
@@ -53,6 +75,8 @@ impl WorkerExecutionStore {
             return Err(TalosError::authorization_denied());
         }
         let Some(original) = original else {
+            let mut conn = self.pool.acquire().await.map_err(database_error)?;
+            ensure_current(&mut conn, &request.session_id, &key).await?;
             return Ok(Default::default());
         };
         let original = decode::<AgentExecutionCommand>(&original)?;
