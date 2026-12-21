@@ -173,7 +173,7 @@ impl WorkerExecutionStore {
                 }
                 let (completed_at_ms, usage_date) = date(event.occurred_at, &timezone)?;
                 write::record_model_call_usage_in(
-                    &mut **tx,
+                    tx,
                     ModelCallUsageUpdate {
                         user_id: user.clone(),
                         session_id: Some(session.session_id.clone()),
@@ -197,7 +197,7 @@ impl WorkerExecutionStore {
         for call in memory {
             let (completed_at_ms, usage_date) = date(call.completed_at, &call.timezone)?;
             write::record_model_call_usage_in(
-                &mut **tx,
+                tx,
                 ModelCallUsageUpdate {
                     user_id: user.clone(),
                     session_id: Some(session.session_id.clone()),
@@ -221,14 +221,8 @@ impl WorkerExecutionStore {
             },
             _ if waiting => StopReason::WaitingUserAction,
             _ => {
-                sqlx::query(
-                    "DELETE FROM turn_usage WHERE usage_kind='turn' AND session_id=? AND turn_id=?",
-                )
-                .bind(&session.session_id)
-                .bind(&event.identity.turn_id)
-                .execute(&mut **tx)
-                .await
-                .map_err(database_error)?;
+                write::discard_turn_usage_in(tx, &session.session_id, &event.identity.turn_id)
+                    .await?;
                 return Ok(());
             }
         };
@@ -240,7 +234,7 @@ impl WorkerExecutionStore {
         }
         let (completed_at_ms, usage_date) = date(event.occurred_at, &timezone)?;
         write::record_turn_usage_in(
-            &mut **tx,
+            tx,
             TurnUsageUpdate {
                 user_id: user.clone(),
                 session_id: session.session_id.clone(),
