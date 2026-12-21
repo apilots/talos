@@ -89,16 +89,6 @@ impl StorageProjectStore {
             session_count: row.get_i64("session_count").unwrap_or_default(),
         }
     }
-
-    async fn count_sessions_bound_to_project(&self, project_id: &str) -> TalosResult<i64> {
-        let sql = "SELECT COUNT(*) AS count FROM sessions WHERE project_id = ?";
-        Ok(self
-            .storage
-            .query_opt(sql, &[project_id])
-            .await?
-            .and_then(|row| row.get_i64("count"))
-            .unwrap_or_default())
-    }
 }
 
 #[async_trait]
@@ -108,7 +98,7 @@ impl ProjectStore for StorageProjectStore {
         owner: &str,
         node: Option<&str>,
     ) -> TalosResult<Vec<ProjectRecord>> {
-        let mut sql = format!("{PROJECT_SELECT} WHERE p.user_id=? AND p.state <> 'retiring'
+        let mut sql = format!("{PROJECT_SELECT} WHERE p.user_id=?
           AND NOT EXISTS (SELECT 1 FROM agent_nodes d WHERE d.revoked<>0 AND d.node_id=p.execution_node_id AND d.owner_user_id=p.user_id)");
         let mut params = vec![owner];
         if let Some(node) = node {
@@ -219,33 +209,23 @@ impl ProjectStore for StorageProjectStore {
     }
 
     async fn delete_project(&self, id: &str) -> TalosResult<()> {
-        let mut tx = self.storage.begin_transaction().await?;
-        tx.execute(
-            "DELETE FROM projects WHERE project_id=? AND state IN ('retiring','pending')",
-            &[id],
-        )
-        .await?;
-        tx.commit().await
+        // The Worker has acknowledged removal. A delayed refusal from another
+        // host must not leave a live binding pointing at a retired Project.
+        self.storage
+            .execute("DELETE FROM projects WHERE project_id=?", &[id])
+            .await?;
+        Ok(())
     }
 
     async fn begin_retirement(&self, project_id: &str) -> TalosResult<()> {
-        let bound_count = self.count_sessions_bound_to_project(project_id).await?;
-        if bound_count > 0 {
-            return Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("project {} still has bound sessions", project_id),
-            ));
-        }
-        let mut transaction = self.storage.begin_transaction().await?;
-        let deleted = transaction.execute(
+        let changed = self.storage.execute(
             "UPDATE projects SET state='retiring' WHERE project_id = ?
              AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)",
             &[project_id],
         ).await?;
-        transaction.commit().await?;
-        if deleted == 0 {
+        if changed == 0 {
             return Err(TalosError::new(
-                talos_error::ErrorCode::Conflict,
+                talos_error::ErrorCode::InvalidRequest,
                 format!("project {project_id} still has bound sessions"),
             ));
         }

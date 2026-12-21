@@ -123,3 +123,19 @@ async fn project_bindings_and_session_lists_preserve_node_affinity() {
     );
     assert_eq!(sessions.count_session_records(&query).await.unwrap(), 1);
 }
+
+#[tokio::test]
+async fn acknowledged_removal_wins_over_delayed_refusal() {
+    let store = StorageProjectStore::in_memory().await.unwrap();
+    let id = store
+        .create_project_for_owner("A", Path::new("/a"), "owner")
+        .await
+        .unwrap()
+        .project_id;
+    store.begin_retirement(&id).await.unwrap();
+    store.begin_retirement(&id).await.unwrap();
+    store.cancel_retirement(&id).await.unwrap();
+    store.delete_project(&id).await.unwrap();
+    store.cancel_retirement(&id).await.unwrap();
+    assert!(store.get_project(&id).await.unwrap().is_none());
+}

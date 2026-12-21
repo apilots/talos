@@ -10,11 +10,15 @@ use talos_store::project::{ProjectRecord, ProjectStore};
 #[derive(Clone)]
 pub(crate) struct ProjectService {
     project_store: Arc<dyn ProjectStore>,
+    deletions: Arc<agent_protocol::NodeAdmissionGates>,
 }
 
 impl ProjectService {
     pub(crate) fn new(project_store: Arc<dyn ProjectStore>) -> Self {
-        Self { project_store }
+        Self {
+            project_store,
+            deletions: Default::default(),
+        }
     }
 
     pub(crate) async fn list_projects(
@@ -114,8 +118,14 @@ impl ProjectService {
         let mut result = Vec::new();
         for project in bindings {
             match details.remove(&project.project_id) {
-                Some(row) => result
-                    .push(Self::apply_details(self.project_store.as_ref(), project, row).await?),
+                Some(row) => {
+                    let mut project =
+                        Self::apply_details(self.project_store.as_ref(), project, row).await?;
+                    if project.retiring {
+                        project.status.state = talos_types::ProjectStatusState::Missing;
+                    }
+                    result.push(project);
+                }
                 None if project.pending => {
                     if fenced.contains(&project.project_id) {
                         self.project_store
@@ -123,11 +133,13 @@ impl ProjectService {
                             .await?;
                     }
                 }
+                // A lost deletion reply can leave only the binding. Keep an
+                // explicit retry target without storing or inventing details.
                 None => {
-                    return Err(TalosError::new(
-                        ErrorCode::ResourceNotFound,
-                        "Project not found.",
-                    ))
+                    let mut project = project;
+                    project.name = project.project_id.clone();
+                    project.status.state = talos_types::ProjectStatusState::Missing;
+                    result.push(project);
                 }
             }
         }
@@ -253,11 +265,18 @@ impl ProjectService {
         context: WorkerEnvironmentContext,
         p: ProjectRecord,
     ) -> TalosResult<()> {
-        let id = p.project_id.clone();
-        if !p.retiring {
-            self.details(worker, context.clone(), p, None).await?;
-            self.project_store.begin_retirement(&id).await?;
-        }
+        let id = p.project_id;
+        let _guard = self
+            .deletions
+            .for_node(&id)
+            .try_write_owned()
+            .map_err(|_| {
+                TalosError::new(
+                    ErrorCode::Conflict,
+                    "Project deletion is already in progress.",
+                )
+            })?;
+        self.project_store.begin_retirement(&id).await?;
         if let Err(error) = worker
             .retire_project(
                 context,

@@ -686,6 +686,12 @@ impl ResourceAccessService {
     ) -> TalosResult<ProjectRecord> {
         let project = self.get_project_record(project_id).await?;
         self.ensure_project_visibility(actor, &project)?;
+        if project.pending || project.retiring {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ResourceNotFound,
+                "Project not found.",
+            ));
+        }
         self.ensure_managed_node_access(actor, &project.execution_node_id)
             .await?;
         Ok(project)

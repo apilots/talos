@@ -84,6 +84,12 @@ async fn retired_project_cannot_be_resurrected_by_old_import() {
         .import_project("alice", original.clone())
         .await
         .unwrap();
+    assert!(store.retire_project("bob", "project").await.is_err());
+    assert_eq!(
+        store.read_project("alice", "project").await.unwrap(),
+        original
+    );
+    store.retire_project("alice", "project").await.unwrap();
     store.retire_project("alice", "project").await.unwrap();
     store.pool.close().await;
 

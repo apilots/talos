@@ -142,25 +142,35 @@ impl WorkerExecutionStore {
     }
 
     pub async fn retire_project(&self, user: &str, id: &str) -> TalosResult<()> {
-        self.storage.with_write_tx(async |tx| {
-            // A failed file check rolls back the tombstone. Upload admission
-            // takes the same SQLite writer lock before checking the Project.
-            let retired = sqlx::query(
-                "UPDATE project_details SET name=NULL,directory=NULL WHERE project_id=? AND user_id=?",
-            )
-            .bind(id)
-            .bind(user)
-            .execute(&mut **tx)
+        self.storage
+            .with_write_tx(async |tx| {
+                // A failed file check rolls back the tombstone. Upload admission
+                // takes the same SQLite writer lock before checking the Project.
+                let retired = sqlx::query(
+                    "INSERT INTO project_details(project_id,user_id,created_at,updated_at)
+                 VALUES(?,?,0,0) ON CONFLICT(project_id) DO UPDATE SET name=NULL,directory=NULL
+                 WHERE project_details.user_id=excluded.user_id",
+                )
+                .bind(id)
+                .bind(user)
+                .execute(&mut **tx)
+                .await
+                .map_err(database_error)?;
+                if retired.rows_affected() == 0 {
+                    return Err(TalosError::new(
+                        ErrorCode::ResourceNotFound,
+                        "Project not found.",
+                    ));
+                }
+                if crate::file::project_file_count(tx, id).await? != 0 {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        format!("project {id} still has files"),
+                    ));
+                }
+                Ok(())
+            })
             .await
-            .map_err(database_error)?;
-            if retired.rows_affected() == 0 {
-                return Err(TalosError::new(ErrorCode::ResourceNotFound, "Project not found."));
-            }
-            if crate::file::project_file_count(tx, id).await? != 0 {
-                return Err(TalosError::new(ErrorCode::Conflict, format!("project {id} still has files")));
-            }
-            Ok(())
-        }).await
     }
 }
 

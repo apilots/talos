@@ -672,3 +672,90 @@ async fn project_retry_recovers_lost_receipt_and_fences_only_interrupted_imports
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn interrupted_removal_stays_visible_until_explicit_retry() {
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _, worker) = test_application_with_worker_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+        None,
+        storage.clone(),
+        None,
+    )
+    .await;
+    let projects = StorageProjectStore::new(storage.clone()).await.unwrap();
+    let actor = Actor::regular("member-user");
+    let directory = tempfile::tempdir().unwrap();
+    let project = service
+        .create_project(
+            &actor,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: "Retained".into(),
+                directory: directory.path().into(),
+            },
+        )
+        .await
+        .unwrap();
+    let id = &project.project_id;
+    let list = || service.list_projects(&actor, talos_types::ProjectListRequest { node_id: None });
+
+    // Simulate a crash between reserving the deletion and dispatch.
+    projects.begin_retirement(id).await.unwrap();
+    let before = list().await.unwrap();
+    assert_eq!(before[0].name, project.name);
+    assert_eq!(
+        before[0].status.state,
+        talos_types::ProjectStatusState::Missing
+    );
+    assert!(worker.read_project(&actor.user_id, id).await.is_ok());
+    assert!(service
+        .files
+        .upload(&actor, project_upload(id), Box::pin(stream::empty()))
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+
+    // Lose the local commit after a successful Worker response.
+    sqlx::query(
+        "CREATE TRIGGER interrupt_delete BEFORE DELETE ON projects
+        BEGIN SELECT RAISE(ABORT,'interrupted'); END",
+    )
+    .execute(storage.pool())
+    .await
+    .unwrap();
+    assert!(service.delete_project(&actor, id).await.is_err());
+    assert!(worker
+        .read_project(&actor.user_id, id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    sqlx::query("DROP TRIGGER interrupt_delete")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    let after = list().await.unwrap();
+    assert_eq!(after[0].project_id, *id);
+    assert_eq!(
+        after[0].status.state,
+        talos_types::ProjectStatusState::Missing
+    );
+    assert!(after[0].directory.as_os_str().is_empty());
+    assert!(projects.get_project(id).await.unwrap().unwrap().retiring);
+    service.delete_project(&actor, id).await.unwrap();
+    assert!(list().await.unwrap().is_empty());
+
+    // A missing Worker row also needs explicit confirmation via delete.
+    let stale = projects
+        .create_project_for_owner("Stale", directory.path(), &actor.user_id)
+        .await
+        .unwrap();
+    assert_eq!(list().await.unwrap()[0].project_id, stale.project_id);
+    service
+        .delete_project(&actor, &stale.project_id)
+        .await
+        .unwrap();
+    assert!(list().await.unwrap().is_empty());
+}
