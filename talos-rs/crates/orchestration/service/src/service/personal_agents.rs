@@ -49,13 +49,22 @@ impl TalosService {
         actor: &Actor,
         node: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
-        let (node_id, _) = self.read_computer_with_metadata_node(actor, node).await?;
-        self.ensure_agent_definition_management(actor, &node_id)
-            .await?;
+        let node_id = self.agent_management_node(actor, node).await?;
         self.access
             .coordinator()
             .worker_environment(&node_id, &actor.user_id)
             .await
+    }
+
+    pub(super) async fn agent_management_node(
+        &self,
+        actor: &Actor,
+        node: &str,
+    ) -> TalosResult<String> {
+        let (node_id, _) = self.read_computer_with_metadata_node(actor, node).await?;
+        self.ensure_agent_definition_management(actor, &node_id)
+            .await?;
+        Ok(node_id)
     }
 
     /// Install the presentation and inventory projection for Agent management.

@@ -10,11 +10,20 @@ impl TalosService {
         mut request: ConfigGetRequest,
     ) -> TalosResult<ConfigResponse> {
         let node = request.node_id.take();
-        let environment = if request.path == ConfigPath::AgentProviders {
-            self.agent_management_environment(actor, node.as_deref().unwrap_or("embedded"))
-                .await?
+        let (_admission, environment) = if request.path == ConfigPath::AgentProviders {
+            let node = self
+                .agent_management_node(actor, node.as_deref().unwrap_or("embedded"))
+                .await?;
+            let admission = self.nodes.acquire_managed_worker(actor, &node).await?;
+            let environment = self
+                .access
+                .coordinator()
+                .worker_environment(&node, &actor.user_id)
+                .await?;
+            (admission, environment)
         } else {
-            self.worker_environment(actor, node.as_deref()).await?
+            self.active_worker_environment(actor, node.as_deref())
+                .await?
         };
         environment
             .get_config(crate::access::worker_environment_context(actor), request)

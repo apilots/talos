@@ -15,6 +15,8 @@ export function useLlmEnvironmentKey(nodeId?: string) {
 
 export function useLlmConfigQuery(nodeId?: string) {
   return useQuery({
+    // Only the Talo dialog supplies an explicit node. Its configuration read can wake compute.
+    ...(nodeId && { refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false }),
     queryKey: llmConfigKey(useLlmEnvironmentKey(nodeId)),
     queryFn: () => (nodeId ? getLlmConfig(nodeId) : getLlmConfig()),
   });

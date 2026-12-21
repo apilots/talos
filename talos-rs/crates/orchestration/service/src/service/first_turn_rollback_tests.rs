@@ -54,8 +54,12 @@ async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
     assert_session_creation_rolled_back(&service, &store, session).await;
 }
 
-#[tokio::test]
-async fn new_turn_validates_projects_before_waking_their_computer() {
+async fn sleeping_computer() -> (
+    TalosService,
+    Arc<DatabaseSessionStore>,
+    Actor,
+    Arc<SqliteStorage>,
+) {
     use talos_store::node::{
         AgentNodeStore, DatabaseAgentNodeStore, ManagedWorkerDesired, ManagedWorkerRecord,
         ManagedWorkerStep,
@@ -95,6 +99,45 @@ async fn new_turn_validates_projects_before_waking_their_computer() {
         .execute(storage.pool())
         .await
         .unwrap();
+    (service, sessions, actor, storage)
+}
+
+#[tokio::test]
+async fn configuration_reads_require_managed_admission_before_worker_lookup() {
+    use talos_types::{ConfigGetRequest, ConfigPath};
+    let (service, _, actor, _) = sleeping_computer().await;
+    // Without a managed runtime, only the admission path reports this error.
+    let expected = service
+        .nodes
+        .acquire_managed_worker(&actor, "sleeping")
+        .await
+        .unwrap_err();
+    assert!(expected.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    for path in [
+        ConfigPath::Llm,
+        ConfigPath::WebSearch,
+        ConfigPath::SessionMessageSendPolicy,
+        ConfigPath::AgentProviders,
+    ] {
+        let error = service
+            .get_config(
+                &actor,
+                ConfigGetRequest {
+                    node_id: Some("sleeping".into()),
+                    path,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+    }
+}
+
+#[tokio::test]
+async fn new_turn_validates_projects_before_waking_their_computer() {
+    use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore, ManagedWorkerDesired};
+    let (service, sessions, actor, storage) = sleeping_computer().await;
+    let nodes = DatabaseAgentNodeStore::new(&storage);
     let projects = StorageProjectStore::new(storage.clone()).await.unwrap();
     let directory = tempfile::tempdir().unwrap();
     let foreign = projects
