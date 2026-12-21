@@ -3,7 +3,7 @@ CREATE INDEX IF NOT EXISTS blocked_session_handoffs ON pending_handoffs(resource
 DROP TRIGGER IF EXISTS protect_pending_session;
 CREATE TRIGGER protect_pending_session BEFORE DELETE ON sessions
 BEGIN
- DELETE FROM pending_handoffs WHERE owner=OLD.user_id AND node=OLD.execution_node_id AND resource=OLD.session_key AND kind NOT IN ('project','agent')
+ DELETE FROM pending_handoffs WHERE owner=OLD.user_id AND node=OLD.execution_node_id AND resource=OLD.session_key AND kind NOT IN ('project','agent','profile_usage')
    AND EXISTS(SELECT 1 FROM agent_nodes WHERE revoked<>0 AND node_id=OLD.execution_node_id AND owner_user_id=OLD.user_id);
  SELECT RAISE(ABORT,'Session handoff pending') WHERE EXISTS(
    SELECT 1 FROM pending_handoffs WHERE owner=OLD.user_id AND node=OLD.execution_node_id AND resource IN (OLD.session_key,OLD.tree_root_session_id) AND kind NOT IN ('project','agent')
@@ -17,7 +17,7 @@ BEGIN
  SELECT RAISE(ABORT,'Project handoff pending') WHERE EXISTS(
    SELECT 1 FROM pending_handoffs WHERE owner=OLD.user_id AND node=OLD.execution_node_id AND resource=OLD.project_id AND kind ='project');
 END;
-CREATE TRIGGER IF NOT EXISTS protect_pending_session_binding BEFORE UPDATE OF user_id,execution_node_id,workspace_id,agent_id,history_generation ON sessions
+CREATE TRIGGER IF NOT EXISTS protect_pending_session_binding BEFORE UPDATE OF user_id,execution_node_id,workspace_id,agent_id ON sessions
 WHEN EXISTS(SELECT 1 FROM pending_handoffs WHERE owner=OLD.user_id AND node=OLD.execution_node_id AND resource IN (OLD.session_key,OLD.tree_root_session_id))
 BEGIN SELECT RAISE(ABORT,'Session handoff pending'); END;
 DROP TRIGGER IF EXISTS protect_pending_project_binding;

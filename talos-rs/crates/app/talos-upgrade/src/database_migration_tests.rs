@@ -263,12 +263,12 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
             .await
             .unwrap();
     }
-    let messages: i64 = sqlx::query_scalar("SELECT SUM(messages) FROM profile_message_usage")
+    let messages: i64 = sqlx::query_scalar("SELECT SUM(json_extract(m.value,'$.messages')) FROM pending_handoffs p,json_each(p.payload,'$.messages') m WHERE p.kind='execution_authority'")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(messages, 8);
-    let jobs:Vec<(String,String,String,String)>=sqlx::query_as("SELECT receipt,kind,resource,payload FROM pending_handoffs WHERE owner='owner' AND node='online'").fetch_all(&pool).await.unwrap();
+    let jobs:Vec<(String,String,String,String)>=sqlx::query_as("SELECT receipt,kind,resource,payload FROM pending_handoffs WHERE owner='owner' AND node='online' AND kind='session'").fetch_all(&pool).await.unwrap();
     assert_eq!(jobs.len(), 1);
     let (receipt, kind, resource_id, payload) = jobs.into_iter().next().unwrap();
     let batch = agent_protocol::HandoffBatch {

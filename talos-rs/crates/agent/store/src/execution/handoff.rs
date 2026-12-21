@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 mod history;
 mod session;
+mod usage;
 
 fn invalid() -> TalosError {
     TalosError::new(
@@ -72,6 +73,8 @@ impl WorkerExecutionStore {
                     .bind(text(&data,"model")?).bind(number(&data,"revision")?).bind(number(&data,"created")?).bind(number(&data,"updated")?)
                     .execute(&mut *tx).await.map_err(database_error)?;
                 }
+                "profile_usage" => usage::profile(&mut tx, owner, &data).await?,
+                "execution_authority" => usage::authority(self, &mut tx, &id, &data).await?,
                 "session" => session::import(&mut tx, owner, &id, &data).await?,
                 "timeline" | "automation" | "memory" | "dream" => {
                     history::import(self, &mut tx, &kind, &id, &data).await?

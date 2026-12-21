@@ -501,8 +501,8 @@ async fn migration_creates_profile_usage_schema() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(&pool, 202612200032).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200032).await;
 
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'profile_turn_usage'",

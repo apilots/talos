@@ -245,7 +245,7 @@ impl WorkerExecutionStore {
         if has_history {
             statistics.tokens = Some(pb::encode_token_usage_infallible(usage.tokens));
             statistics.context = usage.context.map(pb::encode_context_usage_infallible);
-            statistics.message_count = messages;
+            statistics.message_count = statistics.message_count.saturating_add(messages);
         }
         Ok(SessionDisplay {
             title,

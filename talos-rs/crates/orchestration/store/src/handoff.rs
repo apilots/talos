@@ -127,6 +127,42 @@ pub(crate) async fn finish_revocation_migration(db: &mut SqliteConnection) -> Ta
     Ok(())
 }
 
+/// Stage the last execution-owned fields before the routing-only schema lands.
+pub(crate) async fn stage_execution(
+    db: &mut SqliteConnection,
+    all: &Migrator,
+    version: i64,
+) -> TalosResult<()> {
+    if version >= 202612200032 || !all.iter().any(|m| m.version == 202612200032) {
+        return Ok(());
+    }
+    Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all.iter()
+                .filter(|m| m.version < 202612200032)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    }
+    .run_direct(&mut *db)
+    .await
+    .map_err(apply_migration_error)?;
+    sqlx::Executor::execute(&mut *db, include_str!("handoff/execution.sql"))
+        .await
+        .map_err(apply_migration_error)?;
+    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_handoffs)")
+        .fetch_one(&mut *db)
+        .await
+        .map_err(apply_migration_error)?;
+    if !pending {
+        sqlx::Executor::execute(&mut *db, include_str!("handoff/cleanup.sql"))
+            .await
+            .map_err(apply_migration_error)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn ensure_available(storage: &dyn Storage, id: &str) -> TalosResult<()> {
     let mut tx = storage.begin_read_transaction().await?;
     if tx

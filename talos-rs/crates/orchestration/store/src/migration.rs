@@ -42,11 +42,14 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
         (0, false)
     };
     crate::handoff::stage(&mut transaction, &migrator, version).await?;
+    crate::handoff::stage_execution(&mut transaction, &migrator, version).await?;
     migrator
         .run_direct(&mut *transaction)
         .await
         .map_err(apply_migration_error)?;
-    if version < 202612200030 && migrator.iter().any(|m| m.version == 202612200030) {
+    if (version < 202612200030 && migrator.iter().any(|m| m.version == 202612200030))
+        || (version < 202612200032 && migrator.iter().any(|m| m.version == 202612200032))
+    {
         crate::handoff::finish_revocation_migration(&mut transaction).await?;
     }
     if !retired_legacy && migrator.iter().any(|m| m.version == 202612200024) {
@@ -137,3 +140,7 @@ mod event_generation_tests;
 #[cfg(test)]
 #[path = "migration_worktree_tests.rs"]
 mod worktree_tests;
+
+#[cfg(test)]
+#[path = "migration_execution_tests.rs"]
+mod execution_tests;
