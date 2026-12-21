@@ -133,3 +133,29 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
 }
+
+#[tokio::test]
+async fn user_title_suppresses_generation_without_a_retained_result() {
+    let (_directory, store) = admitted_store().await;
+    let params = agent_protocol::AgentSessionTitleParams {
+        mode: agent_protocol::AgentSessionTitleMode::Generate,
+        session: session(),
+        identity: AgentTurnRef::new("session", "turn"),
+    };
+    let display = store
+        .session_display(
+            "alice",
+            agent_protocol::SessionDisplayRequest {
+                agent_id: session().agent_id,
+                session_id: session().session_id,
+                initial_title: "User title".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(display.title, "User title");
+    finish_turn(&store, &session(), "turn", 2).await;
+    assert!(store.read_session_title(&params).await.unwrap().is_none());
+    assert!(!store.needs_session_title(&params).await.unwrap());
+}
