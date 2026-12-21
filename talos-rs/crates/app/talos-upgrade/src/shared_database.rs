@@ -88,8 +88,16 @@ pub async fn prepare_execution_database(path: &Path) -> TalosResult<()> {
                 "turn_usage" => "profile_turn_usage",
                 _ => table,
             };
+            // Copy only writable columns. SQLite recomputes virtual columns from the body.
+            let columns: String = sqlx::query_scalar(
+                "SELECT group_concat(name, ',') FROM pragma_table_info(?, 'main')",
+            )
+            .bind(table)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database_error)?;
             sqlx::query(&format!(
-                "INSERT INTO main.{table} SELECT * FROM prior.{old}"
+                "INSERT INTO main.{table} ({columns}) SELECT {columns} FROM prior.{old}"
             ))
             .execute(&mut *tx)
             .await
