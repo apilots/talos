@@ -260,8 +260,8 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           />
         ) : null}
       </div> : null}
-      <div className={view === "conversation" ? "mt-4 shrink-0" : "hidden"}>
-        <div className={agentRef ? "agent-composer-slot" : "mx-auto w-full max-w-[920px] px-7 pb-5"}>
+      <div className={view === "conversation" ? "mt-4 shrink-0 pl-5 sm:px-5" : "hidden"}>
+        <div className="mx-auto w-full max-w-[920px] px-4 pb-4 sm:px-7 sm:pb-5">
           <UserActionDock
             action={pendingUserAction}
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}

@@ -244,8 +244,8 @@ export function ChatHomeForm({
   }
 
   return (
-    <div className={agentRef ? "agent-chat-empty" : "flex h-full flex-col items-center justify-center px-8"}>
-      <div className={agentRef ? "agent-composer-slot" : "w-full max-w-[660px]"}>
+    <div className={agentRef ? "agent-chat-empty pl-5 sm:px-5" : "flex h-full flex-col items-center justify-center px-8"}>
+      <div className={agentRef ? "mx-auto w-full max-w-[920px] shrink-0 px-4 pb-4 sm:px-7 sm:pb-5" : "w-full max-w-[660px]"}>
         {!agentRef && <h1 className="mb-8 text-center text-[26px] font-semibold tracking-tight text-ink">
           {t("chat:startPromptTitle")}
         </h1>}
