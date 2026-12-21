@@ -30,6 +30,7 @@ pub(crate) mod supplement_merge;
 mod timeline;
 mod tree;
 mod turn;
+mod usage;
 mod worktree;
 mod write;
 pub use history::ExecutionHistoryMessages;
@@ -60,6 +61,7 @@ pub struct WorkerExecutionStore {
     cancellations: tree::Cancellations,
     terminals: tokio::sync::broadcast::Sender<talos_agent_api::AgentTurnRef>,
     session_gates: turn::events::SessionGates,
+    profile_timezone: std::sync::Arc<std::sync::RwLock<String>>,
     runtime_lease: Option<std::sync::Arc<dyn Send + Sync>>,
 }
 
@@ -71,6 +73,17 @@ impl WorkerExecutionStore {
         self.open_mode = OpenMode::SharedJoin;
         self.runtime_lease = Some(lease);
         self
+    }
+
+    pub fn set_profile_timezone(&self, timezone: &str) -> TalosResult<()> {
+        timezone.parse::<chrono_tz::Tz>().map_err(|error| {
+            TalosError::internal_with_source("Invalid Worker usage timezone.", error)
+        })?;
+        *self
+            .profile_timezone
+            .write()
+            .expect("Worker usage timezone") = timezone.into();
+        Ok(())
     }
 
     pub fn profile_store(&self) -> crate::profile::DatabaseProfileStore {
@@ -87,6 +100,7 @@ impl WorkerExecutionStore {
             cancellations: Default::default(),
             terminals: tokio::sync::broadcast::channel(256).0,
             session_gates: Default::default(),
+            profile_timezone: std::sync::Arc::new(std::sync::RwLock::new("UTC".into())),
             runtime_lease: None,
         }
     }

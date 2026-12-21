@@ -252,7 +252,19 @@ impl WorkerExecutionStore {
         ) {
             return Err(conflict());
         }
-        append(&mut tx, generation, &events, &ranges, settlement, None).await?;
+        let (_, offset) = append(
+            &mut tx,
+            generation,
+            &events,
+            &ranges,
+            settlement.clone(),
+            None,
+        )
+        .await?;
+        if let Some(settlement) = &settlement {
+            self.settle_usage(&mut tx, session, (generation, offset), last, settlement)
+                .await?;
+        }
         write_checkpoint(&mut tx, generation, &last.identity, checkpoint).await?;
         if terminal {
             sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=?")
@@ -288,25 +300,6 @@ impl WorkerExecutionStore {
             }
         })
         .await
-    }
-
-    pub async fn advance_memory_progress(
-        &self,
-        session_id: &str,
-        expected: u64,
-        next: u64,
-    ) -> TalosResult<()> {
-        if next < expected {
-            return Err(conflict());
-        }
-        let expected = i64::try_from(expected).map_err(|_| conflict())?;
-        let next = i64::try_from(next).map_err(|_| conflict())?;
-        let changed = sqlx::query("UPDATE sessions SET memory_processed_until = ? WHERE session_id = ? AND memory_processed_until = ? AND ? <= COALESCE((SELECT MAX(event_offset) FROM agent_events WHERE session_id = ? AND generation = sessions.generation),0)")
-            .bind(next).bind(session_id).bind(expected).bind(next).bind(session_id).execute(&self.pool).await.map_err(database_error)?.rows_affected();
-        if changed != 1 {
-            return Err(conflict());
-        }
-        Ok(())
     }
 
     pub async fn append_supplement(&self, supplement: SessionHistorySupplement) -> TalosResult<()> {

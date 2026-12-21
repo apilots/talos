@@ -20,8 +20,16 @@ pub(super) async fn record_turn_usage(
     storage: &SqliteStorage,
     update: TurnUsageUpdate,
 ) -> TalosResult<()> {
-    storage.with_write_tx(async |transaction| {
-        let existing = sqlx::query(
+    storage
+        .with_write_tx(async |transaction| record_turn_usage_in(transaction, update).await)
+        .await
+}
+
+pub(crate) async fn record_turn_usage_in(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    update: TurnUsageUpdate,
+) -> TalosResult<()> {
+    let existing = sqlx::query(
             "SELECT user_id, last_request_id, model_provider, model_id, input_tokens, output_tokens, total_tokens, cache_creation_input_tokens, cache_read_input_tokens, usage_available, finalized, timezone FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
         )
         .bind(&update.session_id)
@@ -30,33 +38,33 @@ pub(super) async fn record_turn_usage(
         .await
         .map_err(storage_error("read profile turn usage"))?;
 
-        if update.is_discarded() {
-            let finalized = existing
-                .as_ref()
-                .map(|row| row.bool_col("finalized"))
-                .transpose()?
-                .unwrap_or(false);
-            if !finalized {
-                sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
+    if update.is_discarded() {
+        let finalized = existing
+            .as_ref()
+            .map(|row| row.bool_col("finalized"))
+            .transpose()?
+            .unwrap_or(false);
+        if !finalized {
+            sqlx::query("DELETE FROM profile_turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?")
                     .bind(&update.session_id)
                     .bind(&update.turn_id)
                     .execute(&mut **transaction)
                     .await
                     .map_err(storage_error("discard cancelled profile turn usage"))?;
-            }
+        }
+        return Ok(());
+    }
+
+    if let Some(row) = existing {
+        validate_existing_turn(&row, &update)?;
+        if row.col::<String>("last_request_id")? == update.request_id
+            || row.bool_col("finalized")?
+        {
             return Ok(());
         }
 
-        if let Some(row) = existing {
-            validate_existing_turn(&row, &update)?;
-            if row.col::<String>("last_request_id")? == update.request_id
-                || row.bool_col("finalized")?
-            {
-                return Ok(());
-            }
-
-            let usage = &update.usage;
-            sqlx::query(
+        let usage = &update.usage;
+        sqlx::query(
                 r#"
                 UPDATE profile_turn_usage
                 SET last_request_id = ?, input_tokens = ?, output_tokens = ?, total_tokens = ?,
@@ -85,8 +93,8 @@ pub(super) async fn record_turn_usage(
             .execute(&mut **transaction)
             .await
             .map_err(storage_error("update profile turn usage"))?;
-        } else {
-            sqlx::query(
+    } else {
+        sqlx::query(
                 r#"
                 INSERT INTO profile_turn_usage (
                     user_id, usage_kind, session_id, turn_id, last_request_id, model_provider, model_id,
@@ -116,10 +124,8 @@ pub(super) async fn record_turn_usage(
             .execute(&mut **transaction)
             .await
             .map_err(storage_error("insert profile turn usage"))?;
-        }
-        Ok(())
-    })
-    .await
+    }
+    Ok(())
 }
 
 pub(super) async fn discard_turn_usage(
@@ -142,7 +148,15 @@ async fn record_model_call_usage(
     storage: &SqliteStorage,
     update: ModelCallUsageUpdate,
 ) -> TalosResult<()> {
-    let _writer = storage.lock_writer().await;
+    storage
+        .with_write_tx(async |transaction| record_model_call_usage_in(transaction, update).await)
+        .await
+}
+
+pub(crate) async fn record_model_call_usage_in(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    update: ModelCallUsageUpdate,
+) -> TalosResult<()> {
     if update.kind == talos_types::ModelUsageKind::Turn {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
@@ -161,7 +175,7 @@ async fn record_model_call_usage(
     .bind(&update.user_id)
     .bind(update.kind.as_str())
     .bind(&update.request_id)
-    .fetch_optional(storage.pool())
+    .fetch_optional(&mut **transaction)
     .await
     .map_err(storage_error("read profile model-call usage"))?;
     if let Some(row) = existing {
@@ -209,7 +223,7 @@ async fn record_model_call_usage(
     .bind(&update.usage_date)
     .bind(&update.timezone)
     .bind(update.completed_at_ms)
-    .execute(storage.pool())
+    .execute(&mut **transaction)
     .await
     .map_err(storage_error("insert profile model-call usage"))?;
     Ok(())

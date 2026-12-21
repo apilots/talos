@@ -9,6 +9,7 @@ use talos_fs::{std_fs, FileLock, FileSystem};
 /// Coordinates migration and recovery of the Worker execution store.
 pub(crate) struct WorkerStartup {
     directory: PathBuf,
+    timezone: String,
     namespace: Arc<RuntimeLease>,
     maintenance: bool,
     admission: Option<FileLock>,
@@ -29,6 +30,7 @@ impl WorkerStartup {
     /// Elect a maintenance owner, or join an already running personal Worker.
     pub async fn personal(config: &Config) -> TalosResult<Self> {
         let directory = config.talos_paths().data_dir.join("worker");
+        let timezone = config.agent.kernel.timezone.clone();
         tokio::task::spawn_blocking(move || {
             let admission = std_fs().with_file_lock(&directory.join("startup.lock"))?;
             let path = directory.join("execution.lock");
@@ -36,6 +38,7 @@ impl WorkerStartup {
             let runtime = std_fs().try_shared_file_lock(&path)?.ok_or_else(held)?;
             Ok(Self {
                 directory,
+                timezone,
                 namespace: Arc::new(RuntimeLease {
                     _lock: runtime,
                     exclusive: false,
@@ -55,6 +58,7 @@ impl WorkerStartup {
             .ok_or_else(held)?;
         Ok(Self {
             directory,
+            timezone: config.agent.kernel.timezone.clone(),
             namespace: Arc::new(RuntimeLease {
                 _lock: namespace,
                 exclusive: true,
@@ -75,12 +79,14 @@ impl WorkerStartup {
                 WorkerExecutionStore::verify_upgrade_source(&path).await?;
                 talos_upgrade::run_worker_execution_upgrade(&path).await?;
                 let store = WorkerExecutionStore::open(&path).await?;
+                store.set_profile_timezone(&self.timezone)?;
                 store.recover_turn_logs().await?;
                 store.recover_interrupted().await?;
                 store
             } else {
                 WorkerExecutionStore::open_current(&path).await?
             };
+            store.set_profile_timezone(&self.timezone)?;
             let store = store.with_runtime_lease(self.namespace.clone());
             drop(self.admission);
             Ok((self.namespace, Arc::new(store)))
@@ -127,6 +133,7 @@ impl WorkerManagement {
                 .await?
                 .with_runtime_lease(startup.namespace.clone()),
         );
+        store.set_profile_timezone(&config.agent.kernel.timezone)?;
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
         let worktrees = Arc::new(
             crate::workspace::WorkerWorktreeService::new(
