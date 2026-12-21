@@ -1,165 +1,40 @@
 //! One-time export at the last schema version that still has the source columns.
 use super::migration::apply_migration_error;
 use crate::sqlite_helpers::{StorageRowExt, StorageTxQueryExt};
-use sqlx::{migrate::Migrator, SqliteConnection};
+use sqlx::SqliteConnection;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::Storage;
 
-pub(crate) async fn stage(
-    db: &mut SqliteConnection,
-    all: &Migrator,
-    version: i64,
-) -> TalosResult<()> {
-    if !all.iter().any(|m| m.version == 202612200017) {
+/// Resume an interrupted transfer without retaining an empty staging schema.
+pub(crate) async fn resume(db: &mut SqliteConnection) -> TalosResult<()> {
+    let queued: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='pending_handoffs')",
+    )
+    .fetch_one(&mut *db)
+    .await
+    .map_err(apply_migration_error)?;
+    if !queued {
         return Ok(());
     }
-    if version >= 202612200017 {
-        let queued: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='pending_handoffs')",
-        )
-        .fetch_one(&mut *db)
-        .await
-        .map_err(apply_migration_error)?;
-        if !queued {
-            return Ok(());
-        }
-    }
-    if version < 202612200012 {
-        Migrator {
-            migrations: std::borrow::Cow::Owned(
-                all.iter()
-                    .filter(|m| m.version <= 202612200012)
-                    .cloned()
-                    .collect(),
-            ),
-            ..Migrator::DEFAULT
-        }
-        .run_direct(&mut *db)
-        .await
-        .map_err(apply_migration_error)?;
-    }
-    for (until, sql) in [
-        (202612200017, include_str!("handoff/create.sql")),
-        (202612200017, include_str!("handoff/tree.sql")),
-        (202612200013, include_str!("handoff/bindings.sql")),
-        (202612200015, include_str!("handoff/memory.sql")),
-        (202612200016, include_str!("handoff/dream.sql")),
-    ] {
-        if version < until {
-            sqlx::Executor::execute(&mut *db, sql)
-                .await
-                .map_err(apply_migration_error)?;
-        }
-    }
-    // These rows have no verified destination. The transaction rolls back to
-    // the old schema so its own repair tool can still read the original data.
-    if version < 202612200013 {
-        let unresolved: Option<String> = sqlx::query_scalar(
-            "SELECT kind FROM session_transfers WHERE kind IN ('archive','unbound') LIMIT 1",
-        )
-        .fetch_optional(&mut *db)
-        .await
-        .map_err(apply_migration_error)?;
-        if let Some(kind) = unresolved {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                if kind == "archive" {
-                    "Back up the database and run the previous release's 0.1.8 history repair before upgrading."
-                } else {
-                    "Back up the database and restore missing Session bindings for orphaned events from a verified backup before upgrading."
-                },
-            ));
-        }
-    }
-    // Retry unresolved journals after restart, including restored Worker backups.
     sqlx::query("UPDATE pending_handoffs SET kind='timeline' WHERE kind='blocked_timeline'")
         .execute(&mut *db)
         .await
         .map_err(apply_migration_error)?;
-    let deletion_source = if version >= 202612200030 {
-        "agent_nodes WHERE revoked<>0 AND"
-    } else {
-        "computer_deletions WHERE"
-    };
-    sqlx::query(&format!("DELETE FROM pending_handoffs WHERE kind='agent' AND EXISTS(
-        SELECT 1 FROM {deletion_source} owner_user_id=pending_handoffs.owner AND node_id=pending_handoffs.node)"))
+    sqlx::query("DELETE FROM pending_handoffs WHERE kind='agent' AND EXISTS(
+        SELECT 1 FROM agent_nodes WHERE revoked<>0 AND owner_user_id=pending_handoffs.owner AND node_id=pending_handoffs.node)")
         .execute(&mut *db).await.map_err(apply_migration_error)?;
     let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_handoffs)")
         .fetch_one(&mut *db)
         .await
         .map_err(apply_migration_error)?;
-    if pending && version < 202612200019 && all.iter().any(|m| m.version == 202612200019) {
-        sqlx::query(
-            "CREATE TEMP TABLE legacy_profile_messages AS
-            SELECT resource AS session_id, json_extract(payload,'$.count') AS messages
-            FROM pending_handoffs WHERE kind='session' AND json_extract(payload,'$.count')>0",
-        )
-        .execute(&mut *db)
-        .await
-        .map_err(apply_migration_error)?;
-    }
-    let sql = if pending && version >= 202612200030 {
+    let sql = if pending {
         include_str!("handoff/guard.sql")
-    } else if pending {
-        include_str!("handoff/guard_legacy.sql")
     } else {
         include_str!("handoff/cleanup.sql")
     };
     sqlx::Executor::execute(&mut *db, sql)
         .await
         .map_err(apply_migration_error)?;
-    Ok(())
-}
-
-/// Reinstall the pending-handoff guards after the Computer revocation table changes.
-pub(crate) async fn finish_revocation_migration(db: &mut SqliteConnection) -> TalosResult<()> {
-    let pending: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='pending_handoffs')",
-    )
-    .fetch_one(&mut *db)
-    .await
-    .map_err(apply_migration_error)?;
-    if pending {
-        sqlx::Executor::execute(&mut *db, include_str!("handoff/guard.sql"))
-            .await
-            .map_err(apply_migration_error)?;
-    }
-    Ok(())
-}
-
-/// Stage the last execution-owned fields before the routing-only schema lands.
-pub(crate) async fn stage_execution(
-    db: &mut SqliteConnection,
-    all: &Migrator,
-    version: i64,
-) -> TalosResult<()> {
-    if version >= 202612200032 || !all.iter().any(|m| m.version == 202612200032) {
-        return Ok(());
-    }
-    Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.iter()
-                .filter(|m| m.version < 202612200032)
-                .cloned()
-                .collect(),
-        ),
-        ..Migrator::DEFAULT
-    }
-    .run_direct(&mut *db)
-    .await
-    .map_err(apply_migration_error)?;
-    sqlx::Executor::execute(&mut *db, include_str!("handoff/execution.sql"))
-        .await
-        .map_err(apply_migration_error)?;
-    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pending_handoffs)")
-        .fetch_one(&mut *db)
-        .await
-        .map_err(apply_migration_error)?;
-    if !pending {
-        sqlx::Executor::execute(&mut *db, include_str!("handoff/cleanup.sql"))
-            .await
-            .map_err(apply_migration_error)?;
-    }
     Ok(())
 }
 

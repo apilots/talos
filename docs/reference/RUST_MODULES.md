@@ -54,7 +54,7 @@
 
 ### Upgrade-only transfer
 
-`orchestration/store/src/handoff.rs` stages pre-`202612200017` bindings for
+`202612200001_worker_ownership.sql` stages pre-cutover bindings for
 `agent/store/src/execution/handoff.rs`. Only the bound Computer imports them.
 The last acknowledged import removes the staging table and guards. Normal reads
 never consult pending payloads. Retire the export, import RPC and receipt code

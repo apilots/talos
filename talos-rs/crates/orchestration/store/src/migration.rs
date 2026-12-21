@@ -30,30 +30,32 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
     .fetch_one(&mut *transaction)
     .await
     .map_err(apply_migration_error)?;
-    let (version, retired_legacy): (i64, bool) = if ledger {
-        sqlx::query_as(
-            "SELECT coalesce(max(version),0), coalesce(max(version=202612200024),0)
-             FROM _sqlx_migrations WHERE success",
+    let cutover = 202612200001;
+    let applied = ledger
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=? AND success)",
         )
+        .bind(cutover)
         .fetch_one(&mut *transaction)
         .await
-        .map_err(apply_migration_error)?
-    } else {
-        (0, false)
-    };
-    crate::handoff::stage(&mut transaction, &migrator, version).await?;
-    crate::handoff::stage_execution(&mut transaction, &migrator, version).await?;
-    migrator
-        .run_direct(&mut *transaction)
-        .await
         .map_err(apply_migration_error)?;
-    if (version < 202612200030 && migrator.iter().any(|m| m.version == 202612200030))
-        || (version < 202612200032 && migrator.iter().any(|m| m.version == 202612200032))
-    {
-        crate::handoff::finish_revocation_migration(&mut transaction).await?;
-    }
-    if !retired_legacy && migrator.iter().any(|m| m.version == 202612200024) {
-        retire_empty_tables(&mut transaction).await?;
+    migrator.run_direct(&mut *transaction).await.map_err(|error| {
+        let reason = error.to_string();
+        if reason.contains("legacy archive requires repair") {
+            TalosError::new(talos_error::ErrorCode::Conflict,
+                "Back up the database and run the previous release's 0.1.8 history repair before upgrading.")
+        } else if reason.contains("missing historical Session binding") {
+            TalosError::new(talos_error::ErrorCode::Conflict,
+                "Back up the database and restore missing Session bindings for orphaned events from a verified backup before upgrading.")
+        } else {
+            apply_migration_error(error)
+        }
+    })?;
+    if migrator.iter().any(|m| m.version == cutover) {
+        crate::handoff::resume(&mut transaction).await?;
+        if !applied {
+            retire_empty_tables(&mut transaction).await?;
+        }
     }
     transaction.commit().await.map_err(apply_migration_error)
 }

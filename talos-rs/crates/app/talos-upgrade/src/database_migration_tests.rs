@@ -136,7 +136,7 @@ async fn session_kind_upgrade_preserves_managed_ownership_and_captured_metadata(
     let through_replica = sqlx::migrate::Migrator {
         migrations: std::borrow::Cow::Owned(
             all.iter()
-                .filter(|entry| entry.version < 202612200014)
+                .filter(|entry| entry.version < 202612200001)
                 .cloned()
                 .collect(),
         ),

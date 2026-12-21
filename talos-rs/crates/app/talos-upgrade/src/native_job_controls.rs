@@ -10,7 +10,7 @@ pub(crate) async fn migrate(
     migrations: &Path,
 ) -> TalosResult<()> {
     if !migrations
-        .join("202612200031_native_job_controls.sql")
+        .join("202612200001_worker_ownership.sql")
         .is_file()
     {
         return Ok(());
@@ -66,7 +66,7 @@ mod tests {
     async fn upgrade_reads_yaml_only_for_a_paused_current_host_and_replays_safely() {
         let directory = tempfile::tempdir().unwrap();
         let migrations = directory.path();
-        std::fs::write(migrations.join("202612200031_native_job_controls.sql"), "").unwrap();
+        std::fs::write(migrations.join("202612200001_worker_ownership.sql"), "").unwrap();
         let config = directory.path().join("talos.yaml");
         let pool = pool().await;
         migrate(&pool, &config, migrations).await.unwrap();
@@ -88,13 +88,10 @@ mod tests {
             vec!["profile-usage-retention"]
         );
         assert!(store.load_native_job_pauses("other").unwrap().is_empty());
-        sqlx::raw_sql(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../../conf/migrations/sqlite/202612200031_native_job_controls.sql"
-        )))
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query("DROP TABLE automation_native_job_controls")
+            .execute(&pool)
+            .await
+            .unwrap();
         migrate(&pool, directory.path(), migrations).await.unwrap();
     }
 }
