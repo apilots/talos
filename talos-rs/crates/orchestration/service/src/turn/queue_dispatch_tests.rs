@@ -752,6 +752,9 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
         .unwrap();
     assert_eq!(pending.queue.messages.len(), 1);
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    // Accounting now commits on the Worker with the terminal, before delivery.
+    sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
+        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
     *execution.hold_running_turn.lock().unwrap() = false;
     execution.finish_turn.notify_one();
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
@@ -770,6 +773,15 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     })
     .await
     .unwrap();
+    let pending_usage: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM execution_events WHERE usage_pending=1)")
+            .fetch_one(talos_agent_store::test_fixtures::pool(&journal))
+            .await
+            .unwrap();
+    assert!(
+        pending_usage,
+        "failed Worker accounting must remain recoverable"
+    );
     // Autonomous work is independent of the failed projection.
     wait_for_stream_requests(&execution, 2).await;
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
@@ -791,8 +803,6 @@ async fn failed_projection_and_settlement_retry_without_another_submission() {
     .unwrap();
     assert_eq!(retained, first);
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
-    sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
-        .execute(talos_agent_store::test_fixtures::pool(&worker_journal(&execution))).await.unwrap();
     sqlx::query("DROP TRIGGER reject_projection")
         .execute(talos_agent_store::test_fixtures::pool(&worker_journal(
             &execution,

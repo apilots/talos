@@ -301,7 +301,16 @@ impl TurnService {
         let Some(reply) = self.command_replay(session, command).await? else {
             return Ok(None);
         };
-        self.reconcile_worker_events(&session.id).await?;
+        if let Err(error) = self.reconcile_worker_events(&session.id).await {
+            // The Worker already committed this command. A failed presentation
+            // acknowledgement cannot turn its accepted replay into a rejection.
+            talos_logging::report_error(&error);
+            let service = self.clone();
+            let id = session.id.clone();
+            self.execution.spawn_delivery(async move {
+                service.retry_worker_delivery(&id, true).await;
+            });
+        }
         Ok(Some(StartTurnResponse {
             request_id: reply.request_id,
             message_id: Some(reply.message_id),

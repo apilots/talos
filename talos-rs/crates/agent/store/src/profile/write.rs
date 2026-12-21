@@ -21,7 +21,7 @@ pub(super) async fn record_turn_usage(
     update: TurnUsageUpdate,
 ) -> TalosResult<()> {
     storage
-        .with_write_tx(async |transaction| record_turn_usage_in(&mut **transaction, update).await)
+        .with_write_tx(async |transaction| record_turn_usage_in(transaction, update).await)
         .await
 }
 
@@ -133,15 +133,28 @@ pub(super) async fn discard_turn_usage(
     session_id: &str,
     turn_id: &str,
 ) -> TalosResult<()> {
-    let _writer = storage.lock_writer().await;
+    storage
+        .with_write_tx(async |transaction| {
+            discard_turn_usage_in(transaction, session_id, turn_id).await
+        })
+        .await
+}
+
+pub(crate) async fn discard_turn_usage_in(
+    transaction: &mut sqlx::SqliteConnection,
+    session_id: &str,
+    turn_id: &str,
+) -> TalosResult<()> {
     sqlx::query(
         "DELETE FROM turn_usage WHERE usage_kind = 'turn' AND session_id = ? AND turn_id = ?",
     )
     .bind(session_id)
     .bind(turn_id)
-    .execute(storage.pool())
+    .execute(&mut *transaction)
     .await
-    .map_err(storage_error("discard failed profile turn usage"))?;
+    .map_err(storage_error(
+        "discard_turn_usage: discard failed profile turn usage",
+    ))?;
     Ok(())
 }
 
@@ -151,9 +164,7 @@ async fn record_model_call_usage(
     update: ModelCallUsageUpdate,
 ) -> TalosResult<()> {
     storage
-        .with_write_tx(async |transaction| {
-            record_model_call_usage_in(&mut **transaction, update).await
-        })
+        .with_write_tx(async |transaction| record_model_call_usage_in(transaction, update).await)
         .await
 }
 
