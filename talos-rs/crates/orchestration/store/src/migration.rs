@@ -70,6 +70,36 @@ async fn retire_empty_tables(db: &mut sqlx::SqliteConnection) -> TalosResult<()>
     Ok(())
 }
 
+/// Reconcile the co-located file schema before assembling a product runtime.
+/// A local catalog shares the product write lock for Project retirement.
+pub async fn configure_local_file_catalog(pool: &SqlitePool, enabled: bool) -> TalosResult<()> {
+    let mut tx = pool.begin().await.map_err(apply_migration_error)?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='files')",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(apply_migration_error)?;
+    if enabled && !exists {
+        sqlx::raw_sql(include_str!("file/migrations/sqlite/0001_catalog.sql"))
+            .execute(&mut *tx)
+            .await
+            .map_err(apply_migration_error)?;
+    } else if !enabled && exists {
+        let populated: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM files)")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(apply_migration_error)?;
+        if !populated {
+            sqlx::raw_sql("DROP TABLE file_tags; DROP TABLE files")
+                .execute(&mut *tx)
+                .await
+                .map_err(apply_migration_error)?;
+        }
+    }
+    tx.commit().await.map_err(apply_migration_error)
+}
+
 pub(crate) fn apply_migration_error(
     error: impl std::error::Error + Send + Sync + 'static,
 ) -> TalosError {

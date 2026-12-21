@@ -81,6 +81,11 @@ async fn run_startup_upgrades_for_version(
         );
         error
     })?;
+    talos_store::migration::configure_local_file_catalog(
+        params.storage.pool(),
+        params.product != LocalProduct::Server || params.config.agent_node.embedded_worker,
+    )
+    .await?;
     tracing::info!(
         report = ?database,
         elapsed_ms = database_started_at.elapsed().as_millis(),

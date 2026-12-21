@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
 
-use super::{run_migrations, test_migrations_dir};
+use super::{configure_local_file_catalog, run_migrations, test_migrations_dir};
 use crate::sqlite_helpers::{empty_in_memory_sqlite, in_memory_sqlite, sqlite_before_migration};
 
 async fn table_columns(pool: &sqlx::SqlitePool, table: &str) -> BTreeSet<String> {
@@ -807,4 +807,41 @@ async fn migration_keeps_populated_legacy_accounts_and_consent() {
         .fetch_one(pool).await.unwrap();
     assert_eq!(owner, ("owner".into(), "token".into(), 0));
     assert!(table_columns(pool, "bindings").await.is_empty());
+}
+
+#[tokio::test]
+async fn local_file_catalog_tracks_execution_capability_without_losing_records() {
+    use crate::project::{ProjectStore, StorageProjectStore};
+
+    let storage = empty_in_memory_sqlite().await.unwrap();
+    let pool = storage.pool();
+    run_migrations(pool, &test_migrations_dir()).await.unwrap();
+    for _ in 0..2 {
+        configure_local_file_catalog(pool, false).await.unwrap();
+        assert!(table_columns(pool, "files").await.is_empty());
+        assert!(table_columns(pool, "file_tags").await.is_empty());
+    }
+    let projects = StorageProjectStore::new(Arc::new(storage.clone()))
+        .await
+        .unwrap();
+    projects
+        .reserve_project("remote", "owner", "node")
+        .await
+        .unwrap();
+    projects.begin_retirement("remote").await.unwrap();
+    projects.delete_project("remote").await.unwrap();
+
+    configure_local_file_catalog(pool, true).await.unwrap();
+    sqlx::raw_sql("INSERT INTO files(file_id,owner_user_id,storage_id,object_key,original_filename,status,metadata_json,created_at,updated_at) VALUES ('file','owner','local','object','name','uploading','{}',1,1);
+        INSERT INTO file_tags(file_id,tag) VALUES ('file','tag');")
+        .execute(pool).await.unwrap();
+    for enabled in [false, true] {
+        configure_local_file_catalog(pool, enabled).await.unwrap();
+        let file: (String, String) =
+            sqlx::query_as("SELECT object_key,tag FROM files JOIN file_tags USING(file_id)")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(file, ("object".into(), "tag".into()));
+    }
 }

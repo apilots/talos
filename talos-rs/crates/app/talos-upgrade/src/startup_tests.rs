@@ -157,3 +157,37 @@ async fn desktop_upgrade_preserves_local_files_for_embedded_worker() {
         b"history"
     );
 }
+
+#[tokio::test]
+async fn server_startup_without_embedded_worker_retires_empty_file_catalog() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(temp.path().to_path_buf());
+    let mut config = Config::default()
+        .with_runtime_paths(paths)
+        .with_workspace_definition(WorkspaceDefinition::new(
+            DEFAULT_WORKSPACE_ID,
+            "workspace-talos",
+        ));
+    config.agent_node.embedded_worker = false;
+    let storage = Arc::new(SqliteStorage::new("sqlite::memory:").await.unwrap());
+    let migrations =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
+    for enabled in [false, false, true, false] {
+        config.agent_node.embedded_worker = enabled;
+        run_startup_upgrades(StartupUpgradeParams {
+            product: LocalProduct::Server,
+            config: &config,
+            storage: &storage,
+            database_migration_dir: &migrations,
+        })
+        .await
+        .unwrap();
+        let catalog_tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('files','file_tags')",
+        )
+        .fetch_one(storage.pool())
+        .await
+        .unwrap();
+        assert_eq!(catalog_tables, if enabled { 2 } else { 0 });
+    }
+}

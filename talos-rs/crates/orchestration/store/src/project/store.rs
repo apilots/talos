@@ -9,7 +9,7 @@ use talos_storage::{Row, Storage};
 use talos_types::ProjectStatus;
 
 use super::ProjectRecord;
-use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt};
+use crate::sqlite_helpers::{StorageQueryExt, StorageRowExt, StorageTxQueryExt};
 
 const PROJECT_SELECT: &str = "SELECT p.project_id,p.state,p.user_id,p.execution_node_id,
     (SELECT COUNT(*) FROM sessions s WHERE s.project_id=p.project_id) AS session_count
@@ -217,16 +217,22 @@ impl ProjectStore for StorageProjectStore {
             ));
         }
         let mut transaction = self.storage.begin_transaction().await?;
-        let deleted = transaction
-            .execute(
-                "UPDATE projects SET state='retiring' WHERE project_id = ?
-                  AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)
-                  AND (projects.execution_node_id <> 'embedded' OR NOT EXISTS (
-                      SELECT 1 FROM files WHERE files.project_id = projects.project_id AND files.storage_id IS NOT NULL
-                  ))",
-                &[project_id],
+        let mut update = String::from(
+            "UPDATE projects SET state='retiring' WHERE project_id = ?
+             AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.project_id = projects.project_id)",
+        );
+        if transaction
+            .exists(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'",
+                &[],
             )
-            .await?;
+            .await?
+        {
+            update.push_str(" AND (projects.execution_node_id <> 'embedded' OR NOT EXISTS (
+                SELECT 1 FROM files WHERE files.project_id = projects.project_id AND files.storage_id IS NOT NULL
+            ))");
+        }
+        let deleted = transaction.execute(&update, &[project_id]).await?;
         transaction.commit().await?;
         if deleted == 0 {
             return Err(TalosError::new(
