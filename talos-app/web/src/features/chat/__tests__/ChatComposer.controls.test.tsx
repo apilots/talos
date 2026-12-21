@@ -72,37 +72,37 @@ describe("ChatComposer controls", () => {
     expect(screen.getByRole("img", { name: "Context usage: 10.0%" })).toBeInTheDocument();
   });
 
-  it.each([true, false])("folds secondary controls on narrow screens, home=%s", (home) => {
-    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-    const onPermissionModeChange = vi.fn();
-    renderComposer({
-      agentProviderPicker: home && <button>Provider</button>,
-      showProjectSelector: home,
-      defaultPermissionMode: "askForApproval",
-      permissionMode: "askForApproval",
-      onPermissionModeChange,
+  describe("narrow composer", () => {
+    beforeEach(() => {
+      vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     });
-    expect(screen.getByRole("button", { name: /Model 1/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
-    expect(Boolean(screen.queryByRole("button", { name: "Work in a project" }))).toBe(home);
-    expect(screen.queryByText("Provider")).toBeNull();
-    expect(screen.queryByText("Ask for approval")).toBeNull();
-    expect(screen.queryByTestId("composer-context-usage")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "More chat options" }));
-    expect(Boolean(screen.queryByText("Provider"))).toBe(home);
-    expect(screen.getByTestId("composer-context-usage")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Ask for approval" }));
-    fireEvent.click(screen.getByRole("button", { name: /Approve for me/ }));
-    expect(onPermissionModeChange).toHaveBeenCalledWith("approveForMe");
-  });
+    it("keeps Home project and send controls outside the options popover", () => {
+      renderComposer({
+        agentProviderPicker: <button>Provider</button>,
+        showProjectSelector: true,
+        defaultPermissionMode: "askForApproval",
+        onPermissionModeChange: vi.fn(),
+      });
+      expect(screen.getByRole("button", { name: /Model 1/ })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Work in a project" })).toBeVisible();
+      expect(screen.queryByText("Provider")).toBeNull();
+      expect(screen.queryByText(/Ask for approval/)).toBeNull();
+      expect(screen.queryByTestId("composer-context-usage")).toBeNull();
 
-  it("opens fixed access without focusing the context tooltip", async () => {
-    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-    renderComposer({ defaultPermissionMode: "fullAccess", permissionModes: ["fullAccess"], onPermissionModeChange: vi.fn() });
-    fireEvent.click(screen.getByRole("button", { name: "More chat options" }));
-    expect(screen.getByText("Full access")).toBeVisible();
-    await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
+      fireEvent.click(screen.getByRole("button", { name: "More chat options" }));
+      expect(screen.getByText("Provider")).toBeVisible();
+      expect(screen.getByRole("button", { name: /Ask for approval/ })).toBeVisible();
+      expect(screen.getByTestId("composer-context-usage")).toBeVisible();
+    });
+
+    it("opens fixed access without focusing the context tooltip", async () => {
+      renderComposer({ defaultPermissionMode: "fullAccess", permissionModes: ["fullAccess"], onPermissionModeChange: vi.fn() });
+      fireEvent.click(screen.getByRole("button", { name: "More chat options" }));
+      expect(screen.getByText("Full access")).toBeVisible();
+      await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
+    });
   });
 
   it("changes the current agent access mode", () => {

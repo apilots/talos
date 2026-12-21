@@ -18,6 +18,7 @@ export function ComposerMoreOptions({ permissions, provider, usage }: Props) {
       <Popover.Trigger aria-label={label} className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover data-[state=open]:bg-selected">
         <SlidersHorizontal aria-hidden size={16} />
       </Popover.Trigger>
+      <Popover.Anchor aria-hidden className="pointer-events-none absolute inset-0" />
       <Popover.Portal>
         <Popover.Content
           aria-label={label} side="top" align="start" sideOffset={8} collisionPadding={12}
@@ -26,7 +27,7 @@ export function ComposerMoreOptions({ permissions, provider, usage }: Props) {
             event.preventDefault();
             if (event.target instanceof HTMLElement) event.target.focus({ preventScroll: true });
           }}
-          className="outline-none z-[1000] w-80 max-w-[calc(100vw-24px)] divide-y divide-divider rounded-2xl border border-border bg-card px-3 py-1 text-xs text-ink shadow-panel"
+          className="z-[1000] w-[var(--radix-popover-trigger-width)] outline-none divide-y divide-divider rounded-2xl border border-border bg-card px-3 py-1 text-xs text-ink shadow-panel"
         >
           {provider && <div className="flex min-h-11 items-center justify-between gap-2"><span>{t("agents:provider")}</span>{provider}</div>}
           {permissions && <div className="flex min-h-11 items-center justify-between gap-2"><span>{t("chat:agentAccessMode")}</span>{permissions}</div>}
