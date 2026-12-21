@@ -100,7 +100,7 @@ pub async fn run_execution_connection(
         Box::pin(input),
         writer,
         stop.clone(),
-        Dispatcher(adapter),
+        Dispatcher(adapter.on_connection(stop.clone())),
         stream_heartbeat,
     );
     tokio::pin!(calls);

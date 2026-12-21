@@ -8,19 +8,22 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
     let config = config(home.path());
     let mut settings = config.read().unwrap().clone();
     settings.apply_derived_paths();
-    talos_agent_store::WorkerExecutionStore::open(&settings.talos_paths().sqlite_db)
+    let store = talos_agent_store::WorkerExecutionStore::open(&settings.talos_paths().sqlite_db)
         .await
         .unwrap();
     let files = crate::manager::files::FileService::connect(&settings)
         .await
         .unwrap();
     let manager = crate::manager::Manager::new(config.clone(), Some(home.path().to_owned()))
+        .with_execution_history(Arc::new(store))
         .with_files(Some(files));
     let manager = Arc::new(manager);
     let execution = crate::ingress::WorkerExecution::new(auth().node_id, config, vec![])
         .with_environment(manager.clone());
     let adapter = AgentHarnessRpcAdapter::new(execution);
     register(&adapter, 90);
+    let connection = CancellationToken::new();
+    let adapter = adapter.on_connection(connection.clone());
     let server = TlsServer::start(home, |builder| {
         builder.add_service(
             agent_pb::talos_server_service_server::TalosServerServiceServer::new(adapter),
@@ -37,20 +40,71 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
     let mut other = actor.clone();
     other.user_id = "foreign".into();
     assert!(client
-        .list_files(other, Default::default())
+        .list_files(other.clone(), Default::default())
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
+    let project = agent_protocol::ProjectDetails {
+        project_id: "project-1".into(),
+        name: "Reports".into(),
+        directory: "/reports".into(),
+        created_at: 1,
+        updated_at: 1,
+    };
+    let key = agent_protocol::ProjectKey {
+        project_id: project.project_id.clone(),
+    };
+    assert!(client
+        .import_project(other.clone(), project.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(client
+        .retire_project(other.clone(), key.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(client
+        .read_profile(other.clone(), Default::default())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(client
+        .agent_presentation(
+            other,
+            agent_protocol::AgentPresentationRequest {
+                agent_id: "reports".into(),
+                change: None
+            }
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    client
+        .import_project(actor.clone(), project.clone())
+        .await
+        .unwrap();
     let request = FileUploadRequest {
         filename: "report.md".into(),
         scope: FileScope::Personal,
         tags: vec!["work".into()],
         metadata: Default::default(),
     };
+    let scoped = FileUploadRequest {
+        scope: FileScope::Project {
+            project_id: key.project_id.clone(),
+        },
+        ..request.clone()
+    };
     let first = client
-        .begin_file_upload(actor.clone(), request.clone())
+        .begin_file_upload(actor.clone(), scoped.clone())
         .await
         .unwrap();
+    assert!(client
+        .retire_project(actor.clone(), key.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
     let chunk = ManagedFileChunk {
         upload_id: first.upload_id.clone(),
         offset: 0,
@@ -76,6 +130,12 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
         )
         .await
         .unwrap();
+    client.retire_project(actor.clone(), key).await.unwrap();
+    assert!(client
+        .begin_file_upload(actor.clone(), scoped)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ResourceNotFound));
     assert!(client
         .list_files(actor.clone(), ManagedFileQuery::default())
         .await
@@ -155,7 +215,7 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
     let uploaded = client
         .upload_file_stream(
             actor.clone(),
-            request,
+            request.clone(),
             Box::pin(futures_util::stream::iter([Ok(data.clone())])),
         )
         .await
@@ -172,9 +232,46 @@ async fn remote_files_enforce_lease_upload_order_and_explicit_commit() {
         .await
         .is_err_and(|error| error.is_code(ErrorCode::AttachmentLimitExceeded)));
     let content = client
-        .read_file_content(actor, read, data.len() as u64)
+        .read_file_content(actor.clone(), read, data.len() as u64)
         .await
         .unwrap();
     assert_eq!(content.bytes, data);
+    // Losing the carrier must release pending files even if the lease stays valid.
+    let project_id = "project-2".to_owned();
+    client
+        .import_project(
+            actor.clone(),
+            agent_protocol::ProjectDetails {
+                project_id: project_id.clone(),
+                ..project
+            },
+        )
+        .await
+        .unwrap();
+    client
+        .begin_file_upload(
+            actor.clone(),
+            FileUploadRequest {
+                scope: FileScope::Project {
+                    project_id: project_id.clone(),
+                },
+                ..request
+            },
+        )
+        .await
+        .unwrap();
+    connection.cancel();
+    wait_until(|| async {
+        manager
+            .retire_project(
+                actor.clone(),
+                agent_protocol::ProjectKey {
+                    project_id: project_id.clone(),
+                },
+            )
+            .await
+            .is_ok()
+    })
+    .await;
     server.close().await;
 }

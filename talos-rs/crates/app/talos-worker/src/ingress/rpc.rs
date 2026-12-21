@@ -55,6 +55,7 @@ impl Lease {
 pub struct AgentHarnessRpcAdapter {
     execution: WorkerExecution,
     resource_binder: Option<AgentInvocationResourceBinder>,
+    connection_end: CancellationToken,
 }
 impl AgentHarnessRpcAdapter {
     pub(crate) fn observe_automation_lease(
@@ -72,11 +73,16 @@ impl AgentHarnessRpcAdapter {
         Self {
             execution,
             resource_binder: None,
+            connection_end: CancellationToken::new(),
         }
     }
     #[cfg(test)]
     pub(crate) fn execution(&self) -> &WorkerExecution {
         &self.execution
+    }
+    pub(crate) fn on_connection(mut self, end: CancellationToken) -> Self {
+        self.connection_end = end;
+        self
     }
     pub fn clear_registration(&self) {
         self.execution.clear_registration();

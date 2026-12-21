@@ -6,6 +6,7 @@ use agent_protocol::{
     WorkerPluginUpdate,
 };
 pub(super) use managed_files::Uploads;
+pub(crate) use managed_files::UPLOAD_END;
 use talos_types::*;
 
 macro_rules! store_method {
@@ -137,7 +138,7 @@ impl WorkerEnvironment for Manager {
         Box::pin(async move {
             let actor = actor(&context)?;
             let files = self.files()?;
-            self.uploads.begin(files.clone(), actor, params)
+            self.uploads.begin(files.clone(), actor, params).await
         })
     }
     fn write_file_chunk(

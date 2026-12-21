@@ -6,6 +6,7 @@ use std::{fs, net::SocketAddr};
 use agent_client::{AgentExecutionConnection, RemoteAgentClient};
 use agent_pb as pb;
 use agent_protocol::{error_pb, node_pb, Deployment, NodeAuth};
+use axum_ws::extract::ConnectInfo;
 use talos_auth::AuthService;
 use talos_config::AgentNodeControlConfig;
 use talos_coordinator::CoordinatorImpl;
@@ -127,7 +128,7 @@ impl NodeRpcServer {
         let signal = handle.clone();
         let server = axum_server::bind_rustls(self.bind_address, tls)
             .handle(handle)
-            .serve(router.into_make_service());
+            .serve(router.into_make_service_with_connect_info::<ConnectionEnd>());
         tokio::pin!(server);
         tokio::select! {
             result = &mut server => result,
@@ -155,10 +156,31 @@ fn node_control_router(
         .merge(websocket)
 }
 
+// The service and its requests share this guard. Uploads keep only the token.
+#[derive(Clone)]
+struct ConnectionEnd {
+    token: CancellationToken,
+    _guard: Arc<tokio_util::sync::DropGuard>,
+}
+
+impl axum_ws::extract::connect_info::Connected<SocketAddr> for ConnectionEnd {
+    fn connect_info(_: SocketAddr) -> Self {
+        let token = CancellationToken::new();
+        Self {
+            token: token.clone(),
+            _guard: Arc::new(token.drop_guard()),
+        }
+    }
+}
+
 async fn honor_grpc_timeout(
-    request: axum_ws::extract::Request,
+    mut request: axum_ws::extract::Request,
     next: axum_ws::middleware::Next,
 ) -> axum_ws::response::Response {
+    if let Some(ConnectInfo(end)) = request.extensions().get::<ConnectInfo<ConnectionEnd>>() {
+        let token = end.token.clone();
+        request.extensions_mut().insert(token);
+    }
     match grpc_timeout(request.headers()) {
         Some(deadline) => match tokio::time::timeout(deadline, next.run(request)).await {
             Ok(response) => response,

@@ -27,13 +27,21 @@ macro_rules! submit_params {
     };
 }
 macro_rules! submit_dispatch {
-    (@call $env:ident, $method:ident, $context:ident, $arg:ident, $ty:ty) => {
+    (@call $env:ident, begin_file_upload, $context:ident, $arg:ident, $lease:ident, $end:ident, $ty:ty) => {{
+        use futures_util::FutureExt;
+        let lease = $lease.clone();
+        let ended = async move {
+            tokio::select! { _ = lease.ended() => (), _ = $end.cancelled() => () }
+        };
+        crate::manager::UPLOAD_END.scope(ended.boxed().shared(), $env.begin_file_upload($context, $arg))
+    }};
+    (@call $env:ident, $method:ident, $context:ident, $arg:ident, $lease:ident, $end:ident, $ty:ty) => {
         $env.$method($context, $arg)
     };
-    (@call $env:ident, $method:ident, $context:ident, $arg:ident,) => {
+    (@call $env:ident, $method:ident, $context:ident, $arg:ident, $lease:ident, $end:ident,) => {
         $env.$method($context)
     };
-    (($adapter:ident, $payload:ident, $environment:ident, $context:ident, $lease:ident)
+    (($adapter:ident, $payload:ident, $environment:ident, $context:ident, $lease:ident, $end:ident)
         $(($group:ident, $cmd:ident, $cmd_mod:ident, $reply:ident, $reply_mod:ident) [
             $(($method:ident, $($params:ty)?, $result:ty, $command:ident, $response:ident,
                $enc:expr, $dec:expr, $er:expr, $dr:expr, $boxed:ident, $command_box:ident, ($reserve:expr)))*
@@ -45,7 +53,7 @@ macro_rules! submit_dispatch {
                     let params = ($dec)(Some(submit_params!($command_box, params)))?;
                     let value = $adapter.invoke_environment(
                         &$lease, ($reserve)(&params),
-                        || submit_dispatch!(@call $environment, $method, $context, params, $($params)?)
+                        || submit_dispatch!(@call $environment, $method, $context, params, $lease, $end, $($params)?)
                     ).await?;
                     pb::$reply_mod::Reply::$response(($er)(value)?.into())
                 })*
@@ -61,23 +69,41 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
         &self,
         request: Request<pb::TalosRequest>,
     ) -> Result<Response<pb::TalosResponse>, Status> {
+        let end = request
+            .extensions()
+            .get::<CancellationToken>()
+            .unwrap_or(&self.connection_end)
+            .clone();
         let request = request.into_inner();
         let result: TalosResult<pb::talos_response::Result> = async {
             let (lease, context, environment) = self.environment_context(request.header)?;
             let payload = request.payload.ok_or_else(wire::invalid)?;
             if let Some(owner) = lease.account() {
-                match &payload {
-                    pb::talos_request::Payload::Files(_) if owner != context.user_id => {
-                        return Err(TalosError::authorization_denied());
-                    }
-                    pb::talos_request::Payload::Environment(command) => {
-                        if let Some(pb::environment_command::Command::ImportHandoff(batch)) =
-                            command.command.as_ref()
-                        {
-                            validate_remote_handoff(owner, &context.user_id, batch)?;
-                        }
-                    }
-                    _ => {}
+                use pb::environment_command::Command;
+                let command = match &payload {
+                    pb::talos_request::Payload::Environment(env) => env.command.as_ref(),
+                    _ => None,
+                };
+                // Claimed local Sessions keep their original filesystem namespace.
+                // Only these operations pass that namespace in place of the actor.
+                let claimed = matches!(context.user_id.as_str(), "anonymous" | "embedded")
+                    && matches!(
+                        command,
+                        Some(
+                            Command::WorkspaceInfo(_)
+                                | Command::SessionDisplay(_)
+                                | Command::SessionActivity(_)
+                                | Command::SessionTimeline(_)
+                                | Command::ListSessionDisplays(_)
+                                | Command::CommandReplay(_)
+                                | Command::PreviewResource(_)
+                        )
+                    );
+                if owner != context.user_id && !claimed {
+                    return Err(TalosError::authorization_denied());
+                }
+                if let Some(Command::ImportHandoff(batch)) = command {
+                    validate_remote_handoff(owner, &context.user_id, batch)?;
                 }
             }
             let execution = &self.execution;
@@ -87,7 +113,8 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
                 payload,
                 environment,
                 context,
-                lease
+                lease,
+                end
             )
         }
         .await;
@@ -115,6 +142,12 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
         let (lease, context, environment) = self
             .environment_context(request.header)
             .map_err(status_from_error)?;
+        if lease
+            .account()
+            .is_some_and(|owner| owner != context.user_id)
+        {
+            return Err(status_from_error(TalosError::authorization_denied()));
+        }
         let params = worktree_wire::decode_worktree_request(
             request
                 .params
