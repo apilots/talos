@@ -6,6 +6,7 @@ use talos_types::{AgentProviderKind, AgentRef};
 #[tokio::test]
 async fn personal_conversation_identity_uses_exact_durable_binding_after_retirement() {
     let sessions = store().await;
+    sessions.storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
     let catalog = StorageAgentMetadataStore::new(sessions.storage.clone());
     let target = AgentRef {
         node_id: "embedded".into(),
@@ -67,6 +68,7 @@ async fn personal_conversation_identity_uses_exact_durable_binding_after_retirem
 #[tokio::test]
 async fn custom_static_route_keeps_ordinary_session_identity() {
     let sessions = store().await;
+    sessions.storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
     let catalog = StorageAgentMetadataStore::new(sessions.storage.clone());
     let session = record("ordinary-session", "user-1", None, None);
     catalog

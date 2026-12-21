@@ -1,4 +1,5 @@
 use super::*;
+use talos_storage::Storage;
 
 #[tokio::test]
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
@@ -18,6 +19,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         .await
         .unwrap();
     let original = store.get_session_record(session_id).await.unwrap().unwrap();
+    storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
     talos_store::personal_agent::StorageAgentMetadataStore::new(storage)
         .observe(
             &original.execution_node_id,

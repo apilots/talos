@@ -1,5 +1,6 @@
 use super::*;
 use agent_protocol::AgentDefinitionObservation;
+use talos_storage::Storage;
 use talos_store::personal_agent::StorageAgentMetadataStore;
 use talos_types::{AgentProviderKind, AgentRef};
 
@@ -23,6 +24,7 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
         .get("agentId")
         .is_none());
 
+    storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,created_at,updated_at) VALUES('embedded','Embedded','embedded',0,0)", &[]).await.unwrap();
     let catalog = StorageAgentMetadataStore::new(storage);
     let target = AgentRef {
         node_id: session.execution_node_id.clone(),

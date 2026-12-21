@@ -55,11 +55,13 @@ async fn mapped_timeline_is_transferred_only_to_its_bound_worker() {
 
     run_migrations(pool, &test_migrations_dir()).await.unwrap();
     let generation: i64 =
-        sqlx::query_scalar("SELECT history_generation FROM sessions WHERE session_key='s'")
+        sqlx::query_scalar("SELECT json_extract(payload,'$.generation') FROM pending_handoffs WHERE resource='s' AND kind='execution_authority'")
             .fetch_one(pool)
             .await
             .unwrap();
     assert_eq!(generation, 7);
+    let server_generation_columns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name IN ('history_generation','fork_copied_through','delivered_offset')").fetch_one(pool).await.unwrap();
+    assert_eq!(server_generation_columns, 0);
     let retired: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('session_transfers','legacy_project_details','legacy_agent_details','session_loops','session_goals')").fetch_one(pool).await.unwrap();
     assert_eq!(retired, 0);
     let details: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('legacy_title','legacy_pinned','conf_json','environment_json','usage_json','message_count','latest_turn_seq','current_directory','child_tree_imported')").fetch_one(pool).await.unwrap();

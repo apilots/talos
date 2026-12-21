@@ -359,9 +359,16 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
         .execute(&pool)
         .await
         .unwrap();
-    let remaining: Vec<String> = sqlx::query_scalar("SELECT node FROM pending_handoffs")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert_eq!(remaining, ["online"]);
+    let remaining: Vec<(String, String)> =
+        sqlx::query_as("SELECT node,kind FROM pending_handoffs ORDER BY node,kind")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        remaining,
+        [
+            ("online".into(), "execution_authority".into()),
+            ("online".into(), "session".into()),
+        ]
+    );
 }
