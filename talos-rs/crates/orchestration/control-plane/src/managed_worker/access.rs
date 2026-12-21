@@ -80,14 +80,29 @@ impl AgentNodeService {
         if self.store.managed_worker_by_node(node_id).await?.is_none() {
             return Ok(None);
         }
+        self.acquire_running(ManagedCaller::Dispatch(owner), node_id)
+            .await
+    }
+
+    async fn acquire_running(
+        &self,
+        caller: ManagedCaller<'_>,
+        node_id: &str,
+    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
         let admission = self.admission.for_node(node_id).read_owned().await;
         let current = self
             .store
             .managed_worker_by_node(node_id)
             .await?
             .ok_or_else(not_found)?;
-        ManagedCaller::Dispatch(owner).authorize(self.managed_runtime()?)?;
-        ensure_owner(&current, owner)?;
+        caller.authorize(self.managed_runtime()?)?;
+        ensure_owner(&current, caller.owner())?;
+        if matches!(caller, ManagedCaller::Request(_)) && current.desired == Desired::IdleSleep {
+            return Err(TalosError::new(
+                ErrorCode::RetrySourceMismatch,
+                "Open the Session to verify the original failed message before retrying.",
+            ));
+        }
         if current.desired != Desired::Running
             || current.step != Step::Stable
             || !self.managed_node_is_available(node_id).await?
@@ -200,4 +215,59 @@ impl AgentNodeService {
             .await?;
         Ok(Some(admission))
     }
+}
+
+// The client carries this grant. Neither a terminal event nor a message index
+// is retained by the control plane. Credential rotation invalidates old grants.
+impl AgentNodeService {
+    async fn retry_key(&self, node: &str) -> TalosResult<ring::hmac::Key> {
+        let key = self
+            .store
+            .get(node)
+            .await?
+            .and_then(|n| n.credential_hash)
+            .ok_or_else(unavailable)?;
+        Ok(ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &key))
+    }
+
+    pub async fn retry_wake_token(
+        &self,
+        node: &str,
+        session: &str,
+        generation: u64,
+        message: &str,
+    ) -> TalosResult<String> {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let key = self.retry_key(node).await?;
+        let tag = ring::hmac::sign(&key, &retry_scope(session, generation, message));
+        Ok(URL_SAFE_NO_PAD.encode(tag.as_ref()))
+    }
+
+    pub async fn acquire_retry_worker(
+        &self,
+        actor: &Actor,
+        node: &str,
+        session: &str,
+        generation: u64,
+        message: &str,
+        token: Option<&str>,
+    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        ensure_managed_worker_access(actor)?;
+        if let Some(tag) = token
+            .filter(|t| t.len() == 43)
+            .and_then(|t| URL_SAFE_NO_PAD.decode(t).ok())
+        {
+            let key = self.retry_key(node).await?;
+            if ring::hmac::verify(&key, &retry_scope(session, generation, message), &tag).is_ok() {
+                return self.acquire_managed_worker(actor, node).await;
+            }
+        }
+        self.acquire_running(ManagedCaller::Request(actor), node)
+            .await
+    }
+}
+
+fn retry_scope(session: &str, generation: u64, message: &str) -> Vec<u8> {
+    serde_json::to_vec(&("talos.retry.v1", session, generation, message)).expect("string tuple")
 }

@@ -137,3 +137,54 @@ impl TimelineSubscriptionService {
         })
     }
 }
+
+#[cfg(feature = "control-plane")]
+impl super::TimelineEventService {
+    /// Resolve the canonical first user message even on a resumed stream.
+    pub(super) async fn retry_wake_token(
+        &self,
+        identity: &talos_agent_api::AgentTurnRef,
+    ) -> TalosResult<Option<String>> {
+        use talos_agent_api::{AgentEventPayload, AgentMessageRole};
+        let Some(sessions) = &self.sessions else {
+            return Ok(None);
+        };
+        let Some(nodes) = sessions
+            .managed_nodes
+            .as_ref()
+            .filter(|n| n.managed_worker_enabled())
+        else {
+            return Ok(None);
+        };
+        let id = &identity.session_id;
+        let Some(record) = sessions.load_binding(id).await? else {
+            return Ok(None);
+        };
+        let node = &record.execution_node_id;
+        if !nodes.is_managed_worker_node(node).await? {
+            return Ok(None);
+        }
+        let (coordinator, scope) = self.history_source(id).await?;
+        let mut source = None;
+        self.scan_history((coordinator.as_ref(), &scope), identity, 1, |fact| {
+            if &fact.event.identity != identity {
+                return Ok(true);
+            }
+            if let AgentEventPayload::MessageCompleted(message) = fact.event.payload {
+                if message.role == AgentMessageRole::User {
+                    source = Some((fact.cursor.generation, message.message_id));
+                }
+            }
+            Ok(source.is_some())
+        })
+        .await?;
+        let Some((generation, message)) = source else {
+            return Ok(None);
+        };
+        nodes
+            .server()?
+            .retry_wake_token(node, id, generation, &message)
+            .await
+            .map(Some)
+    }
+}

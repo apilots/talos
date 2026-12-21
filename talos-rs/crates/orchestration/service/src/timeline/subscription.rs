@@ -436,6 +436,21 @@ async fn send_record(
         .event
         .agent_event()
         .is_some_and(|agent| agent.payload.is_terminal());
+    #[cfg(feature = "control-plane")]
+    let record = {
+        let mut record = record;
+        if let Some(event) = record
+            .event
+            .agent_event()
+            .filter(|e| matches!(e.payload, talos_agent_api::AgentEventPayload::TurnFailed(_)))
+        {
+            match subscriptions.inner.retry_wake_token(&event.identity).await {
+                Ok(token) => record.retry_wake_token = token,
+                Err(error) => talos_logging::report_error(&error),
+            }
+        }
+        record
+    };
     let cleanup_notice = cleanup_error(&record.event).is_some();
     if tx
         .send(TimelineSubscriptionMessage::Event(Box::new(record)))

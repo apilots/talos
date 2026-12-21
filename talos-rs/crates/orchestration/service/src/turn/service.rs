@@ -501,15 +501,35 @@ impl TurnService {
             StartTurnReservation::Ready(prepared) => prepared,
             StartTurnReservation::Completed(response) => return Ok(response),
         };
-        if let Some(nodes) = self.nodes.as_ref().filter(|_| !wake_wait.is_zero()) {
-            if let Err(error) = nodes
-                .acquire_managed_worker(actor, &session.execution_node_id)
-                .await
-            {
-                self.release_start_turn(prepared).await;
-                return Err(error);
+        let admission = async {
+            let sessions = &self.execution.sessions;
+            sessions.ensure_execution_supported(&session.id).await?;
+            sessions.ensure_session_source(&session).await?;
+            #[cfg(feature = "control-plane")]
+            if let Some(nodes) = self.nodes.as_ref().filter(|_| !wake_wait.is_zero()) {
+                let generation = sessions.product_history_generation(&session.id).await?;
+                return nodes
+                    .server()?
+                    .acquire_retry_worker(
+                        actor,
+                        &session.execution_node_id,
+                        &session.id,
+                        generation,
+                        &request.retry_of_message_id,
+                        request.retry_wake_token.as_deref(),
+                    )
+                    .await;
             }
+            let _ = (actor, &request.retry_wake_token);
+            Ok::<Option<tokio::sync::OwnedRwLockReadGuard<()>>, TalosError>(None)
         }
+        .await;
+        // submit_turn takes the same node gate in its detached admission task.
+        if let Err(error) = admission {
+            self.release_start_turn(prepared).await;
+            return Err(error);
+        }
+        drop(admission);
         self.submit_turn(
             session,
             TurnSubmission {

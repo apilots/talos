@@ -635,3 +635,43 @@ async fn manual_stop_accepts_confirmed_sleep_but_not_a_lost_running_route() {
         }
     }
 }
+
+#[tokio::test]
+async fn retry_wake_is_bound_to_the_session_generation_and_initial_message() {
+    let (service, record) = managed_service_with_runtime().await;
+    let actor = Actor::regular("owner").with_user_type(UserType::Max);
+    let node = &record.node_id;
+    service
+        .store
+        .rotate_credential(RotateCredentialParams {
+            node_id: node.clone(),
+            hash: hash_token("managed-test-credential"),
+            expires_at: now() + 3600,
+            now_at: now(),
+        })
+        .await
+        .unwrap();
+    let grant = service
+        .retry_wake_token(node, "session", 1, "failed")
+        .await
+        .unwrap();
+    for (id, generation, source) in [
+        ("other", 1, "failed"),
+        ("session", 2, "failed"),
+        ("session", 1, "completed"),
+    ] {
+        let error = service
+            .acquire_retry_worker(&actor, node, id, generation, source, Some(&grant))
+            .await
+            .unwrap_err();
+        assert!(error.is_code(ErrorCode::RetrySourceMismatch));
+    }
+    let saved = service
+        .store
+        .managed_worker("owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.generation, record.generation);
+    assert!(saved.desired == Desired::IdleSleep);
+}

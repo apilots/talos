@@ -38,7 +38,7 @@ pub(crate) struct SessionService {
     pub(crate) coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     embedded_admin_auth: Option<Arc<dyn talos_auth::AuthService>>,
-    managed_nodes: Option<crate::ProductNodeAccess>,
+    pub(crate) managed_nodes: Option<crate::ProductNodeAccess>,
 }
 
 impl SessionService {

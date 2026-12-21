@@ -694,6 +694,7 @@ impl TalosService {
             actor,
             &session_id,
             TurnRetryParams {
+                retry_wake_token: request.retry_wake_token,
                 input: request.input,
                 client_message_id: request.client_message_id,
                 retry_of_message_id: request.retry_of_message_id,
