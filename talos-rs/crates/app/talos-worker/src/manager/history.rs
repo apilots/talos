@@ -23,22 +23,10 @@ impl Manager {
                 "Worker history requires a complete Session identity.",
             ));
         }
-        let Some(saved) = self
+        Ok(self
             .execution_store()?
-            .session_scope(&requested.session_id)
+            .saved_session(&requested)
             .await?
-        else {
-            return Ok(requested);
-        };
-        if saved.agent_id != requested.agent_id
-            || saved.workspace.user_id != requested.workspace.user_id
-            || saved.workspace.workspace_id != requested.workspace.workspace_id
-        {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Worker history Session binding does not match the authorized scope.",
-            ));
-        }
-        Ok(saved)
+            .unwrap_or(requested))
     }
 }

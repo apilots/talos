@@ -44,7 +44,7 @@ pub struct TalosWorker {
     config_service: crate::config::ConfigService,
     background_tasks: Arc<talos_guard_task::GuardTasks>,
     pub(crate) execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
-    worktrees: Arc<crate::workspace::WorkerWorktreeService>,
+    pub(crate) worktrees: Arc<crate::workspace::WorkerWorktreeService>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
 }

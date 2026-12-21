@@ -123,7 +123,7 @@ impl crate::TalosWorker {
         let manager = self.build_manager(Some(execution.session_owner()));
         let execution = execution
             .with_environment(Arc::new(manager))
-            .with_router(self.router.clone())
+            .with_runtime_routes(self.router.clone(), self.worktrees.clone())
             .with_execution_store(self.execution_store.clone());
         let auth = NodeAuth {
             node_id: node_id.into(),

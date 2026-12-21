@@ -26,8 +26,13 @@ impl AgentHarnessRpcAdapter {
         operation: SessionMaintenance,
     ) -> Result<Response<pb::EmptyResponse>, Status> {
         let request = request.into_inner();
-        let (_, params, peer) = self
+        let (auth, params, peer) = self
             .coordinator_session(request.auth, request.params, request.caller.as_ref())
+            .map_err(status_from_error)?;
+        let lease = self.execution.authorize(&auth).map_err(status_from_error)?;
+        self.execution
+            .session_gate
+            .check_owner(&params, lease.account())
             .map_err(status_from_error)?;
         let expected_history_cursor = agent_protocol::execution_state_pb::decode_history_cursor(
             request.expected_history_cursor.ok_or_else(|| {

@@ -49,19 +49,7 @@ impl<P: AgentProvider> Harness<P> {
         &self,
         session: &AgentSessionContext,
     ) -> AgentResult<Option<AgentSessionContext>> {
-        let saved = self
-            .inner
-            .execution_store
-            .session_scope(&session.session_id)
-            .await?;
-        if saved.as_ref().is_some_and(|saved| {
-            saved.agent_id != session.agent_id
-                || saved.workspace.workspace_id != session.workspace.workspace_id
-                || saved.workspace.user_id != session.workspace.user_id
-        }) {
-            return Err(talos_error::TalosError::authorization_denied());
-        }
-        Ok(saved)
+        self.inner.execution_store.saved_session(session).await
     }
 
     pub(super) async fn maintenance_scope(

@@ -118,6 +118,22 @@ impl WorkerExecutionStore {
         }
     }
 
+    /// Resolve the canonical binding without needing the Agent definition.
+    pub async fn saved_session(
+        &self,
+        session: &AgentSessionContext,
+    ) -> TalosResult<Option<AgentSessionContext>> {
+        let saved = self.session_scope(&session.session_id).await?;
+        if saved.as_ref().is_some_and(|saved| {
+            saved.agent_id != session.agent_id
+                || saved.workspace.workspace_id != session.workspace.workspace_id
+                || saved.workspace.user_id != session.workspace.user_id
+        }) {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(saved)
+    }
+
     async fn binding(
         tx: &mut Transaction<'_, Sqlite>,
         session: &AgentSessionContext,

@@ -126,6 +126,7 @@ pub struct WorkerExecution {
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
     managed_desktop_admission: Option<ManagedDesktopAdmission>,
     config: Arc<std::sync::RwLock<Config>>,
+    worktrees: Option<Arc<crate::workspace::WorkerWorktreeService>>,
     router: talos_agent::AgentRouter,
     lease: Arc<Mutex<Option<Lease>>>,
     blocked_registration: Arc<Mutex<Option<[u8; 32]>>>,
@@ -181,7 +182,7 @@ impl WorkerExecution {
         children: &[agent_protocol::ChildSession],
     ) -> TalosResult<(Arc<talos_agent_store::WorkerExecutionStore>, Option<String>)> {
         let lease = self.authorize(auth)?;
-        self.harness(&root.agent_id)?;
+
         self.session_gate.check_owner(root, lease.account())?;
         for child in children {
             let session = agent_protocol::AgentSessionContext {
@@ -311,7 +312,11 @@ impl WorkerExecution {
         {
             return Err(unauthenticated());
         }
-        self.check_management_agent(&agent_id)?;
+        // The local adapter also serves historical Sessions after Agent removal.
+        // Operations requiring a live Agent resolve its Harness at dispatch.
+        if self.management_agents.is_some() || self.execution_store.is_none() {
+            self.check_management_agent(&agent_id)?;
+        }
         Ok(Arc::new(execution_state::LocalAgentHarness {
             host: self.clone(),
             bind,
@@ -360,6 +365,7 @@ impl WorkerExecution {
             ),
             node_id,
             execution_store: None,
+            worktrees: None,
             environment: None,
             registration_revoked: None,
             managed_desktop_admission: None,
@@ -521,7 +527,12 @@ impl WorkerExecution {
 
     /// Share the Worker-owned route publication with every ingress.
     #[must_use]
-    pub(crate) fn with_router(mut self, router: talos_agent::AgentRouter) -> Self {
+    pub(crate) fn with_runtime_routes(
+        mut self,
+        router: talos_agent::AgentRouter,
+        worktrees: Arc<crate::workspace::WorkerWorktreeService>,
+    ) -> Self {
+        self.worktrees = Some(worktrees);
         self.router = router;
         self
     }

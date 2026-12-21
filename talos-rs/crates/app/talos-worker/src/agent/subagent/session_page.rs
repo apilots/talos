@@ -17,6 +17,7 @@ impl WorkerExecution {
         children: Vec<ChildSession>,
         register_child: bool,
     ) -> TalosResult<()> {
+        self.harness(&root.agent_id)?;
         let (store, account) = self.subagent_store(auth, &root, &children)?;
         store
             .import_subagents(&root, account.as_deref(), children, register_child)
@@ -28,6 +29,7 @@ impl WorkerExecution {
         root: AgentSessionContext,
         child: SubagentRef,
     ) -> TalosResult<()> {
+        self.harness(&root.agent_id)?;
         let (store, account) = self.subagent_store(auth, &root, &[])?;
         store.check_tree_owner(&root, account.as_deref()).await?;
         store.discard_subagent(&root, &child).await

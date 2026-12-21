@@ -143,3 +143,181 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
     runtime.shutdown().await.unwrap();
     std::fs::remove_dir_all(workspace).unwrap();
 }
+
+#[tokio::test]
+async fn deleted_personal_agent_keeps_history_until_owner_deletes_the_session() {
+    use talos_service::Actor;
+    use talos_store::session::SessionStore;
+    use talos_types::*;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let model = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(|| async {
+            (
+                [("content-type", "text/event-stream")],
+                concat!(
+                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Reviewed.\"}}]}\n\n",
+                    "data: {\"id\":\"reply\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n",
+                ),
+            )
+        }),
+    );
+    let upstream = tokio::spawn(async move { axum::serve(listener, model).await.unwrap() });
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "deleted-agent-history");
+    config.gateway.auth = false;
+    config.storage.connection_string = ":memory:".into();
+    config.agent.kernel.plugins.sources.clear();
+    config.agent.kernel.plugins.roots.clear();
+    config.llm = serde_json::from_value(serde_json::json!({
+        "provider":"local-test","model":"review","custom_providers":{
+            "local-test":{"name":"Local test","protocol":"chat","base_url":endpoint,"models":[{"id":"review"}]}
+        }
+    })).unwrap();
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    persist_fixture_config(&config);
+    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
+        .await
+        .unwrap();
+    let actor = Actor::auth_disabled();
+    let target = AgentRef {
+        node_id: "embedded".into(),
+        agent_id: "reviewer".into(),
+    };
+    let created = runtime
+        .service
+        .create_agent(
+            &actor,
+            AgentCreateRequest {
+                agent_ref: target.clone(),
+                name: "Reviewer".into(),
+                enabled: true,
+                description: String::new(),
+                provider_kind: AgentProviderKind::Kernel,
+                avatar: AgentAvatar::Preset {
+                    shape: AgentAvatarShape::Orbit,
+                    color: AgentAvatarColor::Ink,
+                },
+                model_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    let session_id = created.summary.conversation_session_id.as_deref().unwrap();
+    runtime
+        .gateway
+        .start_turn(
+            &actor,
+            talos_types::talos::SessionSource::http(),
+            StartTurnRequest {
+                agent_id: Some(target.agent_id.clone()),
+                node_id: Some(target.node_id.clone()),
+                session_id: session_id.into(),
+                input: AgentUserInput {
+                    content: vec![AgentUserContent::Text {
+                        text: "Review this.".into(),
+                    }],
+                },
+                git_placement: None,
+                model_selection: None,
+                user_permission_mode: Some(UserPermissionMode::FullAccess),
+                project_id: None,
+                current_directory: None,
+                client_request_id: Some("review-request".into()),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let journal = runtime.worker.as_ref().unwrap().execution_store();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let terminal = journal.terminal_events(session_id, None, 1).await.unwrap();
+            if let Some((_, event)) = terminal.first() {
+                assert!(
+                    matches!(
+                        event.payload,
+                        talos_agent_api::AgentEventPayload::TurnCompleted(_)
+                    ),
+                    "{event:?}"
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Worker did not finish the personal Agent turn");
+    let scope = journal.session_scope(session_id).await.unwrap().unwrap();
+    assert_eq!(scope.agent_id, target.agent_id);
+    let history = || {
+        runtime.service.recover_timeline(
+            &actor,
+            RecoverTimelineRequest {
+                session_id: session_id.into(),
+                after_event_id: None,
+                replay_limit: Some(100),
+            },
+        )
+    };
+    let before = history().await.unwrap().replay.events;
+    assert!(!before.is_empty());
+    runtime
+        .service
+        .delete_agent(
+            &actor,
+            AgentDeleteRequest {
+                agent_ref: target,
+                expected_definition_revision: created.definition.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(runtime
+        .service
+        .delete_session(&Actor::regular("another-user"), session_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert_eq!(history().await.unwrap().replay.events, before);
+    assert!(!journal.is_retired(session_id).await.unwrap());
+    assert!(runtime
+        .service
+        .delete_session(&actor, session_id)
+        .await
+        .unwrap());
+    assert!(runtime
+        .host
+        .stores
+        .sessions
+        .get_session_record(session_id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(journal.is_retired(session_id).await.unwrap());
+    assert!(journal
+        .read_events(agent_protocol::AgentSessionEventsParams {
+            session: scope,
+            after_cursor: None,
+            limit: 100,
+        })
+        .await
+        .unwrap()
+        .events
+        .is_empty());
+    assert!(runtime
+        .service
+        .delete_session(&actor, session_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    upstream.abort();
+    runtime.shutdown().await.unwrap();
+    runtime.shutdown_host().await.unwrap();
+    runtime.auth_service.shutdown().await;
+    drop(runtime);
+    std::fs::remove_dir_all(workspace).unwrap();
+}

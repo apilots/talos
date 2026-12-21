@@ -134,11 +134,30 @@ impl WorkerExecution {
                 }
             }
         }
-        let harness = self.harness(&session.agent_id)?;
-        let result = match operation {
-            SessionMaintenance::Clear => harness.clear_session(session.clone(), expected).await,
-            SessionMaintenance::Retire => harness.retire_session(session.clone(), expected).await,
-            SessionMaintenance::Close => return Ok(harness.close_session(session, expected).await),
+        let result = match (&operation, self.harness(&session.agent_id)) {
+            (SessionMaintenance::Clear, Ok(harness)) => {
+                harness.clear_session(session.clone(), expected).await
+            }
+            (SessionMaintenance::Close, Ok(harness)) => {
+                return Ok(harness.close_session(session, expected).await)
+            }
+            (SessionMaintenance::Retire, Ok(harness)) => {
+                harness.retire_session(session.clone(), expected).await
+            }
+            // Definition deletion shuts down the provider. Its journal, child
+            // tree and worktree bindings still belong to this Worker.
+            (SessionMaintenance::Retire, Err(error))
+                if error.is_code(ErrorCode::ResourceNotFound) =>
+            {
+                let (Some(store), Some(worktrees)) = (&self.execution_store, &self.worktrees)
+                else {
+                    return Err(error);
+                };
+                let _workspace = worktrees.execution_guard().await?;
+                let saved = store.saved_session(&session).await?;
+                store.retire(saved.as_ref().unwrap_or(&session)).await
+            }
+            (_, Err(error)) => return Err(error),
         };
         Ok(match result {
             Ok(()) => {
@@ -147,7 +166,7 @@ impl WorkerExecution {
                 } else if let Some(policy) = self.automation.get() {
                     policy.forget_session_dispatch(&session.session_id);
                 }
-                self.finish_clear(&session, &harness).await
+                self.finish_clear(&session).await
             }
             Err(error) => Err(error),
         })
@@ -179,15 +198,8 @@ impl WorkerExecution {
         harness.fork_session_history(params).await
     }
 
-    async fn finish_clear(
-        &self,
-        session: &agent_protocol::AgentSessionContext,
-        harness: &Arc<dyn AgentHarness>,
-    ) -> TalosResult<()> {
-        if let Some(state) = harness
-            .read_session_execution_state(session.clone())
-            .await?
-        {
+    async fn finish_clear(&self, session: &agent_protocol::AgentSessionContext) -> TalosResult<()> {
+        if let Some(state) = self.history_state(session.clone()).await? {
             self.session_gate
                 .reset_cursor(session, state.history_cursor)?;
         }
@@ -211,13 +223,12 @@ impl LocalAgentHarness {
         operation: SessionMaintenance,
     ) -> agent_protocol::AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
+            let session = match operation {
+                SessionMaintenance::Retire => self.management_session(session)?,
+                _ => self.session(session)?,
+            };
             self.host
-                .maintain_session(
-                    self.session(session)?,
-                    expected,
-                    &self.coordinator_id,
-                    operation,
-                )
+                .maintain_session(session, expected, &self.coordinator_id, operation)
                 .await?
         })
     }
@@ -272,7 +283,7 @@ impl AgentHarness for LocalAgentHarness {
     ) -> agent_protocol::AgentFuture<'_, TalosResult<agent_protocol::ChildPage>> {
         Box::pin(async move {
             self.host
-                .session_subagents(&self.auth, self.session(root)?, page)
+                .session_subagents(&self.auth, self.management_session(root)?, page)
                 .await
         })
     }
