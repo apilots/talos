@@ -5,7 +5,7 @@ use talos_auth::{AuthService, UserService};
 use talos_coordinator::AgentCoordinator;
 use talos_error::TalosError;
 use talos_store::project::ProjectStore;
-use talos_store::session::{AgentExecutionStore, SessionRecord, SessionStore};
+use talos_store::session::{SessionRecord, SessionStore};
 use talos_types::{
     MessageQueue, MessageQueueAddRequest, MessageQueueDeleteRequest, MessageQueueListRequest,
     MessageQueueReorderRequest, MessageQueueStartRequest, MessageQueueUpdateRequest,
@@ -97,7 +97,6 @@ pub struct TalosService {
     sessions: Arc<SessionService>,
     pub account: AccountService,
     pub nodes: crate::ProductNodeAccess,
-    profile_timezone: String,
     turns: Arc<TurnService>,
     pub events: TimelineSubscriptionService,
     #[cfg(test)]
@@ -145,7 +144,6 @@ impl TalosService {
         coordinator: Arc<dyn AgentCoordinator>,
         nodes: impl Into<crate::ProductNodeAccess>,
         session_store: Arc<dyn SessionStore>,
-        agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
@@ -156,7 +154,6 @@ impl TalosService {
             coordinator,
             nodes,
             session_store,
-            agent_execution_store,
             project_store,
             event_service,
             base_config,
@@ -170,7 +167,6 @@ impl TalosService {
         coordinator: Arc<dyn AgentCoordinator>,
         nodes: impl Into<crate::ProductNodeAccess>,
         session_store: Arc<dyn SessionStore>,
-        agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
@@ -198,7 +194,6 @@ impl TalosService {
         let turns = TurnService::new(
             crate::turn::AgentExecutionDriver::new(
                 coordinator.clone(),
-                agent_execution_store.clone(),
                 event_service.clone(),
                 sessions.clone(),
             ),
@@ -243,7 +238,6 @@ impl TalosService {
                 base_config.cloud.api_base_url.clone(),
             ),
             turns,
-            profile_timezone: base_config.agent.kernel.timezone.clone(),
             events: TimelineSubscriptionService::new(event_service.clone()),
             #[cfg(test)]
             message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
@@ -332,9 +326,7 @@ impl TalosService {
                     username: actor.username.clone(),
                     workspace_id: None,
                 },
-                agent_protocol::WorkerProfileRequest {
-                    timezone: self.profile_timezone.clone(),
-                },
+                agent_protocol::WorkerProfileRequest {},
             )
             .await?;
         serde_json::from_str(&response.profile_json)

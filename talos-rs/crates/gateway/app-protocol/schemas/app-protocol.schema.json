@@ -15277,6 +15277,14 @@
     },
     "ProfileReadRequest": {
       "description": "Requests the authenticated user's Profile usage summary.",
+      "properties": {
+        "nodeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ProfileReadResponse": {

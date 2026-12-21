@@ -6346,6 +6346,7 @@ name = "talos-agent-store"
 version = "0.1.24-SNAPSHOT"
 dependencies = [
  "agent-protocol",
+ "async-trait",
  "chrono",
  "chrono-tz",
  "prost",

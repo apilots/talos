@@ -7,18 +7,22 @@ impl WorkerExecutionStore {
     pub async fn read_profile(
         &self,
         user: &str,
-        request: agent_protocol::WorkerProfileRequest,
+        _request: agent_protocol::WorkerProfileRequest,
     ) -> TalosResult<agent_protocol::WorkerProfileResponse> {
-        self.read_profile_at(user, request, Utc::now()).await
+        self.read_profile_at(user, Utc::now()).await
     }
 
     async fn read_profile_at(
         &self,
         user: &str,
-        request: agent_protocol::WorkerProfileRequest,
         now: chrono::DateTime<Utc>,
     ) -> TalosResult<agent_protocol::WorkerProfileResponse> {
-        let timezone = request.timezone.parse::<chrono_tz::Tz>().map_err(|error| {
+        let timezone_name = self
+            .profile_timezone
+            .read()
+            .expect("Worker Profile timezone lock")
+            .clone();
+        let timezone = timezone_name.parse::<chrono_tz::Tz>().map_err(|error| {
             TalosError::internal_with_source("Invalid Profile timezone.", error)
         })?;
         let as_of_date = now.with_timezone(&timezone).date_naive();
@@ -210,12 +214,10 @@ mod tests {
             sqlx::query("INSERT INTO projects(project_id,user_id,name,directory,created_at,updated_at) VALUES(?,?,'Project',?,1,1)")
                 .bind(id).bind(user).bind(format!("/{id}")).execute(&store.pool).await.unwrap();
         }
+        store.set_profile_timezone("Asia/Shanghai").unwrap();
         let response = store
             .read_profile_at(
                 "alice",
-                agent_protocol::WorkerProfileRequest {
-                    timezone: "Asia/Shanghai".into(),
-                },
                 Utc.with_ymd_and_hms(2026, 7, 15, 16, 30, 0).unwrap(),
             )
             .await
@@ -247,12 +249,7 @@ mod tests {
             .execute(&first.pool).await.unwrap();
         for (store, count) in [(first, 1), (second, 0)] {
             let response = store
-                .read_profile(
-                    "alice",
-                    agent_protocol::WorkerProfileRequest {
-                        timezone: "UTC".into(),
-                    },
-                )
+                .read_profile("alice", agent_protocol::WorkerProfileRequest {})
                 .await
                 .unwrap();
             let profile: ProfileReadResponse =

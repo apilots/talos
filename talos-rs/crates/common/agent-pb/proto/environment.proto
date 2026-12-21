@@ -70,7 +70,7 @@ message TimelineEntry {
 }
 message WorkerProfileRetentionRequest { int64 completed_before_ms = 1; uint32 batch_size = 2; uint32 max_batches = 3; }
 message WorkerProfileRetentionResponse { uint64 deleted = 1; }
-message WorkerProfileRequest { string timezone = 1; }
+message WorkerProfileRequest { reserved 1; }
 message WorkerProfileResponse { string profile_json = 1; }
 
 message CommandReplayRequest {
