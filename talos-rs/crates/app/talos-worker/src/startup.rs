@@ -126,11 +126,10 @@ impl WorkerManagement {
             return Ok(None);
         }
         let startup = WorkerStartup::personal(config).await?;
-        let store = Arc::new(
-            WorkerExecutionStore::open_current(&path)
-                .await?
-                .with_runtime_lease(startup.namespace.clone()),
-        );
+        let Some(store) = WorkerExecutionStore::open_existing(&path).await? else {
+            return Ok(None);
+        };
+        let store = Arc::new(store.with_runtime_lease(startup.namespace.clone()));
         store.set_profile_timezone(&config.agent.kernel.timezone)?;
         let settings = Arc::new(std::sync::RwLock::new(config.clone()));
         let worktrees = Arc::new(

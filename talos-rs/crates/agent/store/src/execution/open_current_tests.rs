@@ -20,6 +20,10 @@ async fn join_never_creates_the_directory_database_or_ledger() {
         .await
         .unwrap();
     assert!(WorkerExecutionStore::open_current(&path).await.is_err());
+    assert!(WorkerExecutionStore::open_existing(&path)
+        .await
+        .unwrap()
+        .is_none());
     let tables: Vec<String> =
         sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table'")
             .fetch_all(&pool)

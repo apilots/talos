@@ -36,9 +36,23 @@ impl WorkerExecutionStore {
 
     /// Join without creating storage, changing journal mode, migrating, or repairing logs.
     pub async fn open_current(path: &Path) -> TalosResult<Self> {
+        Self::open_existing(path).await?.ok_or_else(|| {
+            TalosError::new(ErrorCode::InvalidRequest, "No initialized Worker journal.")
+        })
+    }
+
+    /// A control-plane-only home already has talos.db but no execution journal.
+    pub async fn open_existing(path: &Path) -> TalosResult<Option<Self>> {
         let pool = connect(connection_options(path).create_if_missing(false)).await?;
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&pool)
+            .await
+            .map_err(database_error)?;
+        if version == 0 {
+            return Ok(None);
+        }
         check_schema(&pool).await?;
-        Ok(Self::from_pool(path, pool, OpenMode::SharedJoin))
+        Ok(Some(Self::from_pool(path, pool, OpenMode::SharedJoin)))
     }
 }
 
