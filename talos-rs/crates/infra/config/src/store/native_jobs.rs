@@ -7,6 +7,11 @@ use talos_fs::FileSystem;
 impl YamlConfigStore {
     pub fn load_native_job_pauses(&self, host: &str) -> TalosResult<Vec<String>> {
         validate_host(host)?;
+        if !self.config_path.try_exists().map_err(|error| {
+            TalosError::internal_with_source("Inspect maintenance pause settings.", error)
+        })? {
+            return Ok(Vec::new());
+        }
         let root = parse_yaml_root(&self.read_config_text()?)?;
         let config: AutomationConfig = root
             .get("automation")
