@@ -10,7 +10,7 @@ use talos_store::session::{
 };
 use talos_types::{
     OptionalCurrentDirectoryPatch, SessionConfigOverridePolicy, SessionInfo, SessionPatch,
-    TalosConfig, UserPermissionMode, DEFAULT_SESSION_TITLE,
+    UserPermissionMode, DEFAULT_SESSION_TITLE,
 };
 
 use super::CreateSessionParams;
@@ -34,7 +34,6 @@ mod execution_boundary;
 pub(crate) struct SessionService {
     session_store: Arc<dyn SessionStore>,
     project_store: Arc<dyn ProjectStore>,
-    base_config: Arc<RwLock<TalosConfig>>,
     pub(crate) coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
     ownership: Arc<RwLock<execution_boundary::SessionExecutionOwnership>>,
     embedded_admin_auth: Option<Arc<dyn talos_auth::AuthService>>,
@@ -74,13 +73,11 @@ impl SessionService {
     pub fn new(
         session_store: Arc<dyn SessionStore>,
         project_store: Arc<dyn ProjectStore>,
-        base_config: TalosConfig,
         coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
     ) -> Self {
         Self {
             session_store,
             project_store,
-            base_config: Arc::new(RwLock::new(base_config)),
             coordinator,
             ownership: Default::default(),
             embedded_admin_auth: None,
@@ -110,17 +107,6 @@ impl SessionService {
                 record.id
             ))
         })
-    }
-
-    fn base_config_snapshot(&self) -> TalosConfig {
-        self.base_config
-            .read()
-            .expect("session base config read lock")
-            .clone()
-    }
-
-    pub(crate) fn kernel_timezone(&self) -> String {
-        self.base_config_snapshot().agent.kernel.timezone
     }
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {

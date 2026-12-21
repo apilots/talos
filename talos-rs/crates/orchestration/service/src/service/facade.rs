@@ -178,7 +178,6 @@ impl TalosService {
         let sessions = SessionService::new(
             session_store.clone(),
             project_store.clone(),
-            base_config.clone(),
             coordinator.clone(),
         )
         .with_managed_nodes(nodes.clone());

@@ -88,7 +88,6 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let service = SessionService::new(
         store,
         Arc::new(StorageProjectStore::new(storage).await.unwrap()),
-        TalosConfig::default(),
         coordinator,
     )
     .with_managed_nodes(nodes.into());

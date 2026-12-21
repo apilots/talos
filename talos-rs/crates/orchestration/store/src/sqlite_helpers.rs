@@ -8,12 +8,7 @@ use serde::de::DeserializeOwned;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, SqliteStorage, SqliteWriteTransaction, Storage, StorageTransaction};
 
-pub(crate) use talos_storage::{
-    decode_json, encode_json, sqlite_str_enum, storage_error, SqliteRowExt,
-};
-
-#[cfg(test)]
-use crate::session::{DatabaseSessionStore, SessionRecord, SessionStore};
+pub(crate) use talos_storage::{encode_json, sqlite_str_enum, storage_error, SqliteRowExt};
 
 /// Opens an empty single-connection SQLite `:memory:` storage instance for migration/schema tests.
 #[cfg(test)]
@@ -80,19 +75,6 @@ pub(crate) async fn file_backed_sqlite(
         .await
         .expect("file-backed SQLite fixture must open and migrate"),
     )
-}
-
-/// Seed a migrated single-connection database while keeping its temporary directory alive.
-#[cfg(test)]
-pub(crate) async fn file_backed_session_store(
-    filename: &str,
-    record: &SessionRecord,
-) -> (DatabaseSessionStore, Arc<SqliteStorage>, tempfile::TempDir) {
-    let directory = tempfile::tempdir().unwrap();
-    let storage = file_backed_sqlite(&directory.path().join(filename), 1).await;
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    store.insert_session_record(record).await.unwrap();
-    (store, storage, directory)
 }
 
 /// Opens a shared migrated SQLite `:memory:` storage instance wrapped in `Arc`.
@@ -164,23 +146,11 @@ pub(crate) async fn with_write_tx<T>(
 /// Concise typed column accessors for `talos_storage::Row`.
 pub(crate) trait StorageRowExt {
     fn req_str(&self, column: &str, message: &'static str) -> TalosResult<String>;
-    fn req_non_empty(&self, column: &str, message: &'static str) -> TalosResult<String>;
     fn opt_non_empty(&self, column: &str) -> Option<String>;
     fn opt_trimmed(&self, column: &str) -> Option<String>;
     fn req_i64(&self, column: &str, message: &'static str) -> TalosResult<i64>;
     fn req_u64(&self, column: &str, message: &'static str) -> TalosResult<u64>;
-    fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
-    fn opt_json_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>>;
     fn enum_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T>;
-    fn opt_enum_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>>;
 }
 
 pub(crate) fn normalized_optional_string(value: Option<String>) -> Option<String> {
@@ -193,11 +163,6 @@ pub(crate) fn normalized_optional_string(value: Option<String>) -> Option<String
 impl StorageRowExt for Row {
     fn req_str(&self, column: &str, message: &'static str) -> TalosResult<String> {
         self.get_string(column)
-            .ok_or_else(|| missing_col(column, message))
-    }
-
-    fn req_non_empty(&self, column: &str, message: &'static str) -> TalosResult<String> {
-        self.opt_non_empty(column)
             .ok_or_else(|| missing_col(column, message))
     }
 
@@ -219,38 +184,11 @@ impl StorageRowExt for Row {
             .map_err(|_| TalosError::internal(message).context(format!("{column} is negative")))
     }
 
-    fn json_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T> {
-        decode_json(
-            &self.req_str(column, "Stored JSON field is missing.")?,
-            label,
-        )
-    }
-
-    fn opt_json_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>> {
-        self.get_string(column)
-            .map(|raw| decode_json(&raw, label))
-            .transpose()
-    }
-
     fn enum_col<T: DeserializeOwned>(&self, column: &str, label: &str) -> TalosResult<T> {
         decode_enum_str(
             self.req_str(column, "Stored enum field is missing.")?,
             label,
         )
-    }
-
-    fn opt_enum_col<T: DeserializeOwned>(
-        &self,
-        column: &str,
-        label: &str,
-    ) -> TalosResult<Option<T>> {
-        self.get_string(column)
-            .map(|raw| decode_enum_str(raw, label))
-            .transpose()
     }
 }
 

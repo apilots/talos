@@ -370,7 +370,7 @@ pub(crate) async fn session_service(
 ) -> crate::session::SessionService {
     let coordinator =
         with_environment(std::sync::Arc::new(NoopAgentCoordinator), config.clone()).await;
-    crate::session::SessionService::new(store, projects, config, coordinator)
+    crate::session::SessionService::new(store, projects, coordinator)
 }
 
 struct EnvironmentCoordinator {

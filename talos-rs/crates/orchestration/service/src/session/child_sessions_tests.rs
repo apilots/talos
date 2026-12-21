@@ -73,7 +73,6 @@ async fn test_services() -> TestServices {
     let sessions = Arc::new(SessionService::new(
         store.clone(),
         projects,
-        config.clone(),
         coordinator.clone(),
     ));
     TestServices {

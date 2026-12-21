@@ -178,7 +178,6 @@ async fn test_service_with_storage(
     let sessions = Arc::new(crate::session::SessionService::new(
         store.clone(),
         Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
-        config.clone(),
         coordinator.clone(),
     ));
     let scope = sessions

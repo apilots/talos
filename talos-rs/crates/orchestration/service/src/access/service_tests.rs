@@ -27,7 +27,6 @@ async fn access_service(
     let sessions = Arc::new(crate::session::SessionService::new(
         store.clone(),
         project_store.clone(),
-        config,
         coordinator.clone(),
     ));
     for record in records {

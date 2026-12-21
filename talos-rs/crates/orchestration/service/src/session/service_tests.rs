@@ -287,7 +287,6 @@ async fn runtime_config_reload_changes_new_session_default_model() {
     let service = super::SessionService::new(
         Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
         Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        base_config,
         coordinator,
     );
     let llm = talos_config::LlmConfig {
@@ -340,7 +339,6 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     let service = super::SessionService::new(
         Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
         Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        base_config,
         coordinator,
     );
     let mut llm = talos_config::LlmConfig {

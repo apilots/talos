@@ -46,7 +46,6 @@ async fn fixture() -> (
     let service = super::super::SessionService::new(
         store.clone(),
         projects,
-        config.clone(),
         crate::test_support::with_worker_environment(
             coordinator.clone(),
             Arc::new(
