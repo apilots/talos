@@ -28,6 +28,6 @@ async fn product_binding_removal_preserves_session_metadata() {
         .any(|row| row.get::<String, _>("name") == "worktree_binding_json"));
     assert_eq!(
         store.get_session_record(&record.id).await.unwrap(),
-        Some(record)
+        Some(record.into_binding())
     );
 }

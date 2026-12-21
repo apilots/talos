@@ -409,7 +409,8 @@ async fn create_session_persists_one_model_selection_in_conf() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(saved.conf, SessionConf::default());
+    assert_eq!(saved.id, session.id);
+    assert_eq!(saved.agent_id, session.agent_id);
     assert_eq!(
         service
             .load_record(&session.id)
@@ -480,6 +481,12 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
         .await
         .unwrap();
 
+    let before = service
+        .session_store
+        .get_session_record(&record.id)
+        .await
+        .unwrap()
+        .unwrap();
     let error = service
         .list_sessions(SessionQuery::default(), false)
         .await
@@ -494,9 +501,8 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
             .get_session_record(&record.id)
             .await
             .unwrap()
-            .unwrap()
-            .conf,
-        SessionConf::default(),
+            .unwrap(),
+        before,
         "failed reads must not mutate persisted session state"
     );
 }
@@ -647,36 +653,6 @@ async fn session_with_usage(
 }
 
 #[tokio::test]
-async fn reset_clears_the_complete_session_history_summary() {
-    let (service, session) =
-        session_with_usage(config_with_model("anthropic", "current-model")).await;
-    let id = session.id.clone();
-    service.clear_session_history(&id).await.unwrap();
-
-    let record = service
-        .session_store
-        .get_session_record(&id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.last_activity, session.last_activity);
-    assert_eq!(
-        (
-            record.title,
-            record.message_count,
-            record.latest_turn_seq,
-            record.usage,
-        ),
-        (
-            talos_types::DEFAULT_SESSION_TITLE.to_string(),
-            0,
-            0,
-            talos_types::SessionUsage::default(),
-        )
-    );
-}
-
-#[tokio::test]
 async fn model_selection_change_preserves_usage() {
     let mut config = config_with_model("anthropic", "model-a");
     config.llm.anthropic.models.push(provider_model("model-b"));
@@ -733,7 +709,8 @@ async fn model_selection_change_preserves_usage() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(record.usage, Default::default());
+    assert_eq!(record.id, session.id);
+    assert_eq!(record.created_at, session.created_at);
     assert_eq!(
         service
             .load_record(&session.id)

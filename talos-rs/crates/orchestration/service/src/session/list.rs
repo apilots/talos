@@ -57,7 +57,7 @@ impl SessionService {
                     .filter(|v| v.statistics.is_some())
                     .ok_or_else(|| TalosError::internal("Missing Session display."))?;
                 let has_active_turn = display.has_active_turn;
-                let record = Self::apply_display(record, display)?;
+                let record = Self::apply_display(Self::routing_record(record), display)?;
                 SessionConfigOverridePolicy::validate_conf(&record.conf)?;
                 let mut info = self.session_info(&record).await?;
                 if include_agent_identity {

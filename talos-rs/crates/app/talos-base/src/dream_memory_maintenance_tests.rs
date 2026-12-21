@@ -561,6 +561,11 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     empty.message_count = 0;
     empty.workspace_id = "worker-only".into();
     sessions.insert_session_record(&empty).await.unwrap();
+    let empty = sessions
+        .get_session_record(&empty.id)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!maintenance.process_session(empty).await.unwrap());
     assert!(!dream_state(&worker, &worker_config, "s2", "u2").await.1);
     // Reuse the same real Worker/model fixture for the migrated title path.

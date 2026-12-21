@@ -50,7 +50,7 @@ impl SessionService {
         // A claimed Session retains its original workspace namespace. Resolve
         // ownership on the Server and reconcile only potentially active markers.
         for id in worker.local_active_session_ids().await? {
-            let Some(record) = self.session_store.get_session_record(&id).await? else {
+            let Some(record) = self.load_binding(&id).await? else {
                 continue;
             };
             if record.user_id != owner || record.execution_node_id != "embedded" {
@@ -426,6 +426,7 @@ impl SessionService {
                 ..SessionQuery::default()
             })
             .await
+            .map(|rows| rows.into_iter().map(Self::routing_record).collect())
     }
 
     pub(crate) async fn patch_session(

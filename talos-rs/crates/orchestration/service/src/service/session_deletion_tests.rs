@@ -98,8 +98,9 @@ async fn stale_parent_or_child_activity_cannot_substitute_for_worker_verificatio
             .await
             .unwrap();
         let active_session = if active_child {
-            let mut child = store
-                .get_session_record("delete-target")
+            let mut child = service
+                .sessions
+                .load_record("delete-target")
                 .await
                 .unwrap()
                 .unwrap();

@@ -17,5 +17,6 @@ pub use agent_execution::{
 };
 pub use store::{DatabaseSessionStore, SessionStore};
 pub use types::{
-    SessionPageCursor, SessionQuery, SessionRecord, SessionTreeIdentity, SessionTreeScope,
+    SessionBinding, SessionPageCursor, SessionQuery, SessionRecord, SessionTreeIdentity,
+    SessionTreeScope,
 };

@@ -641,7 +641,12 @@ mod cross_runtime_tests;
 #[tokio::test]
 async fn automation_selection_ignores_unrelated_offline_workers_and_rejects_cross_node_sessions() {
     let (service, store) = fixture().await;
-    let mut other = store.get_session_record("alice").await.unwrap().unwrap();
+    let mut other = service
+        .sessions
+        .load_record("alice")
+        .await
+        .unwrap()
+        .unwrap();
     other.id = "alice-offline".into();
     other.execution_node_id = "offline".into();
     store.insert_session_record(&other).await.unwrap();

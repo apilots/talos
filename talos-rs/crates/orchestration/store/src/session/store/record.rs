@@ -1,11 +1,10 @@
 //! Read and encode persisted Session records without exposing storage diagnostics to callers.
 
 use super::DatabaseSessionStore;
-use crate::session::SessionRecord;
+use crate::session::SessionBinding;
 use crate::sqlite_helpers::{non_negative_i64_as, StorageQueryExt, StorageRowExt};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
-use talos_types::DEFAULT_SESSION_TITLE;
 
 pub(super) const SESSION_COLUMNS: &str = "session_key, session_kind, agent_id, execution_node_id, tree_root_session_id, user_id, source_type, source_provider, created_at, workspace_id, project_id";
 
@@ -15,7 +14,7 @@ impl DatabaseSessionStore {
         crate::sqlite_helpers::normalized_optional_string(value)
     }
 
-    pub(crate) fn parse_session_record(row: &Row) -> TalosResult<SessionRecord> {
+    pub(crate) fn parse_session_record(row: &Row) -> TalosResult<SessionBinding> {
         let id = row.get_string("session_key").unwrap_or_default();
         let tree_root_session_id = row.opt_trimmed("tree_root_session_id");
         if tree_root_session_id.as_deref() == Some(id.as_str()) {
@@ -35,27 +34,18 @@ impl DatabaseSessionStore {
                 .context(format!("session '{id}' is missing its workspace binding"))
         })?;
         let created_at = non_negative_i64_as(row, "created_at");
-        Ok(SessionRecord {
+        Ok(SessionBinding {
             id,
             session_kind: row.enum_col("session_kind", "session kind")?,
             agent_id,
             execution_node_id,
             tree_root_session_id,
             workspace_id,
-            title: DEFAULT_SESSION_TITLE.to_string(),
             user_id: row.get_string("user_id").unwrap_or_default(),
             source_type: row.enum_col("source_type", "session source_type")?,
             source_provider: row.enum_col("source_provider", "session source_provider")?,
-            environment: None,
             created_at,
-            last_activity: created_at,
-            message_count: 0,
-            latest_turn_seq: 0,
-            usage: Default::default(),
-            conf: Default::default(),
             project_id: row.opt_trimmed("project_id"),
-            current_directory: None,
-            pinned: false,
         })
     }
 

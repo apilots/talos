@@ -82,8 +82,9 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
-    let mut record = store
-        .get_session_record(&session.id)
+    let mut record = service
+        .sessions
+        .load_record(&session.id)
         .await
         .unwrap()
         .unwrap();

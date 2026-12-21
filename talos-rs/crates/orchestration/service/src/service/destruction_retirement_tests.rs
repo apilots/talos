@@ -338,3 +338,25 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
         .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 }
+
+#[tokio::test]
+async fn reset_clears_the_complete_session_history_summary() {
+    let f = Fixture::new(coordinator()).await;
+    let id = "clear-summary";
+    let source = f.finished_source(id).await;
+    f.project(&source).await;
+    let before = f.service.get_session(&f.actor, id).await.unwrap();
+    assert!(before.message_count > 0);
+    assert_eq!(before.usage.tokens.total_tokens, 5);
+    let refreshed = f.service.rebuild_session_view(&f.actor, id).await.unwrap();
+    assert_eq!(refreshed.usage, before.usage);
+    assert_eq!(refreshed.message_count, before.message_count);
+    let cleared = f.service.clear_session(&f.actor, id).await.unwrap();
+    let record = f.service.sessions.load_record(id).await.unwrap().unwrap();
+    assert_eq!(record.last_activity, cleared.last_activity);
+    assert_eq!(record.title, talos_types::DEFAULT_SESSION_TITLE);
+    assert_eq!(record.message_count, 0);
+    assert_eq!(record.latest_turn_seq, 0);
+    assert_eq!(record.usage, talos_types::SessionUsage::default());
+    assert_eq!(f.usage(id).await, (1, 5));
+}

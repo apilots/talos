@@ -140,12 +140,13 @@ async fn explicit_compaction_records_worker_usage_and_accounting() {
         .await
         .unwrap();
 
+    let before = store.get_session_record(session_id).await.unwrap().unwrap();
     let compacted = service.compact_session(&actor, session_id).await.unwrap();
     let reloaded = service.get_session(&actor, session_id).await.unwrap();
     let stored = store.get_session_record(session_id).await.unwrap().unwrap();
     assert_eq!(compacted.usage.tokens, compaction_usage);
     assert_eq!(reloaded.usage, compacted.usage);
-    assert_eq!(stored.usage, Default::default());
+    assert_eq!(stored, before);
     let profile = service.profile.read_profile(&actor).await.unwrap();
     assert_eq!(profile.usage, compaction_usage);
     assert_eq!(profile.usage_session_count, 0);

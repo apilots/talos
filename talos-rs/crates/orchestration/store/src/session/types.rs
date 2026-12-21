@@ -8,6 +8,22 @@ use talos_types::{
     SessionConf, SessionKind, SessionUsage, DEFAULT_SESSION_TITLE,
 };
 
+/// The complete Session data available to routing and authorization without Worker I/O.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionBinding {
+    pub id: String,
+    pub session_kind: SessionKind,
+    pub agent_id: String,
+    pub execution_node_id: String,
+    pub tree_root_session_id: Option<String>,
+    pub workspace_id: String,
+    pub user_id: String,
+    pub source_type: SessionSourceType,
+    pub source_provider: SessionSourceProvider,
+    pub created_at: u64,
+    pub project_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionRecord {
     pub id: String,

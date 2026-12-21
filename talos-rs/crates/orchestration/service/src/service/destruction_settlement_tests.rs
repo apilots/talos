@@ -597,8 +597,15 @@ async fn policy_changes_do_not_write_server_settings() {
     let id = "binding-update";
     let source = fixture.finished_source(id).await;
     fixture.project(&source).await;
-    sqlx::query("CREATE TRIGGER reject_projection BEFORE UPDATE OF conf_json ON sessions BEGIN SELECT RAISE(ABORT, 'projection rejected'); END")
-        .execute(fixture.storage.pool()).await.unwrap();
+    let columns: i64 = sqlx::query_scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('conf_json','title','usage_json','current_directory','pinned','message_count','last_activity')")
+        .fetch_one(fixture.storage.pool()).await.unwrap();
+    assert_eq!(columns, 0);
+    let before = fixture
+        .product
+        .get_session_record(id)
+        .await
+        .unwrap()
+        .unwrap();
     let mode = talos_types::UserPermissionMode::AskForApproval;
     fixture
         .service
@@ -624,7 +631,7 @@ async fn policy_changes_do_not_write_server_settings() {
         .await
         .unwrap()
         .unwrap();
-    assert_ne!(projected.conf.user_permission_mode, Some(mode));
+    assert_eq!(projected, before);
 }
 
 #[tokio::test]

@@ -82,14 +82,7 @@ async fn session_binding_roundtrip_excludes_executable_settings() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(
-        loaded,
-        SessionRecord {
-            conf: Default::default(),
-            current_directory: None,
-            ..record
-        }
-    );
+    assert_eq!(loaded, record.into_binding());
 }
 
 #[tokio::test]
@@ -127,7 +120,7 @@ async fn subagent_binding_roundtrips() {
     store.insert_session_record(&child).await.unwrap();
     assert_eq!(
         store.get_session_record("child-1").await.unwrap().unwrap(),
-        child
+        child.clone().into_binding()
     );
     store.storage.execute("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('retired','user-1',1)", &[]).await.unwrap();
     assert!(store
@@ -143,7 +136,7 @@ async fn subagent_binding_roundtrips() {
     };
     assert_eq!(
         store.list_session_records(&tree).await.unwrap(),
-        vec![child]
+        vec![child.into_binding()]
     );
 }
 

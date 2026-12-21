@@ -8,6 +8,7 @@ async fn submit_start_turn_records_completed_turn_progress() {
         test_service(agent_execution.clone()).await;
     create_test_session_record(&service, store.clone()).await;
 
+    let before = store.get_session_record("s1").await.unwrap().unwrap();
     submit_test_start(
         &service,
         test_session(),
@@ -28,7 +29,7 @@ async fn submit_start_turn_records_completed_turn_progress() {
     ));
     assert_eq!(progress(&service, &agent_execution).await, 2);
     let binding = store.get_session_record("s1").await.unwrap().unwrap();
-    assert_eq!((binding.message_count, binding.latest_turn_seq), (0, 0));
+    assert_eq!(binding, before);
 }
 
 async fn progress(service: &TurnService, execution: &RecordingAgentExecution) -> u64 {

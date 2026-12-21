@@ -124,11 +124,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                     execution_purpose: batch.purpose,
                     automation_input,
                     command,
-                    execution_model: session
-                        .conf
-                        .model_selection
-                        .as_ref()
-                        .map(|selection| selection.model_ref.clone()),
+                    execution_model: None,
                     history_supplement,
                 }
             })
@@ -251,5 +247,24 @@ impl Journal {
         self.worker
             .session_timeline(&scope.workspace.user_id, request)
             .await
+    }
+}
+
+#[cfg(test)]
+impl crate::session::SessionRecord {
+    pub(crate) fn into_binding(self) -> crate::session::SessionBinding {
+        crate::session::SessionBinding {
+            id: self.id,
+            session_kind: self.session_kind,
+            agent_id: self.agent_id,
+            execution_node_id: self.execution_node_id,
+            tree_root_session_id: self.tree_root_session_id,
+            workspace_id: self.workspace_id,
+            user_id: self.user_id,
+            source_type: self.source_type,
+            source_provider: self.source_provider,
+            created_at: self.created_at,
+            project_id: self.project_id,
+        }
     }
 }

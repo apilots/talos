@@ -231,3 +231,27 @@ async fn legacy_history_is_local_only_even_for_the_same_authenticated_owner() {
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
 }
+
+#[tokio::test]
+async fn session_list_respects_selected_computer_even_without_a_request_filter() {
+    let mut remote = record_for("owner", "remote-session");
+    remote.execution_node_id = "remote".into();
+    let (access, _) = access_service([record_for("owner", "local-session"), remote]).await;
+    let mut actor = Actor::regular("owner");
+    actor.selected_computer = Some("embedded".into());
+    let entries = access
+        .list_sessions(&actor, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].session.id, "local-session");
+    let foreign = SessionListRequest {
+        node_id: Some("remote".into()),
+        ..Default::default()
+    };
+    assert!(access
+        .list_sessions(&actor, foreign)
+        .await
+        .unwrap()
+        .is_empty());
+}

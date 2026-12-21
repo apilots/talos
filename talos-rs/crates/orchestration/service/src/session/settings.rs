@@ -48,8 +48,38 @@ fn statistics(record: &SessionRecord) -> agent_protocol::SessionStatistics {
     }
 }
 impl SessionService {
+    // Only the Worker can fill display fields. An unresolved route has no model
+    // selection and cannot be returned as SessionInfo.
+    pub(super) fn routing_record(binding: talos_store::session::SessionBinding) -> SessionRecord {
+        SessionRecord {
+            id: binding.id,
+            session_kind: binding.session_kind,
+            agent_id: binding.agent_id,
+            execution_node_id: binding.execution_node_id,
+            tree_root_session_id: binding.tree_root_session_id,
+            workspace_id: binding.workspace_id,
+            user_id: binding.user_id,
+            source_type: binding.source_type,
+            source_provider: binding.source_provider,
+            created_at: binding.created_at,
+            project_id: binding.project_id,
+            title: String::new(),
+            environment: None,
+            last_activity: binding.created_at,
+            message_count: 0,
+            latest_turn_seq: 0,
+            usage: Default::default(),
+            conf: Default::default(),
+            current_directory: None,
+            pinned: false,
+        }
+    }
+
     pub(crate) async fn load_binding(&self, id: &str) -> TalosResult<Option<SessionRecord>> {
-        self.session_store.get_session_record(id).await
+        self.session_store
+            .get_session_record(id)
+            .await
+            .map(|row| row.map(Self::routing_record))
     }
 
     pub(crate) async fn save_initial_settings(

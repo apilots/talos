@@ -74,10 +74,9 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         )
         .await
         .unwrap();
-    assert!(store
-        .get_session_record(session_id)
+    assert!(service
+        .get_session(&actor, session_id)
         .await
-        .unwrap()
         .unwrap()
         .current_directory
         .is_none());

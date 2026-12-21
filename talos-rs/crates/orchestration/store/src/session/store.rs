@@ -6,7 +6,7 @@ use std::sync::{
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Storage;
 
-use super::{AgentExecutionStore, SessionQuery, SessionRecord, SessionTreeScope};
+use super::{AgentExecutionStore, SessionBinding, SessionQuery, SessionRecord, SessionTreeScope};
 use crate::sqlite_helpers::{RowBuilder, StorageQueryExt, StorageTxQueryExt};
 
 mod patch;
@@ -50,7 +50,7 @@ pub trait SessionStore: Send + Sync {
     /// New products create a fresh Session rather than adopting old execution state.
     async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()>;
 
-    async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>>;
+    async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionBinding>>;
 
     /// Identify a Personal Agent conversation from durable observations, including retired Agents.
     async fn is_personal_agent_conversation(&self, _record: &SessionRecord) -> TalosResult<bool> {
@@ -69,12 +69,12 @@ pub trait SessionStore: Send + Sync {
         Ok(None)
     }
 
-    async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>>;
+    async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionBinding>>;
 
     async fn list_session_bindings(
         &self,
         query: &SessionQuery,
-    ) -> TalosResult<Vec<(SessionRecord, String, u64)>>;
+    ) -> TalosResult<Vec<(SessionBinding, String, u64)>>;
 
     async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize>;
 
@@ -327,12 +327,12 @@ impl SessionStore for DatabaseSessionStore {
         tx.commit().await
     }
 
-    async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
+    async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionBinding>> {
         let row = self.fetch_session_row(session_id).await?;
         row.as_ref().map(Self::parse_session_record).transpose()
     }
 
-    async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {
+    async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionBinding>> {
         Ok(self
             .list_session_bindings(query)
             .await?
@@ -344,7 +344,7 @@ impl SessionStore for DatabaseSessionStore {
     async fn list_session_bindings(
         &self,
         query: &SessionQuery,
-    ) -> TalosResult<Vec<(SessionRecord, String, u64)>> {
+    ) -> TalosResult<Vec<(SessionBinding, String, u64)>> {
         let mut sql = format!("SELECT {},COALESCE(workspace_user_id,user_id) AS namespace,history_generation FROM sessions", record::SESSION_COLUMNS);
         let mut params = Vec::new();
         append_session_filters(query, &mut sql, &mut params);

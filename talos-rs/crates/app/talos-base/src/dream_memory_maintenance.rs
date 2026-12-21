@@ -93,7 +93,7 @@ impl DreamMemoryMaintenance {
 
     async fn process_session(
         &self,
-        record: talos_store::session::SessionRecord,
+        record: talos_store::session::SessionBinding,
     ) -> TalosResult<bool> {
         let session_id = record.id;
         let result = self
