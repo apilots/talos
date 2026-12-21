@@ -82,6 +82,10 @@ impl TalosService {
             .ensure_execution_supported(&session.id)
             .await?;
         self.sessions.ensure_session_source(&session).await?;
+        let _admission = self
+            .nodes
+            .acquire_managed_worker(actor, &session.execution_node_id)
+            .await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let mut supplement = None;
         let found = self
@@ -110,8 +114,8 @@ impl TalosService {
         actor: &Actor,
         request: TrajectoryReadTurnRequest,
     ) -> TalosResult<TrajectoryReadTurnResponse> {
-        let value = self.terminal_supplement(actor, &request.identity).await?;
         let start = offset(request.cursor.as_deref(), &request.identity, None)?;
+        let value = self.terminal_supplement(actor, &request.identity).await?;
         let Some(value) = value else {
             if request.cursor.is_some() {
                 return Err(invalid_cursor());
@@ -213,12 +217,16 @@ impl TalosService {
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
-        self.sessions.ensure_session_source(&session).await?;
         let start = offset(
             request.cursor.as_deref(),
             &request.identity,
             Some(&request.payload_id),
         )?;
+        self.sessions.ensure_session_source(&session).await?;
+        let _admission = self
+            .nodes
+            .acquire_managed_worker(actor, &session.execution_node_id)
+            .await?;
         let scope = self.sessions.build_agent_session_context(&session).await?;
         let chunk = self
             .sessions

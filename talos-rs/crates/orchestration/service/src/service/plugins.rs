@@ -28,8 +28,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .add_plugin_source(crate::access::worker_environment_context(actor), request)
             .await
@@ -43,8 +42,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .refresh_plugin_source(crate::access::worker_environment_context(actor), request)
             .await
@@ -58,8 +56,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .remove_plugin_source(crate::access::worker_environment_context(actor), request)
             .await
@@ -115,8 +112,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         let prepared = environment
             .prepare_plugin_change(
                 crate::access::worker_environment_context(actor),
@@ -156,8 +152,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         let prepared = environment
             .prepare_plugin_change(
                 crate::access::worker_environment_context(actor),
@@ -197,8 +192,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .uninstall_plugin(crate::access::worker_environment_context(actor), request)
             .await
@@ -212,8 +206,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .enable_plugin(crate::access::worker_environment_context(actor), request)
             .await
@@ -227,8 +220,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .disable_plugin(crate::access::worker_environment_context(actor), request)
             .await
@@ -331,8 +323,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .update_mcp_credentials(crate::access::worker_environment_context(actor), request)
             .await
@@ -346,8 +337,7 @@ impl TalosService {
             .node_id
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let environment = self.worker_environment(actor, Some(&node)).await?;
+        let (_admission, environment) = self.active_worker_environment(actor, Some(&node)).await?;
         environment
             .import_mcp_server(crate::access::worker_environment_context(actor), request)
             .await

@@ -57,8 +57,10 @@ impl TalosService {
             self.ensure_agent_definition_management(actor, &node)
                 .await?;
         }
+        let admission = self.nodes.acquire_managed_worker(actor, &node).await?;
         let runtime_update = request.value.requires_runtime_reload();
         let _guard = if runtime_update {
+            drop(admission);
             Some(self.execution_gate.for_node(&node).write_owned().await)
         } else {
             None
@@ -78,6 +80,7 @@ impl TalosService {
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
+        drop(self.nodes.acquire_managed_worker(actor, &node).await?);
         let _guard = self.execution_gate.for_node(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment
@@ -94,6 +97,7 @@ impl TalosService {
             .take()
             .unwrap_or_else(|| "embedded".to_owned());
         let node = self.resolve_computer_node(actor, &node).await?;
+        drop(self.nodes.acquire_managed_worker(actor, &node).await?);
         let _guard = self.execution_gate.for_node(&node).write_owned().await;
         let environment = self.worker_environment(actor, Some(&node)).await?;
         environment

@@ -71,6 +71,7 @@ impl TalosService {
         let node_id = self
             .connect_selected_computer(actor, &requested_node_id)
             .await?;
+        let _admission = self.nodes.acquire_managed_worker(actor, &node_id).await?;
         let environment = self.access.worker_environment(actor, &node_id).await?;
         if callback_origin.is_none() && self.node_type == talos_types::NodeType::Personal {
             return environment

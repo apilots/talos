@@ -78,8 +78,10 @@ impl TalosService {
         mut params: SkillsRefreshRequest,
     ) -> TalosResult<SkillsListResponse> {
         let node_id = params.node_id.take();
-        self.worker_environment(actor, node_id.as_deref())
-            .await?
+        let (_admission, environment) = self
+            .active_worker_environment(actor, node_id.as_deref())
+            .await?;
+        environment
             .refresh_skills(crate::access::worker_environment_context(actor), params)
             .await
     }
