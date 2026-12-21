@@ -344,14 +344,6 @@ impl ProductNodeAccess {
         let _ = node_id;
         Ok(false)
     }
-    pub async fn managed_request_wait(&self, node_id: &str) -> TalosResult<std::time::Duration> {
-        #[cfg(feature = "control-plane")]
-        if let ProductNodes::Server(server) = &self.kind {
-            return server.managed_request_wait(node_id).await;
-        }
-        local_only(node_id)?;
-        Ok(std::time::Duration::ZERO)
-    }
     pub async fn acquire_managed_worker(
         &self,
         actor: &Actor,

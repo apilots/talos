@@ -435,23 +435,21 @@ impl TurnService {
         validate_retry_request(&request)?;
         validate_user_input(&request.input)?;
         let idempotency_key = retry_idempotency_key(&request);
-        let wake_wait = match &self.nodes {
-            Some(nodes) => {
-                nodes
-                    .managed_request_wait(&session.execution_node_id)
-                    .await?
-            }
-            None => Duration::ZERO,
-        };
         let hash = turn_submission_hash(&session.id, &request.input)?;
         let prepared = Self::prepare_submission(Some((&idempotency_key, hash)));
-        let admission = async {
-            let sessions = &self.execution.sessions;
-            sessions.ensure_execution_supported(&session.id).await?;
-            sessions.ensure_session_source(&session).await?;
-            #[cfg(feature = "control-plane")]
-            if let Some(nodes) = self.nodes.as_ref().filter(|_| !wake_wait.is_zero()) {
-                return nodes
+        let sessions = &self.execution.sessions;
+        sessions.ensure_execution_supported(&session.id).await?;
+        sessions.ensure_session_source(&session).await?;
+        #[cfg(feature = "control-plane")]
+        let admission = match &self.nodes {
+            Some(nodes)
+                if nodes.managed_worker_enabled()
+                    && session.execution_node_id != "embedded"
+                    && nodes
+                        .is_managed_worker_node(&session.execution_node_id)
+                        .await? =>
+            {
+                nodes
                     .server()?
                     .acquire_retry_worker(
                         actor,
@@ -460,17 +458,17 @@ impl TurnService {
                         &request.retry_of_message_id,
                         request.retry_wake_token.as_deref(),
                     )
-                    .await;
+                    .await?
             }
-            let _ = (actor, &request.retry_wake_token);
-            Ok::<Option<tokio::sync::OwnedRwLockReadGuard<()>>, TalosError>(None)
-        }
-        .await;
-        // submit_turn takes the same node gate in its detached admission task.
-        let admission = admission?;
+            _ => None,
+        };
+        #[cfg(not(feature = "control-plane"))]
+        let _ = actor;
         if let Some(response) = self.replay_start_turn(&session, &prepared).await? {
             return Ok(response);
         }
+        // submit_turn takes the same node gate in its detached admission task.
+        #[cfg(feature = "control-plane")]
         drop(admission);
         self.submit_turn(
             session,

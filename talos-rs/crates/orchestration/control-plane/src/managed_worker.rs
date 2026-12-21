@@ -496,18 +496,6 @@ impl AgentNodeService {
         }
     }
 
-    pub async fn managed_request_wait(&self, node_id: &str) -> TalosResult<Duration> {
-        if self.managed_worker_enabled()
-            && node_id != "embedded"
-            && self.is_managed_worker_node(node_id).await?
-        {
-            return Ok(Duration::from_secs(
-                self.managed_runtime()?.policy.request_wait_seconds.into(),
-            ));
-        }
-        Ok(Duration::ZERO)
-    }
-
     /// Existing Automation and queue dispatch check this only after qualifying a candidate.
     /// Unmanaged, manually stopped and ordinarily disconnected targets keep original policy.
     pub async fn wake_for_managed_dispatch(
