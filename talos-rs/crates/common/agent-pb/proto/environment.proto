@@ -51,7 +51,7 @@ message SessionSettings {
 message SessionDisplayRequest {
   string session_id = 1;
   string agent_id = 2;
-  uint64 generation = 3;
+  optional uint64 generation = 3;
   string initial_title = 4;
   reserved 5;
   optional bool pinned = 6;
@@ -68,6 +68,9 @@ message TimelineEntry {
   optional uint64 sequence = 6;
   bool terminal = 7;
 }
+message WorkerProfileRequest { string timezone = 1; }
+message WorkerProfileResponse { string profile_json = 1; }
+
 message CommandReplayRequest {
   string session_id = 1;
   string agent_id = 2;
@@ -159,7 +162,7 @@ message CatalogPage { repeated CatalogEntry entries = 1; }
 message SessionListKey {
   string session_id = 1;
   string agent_id = 2;
-  uint64 generation = 3;
+  reserved 3;
   uint64 baseline = 4;
 }
 message SessionDisplayQuery {
@@ -223,6 +226,7 @@ message EnvironmentCommand {
     ProjectListQuery list_project_details = 217;
     CatalogQuery list_agent_catalog = 218;
     CommandReplayRequest command_replay = 219;
+    WorkerProfileRequest read_profile = 220;
   }
 }
 
@@ -258,5 +262,6 @@ message EnvironmentReply {
     ProjectDetailsList list_project_details = 217;
     CatalogPage list_agent_catalog = 218;
     CommandReplay command_replay = 219;
+    WorkerProfileResponse read_profile = 220;
   }
 }

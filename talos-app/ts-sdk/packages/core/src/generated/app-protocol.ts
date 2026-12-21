@@ -64,7 +64,7 @@ export type ActorCredential = { "type": "existing_session_token", token: string,
 
 export type FileUploadParams = { request: FileUploadRequest, dataBase64: string, };
 
-export type ProfileReadRequest = Record<string, never>;
+export type ProfileReadRequest = { nodeId?: string, };
 
 export type ProfileReadResponse = { sessionCount: number, messageCount: number, projectCount: number, usage: TokenUsage, usageAvailable: boolean, usageSessionCount: number, usageStartedAt: number | null, asOfDate: string, dailyUsage: Array<ProfileDailyUsage>, modelUsage: Array<ProfileModelUsage>, };
 

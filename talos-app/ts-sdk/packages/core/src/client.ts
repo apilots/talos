@@ -198,7 +198,7 @@ export class TalosClient {
   };
 
   profile = {
-    read: () => this.httpCall("profile/read", {}),
+    read: (request: import("./generated/app-protocol").ProfileReadRequest = {}) => this.httpCall("profile/read", request),
   };
 
   llm = {

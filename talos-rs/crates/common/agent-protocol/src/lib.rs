@@ -14,7 +14,7 @@ pub use agent_pb::{
     HandoffReceipt, ProjectDetails, ProjectDetailsList, ProjectKey, ProjectListQuery,
     ProjectRename, SessionDisplay, SessionDisplayPage, SessionDisplayQuery, SessionDisplayRequest,
     SessionDisplayRow, SessionListKey, SessionSettings, SessionStatistics, SessionTimeline,
-    SessionTimelineRequest, TimelineEntry,
+    SessionTimelineRequest, TimelineEntry, WorkerProfileRequest, WorkerProfileResponse,
 };
 mod automation;
 pub use automation::*;

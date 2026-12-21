@@ -71,9 +71,9 @@ export async function updateWebSearchConfig(
   );
 }
 
-export async function getProfile(): Promise<ProfileReadResponse> {
+export async function getProfile(nodeId?: string): Promise<ProfileReadResponse> {
   try {
-    return await getTalosClient().profile.read();
+    return await getTalosClient().profile.read({ nodeId });
   } catch (error) {
     console.error("Failed to read profile data.", error);
     throw error;

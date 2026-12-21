@@ -50,7 +50,7 @@ pub use native_jobs::{
     NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime, ResolvedNativeJobs,
 };
 #[cfg(feature = "product")]
-pub use profile::{ProfileService, ProfileUsageRetention};
+pub use profile::ProfileUsageRetention;
 #[cfg(feature = "product")]
 pub use service::{FileGateway, McpPersonalCallback, ServiceResult, TalosService};
 #[cfg(all(feature = "product", test))]

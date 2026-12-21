@@ -160,7 +160,7 @@ async fn explicit_compaction_records_worker_usage_and_accounting() {
     assert_eq!(compacted.usage.tokens, compaction_usage);
     assert_eq!(reloaded.usage, compacted.usage);
     assert_eq!(stored, before);
-    let profile = service.profile.read_profile(&actor).await.unwrap();
+    let profile = service.read_profile(&actor).await.unwrap();
     assert_eq!(profile.usage, compaction_usage);
     assert_eq!(profile.usage_session_count, 0);
     assert_eq!(profile.model_usage[0].turn_count, 0);

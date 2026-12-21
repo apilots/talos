@@ -51,7 +51,7 @@ export function createDesktopTalosClient(
       current: () => client.getCurrentUser(),
     },
     profile: {
-      read: () => client.readProfile(),
+      read: (request = {}) => client.readProfile(request),
     },
     llm: {
       get: (target = {}) => client.configGet("llm", target),

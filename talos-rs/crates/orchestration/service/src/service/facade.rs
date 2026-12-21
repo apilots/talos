@@ -23,8 +23,7 @@ use crate::project::ProjectService;
 use crate::session::SessionService;
 use crate::turn::{TurnRetryParams, TurnService};
 use crate::{
-    AccountService, Actor, ProfileService, SessionHistoryService, TimelineEventService,
-    TimelineSubscriptionService,
+    AccountService, Actor, SessionHistoryService, TimelineEventService, TimelineSubscriptionService,
 };
 pub use file_gateway::FileGateway;
 
@@ -99,7 +98,7 @@ pub struct TalosService {
     sessions: Arc<SessionService>,
     pub account: AccountService,
     pub nodes: crate::ProductNodeAccess,
-    pub profile: ProfileService,
+    profile_timezone: String,
     turns: Arc<TurnService>,
     pub events: TimelineSubscriptionService,
     #[cfg(test)]
@@ -250,12 +249,7 @@ impl TalosService {
                 base_config.cloud.api_base_url.clone(),
             ),
             turns,
-            profile: ProfileService::new(
-                session_store,
-                project_store,
-                profile_store,
-                base_config.agent.kernel.timezone.clone(),
-            ),
+            profile_timezone: base_config.agent.kernel.timezone.clone(),
             events: TimelineSubscriptionService::new(event_service.clone()),
             #[cfg(test)]
             message_queue: crate::SessionMessageQueueService::new(10).unwrap(),
@@ -323,7 +317,34 @@ impl TalosService {
         &self,
         actor: &Actor,
     ) -> ServiceResult<talos_types::ProfileReadResponse> {
-        self.profile.read_profile(actor).await
+        self.read_computer_profile(actor, talos_types::ProfileReadRequest::default())
+            .await
+    }
+
+    pub async fn read_computer_profile(
+        &self,
+        actor: &Actor,
+        request: talos_types::ProfileReadRequest,
+    ) -> ServiceResult<talos_types::ProfileReadResponse> {
+        let node = self
+            .connect_selected_computer(actor, request.node_id.as_deref().unwrap_or("embedded"))
+            .await?;
+        let _activity = self.nodes.acquire_managed_worker(actor, &node).await?;
+        let environment = self.access.worker_environment(actor, &node).await?;
+        let response = environment
+            .read_profile(
+                agent_protocol::WorkerEnvironmentContext {
+                    user_id: actor.user_id.clone(),
+                    username: actor.username.clone(),
+                    workspace_id: None,
+                },
+                agent_protocol::WorkerProfileRequest {
+                    timezone: self.profile_timezone.clone(),
+                },
+            )
+            .await?;
+        serde_json::from_str(&response.profile_json)
+            .map_err(|error| TalosError::internal_with_source("Decode Worker Profile.", error))
     }
 
     pub async fn get_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<SessionInfo> {

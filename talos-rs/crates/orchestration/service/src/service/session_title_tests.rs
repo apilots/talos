@@ -222,7 +222,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             service.get_session(&actor, &record.id).await.unwrap().title,
             expected_title
         );
-        let profile = service.profile.read_profile(&actor).await.unwrap();
+        let profile = service.read_profile(&actor).await.unwrap();
         assert_eq!(
             profile.usage,
             if paid { usage } else { TokenUsage::default() }

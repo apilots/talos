@@ -230,7 +230,7 @@ async fn test_profile_handler_returns_shared_profile_response() {
     let data: talos_types::ProfileReadResponse = shared_get(
         &test_state(false).await,
         "/v1/profile",
-        rpc_test_params!(read_profile, talos_types::ProfileReadRequest {}),
+        rpc_test_params!(read_profile, talos_types::ProfileReadRequest::default()),
     )
     .await;
     assert_eq!(data.session_count, 1);

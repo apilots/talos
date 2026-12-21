@@ -35,13 +35,13 @@ describe("createDesktopTalosClient profile", () => {
     });
     const client = createDesktopTalosClient(bridge);
 
-    await expect(client.profile.read()).resolves.toMatchObject({
+    await expect(client.profile.read({ nodeId: "computer-b" })).resolves.toMatchObject({
       sessionCount: 1,
       usage: {
         total_tokens: 9,
       },
     });
 
-    expect(calls).toEqual([{ method: "profile/read", params: {} }]);
+    expect(calls).toEqual([{ method: "profile/read", params: { nodeId: "computer-b" } }]);
   });
 });

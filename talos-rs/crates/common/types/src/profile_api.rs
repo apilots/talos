@@ -5,8 +5,13 @@ use ts_rs::TS;
 use crate::{ModelRef, TokenUsage};
 
 /// Requests the authenticated user's Profile usage summary.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-pub struct ProfileReadRequest {}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileReadRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub node_id: Option<String>,
+}
 
 /// Returns the authenticated user's current resource counts and historical usage.
 ///
