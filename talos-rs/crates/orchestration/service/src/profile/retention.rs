@@ -45,6 +45,7 @@ impl ProfileUsageRetention {
             })?,
         };
         let mut deleted = 0;
+        let mut failure = None;
         let mut cursor = None;
         loop {
             let page = self
@@ -71,7 +72,8 @@ impl ProfileUsageRetention {
                     Ok(Some(count)) => deleted += count,
                     Ok(None) => {}
                     Err(error) => {
-                        tracing::warn!(node_id=%node.node_id, %error, "Worker Profile retention failed")
+                        tracing::warn!(node_id=%node.node_id, %error, "Worker Profile retention failed");
+                        failure.get_or_insert(error);
                     }
                 }
             }
@@ -80,6 +82,6 @@ impl ProfileUsageRetention {
                 break;
             }
         }
-        Ok(deleted)
+        failure.map_or(Ok(deleted), Err)
     }
 }
