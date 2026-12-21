@@ -73,13 +73,13 @@ impl LegacyExecution {
                 .fetch_one(&mut *db)
                 .await
                 .map_err(database_error)?;
-                let missing: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT {columns} FROM prior.{} EXCEPT SELECT {columns} FROM main.{table})", legacy_table(table)))
+                let changed: bool = sqlx::query_scalar(&format!("SELECT EXISTS(SELECT {columns} FROM prior.{old} EXCEPT SELECT {columns} FROM main.{table}) OR EXISTS(SELECT {columns} FROM main.{table} EXCEPT SELECT {columns} FROM prior.{old})", old=legacy_table(table)))
                     .fetch_one(&mut *db).await.map_err(database_error)?;
                 let advanced: bool = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM prior.sqlite_sequence p WHERE p.name=?
                      AND p.seq>COALESCE((SELECT MAX(seq) FROM main.sqlite_sequence WHERE name=?),0))",
                 ).bind(legacy_table(table)).bind(table).fetch_one(&mut *db).await.map_err(database_error)?;
-                if missing || advanced {
+                if changed || advanced {
                     return Err(TalosError::new(
                         ErrorCode::Conflict,
                         "Legacy execution data changed after import; the source was retained.",

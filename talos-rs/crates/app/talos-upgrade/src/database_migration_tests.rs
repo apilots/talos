@@ -372,3 +372,32 @@ async fn disconnected_bindings_do_not_block_upgrade_or_change_an_acknowledged_wo
         ]
     );
 }
+
+#[tokio::test]
+async fn failed_ddl_releases_schema_locks_before_returning_to_another_connection() {
+    let migrations = tempfile::tempdir().unwrap();
+    fs::write(
+        migrations.path().join("202608290001_failed_probe.sql"),
+        "CREATE TABLE upgrade_probe(id INTEGER);
+         CREATE TRIGGER reject_probe BEFORE INSERT ON upgrade_probe
+         BEGIN SELECT RAISE(ABORT,'controlled upgrade failure'); END;
+         INSERT INTO upgrade_probe VALUES(1);",
+    )
+    .unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(2)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut reader = pool.acquire().await.unwrap();
+    assert!(DatabaseMigrationRunner::new(&pool, migrations.path())
+        .run()
+        .await
+        .is_err());
+    let retained: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name='upgrade_probe'")
+            .fetch_one(&mut *reader)
+            .await
+            .unwrap();
+    assert_eq!(retained, 0);
+}

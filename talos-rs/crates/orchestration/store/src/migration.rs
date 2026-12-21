@@ -24,6 +24,7 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
     // A later handoff guard can reject the upgrade. Keep the original schema,
     // data and SQLx ledger together so the previous release can still open it.
     let mut transaction = pool.begin().await.map_err(apply_migration_error)?;
+    let result: TalosResult<()> = async {
     let ledger: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='_sqlx_migrations')",
     )
@@ -56,6 +57,17 @@ pub async fn run_migrations(pool: &SqlitePool, migration_dir: &Path) -> TalosRes
         if !applied {
             retire_empty_tables(&mut transaction).await?;
         }
+    }
+        Ok(())
+    }.await;
+    if let Err(error) = result {
+        // Drop queues rollback on SQLite's worker thread. Await it before another
+        // pool connection can inspect the unchanged schema after a failed DDL.
+        transaction
+            .rollback()
+            .await
+            .map_err(apply_migration_error)?;
+        return Err(error);
     }
     transaction.commit().await.map_err(apply_migration_error)
 }

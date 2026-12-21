@@ -251,3 +251,22 @@ async fn cleanup_retains_a_source_whose_public_offset_counter_advanced() {
         .is_code(ErrorCode::Conflict));
     assert!(source.exists());
 }
+
+#[tokio::test]
+async fn cleanup_retains_source_deletions_that_are_not_reflected_in_the_committed_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let target = home.path().join("talos.db");
+    let source = legacy(&target).await;
+    interrupted_import(&target, &source).await;
+    let mut db = connection(&source).await;
+    sqlx::query("DELETE FROM sessions WHERE session_id='kept'")
+        .execute(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    assert!(prepare_execution_database(&target)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(source.exists());
+}
