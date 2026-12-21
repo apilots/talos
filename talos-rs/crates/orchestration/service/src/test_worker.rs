@@ -41,7 +41,8 @@ struct DurableCoordinator<P: talos_agent::AgentProvider> {
     provider: P,
     store: Arc<talos_agent_store::WorkerExecutionStore>,
     directory: tempfile::TempDir,
-    queue: Option<(SessionMessageQueueService, talos_config::Config)>,
+    queue: SessionMessageQueueService,
+    config: talos_config::Config,
     admission_fault: Arc<Mutex<AdmissionFault>>,
 }
 impl<P: talos_agent::AgentProvider> Drop for DurableCoordinator<P> {
@@ -93,11 +94,8 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                         ..Default::default()
                     },
                 );
-                let Some((queue, config)) = &self.queue else {
-                    return harness;
-                };
                 let config =
-                    config
+                    self.config
                         .clone()
                         .with_runtime_paths(talos_config::TalosPaths::from_home(
                             self.directory.path().to_owned(),
@@ -126,7 +124,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
                 )
                 .test_automation_harness(
                     agent_id.to_owned(),
-                    queue.clone(),
+                    self.queue.clone(),
                     self.store.clone(),
                     delivery,
                 )
@@ -262,50 +260,12 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
             .await
     }
 }
-pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvider>(
-    coordinator: Arc<dyn AgentCoordinator>,
-    provider: P,
-    admission_fault: Arc<Mutex<AdmissionFault>>,
-) -> (
-    Arc<dyn AgentCoordinator>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
-) {
-    durable_worker(
-        coordinator,
-        provider,
-        admission_fault,
-        None,
-        Default::default(),
-    )
-    .await
-}
-
 pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::AgentProvider>(
     coordinator: Arc<dyn AgentCoordinator>,
     provider: P,
     admission_fault: Arc<Mutex<AdmissionFault>>,
     queue: SessionMessageQueueService,
     config: talos_config::Config,
-    worker: WorkerSlot,
-) -> (
-    Arc<dyn AgentCoordinator>,
-    Arc<talos_agent_store::WorkerExecutionStore>,
-) {
-    durable_worker(
-        coordinator,
-        provider,
-        admission_fault,
-        Some((queue, config)),
-        worker,
-    )
-    .await
-}
-
-async fn durable_worker<P: talos_agent::AgentProvider>(
-    coordinator: Arc<dyn AgentCoordinator>,
-    provider: P,
-    admission_fault: Arc<Mutex<AdmissionFault>>,
-    queue: Option<(SessionMessageQueueService, talos_config::Config)>,
     worker: WorkerSlot,
 ) -> (
     Arc<dyn AgentCoordinator>,
@@ -330,6 +290,7 @@ async fn durable_worker<P: talos_agent::AgentProvider>(
             store: store.clone(),
             directory,
             queue,
+            config,
             admission_fault,
         }),
         store,
