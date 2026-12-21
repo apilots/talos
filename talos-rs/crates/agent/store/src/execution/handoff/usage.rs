@@ -90,7 +90,7 @@ pub(super) async fn authority(
             .bind(id).bind(generation).bind(delivered).bind(encode(&data["pending"])?).execute(&mut **tx).await.map_err(database_error)?;
         let cutoff = number(data, "fork")?;
         if cutoff > 0 && generation == 0 {
-            let turn: Option<String> = sqlx::query_scalar("SELECT turn_id FROM execution_events WHERE session_id=? AND generation=0 AND event_offset=? AND event_kind='turnCompleted'")
+            let turn: Option<String> = sqlx::query_scalar("SELECT turn_id FROM execution_events WHERE session_id=? AND generation=0 AND event_offset=? AND json_extract(settlement_json,'$.type')='finished'")
                 .bind(id).bind(cutoff).fetch_optional(&mut **tx).await.map_err(database_error)?;
             let turn = turn.ok_or_else(invalid)?;
             sqlx::query("UPDATE execution_sessions SET forked_at_turn_id=COALESCE(forked_at_turn_id,?) WHERE session_id=?")

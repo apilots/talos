@@ -266,7 +266,7 @@ async fn session_usage(
         "SELECT COALESCE(json_extract(s.binding_json,'$._execution_scope.last_activity'),0),
             (SELECT MAX(e.event_offset) FROM execution_events e
              WHERE e.session_id=s.session_id AND e.generation=0 AND e.turn_id=s.forked_at_turn_id
-               AND e.event_kind='turnCompleted')
+               AND json_extract(e.settlement_json,'$.type')='finished')
          FROM execution_sessions s WHERE s.session_id=? AND s.generation=?",
     )
     .bind(id)
