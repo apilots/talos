@@ -422,7 +422,6 @@ pub(crate) async fn build_application_runtime_with_policy(
     let native_job_host: Arc<dyn talos_service::NativeJobHost> =
         Arc::new(super::application_native_jobs::ApplicationNativeJobHost {
             host: Arc::downgrade(&host),
-            storage: storage.clone(),
             automation: automation.clone(),
             execution_instance_id: host_id.as_str().to_owned(),
         });

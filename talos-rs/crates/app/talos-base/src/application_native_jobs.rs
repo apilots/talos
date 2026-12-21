@@ -2,19 +2,17 @@
 use std::sync::{Arc, Weak};
 
 use talos_automation::{Automation, AutomationPauseUpdate};
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::{ErrorCode, TalosError};
 use talos_service::{
     Actor, NativeJobFuture, NativeJobHost, NativeJobPauseUpdate, NativeJobRuntime,
     ResolvedNativeJobs,
 };
-use talos_storage::Storage;
 use talos_types::{BuiltinJobAction, BuiltinJobId, BuiltinJobInfo, BuiltinJobOutcome};
 
 use crate::application_host::ApplicationHost;
 
 pub(crate) struct ApplicationNativeJobHost {
     pub host: Weak<ApplicationHost>,
-    pub storage: Arc<dyn Storage>,
     pub automation: Automation,
     pub execution_instance_id: String,
 }
@@ -57,7 +55,14 @@ impl NativeJobHost for ApplicationNativeJobHost {
             // The verified owner manages the execution host's existing jobs.
             // Anonymous local access retains its original data boundary.
             if actor.auth_disabled {
-                verify_anonymous_data(self.storage.as_ref(), actor).await?;
+                if host
+                    .stores
+                    .sessions
+                    .has_owner_outside_anonymous_scope(&actor.user_id)
+                    .await?
+                {
+                    return Err(scope_denied());
+                }
                 if let Some(worker) = &host.worker {
                     worker
                         .verify_anonymous_profile_owner(&actor.user_id)
@@ -76,18 +81,6 @@ impl NativeJobHost for ApplicationNativeJobHost {
             })
         })
     }
-}
-
-/// Preserve the existing anonymous host boundary when no verified owner is present.
-async fn verify_anonymous_data(storage: &dyn Storage, actor: &Actor) -> TalosResult<()> {
-    let predicate = "user_id NOT IN (?, 'anonymous', 'embedded')";
-    let query = format!(
-        "SELECT 1 AS foreign_owner FROM sessions WHERE user_id IS NULL OR {predicate} LIMIT 1"
-    );
-    if !storage.query(&query, &[&actor.user_id]).await?.is_empty() {
-        return Err(scope_denied());
-    }
-    Ok(())
 }
 
 fn scope_denied() -> TalosError {

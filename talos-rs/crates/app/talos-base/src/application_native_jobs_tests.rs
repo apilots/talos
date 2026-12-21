@@ -7,6 +7,7 @@ use std::{
 };
 use talos_automation::{AutomationJob, AutomationJobControl};
 use talos_config::{Config, TalosPaths};
+use talos_error::TalosResult;
 use talos_service::automation::native_jobs::NativeJobService;
 use talos_storage::SqliteStorage;
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
@@ -110,9 +111,16 @@ async fn only_open_mode_accepts_local_anonymous_aliases() {
             .unwrap();
     insert_usage(&execution, "embedded", "turn", "1").await;
     let actor = Actor::auth_disabled();
-    verify_anonymous_data(storage.as_ref(), &actor)
+    let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
+    assert!(!sessions
+        .has_owner_outside_anonymous_scope(&actor.user_id)
         .await
-        .unwrap();
+        .unwrap());
+    insert_session(storage, FOREIGN).await;
+    assert!(sessions
+        .has_owner_outside_anonymous_scope(&actor.user_id)
+        .await
+        .unwrap());
     execution
         .verify_anonymous_profile_owner(&actor.user_id)
         .await
@@ -187,7 +195,6 @@ impl HostFixture {
         .unwrap();
         let host = Arc::new(ApplicationNativeJobHost {
             host: Arc::downgrade(&runtime.host),
-            storage: storage.clone(),
             automation,
             execution_instance_id: runtime.host_id().into(),
         });
@@ -222,6 +229,7 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
         Actor::regular(FOREIGN),
         Actor::regular(FOREIGN).with_role(talos_auth::UserRole::Admin),
         Actor::regular("").with_auth_disabled(true),
+        Actor::auth_disabled(),
     ] {
         assert_code(
             fixture.host.resolve_owned(&actor, "embedded").await,
@@ -237,7 +245,6 @@ async fn real_host_requires_local_owner_and_exact_computer_without_admin_overrid
     );
     let unavailable = ApplicationNativeJobHost {
         host: Weak::new(),
-        storage: fixture.storage.clone(),
         automation: fixture.host.automation.clone(),
         execution_instance_id: fixture.runtime.host_id().into(),
     };

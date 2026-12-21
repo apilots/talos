@@ -89,6 +89,17 @@ pub struct DatabaseSessionStore {
 }
 
 impl DatabaseSessionStore {
+    /// Check all Session bindings before granting anonymous host-wide maintenance.
+    pub async fn has_owner_outside_anonymous_scope(&self, user_id: &str) -> TalosResult<bool> {
+        self.storage
+            .exists(
+                "SELECT 1 FROM sessions WHERE user_id IS NULL
+                 OR user_id NOT IN (?, 'anonymous', 'embedded') LIMIT 1",
+                &[user_id],
+            )
+            .await
+    }
+
     fn session_row(record: &SessionRecord, workspace_owner: &str) -> TalosResult<RowBuilder> {
         let mut row = RowBuilder::new();
         row.str("session_key", &record.id)
