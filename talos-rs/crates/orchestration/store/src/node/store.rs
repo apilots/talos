@@ -256,11 +256,10 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
                 now_at,
             )
             .await?;
-            sqlx::query("INSERT INTO managed_worker_deletions(instance_id, owner_user_id, node_id, generation) VALUES (?, ?, ?, ?)")
+            sqlx::query("UPDATE computer_deletions SET instance_id=?,generation=? WHERE node_id=?")
                 .bind(&record.instance_id)
-                .bind(&record.owner_user_id)
-                .bind(&record.node_id)
                 .bind(record.generation)
+                .bind(&record.node_id)
                 .execute(&mut **tx)
                 .await
                 .map_err(storage_error("retain Talo deletion receipt"))?;
@@ -274,7 +273,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         owner: &str,
         instance_id: &str,
     ) -> TalosResult<Option<ManagedWorkerDeletion>> {
-        sqlx::query_as("SELECT instance_id, node_id, generation FROM managed_worker_deletions WHERE instance_id = ? AND owner_user_id = ?")
+        sqlx::query_as("SELECT instance_id, node_id, generation FROM computer_deletions WHERE instance_id = ? AND owner_user_id = ?")
             .bind(instance_id)
             .bind(owner)
             .fetch_optional(self.storage.pool())

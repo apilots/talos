@@ -392,3 +392,46 @@ async fn with_projects(node: &str) -> DatabaseSessionStore {
     tx.commit().await.unwrap();
     DatabaseSessionStore::new(storage).await.unwrap()
 }
+
+#[tokio::test]
+async fn local_retirement_retries_leave_new_and_foreign_bindings_alone() {
+    let store = store().await;
+    for (id, owner) in [("old", "u"), ("foreign", "other"), ("new", "u")] {
+        if id == "new" {
+            store
+                .record_local_registration_removal("u", "removed")
+                .await
+                .unwrap();
+        }
+        store
+            .insert_session_record(&record(id, owner, None, None))
+            .await
+            .unwrap();
+        store
+            .storage
+            .execute(
+                "INSERT INTO projects(project_id,user_id) VALUES(?,?)",
+                &[id, owner],
+            )
+            .await
+            .unwrap();
+    }
+    assert!(store
+        .retire_local_registration("other", "removed")
+        .await
+        .is_err());
+    for _ in 0..2 {
+        store
+            .retire_local_registration("u", "removed")
+            .await
+            .unwrap();
+        for (id, node) in [
+            ("old", "removed"),
+            ("new", "embedded"),
+            ("foreign", "embedded"),
+        ] {
+            let rows = store.storage.query("SELECT 1 FROM sessions s JOIN projects p ON p.project_id=s.session_key WHERE s.session_key=?1 AND s.execution_node_id=?2 AND p.execution_node_id=?2", &[id,node]).await.unwrap();
+            assert_eq!(rows.len(), 1, "{id}");
+        }
+    }
+}
