@@ -53,3 +53,105 @@ async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
         .is_err_and(|error| error.is_code(talos_error::ErrorCode::IdempotencyConflict)));
     assert_session_creation_rolled_back(&service, &store, session).await;
 }
+
+#[tokio::test]
+async fn new_turn_validates_projects_before_waking_their_computer() {
+    use talos_store::node::{
+        AgentNodeStore, DatabaseAgentNodeStore, ManagedWorkerDesired, ManagedWorkerRecord,
+        ManagedWorkerStep,
+    };
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, sessions) = test_application_with_storage(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        Arc::new(TestAgentCoordinator {}),
+        configured_test_config(),
+        None,
+        storage.clone(),
+    )
+    .await;
+    let actor = Actor::regular("member-user").with_user_type(talos_auth::UserType::Max);
+    let nodes = DatabaseAgentNodeStore::new(&storage);
+    nodes
+        .reserve_managed_worker(&ManagedWorkerRecord {
+            instance_id: "project-wake-instance".into(),
+            owner_user_id: actor.user_id.clone(),
+            node_id: "sleeping".into(),
+            conversation_session_id: "talo-conversation".into(),
+            short_id: "01234567".into(),
+            image: "fixture".into(),
+            revision: 1,
+            generation: 1,
+            desired: ManagedWorkerDesired::IdleSleep,
+            operation: None,
+            step: ManagedWorkerStep::Stable,
+            home_ready: true,
+            last_activity_at: 1,
+            operation_at: 1,
+            error: None,
+        })
+        .await
+        .unwrap();
+    sqlx::query("UPDATE agent_nodes SET product_owner='managed' WHERE node_id='sleeping'")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    let projects = StorageProjectStore::new(storage.clone()).await.unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let foreign = projects
+        .create_project_on_node("Foreign", directory.path(), "other", "embedded")
+        .await
+        .unwrap();
+    let mismatch = projects
+        .create_project_on_node("Mismatch", directory.path(), &actor.user_id, "embedded")
+        .await
+        .unwrap();
+    let bound = projects
+        .create_project_on_node("Bound", directory.path(), &actor.user_id, "sleeping")
+        .await
+        .unwrap();
+    for (index, project, expected) in [
+        (0, "missing", talos_error::ErrorCode::ResourceNotFound),
+        (
+            1,
+            foreign.project_id.as_str(),
+            talos_error::ErrorCode::ResourceNotFound,
+        ),
+        (
+            2,
+            mismatch.project_id.as_str(),
+            talos_error::ErrorCode::InvalidRequest,
+        ),
+    ] {
+        let id = format!("invalid-project-{index}");
+        let mut request = start_turn_request(&id, "must not wake");
+        request.node_id = Some("sleeping".into());
+        request.project_id = Some(project.into());
+        let error = service
+            .start_turn(&actor, request_source(), request, None)
+            .await
+            .unwrap_err();
+        assert!(error.is_code(expected), "{error:?}");
+        assert!(sessions.get_session_record(&id).await.unwrap().is_none());
+    }
+    // No runtime is installed: reaching the wake boundary must fail before placement.
+    // Omitting nodeId still addresses the Project's Computer rather than embedded.
+    let mut request = start_turn_request("project-without-node", "wake the bound computer");
+    request.project_id = Some(bound.project_id);
+    request.node_id = None;
+    let error = service
+        .start_turn(&actor, request_source(), request, None)
+        .await
+        .unwrap_err();
+    assert!(
+        error.is_code(talos_error::ErrorCode::ServiceUnavailable),
+        "{error:?}"
+    );
+    assert!(sessions
+        .get_session_record("project-without-node")
+        .await
+        .unwrap()
+        .is_none());
+    let unchanged = nodes.managed_worker(&actor.user_id).await.unwrap().unwrap();
+    assert_eq!(unchanged.desired, ManagedWorkerDesired::IdleSleep);
+    assert_eq!(unchanged.generation, 1);
+}

@@ -486,18 +486,19 @@ impl TalosService {
             Err(error) => return Err(error),
         };
         let _ownership = self.turns.pin_session(&session_id)?;
-        let computer = existing_session
-            .as_ref()
-            .map(|session| session.execution_node_id.as_str())
-            .or(request.node_id.as_deref())
-            .unwrap_or("embedded");
-        let computer = self.connect_selected_computer(actor, computer).await?;
-        let admission = self.nodes.acquire_managed_worker(actor, &computer).await?;
-        if let Some(session) = &existing_session {
+        let admission = if let Some(session) = &existing_session {
+            let computer = self
+                .connect_selected_computer(actor, &session.execution_node_id)
+                .await?;
+            let admission = self.nodes.acquire_managed_worker(actor, &computer).await?;
             if let Some(response) = self.turns.replay_start_turn(session, &prepared).await? {
                 return Ok(response);
             }
-        }
+            admission
+        } else {
+            // New bindings validate their Project before waking its actual Computer.
+            None
+        };
         // A materialized Talo conversation is the shared destination for concurrent sends.
         let creating_session = existing_session.is_none();
         let session_result = match existing_session {

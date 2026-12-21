@@ -194,6 +194,15 @@ impl ResourceAccessService {
                     .await?
             }
         };
+        // A sleeping managed Computer cannot participate in placement. Project
+        // authorization and binding compatibility must complete before waking it.
+        let _activity = if let Some(nodes) = &self.nodes {
+            let node = preferred.unwrap_or("embedded");
+            self.ensure_worker_access(actor, node).await?;
+            nodes.acquire_managed_worker(actor, node).await?
+        } else {
+            None
+        };
         let execution_node_id = self
             .coordinator
             .select_execution_node(&target_agent, &actor.user_id, preferred)
