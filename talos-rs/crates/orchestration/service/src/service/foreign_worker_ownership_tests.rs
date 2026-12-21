@@ -6,11 +6,18 @@ use talos_run_control::{SessionLease, SessionOwner};
 
 const A: &str = "session-a";
 
-// Leave the first terminal projected but unbilled, and the second only in the journal.
+// Leave the first terminal delivered and the second unread; both are billed locally.
 async fn backlog(fixture: &Fixture) -> AgentSessionEventCursor {
     let first = fixture.finished_source(A).await;
     fixture.project(&first).await;
-    let projected = fixture.product.delivery_cursor(A).await.unwrap().unwrap();
+    let projected = fixture
+        .service
+        .events
+        .event_service()
+        .delivery_cursor(A)
+        .await
+        .unwrap()
+        .unwrap();
     fixture
         .finished_turn(A, "second-turn", "second-input")
         .await;
@@ -19,13 +26,26 @@ async fn backlog(fixture: &Fixture) -> AgentSessionEventCursor {
 
 async fn assert_backlog_untouched(fixture: &Fixture, projected: &AgentSessionEventCursor) {
     assert_eq!(
-        fixture.product.delivery_cursor(A).await.unwrap().as_ref(),
+        fixture
+            .service
+            .events
+            .event_service()
+            .delivery_cursor(A)
+            .await
+            .unwrap()
+            .as_ref(),
         Some(projected)
     );
-    let pending = fixture.product.pending_worker_settlements(A).await.unwrap();
+    let pending = fixture
+        .service
+        .events
+        .event_service()
+        .pending_worker_settlements(A)
+        .await
+        .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(&pending[0].cursor, projected);
-    assert_eq!(fixture.usage(A).await, (0, 0));
+    assert_eq!(fixture.usage(A).await, (2, 10));
 }
 
 fn hold_a(service: &TalosService, locks: &std::path::Path) -> SessionLease {

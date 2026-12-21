@@ -136,7 +136,9 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             .await
             .unwrap();
         assert_eq!(
-            store
+            service
+                .events
+                .event_service()
                 .pending_worker_settlements(session_id)
                 .await
                 .unwrap()
@@ -169,7 +171,9 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                 .await
                 .unwrap_err();
             assert_eq!(
-                store
+                service
+                    .events
+                    .event_service()
                     .pending_worker_settlements(session_id)
                     .await
                     .unwrap()
@@ -227,7 +231,9 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             profile.usage,
             if paid { usage } else { TokenUsage::default() }
         );
-        assert!(store
+        assert!(service
+            .events
+            .event_service()
             .pending_worker_settlements(session_id)
             .await
             .unwrap()

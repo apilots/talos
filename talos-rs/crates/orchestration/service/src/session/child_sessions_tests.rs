@@ -378,10 +378,12 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         .await
         .unwrap()
         .is_none());
+    let mut event_service = crate::TimelineEventService::new(services.store.clone());
+    event_service.sessions = Some(services.sessions.clone());
+    let event_service = Arc::new(event_service);
     let driver = crate::turn::AgentExecutionDriver::new(
         services.sessions.coordinator.clone(),
-        services.store.clone(),
-        Arc::new(crate::TimelineEventService::new(services.store.clone())),
+        event_service.clone(),
         services.sessions.clone(),
     );
     let turns = crate::turn::TurnService::new(driver.clone(), Default::default()).shared();
@@ -394,8 +396,8 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
     )
     .await
     .unwrap();
-    assert!(services
-        .store
+    assert!(driver
+        .event_service
         .pending_worker_settlements(&child.session_id)
         .await
         .unwrap()
@@ -421,8 +423,8 @@ async fn replayed_spawn_projects_child_history_before_the_first_page_request() {
         .await
         .unwrap();
     assert_eq!(
-        services
-            .store
+        driver
+            .event_service
             .delivery_cursor(&child.session_id)
             .await
             .unwrap()

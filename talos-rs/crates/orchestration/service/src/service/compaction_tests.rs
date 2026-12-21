@@ -96,7 +96,9 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
         .compact_session(&actor, "compact-failed")
         .await
         .expect_err("return failure");
-    assert!(store
+    assert!(service
+        .events
+        .event_service()
         .pending_worker_settlements("compact-failed")
         .await
         .unwrap()

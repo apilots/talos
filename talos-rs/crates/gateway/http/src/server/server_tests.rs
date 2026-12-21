@@ -708,7 +708,7 @@ fn fixture_command(
 
 async fn seed_timeline_fixture(
     worker: &talos_agent_store::WorkerExecutionStore,
-    product: &dyn AgentExecutionStore,
+    _product: &dyn AgentExecutionStore,
     config: &talos_types::TalosConfig,
     events: Vec<CanonicalAgentEvent>,
 ) {
@@ -796,20 +796,14 @@ async fn seed_timeline_fixture(
         })
         .await
         .unwrap();
-    product
-        .commit_delivery(talos_store::session::DeliveryParams {
-            execution_node_id: "embedded".into(),
-            session_id: session.session_id,
-            after_cursor: None,
-            page,
-        })
+    talos_agent_store::test_fixtures::acknowledge(worker, &page)
         .await
         .unwrap();
 }
 
 async fn seed_worker_fixture(
     worker: &talos_agent_store::WorkerExecutionStore,
-    product: &dyn AgentExecutionStore,
+    _product: &dyn AgentExecutionStore,
     config: &talos_types::TalosConfig,
     fixture: WorkerFixture,
 ) {
@@ -900,13 +894,7 @@ async fn seed_worker_fixture(
         })
         .await
         .unwrap();
-    product
-        .commit_delivery(talos_store::session::DeliveryParams {
-            execution_node_id: "embedded".into(),
-            session_id: identity.session_id,
-            after_cursor: None,
-            page,
-        })
+    talos_agent_store::test_fixtures::acknowledge(worker, &page)
         .await
         .unwrap();
 }

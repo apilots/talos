@@ -2,7 +2,6 @@
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use talos_agent_store::WorkerExecutionStore;
-use talos_store::session::DeliveryParams;
 
 #[path = "foreign_worker_ownership_tests.rs"]
 mod foreign_worker_ownership;
@@ -223,17 +222,13 @@ impl Fixture {
             })
             .await
             .unwrap();
-        self.product
-            .commit_delivery(DeliveryParams {
-                execution_node_id: "embedded".into(),
-                session_id: source.identity.session_id.clone(),
-                after_cursor: None,
-                page,
-            })
+        talos_agent_store::test_fixtures::acknowledge(&self.journal, &page)
             .await
             .unwrap();
         assert_eq!(
-            self.product
+            self.service
+                .events
+                .event_service()
                 .pending_worker_settlements(&source.identity.session_id)
                 .await
                 .unwrap()
@@ -244,7 +239,7 @@ impl Fixture {
 
     async fn usage(&self, session_id: &str) -> (i64, i64) {
         sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(total_tokens),0) FROM profile_turn_usage WHERE session_id=?")
-            .bind(session_id).fetch_one(self.storage.pool()).await.unwrap()
+            .bind(session_id).fetch_one(talos_agent_store::test_fixtures::pool(&self.journal)).await.unwrap()
     }
 
     async fn destroy(&self, session_id: &str, delete: bool) -> TalosResult<()> {
@@ -312,18 +307,17 @@ async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting(
             .unwrap();
         assert!(page.has_more);
         let cursor = page.next_cursor.clone();
-        fixture
-            .product
-            .commit_delivery(DeliveryParams {
-                execution_node_id: "embedded".into(),
-                session_id: id.into(),
-                after_cursor: None,
-                page,
-            })
+        talos_agent_store::test_fixtures::acknowledge(&fixture.journal, &page)
             .await
             .unwrap();
         assert_eq!(
-            fixture.product.delivery_cursor(id).await.unwrap(),
+            fixture
+                .service
+                .events
+                .event_service()
+                .delivery_cursor(id)
+                .await
+                .unwrap(),
             Some(cursor)
         );
         assert!(fixture
@@ -435,7 +429,7 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
             talos_agent_api::TimelineEventPayload::Agent(event)
                 if matches!(event.payload, CanonicalAgentEventPayload::TurnCompleted(_))
         )));
-        assert_eq!(fixture.usage(&source.identity.session_id).await, (0, 0));
+        assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 
         fixture
             .service
@@ -444,7 +438,9 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
             .await
             .unwrap();
         assert!(fixture
-            .product
+            .service
+            .events
+            .event_service()
             .pending_worker_settlements(&source.identity.session_id)
             .await
             .unwrap()
@@ -465,15 +461,23 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     let source = fixture.finished_source("pending-billing").await;
     fixture.project(&source).await;
     let cursor = fixture
-        .product
+        .service
+        .events
+        .event_service()
         .delivery_cursor(&source.identity.session_id)
         .await
         .unwrap();
     assert!(cursor.is_some());
     let checkpoint = fixture.journal.checkpoint(&source.identity).await.unwrap();
     let source_events = fixture.journal.turn_events(&source.identity).await.unwrap();
+    sqlx::query("DELETE FROM profile_turn_usage WHERE session_id='pending-billing'")
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE agent_events SET usage_pending=1 WHERE session_id='pending-billing' AND settlement_json IS NOT NULL")
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     sqlx::query("CREATE TRIGGER reject_destruction_profile BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'profile-unavailable'); END")
-        .execute(fixture.storage.pool()).await.unwrap();
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
 
     fixture
         .destroy(&source.identity.session_id, delete)
@@ -495,7 +499,9 @@ async fn profile_failure_blocks_destruction(delete: bool) {
         .unwrap());
     assert_eq!(
         fixture
-            .product
+            .service
+            .events
+            .event_service()
             .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap(),
@@ -503,7 +509,9 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     );
     assert_eq!(
         fixture
-            .product
+            .service
+            .events
+            .event_service()
             .pending_worker_settlements(&source.identity.session_id)
             .await
             .unwrap()
@@ -511,7 +519,7 @@ async fn profile_failure_blocks_destruction(delete: bool) {
         1
     );
     sqlx::query("DROP TRIGGER reject_destruction_profile")
-        .execute(fixture.storage.pool())
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
 
@@ -531,15 +539,19 @@ async fn profile_failure_blocks_destruction(delete: bool) {
     } else {
         assert_eq!(
             fixture
-                .product
-                .get_history_generation(&source.identity.session_id)
+                .service
+                .events
+                .event_service()
+                .history_generation(&source.identity.session_id)
                 .await
                 .unwrap()
                 .unwrap(),
             1
         );
         assert!(fixture
-            .product
+            .service
+            .events
+            .event_service()
             .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()
@@ -570,7 +582,9 @@ async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting(
         let fixture = Fixture::new(coordinator()).await;
         let source = fixture.finished_source("unseen-terminal").await;
         assert!(fixture
-            .product
+            .service
+            .events
+            .event_service()
             .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()

@@ -19,7 +19,7 @@ use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
 
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionRecord};
+use talos_store::session::{DatabaseSessionStore, SessionRecord};
 
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 
@@ -719,7 +719,7 @@ fn candidate_response(title: &str) -> String {
 
 async fn seed_worker_turn(
     worker: &talos_worker::TalosWorker,
-    product: &DatabaseSessionStore,
+    _product: &DatabaseSessionStore,
     config: &TalosConfig,
     session_id: &str,
     user_id: &str,
@@ -789,13 +789,7 @@ async fn seed_worker_turn(
         })
         .await
         .unwrap();
-    product
-        .commit_delivery(talos_store::session::DeliveryParams {
-            execution_node_id: "embedded".into(),
-            session_id: session_id.into(),
-            after_cursor: None,
-            page,
-        })
+    talos_agent_store::test_fixtures::acknowledge(&journal, &page)
         .await
         .unwrap();
 }

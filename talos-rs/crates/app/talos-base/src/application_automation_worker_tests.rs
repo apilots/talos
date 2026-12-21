@@ -278,17 +278,9 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
     assert_eq!(record.user_id, actor.user_id);
     if matches!(finish, Finish::OwnerShutdown) {
         use talos_storage::Storage;
-        use talos_store::session::AgentExecutionStore;
         tokio::time::timeout(Duration::from_secs(5), runtime.shutdown())
             .await
             .expect("management shutdown must detach an independent Worker observation")
-            .unwrap();
-        let cursor = runtime
-            .host
-            .stores
-            .sessions
-            .delivery_cursor(&session)
-            .await
             .unwrap();
         let source = talos_storage::SqliteStorage::new_with_max_connections(
             &format!("sqlite://{}?mode=ro", execution_path.display()),
@@ -296,6 +288,12 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         )
         .await
         .unwrap();
+        let cursor: (i64, i64) =
+            sqlx::query_as("SELECT generation,delivered_offset FROM sessions WHERE session_id=?")
+                .bind(&session)
+                .fetch_one(source.pool())
+                .await
+                .unwrap();
         let source_turn = source
             .query(
                 "SELECT active_turn_id FROM sessions WHERE session_id=?",
@@ -339,13 +337,13 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         .expect("independent Worker must finish its admitted Turn after management shutdown");
         assert_eq!(finished, "turnCompleted");
         assert_eq!(
-            runtime
-                .host
-                .stores
-                .sessions
-                .delivery_cursor(&session)
-                .await
-                .unwrap(),
+            sqlx::query_as::<_, (i64, i64)>(
+                "SELECT generation,delivered_offset FROM sessions WHERE session_id=?"
+            )
+            .bind(&session)
+            .fetch_one(source.pool())
+            .await
+            .unwrap(),
             cursor
         );
         std::fs::write(

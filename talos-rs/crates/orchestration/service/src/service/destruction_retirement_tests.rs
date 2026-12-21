@@ -168,7 +168,9 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
             .unwrap()
             .is_some());
         assert!(fixture
-            .product
+            .service
+            .events
+            .event_service()
             .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap()
@@ -192,27 +194,36 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
 }
 
 #[tokio::test]
-async fn clear_retries_failed_product_transaction_after_source_clear_without_rebilling() {
+async fn clear_retries_failed_worker_transaction_without_rebilling() {
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("clear-commit-failure").await;
     fixture.project(&source).await;
     let projected = fixture
-        .product
+        .service
+        .events
+        .event_service()
         .delivery_cursor(&source.identity.session_id)
         .await
         .unwrap();
     assert!(projected.is_some());
-    sqlx::query("CREATE TRIGGER reject_product_clear BEFORE UPDATE OF history_generation ON sessions WHEN OLD.session_key='clear-commit-failure' AND NEW.history_generation<>OLD.history_generation BEGIN SELECT RAISE(FAIL,'product-clear-unavailable'); END")
-        .execute(fixture.storage.pool()).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_product_clear BEFORE UPDATE OF generation ON sessions WHEN OLD.session_id='clear-commit-failure' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'product-clear-unavailable'); END")
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     fixture
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
         .await
-        .expect_err("the failed product transaction must preserve its old generation");
-    fixture.assert_source_removed(&source, false).await;
+        .expect_err("the failed Worker transaction must preserve its old generation");
+    assert!(fixture
+        .journal
+        .checkpoint(&source.identity)
+        .await
+        .unwrap()
+        .is_some());
     assert_eq!(
         fixture
-            .product
+            .service
+            .events
+            .event_service()
             .delivery_cursor(&source.identity.session_id)
             .await
             .unwrap(),
@@ -220,8 +231,10 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
     );
     assert_eq!(
         fixture
-            .product
-            .get_history_generation(&source.identity.session_id)
+            .service
+            .events
+            .event_service()
+            .history_generation(&source.identity.session_id)
             .await
             .unwrap()
             .unwrap(),
@@ -229,13 +242,15 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
     );
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     assert!(fixture
-        .product
+        .service
+        .events
+        .event_service()
         .pending_worker_settlements(&source.identity.session_id)
         .await
         .unwrap()
         .is_empty());
     sqlx::query("DROP TRIGGER reject_product_clear")
-        .execute(fixture.storage.pool())
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
     let cleared = fixture
@@ -262,8 +277,10 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
     fixture.assert_source_removed(&source, false).await;
     assert_eq!(
         fixture
-            .product
-            .get_history_generation(&source.identity.session_id)
+            .service
+            .events
+            .event_service()
+            .history_generation(&source.identity.session_id)
             .await
             .unwrap()
             .unwrap(),
@@ -283,17 +300,22 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("changed-destruction").await;
     fixture.project(&source).await;
-    sqlx::query("CREATE TRIGGER reject_changed_clear BEFORE UPDATE OF history_generation ON sessions WHEN OLD.session_key='changed-destruction' AND NEW.history_generation<>OLD.history_generation BEGIN SELECT RAISE(FAIL,'clear-product-unavailable'); END")
-        .execute(fixture.storage.pool()).await.unwrap();
+    sqlx::query("CREATE TRIGGER reject_changed_clear BEFORE UPDATE OF generation ON sessions WHEN OLD.session_id='changed-destruction' AND NEW.generation<>OLD.generation BEGIN SELECT RAISE(FAIL,'clear-product-unavailable'); END")
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal)).await.unwrap();
     fixture
         .service
         .clear_session(&fixture.actor, &source.identity.session_id)
         .await
-        .expect_err("Source clear may commit before the product transaction fails");
-    fixture.assert_source_removed(&source, false).await;
+        .expect_err("failed Worker clear must preserve the original generation");
+    assert!(fixture
+        .journal
+        .checkpoint(&source.identity)
+        .await
+        .unwrap()
+        .is_some());
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     sqlx::query("DROP TRIGGER reject_changed_clear")
-        .execute(fixture.storage.pool())
+        .execute(talos_agent_store::test_fixtures::pool(&fixture.journal))
         .await
         .unwrap();
 

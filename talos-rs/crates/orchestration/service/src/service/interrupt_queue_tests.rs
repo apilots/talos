@@ -195,7 +195,9 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         .unwrap()
         .is_none());
     assert!(
-        store
+        service
+            .events
+            .event_service()
             .pending_worker_settlements(&identity.session_id)
             .await
             .unwrap()
