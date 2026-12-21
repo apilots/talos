@@ -1,9 +1,11 @@
 import { QueryClientProvider } from "@tanstack/react-query";
+import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { RouterProvider } from "react-router-dom";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { getDesktopBridge } from "@/shared/api/desktop-client";
+import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useAuthBootstrap } from "@/features/auth";
 import { productQueries as queryClient } from "@/shared/api/product-queries";
@@ -18,9 +20,30 @@ export function AppProviders() {
   useTranslation();
   useAuthBootstrap();
   useAppIconEffects();
-  useEffect(() => getDesktopBridge()?.onRuntimeState?.((workerRuntimeState) => {
-    useAppStore.getState().setConnection({ workerRuntimeState });
-  }), []);
+  useEffect(() => {
+    let restartingScope: string | undefined;
+    return getDesktopBridge()?.onRuntimeState?.((workerRuntimeState) => {
+      const { connection, setConnection } = useAppStore.getState();
+      const scope = connectionScope(connection);
+      setConnection({ workerRuntimeState });
+      if (workerRuntimeState.kind === "restarting") restartingScope = scope;
+      if (workerRuntimeState.kind !== "ready" || restartingScope === undefined) return;
+      const sameAccount = restartingScope === scope;
+      restartingScope = undefined;
+      if (!sameAccount) return;
+      // IPC rejects outstanding reads as InternalError when app-server exits.
+      // Reuse the mounted Session observer's passive read after the handshake.
+      void queryClient.refetchQueries({
+        queryKey: ["talos", scope, "session"],
+        type: "active",
+        predicate: ({ state: { error } }) => {
+          if (error instanceof TalosApiError && error.apiError.localization) return false;
+          return isServiceUnavailable(error) ||
+            (error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.InternalError);
+        },
+      }, { cancelRefetch: false });
+    });
+  }, []);
 
   useEffect(() => useAppStore.subscribe((state, previous) => {
     if (connectionScope(state.connection) !== connectionScope(previous.connection)) {
