@@ -6,6 +6,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "@/shared/store/app-store";
+import { applyStreamEvent } from "../stream-events";
+import { baseEvent } from "../__tests__/streaming-fixtures";
 import { useSessionStreaming } from "./useSessionStreaming";
 
 vi.hoisted(() => {
@@ -140,6 +142,35 @@ describe("useSessionStreaming", () => {
       isStreaming: true,
     });
     expect(mocks.invalidateSessionQueries).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("forwards the failure token only for the original message (same=%s)", async same => {
+    const state = useAppStore.getState();
+    state.setStreamMeta("sess-1", {
+      activeTurnId: "turn-1", activeMessageId: "original", activeInput: { text: "Retry me", fileIds: [] },
+    });
+    const event = baseEvent({ type: "turnFailed", data: {
+      error: { code: "internalError", message: "Failed", localization: null }, retryable: true,
+    } }, 1);
+    applyStreamEvent("sess-1", { ...event, retryWakeToken: "opaque-token" });
+    if (!same) state.setStreamMeta("sess-1", { activeMessageId: "another" });
+    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper: createQueryWrapper() });
+    await act(() => result.current.retryResponse());
+    const request = mocks.retryTimelineTurn.mock.calls[0][0];
+    expect(request.retryOfMessageId).toBe(same ? "original" : "another");
+    if (same) expect(request.retryWakeToken).toBe("opaque-token");
+    else expect(request).not.toHaveProperty("retryWakeToken");
+    expect(useAppStore.getState().streams["sess-1"].retryWakeToken).toBeUndefined();
+  });
+
+  it("does not refresh the Session when Retry admission is rejected", async () => {
+    useAppStore.getState().setStreamMeta("sess-1", {
+      activeMessageId: "missing", activeInput: { text: "Retry me", fileIds: [] },
+    });
+    mocks.retryTimelineTurn.mockRejectedValueOnce(new Error("Missing source"));
+    const { result } = renderHook(() => useSessionStreaming("sess-1"), { wrapper: createQueryWrapper() });
+    await act(async () => { await expect(result.current.retryResponse()).rejects.toThrow("Missing source"); });
+    expect(mocks.invalidateSessionQueries).not.toHaveBeenCalled();
   });
 
   it("does not inherit a selected source into the existing text-only Retry payload", async () => {

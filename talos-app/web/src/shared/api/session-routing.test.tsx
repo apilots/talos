@@ -5,7 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, HashRouter, Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { useModelsQuery, useSessionQuery } from "@/features/chat/hooks/useChatQueries";
-import { getSession, listModels, listProjects, listSessions, updateSessionPermissionMode } from "@/features/chat/api";
+import { getSession, listModels, listProjects, listSessions, retryTimelineTurn, updateSessionPermissionMode } from "@/features/chat/api";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { getTalosClient } from "./client";
@@ -123,6 +123,25 @@ it.each([false, true])("opens a sleeping Talo once without reopening it on recon
   expect(http).toHaveBeenCalledOnce();
   expect(requestUrl(http.mock.calls[0][0])).toContain("/v1/sessions/managed");
   expect(new Headers(http.mock.calls[0][1]?.headers).get("x-talos-computer")).toBe("talo");
+});
+
+it.each([false, true])("retries on the managed Computer without loading Session details (Desktop=%s)", async desktop => {
+  const { scope, http, invoke } = account(desktop);
+  productQueries.setQueryData(managedWorkerKey(scope), {
+    instance: { nodeId: "talo", conversationSessionId: "managed", phase: "sleeping" },
+  });
+  http.mockResolvedValueOnce(Response.json({ status: "success", data: { turnId: "retry", messageId: "accepted" } }));
+  const request = {
+    sessionId: "managed", retryOfMessageId: "failed", clientMessageId: "client", retryWakeToken: "opaque-token",
+    input: { content: [{ type: "text" as const, text: "Try again" }] },
+  };
+  await expect(retryTimelineTurn(request)).resolves.toBe("accepted");
+  expect(invoke).not.toHaveBeenCalled();
+  expect(http).toHaveBeenCalledOnce();
+  const [url, init] = http.mock.calls[0];
+  expect(requestUrl(url)).toContain("/v1/turns/retry");
+  expect(new Headers(init?.headers).get("x-talos-computer")).toBe("talo");
+  expect(init?.body).toBe(JSON.stringify(request));
 });
 
 it.each([false, true])("uses known Talo ownership while a personal Computer is selected (Desktop=%s)", async desktop => {

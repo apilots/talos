@@ -65,6 +65,7 @@ export interface ChatSlice {
         | "pendingAutomationInputs" | "pendingPlacementNotices"
         | "activeTurnId"
         | "activeMessageId"
+        | "retryWakeToken"
         | "lastEventId"
         | "lastEventSeq"
         | "lastSequence"

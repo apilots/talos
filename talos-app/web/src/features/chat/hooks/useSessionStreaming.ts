@@ -166,6 +166,7 @@ export function useSessionStreaming(
         sessionId,
         clientMessageId,
         retryOfMessageId,
+        ...(currentStream.retryWakeToken !== undefined && { retryWakeToken: currentStream.retryWakeToken }),
         input: {
           content: [
             ...(input.text.trim() ? [{ type: "text" as const, text: input.text }] : []),
@@ -176,7 +177,7 @@ export function useSessionStreaming(
         if (currentActor()) markPendingInputAccepted(sessionId, clientMessageId, messageId);
       });
     },
-    onError: async (error) => {
+    onError: (error) => {
       if (!currentActor()) return;
       useAppStore.getState().setPendingInput(sessionId, undefined);
       useAppStore.getState().setStreamError(
@@ -187,8 +188,8 @@ export function useSessionStreaming(
         isStreaming: false,
         connectionState: "idle",
       });
+      // Refreshing Session details after a rejected Retry would wake its sleeping Worker.
       setSessionStatus(sessionId, "error");
-      await invalidateSessionQueries();
     },
   });
 
