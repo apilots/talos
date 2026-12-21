@@ -409,7 +409,22 @@ impl AgentNodeService {
             && record.operation != Some(Action::Reset)
             && record.step != Step::RecoverCredential
         {
-            return Err(busy());
+            // A completed stop already fenced the lease. Never infer this from
+            // an absent route or from the new desired state being requested.
+            if !matches!(record.operation, Some(Action::Stop | Action::Delete))
+                || !self
+                    .store
+                    .managed_worker_by_node(&record.node_id)
+                    .await?
+                    .is_some_and(|prior| {
+                        prior.generation == expected_generation
+                            && prior.step == Step::Stable
+                            && prior.error.is_none()
+                            && matches!(prior.desired, Desired::IdleSleep | Desired::ManualStop)
+                    })
+            {
+                return Err(busy());
+            }
         }
         if let Some(prepare) = &prepare {
             let admission = if sleeping {
@@ -491,46 +506,6 @@ impl AgentNodeService {
             ));
         }
         Ok(Duration::ZERO)
-    }
-
-    /// Active requests can wait for shared Wake without owning the Docker operation.
-    pub async fn acquire_managed_worker(
-        &self,
-        actor: &Actor,
-        node_id: &str,
-    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
-        if node_id == "embedded" {
-            return Ok(None);
-        }
-        let Some(record) = self.store.managed_worker_by_node(node_id).await? else {
-            return Ok(None);
-        };
-        ensure_managed_worker_access(actor)?;
-        ensure_owner(&record, &actor.user_id)?;
-        let generation = self
-            .wait_managed_worker(
-                ManagedCaller::Request(actor),
-                node_id,
-                Duration::from_secs(self.managed_runtime()?.policy.request_wait_seconds.into()),
-            )
-            .await?;
-        let admission = self.admission.for_node(node_id).read_owned().await;
-        let current = self
-            .store
-            .managed_worker_by_node(node_id)
-            .await?
-            .ok_or_else(not_found)?;
-        ensure_owner(&current, &actor.user_id)?;
-        if current.generation != generation
-            || current.desired != Desired::Running
-            || !self.managed_node_is_available(node_id).await?
-        {
-            return Err(unavailable());
-        }
-        self.store
-            .record_managed_worker_activity(node_id, now())
-            .await?;
-        Ok(Some(admission))
     }
 
     /// Existing Automation and queue dispatch check this only after qualifying a candidate.

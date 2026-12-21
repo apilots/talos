@@ -598,3 +598,40 @@ async fn background_poll_does_not_wake_an_idle_worker() {
     assert_eq!(unchanged.generation, record.generation);
     assert_eq!(unchanged.last_activity_at, record.last_activity_at);
 }
+
+#[tokio::test]
+async fn manual_stop_accepts_confirmed_sleep_but_not_a_lost_running_route() {
+    let actor = Actor::regular("owner").with_user_type(UserType::Max);
+    for desired in [Desired::IdleSleep, Desired::Running] {
+        let (service, mut record) = managed_service_with_runtime().await;
+        record.desired = desired;
+        service
+            .store
+            .write_managed_worker(&record, record.generation, Write::Checkpoint)
+            .await
+            .unwrap();
+        let result = service
+            .stop_managed_worker(
+                &actor,
+                ManagedWorkerActionRequest {
+                    instance_id: record.instance_id.clone(),
+                    expected_generation: record.generation,
+                },
+            )
+            .await;
+        let saved = service
+            .store
+            .managed_worker("owner")
+            .await
+            .unwrap()
+            .unwrap();
+        if desired == Desired::IdleSleep {
+            result.unwrap();
+            assert!(saved.desired == Desired::ManualStop);
+            assert_eq!(saved.generation, record.generation + 1);
+        } else {
+            assert!(result.unwrap_err().is_code(ErrorCode::Conflict));
+            assert_eq!(saved.generation, record.generation);
+        }
+    }
+}

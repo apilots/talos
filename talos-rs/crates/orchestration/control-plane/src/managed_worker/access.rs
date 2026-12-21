@@ -159,3 +159,45 @@ fn managed_worker_access_denied() -> TalosError {
         "Talo requires a Cloud administrator or a Max account.",
     )
 }
+
+impl AgentNodeService {
+    /// Active requests can wait for shared Wake without owning the Docker operation.
+    pub async fn acquire_managed_worker(
+        &self,
+        actor: &Actor,
+        node_id: &str,
+    ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
+        if node_id == "embedded" {
+            return Ok(None);
+        }
+        let Some(record) = self.store.managed_worker_by_node(node_id).await? else {
+            return Ok(None);
+        };
+        ensure_managed_worker_access(actor)?;
+        ensure_owner(&record, &actor.user_id)?;
+        let generation = self
+            .wait_managed_worker(
+                ManagedCaller::Request(actor),
+                node_id,
+                Duration::from_secs(self.managed_runtime()?.policy.request_wait_seconds.into()),
+            )
+            .await?;
+        let admission = self.admission.for_node(node_id).read_owned().await;
+        let current = self
+            .store
+            .managed_worker_by_node(node_id)
+            .await?
+            .ok_or_else(not_found)?;
+        ensure_owner(&current, &actor.user_id)?;
+        if current.generation != generation
+            || current.desired != Desired::Running
+            || !self.managed_node_is_available(node_id).await?
+        {
+            return Err(unavailable());
+        }
+        self.store
+            .record_managed_worker_activity(node_id, now())
+            .await?;
+        Ok(Some(admission))
+    }
+}
