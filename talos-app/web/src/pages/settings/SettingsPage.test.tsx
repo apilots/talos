@@ -84,6 +84,7 @@ describe("SettingsPage", () => {
     const onRetry = vi.fn();
     renderSettings(`/settings/${section}`, "authenticated", "user", { error: new TypeError("Offline"), onRetry, pending: false });
     expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "General" })).toBeTruthy();
     expect(screen.queryByText("Profile content")).toBeNull();
     expect(screen.queryByText("Models content")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry now" }));

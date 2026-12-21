@@ -54,13 +54,8 @@ export function SettingsPage() {
   if (activeSection === "runtime" && !canManageRuntime) {
     return <Navigate replace to="/settings" />;
   }
-  if (activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search") {
-    if (managementPermission === undefined) return <div className="p-8 text-sm text-muted">{t("common:loading")}</div>;
-    if (typeof managementPermission === "object") {
-      return <div className="p-8"><ComputerDirectoryError {...managementPermission} /></div>;
-    }
-    if (!managementPermission) return <Navigate replace to="/settings" />;
-  }
+  const requiresManagement = activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search";
+  if (requiresManagement && managementPermission === false) return <Navigate replace to="/settings" />;
 
   return (
     <div className="grid h-full w-full grid-cols-[320px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-background">
@@ -87,8 +82,10 @@ export function SettingsPage() {
               />
             ) : null}
 
-            {activeSection === "agent-providers" ? <SettingsAgentProvidersSection /> : null}
-            {activeSection === "models" ? <SettingsModelsSection /> : null}
+            {requiresManagement && managementPermission === undefined ? <p className="text-sm text-muted">{t("common:loading")}</p> : null}
+            {requiresManagement && typeof managementPermission === "object" ? <ComputerDirectoryError {...managementPermission} /> : null}
+            {canManageConfig && activeSection === "agent-providers" ? <SettingsAgentProvidersSection /> : null}
+            {canManageConfig && activeSection === "models" ? <SettingsModelsSection /> : null}
 
             {activeSection === "personalization" ? <SettingsPersonalizationSection /> : null}
 
@@ -103,7 +100,7 @@ export function SettingsPage() {
 
             {activeSection === "mcp-servers" ? <SettingsMcpServersSection /> : null}
 
-            {activeSection === "web-search" ? <SettingsWebSearchSection /> : null}
+            {canManageConfig && activeSection === "web-search" ? <SettingsWebSearchSection /> : null}
 
             {activeSection === "runtime" ? (
               <SettingsRuntimeSection scope={connectionScope(connection)} />
