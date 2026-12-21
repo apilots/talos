@@ -6,10 +6,10 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-test-support = ["talos-agent-store/test-support", "dep:tempfile"]
+test-support = ["dep:talos-agent-store", "talos-agent-store/test-support", "dep:tempfile"]
 
 [dependencies]
-talos-agent-store.workspace = true
+talos-agent-store = { workspace = true, optional = true }
 tempfile = { version = "3.8", optional = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
