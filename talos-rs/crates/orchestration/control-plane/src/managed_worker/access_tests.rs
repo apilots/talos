@@ -658,16 +658,17 @@ async fn retry_wake_is_bound_to_the_session_generation_and_initial_message() {
         .await
         .unwrap();
     let grant = service
-        .retry_wake_token(node, "session", 1, "failed")
+        .retry_wake_token(node, "session", (1, 9), "failed")
         .await
         .unwrap();
     for (id, generation, source) in [
-        ("other", 1, "failed"),
-        ("session", 2, "failed"),
-        ("session", 1, "completed"),
+        ("other", (1, 9), "failed"),
+        ("session", (1, 10), "failed"),
+        ("session", (2, 9), "failed"),
+        ("session", (1, 9), "completed"),
     ] {
         let error = service
-            .acquire_retry_worker(&actor, node, id, generation, source, Some(&grant))
+            .acquire_retry_worker(&actor, node, id, Some(generation), source, Some(&grant))
             .await
             .unwrap_err();
         assert!(error.is_code(ErrorCode::RetrySourceMismatch));

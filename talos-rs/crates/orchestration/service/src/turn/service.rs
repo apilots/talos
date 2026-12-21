@@ -502,14 +502,20 @@ impl TurnService {
             sessions.ensure_session_source(&session).await?;
             #[cfg(feature = "control-plane")]
             if let Some(nodes) = self.nodes.as_ref().filter(|_| !wake_wait.is_zero()) {
-                let generation = sessions.product_history_generation(&session.id).await?;
+                // A later delivery invalidates the grant without storing retry state.
+                let checkpoint = self
+                    .execution
+                    .execution_store
+                    .delivery_cursor(&session.id)
+                    .await?
+                    .map(|cursor| (cursor.generation, cursor.offset));
                 return nodes
                     .server()?
                     .acquire_retry_worker(
                         actor,
                         &session.execution_node_id,
                         &session.id,
-                        generation,
+                        checkpoint,
                         &request.retry_of_message_id,
                         request.retry_wake_token.as_deref(),
                     )

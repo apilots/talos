@@ -247,12 +247,12 @@ impl AgentNodeService {
         &self,
         node: &str,
         session: &str,
-        generation: u64,
+        checkpoint: (u64, i64),
         message: &str,
     ) -> TalosResult<String> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let key = self.retry_key(node).await?;
-        let tag = ring::hmac::sign(&key, &retry_scope(session, generation, message));
+        let tag = ring::hmac::sign(&key, &retry_scope(session, checkpoint, message));
         Ok(URL_SAFE_NO_PAD.encode(tag.as_ref()))
     }
 
@@ -261,18 +261,19 @@ impl AgentNodeService {
         actor: &Actor,
         node: &str,
         session: &str,
-        generation: u64,
+        checkpoint: Option<(u64, i64)>,
         message: &str,
         token: Option<&str>,
     ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         ensure_managed_worker_access(actor)?;
-        if let Some(tag) = token
-            .filter(|t| t.len() == 43)
-            .and_then(|t| URL_SAFE_NO_PAD.decode(t).ok())
-        {
+        if let Some((checkpoint, tag)) = checkpoint.zip(
+            token
+                .filter(|t| t.len() == 43)
+                .and_then(|t| URL_SAFE_NO_PAD.decode(t).ok()),
+        ) {
             let key = self.retry_key(node).await?;
-            if ring::hmac::verify(&key, &retry_scope(session, generation, message), &tag).is_ok() {
+            if ring::hmac::verify(&key, &retry_scope(session, checkpoint, message), &tag).is_ok() {
                 return self.acquire_managed_worker(actor, node).await;
             }
         }
@@ -281,6 +282,6 @@ impl AgentNodeService {
     }
 }
 
-fn retry_scope(session: &str, generation: u64, message: &str) -> Vec<u8> {
-    serde_json::to_vec(&("talos.retry.v1", session, generation, message)).expect("string tuple")
+fn retry_scope(session: &str, checkpoint: (u64, i64), message: &str) -> Vec<u8> {
+    serde_json::to_vec(&("talos.retry.v2", session, checkpoint, message)).expect("string tuple")
 }

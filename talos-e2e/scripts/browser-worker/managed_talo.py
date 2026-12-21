@@ -571,6 +571,11 @@ def verify_retry_wake(base, session, node):
     assert phase(base, "ready")["generation"] == sleeping["generation"] + 1
     assert terminal(accepted)[0] == "turnCompleted"
     assert data(http(url, retry)) == accepted
+    sleeping = wait(lambda: phase(base, "sleeping"), "sleep after retry", seconds=65)
+    assert data(http(url, retry)) == accepted
+    stale = http(url, {**retry, "clientMessageId": "retry-stale"})
+    assert stale["error"]["code"] == "retrySourceMismatch", stale
+    assert phase(base, "sleeping")["generation"] == sleeping["generation"]
     print("PASS follow-up and verified retry wake a sleeping Talo, unrelated sources stay asleep", flush=True)
 
 

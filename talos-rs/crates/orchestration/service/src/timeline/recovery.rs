@@ -166,24 +166,29 @@ impl super::TimelineEventService {
         }
         let (coordinator, scope) = self.history_source(id).await?;
         let mut source = None;
+        let mut failure = None;
         self.scan_history((coordinator.as_ref(), &scope), identity, 1, |fact| {
             if &fact.event.identity != identity {
                 return Ok(true);
             }
-            if let AgentEventPayload::MessageCompleted(message) = fact.event.payload {
-                if message.role == AgentMessageRole::User {
-                    source = Some((fact.cursor.generation, message.message_id));
+            match fact.event.payload {
+                AgentEventPayload::MessageCompleted(message)
+                    if source.is_none() && message.role == AgentMessageRole::User =>
+                {
+                    source = Some(message.message_id);
                 }
+                AgentEventPayload::TurnFailed(_) => failure = Some(fact.cursor),
+                _ => {}
             }
-            Ok(source.is_some())
+            Ok(failure.is_some())
         })
         .await?;
-        let Some((generation, message)) = source else {
+        let (Some(cursor), Some(message)) = (failure, source) else {
             return Ok(None);
         };
         nodes
             .server()?
-            .retry_wake_token(node, id, generation, &message)
+            .retry_wake_token(node, id, (cursor.generation, cursor.offset), &message)
             .await
             .map(Some)
     }
