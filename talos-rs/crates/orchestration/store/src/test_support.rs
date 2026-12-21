@@ -2,7 +2,6 @@
 use crate::session::{DatabaseSessionStore, SessionStore};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor,
-    AgentSessionEventsResult,
 };
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentMessageRole, AgentRunMetrics};
 use talos_error::{TalosError, TalosResult};
@@ -134,12 +133,6 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                 }
             })
             .collect::<Vec<_>>();
-        let next_cursor = events
-            .last()
-            .expect("nonempty Worker fixture")
-            .cursor
-            .clone();
-        let journal = self.test_journal().await;
         talos_agent_store::test_fixtures::seed_events(
             &journal.worker,
             &session_id,
@@ -147,16 +140,30 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
             &events,
         )
         .await?;
-        let page = AgentSessionEventsResult {
-            events,
-            next_cursor,
-            has_more: false,
-            active_turn: None,
+        // Event offsets belong to the complete Worker journal, not one Session.
+        // Read the committed pages instead of inventing offsets for later Sessions.
+        let mut committed = Vec::new();
+        let mut after = after_cursor;
+        let cursor = loop {
+            let page = journal
+                .worker
+                .read_events(agent_protocol::AgentSessionEventsParams {
+                    session: scope.clone(),
+                    after_cursor: after,
+                    limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
+                })
+                .await?;
+            talos_agent_store::test_fixtures::acknowledge(&journal.worker, &page).await?;
+            let more = page.has_more;
+            let cursor = page.next_cursor;
+            committed.extend(page.events);
+            if !more {
+                break cursor;
+            }
+            after = Some(cursor);
         };
-        talos_agent_store::test_fixtures::acknowledge(&journal.worker, &page).await?;
         let mut commit = DeliveryCommit {
-            events: page
-                .events
+            events: committed
                 .into_iter()
                 .map(|fact| AgentEventRecord {
                     event_seq: fact.cursor.offset,
@@ -165,7 +172,7 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                 })
                 .collect(),
             active_turn: None,
-            cursor: page.next_cursor,
+            cursor,
         };
         let page = journal
             .timeline(

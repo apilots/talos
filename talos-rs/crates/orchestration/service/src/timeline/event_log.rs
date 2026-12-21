@@ -106,6 +106,14 @@ impl TimelineEventService {
             }
             return Ok(source.clone());
         }
+        if let Some(sessions) = &self.sessions {
+            let binding = sessions
+                .load_binding(id)
+                .await?
+                .ok_or_else(expired_cursor_error)?;
+            let scope = sessions.build_agent_session_context(&binding).await?;
+            return Ok((sessions.coordinator.clone(), scope));
+        }
         #[cfg(test)]
         if self.sessions.is_none() {
             let journal = self.execution_store.test_journal().await;

@@ -42,6 +42,16 @@ async fn test_services() -> TestServices {
         Default::default(),
     )
     .await;
+    let coordinator = crate::test_support::with_worker_environment(
+        coordinator,
+        Arc::new(
+            talos_worker::manager::Manager::new(
+                Arc::new(std::sync::RwLock::new(config.clone())),
+                Some(workspace.path().to_path_buf()),
+            )
+            .with_execution_history(journal.clone()),
+        ),
+    );
     let projects = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let project = projects
         .create_project_on_node("Project", workspace.path(), "user-1", "embedded")
