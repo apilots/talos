@@ -510,7 +510,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .session_harness(&context)
         .await
         .unwrap();
-    let mut title = agent_protocol::AgentSessionTitleParams {
+    let title = agent_protocol::AgentSessionTitleParams {
         session: context,
         identity: AgentTurnRef::new("s1", "turn-s1"),
         mode: agent_protocol::AgentSessionTitleMode::Generate,
@@ -558,12 +558,43 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         Some(generated)
     );
     assert_eq!(model.requests.lock().unwrap().len(), requests_after_title);
-    title.identity = AgentTurnRef::new("s1", "turn-s1-2");
-    let failed = harness
-        .generate_session_title(title)
+    // The successful title already settled s1. Exercise malformed paid title
+    // replay on the other completed Session, which still needs its first title.
+    let failed_context = agent_protocol::AgentSessionContext {
+        definition: None,
+        agent_id: "dream-agent".into(),
+        session_id: "s2".into(),
+        workspace: worker_config
+            .resolve_workspace("worker-only", "u2")
+            .unwrap(),
+    };
+    let failed_harness = maintenance
+        .coordinator
+        .session_harness(&failed_context)
+        .await
+        .unwrap();
+    let failed_params = agent_protocol::AgentSessionTitleParams {
+        session: failed_context,
+        identity: AgentTurnRef::new("s2", "turn-s2"),
+        mode: agent_protocol::AgentSessionTitleMode::Generate,
+    };
+    let failed = failed_harness
+        .generate_session_title(failed_params.clone())
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        failed_harness
+            .generate_session_title(failed_params)
+            .await
+            .unwrap(),
+        Some(failed.clone()),
+        "Malformed paid title replay must retain the original Worker result"
+    );
+    assert_eq!(
+        model.requests.lock().unwrap().len(),
+        requests_after_title + 1
+    );
     assert!(matches!(
         failed.outcome,
         agent_protocol::AgentSessionTitleOutcome::Failed { .. }
