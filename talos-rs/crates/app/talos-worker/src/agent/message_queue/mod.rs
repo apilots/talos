@@ -236,7 +236,7 @@ impl WorkerExecution {
                     agent_id: context.session.agent_id.clone(),
                     expected_settings: Some(expected.as_ref().clone()),
                     settings: Some(settings.as_ref().clone()),
-                    generation: *generation,
+                    generation: Some(*generation),
                     pinned: *pinned,
                     ..Default::default()
                 },

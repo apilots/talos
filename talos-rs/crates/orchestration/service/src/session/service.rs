@@ -333,7 +333,7 @@ impl SessionService {
         self.save_initial_settings(&child, &scope.workspace.user_id)
             .await?;
         self.session_store
-            .insert_session_with_fork_boundary(&child, &scope.workspace.user_id, copied_through)
+            .insert_session_in_workspace(&child, &scope.workspace.user_id)
             .await?;
         Ok((child, copied_through))
     }
@@ -381,16 +381,12 @@ impl SessionService {
         };
         let model_selection = Self::persisted_model_selection(record)?.clone();
         let session_context = self.build_agent_session_context(record).await?;
-        let generation = self.product_history_generation(&record.id).await?;
         let history_cursor = self
             .coordinator
             .read_session_execution_state(session_context.clone())
             .await?
             .map(|state| state.history_cursor)
-            .unwrap_or(talos_types::SessionHistoryCursor {
-                history_generation: generation,
-                ..Default::default()
-            });
+            .unwrap_or_default();
         Ok(AgentContext {
             tree_identity: self.worker_tree_identity(record).await?,
             history_cursor: Some(history_cursor),
@@ -446,16 +442,6 @@ impl SessionService {
         SessionConfigOverridePolicy::validate_conf(&record.conf)?;
         let patch = self.normalize_session_patch(&record, patch).await?;
         self.apply_session_patch(record, patch).await
-    }
-
-    pub(crate) async fn clear_session_history(&self, session_id: &str) -> TalosResult<()> {
-        if !self.session_store.clear_session_history(session_id).await? {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                format!("Session {session_id} was not found."),
-            ));
-        }
-        Ok(())
     }
 
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {

@@ -456,6 +456,13 @@ pub(crate) struct JournalCoordinator {
 }
 
 impl_delegate_agent_coordinator!(JournalCoordinator {
+    async fn read_session_execution_state(
+        &self,
+        context: AgentSessionContext,
+    ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
+        self.worker.execution_state(&context).await
+    }
+
     async fn read_session_events(
         &self,
         params: agent_protocol::AgentSessionEventsParams,

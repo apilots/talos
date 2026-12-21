@@ -421,20 +421,15 @@ impl ResourceAccessService {
     pub(crate) async fn clear_session(
         &self,
         session: SessionRecord,
-        mut expected_history_cursor: talos_types::SessionHistoryCursor,
+        expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<SessionInfo> {
         self.sessions
             .ensure_execution_product_binding(&session)
-            .await?;
-        expected_history_cursor.history_generation = self
-            .sessions
-            .product_history_generation(&session.id)
             .await?;
         let context = self.sessions.build_agent_session_context(&session).await?;
         self.coordinator
             .clear_session(context, expected_history_cursor)
             .await?;
-        self.sessions.clear_session_history(&session.id).await?;
         let record = self.sessions.resolve_settings(session).await?;
         self.sessions.session_info(&record).await
     }

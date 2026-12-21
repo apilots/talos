@@ -7,7 +7,7 @@ fn request() -> SessionDisplayRequest {
     SessionDisplayRequest {
         session_id: "session".into(),
         agent_id: "agent".into(),
-        generation: 0,
+        generation: Some(0),
         initial_title: "Initial title".into(),
 
         pinned: None,
@@ -65,7 +65,7 @@ async fn display_preserves_title_and_pin_across_reopen_and_rejects_stale_scope()
     );
     assert!(reopened.session_display("bob", request()).await.is_err());
     let mut stale = request();
-    stale.generation = 1;
+    stale.generation = Some(1);
     assert!(reopened.session_display("alice", stale).await.is_err());
 }
 

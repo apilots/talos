@@ -11,9 +11,7 @@ impl SessionService {
         let offset = query.offset.take().unwrap_or_default();
         let after = query.after.take();
         let mut groups = std::collections::BTreeMap::new();
-        for (record, namespace, generation) in
-            self.session_store.list_session_bindings(&query).await?
-        {
+        for (record, namespace) in self.session_store.list_session_bindings(&query).await? {
             groups
                 .entry((
                     record.execution_node_id.clone(),
@@ -21,23 +19,22 @@ impl SessionService {
                     namespace,
                 ))
                 .or_insert_with(std::collections::HashMap::new)
-                .insert(record.id.clone(), (record, generation));
+                .insert(record.id.clone(), record);
         }
         let mut sessions = Vec::new();
         for ((node, owner, namespace), mut records) in groups {
             let worker = self.worker_environment(&node, &owner).await?;
             // Activity lives on Worker. Each batch contributes its top offset + limit
             // candidates to the global ordering, regardless of binding creation order.
-            let mut bindings = records
-                .values()
-                .map(|(record, generation)| agent_protocol::SessionListKey {
+            let mut bindings = Vec::with_capacity(records.len());
+            for record in records.values() {
+                bindings.push(agent_protocol::SessionListKey {
                     session_id: record.id.clone(),
                     agent_id: record.agent_id.clone(),
-                    generation: *generation,
                     baseline: record.created_at,
-                })
-                .collect::<Vec<_>>()
-                .into_iter();
+                });
+            }
+            let mut bindings = bindings.into_iter();
             while bindings.len() > 0 {
                 let page = worker
                     .list_session_displays(
@@ -54,7 +51,7 @@ impl SessionService {
                     )
                     .await?;
                 for row in page.rows {
-                    let (record, _) = records
+                    let record = records
                         .remove(&row.session_id)
                         .ok_or_else(TalosError::authorization_denied)?;
                     let display = row

@@ -28,7 +28,11 @@ pub struct TimelineEventService {
 
 impl TimelineEventService {
     pub(crate) async fn history_generation(&self, session_id: &str) -> TalosResult<Option<u64>> {
-        self.execution_store.history_generation(session_id).await
+        let (worker, scope) = self.history_source(session_id).await?;
+        Ok(worker
+            .read_session_execution_state(scope)
+            .await?
+            .map(|state| state.history_cursor.history_generation))
     }
 
     pub fn new(execution_store: Arc<dyn AgentExecutionStore>) -> Self {

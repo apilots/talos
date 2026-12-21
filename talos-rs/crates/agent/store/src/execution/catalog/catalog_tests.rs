@@ -21,7 +21,6 @@ async fn display_pages_use_worker_activity_before_the_cursor_and_limit() {
             session_id: session.session_id,
             agent_id: session.agent_id,
             baseline: 1,
-            generation: 0,
         });
     }
     for (id, time) in [("b", 20000), ("c", 20000), ("a", 10000)] {
@@ -209,12 +208,28 @@ async fn agent_pages_follow_conversation_activity_and_user_scope() {
             agent_protocol::SessionDisplayRequest {
                 session_id: "agent".into(),
                 agent_id: "agent".into(),
-                generation: 1,
                 ..Default::default()
             },
         )
         .await
         .unwrap();
+    let page = store
+        .list_session_displays(
+            "alice",
+            agent_protocol::SessionDisplayQuery {
+                bindings: vec![agent_protocol::SessionListKey {
+                    session_id: "agent".into(),
+                    agent_id: "agent".into(),
+                    baseline: 1,
+                }],
+                limit: 1,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].display.as_ref(), Some(&display));
     let stats = display.statistics.unwrap();
     assert_eq!((stats.created_at, stats.message_count), (1, 0));
     let activity = stats.last_activity;

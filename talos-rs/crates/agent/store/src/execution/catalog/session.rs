@@ -25,13 +25,7 @@ impl WorkerExecutionStore {
         let mut keys = query.bindings;
         let ids: Vec<_> = keys
             .iter()
-            .map(|key| {
-                (
-                    key.session_id.as_str(),
-                    key.agent_id.as_str(),
-                    Some(key.generation),
-                )
-            })
+            .map(|key| (key.session_id.as_str(), key.agent_id.as_str(), None))
             .collect();
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         let activity = Self::binding_activity(&mut *tx, user, &ids).await?;
@@ -58,7 +52,6 @@ impl WorkerExecutionStore {
                 agent_protocol::SessionDisplayRequest {
                     session_id: key.session_id.clone(),
                     agent_id: key.agent_id,
-                    generation: key.generation,
                     ..Default::default()
                 },
             )
@@ -141,9 +134,18 @@ impl WorkerExecutionStore {
             expected_settings,
             initial_statistics,
         } = request;
-        let generation = i64::try_from(generation).map_err(|_| {
-            TalosError::new(ErrorCode::InvalidRequest, "Invalid Session generation.")
-        })?;
+        // A missing generation reads the Worker's current history in this transaction.
+        let current: Option<i64> =
+            sqlx::query_scalar("SELECT generation FROM sessions WHERE session_id=?")
+                .bind(&session_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(database_error)?;
+        let generation = generation
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| TalosError::new(ErrorCode::InvalidRequest, "Invalid Session generation."))?
+            .unwrap_or_else(|| current.unwrap_or_default());
         if user.is_empty() || session_id.is_empty() || agent_id.is_empty() {
             return Err(TalosError::authorization_denied());
         }

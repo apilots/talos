@@ -122,7 +122,6 @@ impl SessionService {
             .worker_environment(&record.execution_node_id, &record.user_id)
             .await?;
         let namespace = self.workspace_user_id(record).await?;
-        let generation = self.product_history_generation(&record.id).await?;
 
         let display = worker
             .session_display(
@@ -130,7 +129,6 @@ impl SessionService {
                 SessionDisplayRequest {
                     session_id: record.id.clone(),
                     agent_id: record.agent_id.clone(),
-                    generation,
                     pinned,
                     settings: expected.as_ref().map(|_| settings(record)).transpose()?,
                     expected_settings: expected,

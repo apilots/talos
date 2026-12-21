@@ -119,11 +119,12 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
     );
     store.clear(&session(), 0).await.unwrap();
     display.pinned = None;
+    display.generation = Some(0);
     assert!(store
         .session_display("alice", display.clone())
         .await
         .is_err());
-    display.generation = 1;
+    display.generation = None;
     let current = store.session_display("alice", display).await.unwrap();
     assert!(current.pinned);
     assert_eq!(current.title, talos_types::DEFAULT_SESSION_TITLE);

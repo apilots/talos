@@ -55,23 +55,6 @@ impl SessionHistoryService {
                 }
                 continue;
             }
-            // Clear commits on the Worker before the Server advances its generation.
-            // Only a fresh read can follow that reset. Old cursors must still expire.
-            let (None, Some(previous), Err(error)) = (cursor, generation, &result) else {
-                return result;
-            };
-            if !error.is_code(ErrorCode::EventCursorExpired) && !error.is_code(ErrorCode::Conflict)
-            {
-                return result;
-            }
-            let (worker, scope) = self.event_service.history_source(session_id).await?;
-            let state = worker.read_session_execution_state(scope).await?;
-            if state.is_some_and(|state| {
-                state.active_turn.is_none()
-                    && state.history_cursor.is_cleared_successor_of(previous)
-            }) {
-                return Ok(empty_page());
-            }
             return result;
         }
         Err(history_changed())

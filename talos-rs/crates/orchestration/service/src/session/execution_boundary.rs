@@ -49,11 +49,15 @@ impl SessionService {
     }
 
     pub(crate) async fn product_history_generation(&self, session_id: &str) -> TalosResult<u64> {
+        let record = self.load_binding(session_id).await?.ok_or_else(|| {
+            TalosError::new(ErrorCode::ResourceNotFound, "Session was not found.")
+        })?;
+        let context = self.build_agent_session_context(&record).await?;
         Ok(self
-            .session_store
-            .get_history_generation(session_id)
+            .coordinator
+            .read_session_execution_state(context)
             .await?
-            .unwrap_or_default())
+            .map_or(0, |state| state.history_cursor.history_generation))
     }
 
     pub(crate) async fn ensure_execution_supported(&self, session_id: &str) -> TalosResult<()> {

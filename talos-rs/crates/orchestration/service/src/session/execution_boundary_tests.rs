@@ -88,8 +88,11 @@ async fn fixture() -> (
         .unwrap();
     complete_test_turn(&store, &turn, cursor.completed_event_sequence, 12).await;
     assert_eq!(
-        store.get_history_generation(&record.id).await.unwrap(),
-        Some(0)
+        service
+            .product_history_generation(&record.id)
+            .await
+            .unwrap(),
+        0
     );
     assert_eq!(coordinator.state.lock().unwrap().history_cursor, cursor);
     (service, record, coordinator, home)
@@ -190,3 +193,21 @@ crate::test_support::impl_noop_agent_coordinator!(BoundaryCoordinator {
 
 
 });
+
+#[tokio::test]
+async fn history_generation_comes_from_the_worker() {
+    let (service, record, coordinator, _home) = fixture().await;
+    coordinator
+        .state
+        .lock()
+        .unwrap()
+        .history_cursor
+        .history_generation = 7;
+    assert_eq!(
+        service
+            .product_history_generation(&record.id)
+            .await
+            .unwrap(),
+        7
+    );
+}
