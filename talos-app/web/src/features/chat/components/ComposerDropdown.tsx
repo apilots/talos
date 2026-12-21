@@ -1,5 +1,6 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
-import { Fragment, useEffect, useRef, useState } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { Fragment, useState } from "react";
 import type React from "react";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -40,42 +41,24 @@ export function ComposerDropdown({
   triggerRef,
 }: ComposerDropdownProps) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
   const selectedItem = items.find((item) => item.value === value);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    function onPointerDown(event: PointerEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [open]);
-
   return (
-    <div className={cn("relative", className)} ref={ref}>
-      <button
-        className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-medium text-ink/70 outline-none transition hover:bg-hover focus:outline-none"
+    <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
+      <Popover.Trigger
+        className={cn("inline-flex items-center gap-1 rounded-full px-2 py-1 text-[12px] font-medium text-ink/70 outline-none transition hover:bg-hover focus:outline-none", className)}
         disabled={disabled}
-        onClick={() => setOpen((value) => !value)}
         ref={triggerRef}
         type="button"
       >
         {triggerIcon}
         <span className="max-w-[min(220px,60vw)] truncate">{triggerLabel ?? selectedItem?.label ?? value}</span>
         <ChevronDown size={11} className="shrink-0 text-muted" />
-      </button>
-
-      {open && !disabled ? (
-        <div
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" collisionPadding={12} sideOffset={6} aria-label={header}
           className={cn(
-            "absolute bottom-[calc(100%+6px)] left-0 z-50 min-w-[160px] overflow-hidden rounded-xl border border-border/60 bg-card py-1 shadow-lg",
+            "z-[1200] max-h-[var(--radix-popover-content-available-height)] min-w-[160px] overflow-y-auto rounded-xl border border-border/60 bg-card py-1 shadow-lg",
             menuClassName,
           )}
         >
@@ -123,8 +106,8 @@ export function ComposerDropdown({
               </button>
             </Fragment>
           ))}
-        </div>
-      ) : null}
-    </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

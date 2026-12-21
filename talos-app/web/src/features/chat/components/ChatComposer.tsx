@@ -220,8 +220,8 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          {!modelSetupRequired && onPermissionModeChange && (
-            <div className="hidden sm:contents">
+          <ComposerRunControls
+            permissions={!modelSetupRequired && onPermissionModeChange && (
               <ComposerPermissionModeSelect
                 defaultMode={disabled ? undefined : defaultPermissionMode}
                 disabled={permissionModeDisabled || submitting}
@@ -229,11 +229,8 @@ export function ChatComposer({
                 modes={permissionModes}
                 value={permissionMode}
               />
-            </div>
-          )}
-
-          {pendingMode ? <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} /> : null}
-          <ComposerRunControls
+            )}
+            automationMode={pendingMode && <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} />}
             {...{
               agentProviderPicker, canSubmit, compact, contextUsage, disabled, isBusy, isCancelling,
               modelTriggerRef, onCancel, onModelChange, onReasoningLevelChange, reasoningLevel,

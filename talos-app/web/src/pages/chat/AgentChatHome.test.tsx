@@ -32,7 +32,6 @@ it("starts a fixed Agent conversation with Talos model and permission controls",
   click(/^Select model:/);
   click("Beta");
   click(/^Beta ·/);
-  expect(screen.getByRole("button", { name: "Default · Ask for approval" }).closest(".hidden")).toHaveClass("sm:contents");
   click("Default · Ask for approval");
   expect(screen.getByRole("button", { name: /^Full access/ })).toBeDisabled();
   click(/^Approve for me/);
@@ -66,7 +65,7 @@ it("shows fixed Agent access without offering a permission picker", () => {
     agentRef: { nodeId: "build-worker", agentId: "pi" }, activity: null, name: "Pi", conversationSessionId: "bot-session",
     enabled: true, available: true, system: false, providerKind: "pi", definitionRevision: 1, metadata: null,
   }} onStarted={vi.fn()} /></MemoryRouter>);
-  expect(screen.getByText("Full access").closest(".hidden")).toHaveClass("sm:contents");
+  expect(screen.getByText("Full access")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Full access" })).toBeNull();
   const emptyRoot = container.querySelector(".agent-chat-empty");
   expect(emptyRoot).toHaveClass("sm:px-5");

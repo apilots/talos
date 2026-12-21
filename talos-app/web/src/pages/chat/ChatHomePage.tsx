@@ -245,9 +245,9 @@ export function ChatHomeForm({
   }
 
   return (
-    <div className={agentRef ? `agent-chat-empty ${conversationInsets}` : "flex h-full flex-col items-center justify-center px-8"}>
+    <div className={agentRef ? `agent-chat-empty ${conversationInsets}` : "flex h-full flex-col items-center justify-center px-4 sm:px-8"}>
       <div className={agentRef ? composerColumn : "w-full max-w-[660px]"}>
-        {!agentRef && <h1 className="mb-8 text-center text-[26px] font-semibold tracking-tight text-ink">
+        {!agentRef && <h1 className="mb-6 text-center text-xl sm:mb-8 sm:text-[26px] font-semibold tracking-tight text-ink">
           {t("chat:startPromptTitle")}
         </h1>}
         {providerError ? <p role="alert" className="mb-2 text-xs text-danger">{userVisibleErrorMessage(providerError, t("agents:providersFailed"))}</p> : null}

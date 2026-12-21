@@ -1,14 +1,16 @@
 import type { SessionInfo } from "@talos/sdk-browser";
-import type { ReactNode, Ref } from "react";
+import { useSyncExternalStore, type ReactNode, type Ref } from "react";
 
-import { cn } from "@/shared/lib/cn";
 import type { ComposerModelOption } from "../model-selection";
 import type { ReasoningLevel } from "./ChatComposer.types";
 import { ComposerContextUsageIndicator } from "./ComposerContextUsageIndicator";
+import { ComposerMoreOptions } from "./ComposerMoreOptions";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 import { ComposerSubmitButton } from "./ComposerSubmitButton";
 
 interface ComposerRunControlsProps {
+  permissions?: ReactNode;
+  automationMode?: ReactNode;
   agentProviderPicker?: ReactNode;
   canSubmit: boolean;
   compact: boolean;
@@ -28,7 +30,17 @@ interface ComposerRunControlsProps {
   sessionTotalTokens?: number;
 }
 
+const narrowQuery = "(width < 640px)";
+
+function subscribeToWidth(update: () => void) {
+  const narrowScreen = window.matchMedia?.(narrowQuery);
+  narrowScreen?.addEventListener("change", update);
+  return () => narrowScreen?.removeEventListener("change", update);
+}
+
 export function ComposerRunControls({
+  permissions,
+  automationMode,
   agentProviderPicker,
   canSubmit,
   compact,
@@ -47,38 +59,36 @@ export function ComposerRunControls({
   selectedModel,
   sessionTotalTokens,
 }: ComposerRunControlsProps) {
+  const narrow = useSyncExternalStore(subscribeToWidth, () => window.matchMedia?.(narrowQuery).matches ?? false);
+  const usage = !compact && <ComposerContextUsageIndicator sessionTotalTokens={sessionTotalTokens} usage={contextUsage} />;
   return (
-    <div className={cn(
-      "ml-auto flex min-w-0 max-w-full flex-[1_1_14rem] items-center justify-end gap-1",
-      !agentProviderPicker && "max-sm:basis-32",
-    )}>
-      {agentProviderPicker}
-      {!compact && models ? (
-        <ComposerModelPicker
-          disabled={Boolean(disabled || isBusy)}
-          models={models}
-          onModelChange={onModelChange}
-          onReasoningLevelChange={onReasoningLevelChange}
-          onOpenChange={onModelPickerOpenChange}
-          modelTriggerRef={modelTriggerRef}
-          reasoningLevel={reasoningLevel}
-          selectedModel={selectedModel}
+    <>
+      {narrow ? <ComposerMoreOptions permissions={permissions} provider={agentProviderPicker} usage={usage} /> : permissions}
+      {automationMode}
+      <div className="ml-auto flex min-w-0 max-w-full flex-[1_1_14rem] items-center justify-end gap-1 max-sm:basis-28 max-sm:[container-type:inline-size]">
+        {!narrow && agentProviderPicker}
+        {!compact && models ? (
+          <ComposerModelPicker
+            disabled={Boolean(disabled || isBusy)}
+            models={models}
+            onModelChange={onModelChange}
+            onReasoningLevelChange={onReasoningLevelChange}
+            onOpenChange={onModelPickerOpenChange}
+            modelTriggerRef={modelTriggerRef}
+            reasoningLevel={reasoningLevel}
+            selectedModel={selectedModel}
+          />
+        ) : null}
+        {!narrow && usage}
+        <ComposerSubmitButton
+          canSubmit={canSubmit}
+          disabled={disabled}
+          isBusy={isBusy}
+          isCancelling={isCancelling}
+          onCancel={onCancel}
+          onSend={onSend}
         />
-      ) : null}
-      {!compact ? (
-        <ComposerContextUsageIndicator
-          sessionTotalTokens={sessionTotalTokens}
-          usage={contextUsage}
-        />
-      ) : null}
-      <ComposerSubmitButton
-        canSubmit={canSubmit}
-        disabled={disabled}
-        isBusy={isBusy}
-        isCancelling={isCancelling}
-        onCancel={onCancel}
-        onSend={onSend}
-      />
-    </div>
+      </div>
+    </>
   );
 }
