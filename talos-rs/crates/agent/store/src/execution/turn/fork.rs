@@ -241,6 +241,8 @@ impl WorkerExecutionStore {
         }
 
         let copied_through = *offsets.get(&cutoff).ok_or_else(conflict)?;
+        sqlx::query("UPDATE agent_events SET settled=1 WHERE session_id=? AND event_offset<=? AND settlement_json IS NOT NULL")
+            .bind(&target.session_id).bind(copied_through).execute(&mut *tx).await.map_err(database_error)?;
         sqlx::query("UPDATE sessions SET memory_processed_until=? WHERE session_id=?")
             .bind(copied_through)
             .bind(&target.session_id)

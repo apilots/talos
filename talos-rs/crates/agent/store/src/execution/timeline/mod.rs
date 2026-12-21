@@ -1,5 +1,6 @@
 //! Public positions, cross-generation checks and durable notices share the journal transaction.
 mod active;
+mod delivery;
 mod read;
 use super::*;
 use agent_protocol::{SessionTimeline, SessionTimelineRequest, TimelineEntry};
@@ -24,7 +25,10 @@ impl WorkerExecutionStore {
             return Err(TalosError::authorization_denied());
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        if request.notice_json.is_some() {
+        if request.notice_json.is_some()
+            || request.acknowledge_offset.is_some()
+            || request.settled_offset.is_some()
+        {
             sqlx::query("UPDATE session_display SET generation=generation WHERE session_id=?")
                 .bind(id)
                 .execute(&mut *tx)
@@ -47,7 +51,9 @@ impl WorkerExecutionStore {
 
             ..Default::default()
         };
-        if let Some(body) = &request.notice_json {
+        if request.delivery {
+            delivery::apply(&mut tx, &request, &mut reply).await?;
+        } else if let Some(body) = &request.notice_json {
             let notice: TimelineSystemNotice = decode(body)?;
             let turn = &notice.identity.turn_id;
             if notice.identity.session_id != *id || turn.is_empty() {
