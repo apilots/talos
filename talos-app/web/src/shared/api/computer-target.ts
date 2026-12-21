@@ -33,7 +33,7 @@ export function bindComputerTarget(
         } : Reflect.get(source, key, receiver),
       });
     },
-    profile: { read: async request => (await owner(request)).profile.read({ ...target, ...request }) },
+    profile: { read: async request => (await owner(request)).profile.read({ ...request, nodeId: request?.nodeId ?? nodeId }) },
     models: { list: async request => (await owner(request)).models.list({ ...target, ...request }) },
     llm: {
       get: async request => (await owner(request)).llm.get({ ...target, ...request }),

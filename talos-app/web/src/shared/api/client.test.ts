@@ -88,7 +88,9 @@ it("binds Profile reads to the selected Computer and resolves explicit targets",
   await expect(bound.profile.read()).resolves.toEqual({ sessionCount: 1 });
   await expect(bound.profile.read({ nodeId: "worker-c" })).resolves.toEqual({ sessionCount: 2 });
 
-  expect(resolve.mock.calls).toEqual([["worker-b"], ["worker-c"]]);
+  await bound.profile.read({ nodeId: undefined });
+  expect(resolve.mock.calls).toEqual([["worker-b"], ["worker-c"], ["worker-b"]]);
+  expect(selectedRead).toHaveBeenLastCalledWith({ nodeId: "worker-b" });
   expect(selectedRead).toHaveBeenCalledWith({ nodeId: "worker-b" });
   expect(otherRead).toHaveBeenCalledWith({ nodeId: "worker-c" });
 });
