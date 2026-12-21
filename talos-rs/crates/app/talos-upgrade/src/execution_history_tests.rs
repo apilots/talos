@@ -497,7 +497,7 @@ async fn upgrade_rejects_inexact_ledgers_without_changing_them() {
         sqlx::query(mutation).execute(&pool).await.unwrap();
         let ledger = || sqlx::query_as::<_, (i64,i64,Vec<u8>)>("SELECT version,success,checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&pool);
         let damaged = ledger().await.unwrap();
-        let preflight = validate_ledger(&mut *pool.acquire().await.unwrap()).await;
+        let preflight = validate_ledger(&mut pool.acquire().await.unwrap()).await;
         if !valid_prefix {
             assert!(preflight.as_ref().unwrap_err().to_string().contains(reason));
         }

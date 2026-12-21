@@ -152,9 +152,9 @@ pub(crate) async fn discard_turn_usage_in(
     .bind(turn_id)
     .execute(&mut *transaction)
     .await
-    .map_err(storage_error(
-        "discard_turn_usage: discard failed profile turn usage",
-    ))?;
+    .map_err(|error| {
+        storage_error("discard failed profile turn usage")(error).context("discard_turn_usage")
+    })?;
     Ok(())
 }
 
