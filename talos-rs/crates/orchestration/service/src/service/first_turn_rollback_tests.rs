@@ -155,3 +155,21 @@ async fn new_turn_validates_projects_before_waking_their_computer() {
     assert!(unchanged.desired == ManagedWorkerDesired::IdleSleep);
     assert_eq!(unchanged.generation, 1);
 }
+
+#[tokio::test]
+async fn concurrent_first_send_replays_the_original_admission() {
+    let (service, _) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
+    let actor = Actor::regular("member-user");
+    let submit = || {
+        service.start_turn(
+            &actor,
+            request_source(),
+            start_turn_request("concurrent-first", "hello"),
+            Some("same-request".into()),
+        )
+    };
+    let (one, two) = tokio::join!(submit(), submit());
+    let accepted = one.unwrap();
+    assert_eq!(two.unwrap(), accepted);
+    assert_eq!(submit().await.unwrap(), accepted);
+}

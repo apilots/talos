@@ -105,6 +105,8 @@ impl TurnService {
         };
         if let (Err(error), Some((session, command))) = (&result, replay) {
             if super::admission_conflict(error) || error.is_code(ErrorCode::ResourceNotFound) {
+                drop(_admission_guard);
+                self.execution.wait_for_admission(&session.id).await;
                 if let Some(reply) = self.command_replay(&session, &command).await? {
                     return Ok(SubmitTurnInputResponse {
                         request_id: reply.request_id,

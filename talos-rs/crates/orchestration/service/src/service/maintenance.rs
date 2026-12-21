@@ -38,7 +38,15 @@ impl TalosService {
             .await
         {
             Ok(dispatch) => dispatch,
-            Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {
+            // A managed owner may be signed out or no longer entitled. Skip it
+            // without granting access or failing maintenance on other Computers.
+            Err(error)
+                if matches!(
+                    error.error_code(),
+                    talos_error::ErrorCode::ServiceUnavailable
+                        | talos_error::ErrorCode::PermissionDenied
+                ) =>
+            {
                 return Ok(None)
             }
             Err(error) => return Err(error),

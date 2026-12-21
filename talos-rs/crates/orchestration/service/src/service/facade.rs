@@ -499,8 +499,7 @@ impl TalosService {
             // New bindings validate their Project before waking its actual Computer.
             None
         };
-        // A materialized Talo conversation is the shared destination for concurrent sends.
-        let creating_session = existing_session.is_none();
+        let mut creating_session = existing_session.is_none();
         let session_result = match existing_session {
             Some(session) => self.apply_start_turn_patch(session, &request).await,
             None => {
@@ -523,16 +522,18 @@ impl TalosService {
         };
         let session_result = match session_result {
             Err(error)
-                if managed_conversation
+                if (managed_conversation || prepared.command.is_some())
                     && creating_session
                     && error.is_code(talos_error::ErrorCode::AlreadyExists) =>
             {
-                async {
-                    let session = self.access.load_session_binding(actor, &session_id).await?;
-                    Self::validate_turn_binding(&session, &request)?;
-                    self.apply_start_turn_patch(session, &request).await
+                // Another caller created the binding. Only its creator may roll it back.
+                creating_session = false;
+                let session = self.access.load_session_binding(actor, &session_id).await?;
+                Self::validate_turn_binding(&session, &request)?;
+                if let Some(reply) = self.turns.replay_start_turn(&session, &prepared).await? {
+                    return Ok(reply);
                 }
-                .await
+                self.apply_start_turn_patch(session, &request).await
             }
             result => result,
         };
