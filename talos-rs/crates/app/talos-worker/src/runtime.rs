@@ -327,6 +327,12 @@ impl TalosWorker {
         })
     }
 
+    pub async fn verify_anonymous_profile_owner(&self, user: &str) -> TalosResult<()> {
+        self.execution_store
+            .verify_anonymous_profile_owner(user)
+            .await
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn execution_store(&self) -> Arc<talos_agent_store::WorkerExecutionStore> {
         self.execution_store.clone()

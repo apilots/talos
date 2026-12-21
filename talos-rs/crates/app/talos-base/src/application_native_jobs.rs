@@ -57,8 +57,12 @@ impl NativeJobHost for ApplicationNativeJobHost {
             // The verified owner manages the execution host's existing jobs.
             // Anonymous local access retains its original data boundary.
             if actor.auth_disabled {
-                let execution = host.worker.as_ref().map(|worker| worker.execution_store());
-                verify_anonymous_data(self.storage.as_ref(), execution.as_deref(), actor).await?;
+                verify_anonymous_data(self.storage.as_ref(), actor).await?;
+                if let Some(worker) = &host.worker {
+                    worker
+                        .verify_anonymous_profile_owner(&actor.user_id)
+                        .await?;
+                }
             }
             let runtime = Arc::new(ApplicationNativeJobRuntime {
                 automation: self.automation.clone(),
@@ -75,22 +79,13 @@ impl NativeJobHost for ApplicationNativeJobHost {
 }
 
 /// Preserve the existing anonymous host boundary when no verified owner is present.
-async fn verify_anonymous_data(
-    storage: &dyn Storage,
-    execution: Option<&talos_agent_store::WorkerExecutionStore>,
-    actor: &Actor,
-) -> TalosResult<()> {
+async fn verify_anonymous_data(storage: &dyn Storage, actor: &Actor) -> TalosResult<()> {
     let predicate = "user_id NOT IN (?, 'anonymous', 'embedded')";
     let query = format!(
         "SELECT 1 AS foreign_owner FROM sessions WHERE user_id IS NULL OR {predicate} LIMIT 1"
     );
     if !storage.query(&query, &[&actor.user_id]).await?.is_empty() {
         return Err(scope_denied());
-    }
-    if let Some(execution) = execution {
-        execution
-            .verify_anonymous_profile_owner(&actor.user_id)
-            .await?;
     }
     Ok(())
 }

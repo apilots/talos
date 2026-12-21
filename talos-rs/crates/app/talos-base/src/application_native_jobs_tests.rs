@@ -109,12 +109,19 @@ async fn only_open_mode_accepts_local_anonymous_aliases() {
             .await
             .unwrap();
     insert_usage(&execution, "embedded", "turn", "1").await;
-    verify_anonymous_data(storage.as_ref(), Some(&execution), &Actor::auth_disabled())
+    let actor = Actor::auth_disabled();
+    verify_anonymous_data(storage.as_ref(), &actor)
+        .await
+        .unwrap();
+    execution
+        .verify_anonymous_profile_owner(&actor.user_id)
         .await
         .unwrap();
     insert_usage(&execution, FOREIGN, "memory", "1").await;
     assert_code(
-        verify_anonymous_data(storage.as_ref(), Some(&execution), &Actor::auth_disabled()).await,
+        execution
+            .verify_anonymous_profile_owner(&actor.user_id)
+            .await,
         ErrorCode::PermissionDenied,
     );
 }

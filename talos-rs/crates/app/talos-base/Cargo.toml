@@ -49,7 +49,6 @@ agent-client = { workspace = true }
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }
 talos-agent-api = { workspace = true }
-talos-agent-store.workspace = true
 talos-service = { workspace = true, default-features = false, features = ["product"] }
 talos-control-plane = { workspace = true, optional = true }
 talos-relay-server = { workspace = true, optional = true }
