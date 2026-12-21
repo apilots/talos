@@ -49,11 +49,18 @@ where
                 permit: AgentAdmissionPermit::new(async { Ok(()) }),
             });
         }
+        Self::reserve_input(invocation, params.input, command).await
+    }
+
+    pub(super) async fn reserve_input(
+        invocation: ActiveInvocation,
+        input: AgentMessage,
+        command: agent_protocol::AgentExecutionCommand,
+    ) -> AgentResult<AgentAdmission> {
         let (events, reservation) = invocation
             .pipeline
-            .reserve_user_message(params.input.clone())
+            .reserve_user_message(input.clone())
             .await?;
-        let input = params.input;
         let input_sender = invocation.input;
         let input_failure = invocation.input_failure.clone();
         let (delivery_tx, delivery_rx) = tokio::sync::oneshot::channel();
@@ -77,7 +84,14 @@ where
                 .commit_admitted(&command, persisted_events)
                 .await
             {
-                permit_failure.send_replace(Some(error.clone()));
+                // A concurrent admission can win after preflight. The losing
+                // reservation rolls back without delivering anything to the Provider.
+                if !matches!(
+                    error.error_code(),
+                    talos_error::ErrorCode::Conflict | talos_error::ErrorCode::IdempotencyConflict
+                ) {
+                    permit_failure.send_replace(Some(error.clone()));
+                }
                 return Err(error);
             }
             delivery_tx.send(()).map_err(|()| {
@@ -207,7 +221,10 @@ where
         ))
     }
 
-    fn running_invocation(&self, identity: &AgentTurnRef) -> AgentResult<ActiveInvocation> {
+    pub(super) fn running_invocation(
+        &self,
+        identity: &AgentTurnRef,
+    ) -> AgentResult<ActiveInvocation> {
         let operation = self.inner.active.get(&identity.session_id).ok_or_else(|| {
             TalosError::new(
                 talos_error::ErrorCode::ResourceNotFound,

@@ -40,6 +40,54 @@ async fn input_admission_blocks_delivery_until_permit() {
 }
 
 #[tokio::test]
+async fn losing_a_duplicate_input_admission_keeps_the_turn_running() {
+    let provider = FakeProvider::new(FakeMode::Input);
+    let (_directory, harness) = harness_fixture(provider.clone()).await;
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let settlement = start_execution(&harness, &provider, identity.clone()).await;
+    let mut first = input_params(&identity, "message-2");
+    first.command = Some(agent_protocol::AgentCommandIdentity {
+        command: talos_types::IdempotentCommand::TurnInput,
+        idempotency_key: "steer".into(),
+        request_id: "steer".into(),
+        request_hash: "same-input".into(),
+    });
+    let mut second = input_params(&identity, "message-3");
+    second.command = first.command.clone();
+    let invocation = harness.running_invocation(&identity).unwrap();
+    let winner = harness.submit_input(first).await.unwrap();
+    winner.permit.consume().await.unwrap();
+
+    // Resume the second caller after its preflight missed the winning admission.
+    let loser = Harness::<FakeProvider>::reserve_input(
+        invocation,
+        second.input.clone(),
+        agent_protocol::AgentExecutionCommand::Input {
+            params: Box::new(second),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(loser
+        .permit
+        .consume()
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::IdempotencyConflict));
+    assert!(matches!(
+        settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished {
+            event: AgentEvent {
+                payload: AgentEventPayload::TurnCompleted(_),
+                ..
+            },
+            ..
+        }
+    ));
+    assert!(provider.input_received.load(Ordering::Acquire));
+}
+
+#[tokio::test]
 async fn rejected_input_keeps_its_cause_after_provider_cleanup() {
     let provider = FakeProvider::new(FakeMode::RejectInput);
     let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
