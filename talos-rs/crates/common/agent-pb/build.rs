@@ -25,6 +25,7 @@ const BOXED_PATHS: &[&str] = &[
     // Keep the typed automation receipt from inflating its result enum.
     ".talos.agent.v1.AutomationResponse.result",
     // Keep protocol oneof carriers small without changing their wire representation.
+    ".talos.agent.v1.QueueCommand.command.patch_binding",
     ".talos.agent.v1.CompactSessionParams.body",
     ".talos.agent.v1.ConfigRead.value.llm",
     ".talos.agent.v1.ConfigRead.value.web_search",
