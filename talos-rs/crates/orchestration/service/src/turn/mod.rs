@@ -2,7 +2,7 @@ use sha2::{Digest, Sha256};
 
 use talos_agent_api::AgentUserInput;
 use talos_error::{TalosError, TalosResult};
-use talos_store::session::IdempotencyRecord;
+#[cfg(test)]
 use talos_types::StartTurnResponse;
 
 mod agent_execution;
@@ -12,7 +12,7 @@ mod types;
 pub(crate) use agent_execution::AgentExecutionDriver;
 pub(crate) use agent_protocol::{completed_agent_user_input, completed_user_action_message};
 pub(crate) use service::{TurnService, WorkerPlacementAccepted};
-pub(crate) use types::{PreparedTurnSubmission, StartTurnReservation, TurnRetryParams};
+pub(crate) use types::{PreparedTurnSubmission, TurnRetryParams};
 
 pub(crate) use agent_protocol::{validate_active_turn_input, validate_user_input};
 fn validate_retry_request(request: &TurnRetryParams) -> TalosResult<()> {
@@ -36,26 +36,6 @@ fn retry_idempotency_key(request: &TurnRetryParams) -> String {
         "retry_{}_{}",
         request.client_message_id, request.retry_of_message_id
     )
-}
-
-fn start_response_from_idempotency_record(
-    record: IdempotencyRecord,
-) -> TalosResult<StartTurnResponse> {
-    let status = record.outcome.ok_or_else(|| {
-        TalosError::internal("The completed idempotency record is missing its outcome.").context(
-            format!(
-                "completed idempotency record is missing outcome: session_id={}, key={}",
-                record.session_id, record.idempotency_key
-            ),
-        )
-    })?;
-    Ok(StartTurnResponse {
-        request_id: record.request_id,
-        message_id: record.message_id,
-        session_id: record.session_id,
-        turn_id: record.turn_id,
-        status,
-    })
 }
 
 #[cfg(test)]

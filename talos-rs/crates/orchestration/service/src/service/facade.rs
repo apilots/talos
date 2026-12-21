@@ -21,7 +21,7 @@ use crate::access::{CreateSessionRequest, ResourceAccessService};
 mod file_gateway;
 use crate::project::ProjectService;
 use crate::session::SessionService;
-use crate::turn::{StartTurnReservation, TurnRetryParams, TurnService};
+use crate::turn::{TurnRetryParams, TurnService};
 use crate::{
     AccountService, Actor, ProfileService, SessionHistoryService, TimelineEventService,
     TimelineSubscriptionService,
@@ -446,7 +446,9 @@ impl TalosService {
     ) -> ServiceResult<StartTurnResponse> {
         TurnService::validate_start_turn_request(&request)?;
         // Idempotency describes the public command, before host-local routing aliases.
-        let command_request = request.clone();
+        let prepared = self
+            .turns
+            .prepare_start_turn(&request, idempotency_key.as_deref())?;
         let conversation_node = self
             .nodes
             .managed_conversation_node(
@@ -484,37 +486,12 @@ impl TalosService {
             .or(request.node_id.as_deref())
             .unwrap_or("embedded");
         let computer = self.connect_selected_computer(actor, computer).await?;
-        let wake_wait = if idempotency_key.is_some() {
-            self.nodes.managed_request_wait(&computer).await?
-        } else {
-            std::time::Duration::ZERO
-        };
-        let prepared = match self
-            .turns
-            .reserve_start_turn(&command_request, idempotency_key.as_deref(), wake_wait)
-            .await?
-        {
-            StartTurnReservation::Ready(prepared) => prepared,
-            StartTurnReservation::Completed(response) => {
-                if existing_session.is_none() {
-                    self.access.load_session_binding(actor, &session_id).await?;
-                }
-                if self.node_type == talos_types::NodeType::Personal && computer == "embedded" {
-                    // The admission receipt can outlive the process projecting its result.
-                    self.turns.reconcile_worker_events(&session_id).await?;
-                } else {
-                    self.turns.settle_pending_if_idle(&session_id).await?;
-                }
+        let admission = self.nodes.acquire_managed_worker(actor, &computer).await?;
+        if let Some(session) = &existing_session {
+            if let Some(response) = self.turns.replay_start_turn(session, &prepared).await? {
                 return Ok(response);
             }
-        };
-        let admission = match self.nodes.acquire_managed_worker(actor, &computer).await {
-            Ok(admission) => admission,
-            Err(error) => {
-                self.turns.release_start_turn(prepared).await;
-                return Err(error);
-            }
-        };
+        }
         // A materialized Talo conversation is the shared destination for concurrent sends.
         let creating_session = existing_session.is_none();
         let session_result = match existing_session {
@@ -552,13 +529,7 @@ impl TalosService {
             }
             result => result,
         };
-        let session = match session_result {
-            Ok(session) => session,
-            Err(error) => {
-                self.turns.release_start_turn(prepared).await;
-                return Err(error);
-            }
-        };
+        let session = session_result?;
         let rollback_session = creating_session && !managed_conversation;
         // The original Turn admission acquires its own shared execution guard.
         drop(admission);

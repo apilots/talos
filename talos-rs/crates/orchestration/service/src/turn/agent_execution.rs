@@ -7,7 +7,7 @@ use agent_protocol::{
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::{AgentExecutionStore, CommandLease};
+use talos_store::session::AgentExecutionStore;
 use tokio::sync::{oneshot, watch};
 
 use crate::timeline::TimelineEventService;
@@ -159,58 +159,20 @@ impl AgentExecutionDriver {
         }
     }
 
-    /// Reconcile an original in-flight identity before returning a duplicate reservation.
-    /// Fresh submissions do not contact a sleeping Worker before the wake policy runs.
-    pub(crate) async fn reserve_command(
-        &self,
-        params: talos_store::session::CommandReservation,
-    ) -> TalosResult<talos_store::session::IdempotencyReservation> {
-        let reservation = self.execution_store.reserve_command(params.clone()).await?;
-        let reconcile = match &reservation {
-            talos_store::session::IdempotencyReservation::InProgress => true,
-            talos_store::session::IdempotencyReservation::Reserved(lease) => lease.reclaimed,
-            talos_store::session::IdempotencyReservation::Completed(_) => false,
-        };
-        if !reconcile {
-            return Ok(reservation);
-        }
-        let record = self
-            .sessions
-            .load_record(&params.session_id)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(ErrorCode::SessionNotFound, "Session is unavailable.")
-            })?;
-        let scope = self.sessions.build_agent_session_context(&record).await?;
-        self.deliver_events(&scope).await?;
-        let current = self.execution_store.reserve_command(params).await?;
-        if matches!(
-            reservation,
-            talos_store::session::IdempotencyReservation::Reserved(_)
-        ) && current == talos_store::session::IdempotencyReservation::InProgress
-        {
-            Ok(reservation)
-        } else {
-            Ok(current)
-        }
-    }
-
     pub(crate) async fn start(
         &self,
         identity: AgentTurnRef,
         execution_node_id: &str,
         prepare: impl std::future::Future<Output = TalosResult<AgentRunParams>>,
-        command: Option<CommandLease>,
     ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
         self.begin_admission(identity.clone()).await?;
-        let mut params = match prepare.await {
+        let params = match prepare.await {
             Ok(params) => params,
             Err(error) => {
                 self.remove_live_execution(&identity);
                 return Err(error);
             }
         };
-        params.command = command.as_ref().map(command_identity);
         let scope = params.context.session.clone();
         let execution = match self.coordinator.start(params).await {
             Ok(execution) => execution,
@@ -436,13 +398,5 @@ impl AgentExecutionDriver {
         {
             active.remove(&identity.session_id);
         }
-    }
-}
-
-pub(super) fn command_identity(lease: &CommandLease) -> agent_protocol::AgentCommandIdentity {
-    agent_protocol::AgentCommandIdentity {
-        command: lease.command,
-        idempotency_key: lease.idempotency_key.clone(),
-        request_id: lease.request_id.clone(),
     }
 }

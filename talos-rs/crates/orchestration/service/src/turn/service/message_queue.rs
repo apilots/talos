@@ -194,16 +194,14 @@ impl TurnService {
         session: SessionRecord,
         message_id: &str,
         turn_id: &str,
-        command: Option<CommandLease>,
+        command: Option<agent_protocol::AgentCommandIdentity>,
     ) -> TalosResult<()> {
         self.queue_command(
             &session,
             QueueCommand::Steer {
                 message_id: message_id.to_owned(),
                 turn_id: turn_id.to_owned(),
-                command: command
-                    .as_ref()
-                    .map(super::super::agent_execution::command_identity),
+                command,
             },
         )
         .await

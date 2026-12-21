@@ -8,7 +8,7 @@ impl TurnService {
         turn_id: &str,
         action_id: &str,
         response: UserActionResponse,
-        command: Option<talos_store::session::CommandLease>,
+        command: Option<agent_protocol::AgentCommandIdentity>,
     ) -> TalosResult<UserActionState> {
         let identity = AgentTurnRef::new(&session.id, turn_id);
         let ownership = self.pin_session(&identity.session_id)?;
@@ -28,7 +28,6 @@ impl TurnService {
                 .committed_action_response(context.session.clone(), &identity, action_id, &response)
                 .await?
             {
-                self.release_command(command).await;
                 return Ok(state);
             }
         }
@@ -37,16 +36,13 @@ impl TurnService {
             &format!("msg_action_{action_id}"),
             action_id,
             response.clone(),
-            command.as_ref().map_or_else(
-                || chrono::Utc::now().timestamp(),
-                |command| command.created_at / 1_000,
-            ),
+            chrono::Utc::now().timestamp(),
         )?;
         let scope = context.session.clone();
         let params = AgentRunParams {
             session_input: None,
             subagent_limit: None,
-            command: None,
+            command,
             automation_origin: None,
             context,
             input: message,
@@ -54,12 +50,9 @@ impl TurnService {
         };
         let completion = match self
             .execution
-            .start(
-                identity.clone(),
-                &session.execution_node_id,
-                async { Ok(params) },
-                command.clone(),
-            )
+            .start(identity.clone(), &session.execution_node_id, async {
+                Ok(params)
+            })
             .await
         {
             Ok(completion) => completion,
@@ -77,7 +70,6 @@ impl TurnService {
                     .committed_action_response(scope, &identity, action_id, &response)
                     .await?;
                 if let Some(state) = state {
-                    self.release_command(command).await;
                     return Ok(state);
                 }
                 return Err(error);

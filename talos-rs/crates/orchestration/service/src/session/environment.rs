@@ -4,7 +4,7 @@ use agent_protocol::{AgentSessionContext, WorkerEnvironment, WorkerEnvironmentCo
 use talos_types::SessionKind;
 
 impl SessionService {
-    pub(super) fn environment_context(
+    pub(crate) fn environment_context(
         user_id: &str,
         workspace_id: Option<String>,
     ) -> WorkerEnvironmentContext {
@@ -32,7 +32,7 @@ impl SessionService {
         }
         Ok(SessionKind::Standard)
     }
-    pub(super) async fn worker_environment(
+    pub(crate) async fn worker_environment(
         &self,
         node_id: &str,
         user_id: &str,
