@@ -152,6 +152,6 @@ async fn new_turn_validates_projects_before_waking_their_computer() {
         .unwrap()
         .is_none());
     let unchanged = nodes.managed_worker(&actor.user_id).await.unwrap().unwrap();
-    assert_eq!(unchanged.desired, ManagedWorkerDesired::IdleSleep);
+    assert!(unchanged.desired == ManagedWorkerDesired::IdleSleep);
     assert_eq!(unchanged.generation, 1);
 }
