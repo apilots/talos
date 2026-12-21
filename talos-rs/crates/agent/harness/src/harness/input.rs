@@ -86,10 +86,7 @@ where
             {
                 // A concurrent admission can win after preflight. The losing
                 // reservation rolls back without delivering anything to the Provider.
-                if !matches!(
-                    error.error_code(),
-                    talos_error::ErrorCode::Conflict | talos_error::ErrorCode::IdempotencyConflict
-                ) {
+                if !talos_agent_store::WorkerExecutionStore::is_duplicate_admission(&error) {
                     permit_failure.send_replace(Some(error.clone()));
                 }
                 return Err(error);

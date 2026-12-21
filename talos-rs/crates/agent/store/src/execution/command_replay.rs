@@ -24,7 +24,22 @@ pub(super) async fn ensure_current(
     Ok(())
 }
 
+#[derive(Debug)]
+pub(super) struct DuplicateAdmission;
+
+impl std::fmt::Display for DuplicateAdmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Worker input already admitted")
+    }
+}
+
+impl std::error::Error for DuplicateAdmission {}
+
 impl WorkerExecutionStore {
+    pub fn is_duplicate_admission(error: &TalosError) -> bool {
+        std::error::Error::source(error).is_some_and(|cause| cause.is::<DuplicateAdmission>())
+    }
+
     /// Resolve a product command against the original admission in the current generation.
     pub async fn command_replay(
         &self,

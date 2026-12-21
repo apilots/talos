@@ -82,11 +82,12 @@ impl WorkerExecutionStore {
             .await
             .map_err(database_error)?;
             if let Some(original) = exists {
-                return if decode::<AgentExecutionCommand>(&original)? == *command {
-                    Err(conflict())
+                let error = if decode::<AgentExecutionCommand>(&original)? == *command {
+                    conflict()
                 } else {
-                    Err(TalosError::new(ErrorCode::IdempotencyConflict, "Worker command identity was already admitted with different input or configuration."))
+                    TalosError::new(ErrorCode::IdempotencyConflict, "Worker command identity was already admitted with different input or configuration.")
                 };
+                return Err(error.with_source(super::command_replay::DuplicateAdmission));
             }
         }
         let request = encode(command)?;
