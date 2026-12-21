@@ -402,7 +402,8 @@ impl TurnService {
                 hash.update(session_id.as_bytes());
                 hash.update(generation.to_le_bytes());
                 hash.update(key.idempotency_key.as_bytes());
-                format!("turn_{:.32}", format!("{:x}", hash.finalize()))
+                let digest = format!("{:x}", hash.finalize());
+                format!("turn_{digest:.32}")
             }
             _ => turn_id,
         };
