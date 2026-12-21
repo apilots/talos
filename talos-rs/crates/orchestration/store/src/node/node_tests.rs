@@ -261,8 +261,8 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
 
 #[tokio::test]
 async fn only_directory_refresh_can_supersede_legacy_sync_revocation() {
-    let storage = crate::sqlite_helpers::sqlite_before_migration(202612200030).await;
-    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id) VALUES('cached','owner')")
+    let storage = crate::sqlite_helpers::sqlite_before_migration(202612200001).await;
+    sqlx::query("INSERT INTO computer_deletions(node_id,owner_user_id,deleted_at) VALUES('cached','owner',1)")
         .execute(storage.pool())
         .await
         .unwrap();

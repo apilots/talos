@@ -27,26 +27,19 @@ async fn migration_uses_single_historical_node_and_leaves_session_binding_unchan
     let storage = storage_before_affinity().await;
     projects(&storage).await;
     history(&storage, "session-1", "worker-a").await;
-    crate::sqlite_helpers::migrate_before(storage.pool(), 202612200013).await;
-    let store = StorageProjectStore::new(storage.clone()).await.unwrap();
-    assert_eq!(
-        store
-            .get_project("project-1")
+    crate::sqlite_helpers::migrate_before(storage.pool(), 202612200001).await;
+    let project_node: String =
+        sqlx::query_scalar("SELECT execution_node_id FROM projects WHERE project_id='project-1'")
+            .fetch_one(storage.pool())
             .await
-            .unwrap()
-            .unwrap()
-            .execution_node_id,
-        "worker-a"
-    );
-    assert_eq!(
-        store
-            .get_project("unused")
+            .unwrap();
+    assert_eq!(project_node, "worker-a");
+    let unused_node: String =
+        sqlx::query_scalar("SELECT execution_node_id FROM projects WHERE project_id='unused'")
+            .fetch_one(storage.pool())
             .await
-            .unwrap()
-            .unwrap()
-            .execution_node_id,
-        "embedded"
-    );
+            .unwrap();
+    assert_eq!(unused_node, "embedded");
     let node: String =
         sqlx::query_scalar("SELECT execution_node_id FROM sessions WHERE session_key='session-1'")
             .fetch_one(storage.pool())

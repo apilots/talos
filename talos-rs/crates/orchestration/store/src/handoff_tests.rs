@@ -1,12 +1,23 @@
 use super::*;
 
+async fn create_handoff_queue(storage: &talos_storage::SqliteStorage) {
+    storage
+        .execute(
+            "CREATE TABLE pending_handoffs(
+            receipt TEXT NOT NULL UNIQUE DEFAULT(lower(hex(randomblob(16)))),
+            owner TEXT NOT NULL,node TEXT NOT NULL,kind TEXT NOT NULL,
+            resource TEXT NOT NULL,payload TEXT NOT NULL);
+         CREATE INDEX pending_by_binding ON pending_handoffs(owner,node)",
+            &[],
+        )
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn last_ack_retires_the_queue_even_with_a_late_duplicate() {
     let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
-    storage
-        .execute(include_str!("handoff/create.sql"), &[])
-        .await
-        .unwrap();
+    create_handoff_queue(&storage).await;
     storage
         .execute(include_str!("handoff/guard.sql"), &[])
         .await
@@ -53,10 +64,7 @@ async fn offline_import_does_not_block_other_computers_on_a_writer() {
     let dir = tempfile::tempdir().unwrap();
     let storage =
         crate::sqlite_helpers::file_backed_sqlite(&dir.path().join("handoff.db"), 3).await;
-    storage
-        .execute(include_str!("handoff/create.sql"), &[])
-        .await
-        .unwrap();
+    create_handoff_queue(&storage).await;
     storage
         .execute(
             "INSERT INTO pending_handoffs VALUES('r','owner','offline','session','id','{}')",
@@ -84,7 +92,7 @@ async fn missing_journal_retains_history_without_blocking_another_sessions_notic
     use crate::migration::{run_migrations, test_migrations_dir};
     use crate::session::{DatabaseSessionStore, SessionStore};
     let storage =
-        std::sync::Arc::new(crate::sqlite_helpers::sqlite_before_migration(202612200011).await);
+        std::sync::Arc::new(crate::sqlite_helpers::sqlite_before_migration(202612200001).await);
     let pool = storage.pool();
     for id in ["a", "b"] {
         sqlx::query("INSERT INTO sessions(session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,execution_node_id) VALUES (?,'u','agent','workspace','http','http','{}','{}','{}',1,1,'embedded')")

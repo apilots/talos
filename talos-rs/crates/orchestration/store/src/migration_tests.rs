@@ -40,7 +40,7 @@ async fn migration_normalizes_session_owned_facts_without_context_or_model_copie
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200001).await;
 
     let columns = table_columns(&pool, "sessions").await;
     assert!(!columns.contains("context_json"));
@@ -118,7 +118,7 @@ async fn migration_normalizes_turn_idempotency_without_response_blobs() {
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200001).await;
 
     let record = sqlx::query_as::<_, (String, String, String, String, String, String)>(
         r#"
@@ -173,7 +173,7 @@ async fn migration_backfills_and_requires_session_workspace_binding() {
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200001).await;
 
     let bindings = sqlx::query_as::<_, (String, String, String)>(
         "SELECT session_key, agent_id, workspace_id FROM sessions ORDER BY session_key",
@@ -245,7 +245,7 @@ async fn migration_wraps_legacy_session_token_usage_without_losing_totals() {
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200001).await;
 
     let usage_json =
         sqlx::query_scalar::<_, String>("SELECT usage_json FROM sessions WHERE session_key = ?")
@@ -501,8 +501,8 @@ async fn migration_creates_profile_usage_schema() {
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200032).await;
-    crate::sqlite_helpers::migrate_before(&pool, 202612200032).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200001).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200001).await;
 
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'profile_turn_usage'",
@@ -707,10 +707,10 @@ async fn migration_adds_session_pinned_column_defaulting_to_false() {
     .await
     .unwrap();
 
-    crate::sqlite_helpers::migrate_before(&pool, 202612200013).await;
+    crate::sqlite_helpers::migrate_before(&pool, 202612200001).await;
 
     let pinned = sqlx::query_scalar::<_, i64>(
-        "SELECT legacy_pinned FROM sessions WHERE session_key = 'session-legacy'",
+        "SELECT pinned FROM sessions WHERE session_key = 'session-legacy'",
     )
     .fetch_one(&pool)
     .await
@@ -720,12 +720,14 @@ async fn migration_adds_session_pinned_column_defaulting_to_false() {
 
 #[tokio::test]
 async fn migration_preserves_existing_management_host_identity() {
-    let storage = sqlite_before_migration(202612010001).await;
+    let storage = sqlite_before_migration(202612200001).await;
     let pool = storage.pool();
-    sqlx::query("INSERT INTO sync_identity (singleton, peer_id, loro_writer_id) VALUES (1, 'existing-host', '42')")
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO management_host_identity (singleton, host_id) VALUES (1, 'existing-host')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 
     run_migrations(pool, &test_migrations_dir()).await.unwrap();
 
@@ -739,9 +741,9 @@ async fn migration_preserves_existing_management_host_identity() {
 
 #[tokio::test]
 async fn agent_bindings_keep_claims_and_conversations_without_definition_details() {
-    let storage = sqlite_before_migration(202612200003).await;
+    let storage = sqlite_before_migration(202612200001).await;
     let pool = storage.pool();
-    sqlx::query("INSERT INTO agent_nodes(node_id,display_name,mode,status,owner_user_id,created_at,updated_at) VALUES('one','One','remote','enabled','owner',1,1),('two','Two','remote','enabled','owner',1,1)").execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO agent_nodes(node_id,display_name,mode,status,owner_user_id,credential_hash,credential_expires_at,created_at,updated_at) VALUES('one','One','remote','enabled','owner',zeroblob(32),100,1,1),('two','Two','remote','enabled','owner',zeroblob(32),100,1,1)").execute(pool).await.unwrap();
     sqlx::query("INSERT INTO agent_definition_observations(node_id,agent_id,conversation_session_id,name,enabled,provider_kind,definition_revision,system,created_at,observed_at) VALUES('one','a','fixed',' Reviewer ',0,'kernel',14,0,1,2)").execute(pool).await.unwrap();
     sqlx::query("INSERT INTO agent_name_reservations(node_id,agent_id,name_key) VALUES('two','b','reviewer')").execute(pool).await.unwrap();
     assert!(run_migrations(pool, &test_migrations_dir()).await.is_err());
@@ -777,10 +779,10 @@ async fn agent_bindings_keep_claims_and_conversations_without_definition_details
 
 #[tokio::test]
 async fn migration_preserves_untransferred_session_memory_progress() {
-    let storage = sqlite_before_migration(202612200015).await;
+    let storage = sqlite_before_migration(202612200001).await;
     let pool = storage.pool();
     sqlx::query(
-        "INSERT INTO sessions (session_key, user_id, agent_id, workspace_id, source_type, source_provider, created_at, last_activity, memory_processed_until_event_seq) VALUES ('session-1', 'user-1', 'agent-1', 'workspace-1', 'http', 'http', 1, 1, 42)",
+        "INSERT INTO sessions (session_key, user_id, agent_id, workspace_id, source_type, source_provider, environment_json, conf_json, usage_json, created_at, last_activity, memory_processed_until_event_seq) VALUES ('session-1', 'user-1', 'agent-1', 'workspace-1', 'http', 'http', 'null', '{}', '{}', 1, 1, 42)",
     )
     .execute(pool)
     .await
@@ -798,7 +800,7 @@ async fn migration_preserves_untransferred_session_memory_progress() {
 
 #[tokio::test]
 async fn migration_keeps_populated_legacy_accounts_and_consent() {
-    let storage = sqlite_before_migration(202612200024).await;
+    let storage = sqlite_before_migration(202612200001).await;
     let pool = storage.pool();
     sqlx::raw_sql("INSERT INTO users(user_id,username,password_hash,role,token_version,created_at,updated_at) VALUES ('owner','Owner','hash','admin',1,1,1);
         INSERT INTO user_tokens(token_id,user_id,name,token_hash,prefix,created_at) VALUES ('token','owner','token','hash','prefix',1);
