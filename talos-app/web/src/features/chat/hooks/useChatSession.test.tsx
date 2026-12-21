@@ -16,6 +16,18 @@ const mocks = getChatSessionMocks();
 describe("useChatSession", () => {
   beforeEach(resetChatSessionMocks);
 
+  it("syncs managed queues through the timeline without keeping idle Talo awake", () => {
+    const { rerender } = renderHook(({ phase }: { phase?: "ready" | "sleeping" }) =>
+      useChatSession("session-1", phase === "sleeping" ? undefined : 1, phase),
+    { initialProps: { phase: "ready" } });
+    expect(mocks.messageQueueHook).toHaveBeenLastCalledWith("session-1", false);
+    expect(mocks.timeline.mock.lastCall?.[2]).toBe(true);
+    rerender({ phase: "sleeping" });
+    expect(mocks.messageQueueHook).toHaveBeenLastCalledWith("session-1", false);
+    rerender({});
+    expect(mocks.messageQueueHook).toHaveBeenLastCalledWith("session-1", true);
+  });
+
   it("starts the running Turn query while History is still loading and waits to subscribe", () => {
     mocks.historyLoaded = false;
     const { rerender } = renderHook(() => useChatSession("session-1", 1));
