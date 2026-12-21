@@ -1,5 +1,6 @@
 export const composerResources = {
   en: {
+    moreOptions: "More chat options",
     agentAccessMode: "Agent access",
     defaultPermission: "Default · {{mode}}",
     permissionUnavailable: "Permissions unavailable",
@@ -198,6 +199,7 @@ export const composerResources = {
     queuedMessage: "Queued message",
   },
   zh: {
+    moreOptions: "更多会话选项",
     agentAccessMode: "Agent 权限",
     defaultPermission: "默认 · {{mode}}",
     permissionUnavailable: "权限信息暂不可用",

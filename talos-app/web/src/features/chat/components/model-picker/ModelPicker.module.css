@@ -55,4 +55,7 @@
 .option > svg { flex-shrink: 0; }
 .optionGroup { padding: 8px 10px 5px; color: rgb(var(--color-muted)); font-size: 10px; }
 @media (prefers-reduced-motion: reduce) { .rainbowCat { animation: none; left: 4px; } }
+@container (width < 240px) {
+  .triggerEffort { display: none; }
+}
 @media (max-width: 560px) { .trigger { gap: 4px; padding: 6px 4px; font-size: 11px; } .triggerName { max-width: 140px; } }

@@ -91,6 +91,12 @@
   color: rgb(var(--color-ink) / 0.5);
 }
 
+@media (width < 640px) {
+  .navigation { left: 0; width: 16px; }
+  .marker { width: 100%; }
+  .tick { max-width: 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tick,
   .preview {

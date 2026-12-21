@@ -70,8 +70,10 @@ describe("ChatSessionPage composer", () => {
     const timelinePanel = container.querySelector("#session-panel-conversation");
     const timelineContent = container.querySelector("[data-history-viewport] > div");
     const composerSlot = screen.getByTestId("chat-composer").parentElement;
-    expect(timelinePanel).toHaveClass("pl-5", "sm:px-5");
-    expect(composerSlot?.parentElement).toHaveClass("pl-5", "sm:px-5");
+    for (const panel of [timelinePanel, composerSlot?.parentElement]) {
+      expect(panel).toHaveClass("sm:px-5");
+      expect(panel).not.toHaveClass("pl-5");
+    }
     for (const column of [timelineContent, composerSlot]) {
       expect(column).toHaveClass("mx-auto", "w-full", "max-w-[920px]", "px-4", "sm:px-7");
     }

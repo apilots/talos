@@ -54,6 +54,7 @@ describe("ChatComposer controls", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("keeps context usage visible while a changed model awaits a fresh measurement", () => {
@@ -69,6 +70,39 @@ describe("ChatComposer controls", () => {
     expect(screen.getByRole("img", { name: "Context usage: 0.0%" })).toBeInTheDocument();
     view.rerender(<ComposerContextUsageIndicator usage={{ ...usage, contextWindowTokens: 2000 }} />);
     expect(screen.getByRole("img", { name: "Context usage: 10.0%" })).toBeInTheDocument();
+  });
+
+  describe("narrow composer", () => {
+    beforeEach(() => {
+      vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    });
+
+    it("keeps Home project and send controls outside the options popover", () => {
+      renderComposer({
+        agentProviderPicker: <button>Provider</button>,
+        showProjectSelector: true,
+        defaultPermissionMode: "askForApproval",
+        onPermissionModeChange: vi.fn(),
+      });
+      expect(screen.getByRole("button", { name: /Model 1/ })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Work in a project" })).toBeVisible();
+      expect(screen.queryByText("Provider")).toBeNull();
+      expect(screen.queryByText(/Ask for approval/)).toBeNull();
+      expect(screen.queryByTestId("composer-context-usage")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "More chat options" }));
+      expect(screen.getByText("Provider")).toBeVisible();
+      expect(screen.getByRole("button", { name: /Ask for approval/ })).toBeVisible();
+      expect(screen.getByTestId("composer-context-usage")).toBeVisible();
+    });
+
+    it("opens fixed access without focusing the context tooltip", async () => {
+      renderComposer({ defaultPermissionMode: "fullAccess", permissionModes: ["fullAccess"], onPermissionModeChange: vi.fn() });
+      fireEvent.click(screen.getByRole("button", { name: "More chat options" }));
+      expect(screen.getByText("Full access")).toBeVisible();
+      await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
+    });
   });
 
   it("changes the current agent access mode", () => {
