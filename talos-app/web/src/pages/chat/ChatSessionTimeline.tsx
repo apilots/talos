@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
 import { MessageList } from "@/widgets/message-list/MessageList";
+import { conversationColumn } from "./conversation-layout";
 import { ChatSessionReconnectPanel } from "./ChatSessionReconnectPanel";
 import { ChatSessionErrorPanel, ChatSessionMessageActions } from "./ChatSessionStatusPanels";
 
@@ -77,7 +78,7 @@ export function ChatSessionTimeline({
       data-history-viewport=""
       ref={viewportRef}
     >
-      <div className={cn("mx-auto w-full max-w-[920px] space-y-4 px-7 pb-2", topClearance ? "pt-20" : "pt-5")} ref={contentRef}>
+      <div className={cn(conversationColumn, "space-y-4 pb-2", topClearance ? "pt-20" : "pt-5")} ref={contentRef}>
         {hasOlderHistory ? <div className="flex flex-col items-center gap-1 py-2">
           <button type="button" disabled={isLoadingOlderHistory} onClick={onLoadOlderHistory}
             className="rounded-lg px-3 py-2 text-xs text-muted hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60">

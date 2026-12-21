@@ -79,7 +79,7 @@ export function ComposerProjectContext({
           {computerPicker ? <ComposerComputerPicker {...computerPicker} /> : null}
           {collapsible ? (
             <button
-              className="flex items-center gap-2 py-2.5 text-[12px] text-muted outline-none transition hover:text-ink focus:outline-none"
+              className="flex min-w-0 max-w-full items-center gap-2 py-2.5 text-[12px] text-muted outline-none transition hover:text-ink focus:outline-none"
               onClick={() => setOpen((value) => !value)}
               ref={triggerRef}
               type="button"

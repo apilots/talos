@@ -18,6 +18,7 @@ import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-se
 import { isDesktopRuntime } from "@/shared/api/desktop-client";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { AttachmentSessionContext } from "@/shared/api/attachment-session";
+import { composerColumn, conversationInsets } from "./conversation-layout";
 import { ForkTurnAction } from "./ForkTurnAction";
 import { ChatSessionErrorPanel } from "./ChatSessionStatusPanels";
 import { ChatSessionTimeline } from "./ChatSessionTimeline";
@@ -193,7 +194,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
         role={talo || agentRef ? undefined : "tabpanel"}
         aria-labelledby={talo || agentRef ? undefined : "session-view-conversation"}
         className={
-          view === "conversation" ? "relative flex min-h-0 flex-1 flex-col pl-5 sm:px-5" : "hidden"
+          view === "conversation" ? `relative flex min-h-0 flex-1 flex-col ${conversationInsets}` : "hidden"
         }
       >
         {workerPhase != null && instance ? (
@@ -261,8 +262,8 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           />
         ) : null}
       </div> : null}
-      <div className={view === "conversation" ? "mt-4 shrink-0" : "hidden"}>
-        <div className={agentRef ? "agent-composer-slot" : "mx-auto w-full max-w-[920px] px-7 pb-5"}>
+      <div className={view === "conversation" ? `mt-4 shrink-0 ${conversationInsets}` : "hidden"}>
+        <div className={composerColumn}>
           <UserActionDock
             action={pendingUserAction}
             disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}

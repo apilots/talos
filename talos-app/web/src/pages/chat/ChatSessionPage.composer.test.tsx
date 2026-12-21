@@ -7,7 +7,8 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { i18n } from "@/shared/i18n/setup";
 import { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
-import { ChatSessionPage } from "./ChatSessionPage";
+import "@testing-library/jest-dom/vitest";
+import { ChatSessionContent, ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";
 
 vi.mock("@/features/automation/useSessionAutomation", () => ({
@@ -45,7 +46,7 @@ function renderSessionPage() {
     );
 }
 
-describe("ChatSessionPage automation admission", () => {
+describe("ChatSessionPage composer", () => {
 
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
@@ -56,6 +57,27 @@ describe("ChatSessionPage automation admission", () => {
 
   });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it.each([
+    ["Agent conversation", { nodeId: "embedded", agentId: "reviewer" }],
+    ["standard conversation", undefined],
+  ])("aligns the %s composer container horizontally with the timeline", (_label, agentRef) => {
+    const { container } = render(
+      <MemoryRouter>
+        <ChatSessionContent agentRef={agentRef} sessionId="sess-1" />
+      </MemoryRouter>,
+    );
+    const timelinePanel = container.querySelector("#session-panel-conversation");
+    const timelineContent = container.querySelector("[data-history-viewport] > div");
+    const composerSlot = screen.getByTestId("chat-composer").parentElement;
+    for (const panel of [timelinePanel, composerSlot?.parentElement]) {
+      expect(panel).toHaveClass("sm:px-5");
+      expect(panel).not.toHaveClass("pl-5");
+    }
+    for (const column of [timelineContent, composerSlot]) {
+      expect(column).toHaveClass("mx-auto", "w-full", "max-w-[920px]", "px-4", "sm:px-7");
+    }
+  });
 
   it("rejects a retired Computer lookup instead of acknowledging an unsent message", async () => {
     mocks.draft = "Raw task";
