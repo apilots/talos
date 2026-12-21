@@ -62,11 +62,7 @@ impl ProfileUsageRetention {
             for node in page.data {
                 match self
                     .service
-                    .retain_worker_profile(
-                        node.owner_user_id.as_deref(),
-                        &node.node_id,
-                        request.clone(),
-                    )
+                    .retain_worker_profile(node.owner_user_id.as_deref(), &node.node_id, request)
                     .await
                 {
                     Ok(Some(count)) => deleted += count,
