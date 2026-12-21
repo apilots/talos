@@ -208,3 +208,7 @@ Compare the complete PR with its merge base on `main`. Include the following evi
 - Interrupt observation during execution, reconnect across cursor boundaries and replay usage delivery. Verify a single terminal outcome and queue advance. Test lease revocation independently.
 - Race two creates or renames with equivalent names on different Computers of one owner. Verify one winner, local rejection with the other Computer offline, independent namespaces for different owners and recovery of pending claims after a lost reply.
 - Upgrade a populated installation twice, including offline owners and mixed versions. Verify import receipts, legacy data retention until confirmed, name conflicts across Computers and recovery after interrupted migration.
+
+## TODO — Remove SQL joins
+
+Inventory and remove every explicit and implicit multi-table join across Server and Worker, including background jobs and upgrade paths. Prefer indexed single-table reads and bounded batch lookups. Preserve authorization, snapshot consistency, ordering, pagination and atomic writes. Do not introduce per-row queries, duplicate data or Server projections. Compare query plans, round trips and latency on representative datasets before and after each change.
