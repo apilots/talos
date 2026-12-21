@@ -171,7 +171,7 @@ export function MemoryPage() {
                           </Button>
                         </div>
                         <div className="mt-3 text-sm leading-6 text-ink">
-                          <MarkdownRenderer className="markdown-body prose prose-sm max-w-none" text={selectedMemory.body} />
+                          <MarkdownRenderer hideMetadata className="markdown-body prose prose-sm max-w-none" text={selectedMemory.body} />
                         </div>
                       </div>
                     ) : null}
@@ -266,7 +266,7 @@ export function MemoryPage() {
                   ) : (
                     <div className="mt-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/[0.36] p-5">
                       {selectedDetail.content.trim() ? (
-                        <MarkdownRenderer className="markdown-body prose prose-sm max-w-none" text={selectedDetail.content} />
+                        <MarkdownRenderer hideMetadata className="markdown-body prose prose-sm max-w-none" text={selectedDetail.content} />
                       ) : (
                         <div className="text-sm text-muted">{t("memory:emptyPreview")}</div>
                       )}
