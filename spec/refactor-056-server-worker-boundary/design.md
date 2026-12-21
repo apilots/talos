@@ -185,7 +185,9 @@ Use the existing `TALOS_HOME/data/talos.db` for both the control plane and the l
 
 Keep Session bodies and checkpoints in their existing JSONL files under `TALOS_HOME/data/worker/execution.sqlite.history`. Preserve file names, offsets, generations and locks. Never relocate the data directory or copy Session bodies into SQLite.
 
-Upgrade alone converts the old execution database under the exclusive startup lease. Install the execution tables, preserve sequence high-water marks and import the journal indexes in one transaction before enabling append triggers. Leave the source available for backup. A restart after commit must use only the current tables, even if the old file remains. No runtime compatibility reads, dual writes or projection fallback. Verify old JSONL replay, independent startup of each role and a second startup after import.
+Upgrade alone converts the old execution database under the exclusive startup lease. Install the execution tables, preserve sequence high-water marks and import the journal indexes in one transaction before enabling append triggers. Hold the legacy startup, execution and worktree locks through verification. A committed import marks cleanup pending (SQLite user_version 2). Verify both copies before removing the old execution.sqlite, its SQLite sidecars and obsolete locks. Resume interrupted cleanup in Upgrade before enabling runtime access (user_version 1). Preserve the source on a failed import or verification. The active locks are data/worker.startup.lock, data/worker.execution.lock and data/talos.db.worktrees.lock.
+
+Keep published SQLx migrations immutable for existing checksums. Apply a single Worker ownership migration on top of the released Server schema. Do not replay intermediate PR schemas. No runtime compatibility reads, dual writes or projection fallback. Verify old JSONL replay, independent startup of each role and a second startup after import.
 
 ## Compatibility risks
 
