@@ -8,7 +8,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let (_activity, session) = self.access.load_session(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
@@ -16,10 +16,6 @@ impl TalosService {
             .write_owned()
             .await;
         self.sessions.ensure_execution_supported(session_id).await?;
-        self.sessions
-            .ensure_execution_product_binding(&session)
-            .await?;
-        self.sessions.ensure_session_source(&session).await?;
         self.turns.refresh_worker_state(&session).await?;
         self.turns.settle_pending_if_idle(session_id).await?;
         self.get_session(actor, session_id).await

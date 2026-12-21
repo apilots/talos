@@ -15,11 +15,7 @@ impl TalosService {
         id: &str,
         action: Action,
     ) -> ServiceResult<WorkerAutomationReply> {
-        let session = self.access.load_session(actor, id).await?;
-        let _activity = self
-            .nodes
-            .acquire_managed_worker(actor, &session.execution_node_id)
-            .await?;
+        let (_activity, session) = self.access.load_session(actor, id).await?;
         self.turns
             .automation_route()?
             .request(&session, action)
@@ -72,11 +68,7 @@ impl TalosService {
         let load = |key: String| {
             let action = Action::List(request.clone());
             async move {
-                let session = self.access.load_session(actor, &key).await?;
-                let _activity = self
-                    .nodes
-                    .acquire_managed_worker(actor, &session.execution_node_id)
-                    .await?;
+                let (_activity, session) = self.access.load_session(actor, &key).await?;
                 let page = route
                     .request(&session, action)
                     .await?

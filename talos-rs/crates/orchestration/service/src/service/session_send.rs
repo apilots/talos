@@ -37,7 +37,10 @@ impl TalosService {
         let _ownership = self.turns.pin_session(&target.id)?;
         let _admission = self.nodes.acquire_managed_worker(actor, node).await?;
         let _guard = self.execution_gate.for_node(node).read_owned().await;
-        let current = self.access.load_session(actor, &request.session_id).await?;
+        let current = self
+            .access
+            .load_session_binding(actor, &request.session_id)
+            .await?;
         if current.execution_node_id != *node {
             return Err(TalosError::authorization_denied());
         }
@@ -47,6 +50,7 @@ impl TalosService {
         self.sessions
             .ensure_execution_product_binding(&current)
             .await?;
+        let current = self.sessions.resolve_settings(current).await?;
         let reply = self.sessions.send_to_worker(&current, request).await?;
         self.turns.observe_worker(&current, u64::MAX);
         Ok(reply)

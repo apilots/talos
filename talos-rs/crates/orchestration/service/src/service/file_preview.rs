@@ -114,12 +114,13 @@ impl TalosService {
                 )
             }
             FilePreviewSource::SessionPath { session_id, path } => {
-                let session = self.access.load_session(actor, &session_id).await?;
+                let (_activity, session) = self.access.load_session(actor, &session_id).await?;
                 target.selected_computer = Some(session.execution_node_id.clone());
-                let (admission, environment) = self
-                    .active_worker_environment(actor, Some(&session.execution_node_id))
+                let environment = self
+                    .access
+                    .worker_environment(actor, &session.execution_node_id)
                     .await?;
-                _admission = admission;
+                _admission = _activity;
                 let saved = self.sessions.build_agent_session_context(&session).await?;
                 // Validate the saved Workspace even when a checkout overrides its root.
                 let mut context = WorkerEnvironmentContext {
@@ -376,7 +377,7 @@ impl TalosService {
         session_id: &str,
         scope: &SessionPreviewScope,
     ) -> TalosResult<()> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let (_activity, session) = self.access.load_session(actor, session_id).await?;
         if let SessionPreviewScope::Relative(authorized) = scope {
             let current = self.sessions.worker_worktree_snapshot(&session).await?;
             if *authorized != current {

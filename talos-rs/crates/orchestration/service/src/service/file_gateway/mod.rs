@@ -44,7 +44,7 @@ impl FileGateway {
         let project = match scope {
             Some(FileScope::Project { project_id }) => Some(
                 self.access
-                    .get_project(actor, project_id)
+                    .ensure_project_access(actor, project_id)
                     .await?
                     .execution_node_id,
             ),

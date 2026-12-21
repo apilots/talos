@@ -13,17 +13,27 @@ impl TalosService {
     pub async fn delete_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<bool> {
         let session = self.access.load_session_binding(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
+        self.sessions.ensure_execution_supported(session_id).await?;
+        let removed = self
+            .sessions
+            .execution_node_permanently_removed(&session)
+            .await?;
+        let _admission = if removed {
+            None
+        } else {
+            self.sessions
+                .ensure_execution_product_binding(&session)
+                .await?;
+            self.nodes
+                .acquire_managed_worker(actor, &session.execution_node_id)
+                .await?
+        };
         let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self
                 .execution_gate
                 .for_node(&session.execution_node_id)
                 .write_owned()
                 .await;
-            self.sessions.ensure_execution_supported(session_id).await?;
-            let removed = self
-                .sessions
-                .execution_node_permanently_removed(&session)
-                .await?;
             let mut depths = std::collections::HashMap::new();
             if !removed {
                 self.connect_selected_computer(actor, &session.execution_node_id)

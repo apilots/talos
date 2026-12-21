@@ -280,13 +280,20 @@ impl ResourceAccessService {
                 "Agent Session filtering requires its Computer binding.",
             ));
         }
+        if request
+            .node_id
+            .as_deref()
+            .is_some_and(|node| !actor.matches_selected_computer(node))
+        {
+            return Ok(Vec::new());
+        }
         let query = SessionQuery {
             worker_execution_only: actor.request_origin
                 == talos_auth::ProductRequestOrigin::RemoteProduct,
             tree_scope: talos_store::session::SessionTreeScope::Primary,
             user_id: Some(actor.user_id.clone()),
             provider: None,
-            execution_node_id: request.node_id,
+            execution_node_id: request.node_id.or_else(|| actor.selected_computer.clone()),
             agent_id: request.agent_id,
             project_id: request.project_id,
             limit: request.limit,
@@ -302,10 +309,23 @@ impl ResourceAccessService {
         &self,
         actor: &Actor,
         session_id: &str,
-    ) -> TalosResult<SessionRecord> {
+    ) -> TalosResult<(Option<tokio::sync::OwnedRwLockReadGuard<()>>, SessionRecord)> {
         let record = self.load_session_binding(actor, session_id).await?;
-        self.sessions.resolve_settings(record).await
+        if !self.sessions.supports_worker_execution(session_id).await? {
+            return Ok((None, record));
+        }
+        self.sessions.ensure_session_source(&record).await?;
+        let admission = match &self.nodes {
+            Some(nodes) => {
+                nodes
+                    .acquire_managed_worker(actor, &record.execution_node_id)
+                    .await?
+            }
+            None => None,
+        };
+        Ok((admission, self.sessions.resolve_settings(record).await?))
     }
+
     pub(crate) async fn load_session_binding(
         &self,
         actor: &Actor,
@@ -478,7 +498,6 @@ impl ResourceAccessService {
         project_id: &str,
     ) -> TalosResult<ProjectRecord> {
         let project = self.get_project_record(project_id).await?;
-        self.ensure_project_visibility(actor, &project)?;
         self.resolve_project(actor, project, None).await
     }
 
@@ -531,13 +550,33 @@ impl ResourceAccessService {
             .await
     }
 
+    async fn acquire_environment(
+        &self,
+        actor: &Actor,
+        node: &str,
+    ) -> TalosResult<(
+        Option<tokio::sync::OwnedRwLockReadGuard<()>>,
+        Arc<dyn agent_protocol::WorkerEnvironment>,
+    )> {
+        self.ensure_worker_access(actor, node).await?;
+        let admission = match &self.nodes {
+            Some(nodes) => nodes.acquire_managed_worker(actor, node).await?,
+            None => None,
+        };
+        let worker = self
+            .coordinator
+            .worker_environment(node, &actor.user_id)
+            .await?;
+        Ok((admission, worker))
+    }
+
     pub(crate) async fn create_project(
         &self,
         actor: &Actor,
         request: talos_types::ProjectCreateRequest,
     ) -> TalosResult<ProjectRecord> {
         let node_id = request.node_id.unwrap_or_else(|| "embedded".to_owned());
-        let worker = self.worker_environment(actor, &node_id).await?;
+        let (_admission, worker) = self.acquire_environment(actor, &node_id).await?;
         let context = crate::access::worker_environment_context(actor);
         let directory = worker
             .validate_project_directory(context.clone(), request.directory)
@@ -554,7 +593,9 @@ impl ResourceAccessService {
         rename: Option<String>,
     ) -> TalosResult<ProjectRecord> {
         self.ensure_project_visibility(actor, &p)?;
-        let worker = self.worker_environment(actor, &p.execution_node_id).await?;
+        let (_admission, worker) = self
+            .acquire_environment(actor, &p.execution_node_id)
+            .await?;
         self.projects
             .details(
                 worker.as_ref(),
@@ -596,15 +637,7 @@ impl ResourceAccessService {
         if removed {
             return self.projects.remove_binding(id).await;
         }
-        self.ensure_worker_access(actor, node).await?;
-        let _admission = match &self.nodes {
-            Some(nodes) => nodes.acquire_managed_worker(actor, node).await?,
-            None => None,
-        };
-        let worker = self
-            .coordinator
-            .worker_environment(node, &actor.user_id)
-            .await?;
+        let (_admission, worker) = self.acquire_environment(actor, node).await?;
         let context = crate::access::worker_environment_context(actor);
         worker
             .check_project_files(

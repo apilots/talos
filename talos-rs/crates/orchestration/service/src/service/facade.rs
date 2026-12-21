@@ -283,7 +283,7 @@ impl TalosService {
         session_id: &str,
         patch: SessionPatch,
     ) -> ServiceResult<SessionInfo> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let (_activity, session) = self.access.load_session(actor, session_id).await?;
         if patch.is_pin_only() {
             let updated = self.access.patch_session(session, patch).await?;
             return self
@@ -341,10 +341,7 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionGetRequest,
     ) -> ServiceResult<SessionInfo> {
-        let record = self.access.load_session(actor, &request.session_id).await?;
-        if self.sessions.supports_worker_execution(&record.id).await? {
-            self.sessions.ensure_session_source(&record).await?;
-        }
+        let (_activity, record) = self.access.load_session(actor, &request.session_id).await?;
         let mut info = self.sessions.session_info(&record).await?;
         if request.include_agent_identity {
             info.agent_id = Some(record.agent_id);
@@ -357,15 +354,16 @@ impl TalosService {
         actor: &Actor,
         params: talos_types::SessionActivityParams,
     ) -> ServiceResult<talos_types::SessionActivityResponse> {
-        let session = self.access.load_session(actor, &params.session_id).await?;
+        let (_activity, session) = self.access.load_session(actor, &params.session_id).await?;
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;
         self.sessions
             .ensure_execution_product_binding(&session)
             .await?;
-        let (_admission, environment) = self
-            .active_worker_environment(actor, Some(&session.execution_node_id))
+        let environment = self
+            .access
+            .worker_environment(actor, &session.execution_node_id)
             .await?;
         environment
             .session_activity(
@@ -388,7 +386,7 @@ impl TalosService {
         actor: &Actor,
         request: talos_types::SessionSubagentsRequest,
     ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
-        let root = self.access.load_session(actor, &request.session_id).await?;
+        let (_activity, root) = self.access.load_session(actor, &request.session_id).await?;
         self.sessions.session_subagents(&root, request).await
     }
 
@@ -708,7 +706,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let (_activity, session) = self.access.load_session(actor, session_id).await?;
         let ownership = self.turns.pin_session(session_id)?;
         let operation_id = uuid::Uuid::new_v4().simple().to_string();
         self.turns
@@ -725,7 +723,14 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
+        // A previous Clear may have committed on Worker before the mapping advanced.
         let session = self.access.load_session_binding(actor, session_id).await?;
+        self.sessions.ensure_execution_supported(session_id).await?;
+        self.sessions.ensure_session_source(&session).await?;
+        let _activity = self
+            .nodes
+            .acquire_managed_worker(actor, &session.execution_node_id)
+            .await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
@@ -737,7 +742,7 @@ impl TalosService {
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let (_activity, session) = self.access.load_session(actor, session_id).await?;
         let _ownership = self.turns.pin_session(session_id)?;
         let _execution_guard = self
             .execution_gate
@@ -753,7 +758,7 @@ impl TalosService {
         request: SubmitTurnInputRequest,
     ) -> ServiceResult<SubmitTurnInputResponse> {
         let identity = request.identity.clone();
-        let session = self
+        let (_activity, session) = self
             .access
             .load_session(actor, &identity.session_id)
             .await?;

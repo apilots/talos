@@ -40,7 +40,7 @@ impl TalosService {
         } else {
             &request.session_id
         };
-        let binding = self.access.load_session(actor, binding_id).await?;
+        let binding = self.access.load_session_binding(actor, binding_id).await?;
         if binding.session_kind != talos_types::SessionKind::Standard {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -55,6 +55,7 @@ impl TalosService {
             .await?;
         self.connect_selected_computer(actor, &binding.execution_node_id)
             .await?;
+        let binding = self.sessions.resolve_settings(binding).await?;
         let _child = self.turns.pin_session(&id)?;
         let (child, cutoff) = self
             .sessions

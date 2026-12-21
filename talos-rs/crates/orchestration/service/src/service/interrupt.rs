@@ -9,7 +9,7 @@ impl TalosService {
         session_id: &str,
         turn_id: &str,
     ) -> ServiceResult<AgentInterruptOutcome> {
-        let session = self.access.load_session(actor, session_id).await?;
+        let (_activity, session) = self.access.load_session(actor, session_id).await?;
         self.sessions
             .ensure_execution_supported(&session.id)
             .await?;

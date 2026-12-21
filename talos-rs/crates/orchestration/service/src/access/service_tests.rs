@@ -118,9 +118,19 @@ async fn retired_talo_history_uses_the_owners_current_cloud_access() {
         .is_code(talos_error::ErrorCode::PermissionDenied));
     let actor = actor.with_user_type(talos_auth::UserType::Max);
     assert_eq!(
-        access.load_session(&actor, "archive").await.unwrap().id,
+        access
+            .load_history_session(&actor, "archive")
+            .await
+            .unwrap()
+            .id,
         "archive"
     );
+    // Cloud access allows the binding, but does not create a remote authority.
+    assert!(access
+        .load_session(&actor, "archive")
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
 }
 
 #[tokio::test]
@@ -210,7 +220,10 @@ async fn legacy_history_is_local_only_even_for_the_same_authenticated_owner() {
         .await
         .unwrap();
     let local = Actor::regular("owner");
-    assert_eq!(access.load_session(&local, "old").await.unwrap().id, "old");
+    assert_eq!(
+        access.load_session(&local, "old").await.unwrap().1.id,
+        "old"
+    );
     let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);
     assert!(access
         .load_session(&remote, "old")
