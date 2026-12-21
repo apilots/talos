@@ -2,7 +2,6 @@ use super::*;
 use async_trait::async_trait;
 use opendal::{services::Memory, Operator};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlock, AgentMessageBlockCompleted,
@@ -18,16 +17,13 @@ use talos_memory::{
 };
 use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
-use talos_store::profile::{
-    ProfileDailyUsageSummary, ProfileModelUsageSummary, ProfileStore, ProfileUsageSummary,
-    ProfileUsageUpdate,
-};
+
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionRecord};
 
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};
 
-use talos_types::{ModelRef, ModelSelection, ModelUsageKind, SessionConf, TalosConfig};
+use talos_types::{ModelRef, ModelSelection, SessionConf, TalosConfig};
 
 #[derive(Clone)]
 struct TestModel {
@@ -56,79 +52,6 @@ async fn model_completion(
         "choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],
         "usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}
     }))
-}
-
-#[derive(Default)]
-struct SpyProfileStore {
-    updates: Mutex<Vec<ProfileUsageUpdate>>,
-    fail_record_usage: AtomicBool,
-}
-
-impl SpyProfileStore {
-    fn updates(&self) -> Vec<ProfileUsageUpdate> {
-        self.updates
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-
-    fn set_record_usage_failure(&self, fail: bool) {
-        self.fail_record_usage.store(fail, Ordering::Relaxed);
-    }
-}
-
-#[async_trait]
-impl ProfileStore for SpyProfileStore {
-    async fn record_usage(&self, update: ProfileUsageUpdate) -> TalosResult<()> {
-        if self.fail_record_usage.load(Ordering::Relaxed) {
-            return Err(talos_error::TalosError::internal(
-                "injected profile usage failure",
-            ));
-        }
-        self.updates
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(update);
-        Ok(())
-    }
-
-    async fn discard_turn_usage(&self, _session_id: &str, _turn_id: &str) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn delete_finalized_before(
-        &self,
-        _completed_before_ms: i64,
-        _limit: usize,
-    ) -> TalosResult<u64> {
-        Ok(0)
-    }
-
-    async fn usage_summary(&self, _user_id: &str) -> TalosResult<ProfileUsageSummary> {
-        Ok(ProfileUsageSummary {
-            usage: Default::default(),
-            usage_available: false,
-            usage_session_count: 0,
-            usage_started_at_ms: None,
-        })
-    }
-
-    async fn daily_usage(
-        &self,
-        _user_id: &str,
-        _start_date: &str,
-        _end_date: &str,
-    ) -> TalosResult<Vec<ProfileDailyUsageSummary>> {
-        Ok(Vec::new())
-    }
-
-    async fn model_usage(
-        &self,
-        _user_id: &str,
-        _limit: usize,
-    ) -> TalosResult<Vec<ProfileModelUsageSummary>> {
-        Ok(Vec::new())
-    }
 }
 
 struct TestAuthService;
@@ -234,7 +157,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let model_server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let profiles = Arc::new(SpyProfileStore::default());
     use talos_store::node::AgentNodeStore;
     let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
     let nodes = talos_service::ProductNodeAccess::computer(
@@ -376,7 +298,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         sessions.clone(),
         sessions.clone(),
         project_store,
-        profiles.clone(),
         Arc::new(talos_service::TimelineEventService::new(sessions.clone())),
         config.clone(),
         auth,
@@ -386,7 +307,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         sessions.clone(),
         service,
         coordinator,
-        profiles.clone(),
         DreamMemoryMaintenanceConfig {
             batch_size: 1,
             max_batches: 1,
@@ -457,23 +377,23 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         provider: "worker-local".into(),
         id: "worker-inner".into(),
     };
-    let usage_kinds = profiles
-        .updates()
-        .into_iter()
-        .map(|update| match update {
-            ProfileUsageUpdate::ModelCall(update) => (update.kind, update.model_ref),
-            ProfileUsageUpdate::Turn(_) => panic!("maintenance must not record Turn usage"),
-        })
-        .collect::<Vec<_>>();
-    assert!(usage_kinds
+    let worker_pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(runtime_home.path().join("data/worker/execution.sqlite")),
+    )
+    .await
+    .unwrap();
+    let usage_models: Vec<(String, String)> = sqlx::query_as(
+        "SELECT model_provider,model_id FROM profile_turn_usage WHERE usage_kind='dream'",
+    )
+    .fetch_all(&worker_pool)
+    .await
+    .unwrap();
+    assert_eq!(usage_models.len(), 2);
+    assert!(usage_models
         .iter()
-        .any(|(kind, _)| *kind == ModelUsageKind::Dream));
-    assert!(usage_kinds
-        .iter()
-        .all(|(kind, _)| *kind == ModelUsageKind::Dream));
-    assert!(usage_kinds
-        .iter()
-        .all(|(_, model_ref)| model_ref == &expected_inner_model));
+        .all(|(provider, id)| provider == &expected_inner_model.provider
+            && id == &expected_inner_model.id));
 
     let u1_workspace = workspace.path().join("u1");
     let memory_path = u1_workspace.join("MEMORY.md");
@@ -498,7 +418,8 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await
         .expect("load session")
         .expect("session record");
-    profiles.set_record_usage_failure(true);
+    sqlx::query("CREATE TRIGGER fail_dream_usage BEFORE INSERT ON profile_turn_usage WHEN NEW.usage_kind='dream' BEGIN SELECT RAISE(ABORT,'injected Worker usage failure'); END")
+        .execute(&worker_pool).await.unwrap();
 
     maintenance
         .process_session(record_before_failure.clone())
@@ -510,7 +431,10 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     );
     assert!(dream_state(&worker, &worker_config, "s1", "u1").await.1);
     assert_eq!(model.requests.lock().unwrap().len(), 3);
-    profiles.set_record_usage_failure(false);
+    sqlx::query("DROP TRIGGER fail_dream_usage")
+        .execute(&worker_pool)
+        .await
+        .unwrap();
     assert!(maintenance
         .process_session(record_before_failure.clone())
         .await
@@ -525,7 +449,12 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await
         .unwrap());
     assert_eq!(
-        profiles.updates().len(),
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM profile_turn_usage WHERE usage_kind='dream'"
+        )
+        .fetch_one(&worker_pool)
+        .await
+        .unwrap(),
         3,
         "consumed Worker usage must not be charged again"
     );
@@ -553,7 +482,12 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         pending_cursor
     );
     assert_eq!(
-        profiles.updates().len(),
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM profile_turn_usage WHERE usage_kind='dream'"
+        )
+        .fetch_one(&worker_pool)
+        .await
+        .unwrap(),
         4,
         "paid model usage survives formation failure"
     );
@@ -593,6 +527,20 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .unwrap()
         .extend(["Worker-owned title".into(), "  ".into()]);
     let requests_before_title = model.requests.lock().unwrap().len();
+    sqlx::query("CREATE TRIGGER fail_title_usage BEFORE INSERT ON profile_turn_usage WHEN NEW.usage_kind='title' BEGIN SELECT RAISE(ABORT,'injected Worker title usage failure'); END")
+        .execute(&worker_pool).await.unwrap();
+    harness
+        .generate_session_title(title.clone())
+        .await
+        .expect_err("paid title stays retained when local accounting fails");
+    assert_eq!(
+        model.requests.lock().unwrap().len(),
+        requests_before_title + 1
+    );
+    sqlx::query("DROP TRIGGER fail_title_usage")
+        .execute(&worker_pool)
+        .await
+        .unwrap();
     let (generated, replayed) = tokio::join!(
         harness.generate_session_title(title.clone()),
         harness.generate_session_title(title.clone())
@@ -629,6 +577,16 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     assert!(
         failed.model_usage.is_some(),
         "Paid malformed title usage must remain replayable"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM profile_turn_usage WHERE usage_kind='title'"
+        )
+        .fetch_one(&worker_pool)
+        .await
+        .unwrap(),
+        2,
+        "successful and malformed paid titles are each charged once"
     );
     model_server.abort();
 

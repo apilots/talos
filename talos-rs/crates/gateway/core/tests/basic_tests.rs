@@ -10,7 +10,6 @@ use talos_gateway::{Gateway, ServiceGateway};
 use talos_service::TimelineEventService;
 use talos_service::{Actor, TalosService};
 use talos_storage::SqliteStorage;
-use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
 use talos_types::talos::SessionSource;
@@ -245,7 +244,6 @@ async fn test_gateway_with_coordinator(
     store: Arc<DatabaseSessionStore>,
     coordinator: Arc<dyn AgentCoordinator>,
 ) -> ServiceGateway {
-    let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
     let nodes = talos_service::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
     ));
@@ -262,7 +260,6 @@ async fn test_gateway_with_coordinator(
         session_store,
         store.clone() as Arc<dyn AgentExecutionStore>,
         project_store,
-        profile_store,
         event_service,
         config,
         auth_service,

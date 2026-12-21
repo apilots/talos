@@ -7,7 +7,7 @@ use talos_error::TalosResult;
 #[cfg(feature = "server")]
 use talos_gateway_http::{ServerLifecycle, ServerLifecycleState};
 use talos_service::ProfileUsageRetention;
-use talos_store::profile::ProfileStore;
+use talos_store::node::AgentNodeStore;
 #[cfg(feature = "server")]
 use tokio::signal;
 use tracing::error;
@@ -102,7 +102,8 @@ impl TalosApplicationRuntime {
 
 /// Starts application-owned maintenance jobs from validated configuration.
 pub(super) async fn start_maintenance(
-    profiles: Arc<dyn ProfileStore>,
+    nodes: Arc<dyn AgentNodeStore>,
+    service: Arc<talos_service::TalosService>,
     profile_config: ProfileUsageRetentionConfig,
     memory: DreamMemoryMaintenance,
     memory_config: DreamMemoryMaintenanceConfig,
@@ -110,7 +111,7 @@ pub(super) async fn start_maintenance(
     initial_paused: Vec<talos_types::BuiltinJobId>,
     loop_service: Option<std::sync::Weak<talos_service::TalosService>>,
 ) -> TalosResult<Automation> {
-    let retention = ProfileUsageRetention::new(profiles, profile_config.clone());
+    let retention = ProfileUsageRetention::new(nodes, service, profile_config.clone());
     let mut jobs = vec![
         AutomationJob::cron_on_start(
             "profile-usage-retention",

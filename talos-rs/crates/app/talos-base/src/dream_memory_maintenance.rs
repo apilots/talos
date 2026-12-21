@@ -3,9 +3,7 @@ use std::sync::{Arc, Mutex};
 use talos_config::DreamMemoryMaintenanceConfig;
 use talos_error::{ErrorCode, TalosResult};
 use talos_service::TalosService;
-use talos_store::profile::{ModelCallUsageUpdate, ProfileStore, ProfileUsageUpdate};
 use talos_store::session::{SessionPageCursor, SessionQuery, SessionStore};
-use talos_types::ModelUsageKind;
 
 /// Result of one bounded global Dream Memory maintenance run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -20,7 +18,6 @@ pub(super) struct DreamMemoryMaintenance {
     session_store: Arc<dyn SessionStore>,
     service: Arc<TalosService>,
     coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
-    profiles: Arc<dyn ProfileStore>,
     config: DreamMemoryMaintenanceConfig,
     // Resume bounded scans across scheduler invocations. Dream progress lives on the Worker.
     after: Arc<Mutex<Option<SessionPageCursor>>>,
@@ -31,14 +28,12 @@ impl DreamMemoryMaintenance {
         session_store: Arc<dyn SessionStore>,
         service: Arc<TalosService>,
         coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
-        profiles: Arc<dyn ProfileStore>,
         config: DreamMemoryMaintenanceConfig,
     ) -> Self {
         Self {
             session_store,
             service,
             coordinator,
-            profiles,
             config,
             after: Arc::default(),
         }
@@ -136,37 +131,6 @@ impl DreamMemoryMaintenance {
                     }
                     return Ok(false);
                 };
-                let call = formation.model_usage;
-                let completed_at_ms = call.completed_at.checked_mul(1_000).ok_or_else(|| {
-                    talos_error::TalosError::internal(
-                        "Worker Dream usage timestamp exceeds supported range.",
-                    )
-                })?;
-                let timezone = talos_config::parse_timezone(&call.timezone)?;
-                let date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
-                    .ok_or_else(|| {
-                        talos_error::TalosError::internal(
-                            "Worker Dream usage timestamp is invalid.",
-                        )
-                    })?
-                    .with_timezone(&timezone)
-                    .date_naive()
-                    .format("%Y-%m-%d")
-                    .to_string();
-                self.profiles
-                    .record_usage(ProfileUsageUpdate::ModelCall(ModelCallUsageUpdate {
-                        user_id: record.user_id.clone(),
-                        session_id: Some(record.id.clone()),
-                        request_id: call.request_id,
-                        kind: ModelUsageKind::Dream,
-                        model_ref: call.model_ref,
-                        usage_available: call.usage.is_available(),
-                        usage: call.usage,
-                        timezone: call.timezone,
-                        completed_at_ms,
-                        usage_date: date,
-                    }))
-                    .await?;
                 harness
                     .form_dream_memory(agent_protocol::DreamMemoryParams {
                         session: context,

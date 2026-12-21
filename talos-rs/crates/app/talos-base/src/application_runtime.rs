@@ -59,7 +59,6 @@ pub(crate) async fn build_application_runtime_with_policy(
     let ProductStores {
         storage_connection,
         storage,
-        profile_store,
         host_id,
         session_store_impl,
         node_store,
@@ -210,7 +209,6 @@ pub(crate) async fn build_application_runtime_with_policy(
             session_store.clone(),
             session_store_impl.clone(),
             project_store,
-            profile_store.clone(),
             event_service.clone(),
             config.clone(),
             auth_service.clone(),
@@ -242,7 +240,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         #[cfg(test)]
         storage: storage.clone(),
         sessions: session_store_impl.clone(),
-        nodes: node_store,
+        nodes: node_store.clone(),
     });
     if let (Some(worker), Some(files)) = (&worker, file_service.clone()) {
         worker.use_local_resources({
@@ -305,7 +303,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         session_store_impl,
         service.clone(),
         coordinator.clone(),
-        profile_store.clone(),
         config.automation.dream_memory_maintenance.clone(),
     );
     use talos_store::automation::native_jobs::NativeJobControlStore;
@@ -314,7 +311,8 @@ pub(crate) async fn build_application_runtime_with_policy(
     ));
     let initial_paused = native_job_controls.load_paused(host_id.as_str()).await?;
     let automation = application_automation::start_maintenance(
-        profile_store,
+        node_store,
+        service.clone(),
         config.automation.profile_usage_retention.clone(),
         dream_memory_maintenance,
         config.automation.dream_memory_maintenance.clone(),
@@ -495,7 +493,6 @@ pub(crate) async fn build_application_runtime_with_policy(
 struct ProductStores {
     storage_connection: Arc<talos_storage::SqliteStorage>,
     storage: Arc<dyn talos_storage::Storage>,
-    profile_store: Arc<dyn talos_store::profile::ProfileStore>,
     host_id: String,
     session_store_impl: Arc<DatabaseSessionStore>,
     node_store: Arc<DatabaseAgentNodeStore>,
@@ -530,9 +527,7 @@ async fn build_product_stores(
         },
     )
     .await?;
-    let (storage_impl, profile_store) =
-        application_storage::build_database_stores(&storage_connection);
-    let storage: Arc<dyn talos_storage::Storage> = storage_impl;
+    let storage: Arc<dyn talos_storage::Storage> = storage_connection.clone();
     let host_id = super::host_identity::open(storage.as_ref()).await?;
     let session_store_impl = Arc::new(DatabaseSessionStore::new(storage.clone()).await?);
     let node_store = Arc::new(DatabaseAgentNodeStore::new(&storage_connection));
@@ -542,7 +537,6 @@ async fn build_product_stores(
     Ok(ProductStores {
         storage_connection,
         storage,
-        profile_store,
         host_id,
         session_store_impl,
         node_store,
@@ -618,7 +612,6 @@ pub(crate) async fn build_product_runtime(
             stores.session_store_impl.clone(),
             stores.session_store_impl.clone(),
             stores.project_store_impl,
-            stores.profile_store,
             stores.event_service.clone(),
             config.clone(),
             auth_service.clone(),

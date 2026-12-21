@@ -1,4 +1,4 @@
-//! Retained background maintenance facts; product accounting stays in the product Store.
+//! Retained background maintenance facts with recoverable Worker-local model accounting.
 
 use super::*;
 use agent_protocol::{
@@ -57,10 +57,20 @@ impl WorkerExecutionStore {
         let row: Option<(i64,String)> = sqlx::query_as("SELECT formation_offset, formation_json FROM dream_formations WHERE session_id=? AND generation=? AND formation_offset>? ORDER BY formation_offset LIMIT 1")
             .bind(&params.session.session_id).bind(generation as i64).bind(after)
             .fetch_optional(&mut *tx).await.map_err(database_error)?;
-        let (offset, formation) = match row {
+        let (offset, formation): (i64, Option<DreamMemoryFormation>) = match row {
             Some((offset, json)) => (offset, Some(decode(&json)?)),
             None => (after, None),
         };
+        if let Some(formation) = &formation {
+            Self::record_model_usage_in(
+                &mut tx,
+                &params.session,
+                talos_types::ModelUsageKind::Dream,
+                &formation.model_usage,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
         Ok(DreamMemoryResult {
             formation,
             next_cursor: DreamMemoryCursor { generation, offset },
@@ -92,6 +102,15 @@ impl WorkerExecutionStore {
         .await
         .map_err(database_error)?
         .last_insert_rowid();
+        tx.commit().await.map_err(database_error)?;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        Self::record_model_usage_in(
+            &mut tx,
+            session,
+            talos_types::ModelUsageKind::Dream,
+            &formation.model_usage,
+        )
+        .await?;
         tx.commit().await.map_err(database_error)?;
         Ok(DreamMemoryCursor { generation, offset })
     }

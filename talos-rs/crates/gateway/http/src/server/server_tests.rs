@@ -21,7 +21,6 @@ use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
 use talos_service::TalosService;
 use talos_service::TimelineEventService;
-use talos_store::profile::DatabaseProfileStore;
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
 use talos_types::talos::TokenUsage;
@@ -191,7 +190,7 @@ async fn state_with_journal(
     Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     let (auth_service, user_service) = test_auth_services();
-    let (store, nodes, profile_store) = test_session_store().await;
+    let (store, nodes) = test_session_store().await;
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let project_store = match config.project_store {
         Some(store) => store,
@@ -335,7 +334,6 @@ async fn state_with_journal(
         store.clone(),
         store.clone(),
         project_store,
-        profile_store,
         event_service.clone(),
         config.base_config.clone(),
         auth_service.clone(),

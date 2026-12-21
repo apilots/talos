@@ -97,7 +97,21 @@ impl WorkerExecutionStore {
         let generation = Self::title_generation(&mut tx, params).await?;
         let json: Option<String> = sqlx::query_scalar("SELECT result_json FROM session_title_results WHERE session_id=? AND generation=? AND turn_id=?")
             .bind(&params.session.session_id).bind(generation as i64).bind(&params.identity.turn_id).fetch_optional(&mut *tx).await.map_err(database_error)?;
-        json.map(|json| decode(&json)).transpose()
+        let result: Option<AgentSessionTitleResult> = json.map(|json| decode(&json)).transpose()?;
+        if let Some(call) = result
+            .as_ref()
+            .and_then(|result| result.model_usage.as_ref())
+        {
+            Self::record_model_usage_in(
+                &mut tx,
+                &params.session,
+                talos_types::ModelUsageKind::Title,
+                call,
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(result)
     }
     pub async fn needs_session_title(&self, params: &AgentSessionTitleParams) -> TalosResult<bool> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
@@ -127,6 +141,17 @@ impl WorkerExecutionStore {
         let generation = Self::title_generation(&mut tx, params).await?;
         sqlx::query("INSERT INTO session_title_results(session_id,generation,turn_id,result_json) VALUES(?,?,?,?)")
             .bind(&params.session.session_id).bind(generation as i64).bind(&params.identity.turn_id).bind(encode(result)?).execute(&mut *tx).await.map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        if let Some(call) = &result.model_usage {
+            Self::record_model_usage_in(
+                &mut tx,
+                &params.session,
+                talos_types::ModelUsageKind::Title,
+                call,
+            )
+            .await?;
+        }
         tx.commit().await.map_err(database_error)
     }
 }

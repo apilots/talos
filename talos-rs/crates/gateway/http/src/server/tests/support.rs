@@ -162,15 +162,11 @@ pub(crate) async fn test_file_service(
     )
 }
 
-pub(crate) async fn test_database_stores() -> (
-    Arc<DatabaseSessionStore>,
-    talos_service::AgentNodeService,
-    Arc<DatabaseProfileStore>,
-) {
+pub(crate) async fn test_database_stores(
+) -> (Arc<DatabaseSessionStore>, talos_service::AgentNodeService) {
     let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
-    let profile_store = Arc::new(DatabaseProfileStore::new(&storage));
     let nodes = talos_service::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
     ));
@@ -178,16 +174,12 @@ pub(crate) async fn test_database_stores() -> (
     (
         Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
         nodes,
-        profile_store,
     )
 }
 
-pub(crate) async fn test_session_store() -> (
-    Arc<DatabaseSessionStore>,
-    talos_service::AgentNodeService,
-    Arc<DatabaseProfileStore>,
-) {
-    let (store, nodes, profile_store) = test_database_stores().await;
+pub(crate) async fn test_session_store(
+) -> (Arc<DatabaseSessionStore>, talos_service::AgentNodeService) {
+    let (store, nodes) = test_database_stores().await;
     store
         .insert_session_record(&SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
@@ -229,7 +221,7 @@ pub(crate) async fn test_session_store() -> (
         })
         .await
         .unwrap();
-    (store, nodes, profile_store)
+    (store, nodes)
 }
 
 pub(crate) struct WorkerFixture {

@@ -2,6 +2,37 @@
 use super::*;
 
 impl TalosService {
+    /// Run bounded retention on an already running Computer without waking it.
+    pub async fn retain_worker_profile(
+        &self,
+        owner: Option<&str>,
+        node: &str,
+        request: agent_protocol::WorkerProfileRetentionRequest,
+    ) -> ServiceResult<Option<u64>> {
+        if !self.nodes.available_node_ids().await.contains(node) {
+            return Ok(None);
+        }
+        let actor = owner
+            .map(Actor::regular)
+            .unwrap_or_else(Actor::auth_disabled);
+        let _dispatch = match self
+            .nodes
+            .acquire_running_managed_dispatch(&actor.user_id, node)
+            .await
+        {
+            Ok(dispatch) => dispatch,
+            Err(error) if error.is_code(talos_error::ErrorCode::ServiceUnavailable) => {
+                return Ok(None)
+            }
+            Err(error) => return Err(error),
+        };
+        let environment = self.access.worker_environment(&actor, node).await?;
+        let result = environment
+            .retain_profile(crate::access::worker_environment_context(&actor), request)
+            .await?;
+        Ok(Some(result.deleted))
+    }
+
     /// Refresh from the owning Computer without staging or rebuilding Server event bodies.
     pub async fn rebuild_session_view(
         &self,

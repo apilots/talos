@@ -71,6 +71,80 @@ impl WorkerExecutionStore {
         })
     }
 
+    /// Preserve the open-mode native-job boundary for orphaned historical usage.
+    pub async fn verify_anonymous_profile_owner(&self, user: &str) -> TalosResult<()> {
+        let foreign: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM profile_turn_usage WHERE user_id NOT IN (?, 'anonymous', 'embedded'))")
+            .bind(user).fetch_one(&self.pool).await.map_err(database_error)?;
+        if foreign {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Native job controls require ownership of the execution Computer",
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn retain_profile(
+        &self,
+        _user: &str,
+        request: agent_protocol::WorkerProfileRetentionRequest,
+    ) -> TalosResult<agent_protocol::WorkerProfileRetentionResponse> {
+        if request.batch_size == 0 || request.max_batches == 0 {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Profile retention limits must be positive.",
+            ));
+        }
+        let profiles = self.profile_store();
+        let mut deleted = 0;
+        for _ in 0..request.max_batches {
+            let batch = profiles
+                .delete_finalized_before(request.completed_before_ms, request.batch_size as usize)
+                .await?;
+            deleted += batch;
+            if batch < u64::from(request.batch_size) {
+                break;
+            }
+        }
+        Ok(agent_protocol::WorkerProfileRetentionResponse { deleted })
+    }
+
+    pub(super) async fn record_model_usage_in(
+        tx: &mut Transaction<'_, Sqlite>,
+        session: &AgentSessionContext,
+        kind: talos_types::ModelUsageKind,
+        call: &agent_protocol::AgentMemoryModelUsage,
+    ) -> TalosResult<()> {
+        let completed_at_ms = call.completed_at.checked_mul(1_000).ok_or_else(|| {
+            TalosError::internal("Worker model usage timestamp exceeds supported range.")
+        })?;
+        let timezone = call.timezone.parse::<chrono_tz::Tz>().map_err(|error| {
+            TalosError::internal_with_source("Invalid Worker model usage timezone.", error)
+        })?;
+        let date = chrono::DateTime::from_timestamp_millis(completed_at_ms)
+            .ok_or_else(|| TalosError::internal("Worker model usage timestamp is invalid."))?
+            .with_timezone(&timezone)
+            .date_naive()
+            .format("%Y-%m-%d")
+            .to_string();
+        crate::profile::write::record_model_call_usage_in(
+            tx,
+            crate::profile::ModelCallUsageUpdate {
+                user_id: session.workspace.user_id.clone(),
+                session_id: Some(session.session_id.clone()),
+                request_id: call.request_id.clone(),
+                kind,
+                model_ref: call.model_ref.clone(),
+                usage: call.usage.clone(),
+                usage_available: call.usage.is_available(),
+                timezone: call.timezone.clone(),
+                completed_at_ms,
+                usage_date: date,
+            },
+        )
+        .await
+    }
+
     async fn profile_counts(&self, user: &str) -> TalosResult<(u64, u64, u64)> {
         let bindings: Vec<(String, String, i64)> = sqlx::query_as(
             "SELECT d.session_id,d.agent_id,d.generation FROM session_display d
@@ -187,3 +261,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "profile_retention_tests.rs"]
+mod retention_tests;

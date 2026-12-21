@@ -1,44 +1,85 @@
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
+use std::sync::Arc;
 use talos_config::ProfileUsageRetentionConfig;
 use talos_error::TalosResult;
-use talos_store::profile::ProfileStore;
+use talos_store::node::{AgentNodeStore, ListNodesParams, NodeListScope};
 
-/// Removes expired finalized Profile usage rows with bounded database work.
+/// Routes maintenance to each running Computer; execution and deletion stay local.
 #[derive(Clone)]
 pub struct ProfileUsageRetention {
-    profiles: Arc<dyn ProfileStore>,
+    nodes: Arc<dyn AgentNodeStore>,
+    service: Arc<crate::TalosService>,
     config: ProfileUsageRetentionConfig,
 }
 
 impl ProfileUsageRetention {
-    /// Creates the Profile-owned retention operation from one store and policy.
-    pub fn new(profiles: Arc<dyn ProfileStore>, config: ProfileUsageRetentionConfig) -> Self {
-        Self { profiles, config }
+    pub fn new(
+        nodes: Arc<dyn AgentNodeStore>,
+        service: Arc<crate::TalosService>,
+        config: ProfileUsageRetentionConfig,
+    ) -> Self {
+        Self {
+            nodes,
+            service,
+            config,
+        }
     }
 
-    /// Runs the configured retention policy once and returns the deleted row count.
     pub async fn run(&self) -> TalosResult<u64> {
         self.run_at(Utc::now()).await
     }
 
     pub(super) async fn run_at(&self, now: DateTime<Utc>) -> TalosResult<u64> {
         let retention_ms = i64::from(self.config.retention_days) * 24 * 60 * 60 * 1_000;
-        let cutoff = now.timestamp_millis().saturating_sub(retention_ms);
+        let request = agent_protocol::WorkerProfileRetentionRequest {
+            completed_before_ms: now.timestamp_millis().saturating_sub(retention_ms),
+            batch_size: u32::try_from(self.config.batch_size).map_err(|_| {
+                talos_error::TalosError::internal(
+                    "Profile retention batch size exceeds supported range.",
+                )
+            })?,
+            max_batches: u32::try_from(self.config.max_batches).map_err(|_| {
+                talos_error::TalosError::internal(
+                    "Profile retention batch limit exceeds supported range.",
+                )
+            })?,
+        };
         let mut deleted = 0;
-
-        for _ in 0..self.config.max_batches {
-            let batch = self
-                .profiles
-                .delete_finalized_before(cutoff, self.config.batch_size)
+        let mut cursor = None;
+        loop {
+            let page = self
+                .nodes
+                .list(ListNodesParams {
+                    exclude_node_id: None,
+                    include_managed_workers: true,
+                    scope: NodeListScope::All,
+                    query: None,
+                    cursor,
+                    limit: 100,
+                })
                 .await?;
-            deleted += batch;
-            if batch < self.config.batch_size as u64 {
+            for node in page.data {
+                match self
+                    .service
+                    .retain_worker_profile(
+                        node.owner_user_id.as_deref(),
+                        &node.node_id,
+                        request.clone(),
+                    )
+                    .await
+                {
+                    Ok(Some(count)) => deleted += count,
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(node_id=%node.node_id, %error, "Worker Profile retention failed")
+                    }
+                }
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
                 break;
             }
         }
-
         Ok(deleted)
     }
 }

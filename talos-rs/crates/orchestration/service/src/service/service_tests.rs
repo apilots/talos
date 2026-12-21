@@ -23,7 +23,6 @@ use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
-use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
 use talos_types::talos::{
@@ -507,7 +506,6 @@ async fn test_application_with_worker_storage(
     Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     run_test_migrations(storage.pool()).await;
-    let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let file_store = Arc::new(DatabaseFileStore::new(&storage));
     let nodes = crate::AgentNodeService::new(Arc::new(
@@ -602,7 +600,6 @@ async fn test_application_with_worker_storage(
         store.clone(),
         store.clone(),
         project_store,
-        profile_store,
         event_service,
         config,
         auth_service,
