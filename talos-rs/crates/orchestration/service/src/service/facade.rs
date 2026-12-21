@@ -4,7 +4,6 @@ use talos_agent_api::{SubmitTurnInputRequest, SubmitTurnInputResponse};
 use talos_auth::{AuthService, UserService};
 use talos_coordinator::AgentCoordinator;
 use talos_error::TalosError;
-use talos_store::profile::ProfileStore;
 use talos_store::project::ProjectStore;
 use talos_store::session::{AgentExecutionStore, SessionRecord, SessionStore};
 use talos_types::{
@@ -148,7 +147,6 @@ impl TalosService {
         session_store: Arc<dyn SessionStore>,
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
-        profile_store: Arc<dyn ProfileStore>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -160,7 +158,6 @@ impl TalosService {
             session_store,
             agent_execution_store,
             project_store,
-            profile_store,
             event_service,
             base_config,
             auth_service,
@@ -175,7 +172,6 @@ impl TalosService {
         session_store: Arc<dyn SessionStore>,
         agent_execution_store: Arc<dyn AgentExecutionStore>,
         project_store: Arc<dyn ProjectStore>,
-        profile_store: Arc<dyn ProfileStore>,
         event_service: Arc<TimelineEventService>,
         base_config: TalosConfig,
         auth_service: Arc<dyn AuthService>,
@@ -206,8 +202,6 @@ impl TalosService {
                 event_service.clone(),
                 sessions.clone(),
             ),
-            profile_store.clone(),
-            base_config.clone(),
             execution_gate.clone(),
         )
         .with_managed_workers(nodes.clone())
@@ -748,7 +742,14 @@ impl TalosService {
             .write_owned()
             .await;
         let cursor = self.turns.prepare_session_destruction(&session).await?;
-        self.access.clear_session(session, cursor).await
+        #[cfg(feature = "control-plane")]
+        let cleared_node = session.execution_node_id.clone();
+        let cleared = self.access.clear_session(session, cursor).await?;
+        #[cfg(feature = "control-plane")]
+        if let Ok(server) = self.nodes.server() {
+            server.invalidate_retry_wake_tokens(&cleared_node, session_id);
+        }
+        Ok(cleared)
     }
 
     pub async fn close_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<()> {

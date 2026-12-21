@@ -230,9 +230,42 @@ impl AgentNodeService {
     }
 }
 
-// The client carries this grant. Neither a terminal event nor a message index
-// is retained by the control plane. Credential rotation invalidates old grants.
+// Only short-lived wake authority is retained in memory. Execution facts and
+// causal history positions stay on the Worker, and restart discards all grants.
+struct RetryWakeAuthorization {
+    service: std::sync::Weak<crate::NodeAdmissionGates>,
+    nonce: String,
+    expires_at: i64,
+}
+
+type RetryWakeAuthorizations =
+    std::collections::HashMap<(usize, String, String), RetryWakeAuthorization>;
+fn retry_wake_authorizations() -> &'static std::sync::Mutex<RetryWakeAuthorizations> {
+    static AUTHORIZATIONS: std::sync::OnceLock<std::sync::Mutex<RetryWakeAuthorizations>> =
+        std::sync::OnceLock::new();
+    AUTHORIZATIONS.get_or_init(Default::default)
+}
+
 impl AgentNodeService {
+    fn retry_wake_grant_key(&self, node: &str, session: &str) -> (usize, String, String) {
+        (
+            Arc::as_ptr(&self.admission) as usize,
+            node.into(),
+            session.into(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn expire_retry_wake_grant(&self, node: &str, session: &str) {
+        if let Some(grant) = retry_wake_authorizations()
+            .lock()
+            .unwrap()
+            .get_mut(&self.retry_wake_grant_key(node, session))
+        {
+            grant.expires_at = now() - 1;
+        }
+    }
+
     async fn retry_key(&self, node: &str) -> TalosResult<ring::hmac::Key> {
         let key = self
             .store
@@ -243,17 +276,78 @@ impl AgentNodeService {
         Ok(ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &key))
     }
 
+    /// Capture wake authority before checking the Worker's current failed Turn.
+    /// A later confirmed Session mutation invalidates even an in-flight issuer.
+    pub fn begin_retry_wake_grant(&self, node: &str, session: &str) -> String {
+        let mut grants = retry_wake_authorizations()
+            .lock()
+            .expect("retry wake lock poisoned");
+        grants.retain(|_, grant| grant.expires_at > now() && grant.service.strong_count() > 0);
+        let grant = grants
+            .entry(self.retry_wake_grant_key(node, session))
+            .or_insert_with(|| RetryWakeAuthorization {
+                service: Arc::downgrade(&self.admission),
+                nonce: uuid::Uuid::new_v4().to_string(),
+                expires_at: now() + 300,
+            });
+        if !grant
+            .service
+            .upgrade()
+            .is_some_and(|service| Arc::ptr_eq(&service, &self.admission))
+        {
+            *grant = RetryWakeAuthorization {
+                service: Arc::downgrade(&self.admission),
+                nonce: uuid::Uuid::new_v4().to_string(),
+                expires_at: now() + 300,
+            };
+        }
+        grant.nonce.clone()
+    }
+
+    /// Revoke wake permission only; this records no execution or history state.
+    pub fn invalidate_retry_wake_tokens(&self, node: &str, session: &str) {
+        retry_wake_authorizations()
+            .lock()
+            .expect("retry wake lock poisoned")
+            .remove(&self.retry_wake_grant_key(node, session));
+    }
+
+    fn retry_wake_expiry(&self, node: &str, session: &str, nonce: &str) -> Option<i64> {
+        retry_wake_authorizations()
+            .lock()
+            .expect("retry wake lock poisoned")
+            .get(&self.retry_wake_grant_key(node, session))
+            .filter(|grant| grant.nonce == nonce && grant.expires_at > now())
+            .filter(|grant| {
+                grant
+                    .service
+                    .upgrade()
+                    .is_some_and(|service| Arc::ptr_eq(&service, &self.admission))
+            })
+            .map(|grant| grant.expires_at)
+    }
+
+    /// The caller has just verified the latest idle failed Turn on its Worker.
     pub async fn retry_wake_token(
         &self,
         node: &str,
         session: &str,
-        checkpoint: (u64, i64),
         message: &str,
-    ) -> TalosResult<String> {
+        nonce: &str,
+    ) -> TalosResult<Option<String>> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let key = self.retry_key(node).await?;
-        let tag = ring::hmac::sign(&key, &retry_scope(session, checkpoint, message));
-        Ok(URL_SAFE_NO_PAD.encode(tag.as_ref()))
+        let Some(expires_at) = self.retry_wake_expiry(node, session, nonce) else {
+            return Ok(None);
+        };
+        let tag = ring::hmac::sign(
+            &key,
+            &retry_scope(node, session, message, nonce, expires_at),
+        );
+        Ok(Some(format!(
+            "{nonce}.{expires_at}.{}",
+            URL_SAFE_NO_PAD.encode(tag.as_ref())
+        )))
     }
 
     pub async fn acquire_retry_worker(
@@ -261,20 +355,30 @@ impl AgentNodeService {
         actor: &Actor,
         node: &str,
         session: &str,
-        checkpoint: Option<(u64, i64)>,
         message: &str,
         token: Option<&str>,
     ) -> TalosResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         ensure_managed_worker_access(actor)?;
-        if let Some((checkpoint, tag)) = checkpoint.zip(
-            token
-                .filter(|t| t.len() == 43)
-                .and_then(|t| URL_SAFE_NO_PAD.decode(t).ok()),
-        ) {
-            let key = self.retry_key(node).await?;
-            if ring::hmac::verify(&key, &retry_scope(session, checkpoint, message), &tag).is_ok() {
-                return self.acquire_managed_worker(actor, node).await;
+        if let Some(token) = token.filter(|token| token.len() <= 128) {
+            let parts = token.split('.').collect::<Vec<_>>();
+            if let [nonce, expiry, tag] = parts.as_slice() {
+                if let (Ok(expires_at), Ok(tag)) =
+                    (expiry.parse::<i64>(), URL_SAFE_NO_PAD.decode(tag))
+                {
+                    if self.retry_wake_expiry(node, session, nonce) == Some(expires_at) {
+                        let key = self.retry_key(node).await?;
+                        if ring::hmac::verify(
+                            &key,
+                            &retry_scope(node, session, message, nonce, expires_at),
+                            &tag,
+                        )
+                        .is_ok()
+                        {
+                            return self.acquire_managed_worker(actor, node).await;
+                        }
+                    }
+                }
             }
         }
         self.acquire_running(ManagedCaller::Request(actor), node, true)
@@ -282,6 +386,7 @@ impl AgentNodeService {
     }
 }
 
-fn retry_scope(session: &str, checkpoint: (u64, i64), message: &str) -> Vec<u8> {
-    serde_json::to_vec(&("talos.retry.v2", session, checkpoint, message)).expect("string tuple")
+fn retry_scope(node: &str, session: &str, message: &str, nonce: &str, expires_at: i64) -> Vec<u8> {
+    serde_json::to_vec(&("talos.retry.v3", node, session, message, nonce, expires_at))
+        .expect("string tuple")
 }

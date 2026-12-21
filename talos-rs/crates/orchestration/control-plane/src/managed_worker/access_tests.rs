@@ -643,7 +643,7 @@ async fn manual_stop_accepts_confirmed_sleep_but_not_a_lost_running_route() {
 }
 
 #[tokio::test]
-async fn retry_wake_is_bound_to_the_session_generation_and_initial_message() {
+async fn retry_wake_is_bound_to_its_session_message_and_current_wake_authority() {
     let (service, record) = managed_service_with_runtime().await;
     let actor = Actor::regular("owner").with_user_type(UserType::Max);
     let node = &record.node_id;
@@ -657,22 +657,104 @@ async fn retry_wake_is_bound_to_the_session_generation_and_initial_message() {
         })
         .await
         .unwrap();
+    let nonce = service.begin_retry_wake_grant(node, "session");
     let grant = service
-        .retry_wake_token(node, "session", (1, 9), "failed")
+        .retry_wake_token(node, "session", "failed", &nonce)
         .await
+        .unwrap()
         .unwrap();
-    for (id, generation, source) in [
-        ("other", (1, 9), "failed"),
-        ("session", (1, 10), "failed"),
-        ("session", (2, 9), "failed"),
-        ("session", (1, 9), "completed"),
-    ] {
+    for (id, source) in [("other", "failed"), ("session", "completed")] {
         let error = service
-            .acquire_retry_worker(&actor, node, id, Some(generation), source, Some(&grant))
+            .acquire_retry_worker(&actor, node, id, source, Some(&grant))
             .await
             .unwrap_err();
         assert!(error.is_code(ErrorCode::RetrySourceMismatch));
     }
+    // A confirmed subsequent message or Clear revokes the permission itself,
+    // without retaining either operation's generation or delivery position.
+    service.invalidate_retry_wake_tokens(node, "session");
+    assert!(service
+        .retry_wake_token(node, "session", "failed", &nonce)
+        .await
+        .unwrap()
+        .is_none());
+    let error = service
+        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::RetrySourceMismatch));
+    // Starting a fresh verification cannot make the revoked grant valid again.
+    let next = service.begin_retry_wake_grant(node, "session");
+    assert_ne!(nonce, next);
+    let error = service
+        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::RetrySourceMismatch));
+    let saved = service
+        .store
+        .managed_worker("owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.generation, record.generation);
+    assert!(saved.desired == Desired::IdleSleep);
+}
+
+#[tokio::test]
+async fn retry_wake_expires_on_restart_timeout_and_credential_rotation() {
+    let (service, record) = managed_service_with_runtime().await;
+    let actor = Actor::regular("owner").with_user_type(UserType::Max);
+    let node = &record.node_id;
+    service
+        .store
+        .rotate_credential(RotateCredentialParams {
+            node_id: node.clone(),
+            hash: hash_token("first-credential"),
+            expires_at: now() + 3600,
+            now_at: now(),
+        })
+        .await
+        .unwrap();
+    let nonce = service.begin_retry_wake_grant(node, "session");
+    let grant = service
+        .retry_wake_token(node, "session", "failed", &nonce)
+        .await
+        .unwrap()
+        .unwrap();
+    service
+        .store
+        .rotate_credential(RotateCredentialParams {
+            node_id: node.clone(),
+            hash: hash_token("rotated-credential"),
+            expires_at: now() + 3600,
+            now_at: now(),
+        })
+        .await
+        .unwrap();
+    assert!(service
+        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::RetrySourceMismatch));
+    let grant = service
+        .retry_wake_token(node, "session", "failed", &nonce)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut restarted = service.clone();
+    restarted.admission = Default::default();
+    assert!(restarted
+        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::RetrySourceMismatch));
+    service.expire_retry_wake_grant(node, "session");
+    assert!(service
+        .acquire_retry_worker(&actor, node, "session", "failed", Some(&grant))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::RetrySourceMismatch));
     let saved = service
         .store
         .managed_worker("owner")

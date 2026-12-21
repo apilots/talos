@@ -164,6 +164,8 @@ impl super::TimelineEventService {
         if !nodes.is_managed_worker_node(node).await? {
             return Ok(None);
         }
+        let server = nodes.server()?;
+        let nonce = server.begin_retry_wake_grant(node, id);
         let (coordinator, scope) = self.history_source(id).await?;
         let mut source = None;
         let mut failure = None;
@@ -177,19 +179,29 @@ impl super::TimelineEventService {
                 {
                     source = Some(message.message_id);
                 }
-                AgentEventPayload::TurnFailed(_) => failure = Some(fact.cursor),
+                AgentEventPayload::TurnFailed(_) => {
+                    failure = Some((fact.cursor, fact.event.sequence))
+                }
                 _ => {}
             }
             Ok(failure.is_some())
         })
         .await?;
-        let (Some(cursor), Some(message)) = (failure, source) else {
+        let (Some((cursor, sequence)), Some(message)) = (failure, source) else {
             return Ok(None);
         };
-        nodes
-            .server()?
-            .retry_wake_token(node, id, (cursor.generation, cursor.offset), &message)
-            .await
-            .map(Some)
+        // The Worker must still identify this failed Turn as its latest idle
+        // completed history boundary. Replaying an older failure grants no Wake.
+        let Some(state) = coordinator.read_session_execution_state(scope).await? else {
+            return Ok(None);
+        };
+        if state.active_turn.is_some()
+            || state.history_cursor.history_generation != cursor.generation
+            || state.history_cursor.completed_turn_id.as_deref() != Some(identity.turn_id.as_str())
+            || state.history_cursor.completed_event_sequence != sequence
+        {
+            return Ok(None);
+        }
+        server.retry_wake_token(node, id, &message, &nonce).await
     }
 }
