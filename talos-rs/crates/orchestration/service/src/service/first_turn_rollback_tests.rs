@@ -91,7 +91,7 @@ async fn new_turn_validates_projects_before_waking_their_computer() {
         })
         .await
         .unwrap();
-    sqlx::query("UPDATE agent_nodes SET product_owner='managed' WHERE node_id='sleeping'")
+    sqlx::query("UPDATE agent_nodes SET product_owner='server' WHERE node_id='sleeping'")
         .execute(storage.pool())
         .await
         .unwrap();
