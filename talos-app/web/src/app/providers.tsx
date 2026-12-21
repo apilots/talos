@@ -34,9 +34,10 @@ export function AppProviders() {
       // IPC rejects outstanding reads as InternalError when app-server exits.
       // Reuse the mounted Session observer's passive read after the handshake.
       void queryClient.refetchQueries({
-        queryKey: ["talos", scope, "session"],
+        queryKey: ["talos", scope],
         type: "active",
-        predicate: ({ state: { error } }) => {
+        predicate: ({ queryKey, state: { error } }) => {
+          if (queryKey[2] !== "session" && queryKey[2] !== "session-history") return false;
           if (error instanceof TalosApiError && error.apiError.localization) return false;
           return isServiceUnavailable(error) ||
             (error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.InternalError);

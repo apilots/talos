@@ -48,7 +48,7 @@ it("clears old actor settings without cancelling the new actor's first requests"
   });
 });
 
-it("recovers interrupted Session reads once after a Desktop restart without retrying denied reads", async () => {
+it.each(["session", "session-history"])("recovers interrupted %s reads after a Desktop restart without retrying denied reads", async (resource) => {
   let notify!: (state: TalosRuntimeState) => void;
   vi.stubGlobal("talos", { onRuntimeState: (listener: typeof notify) => { notify = listener; } });
   useAppStore.getState().setConnection({ userId: "alice" });
@@ -57,7 +57,7 @@ it("recovers interrupted Session reads once after a Desktop restart without retr
   const observe = (code: AppProtocol.ErrorCode) => {
     const queryFn = vi.fn().mockRejectedValueOnce(new TalosApiError({ code, message: "Failed", localization: null }))
       .mockResolvedValue("restored");
-    const observer = new QueryObserver(client, { queryKey: ["talos", scope, "session", code], queryFn, retry: false });
+    const observer = new QueryObserver(client, { queryKey: ["talos", scope, resource, code], queryFn, retry: false });
     return { queryFn, observer, unsubscribe: observer.subscribe(() => {}) };
   };
   const interrupted = observe(AppProtocol.ErrorCode.InternalError);

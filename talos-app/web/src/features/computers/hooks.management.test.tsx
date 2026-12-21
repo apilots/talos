@@ -84,7 +84,7 @@ it.each([
   });
   await waitFor(() => expect(query.getQueryState(["talos", scope, "local-computer"])?.status).toBe("success"));
   await waitFor(() => expect(query.getQueryState(["talos", scope, "computer", selectedId])?.status).toBe("error"));
-  await waitFor(() => expect(result.current).toBe(allowed));
+  await waitFor(() => expect(result.current).toEqual(allowed ? true : expect.objectContaining({ error: new TypeError("Directory unavailable") })));
 });
 
 it.each([
@@ -120,7 +120,12 @@ it("does not grant remote configuration from cached ownership when the directory
   await waitFor(() => expect(result.current).toBe(true));
   computers.read.mockRejectedValue(new TypeError("Directory unavailable"));
   await act(async () => { await query.refetchQueries({ queryKey: ["talos", scope, "computer", "remote-worker"] }); });
-  await waitFor(() => expect(result.current).toBe(false));
+  await waitFor(() => expect(result.current).toMatchObject({ error: new TypeError("Directory unavailable"), pending: false }));
+  computers.read.mockResolvedValue({ nodeId: "remote-worker", ownerUserId: "alice" });
+  act(() => {
+    if (typeof result.current === "object") result.current.onRetry();
+  });
+  await waitFor(() => expect(result.current).toBe(true));
 });
 
 it("keeps an offline identity display row without granting configuration when Desktop identity fails", async () => {
@@ -137,7 +142,7 @@ it("keeps an offline identity display row without granting configuration when De
   await waitFor(() => expect(result.current.computers.identity.isError).toBe(true));
   await waitFor(() => expect(result.current.computers.list.isError).toBe(true));
   expect(result.current.computers.nodes.map((node) => node.nodeId)).toEqual(["embedded"]);
-  await waitFor(() => expect(result.current.canManage).toBe(false));
+  await waitFor(() => expect(result.current.canManage).toMatchObject({ error: new TypeError("Directory unavailable") }));
 });
 
 it("does not grant access to the center private Computer", async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,7 @@ import "@/shared/i18n/setup";
 import { SettingsPage } from "./SettingsPage";
 
 const useSettingsPageMock = vi.fn<typeof buildSettingsState>();
-const managementPermission = vi.fn<() => boolean>();
+const managementPermission = vi.fn<typeof import("@/features/computers").useCanManageComputer>();
 
 vi.mock("@/features/contributors", () => ({
   ContributorsEmbedView: () => <div>Contributors content</div>,
@@ -61,7 +61,7 @@ function renderSettings(
   initialEntry: string,
   authStatus: "authenticated" | "open" = "authenticated",
   authRole: "user" | "admin" = "user",
-  ownsComputer = true,
+  ownsComputer: ReturnType<typeof managementPermission> = true,
 ) {
   managementPermission.mockReturnValue(ownsComputer);
   useSettingsPageMock.mockReturnValue(buildSettingsState(authStatus, authRole));
@@ -78,6 +78,16 @@ function renderSettings(
 describe("SettingsPage", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it.each(["models", "agent-providers", "web-search"])("offers retry in place for a failed %s ownership check", (section) => {
+    const onRetry = vi.fn();
+    renderSettings(`/settings/${section}`, "authenticated", "user", { error: new TypeError("Offline"), onRetry, pending: false });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByText("Profile content")).toBeNull();
+    expect(screen.queryByText("Models content")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("renders the routed section content", () => {
@@ -196,4 +206,8 @@ describe("SettingsPage", () => {
   });
 });
 
-vi.mock("@/features/computers", () => ({ ComputerContext: () => null, useCanManageComputer: () => managementPermission() }));
+vi.mock("@/features/computers", async () => ({
+  ...await import("@/features/computers/ComputerDirectoryError"),
+  ComputerContext: () => null,
+  useCanManageComputer: () => managementPermission(),
+}));

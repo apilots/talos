@@ -1,4 +1,4 @@
-import { useCanManageComputer } from "@/features/computers";
+import { ComputerDirectoryError, useCanManageComputer } from "@/features/computers";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useTranslation } from "react-i18next";
@@ -54,11 +54,12 @@ export function SettingsPage() {
   if (activeSection === "runtime" && !canManageRuntime) {
     return <Navigate replace to="/settings" />;
   }
-  if ((activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search") && managementPermission === undefined) {
-    return <div className="p-8 text-sm text-muted">{t("common:loading")}</div>;
-  }
-  if ((activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search") && !canManageConfig) {
-    return <Navigate replace to="/settings" />;
+  if (activeSection === "models" || activeSection === "agent-providers" || activeSection === "web-search") {
+    if (managementPermission === undefined) return <div className="p-8 text-sm text-muted">{t("common:loading")}</div>;
+    if (typeof managementPermission === "object") {
+      return <div className="p-8"><ComputerDirectoryError {...managementPermission} /></div>;
+    }
+    if (!managementPermission) return <Navigate replace to="/settings" />;
   }
 
   return (

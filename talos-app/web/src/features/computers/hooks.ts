@@ -44,9 +44,11 @@ function useDirectoryPolling(queryKey: readonly unknown[]) {
     retryDelay: 0,
     // Only absorb a missed refresh. Initial reads (including placeholders)
     // and recovery from a failed read keep their single-request timeout.
-    retry: (failures: number, error: unknown) =>
-      failures === 0 && error instanceof TalosApiError && error.code === AppProtocol.ErrorCode.Timeout &&
-      client.getQueryState(queryKey)?.status === "success",
+    retry: (failures: number, error: unknown) => {
+      if (failures || !(error instanceof TalosApiError) || error.code !== AppProtocol.ErrorCode.Timeout) return false;
+      const state = client.getQueryState(queryKey);
+      return state?.status === "success" && !state.fetchMeta?.fetchMore;
+    },
   };
 }
 
@@ -208,6 +210,7 @@ export function useCanManageComputer() {
   if (nodeId && nodeId === desktop.nodeId) return true;
   if (getDesktopBridge() && desktop.identity.isPending) return undefined;
   if (isDirectoryMiss(query.error)) return false;
+  if (query.error) return { error: query.error, pending: query.isFetching, onRetry: () => void query.refetch() };
   if (query.isPending) return undefined;
   if (!data) return false;
   if (data.ownerUserId) return data.ownerUserId === connection.userId;

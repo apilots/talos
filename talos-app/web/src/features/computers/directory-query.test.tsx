@@ -91,6 +91,17 @@ describe.each(["Web", "Desktop"] as const)("%s directory failure", (environment)
     expect(result.current.detail.data).toBeUndefined();
   });
 
+  it("does not retry a timeout when requesting the next page", async () => {
+    const { result } = show(() => useComputerList());
+    await waitFor(() => expect(result.current.hasNextPage).toBe(true));
+    const timeout = directoryError(AppProtocol.ErrorCode.Timeout);
+    computers.list.mockRejectedValueOnce(timeout);
+    await act(async () => { await result.current.fetchNextPage(); });
+    await waitFor(() => expect(result.current.error).toBe(timeout));
+    expect(computers.list).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toBeUndefined();
+  });
+
   it("recovers a missed directory poll without dropping selection, but reports sustained timeouts", async () => {
     select(listed.nodeId);
     const { result } = show(() => ({ ...useComputers(), detail: useComputer(listed.nodeId) }));
