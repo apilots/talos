@@ -48,6 +48,16 @@ For a remote personal Computer, the authenticated entry resolves and authorizes 
 
 [Talos Relay Server](../../talos-rs/crates/gateway/relay-server/README.md) is the existing independent `talos-relay-server` crate, optionally [assembled by Talos Server](../../talos-rs/crates/app/talos-base/src/server_product_routing.rs). It provides shared transport across features. The current remote Computer path is one use of that transport. Keep its existing wire paths and transient delivery semantics. It owns no resource database, execution queue or separate identity registry.
 
+### One Worker contract
+
+Embedded and remote describe transport, never a kind of Project, Agent or Session. Use the same typed Worker operations, validation, persistence, concurrency rules and business errors in both deployments. In-process calls omit the network hop. Host startup, authenticated connection setup and transport failure handling may differ.
+
+The Server authenticates, authorizes, routes and maintains bindings. Each module owns its business tables. Use the owner's API even when both roles share `data/talos.db`. Runtime code must not probe another module's schema or read or mutate its rows. Upgrade alone imports the legacy Worker file catalog, verifies the transfer and removes obsolete artifacts. Keep file contents and Session JSONL in place.
+
+- Reconcile pending Project bindings against the owning Worker after an interrupted create. Recover committed imports without duplication. Keep uncertain bindings while offline and fence late imports before releasing a missing binding.
+- Check Session mappings on the Server. Serialize file attachment and Project retirement on the Worker so either the attachment blocks retirement or retirement rejects the attachment. Restore the binding on a definitive refusal and remove it only after confirmed retirement.
+- Exercise both transports with the same ownership, conflict and recovery expectations, including lost replies and restart.
+
 ### Computer ownership and settings
 
 An authenticated owner can use and configure their Computer without a Server Admin role. Apply the same account and Computer checks to settings, Agent and provider management, projects, workspaces, files, sessions and Computer-local automation. A Personal Computer reached from another client still requires its authenticated Relay route. Keep administrative checks for Server-wide deployment and runtime settings, management-host provisioning and Server-owned embedded resources. An account's directory privileges do not grant execution rights on another user's Computer.
