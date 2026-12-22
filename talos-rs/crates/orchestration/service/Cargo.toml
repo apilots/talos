@@ -9,8 +9,14 @@ license.workspace = true
 default = ["product", "control-plane"]
 product = ["dep:talos-coordinator"]
 control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime"]
+test-support = []
 
 [dependencies]
+talos-agent.workspace = true
+talos-agent-store.workspace = true
+talos-memory.workspace = true
+talos-fs.workspace = true
+dashmap = "5.4"
 talos-run-control.workspace = true
 talos-agent-api.workspace = true
 talos-file-preview.workspace = true
@@ -44,7 +50,10 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
 talos-agent-store = { workspace = true, features = ["test-support"] }
-talos-agent.workspace = true
+talos-agent-kernel.workspace = true
+talos-agent-provider-kernel.workspace = true
+talos-llm-provider.workspace = true
+talos-tools.workspace = true
 talos-store = { workspace = true, features = ["test-support"] }
 talos-worker = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

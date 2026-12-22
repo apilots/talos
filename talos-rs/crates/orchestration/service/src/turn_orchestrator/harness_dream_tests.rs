@@ -12,7 +12,7 @@ use super::{
     },
     Harness,
 };
-use crate::{
+use talos_agent::{
     AgentCapabilities, AgentOperationControl, AgentProvider, AgentResult, AgentSessionContext,
     MemoryUsageObserver,
 };

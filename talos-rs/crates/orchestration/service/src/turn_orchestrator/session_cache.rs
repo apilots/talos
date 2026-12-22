@@ -14,7 +14,9 @@ use super::{
     ActiveOperation, CachedSession, Harness, SessionOperationKind, SessionOperationOutcome,
     RUN_CANCELLATION_POLICY, RUN_COMPLETION_TIMEOUT,
 };
-use crate::{AgentOperationControl, AgentProvider, AgentResult, AgentSession, AgentSessionContext};
+use talos_agent::{
+    AgentOperationControl, AgentProvider, AgentResult, AgentSession, AgentSessionContext,
+};
 
 impl<P> Harness<P>
 where

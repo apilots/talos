@@ -62,7 +62,7 @@ impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
             .or_insert_with(|| {
                 let fault = self.admission_fault.clone();
                 let store = self.store.clone();
-                let harness = talos_agent::create_agent_harness(
+                let harness = crate::create_agent_harness(
                     agent_id.to_owned(),
                     self.provider.clone(),
                     self.store.clone(),

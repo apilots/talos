@@ -10,7 +10,7 @@ description = "Talos Agent Harness and Provider SPI"
 test-support = []
 
 [dependencies]
-talos-agent-store.workspace = true
+async-trait.workspace = true
 talos-fs = { workspace = true }
 talos-memory = { workspace = true }
 chrono = { workspace = true }
@@ -24,11 +24,6 @@ talos-types = { workspace = true }
 talos-run-control = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uuid = { workspace = true, features = ["v4"] }
-dashmap = "5.4"
-
-[dev-dependencies]
-sqlx = { workspace = true }
-tempfile = "3"
 
 [lints]
 workspace = true

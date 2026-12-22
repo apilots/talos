@@ -129,7 +129,7 @@ async fn list_from_a_subagent_exposes_only_its_descendants_after_restart() {
 
 async fn fixture() -> (tempfile::TempDir, SubagentService, AgentSessionContext) {
     let home = tempfile::tempdir().unwrap();
-    let store = talos_agent::test_support::open_journal(home.path()).await;
+    let store = talos_service::turn_test_support::open_journal(home.path()).await;
     let session = admit(&store, "root", SessionTreeIdentity::Primary).await;
     let review = admit(&store, "review", child("root", "/root/review")).await;
     (

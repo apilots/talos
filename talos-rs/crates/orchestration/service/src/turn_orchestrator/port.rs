@@ -1,8 +1,8 @@
 use super::context::{guard_admission, guard_execution};
 use super::Harness;
-use crate::{AgentProvider, AgentSession};
 use agent_protocol::*;
 use std::time::Duration;
+use talos_agent::{AgentProvider, AgentSession};
 use talos_error::{ErrorCode, TalosError};
 impl<P: AgentProvider> AgentHarness for Harness<P> {
     fn capabilities(&self) -> Option<&AgentCapabilities> {

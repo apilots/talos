@@ -10,12 +10,12 @@ use talos_config::EffectiveWorkspace;
 use talos_types::{ModelRef, ModelSelection, TokenUsage, UserPermissionMode};
 use tokio::sync::Notify;
 
-use super::{AgentResult, TalosError};
-use crate::{
-    AgentCapabilities, AgentContext, AgentOperationControl, AgentProvider, AgentSession,
-    AgentSessionContext, SessionCompactionParams, SessionCompactionResult, SessionTurnParams,
-    SessionTurnResult,
+use talos_agent::{
+    AgentCapabilities, AgentContext, AgentOperationControl, AgentProvider, AgentResult,
+    AgentSession, AgentSessionContext, AgentUserActionKind, SessionCompactionParams,
+    SessionCompactionResult, SessionTurnParams, SessionTurnResult, AGENT_PROGRESS_EVENT_CAPACITY,
 };
+use talos_error::TalosError;
 
 #[path = "test_support/turn.rs"]
 mod turn;
@@ -79,8 +79,8 @@ impl FakeProvider {
                     FakeMode::Waiting | FakeMode::LiveWaiting | FakeMode::WaitingOnInterrupt
                 ) {
                     vec![
-                        crate::AgentUserActionKind::Question,
-                        crate::AgentUserActionKind::SandboxApproval,
+                        AgentUserActionKind::Question,
+                        AgentUserActionKind::SandboxApproval,
                     ]
                 } else {
                     Vec::new()
@@ -215,7 +215,7 @@ impl AgentSession for FakeSession {
             FakeMode::FloodProgress | FakeMode::BurstProgress | FakeMode::BackpressuredProgress => {
                 let count = if matches!(self.provider.mode, FakeMode::BackpressuredProgress) {
                     turn.events.start_message(AgentMessageRole::Agent).await?;
-                    crate::event_sink::AGENT_PROGRESS_EVENT_CAPACITY as u32 + 1
+                    AGENT_PROGRESS_EVENT_CAPACITY as u32 + 1
                 } else {
                     128
                 };

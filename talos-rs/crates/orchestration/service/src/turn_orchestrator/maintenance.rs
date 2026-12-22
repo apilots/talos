@@ -14,7 +14,7 @@ use super::settlement::{
     cleanup_confirmed, cleanup_error, settle_completed, settle_failure, spawn_error,
 };
 use super::{ActiveOperation, Harness, SessionOperationKind, RUN_COMPLETION_TIMEOUT};
-use crate::{
+use talos_agent::{
     AgentContext, AgentOperationControl, AgentProvider, AgentResult, AgentRunExecution,
     AgentSession, AgentSessionContext, SessionCompactionParams,
 };

@@ -6,14 +6,14 @@ use talos_agent_api::{
 };
 use talos_run_control::{CleanupReport, Settlement, SettlementKind, SpawnError};
 
-use crate::{event_sink::AgentEventPipeline, AgentResult, AgentRunSettlement};
+use talos_agent::{AgentEventPipeline, AgentResult, AgentRunSettlement, AgentSessionContext};
 
 pub(super) async fn settle_waiting(
     pipeline: &AgentEventPipeline,
     pending: AgentPendingInput,
     continuation: &AgentContinuationRef,
     execution_store: &talos_agent_store::WorkerExecutionStore,
-    session: &crate::AgentSessionContext,
+    session: &AgentSessionContext,
 ) -> AgentResult<AgentRunSettlement> {
     let event = pipeline
         .record(AgentEventPayload::WaitingForInput(pending))

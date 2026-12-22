@@ -61,7 +61,7 @@ impl Fixture {
                 .await
                 .unwrap(),
         );
-        let harness = talos_agent::create_agent_harness(
+        let harness = talos_service::create_agent_harness(
             TEST_AGENT_ID.into(),
             provider.clone(),
             journal.clone(),
@@ -142,7 +142,7 @@ impl Fixture {
     }
 
     fn reopen(&self) -> Arc<dyn AgentHarness> {
-        talos_agent::create_agent_harness(
+        talos_service::create_agent_harness(
             TEST_AGENT_ID.into(),
             make_provider(self._home.path(), &self.log, "agent.py"),
             self.journal.clone(),

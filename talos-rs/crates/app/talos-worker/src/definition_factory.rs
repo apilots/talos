@@ -5,13 +5,14 @@ use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
 use agent_protocol::AttachmentReader;
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
-use talos_agent::{create_agent_harness, AgentDefinition, AgentProvider, AgentUserContentKind};
+use talos_agent::{AgentDefinition, AgentProvider, AgentUserContentKind};
 use talos_agent_provider_kernel::{
     FileKernelSessionArtifactStore, KernelAgentProvider, KernelAgentProviderParams,
 };
 use talos_config::{AgentKernelConfig, AgentProviderConfig, Config, ExternalAgentLaunchConfig};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::LlmProviderRouter;
+use talos_service::create_agent_harness;
 use talos_tools::ToolRegistry;
 use talos_types::AgentProviderKind;
 

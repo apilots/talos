@@ -1,6 +1,10 @@
 //! Trusted definition, Workspace and model binding inside the execution Harness.
 use super::Harness;
-use crate::{AgentContext, AgentProvider, AgentResult, AgentSessionContext};
+use talos_agent::{
+    AgentAdmission, AgentAdmissionPermit, AgentContext, AgentDefinition, AgentProvider,
+    AgentResult, AgentRunExecution, AgentRunSettlementReceiver, AgentSessionContext,
+    AgentTurnFinalizer,
+};
 
 impl<P: AgentProvider> Harness<P> {
     pub(super) fn provider_defaults(&self) -> Option<talos_config::AgentProviderDefaults> {
@@ -175,7 +179,7 @@ impl<P: AgentProvider> Harness<P> {
 
     pub(super) fn enabled_definition(
         &self,
-    ) -> AgentResult<Option<std::sync::RwLockReadGuard<'_, crate::AgentDefinition>>> {
+    ) -> AgentResult<Option<std::sync::RwLockReadGuard<'_, AgentDefinition>>> {
         let Some(binding) = &self.inner.services.binding else {
             return Ok(None);
         };
@@ -215,13 +219,13 @@ type ExecutionPermit = (
 );
 
 pub(super) fn guard_execution(
-    mut execution: crate::AgentRunExecution,
+    mut execution: AgentRunExecution,
     guard: ExecutionPermit,
     finish: Option<(
-        std::sync::Arc<crate::services::AgentTurnFinalizer>,
+        std::sync::Arc<AgentTurnFinalizer>,
         talos_agent_api::AgentTurnRef,
     )>,
-) -> crate::AgentRunExecution {
+) -> AgentRunExecution {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let settlement = execution.settlement;
     tokio::spawn(async move {
@@ -232,18 +236,18 @@ pub(super) fn guard_execution(
         drop(guard);
         let _ = sender.send(result);
     });
-    execution.settlement = crate::AgentRunSettlementReceiver::new(receiver);
+    execution.settlement = AgentRunSettlementReceiver::new(receiver);
     execution
 }
 
 pub(super) fn guard_admission(
-    mut execution: crate::AgentRunExecution,
+    mut execution: AgentRunExecution,
     guard: impl Send + 'static,
-) -> crate::AgentRunExecution {
+) -> AgentRunExecution {
     let admission = execution.admission;
-    execution.admission = crate::AgentAdmission {
+    execution.admission = AgentAdmission {
         events: admission.events,
-        permit: crate::AgentAdmissionPermit::new(async move {
+        permit: AgentAdmissionPermit::new(async move {
             let result = admission.permit.consume().await;
             drop(guard);
             result
@@ -255,7 +259,7 @@ pub(super) fn guard_admission(
 fn bind_session(
     mut session: AgentSessionContext,
     config: &talos_config::Config,
-    definition: &crate::AgentDefinition,
+    definition: &AgentDefinition,
 ) -> AgentResult<AgentSessionContext> {
     if definition.id != session.agent_id {
         return Err(talos_error::TalosError::authorization_denied());

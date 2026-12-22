@@ -2,7 +2,9 @@ use super::test_support::harness_fixture;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::{AgentRunSettlement, AgentRunSettlementReceiver};
+use talos_agent::{
+    AgentHarness, AgentHarnessServices, AgentRunSettlement, AgentRunSettlementReceiver,
+};
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentInterruptOutcome, AgentTurnRef};
 
 use super::test_support::{
@@ -265,11 +267,11 @@ async fn admitted_compaction_failure_and_cancellation_close_the_journal() {
 async fn compaction_reuses_run_execution_and_returns_usage_in_metrics() {
     let (_journal_directory, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
     let gate = std::sync::Arc::new(tokio::sync::RwLock::new(()));
-    let harness = harness.with_services(crate::AgentHarnessServices {
+    let harness = harness.with_services(AgentHarnessServices {
         execution_gate: Some(gate.clone()),
         ..Default::default()
     });
-    let mut execution = crate::AgentHarness::compact_session(
+    let mut execution = AgentHarness::compact_session(
         &harness,
         context(AgentTurnRef::new("session-1", "turn-compact-1")),
     )
@@ -489,7 +491,7 @@ async fn start_execution(
 #[tokio::test]
 async fn compaction_checks_the_workspace_before_admission() {
     let (_dir, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
-    let harness = harness.with_services(crate::AgentHarnessServices {
+    let harness = harness.with_services(AgentHarnessServices {
         prepare_workspace: Some(std::sync::Arc::new(|_| {
             Box::pin(async {
                 Err(talos_error::TalosError::new(
@@ -500,11 +502,9 @@ async fn compaction_checks_the_workspace_before_admission() {
         })),
         ..Default::default()
     });
-    let result = crate::AgentHarness::compact_session(
-        &harness,
-        context(AgentTurnRef::new("session-1", "compact")),
-    )
-    .await;
+    let result =
+        AgentHarness::compact_session(&harness, context(AgentTurnRef::new("session-1", "compact")))
+            .await;
     assert_eq!(
         result.err().unwrap().error_code(),
         talos_error::ErrorCode::Conflict

@@ -55,7 +55,7 @@ impl AutomationSkillResolver for LocalSkills {
 #[tokio::test]
 async fn local_skills_selects_only_system_documents_despite_external_collision() {
     use crate::manager::{plugins::PluginManagerService, Manager};
-    use talos_agent::test_support::context;
+    use talos_service::turn_test_support::context;
     let home = tempfile::tempdir().unwrap();
     let mut config = talos_config::Config::default()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));

@@ -1,8 +1,11 @@
 use super::test_support::{interrupt_params, run_params, FakeMode, FakeProvider};
 use super::Harness;
-use crate::{AgentHarness, AgentRunExecution, AgentRunSettlement};
 use agent_protocol::{AgentCommandIdentity, AgentSessionEventsParams};
 use std::sync::Arc;
+use talos_agent::{
+    AgentEventReducer, AgentHarness, AgentHarnessServices, AgentRunExecution, AgentRunSettlement,
+    LocalTerminalObserver, AGENT_PROGRESS_EVENT_CAPACITY,
+};
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_agent_store::WorkerExecutionStore;
 use talos_error::ErrorCode;
@@ -227,7 +230,7 @@ async fn worker_schedules_title_after_commit_without_a_server_request() {
     let blocked = release.clone();
     drop(harness);
     let harness = Harness::new("agent-1".into(), provider.clone(), store.clone()).with_services(
-        crate::AgentHarnessServices {
+        AgentHarnessServices {
             generate_title: Some(Arc::new(move |params| {
                 let store = store.clone();
                 let signal = signal.clone();
@@ -269,7 +272,7 @@ async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fac
     let observed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let was_observed = observed.clone();
     let journal = store.clone();
-    let observer: Arc<crate::LocalTerminalObserver> = Arc::new(move |context, event| {
+    let observer: Arc<LocalTerminalObserver> = Arc::new(move |context, event| {
         let observed = was_observed.clone();
         let journal = journal.clone();
         Box::pin(async move {
@@ -292,7 +295,7 @@ async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fac
     });
     drop(harness);
     let harness = Harness::new("agent-1".into(), provider.clone(), store.clone()).with_services(
-        crate::AgentHarnessServices {
+        AgentHarnessServices {
             terminal_observer: Some(observer),
             ..Default::default()
         },
@@ -690,7 +693,7 @@ async fn cancelling_full_progress_buffer_preserves_a_complete_replayable_journal
                 .unwrap()
                 .unwrap()
                 .last_sequence
-                > admission_len as u64 + crate::event_sink::AGENT_PROGRESS_EVENT_CAPACITY as u64
+                > admission_len as u64 + AGENT_PROGRESS_EVENT_CAPACITY as u64
             {
                 break;
             }
@@ -732,7 +735,7 @@ async fn cancelling_full_progress_buffer_preserves_a_complete_replayable_journal
     events.push(event);
     assert!(events.iter().any(|event| matches!(&event.payload,
         AgentEventPayload::MessageCompleted(message) if message.status == talos_agent_api::AgentMessageStatus::Cancelled)));
-    let mut reducer = crate::AgentEventReducer::new(identity.clone());
+    let mut reducer = AgentEventReducer::new(identity.clone());
     for event in events {
         reducer.apply(event).unwrap();
     }

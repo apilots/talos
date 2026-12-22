@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use talos_agent_api::{AgentMessageBlockContent, AgentTurnRef};
 
 use super::{context, user_message, FakeProvider, TEST_AGENT_ID};
-use crate::{
+use talos_agent::{
     AgentHarness, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver,
     AgentRunExecution, AgentRunParams, AgentRunSettlementReceiver,
 };
@@ -49,7 +49,7 @@ async fn commit(
 }
 
 #[cfg(test)]
-impl crate::harness::Harness<FakeProvider> {
+impl super::super::Harness<FakeProvider> {
     /// Exercise the direct Harness path, including cases that never enter a Provider.
     pub async fn begin_turn(
         &self,

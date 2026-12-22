@@ -1,3 +1,5 @@
+pub mod turn_orchestrator;
+
 mod access;
 #[cfg(feature = "product")]
 mod account;
@@ -61,6 +63,9 @@ pub use timeline::{
     TimelineSubscription, TimelineSubscriptionCloseReason, TimelineSubscriptionClosed,
     TimelineSubscriptionMessage, TimelineSubscriptionService,
 };
+pub use turn_orchestrator::create_agent_harness;
+#[cfg(any(test, feature = "test-support"))]
+pub use turn_orchestrator::test_support as turn_test_support;
 
 #[cfg(feature = "control-plane")]
 mod worker_runtime_settings;

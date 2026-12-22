@@ -1,9 +1,10 @@
 use super::*;
 use crate::agent::subagent::SubagentService;
-use talos_agent::test_support::{
-    interrupt_params, open_journal, run_params, FakeMode, FakeProvider, TEST_AGENT_ID,
-};
 use talos_agent_api::AgentEventPayload;
+use talos_service::create_agent_harness;
+use talos_service::turn_test_support::{
+    input_params, interrupt_params, open_journal, run_params, FakeMode, FakeProvider, TEST_AGENT_ID,
+};
 use talos_tools::AgentControl;
 use talos_types::*;
 
@@ -28,13 +29,13 @@ async fn running_parent(
     config.agent.subagent_admission.max_active_turns = max_active.try_into().unwrap();
     let store = open_journal(home.path()).await;
     let provider = FakeProvider::new(mode);
-    let harness = talos_agent::create_agent_harness(
+    let harness = create_agent_harness(
         TEST_AGENT_ID.into(),
         provider.clone(),
         store.clone(),
         Default::default(),
     );
-    let waiting = talos_agent::create_agent_harness(
+    let waiting = create_agent_harness(
         "waiting".into(),
         FakeProvider::new(FakeMode::Waiting),
         store.clone(),
@@ -147,10 +148,7 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     let next = client.start(next).await.unwrap();
     next.admission.permit.consume().await.unwrap();
     assert!(client
-        .submit_input(talos_agent::test_support::input_params(
-            &accepted.turn,
-            "late"
-        ))
+        .submit_input(input_params(&accepted.turn, "late"))
         .await
         .is_err());
     let _ = client.interrupt(interrupt_params(accepted.turn)).await;

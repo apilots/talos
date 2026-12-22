@@ -5,7 +5,7 @@ use talos_error::TalosError;
 use talos_run_control::{RunTaskCompletion, SpawnError};
 
 use super::{ActiveInvocation, ActiveOperation, Harness};
-use crate::{
+use talos_agent::{
     AgentAdmission, AgentAdmissionPermit, AgentInputParams, AgentProvider, AgentResult,
     AgentUserActionKind, AgentUserContentKind, SessionTurnResult,
 };

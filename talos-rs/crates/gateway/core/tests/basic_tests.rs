@@ -209,7 +209,7 @@ async fn test_gateway() -> ServiceGateway {
             .await
             .unwrap(),
     );
-    let harness = talos_agent::create_agent_harness(
+    let harness = talos_service::create_agent_harness(
         "default".into(),
         RecordingProvider {
             _journal_home: Arc::new(directory),

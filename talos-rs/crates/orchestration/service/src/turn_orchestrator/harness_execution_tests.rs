@@ -1,7 +1,7 @@
 use super::test_support::harness_fixture;
 use std::sync::atomic::Ordering;
 
-use crate::{AgentCapabilities, AgentRunSettlement};
+use talos_agent::{AgentCapabilities, AgentRunSettlement};
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessageBlock, AgentMessageBlockContent,
     AgentMessageBlockStatus, AgentTurnRef, AgentUserContent,

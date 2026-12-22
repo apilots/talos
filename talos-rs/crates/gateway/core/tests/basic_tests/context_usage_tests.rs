@@ -1,7 +1,7 @@
 use super::*;
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_agent::{create_agent_harness, AgentHarness, AgentUserContentKind};
+use talos_agent::{AgentHarness, AgentUserContentKind};
 use talos_agent_api::{AgentMessageBlockContent, AgentTurnRef, TimelineEventPayload};
 use talos_agent_kernel::KernelMemoryProgressStore;
 use talos_agent_provider_kernel::{
@@ -15,6 +15,7 @@ use talos_llm_provider::{
     ReasoningOutput, Usage,
 };
 use talos_memory::{DreamMemoryFormationStore, MemoryScope};
+use talos_service::create_agent_harness;
 use talos_tools::{Tool, ToolContext, ToolOutputPayload, ToolRegistry};
 use talos_tools_policy::ToolPolicy;
 use talos_types::{ModelRef, RecoverTimelineRequest, SessionActiveTurnRequest, SessionGetRequest};

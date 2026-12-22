@@ -1,9 +1,9 @@
 use super::*;
-use crate::{
+use std::sync::Arc;
+use talos_agent::{
     AgentAdmission, AgentAdmissionPermit, AgentProgressEventReceiver, AgentRunExecution,
     AgentRunSettlementReceiver,
 };
-use std::sync::Arc;
 
 #[tokio::test]
 async fn configuration_gate_is_held_until_actual_settlement() {

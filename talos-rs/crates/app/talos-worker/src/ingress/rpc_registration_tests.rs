@@ -111,7 +111,7 @@ async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     adapter.execution = adapter
         .execution
-        .with_execution_store(talos_agent::test_support::open_journal(home.path()).await)
+        .with_execution_store(talos_service::turn_test_support::open_journal(home.path()).await)
         .with_managed_desktop_admission(Arc::new(move |action, _| {
             tx.send(action).unwrap();
             Box::pin(async { Ok(()) })
@@ -168,7 +168,8 @@ async fn pending_messages_block_only_idle_sleep_and_release_it_when_drained() {
         ("first", "owner", now + 100),
         ("foreign", "other", 50),
     ] {
-        let context = talos_agent::test_support::context(talos_types::AgentTurnRef::new(id, ""));
+        let context =
+            talos_service::turn_test_support::context(talos_types::AgentTurnRef::new(id, ""));
         let goal = talos_types::SessionGoal {
             id: format!("goal-{id}"),
             session_id: id.into(),

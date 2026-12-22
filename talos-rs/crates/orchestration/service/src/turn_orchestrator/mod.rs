@@ -21,10 +21,52 @@ mod settlement;
 
 use settlement::cleanup_task_count;
 
-use crate::{
-    event_sink::AgentEventPipeline, provider::SessionTurnInputSender, AgentCapabilities,
-    AgentProvider, AgentResult, AgentSessionContext,
+use talos_agent::{
+    AgentCapabilities, AgentEventPipeline, AgentHarness, AgentHarnessServices, AgentProvider,
+    AgentResult, AgentRunCheckpoint, AgentSessionContext, ExecutionEventJournal,
+    SessionTurnInputSender,
 };
+
+pub(super) struct StoreEventJournal(pub(super) Arc<talos_agent_store::WorkerExecutionStore>);
+
+#[async_trait::async_trait]
+impl ExecutionEventJournal for StoreEventJournal {
+    async fn admit(
+        &self,
+        session: &AgentSessionContext,
+        command: &agent_protocol::AgentExecutionCommand,
+        events: Vec<talos_agent_api::AgentEvent>,
+        checkpoint: &AgentRunCheckpoint,
+    ) -> AgentResult<()> {
+        self.0.admit(session, command, events, checkpoint).await
+    }
+
+    async fn append(
+        &self,
+        session: &AgentSessionContext,
+        events: Vec<talos_agent_api::AgentEvent>,
+        checkpoint: &AgentRunCheckpoint,
+        settlement: Option<agent_protocol::AgentExecutionSettlement>,
+    ) -> AgentResult<()> {
+        self.0.append(session, events, checkpoint, settlement).await
+    }
+}
+
+pub(super) fn event_journal(
+    store: Arc<talos_agent_store::WorkerExecutionStore>,
+) -> Arc<dyn ExecutionEventJournal> {
+    Arc::new(StoreEventJournal(store))
+}
+
+/// Compose one execution instance with its Provider, journal and host collaborators.
+pub fn create_agent_harness<P: AgentProvider>(
+    agent_id: String,
+    provider: P,
+    execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
+    services: AgentHarnessServices,
+) -> Arc<dyn AgentHarness> {
+    Arc::new(Harness::new(agent_id, provider, execution_store).with_services(services))
+}
 
 const RUN_COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
 const RUN_CANCELLATION_POLICY: CancellationPolicy = CancellationPolicy {
@@ -98,7 +140,7 @@ struct HarnessInner<P: AgentProvider> {
     execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     accepting: AtomicBool,
     admission_gate: tokio::sync::Mutex<()>,
-    services: crate::AgentHarnessServices,
+    services: AgentHarnessServices,
     active: DashMap<String, ActiveOperation>,
     active_changed: Notify,
     sessions: DashMap<String, CachedSession<P::Session>>,
@@ -146,7 +188,7 @@ where
         }
     }
 
-    pub(crate) fn with_services(mut self, services: crate::AgentHarnessServices) -> Self {
+    pub(crate) fn with_services(mut self, services: AgentHarnessServices) -> Self {
         Arc::get_mut(&mut self.inner)
             .expect("Harness is not shared during assembly")
             .services = services;

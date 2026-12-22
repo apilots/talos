@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
-use talos_agent::test_support::response_params;
+use talos_service::turn_test_support::response_params;
 
 #[derive(Default)]
 struct ResourceCounts {

@@ -6,7 +6,7 @@ use talos_run_control::{ActiveRunControl, CancellationPolicy, RunTaskCompletion,
 
 use super::settlement::{cleanup_confirmed, cleanup_error, spawn_error};
 use super::{Harness, RUN_COMPLETION_TIMEOUT};
-use crate::{
+use talos_agent::{
     AgentOperationControl, AgentProvider, AgentResult, AgentSessionContext, MemoryUsageObserver,
 };
 

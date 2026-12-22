@@ -600,7 +600,7 @@ fn http_fixture_harness(
     store: Arc<talos_agent_store::WorkerExecutionStore>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
 ) -> Arc<dyn talos_agent::AgentHarness> {
-    talos_agent::create_agent_harness(
+    talos_service::create_agent_harness(
         "default".into(),
         HttpFixtureProvider {
             held_turn,

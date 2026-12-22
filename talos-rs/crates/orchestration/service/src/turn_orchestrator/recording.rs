@@ -1,8 +1,8 @@
 //! Durable recovery and replay for the existing Harness execution lifecycle.
 use super::Harness;
-use crate::{AgentEventPipeline, AgentProvider};
 use agent_protocol::*;
 use std::time::Duration;
+use talos_agent::{AgentEventPipeline, AgentProvider};
 use talos_agent_api::{AgentEvent, AgentEventPayload};
 use talos_agent_store::WorkerExecutionStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -271,7 +271,7 @@ impl<P: AgentProvider> Harness<P> {
         }
         pipeline
             .admit(
-                self.inner.execution_store.clone(),
+                super::event_journal(self.inner.execution_store.clone()),
                 session.clone(),
                 command,
                 events,

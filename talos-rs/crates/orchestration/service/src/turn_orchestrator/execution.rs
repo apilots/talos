@@ -17,10 +17,10 @@ use super::settlement::{
 use super::{
     ActiveInvocation, ActiveOperation, Harness, RUN_CANCELLATION_POLICY, RUN_COMPLETION_TIMEOUT,
 };
-use crate::{
-    event_sink::AgentEventPipeline, AgentAdmission, AgentAdmissionPermit, AgentEventSink,
-    AgentInterruptParams, AgentOperationControl, AgentProgressEventReceiver, AgentProvider,
-    AgentResult, AgentRunExecution, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
+use talos_agent::{
+    AgentAdmission, AgentAdmissionPermit, AgentEventPipeline, AgentEventSink, AgentInterruptParams,
+    AgentOperationControl, AgentProgressEventReceiver, AgentProvider, AgentResult,
+    AgentRunExecution, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
     AgentSession, SessionTurnInputReceiver, SessionTurnParams, SessionTurnResult,
 };
 
@@ -234,7 +234,10 @@ where
                     let (pipeline, _, _) =
                         AgentEventPipeline::resumed(identity.clone(), checkpoint)?;
                     pipeline
-                        .restore_journal(self.inner.execution_store.clone(), session)
+                        .restore_journal(
+                            super::event_journal(self.inner.execution_store.clone()),
+                            session,
+                        )
                         .await;
                     // Live Provider work is stopped before committing local continuation cancellation.
                     settle_failure(

@@ -16,7 +16,29 @@ use crate::{
     AgentEventReducer, AgentMessageBlockHandle, AgentMessageHandle, AgentResult, AgentRunCheckpoint,
 };
 
-pub(crate) const AGENT_PROGRESS_EVENT_CAPACITY: usize = 256;
+pub const AGENT_PROGRESS_EVENT_CAPACITY: usize = 256;
+
+/// Stateless journal boundary injected by Service (`TurnOrchestrator`) into `AgentEventPipeline`.
+/// Keeps `talos-agent` completely free of persistence/SQLite dependencies while preserving
+/// exact persist-before-publish critical sections.
+#[async_trait::async_trait]
+pub trait ExecutionEventJournal: Send + Sync {
+    async fn admit(
+        &self,
+        session: &crate::AgentSessionContext,
+        command: &agent_protocol::AgentExecutionCommand,
+        events: Vec<AgentEvent>,
+        checkpoint: &AgentRunCheckpoint,
+    ) -> AgentResult<()>;
+
+    async fn append(
+        &self,
+        session: &crate::AgentSessionContext,
+        events: Vec<AgentEvent>,
+        checkpoint: &AgentRunCheckpoint,
+        settlement: Option<agent_protocol::AgentExecutionSettlement>,
+    ) -> AgentResult<()>;
+}
 
 struct AgentEventPipelineState {
     reducer: AgentEventReducer,
@@ -26,7 +48,7 @@ struct AgentEventPipelineState {
 }
 
 struct ExecutionJournal {
-    store: Arc<talos_agent_store::WorkerExecutionStore>,
+    store: Arc<dyn ExecutionEventJournal>,
     session: crate::AgentSessionContext,
     context: Option<crate::AgentContext>,
     observer: Option<Arc<crate::LocalTerminalObserver>>,
@@ -83,9 +105,9 @@ impl AgentEventPipeline {
     }
 
     /// Commit admission before releasing the existing Provider start/input permit.
-    pub(crate) async fn admit(
+    pub async fn admit(
         &self,
-        store: Arc<talos_agent_store::WorkerExecutionStore>,
+        store: Arc<dyn ExecutionEventJournal>,
         session: crate::AgentSessionContext,
         command: &agent_protocol::AgentExecutionCommand,
         events: Vec<AgentEvent>,
@@ -107,9 +129,9 @@ impl AgentEventPipeline {
         Ok(())
     }
 
-    pub(crate) async fn restore_journal(
+    pub async fn restore_journal(
         &self,
-        store: Arc<talos_agent_store::WorkerExecutionStore>,
+        store: Arc<dyn ExecutionEventJournal>,
         session: crate::AgentSessionContext,
     ) {
         self.inner.state.lock().await.journal = Some(ExecutionJournal {
@@ -121,10 +143,7 @@ impl AgentEventPipeline {
     }
 
     /// Persist terminal facts after Provider continuation state has been recorded.
-    pub(crate) async fn persist_settlement(
-        &self,
-        result: &crate::AgentRunSettlement,
-    ) -> AgentResult<()> {
+    pub async fn persist_settlement(&self, result: &crate::AgentRunSettlement) -> AgentResult<()> {
         let state = self.inner.state.lock().await;
         let Some(journal) = &state.journal else {
             return Ok(());
@@ -169,7 +188,7 @@ impl AgentEventPipeline {
         self.inner.state.lock().await.reducer.checkpoint()
     }
 
-    pub(crate) async fn metrics(&self) -> AgentRunMetrics {
+    pub async fn metrics(&self) -> AgentRunMetrics {
         self.inner.state.lock().await.reducer.metrics()
     }
 
@@ -177,7 +196,7 @@ impl AgentEventPipeline {
     ///
     /// Closure snapshots are persisted and delivered before committing the terminal
     /// settlement through the same canonical reducer.
-    pub(crate) async fn close_open_lifecycle(
+    pub async fn close_open_lifecycle(
         &self,
         message_status: AgentMessageStatus,
         block_status: AgentMessageBlockStatus,
@@ -242,7 +261,7 @@ impl AgentEventPipeline {
     ///
     /// Provider progress waits behind this reservation. Committing preserves
     /// the staged reducer state; dropping or aborting restores it.
-    pub(crate) async fn reserve_user_message(
+    pub async fn reserve_user_message(
         &self,
         message: AgentMessage,
     ) -> AgentResult<(Vec<AgentEvent>, AgentEventReservation)> {
@@ -270,7 +289,7 @@ impl AgentEventPipeline {
     }
 
     /// Wait until the current admission reservation commits or aborts.
-    pub(crate) async fn wait_until_unreserved(&self) {
+    pub async fn wait_until_unreserved(&self) {
         loop {
             let notified = self.inner.reservation_changed.notified();
             if self.inner.state.lock().await.reservation.is_none() {
@@ -306,15 +325,15 @@ impl AgentEventPipeline {
     }
 }
 
-/// Opaque reducer reservation held by one Harness input admission.
-pub(crate) struct AgentEventReservation {
+/// Opaque reducer reservation held by one TurnOrchestrator input admission.
+pub struct AgentEventReservation {
     inner: Arc<AgentEventPipelineInner>,
     reservation_id: Option<String>,
 }
 
 impl AgentEventReservation {
     /// Persist and release one input reservation in the same reducer critical section.
-    pub(crate) async fn commit_admitted(
+    pub async fn commit_admitted(
         mut self,
         command: &agent_protocol::AgentExecutionCommand,
         events: Vec<AgentEvent>,

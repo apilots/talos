@@ -9,14 +9,15 @@ use agent_protocol::{
 };
 use std::sync::{atomic::Ordering, Arc, RwLock};
 use std::time::Duration;
-use talos_agent::test_support::{
-    context, deliver_input, input_params, interrupt_params, open_journal, run_params,
-    session_params, start_live, FakeMode, FakeProvider, TEST_AGENT_ID,
-};
-use talos_agent::{create_agent_harness, AgentHarnessServices, AgentRunSettlement};
+use talos_agent::{AgentHarnessServices, AgentRunSettlement};
 use talos_agent_api::{AgentInterruptOutcome, AgentTurnRef};
 use talos_config::{Config, TalosPaths, WorkspaceDefinition};
 use talos_error::ErrorCode;
+use talos_service::create_agent_harness;
+use talos_service::turn_test_support::{
+    context, deliver_input, input_params, interrupt_params, open_journal, run_params,
+    session_params, start_live, FakeMode, FakeProvider, TEST_AGENT_ID,
+};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::{server::Router, Identity, Server, ServerTlsConfig};

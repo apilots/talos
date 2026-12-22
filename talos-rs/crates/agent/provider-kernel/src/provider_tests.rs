@@ -2,31 +2,19 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
 
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
-use chrono::Utc;
 use talos_agent::{
-    create_agent_harness, AgentContext, AgentFuture, AgentInputParams, AgentResult, AgentRunParams,
-    AgentRunSettlement, AgentSessionContext, AgentUserContentKind, SessionHistoryReadParams,
-    SessionHistoryReader,
+    AgentContext, AgentFuture, AgentResult, AgentSessionContext, AgentUserContentKind,
+    SessionHistoryReadParams, SessionHistoryReader,
 };
-use talos_agent_api::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentEventPayload, AgentMessage,
-    AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole,
-    AgentMessageStatus, AgentTurnRef, AgentUserContent,
-};
-use talos_agent_kernel::{
-    EventAuthor, ExecutionBranch, KernelMemoryProgressStore, KernelSessionArtifactStore,
-    KernelTranscriptEvent, KernelTranscriptPayload,
-};
+use talos_agent_api::AgentTurnRef;
+use talos_agent_kernel::{KernelMemoryProgressStore, KernelSessionArtifactStore};
 use talos_config::{AgentKernelConfig, EffectiveWorkspace, ProviderModelConfig};
 use talos_error::TalosResult;
 use talos_llm_provider::{
-    Attachment, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider,
-    LlmProviderRouter, ModelBlockCompleted, ModelBlockDelta, ModelBlockStarted, ModelBlockStream,
-    ModelBlockStreamEvent, ModelOutputPhase, ReasoningOutput, Usage,
+    ChatRequest, ChatResponse, ChatStream, LlmProvider, LlmProviderRouter, ReasoningOutput, Usage,
 };
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryFormationStore,
@@ -41,15 +29,9 @@ use talos_types::{ModelInfo, ModelRef, ModelSelection, UserPermissionMode};
 use super::*;
 use crate::FileKernelSessionArtifactStore;
 
-#[path = "persisted_resume_tests.rs"]
-mod persisted_resume_tests;
-
 struct StaticRouter(Arc<dyn LlmProvider>);
 #[derive(Default)]
-struct TextProvider {
-    stream_calls: AtomicU64,
-    requests: Option<Mutex<Vec<ChatRequest>>>,
-}
+struct TextProvider;
 struct NoopDreamMemoryStore;
 struct MissingUserWorkspaceMemory;
 struct TestSkillRootsResolver;
@@ -124,64 +106,6 @@ impl LlmProvider for TextProvider {
     async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
         let (_sender, receiver) = tokio::sync::mpsc::channel(1);
         Ok(ChatStream { rx: receiver })
-    }
-
-    fn validate_attachments(
-        &self,
-        _model: &str,
-        attachments: &[Attachment],
-    ) -> TalosResult<AttachmentUsage> {
-        talos_llm_provider::validate_inline_attachments(attachments, |file| {
-            file.media_type == "application/pdf"
-        })
-    }
-
-    async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        if let Some(requests) = &self.requests {
-            requests.lock().unwrap().push(request);
-        }
-        let (sender, receiver) = tokio::sync::mpsc::channel(4);
-        let stream_call = self.stream_calls.fetch_add(1, Ordering::SeqCst);
-        tokio::spawn(async move {
-            sender
-                .send(Ok(ModelBlockStreamEvent::BlockStarted(
-                    ModelBlockStarted::assistant_text(None, ModelOutputPhase::Unknown),
-                )))
-                .await
-                .unwrap();
-            let (chunk, chunk_count) = if stream_call == 0 {
-                ("x", 300)
-            } else {
-                ("provider answer", 1)
-            };
-            for _ in 0..chunk_count {
-                sender
-                    .send(Ok(ModelBlockStreamEvent::BlockDelta {
-                        model_item_id: "assistant_text".to_string(),
-                        delta: ModelBlockDelta::AssistantText {
-                            delta: chunk.to_string(),
-                        },
-                    }))
-                    .await
-                    .unwrap();
-            }
-            sender
-                .send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                    ModelBlockCompleted {
-                        model_item_id: "assistant_text".to_string(),
-                    },
-                )))
-                .await
-                .unwrap();
-            sender
-                .send(Ok(ModelBlockStreamEvent::Done {
-                    finish_reason: Some("stop".to_string()),
-                    usage: Some(Usage::default()),
-                }))
-                .await
-                .unwrap();
-        });
-        Ok(ModelBlockStream::new(receiver))
     }
 }
 
@@ -258,183 +182,6 @@ impl SkillRootsResolver for TestSkillRootsResolver {
             max_available_summary_bytes: kernel_config.skills.max_available_summary_bytes,
         })
     }
-}
-
-#[tokio::test]
-async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_boundary() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let provider = provider(temp_dir.path());
-    let identity = AgentTurnRef::new("session-1", "turn-1");
-    let journal = Arc::new(
-        talos_agent_store::WorkerExecutionStore::open(&temp_dir.path().join("execution.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let harness =
-        create_agent_harness("agent-1".to_string(), provider, journal, Default::default());
-    let context = context(identity, temp_dir.path());
-    let execution = harness
-        .start(AgentRunParams {
-            session_input: None,
-            subagent_limit: None,
-            command: None,
-            automation_origin: None,
-            context,
-            input: user_message(),
-            intent: talos_agent::AgentRunIntent::Start,
-        })
-        .await
-        .unwrap();
-    let mut facts = execution.admission.events;
-    execution.admission.permit.consume().await.unwrap();
-    let mut progress = execution.events;
-    loop {
-        let event = progress.recv().await.expect("Provider progress must start");
-        let started = matches!(event.payload, AgentEventPayload::MessageBlockDelta(_));
-        facts.push(event);
-        if started {
-            break;
-        }
-    }
-    let progress_drain = tokio::spawn(async move {
-        while let Some(event) = progress.recv().await {
-            facts.push(event);
-        }
-        facts
-    });
-    let admission = harness
-        .submit_input(AgentInputParams {
-            session_input: None,
-            command: None,
-            agent_id: "agent-1".to_string(),
-            identity: AgentTurnRef::new("session-1", "turn-1"),
-            input: live_user_message(),
-        })
-        .await
-        .unwrap();
-    let (input_result, settlement, facts) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(
-            admission.permit.consume(),
-            execution.settlement.recv(),
-            progress_drain
-        )
-    })
-    .await
-    .expect("live input and Turn must not deadlock at the event buffer boundary");
-    input_result.unwrap();
-    assert!(matches!(
-        settlement.unwrap(),
-        AgentRunSettlement::Finished { result: Ok(()), .. }
-    ));
-    let mut facts = facts.unwrap();
-    facts.extend(admission.events);
-    facts.sort_by_key(|event| event.sequence);
-    let messages: Vec<_> = facts
-        .into_iter()
-        .filter_map(|event| match event.payload {
-            AgentEventPayload::MessageCompleted(message) => Some(message),
-            _ => None,
-        })
-        .collect();
-    let final_text = messages
-        .iter()
-        .flat_map(|message| &message.blocks)
-        .filter_map(|block| match &block.content {
-            AgentMessageBlockContent::AssistantText(AgentAssistantText {
-                phase: AgentAssistantTextPhase::FinalAnswer,
-                text,
-            }) => Some(text.as_str()),
-            _ => None,
-        })
-        .next_back();
-    assert_eq!(final_text, Some("provider answer"));
-    let steer_position = messages
-        .iter()
-        .position(|message| message.message_id == live_user_message().message_id)
-        .unwrap();
-    let answer_position = messages.iter().rposition(|message| message.blocks.iter().any(|block| matches!(
-        &block.content,
-        AgentMessageBlockContent::AssistantText(text) if text.phase == AgentAssistantTextPhase::FinalAnswer
-    ))).unwrap();
-    assert!(
-        answer_position > steer_position,
-        "the response to live input must follow it in canonical history"
-    );
-}
-
-fn live_user_message() -> AgentMessage {
-    AgentMessage {
-        message_id: "message-2".to_string(),
-        turn_id: "turn-1".to_string(),
-        role: AgentMessageRole::User,
-        status: AgentMessageStatus::Completed,
-        blocks: vec![AgentMessageBlock {
-            block_id: "block-2".to_string(),
-            status: AgentMessageBlockStatus::Completed,
-            content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                text: "steer".to_string(),
-            }),
-            started_at: 2,
-            completed_at: Some(2),
-        }],
-        created_at: 2,
-        completed_at: Some(2),
-    }
-}
-
-#[tokio::test]
-async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
-    let temp_dir = tempfile::tempdir().unwrap();
-    let artifact_store = Arc::new(FileKernelSessionArtifactStore);
-    let mut transcript = KernelTranscriptEvent::new(
-        "session-1",
-        "turn-1",
-        ExecutionBranch::ModelThinking,
-        EventAuthor::Agent,
-        KernelTranscriptPayload::SessionState {
-            update: talos_agent_kernel::SessionStateUpdate::Compaction(
-                talos_agent_kernel::SessionCompactionState::normal(),
-            ),
-        },
-    );
-    transcript.id = "transcript-1".to_string();
-    transcript.timestamp = Utc::now();
-    artifact_store
-        .append_transcript_event(temp_dir.path(), &transcript)
-        .await
-        .unwrap();
-    let harness = create_agent_harness(
-        "agent-1".to_string(),
-        provider_with_store(temp_dir.path(), artifact_store.clone()),
-        Arc::new(
-            talos_agent_store::WorkerExecutionStore::open(
-                &temp_dir.path().join("execution.sqlite"),
-            )
-            .await
-            .unwrap(),
-        ),
-        Default::default(),
-    );
-    harness
-        .clear_session(
-            AgentSessionContext {
-                definition: None,
-                agent_id: "agent-1".to_string(),
-                session_id: "session-1".to_string(),
-                workspace: workspace(temp_dir.path()),
-            },
-            Default::default(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        artifact_store
-            .load_transcript_events(temp_dir.path(), "session-1", None, None)
-            .await
-            .unwrap(),
-        Vec::new()
-    );
 }
 
 #[test]
@@ -516,7 +263,7 @@ fn provider_params(
         agent_id: "agent-1".to_string(),
         name: "Test Agent".to_string(),
         description: "Kernel Provider contract test".to_string(),
-        llm_provider_router: Arc::new(StaticRouter(Arc::new(TextProvider::default()))),
+        llm_provider_router: Arc::new(StaticRouter(Arc::new(TextProvider))),
         tool_registry: Arc::new(ToolRegistry::new()),
         kernel_config: AgentKernelConfig {
             workspace_dir: workspace_root.display().to_string(),
@@ -587,25 +334,5 @@ fn workspace(root: &Path) -> EffectiveWorkspace {
         workspace_id: "workspace-1".to_string(),
         user_id: "user-1".to_string(),
         root: root.to_path_buf(),
-    }
-}
-
-fn user_message() -> AgentMessage {
-    AgentMessage {
-        message_id: "message-1".to_string(),
-        turn_id: "turn-1".to_string(),
-        role: AgentMessageRole::User,
-        status: AgentMessageStatus::Completed,
-        blocks: vec![AgentMessageBlock {
-            block_id: "block-1".to_string(),
-            status: AgentMessageBlockStatus::Completed,
-            content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
-                text: "hello".to_string(),
-            }),
-            started_at: 1,
-            completed_at: Some(1),
-        }],
-        created_at: 1,
-        completed_at: Some(1),
     }
 }
