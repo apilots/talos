@@ -203,13 +203,16 @@ it.each(["loading", "error"])("keeps an unavailable account total unknown during
   expect(screen.queryByText(/找到 \d/)).not.toBeInTheDocument();
 });
 
-it("inspects the control plane and personal computers", async () => {
+it("inspects the connections hub and places all computers under personal computers", async () => {
   await show();
   expect(screen.getByRole("heading", { name: "Personal computers" })).toBeVisible();
-  const control = screen.getByRole("button", { name: "Inspect Talos Control Plane" });
+  expect(screen.queryByText("Cloud workers")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Control Plane/)).not.toBeInTheDocument();
+  const control = screen.getByRole("button", { name: "Inspect Talos Connections" });
+  expect(screen.getByRole("button", { name: "Inspect Studio" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Inspect Build Worker" })).toBeVisible();
   fireEvent.click(control);
-  expect(screen.getByRole("heading", { name: "Talos Control Plane" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Talos Connections" })).toBeVisible();
   expect(mocks.select).not.toHaveBeenCalled();
 });
 

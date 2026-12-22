@@ -14,7 +14,7 @@ it("shows the selected Control Plane's online status and reported service detail
     cloud_auth_url: "https://login.example",
   }));
   await show();
-  const control = screen.getByRole("button", { name: "Inspect Talos Control Plane" });
+  const control = screen.getByRole("button", { name: "Inspect Talos Connections" });
   fireEvent.click(control);
   const details = within(screen.getByRole("complementary", { name: "Manage computers" }));
   expect(await details.findByText("Online")).toBeVisible();
@@ -28,7 +28,7 @@ it("shows the selected Control Plane's online status and reported service detail
 
 it("shows an unreachable Control Plane as offline", async () => {
   await show();
-  const control = screen.getByRole("button", { name: "Inspect Talos Control Plane" });
+  const control = screen.getByRole("button", { name: "Inspect Talos Connections" });
   fireEvent.click(control);
   const details = within(screen.getByRole("complementary", { name: "Manage computers" }));
   expect(await details.findByText("Offline")).toBeVisible();
@@ -38,7 +38,7 @@ it("shows an unreachable Control Plane as offline", async () => {
 it("shows an unconfigured Desktop Control Plane without sending a probe", async () => {
   mocks.desktop.mockReturnValue({});
   await show();
-  fireEvent.click(screen.getByRole("button", { name: "Inspect Talos Control Plane" }));
+  fireEvent.click(screen.getByRole("button", { name: "Inspect Talos Connections" }));
   const details = within(screen.getByRole("complementary", { name: "Manage computers" }));
   expect(details.getByText("Not configured")).toBeVisible();
   expect(mocks.fetch).not.toHaveBeenCalled();
@@ -49,7 +49,7 @@ it("checks the Desktop Control Plane through its native transport", async () => 
   useAppStore.getState().setConnection({ controlPlaneEndpoint: "https://control.example" });
   mocks.fetch.mockReturnValue(new Promise(() => {}));
   await show();
-  fireEvent.click(screen.getByRole("button", { name: "Inspect Talos Control Plane" }));
+  fireEvent.click(screen.getByRole("button", { name: "Inspect Talos Connections" }));
   const details = within(screen.getByRole("complementary", { name: "Manage computers" }));
   expect(details.getByText("Checking…")).toBeVisible();
   expect(mocks.fetch).toHaveBeenCalledWith("talos-cloud://server/health", expect.anything());

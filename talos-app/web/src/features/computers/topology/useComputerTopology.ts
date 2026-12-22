@@ -23,7 +23,6 @@ export function useComputerTopology(search: string) {
     ...(localNode && matchesSearch(localNode.displayName) ? [localNode] : []),
     ...directoryNodes.filter((node) => node.nodeId !== localNode?.nodeId),
   ];
-  const isCloud = (nodeId: string) => nodeId === computers.serverWorkerId;
   const accountTotal = computers.list.data && !computers.list.error
     ? computers.total
     : undefined;
@@ -32,8 +31,7 @@ export function useComputerTopology(search: string) {
   return {
     computers, query, list,
     controlPlane, controlPlaneHealth, localNode, directoryNodes, nodes, accountTotal, matchedTotal,
-    personal: nodes.filter((node) => !isCloud(node.nodeId)),
-    cloud: nodes.filter((node) => isCloud(node.nodeId)),
+    personal: nodes,
   };
 }
 

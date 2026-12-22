@@ -14,7 +14,7 @@ export function ComputerServiceDetails({ controlPlane, health }: {
     <>
       <div className="cmp-inspector-heading">
         <span className="cmp-eyebrow">{t("fixedService")}</span>
-        <h2>Talos Control Plane</h2>
+        <h2>{t("connectionsHub")}</h2>
         <p className="cmp-muted">{t("controlPlaneFacts")}</p>
       </div>
       <ComputerFacts className="cmp-facts" rows={[

@@ -27,7 +27,7 @@ export function ComputersPage() {
   const {
     computers, query, list,
     controlPlane, controlPlaneHealth, localNode, directoryNodes, nodes, accountTotal, matchedTotal,
-    personal, cloud,
+    personal,
   } = useComputerTopology(search);
   const inspectedId = inspectedComputerId(inspection, computers.scope, nodes, computers.localId, Boolean(list.error));
   const inspect = (nodeId: string | null) => setInspection({
@@ -148,7 +148,6 @@ export function ComputersPage() {
               key={computers.scope}
               directoryAvailable={!list.error}
               personal={personal}
-              cloud={cloud}
               localId={localNode?.nodeId}
               localRuntime={computers.runtime}
               selectedId={inspectedId}

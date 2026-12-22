@@ -4,7 +4,7 @@ import {
   Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState,
   type Edge, type Node, type NodeProps,
 } from "@xyflow/react";
-import { Cloud, Laptop, Layers } from "lucide-react";
+import { Laptop, Layers } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { computerPlatform, computerStatus } from "../computer-model";
@@ -13,7 +13,6 @@ import "@xyflow/react/dist/style.css";
 
 interface ComputerGraphProps {
   personal: AppProtocol.NodeInfo[];
-  cloud: AppProtocol.NodeInfo[];
   localId?: string;
   localRuntime?: TalosRuntimeState;
   selectedId?: string;
@@ -25,7 +24,6 @@ interface ComputerGraphProps {
   onInspectControlPlane: () => void;
 }
 
-type WorkerGroup = "personal" | "cloud";
 type CardData = {
   name: string;
   subtitle: string;
@@ -36,23 +34,18 @@ type CardData = {
   ready: boolean;
 } & (
   { kind: "control"; narrow: boolean; offline: boolean }
-  | { kind: WorkerGroup; port: Position }
+  | { kind: "personal"; port: Position }
 );
 type TopologyNode =
   | Node<CardData, "card">
   | Node<{ title: string }, "heading">;
 
 function TopologyCard({ data }: NodeProps<Node<CardData, "card">>) {
-  const Icon = data.kind === "control" ? Layers : data.kind === "cloud" ? Cloud : Laptop;
+  const Icon = data.kind === "control" ? Layers : Laptop;
   return (
     <>
       {data.kind === "control" ? (
-        <>
-          <Handle id="personal" type="source" position={data.narrow ? Position.Bottom : Position.Left}
-            style={data.narrow ? { left: "35%" } : undefined} />
-          <Handle id="cloud" type="source" position={data.narrow ? Position.Bottom : Position.Right}
-            style={data.narrow ? { left: "65%" } : undefined} />
-        </>
+        <Handle id="personal" type="source" position={data.narrow ? Position.Bottom : Position.Left} />
       ) : <Handle type="target" position={data.port} />}
       <button type="button" className={`cmp-node ${data.kind === "control" ? "cmp-plane" : "cmp-device"}`}
         aria-label={data.label} aria-description={data.status} aria-pressed={data.selected} onClick={data.inspect}>
@@ -77,8 +70,8 @@ function TopologyGroup({ data }: NodeProps<Node<{ title: string }, "heading">>) 
 function topologyLayout(narrow: boolean) {
   return {
     width: narrow ? 178 : 218,
-    control: { x: narrow ? 109 : 305, y: narrow ? 0 : 94 },
-    columns: { personal: 0, cloud: narrow ? 218 : 610 },
+    control: { x: narrow ? 0 : 340, y: narrow ? 0 : 34 },
+    personalX: 0,
     headingY: narrow ? 121 : 0,
     workerY: narrow ? 155 : 34,
     rowGap: 116,
@@ -90,7 +83,7 @@ const controlId = "control-plane";
 const fitOptions = { padding: "20px", maxZoom: 1 } as const;
 
 export function ComputerGraph({
-  personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+  personal, localId, localRuntime, selectedId, controlPlaneSelected,
   controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane,
 }: ComputerGraphProps) {
   const { t } = useTranslation("computers");
@@ -105,16 +98,16 @@ export function ComputerGraph({
     return () => observer.disconnect();
   }, []);
   return <div className="cmp-topology" ref={root} role="region" aria-label={t("topologyTitle")}
-    style={{ height: Math.min(560, 320 + Math.max(0, Math.max(personal.length, cloud.length) - 1) * 68 + (narrow ? 60 : 0)) }}>
+    style={{ height: Math.min(560, 320 + Math.max(0, personal.length - 1) * 68 + (narrow ? 60 : 0)) }}>
     <TopologyCanvas key={narrow ? "narrow" : "wide"} {...{
-      personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+      personal, localId, localRuntime, selectedId, controlPlaneSelected,
       controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow,
     }} />
   </div>;
 }
 
 function TopologyCanvas({
-  personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+  personal, localId, localRuntime, selectedId, controlPlaneSelected,
   controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow,
 }: ComputerGraphProps & { narrow: boolean }) {
   const { t } = useTranslation("computers");
@@ -123,7 +116,8 @@ function TopologyCanvas({
     const layout = topologyLayout(narrow);
     const { width } = layout;
     const height = 88;
-    const rowCount = Math.max(personal.length, cloud.length);
+    const rowCount = personal.length;
+    const hubName = t("connectionsHub");
     const nodes: TopologyNode[] = [{
       id: controlId,
       type: "card",
@@ -131,51 +125,43 @@ function TopologyCanvas({
       height,
       position: layout.control,
       data: {
-        kind: "control", narrow, name: "Talos Control Plane", subtitle: controlPlane ?? "—",
-        label: t("inspectService", { name: "Talos Control Plane" }),
+        kind: "control", narrow, name: hubName, subtitle: controlPlane ?? "—",
+        label: t("inspectService", { name: hubName }),
         selected: controlPlaneSelected, inspect: onInspectControlPlane,
         status: t(controlPlaneStatus), ready: controlPlaneStatus === "online", offline: controlPlaneStatus === "offline",
       },
     }];
     const edges: Edge[] = [];
-    const groups = [{ kind: "personal", workers: personal }, { kind: "cloud", workers: cloud }] as const;
-    for (const { kind, workers } of groups) {
-      const x = layout.columns[kind];
-      const headingId = `group:${kind}`;
+    nodes.push({
+      id: "group:personal", type: "heading", width, height: 24,
+      position: { x: layout.personalX, y: layout.headingY }, draggable: false,
+      data: { title: t("personalComputers") },
+    });
+    personal.forEach((node, index) => {
+      const id = `worker:${node.nodeId}`;
+      const status = computerStatus(node, node.nodeId === localId, localRuntime);
+      const port = narrow ? Position.Top : Position.Right;
       nodes.push({
-        id: headingId, type: "heading", width, height: 24,
-        position: { x, y: layout.headingY }, draggable: false,
+        id, type: "card", width, height, targetPosition: port,
+        position: { x: layout.personalX, y: layout.workerY + index * layout.rowGap },
         data: {
-          title: t(kind === "personal" ? "personalComputers" : "cloudWorkers"),
+          kind: "personal", name: node.displayName, subtitle: computerPlatform(node) ?? t("systemNotReported"),
+          label: t("inspectComputer", { name: node.displayName }), selected: selectedId === node.nodeId,
+          inspect: () => onInspect(node.nodeId),
+          port,
+          status: `${t(status.label)}${status.remoteDisabled ? ` · ${t("remoteDisabled")}` : ""}`, ready: status.ready,
         },
       });
-      workers.forEach((node, index) => {
-        const id = `worker:${node.nodeId}`;
-        const status = computerStatus(node, node.nodeId === localId, localRuntime);
-        const port = narrow ? Position.Top : kind === "personal" ? Position.Right : Position.Left;
-        nodes.push({
-          id, type: "card", width, height, targetPosition: port,
-          position: { x, y: layout.workerY + index * layout.rowGap },
-          data: {
-            kind, name: node.displayName, subtitle: computerPlatform(node) ?? t("systemNotReported"),
-            label: t("inspectComputer", { name: node.displayName }), selected: selectedId === node.nodeId,
-            inspect: () => onInspect(node.nodeId),
-            port,
-            status: `${t(status.label)}${status.remoteDisabled ? ` · ${t("remoteDisabled")}` : ""}`, ready: status.ready,
-          },
-        });
-        const routeKnown = directoryAvailable;
-        const linked = routeKnown && status.ready;
-        const marker = { type: MarkerType.ArrowClosed, color: linked ? "var(--cmp-edge)" : "var(--cmp-edge-muted)" };
-        edges.push({
-          id, source: controlId, sourceHandle: kind, target: id, type: "default",
-          className: linked ? "cmp-execution-edge" : "cmp-execution-edge is-offline",
-          markerStart: marker, markerEnd: marker,
-        });
+      const linked = directoryAvailable && status.ready;
+      const marker = { type: MarkerType.ArrowClosed, color: linked ? "var(--cmp-edge)" : "var(--cmp-edge-muted)" };
+      edges.push({
+        id, source: controlId, sourceHandle: "personal", target: id, type: "default",
+        className: linked ? "cmp-execution-edge" : "cmp-execution-edge is-offline",
+        markerStart: marker, markerEnd: marker,
       });
-    }
+    });
     return { nodes, edges, rowCount };
-  }, [personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+  }, [personal, localId, localRuntime, selectedId, controlPlaneSelected,
     controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow, t]);
   useEffect(() => {
     setNodes((previous) => {
