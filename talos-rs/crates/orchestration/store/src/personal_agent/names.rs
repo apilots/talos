@@ -20,7 +20,7 @@ impl StorageAgentMetadataStore {
                 "SELECT 1 AS occupied
                  FROM agents a
                  JOIN agent_nodes n ON n.node_id=a.node_id
-                 WHERE n.revoked=0 AND a.node_id=? AND a.user_id='' AND a.retired=0 AND a.system=0 AND a.name_key=lower(trim(?))
+                 WHERE n.revoked=0 AND a.node_id=? AND a.retired=0 AND a.system=0 AND a.name_key=lower(trim(?))
                    AND a.agent_id<>?
                  LIMIT 1",
                 &[node_id, name, agent_id],
@@ -110,7 +110,7 @@ impl StorageAgentMetadataStore {
                            AND (n.mode='embedded' OR n.lease_token_hash IS NOT r.lease_token_hash)
                      ) OR EXISTS (
                          SELECT 1 FROM agents a
-                         WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id AND a.user_id=''
+                         WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id
                            AND a.pending=0 AND a.retired=0 AND a.system=0 AND a.name_key=r.name_key
                      )
                  )",

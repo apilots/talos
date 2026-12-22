@@ -130,7 +130,7 @@ CREATE UNIQUE INDEX pending_agent_names
     ON agents(node_id, name_key)
     WHERE pending = 1 AND name_key <> '';
 CREATE UNIQUE INDEX agent_binding_identity
-    ON agents(node_id, agent_id, user_id)
+    ON agents(node_id, agent_id)
     WHERE pending = 0;
 CREATE UNIQUE INDEX pending_agent_binding_names
     ON agents(node_id, agent_id, name_key)

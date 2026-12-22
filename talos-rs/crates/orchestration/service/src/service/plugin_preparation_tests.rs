@@ -74,7 +74,11 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
             Arc::new(crate::test_support::NoopAgentCoordinator),
             config,
             Some(environment),
-            Arc::new(SqliteStorage::new(":memory:").await.unwrap()),
+            Arc::new(
+                SqliteStorage::new_with_max_connections(":memory:", 1)
+                    .await
+                    .unwrap(),
+            ),
             None,
         )
         .await;

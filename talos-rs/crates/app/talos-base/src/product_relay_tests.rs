@@ -518,6 +518,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         b"window.relayAssetLoaded=true;",
     )
     .unwrap();
+    let preview_model = talos_types::resolve_default_model_selection(&host.config.llm).unwrap();
     host.session_store
         .insert_session_record(&talos_store::session::SessionRecord {
             id: "personal-html-preview".into(),
@@ -536,41 +537,14 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             message_count: 0,
             latest_turn_seq: 0,
             usage: Default::default(),
-            conf: Default::default(),
+            conf: talos_types::SessionConf {
+                model_selection: Some(preview_model),
+                ..Default::default()
+            },
             project_id: None,
             current_directory: Some(preview_dir.path().to_owned()),
             pinned: false,
         })
-        .await
-        .unwrap();
-    let preview_model = talos_types::resolve_default_model_selection(&host.config.llm).unwrap();
-    host.worker
-        .as_ref()
-        .expect("Personal desktop host owns an embedded Worker")
-        .environment()
-        .session_display(
-            agent_protocol::WorkerEnvironmentContext {
-                user_id: actor.user_id.clone(),
-                username: None,
-                workspace_id: Some("default".into()),
-            },
-            agent_protocol::SessionDisplayRequest {
-                session_id: "personal-html-preview".into(),
-                agent_id: "talos".into(),
-                initial_title: "HTML preview".into(),
-                settings: Some(agent_protocol::SessionSettings {
-                    model_selection: Some(preview_model),
-                    current_directory: Some(preview_dir.path().to_string_lossy().into_owned()),
-                    ..Default::default()
-                }),
-                initial_statistics: Some(agent_protocol::SessionStatistics {
-                    created_at: 1,
-                    last_activity: 1,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        )
         .await
         .unwrap();
     let html: FilePreviewDescriptor = call(

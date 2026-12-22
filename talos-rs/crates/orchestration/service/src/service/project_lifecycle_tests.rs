@@ -131,11 +131,12 @@ async fn offline_remote_project_keeps_binding() {
         .unwrap();
     assert_eq!(retained.execution_node_id, project.execution_node_id);
     assert_eq!(retained.user_id, project.user_id);
-    assert!(retained.name.is_empty() && retained.directory.as_os_str().is_empty());
+    assert_eq!(retained.name, project.name);
+    assert_eq!(retained.directory, project.directory);
 }
 
 #[tokio::test]
-async fn embedded_project_details_are_owned_by_worker() {
+async fn embedded_project_details_are_persisted_in_project_store() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
@@ -170,8 +171,8 @@ async fn embedded_project_details_are_owned_by_worker() {
         .await
         .unwrap()
         .unwrap();
-    assert!(binding.name.is_empty());
-    assert!(binding.directory.as_os_str().is_empty());
+    assert_eq!(binding.name, "Original");
+    assert_eq!(binding.directory, directory.path().canonicalize().unwrap());
     let renamed = service
         .patch_project(
             &actor,
@@ -184,6 +185,15 @@ async fn embedded_project_details_are_owned_by_worker() {
         .unwrap();
     assert_eq!(renamed.name, "Updated");
     assert_eq!(renamed.directory, directory.path().canonicalize().unwrap());
+    assert_eq!(
+        projects
+            .get_project(&project.project_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "Updated"
+    );
     assert_eq!(
         service
             .get_project(&actor, &project.project_id)
@@ -219,7 +229,7 @@ async fn embedded_project_details_are_owned_by_worker() {
 }
 
 #[tokio::test]
-async fn new_project_keeps_only_binding_and_directory_can_be_reused_after_deletion() {
+async fn project_stores_full_details_and_directory_can_be_reused_after_deletion() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
@@ -246,8 +256,8 @@ async fn new_project_keeps_only_binding_and_directory_can_be_reused_after_deleti
         .await
         .unwrap()
         .unwrap();
-    assert!(binding.name.is_empty());
-    assert!(binding.directory.as_os_str().is_empty());
+    assert_eq!(binding.name, "Project");
+    assert_eq!(binding.directory, project.directory);
     assert!(service
         .create_project(&actor, request.clone())
         .await
@@ -297,6 +307,7 @@ async fn remote_files() -> (
     Arc<SqliteStorage>,
     Actor,
     String,
+    Arc<talos_store::WorkerExecutionStore>,
 ) {
     let home = tempfile::tempdir().unwrap();
     let mut config = configured_test_config()
@@ -305,15 +316,16 @@ async fn remote_files() -> (
     let catalog = crate::manager::files::FileService::connect(&config)
         .await
         .unwrap();
+    let worker_store = Arc::new(
+        talos_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
+            .await
+            .unwrap(),
+    );
     let manager = crate::manager::Manager::new(
         Arc::new(std::sync::RwLock::new(config.clone())),
         Some(home.path().into()),
     )
-    .with_execution_history(Arc::new(
-        talos_store::WorkerExecutionStore::open(&config.talos_paths().sqlite_db)
-            .await
-            .unwrap(),
-    ))
+    .with_execution_history(worker_store.clone())
     .with_files(Some(catalog));
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _) = test_application_with_storage(
@@ -330,12 +342,12 @@ async fn remote_files() -> (
     let actor = Actor::regular("member-user");
     let remote = registered_node(&service, &actor, talos_types::NodeType::Managed).await;
 
-    (home, service, storage, actor, remote)
+    (home, service, storage, actor, remote, worker_store)
 }
 
 #[tokio::test]
-async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty() {
-    let (home, service, storage, mut actor, remote) = remote_files().await;
+async fn remote_project_files_and_local_files_enforce_project_isolation() {
+    let (home, service, storage, mut actor, remote, worker_store) = remote_files().await;
     actor.selected_computer = Some(remote.clone());
     let project = service
         .create_project(
@@ -348,7 +360,19 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         )
         .await
         .unwrap();
-    // Historical embedded uploads may still reference a project now bound to a remote Worker.
+    worker_store
+        .import_project(
+            &actor.user_id,
+            agent_protocol::ProjectDetails {
+                project_id: project.project_id.clone(),
+                name: project.name.clone(),
+                directory: project.directory.to_str().unwrap().into(),
+                created_at: project.created_at,
+                updated_at: project.updated_at,
+            },
+        )
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO files (file_id, owner_user_id, project_id, storage_id, object_key,
             original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at)
@@ -403,19 +427,25 @@ async fn remote_project_files_block_deletion_until_the_owning_manager_is_empty()
         .await
         .unwrap();
     assert_eq!(content.bytes, data);
-    assert_project_deletion(&service, &actor, &project.project_id, uploaded.file_id).await;
-    let preserved: String =
-        sqlx::query_scalar("SELECT project_id FROM files WHERE file_id = 'legacy'")
-            .fetch_one(storage.pool())
-            .await
-            .unwrap();
-    assert_eq!(preserved, project.project_id);
+    assert!(service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    sqlx::query("DELETE FROM files WHERE file_id = 'legacy'")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    service
+        .delete_project(&actor, &project.project_id)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
 async fn session_library_and_file_operations_ignore_foreign_routes() {
     use talos_types::*;
-    let (_home, service, storage, actor, remote) = remote_files().await;
+    let (_home, service, storage, actor, remote, _) = remote_files().await;
     let sessions = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     let mut row = crate::test_support::test_session_record("library");
     row.user_id = actor.user_id.clone();
@@ -556,101 +586,17 @@ async fn session_library_and_file_operations_ignore_foreign_routes() {
 }
 
 #[tokio::test]
-async fn project_retry_recovers_lost_receipt_and_fences_only_interrupted_imports() {
+async fn project_delete_is_blocked_by_registered_session_until_removed() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _, worker) = test_application_with_worker_storage(
+    let (service, store) = test_application_with_storage(
         TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
         None,
         storage.clone(),
-        None,
     )
     .await;
     let projects = StorageProjectStore::new(storage).await.unwrap();
-    let actor = Actor::regular("member-user");
-    let directory = tempfile::tempdir().unwrap();
-    let interrupted = "00000000-0001-7000-8000-000000000000";
-    let committed = "00000000-0002-7000-8000-000000000000";
-    let in_flight = uuid::Uuid::now_v7().to_string();
-    for id in [interrupted, committed, &in_flight] {
-        projects
-            .reserve_project(id, &actor.user_id, "embedded")
-            .await
-            .unwrap();
-    }
-    let mut receipt = agent_protocol::ProjectDetails {
-        project_id: committed.into(),
-        name: "Recovered".into(),
-        directory: directory
-            .path()
-            .canonicalize()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .into(),
-        created_at: 1,
-        updated_at: 1,
-    };
-    worker
-        .import_project(&actor.user_id, receipt.clone())
-        .await
-        .unwrap();
-    let recovered = service
-        .create_project(
-            &actor,
-            talos_types::ProjectCreateRequest {
-                node_id: None,
-                name: receipt.name.clone(),
-                directory: directory.path().into(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(recovered.project_id, committed);
-    assert!(
-        !projects
-            .get_project(committed)
-            .await
-            .unwrap()
-            .unwrap()
-            .pending
-    );
-    assert!(projects.get_project(interrupted).await.unwrap().is_none());
-    assert!(
-        projects
-            .get_project(&in_flight)
-            .await
-            .unwrap()
-            .unwrap()
-            .pending
-    );
-    receipt.project_id = interrupted.into();
-    receipt.directory = directory.path().join("late").to_str().unwrap().into();
-    assert!(worker
-        .import_project(&actor.user_id, receipt.clone())
-        .await
-        .is_err());
-    receipt.project_id = in_flight;
-    worker
-        .import_project(&actor.user_id, receipt)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn interrupted_removal_stays_visible_until_explicit_retry() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _, worker) = test_application_with_worker_storage(
-        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
-        Arc::new(TestAgentCoordinator {}),
-        configured_test_config(),
-        None,
-        storage.clone(),
-        None,
-    )
-    .await;
-    let projects = StorageProjectStore::new(storage.clone()).await.unwrap();
     let actor = Actor::regular("member-user");
     let directory = tempfile::tempdir().unwrap();
     let project = service
@@ -658,69 +604,93 @@ async fn interrupted_removal_stays_visible_until_explicit_retry() {
             &actor,
             talos_types::ProjectCreateRequest {
                 node_id: None,
-                name: "Retained".into(),
+                name: "Bound".into(),
                 directory: directory.path().into(),
             },
         )
         .await
         .unwrap();
-    let id = &project.project_id;
-    let list = || service.list_projects(&actor, talos_types::ProjectListRequest { node_id: None });
+    let mut session = crate::test_support::test_session_record("bound-session");
+    session.user_id = actor.user_id.clone();
+    session.project_id = Some(project.project_id.clone());
+    store.insert_session_record(&session).await.unwrap();
 
-    // Simulate a crash between reserving the deletion and dispatch.
-    projects.begin_retirement(id).await.unwrap();
-    let before = list().await.unwrap();
-    assert_eq!(before[0].name, project.name);
-    assert_eq!(
-        before[0].status.state,
-        talos_types::ProjectStatusState::Missing
-    );
-    assert!(worker.read_project(&actor.user_id, id).await.is_ok());
     assert!(service
-        .files
-        .upload(&actor, project_upload(id), Box::pin(stream::empty()))
+        .delete_project(&actor, &project.project_id)
         .await
         .unwrap_err()
-        .is_code(talos_error::ErrorCode::ResourceNotFound));
-
-    // Lose the local commit after a successful Worker response.
-    sqlx::query(
-        "CREATE TRIGGER interrupt_delete BEFORE DELETE ON projects
-        BEGIN SELECT RAISE(ABORT,'interrupted'); END",
-    )
-    .execute(storage.pool())
-    .await
-    .unwrap();
-    assert!(service.delete_project(&actor, id).await.is_err());
-    assert!(worker
-        .read_project(&actor.user_id, id)
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::ResourceNotFound));
-    sqlx::query("DROP TRIGGER interrupt_delete")
-        .execute(storage.pool())
-        .await
-        .unwrap();
-    let after = list().await.unwrap();
-    assert_eq!(after[0].project_id, *id);
+        .is_code(talos_error::ErrorCode::Conflict));
     assert_eq!(
-        after[0].status.state,
-        talos_types::ProjectStatusState::Missing
+        service
+            .get_project(&actor, &project.project_id)
+            .await
+            .unwrap()
+            .session_count,
+        1
     );
-    assert!(after[0].directory.as_os_str().is_empty());
-    assert!(projects.get_project(id).await.unwrap().unwrap().retiring);
-    service.delete_project(&actor, id).await.unwrap();
-    assert!(list().await.unwrap().is_empty());
 
-    // A missing Worker row also needs explicit confirmation via delete.
-    let stale = projects
-        .create_project_for_owner("Stale", directory.path(), &actor.user_id)
-        .await
-        .unwrap();
-    assert_eq!(list().await.unwrap()[0].project_id, stale.project_id);
+    assert!(service.delete_session(&actor, &session.id).await.unwrap());
     service
-        .delete_project(&actor, &stale.project_id)
+        .delete_project(&actor, &project.project_id)
         .await
         .unwrap();
-    assert!(list().await.unwrap().is_empty());
+    assert!(projects
+        .get_project(&project.project_id)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn project_patch_and_delete_enforce_owner_isolation() {
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
+    let owner = Actor::regular("owner-user");
+    let other = Actor::regular("other-user");
+    let directory = tempfile::tempdir().unwrap();
+    let project = service
+        .create_project(
+            &owner,
+            talos_types::ProjectCreateRequest {
+                node_id: None,
+                name: "Private".into(),
+                directory: directory.path().into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(service
+        .get_project(&other, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(service
+        .patch_project(
+            &other,
+            &project.project_id,
+            talos_types::ProjectPatch {
+                name: Some("Hijacked".into()),
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(service
+        .delete_project(&other, &project.project_id)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+
+    assert_eq!(
+        service
+            .get_project(&owner, &project.project_id)
+            .await
+            .unwrap()
+            .name,
+        "Private"
+    );
+    service
+        .delete_project(&owner, &project.project_id)
+        .await
+        .unwrap();
 }

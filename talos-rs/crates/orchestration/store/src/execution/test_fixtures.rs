@@ -369,3 +369,8 @@ pub async fn acknowledge(
 pub fn pool(store: &super::WorkerExecutionStore) -> &sqlx::SqlitePool {
     &store.pool
 }
+
+/// Bind a Worker execution view onto an already-migrated unified SQLite pool.
+pub fn store_from_pool(path: &std::path::Path, pool: sqlx::SqlitePool) -> WorkerExecutionStore {
+    WorkerExecutionStore::from_pool(path, pool, super::OpenMode::ExclusiveInitializer)
+}

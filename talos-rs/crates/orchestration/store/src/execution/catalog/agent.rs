@@ -64,24 +64,44 @@ impl WorkerExecutionStore {
             page.push((order, definition, time));
         }
         page.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.agent_id.cmp(&b.1.agent_id)));
-        let mut entries = Vec::new();
-        for (_, definition, activity) in page.into_iter().take(query.limit.min(101) as usize) {
-            let presentation = self
-                .agent_presentation(
-                    user,
-                    AgentPresentationRequest {
-                        agent_id: definition.agent_id.clone(),
-                        change: None,
-                    },
-                )
-                .await?
-                .value;
-            entries.push(CatalogEntry {
-                definition: Some(definition),
-                presentation,
-                activity,
-            });
-        }
+        let page: Vec<_> = page
+            .into_iter()
+            .take(query.limit.min(101) as usize)
+            .collect();
+        let mut presentations = if page.is_empty() || user.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            let agent_ids: Vec<&str> = page.iter().map(|(_, d, _)| d.agent_id.as_str()).collect();
+            let rows = sqlx::query(
+                "SELECT agent_id,shape,color,file_id,model_selection,revision,created_at,updated_at
+                 FROM agents
+                 WHERE node_id='embedded' AND pending=0 AND retired=0
+                   AND user_id IN ('', ?) AND revision>0
+                   AND agent_id IN (SELECT value FROM json_each(?))",
+            )
+            .bind(user)
+            .bind(encode(&agent_ids)?)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+            let mut map = std::collections::HashMap::with_capacity(rows.len());
+            for row in rows {
+                let id: String = row.get("agent_id");
+                map.insert(id, decode_presentation_row(&row)?);
+            }
+            map
+        };
+        let entries = page
+            .into_iter()
+            .map(|(_, definition, activity)| {
+                let presentation = presentations.remove(&definition.agent_id);
+                CatalogEntry {
+                    definition: Some(definition),
+                    presentation,
+                    activity,
+                }
+            })
+            .collect();
         Ok(CatalogPage { entries })
     }
 
@@ -96,48 +116,83 @@ impl WorkerExecutionStore {
         }
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         if let Some(value) = &change {
-            let model = encode(&value.model_selection)?;
+            let model = value
+                .model_selection
+                .as_ref()
+                .map(encode)
+                .transpose()?
+                .unwrap_or_default();
             let revision = i64::try_from(value.revision).map_err(|_| {
                 TalosError::new(ErrorCode::InvalidRequest, "Invalid Agent revision.")
             })?;
             let now = chrono::Utc::now().timestamp();
-            if revision == 0 {
-                sqlx::query("INSERT INTO agents(node_id,agent_id,user_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
-                    VALUES('embedded',?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,agent_id,user_id) WHERE pending=0 DO NOTHING")
-                    .bind(&agent_id).bind(user).bind(&value.shape).bind(&value.color).bind(&value.file_id).bind(model)
-                    .bind(1).bind(now).bind(now)
-                    .execute(&mut *tx).await.map_err(database_error)?;
+            let result = if revision == 0 {
+                sqlx::query(
+                    "INSERT INTO agents(node_id,agent_id,user_id,shape,color,file_id,model_selection,revision,created_at,updated_at)
+                     VALUES('embedded',?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),1,?,?)
+                     ON CONFLICT(node_id,agent_id) WHERE pending=0 DO UPDATE SET
+                       user_id=excluded.user_id,
+                       retired=0,
+                       shape=excluded.shape,
+                       color=excluded.color,
+                       file_id=excluded.file_id,
+                       model_selection=excluded.model_selection,
+                       revision=CASE WHEN agents.retired=1 THEN 1 ELSE agents.revision+1 END,
+                       created_at=CASE WHEN agents.created_at=0 OR agents.retired=1 THEN excluded.created_at ELSE agents.created_at END,
+                       updated_at=excluded.updated_at
+                     WHERE (agents.retired=1 OR (agents.revision=0 AND agents.user_id IN ('', excluded.user_id)))",
+                )
+                .bind(&agent_id)
+                .bind(user)
+                .bind(&value.shape)
+                .bind(&value.color)
+                .bind(&value.file_id)
+                .bind(&model)
+                .bind(now)
+                .bind(now)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?
             } else {
-                sqlx::query("UPDATE agents SET shape=?,color=?,file_id=?,model_selection=?,revision=revision+1,updated_at=?
-                    WHERE node_id='embedded' AND user_id=? AND agent_id=? AND pending=0 AND revision=?")
-                    .bind(&value.shape).bind(&value.color).bind(&value.file_id).bind(model).bind(now)
-                    .bind(user).bind(&agent_id).bind(revision).execute(&mut *tx).await.map_err(database_error)?;
+                sqlx::query(
+                    "UPDATE agents
+                     SET user_id=?,shape=NULLIF(?,''),color=NULLIF(?,''),file_id=NULLIF(?,''),model_selection=NULLIF(?,''),
+                         revision=revision+1,updated_at=?
+                     WHERE node_id='embedded' AND agent_id=? AND pending=0 AND retired=0
+                       AND user_id IN ('', ?) AND revision=?",
+                )
+                .bind(user)
+                .bind(&value.shape)
+                .bind(&value.color)
+                .bind(&value.file_id)
+                .bind(&model)
+                .bind(now)
+                .bind(&agent_id)
+                .bind(user)
+                .bind(revision)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?
+            };
+            if result.rows_affected() != 1 {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Agent metadata changed; reload it before saving.",
+                ));
             }
         }
-        let row = sqlx::query("SELECT shape,color,file_id,model_selection,revision,created_at,updated_at FROM agents WHERE node_id='embedded' AND user_id=? AND agent_id=? AND pending=0 AND revision>0")
-            .bind(user)
-            .bind(&agent_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(database_error)?;
-        let value = row
-            .map(|row| -> TalosResult<_> {
-                let model_raw: Option<String> = row.get("model_selection");
-                Ok(AgentPresentation {
-                    shape: row.get::<Option<String>, _>("shape").unwrap_or_default(),
-                    color: row.get::<Option<String>, _>("color").unwrap_or_default(),
-                    file_id: row.get::<Option<String>, _>("file_id").unwrap_or_default(),
-                    model_selection: model_raw
-                        .as_deref()
-                        .map(decode::<Option<talos_types::ModelSelection>>)
-                        .transpose()?
-                        .flatten(),
-                    revision: row.get::<i64, _>("revision") as u64,
-                    created_at: row.get("created_at"),
-                    updated_at: row.get("updated_at"),
-                })
-            })
-            .transpose()?;
+        let row = sqlx::query(
+            "SELECT shape,color,file_id,model_selection,revision,created_at,updated_at
+             FROM agents
+             WHERE node_id='embedded' AND agent_id=? AND pending=0 AND retired=0
+               AND user_id IN ('', ?) AND revision>0",
+        )
+        .bind(&agent_id)
+        .bind(user)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        let value = row.as_ref().map(decode_presentation_row).transpose()?;
         if let Some(change) = change {
             if !value.as_ref().is_some_and(|v| {
                 v.revision > change.revision
@@ -156,6 +211,25 @@ impl WorkerExecutionStore {
         Ok(AgentPresentationResult { value })
     }
 }
+
+fn decode_presentation_row(row: &sqlx::sqlite::SqliteRow) -> TalosResult<AgentPresentation> {
+    let model_raw: Option<String> = row.get("model_selection");
+    Ok(AgentPresentation {
+        shape: row.get::<Option<String>, _>("shape").unwrap_or_default(),
+        color: row.get::<Option<String>, _>("color").unwrap_or_default(),
+        file_id: row.get::<Option<String>, _>("file_id").unwrap_or_default(),
+        model_selection: model_raw
+            .as_deref()
+            .filter(|raw| !raw.trim().is_empty())
+            .map(decode::<Option<talos_types::ModelSelection>>)
+            .transpose()?
+            .flatten(),
+        revision: row.get::<i64, _>("revision") as u64,
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    })
+}
+
 #[cfg(test)]
 #[path = "agent_tests.rs"]
 mod tests;

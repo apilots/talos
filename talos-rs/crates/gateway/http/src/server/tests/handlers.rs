@@ -826,7 +826,9 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         user_id: "other-user".into(),
         ..test_auth()
     };
-    let directory = tempfile::tempdir().unwrap().path().join("retained-project");
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("retained-project");
+    let remote_directory = temp.path().join("remote-retained-project");
     let projects = StorageProjectStore::in_memory().await.unwrap();
     let local = projects
         .create_project_on_node("local-project", &directory, &owner.user_id, "embedded")
@@ -839,7 +841,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
     let remote = projects
         .create_project_on_node(
             "remote-project",
-            &directory,
+            &remote_directory,
             &owner.user_id,
             "offline-worker",
         )

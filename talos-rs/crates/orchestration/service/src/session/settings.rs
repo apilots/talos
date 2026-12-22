@@ -1,6 +1,6 @@
 //! Transfer executable settings to the authorized Computer. The Server retains placement.
 use super::*;
-use agent_protocol::{SessionDisplay, SessionDisplayRequest, SessionSettings};
+use agent_protocol::SessionSettings;
 
 pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
     Ok(SessionSettings {
@@ -19,18 +19,7 @@ pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
     })
 }
 
-fn statistics(record: &SessionRecord) -> agent_protocol::SessionStatistics {
-    agent_protocol::SessionStatistics {
-        tokens: Some(record.usage.tokens.clone()),
-        context: record.usage.context.clone(),
-        message_count: record.message_count,
-        created_at: record.created_at,
-        last_activity: record.last_activity,
-    }
-}
 impl SessionService {
-    // Only the Worker can fill display fields. An unresolved route has no model
-    // selection and cannot be returned as SessionInfo.
     pub(super) fn routing_record(binding: talos_store::session::SessionBinding) -> SessionRecord {
         SessionRecord {
             id: binding.id,
@@ -65,83 +54,34 @@ impl SessionService {
 
     pub(crate) async fn save_initial_settings(
         &self,
-        record: &SessionRecord,
-        namespace: &str,
+        _record: &SessionRecord,
+        _namespace: &str,
     ) -> TalosResult<()> {
-        let worker = self
-            .worker_environment(&record.execution_node_id, &record.user_id)
-            .await?;
-        let request = SessionDisplayRequest {
-            session_id: record.id.clone(),
-            agent_id: record.agent_id.clone(),
-            settings: Some(settings(record)?),
-            initial_statistics: Some(statistics(record)),
-            ..Default::default()
-        };
-        let saved = worker
-            .session_display(
-                Self::environment_context(namespace, Some(record.workspace_id.clone())),
-                request.clone(),
-            )
-            .await?;
-        if saved.statistics.is_none() || saved.settings != request.settings {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::Conflict,
-                "Session settings already exist on this Computer.",
-            ));
-        }
         Ok(())
-    }
-
-    pub(super) async fn read_or_change_settings(
-        &self,
-        record: &SessionRecord,
-        pinned: Option<bool>,
-        expected: Option<SessionSettings>,
-    ) -> TalosResult<SessionDisplay> {
-        let worker = self
-            .worker_environment(&record.execution_node_id, &record.user_id)
-            .await?;
-        let namespace = self.workspace_user_id(record).await?;
-
-        let display = worker
-            .session_display(
-                Self::environment_context(&namespace, Some(record.workspace_id.clone())),
-                SessionDisplayRequest {
-                    session_id: record.id.clone(),
-                    agent_id: record.agent_id.clone(),
-                    pinned,
-                    settings: expected.as_ref().map(|_| settings(record)).transpose()?,
-                    expected_settings: expected,
-                    ..Default::default()
-                },
-            )
-            .await?;
-        if display.statistics.is_none()
-            || (record.conf.model_selection.is_some() && display.settings.is_none())
-        {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "Computer does not support Session settings.",
-            ));
-        }
-        Ok(display)
     }
 
     pub(crate) async fn resolve_settings(
         &self,
         record: SessionRecord,
     ) -> TalosResult<SessionRecord> {
-        let display = self.read_or_change_settings(&record, None, None).await?;
-        Self::apply_display(record, display)
+        self.session_store
+            .load_hydrated_session(&record.id)
+            .await?
+            .ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::SessionNotFound,
+                    "Session binding is unavailable.",
+                )
+            })
     }
 
     pub(crate) async fn resolve_read_only_settings(
         &self,
         record: SessionRecord,
     ) -> TalosResult<SessionRecord> {
-        let mut hydrated = match self.read_or_change_settings(&record, None, None).await {
-            Ok(display) => Self::apply_display(record, display)?,
+        let mut hydrated = match self.session_store.load_hydrated_session(&record.id).await {
+            Ok(Some(hydrated)) => hydrated,
+            Ok(None) => record,
             Err(error)
                 if matches!(
                     error.error_code(),
@@ -191,34 +131,5 @@ impl SessionService {
             provider: "legacy".to_string(),
             id: "read-only".to_string(),
         })
-    }
-
-    pub(super) fn apply_display(
-        mut record: SessionRecord,
-        display: SessionDisplay,
-    ) -> TalosResult<SessionRecord> {
-        if let Some(saved) = display.settings {
-            record.conf.model_selection = saved.model_selection;
-            record.conf.user_permission_mode = saved.permission_mode;
-            record.environment = saved.environment;
-            record.current_directory = saved.current_directory.map(PathBuf::from);
-        }
-        if let Some(stats) = display.statistics {
-            record.message_count = stats.message_count;
-            record.latest_turn_seq = stats.message_count / 2;
-            record.usage.tokens = stats.tokens.unwrap_or_default();
-            record.usage.context = stats.context;
-            if stats.created_at != 0 {
-                record.created_at = stats.created_at;
-            }
-            record.last_activity = if stats.last_activity == 0 {
-                record.created_at
-            } else {
-                stats.last_activity
-            };
-        }
-        record.title = display.title;
-        record.pinned = display.pinned;
-        Ok(record)
     }
 }

@@ -210,11 +210,10 @@ async fn local_file_catalog_tracks_execution_capability_without_losing_records()
         .await
         .unwrap();
     projects
-        .reserve_project("remote", "owner", "node")
+        .create_project("remote", "owner", "node", "Remote", Path::new("/remote"), 1)
         .await
         .unwrap();
-    projects.begin_retirement("remote").await.unwrap();
-    projects.delete_project("remote").await.unwrap();
+    projects.delete_project("remote", "owner").await.unwrap();
 
     configure_local_file_catalog(pool, true).await.unwrap();
     sqlx::raw_sql("INSERT INTO files(file_id,owner_user_id,storage_id,object_key,original_filename,status,metadata_json,created_at,updated_at) VALUES ('file','owner','local','object','name','uploading','{}',1,1);

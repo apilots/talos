@@ -57,6 +57,13 @@ async fn presentation_survives_reopen_and_stale_creation_cannot_overwrite_it() {
         .unwrap();
     assert_eq!(replayed.color, "blue");
     assert_eq!(replayed.revision, 2);
+    let row_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM agents WHERE node_id='embedded' AND agent_id='reviewer' AND pending=0",
+    )
+    .fetch_one(&reopened.pool)
+    .await
+    .unwrap();
+    assert_eq!(row_count, 1);
 }
 
 #[tokio::test]

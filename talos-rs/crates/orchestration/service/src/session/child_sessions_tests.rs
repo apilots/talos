@@ -34,6 +34,7 @@ async fn test_services() -> TestServices {
     let executor = Arc::new(RecordingAgentExecution::default());
     let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingAgentCoordinator);
     let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
         crate::test_support::with_environment(coordinator, config.clone()).await,
         RecordingProvider::new(executor),
         Arc::default(),

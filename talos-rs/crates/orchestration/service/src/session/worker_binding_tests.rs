@@ -120,10 +120,6 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let mut fork = record.clone();
     fork.id = "retained-namespace".into();
     service
-        .save_initial_settings(&fork, "anonymous")
-        .await
-        .unwrap();
-    service
         .session_store
         .insert_session_in_workspace(&fork, "anonymous")
         .await

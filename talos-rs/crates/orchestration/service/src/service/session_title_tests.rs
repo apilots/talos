@@ -45,7 +45,11 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             false,
         ),
     ] {
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
         let (service, store, journal) = test_application_with_worker_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
@@ -149,13 +153,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             outcome,
             agent_protocol::AgentSessionTitleOutcome::Failed { .. }
         ) {
-            let worker_storage = SqliteStorage::new(
-                crate::test_worker::worker_database_path(&journal)
-                    .to_str()
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+            let worker_storage = storage.clone();
             worker_storage
                 .execute(
                     "CREATE TRIGGER reject_warning BEFORE INSERT ON timeline

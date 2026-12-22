@@ -624,7 +624,11 @@ async fn create_session_rejects_missing_or_cross_user_project_bindings() {
 
 async fn session_with_usage(
     config: talos_types::TalosConfig,
-) -> (super::SessionService, SessionRecord) {
+) -> (
+    super::SessionService,
+    SessionRecord,
+    Arc<talos_storage::SqliteStorage>,
+) {
     let mut record = test_session_record("with-usage");
     record.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
         provider: config.llm.provider.clone(),
@@ -635,11 +639,10 @@ async fn session_with_usage(
     record.latest_turn_seq = 1;
     record.usage.tokens.total_tokens = 40;
     record.usage.context = ContextUsage::new(20, 100, 80, 1);
-    let service = isolated_session_service(config).await;
-    service
-        .save_initial_settings(&record, &record.user_id)
-        .await
-        .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let service = crate::test_support::session_service(sessions, projects, config).await;
     service
         .session_store
         .insert_session_record(&record)
@@ -647,7 +650,7 @@ async fn session_with_usage(
         .unwrap();
     let session = service.load_record(&record.id).await.unwrap().unwrap();
     assert_eq!(session.usage, record.usage);
-    (service, session)
+    (service, session, storage)
 }
 
 #[tokio::test]
@@ -657,8 +660,9 @@ async fn model_selection_change_preserves_usage() {
     use crate::test_support::recording_provider::{
         RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
     };
-    let (mut service, session) = session_with_usage(config.clone()).await;
+    let (mut service, session, storage) = session_with_usage(config.clone()).await;
     let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
         Arc::new(RecordingAgentCoordinator),
         RecordingProvider::new(Arc::new(RecordingAgentExecution::default())),
         Default::default(),
@@ -678,10 +682,6 @@ async fn model_selection_change_preserves_usage() {
     )));
     service.coordinator =
         crate::test_support::with_worker_environment(coordinator, Arc::new(environment));
-    service
-        .save_initial_settings(&session, &session.user_id)
-        .await
-        .unwrap();
     service
         .patch_session(
             session.clone(),
@@ -772,6 +772,195 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
     assert_eq!(context.session.workspace.user_id, workspace.user_id);
     assert!(context.session.workspace.root.as_os_str().is_empty());
     assert_eq!(context.working_directory, None);
+}
+
+#[tokio::test]
+async fn list_sessions_and_load_record_hydrate_unified_columns_without_worker_rpc() {
+    use talos_storage::Storage;
+    use talos_store::session::SessionPageCursor;
+
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let service = super::SessionService::new(
+        sessions.clone(),
+        projects,
+        Arc::new(crate::test_support::NoopAgentCoordinator),
+    );
+    let model = ModelSelection::without_reasoning(ModelRef {
+        provider: "anthropic".to_string(),
+        id: "global-model".to_string(),
+    });
+    let mut first = test_session_record("s-first");
+    first.conf.model_selection = Some(model.clone());
+    first.title = talos_types::DEFAULT_SESSION_TITLE.to_string();
+    first.created_at = 100;
+    first.last_activity = 100;
+    let mut second = test_session_record("s-second");
+    second.conf.model_selection = Some(model.clone());
+    second.title = "Custom Title".to_string();
+    second.pinned = true;
+    second.created_at = 200;
+    second.last_activity = 200;
+
+    sessions.insert_session_record(&first).await.unwrap();
+    sessions.insert_session_record(&second).await.unwrap();
+
+    // Seed active turn, title result, and finished execution turn directly in unified SQLite.
+    storage
+        .execute(
+            "UPDATE sessions SET active_turn_id = 'turn-live',
+                binding_json = json_object('session_id', 's-first', 'agent_id', agent_id,
+                    'workspace', json_object('workspace_id', workspace_id, 'user_id', user_id, 'root', ''),
+                    '_execution_scope', json_object('tree_identity', json_object('type', 'primary'), 'last_activity', 300),
+                    '_cleared_context', json_object('tree_identity', json_object('type', 'primary'), 'project_id', NULL, 'working_directory', NULL, 'environment', NULL, 'model_selection', NULL, 'permission_mode', NULL))
+             WHERE session_key = 's-first'",
+            &[],
+        )
+        .await
+        .unwrap();
+    storage
+        .execute(
+            "INSERT INTO session_title_results(session_id, generation, turn_id, result_json)
+             VALUES('s-first', 0, 'turn-1', '{\"outcome\":{\"type\":\"generated\",\"title\":\"Generated Title\"}}')",
+            &[],
+        )
+        .await
+        .unwrap();
+    storage
+        .execute(
+            "INSERT INTO execution_events(session_id, generation, turn_id, sequence, event_kind, message_id, message_role)
+             VALUES('s-first', 0, 'turn-1', 1, 'messageCompleted', 'msg-1', 'user')",
+            &[],
+        )
+        .await
+        .unwrap();
+    let settlement = serde_json::to_string(&agent_protocol::AgentExecutionSettlement::Finished {
+        missing_registration: None,
+        memory_usage: vec![],
+        metrics: talos_agent_api::AgentRunMetrics {
+            model_rounds: 1,
+            usage: talos_types::TokenUsage {
+                input_tokens: 10,
+                output_tokens: 5,
+                total_tokens: 15,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    storage
+        .execute(
+            "INSERT INTO execution_events(session_id, generation, turn_id, sequence, event_kind, settlement_json)
+             VALUES('s-first', 0, 'turn-1', 2, 'turnCompleted', ?)",
+            &[&settlement],
+        )
+        .await
+        .unwrap();
+
+    let entries = service
+        .list_sessions(SessionQuery::default(), false)
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].session.id, "s-first");
+    assert_eq!(entries[0].session.title, "Generated Title");
+    assert_eq!(entries[0].session.last_activity, 300_000);
+    assert_eq!(entries[0].session.message_count, 2);
+    assert_eq!(entries[0].session.usage.tokens.total_tokens, 15);
+    assert!(entries[0].has_active_turn);
+    assert_eq!(entries[1].session.id, "s-second");
+    assert_eq!(entries[1].session.title, "Custom Title");
+    assert!(entries[1].session.pinned);
+    assert!(!entries[1].has_active_turn);
+
+    let paged = service
+        .list_sessions(
+            SessionQuery {
+                after: Some(SessionPageCursor {
+                    timestamp: 300_000,
+                    session_id: "s-first".to_string(),
+                }),
+                limit: Some(1),
+                ..Default::default()
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(paged.len(), 1);
+    assert_eq!(paged[0].session.id, "s-second");
+
+    let loaded = service.load_record("s-first").await.unwrap().unwrap();
+    assert_eq!(loaded.title, "Generated Title");
+    assert_eq!(loaded.message_count, 2);
+
+    let pinned = service
+        .patch_session(
+            loaded.clone(),
+            SessionPatch {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pinned.pinned);
+    assert!(
+        service
+            .load_record("s-first")
+            .await
+            .unwrap()
+            .unwrap()
+            .pinned
+    );
+
+    let updated = service
+        .patch_session(
+            pinned.clone(),
+            SessionPatch {
+                conf: Some(SessionConf {
+                    user_permission_mode: Some(UserPermissionMode::AskForApproval),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        updated.conf.user_permission_mode,
+        Some(UserPermissionMode::AskForApproval)
+    );
+    let binding_rows = storage
+        .query(
+            "SELECT json_extract(binding_json, '$._cleared_context.permission_mode') AS mode FROM sessions WHERE session_key = 's-first'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        binding_rows[0].get_string("mode").as_deref(),
+        Some("askForApproval")
+    );
+
+    let conflict = service
+        .patch_session(
+            pinned,
+            SessionPatch {
+                conf: Some(SessionConf {
+                    user_permission_mode: Some(UserPermissionMode::FullAccess),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
 }
 
 #[path = "execution_boundary_tests.rs"]

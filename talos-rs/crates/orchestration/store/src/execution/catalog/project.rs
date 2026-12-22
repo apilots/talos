@@ -62,7 +62,15 @@ impl WorkerExecutionStore {
             }
         })?;
         let saved = Self::read_project_on(db, user, &project.project_id).await?;
-        if saved.directory != project.directory {
+        let canonical_match = saved.directory == project.directory
+            || matches!(
+                (
+                    std::fs::canonicalize(&saved.directory),
+                    std::fs::canonicalize(&project.directory),
+                ),
+                (Ok(left), Ok(right)) if left == right
+            );
+        if !canonical_match {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Project directory does not match its original binding.",
@@ -122,7 +130,7 @@ impl WorkerExecutionStore {
         Self::read_project_on(&mut db, user, id).await
     }
 
-    pub(crate) async fn read_project_on(
+    async fn read_project_on(
         db: &mut sqlx::SqliteConnection,
         user: &str,
         id: &str,

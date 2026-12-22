@@ -150,41 +150,36 @@ impl WorkerExecutionStore {
     }
 
     async fn profile_counts(&self, user: &str) -> TalosResult<(u64, u64, u64)> {
-        let bindings: Vec<(String, String, i64)> = sqlx::query_as(
-            "SELECT s.session_key,s.agent_id,s.generation FROM sessions s
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+            "SELECT s.initial_statistics,
+                (SELECT COUNT(*) FROM execution_events e
+                 WHERE e.session_id=s.session_key AND e.generation=s.generation
+                   AND e.event_kind='turnCompleted'
+                   AND json_extract(e.settlement_json,'$.type')='finished'
+                   AND EXISTS(SELECT 1 FROM execution_events u
+                              WHERE u.session_id=e.session_id AND u.generation=e.generation
+                                AND u.turn_id=e.turn_id AND u.event_kind='messageCompleted'
+                                AND u.message_role='user' AND u.event_offset<e.event_offset))
+             FROM sessions s
              WHERE COALESCE(s.workspace_user_id,s.user_id)=?
                AND (s.settings IS NOT NULL OR s.initial_statistics IS NOT NULL
                     OR s.registered=1 OR NULLIF(s.title,'') IS NOT NULL OR s.pinned<>0)
                AND (s.binding_json IS NULL OR (s.retired=0
                  AND json_extract(s.binding_json,'$.workspace.user_id')=?
-                 AND json_extract(s.binding_json,'$._execution_scope.tree_identity.type')='primary'))"
-        ).bind(user).bind(user).fetch_all(&self.pool).await.map_err(database_error)?;
-        let session_count = bindings.len() as u64;
-        let page = self
-            .list_session_displays(
-                user,
-                agent_protocol::SessionDisplayQuery {
-                    bindings: bindings
-                        .into_iter()
-                        .map(
-                            |(session_id, agent_id, _generation)| agent_protocol::SessionListKey {
-                                session_id,
-                                agent_id,
-                                baseline: 0,
-                            },
-                        )
-                        .collect(),
-                    limit: u64::MAX,
-                    ..Default::default()
-                },
-            )
-            .await?;
-        let message_count = page
-            .rows
-            .into_iter()
-            .filter_map(|row| row.display.and_then(|display| display.statistics))
-            .map(|statistics| statistics.message_count)
-            .sum();
+                 AND json_extract(s.binding_json,'$._execution_scope.tree_identity.type')='primary'))",
+        )
+        .bind(user)
+        .bind(user)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
+        let session_count = rows.len() as u64;
+        let mut message_count = 0u64;
+        for (initial, user_turns) in rows {
+            let initial_count = super::catalog::initial_statistics(initial)?.message_count;
+            let live_count = (user_turns.max(0) as u64).saturating_mul(2);
+            message_count = message_count.saturating_add(initial_count.saturating_add(live_count));
+        }
         let project_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM projects WHERE user_id=? AND directory IS NOT NULL",
         )

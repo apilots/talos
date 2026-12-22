@@ -21,19 +21,6 @@ pub(crate) type WorkerHandle =
     std::sync::OnceLock<crate::agent::automation::test_support::AutomationWorker>;
 pub(crate) type WorkerSlot = Arc<WorkerHandle>;
 
-fn worker_paths() -> &'static Mutex<std::collections::HashMap<usize, std::path::PathBuf>> {
-    static PATHS: std::sync::OnceLock<Mutex<std::collections::HashMap<usize, std::path::PathBuf>>> =
-        std::sync::OnceLock::new();
-    PATHS.get_or_init(Default::default)
-}
-
-/// Locate the durable test database for fault injection.
-pub(crate) fn worker_database_path(
-    store: &Arc<talos_store::WorkerExecutionStore>,
-) -> std::path::PathBuf {
-    worker_paths().lock().unwrap()[&(Arc::as_ptr(store) as usize)].clone()
-}
-
 struct DurableCoordinator<P: talos_agent::AgentProvider> {
     worker: WorkerSlot,
     delegate: Arc<dyn AgentCoordinator>,
@@ -44,14 +31,6 @@ struct DurableCoordinator<P: talos_agent::AgentProvider> {
     queue: SessionMessageQueueService,
     config: talos_config::Config,
     admission_fault: Arc<Mutex<AdmissionFault>>,
-}
-impl<P: talos_agent::AgentProvider> Drop for DurableCoordinator<P> {
-    fn drop(&mut self) {
-        worker_paths()
-            .lock()
-            .unwrap()
-            .remove(&(Arc::as_ptr(&self.store) as usize));
-    }
 }
 impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
     fn harness(&self, agent_id: &str) -> Arc<dyn AgentHarness> {
@@ -261,6 +240,7 @@ impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
     }
 }
 pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::AgentProvider>(
+    pool: sqlx::SqlitePool,
     coordinator: Arc<dyn AgentCoordinator>,
     provider: P,
     admission_fault: Arc<Mutex<AdmissionFault>>,
@@ -272,15 +252,10 @@ pub(crate) async fn durable_with_provider_and_fault_and_queue<P: talos_agent::Ag
     Arc<talos_store::WorkerExecutionStore>,
 ) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        talos_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
-    worker_paths().lock().unwrap().insert(
-        Arc::as_ptr(&store) as usize,
-        directory.path().join("worker.sqlite"),
-    );
+    let store = Arc::new(talos_store::test_fixtures::store_from_pool(
+        &directory.path().join("talos.db"),
+        pool,
+    ));
     (
         Arc::new(DurableCoordinator {
             worker,

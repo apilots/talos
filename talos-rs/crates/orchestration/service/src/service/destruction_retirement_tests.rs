@@ -322,7 +322,7 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
         .await
         .unwrap();
 
-    sqlx::query("CREATE TRIGGER reject_changed_delete BEFORE DELETE ON sessions WHEN OLD.session_key='changed-destruction' BEGIN SELECT RAISE(FAIL,'delete-product-unavailable'); END")
+    sqlx::query("CREATE TRIGGER reject_changed_delete BEFORE UPDATE OF registered ON sessions WHEN OLD.session_key='changed-destruction' AND NEW.registered=0 BEGIN SELECT RAISE(FAIL,'delete-product-unavailable'); END")
         .execute(fixture.storage.pool()).await.unwrap();
     fixture
         .service

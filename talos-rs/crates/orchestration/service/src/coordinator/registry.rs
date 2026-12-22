@@ -57,10 +57,6 @@ impl WorkerRegistry {
         Ok(())
     }
 
-    pub(crate) async fn unregister_node(&self, node_id: &str) {
-        self.workers.write().await.remove(node_id);
-    }
-
     pub(crate) async fn update_deployments(
         &self,
         node_id: &str,

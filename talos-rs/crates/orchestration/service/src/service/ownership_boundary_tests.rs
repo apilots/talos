@@ -205,6 +205,17 @@ async fn permanently_removed_cloud_worker_blocks_detail_reads_but_permits_cleanu
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ServiceUnavailable));
     assert!(service
+        .patch_project(
+            &Actor::regular("other"),
+            "removed-project",
+            talos_types::ProjectPatch {
+                name: Some("Hijacked".into()),
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(service
         .delete_project(&Actor::regular("other"), "removed-project")
         .await
         .is_err());

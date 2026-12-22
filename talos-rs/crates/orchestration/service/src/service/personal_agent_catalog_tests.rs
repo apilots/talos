@@ -485,7 +485,7 @@ async fn regular_user_can_manage_agents_on_managed_embedded_server() {
     service.nodes = crate::ProductNodeAccess::local(node_store, Default::default());
     service = service
         .with_node_type(NodeType::Managed)
-        .with_agent_management(Arc::new(StorageAgentMetadataStore::new(storage)));
+        .with_agent_management(Arc::new(StorageAgentMetadataStore::new(storage.clone())));
 
     let user = Actor::regular("user-1").with_access_token("user-1");
     let target = AgentRef {
@@ -559,6 +559,13 @@ async fn regular_user_can_manage_agents_on_managed_embedded_server() {
         .await
         .unwrap();
     assert_eq!(updated.summary.name, "Helper Updated");
+    let row_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM agents WHERE node_id='embedded' AND agent_id='helper' AND pending=0",
+    )
+    .fetch_one(storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(row_count, 1);
 
     // Unauthenticated actors remain rejected.
     let unauthenticated = Actor::regular("");

@@ -1,4 +1,4 @@
-//! Resolve authorized bindings against the current Worker inventory.
+//! Resolve authorized bindings, metadata, and activity against the current Worker definitions.
 use super::TalosService;
 use crate::Actor;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -82,11 +82,14 @@ impl TalosService {
             local_alias: alias.clone().filter(|id| id != "embedded"),
         };
         let mut nodes = std::collections::BTreeMap::new();
-        for (id, binding) in store.query_catalog(params).await? {
+        for record in store
+            .list_agent_catalog_with_activity(params, &actor.user_id)
+            .await?
+        {
             nodes
-                .entry(id)
+                .entry(record.node_id.clone())
                 .or_insert_with(std::collections::HashMap::new)
-                .insert(binding.agent_id.clone(), binding);
+                .insert(record.binding.agent_id.clone(), record);
         }
         let available = self.nodes.available_node_ids().await;
         if nodes
@@ -100,7 +103,7 @@ impl TalosService {
         }
         let query = request.query.unwrap_or_default().to_ascii_lowercase();
         let mut rows = Vec::new();
-        for (id, mut bindings) in nodes {
+        for (id, mut records) in nodes {
             let environment = self
                 .access
                 .coordinator()
@@ -109,52 +112,50 @@ impl TalosService {
             // Routing uses the internal binding. The merge and its cursor use the
             // same Computer ID that clients receive in each Agent reference.
             let public_id = public_node_id(&id, alias.as_deref());
-            let page = environment
-                .list_agent_catalog(
-                    crate::access::worker_environment_context(actor),
-                    agent_protocol::CatalogQuery {
-                        bindings: bindings.values().cloned().collect(),
-                        search: query.clone(),
-                        limit: limit + 1,
-                        after_activity: after.as_ref().map(|c| c.last_activity),
-                        after_agent: after
-                            .as_ref()
-                            .map(|c| c.agent_id.clone())
-                            .unwrap_or_default(),
-                        node_order: after
-                            .as_ref()
-                            .map_or(0, |c| public_id.cmp(&c.node_id) as i32),
-                    },
-                )
-                .await?;
-            for entry in page.entries {
-                let definition = entry
-                    .definition
-                    .ok_or_else(TalosError::authorization_denied)?;
-                let binding = bindings
-                    .remove(&definition.agent_id)
-                    .filter(|b| {
-                        !definition.system
-                            && b.conversation_session_id == definition.conversation_session_id
-                    })
-                    .ok_or_else(TalosError::authorization_denied)?;
+            let definitions = environment
+                .list_agent_definitions(crate::access::worker_environment_context(actor))
+                .await?
+                .data;
+            for definition in definitions {
+                if definition.system || !definition.name.to_ascii_lowercase().contains(&query) {
+                    continue;
+                }
+                let Some(record) = records.remove(&definition.agent_id) else {
+                    continue;
+                };
+                if definition.conversation_session_id != record.binding.conversation_session_id {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Agent binding changed during catalog read.",
+                    ));
+                }
+                let order = record.activity.unwrap_or(record.binding.created_at);
+                if let Some(cursor) = &after {
+                    let node_order = public_id.cmp(&cursor.node_id);
+                    if order > cursor.last_activity
+                        || (order == cursor.last_activity
+                            && (node_order.is_lt()
+                                || (node_order.is_eq() && definition.agent_id <= cursor.agent_id)))
+                    {
+                        continue;
+                    }
+                }
                 let agent_ref = AgentRef {
                     node_id: public_id.to_owned(),
-                    agent_id: definition.agent_id.clone(),
+                    agent_id: definition.agent_id,
                 };
-                let order = entry.activity.unwrap_or(binding.created_at);
-                let activity = entry.activity.map(|ms| AgentActivity {
+                let activity = record.activity.map(|ms| AgentActivity {
                     last_activity_at: (ms / 1000) as i64,
                 });
-                let metadata = entry
+                let metadata = record
                     .presentation
-                    .map(|v| Self::decode_presentation(&agent_ref, v))
+                    .map(|value| Self::decode_presentation(&agent_ref, value))
                     .transpose()?;
                 rows.push((
                     order,
                     AgentSummary {
                         activity,
-                        conversation_session_id: binding.conversation_session_id,
+                        conversation_session_id: record.binding.conversation_session_id,
                         agent_ref,
                         name: definition.name,
                         enabled: definition.enabled,

@@ -39,6 +39,23 @@ pub trait SessionStore: Send + Sync {
 
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionBinding>>;
 
+    async fn load_hydrated_session(&self, session_id: &str) -> TalosResult<Option<SessionRecord>>;
+
+    async fn list_hydrated_sessions(
+        &self,
+        query: &SessionQuery,
+    ) -> TalosResult<Vec<(SessionRecord, bool)>>;
+
+    async fn set_session_pinned(&self, session_id: &str, pinned: bool) -> TalosResult<bool>;
+
+    async fn update_session_settings(
+        &self,
+        session_id: &str,
+        expected: &agent_protocol::SessionSettings,
+        settings: &agent_protocol::SessionSettings,
+        pinned: Option<bool>,
+    ) -> TalosResult<Option<bool>>;
+
     /// Identify a Personal Agent conversation from durable observations, including retired Agents.
     async fn is_personal_agent_conversation(&self, _record: &SessionRecord) -> TalosResult<bool> {
         Ok(false)
@@ -104,6 +121,13 @@ impl DatabaseSessionStore {
                 "workspace_user_id",
                 (workspace_owner != record.user_id).then(|| workspace_owner.to_owned()),
             )
+            .str("title", record::persisted_title(&record.title))
+            .num("pinned", i64::from(record.pinned))
+            .str("settings", record::encode_session_settings(record)?)
+            .str(
+                "initial_statistics",
+                record::encode_initial_statistics(record)?,
+            )
             .num("registered", 1);
         Ok(row)
     }
@@ -133,7 +157,7 @@ impl SessionStore for DatabaseSessionStore {
     async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
         self.storage
             .exists(
-                "SELECT 1 FROM agents WHERE pending=0 AND user_id='' AND node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
+                "SELECT 1 FROM agents WHERE pending=0 AND node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
                 &[&record.execution_node_id, &record.agent_id, &record.id],
             )
             .await
@@ -283,6 +307,134 @@ impl SessionStore for DatabaseSessionStore {
         row.as_ref().map(Self::parse_session_record).transpose()
     }
 
+    async fn load_hydrated_session(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
+        let row = self.fetch_hydrated_session_row(session_id).await?;
+        row.as_ref()
+            .map(Self::parse_hydrated_session)
+            .transpose()
+            .map(|entry| entry.map(|(record, _, _)| record))
+    }
+
+    async fn list_hydrated_sessions(
+        &self,
+        query: &SessionQuery,
+    ) -> TalosResult<Vec<(SessionRecord, bool)>> {
+        let mut filter_query = query.clone();
+        filter_query.limit = None;
+        filter_query.offset = None;
+        filter_query.after = None;
+        let mut sql = format!("SELECT {} FROM sessions", record::HYDRATED_SESSION_SELECT);
+        let mut params = Vec::new();
+        append_session_filters(&filter_query, &mut sql, &mut params);
+        sql.push_str(" AND sessions.retired = 0");
+
+        let params_ref = params.iter().map(String::as_str).collect::<Vec<_>>();
+        let rows = self.storage.query(&sql, &params_ref).await?;
+        let mut records = Vec::with_capacity(rows.len());
+        for row in rows {
+            let (record, has_active_turn, _) = Self::parse_hydrated_session(&row)?;
+            if query
+                .provider
+                .as_ref()
+                .is_some_and(|value| record.source_provider.as_str() != value)
+            {
+                continue;
+            }
+            if let Some(after) = &query.after {
+                if !(record.last_activity < after.timestamp
+                    || (record.last_activity == after.timestamp && record.id > after.session_id))
+                {
+                    continue;
+                }
+            }
+            records.push((record, has_active_turn));
+        }
+        records.sort_unstable_by(|(a, _), (b, _)| {
+            b.last_activity
+                .cmp(&a.last_activity)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let offset = query.offset.unwrap_or_default();
+        let limit = query.limit.unwrap_or(usize::MAX);
+        Ok(records.into_iter().skip(offset).take(limit).collect())
+    }
+
+    async fn set_session_pinned(&self, session_id: &str, pinned: bool) -> TalosResult<bool> {
+        let mut transaction = self.storage.begin_transaction().await?;
+        let pinned_num = i64::from(pinned).to_string();
+        let affected = transaction
+            .execute(
+                "UPDATE sessions SET pinned = ? WHERE session_key = ? AND registered = 1 AND retired = 0",
+                &[&pinned_num, session_id],
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(affected > 0)
+    }
+
+    async fn update_session_settings(
+        &self,
+        session_id: &str,
+        expected: &agent_protocol::SessionSettings,
+        settings: &agent_protocol::SessionSettings,
+        pinned: Option<bool>,
+    ) -> TalosResult<Option<bool>> {
+        let mut transaction = self.storage.begin_transaction().await?;
+        let rows = transaction
+            .query(
+                "SELECT settings, pinned, binding_json FROM sessions WHERE session_key = ? AND registered = 1 AND retired = 0",
+                &[session_id],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            transaction.rollback().await?;
+            return Ok(None);
+        };
+        let stored_settings: Option<agent_protocol::SessionSettings> = row
+            .get_string("settings")
+            .as_deref()
+            .map(|raw| crate::sqlite_helpers::decode_json(raw, "Session settings"))
+            .transpose()?;
+        let current_pinned = row.get_i64("pinned").unwrap_or_default() != 0;
+        let next_pinned = pinned.unwrap_or(current_pinned);
+        let settings_changed = stored_settings.as_ref() != Some(settings);
+        if settings_changed && stored_settings.as_ref() != Some(expected) {
+            transaction.rollback().await?;
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "Session settings changed.",
+            ));
+        }
+        let encoded_settings = crate::sqlite_helpers::encode_json(settings, "Session settings")?;
+        let updated_binding = if settings_changed {
+            row.get_string("binding_json")
+                .as_deref()
+                .map(|raw| update_cleared_context_binding(raw, settings))
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
+        let pinned_num = i64::from(next_pinned).to_string();
+        if let Some(binding_json) = updated_binding {
+            transaction
+                .execute(
+                    "UPDATE sessions SET settings = ?, pinned = ?, binding_json = ? WHERE session_key = ? AND registered = 1 AND retired = 0",
+                    &[&encoded_settings, &pinned_num, &binding_json, session_id],
+                )
+                .await?;
+        } else if settings_changed || pinned.is_some() {
+            transaction
+                .execute(
+                    "UPDATE sessions SET settings = ?, pinned = ? WHERE session_key = ? AND registered = 1 AND retired = 0",
+                    &[&encoded_settings, &pinned_num, session_id],
+                )
+                .await?;
+        }
+        transaction.commit().await?;
+        Ok(Some(next_pinned))
+    }
+
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionBinding>> {
         Ok(self
             .list_session_bindings(query)
@@ -357,36 +509,70 @@ impl SessionStore for DatabaseSessionStore {
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        let affected = transaction
+        let retired = transaction
             .execute(
-                "DELETE FROM sessions WHERE session_key = ? AND registered = 1",
+                "UPDATE sessions
+                 SET registered = 0, title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
+                 WHERE session_key = ? AND registered = 1 AND binding_json IS NOT NULL",
+                &[session_id],
+            )
+            .await?;
+        let deleted = transaction
+            .execute(
+                "DELETE FROM sessions WHERE session_key = ? AND registered = 1 AND binding_json IS NULL",
                 &[session_id],
             )
             .await?;
         transaction.commit().await?;
-        Ok(affected > 0)
+        Ok(retired + deleted > 0)
     }
 
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        let query = "DELETE FROM sessions WHERE session_key = ?1 AND registered = 1
-            AND NOT EXISTS (SELECT 1 FROM sessions AS child
-                            WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)";
-        let affected = transaction.execute(query, &[session_id]).await?;
+        let retired = transaction
+            .execute(
+                "UPDATE sessions
+                 SET registered = 0, title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
+                 WHERE session_key = ?1 AND registered = 1 AND binding_json IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM sessions AS child
+                                   WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)",
+                &[session_id],
+            )
+            .await?;
+        let deleted = transaction
+            .execute(
+                "DELETE FROM sessions
+                 WHERE session_key = ?1 AND registered = 1 AND binding_json IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM sessions AS child
+                                   WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)",
+                &[session_id],
+            )
+            .await?;
         transaction.commit().await?;
-        Ok(affected > 0)
+        Ok(retired + deleted > 0)
     }
 
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
         let mut transaction = self.storage.begin_transaction().await?;
-        let affected = transaction
+        let retired = transaction
             .execute(
-                "DELETE FROM sessions WHERE registered = 1 AND (session_key = ? OR tree_root_session_id = ?)",
+                "UPDATE sessions
+                 SET registered = 0, title = '', pinned = 0, settings = NULL, initial_statistics = NULL, project_id = NULL
+                 WHERE registered = 1 AND binding_json IS NOT NULL
+                   AND (session_key = ? OR tree_root_session_id = ?)",
+                &[tree_root_session_id, tree_root_session_id],
+            )
+            .await?;
+        let deleted = transaction
+            .execute(
+                "DELETE FROM sessions
+                 WHERE registered = 1 AND binding_json IS NULL
+                   AND (session_key = ? OR tree_root_session_id = ?)",
                 &[tree_root_session_id, tree_root_session_id],
             )
             .await?;
         transaction.commit().await?;
-        Ok(affected > 0)
+        Ok(retired + deleted > 0)
     }
 }
 
@@ -402,10 +588,52 @@ const SESSION_UPSERT_SUFFIX: &str = " ON CONFLICT(session_key) DO UPDATE SET
     workspace_id = excluded.workspace_id,
     project_id = excluded.project_id,
     workspace_user_id = excluded.workspace_user_id,
+    title = COALESCE(NULLIF(sessions.title, ''), NULLIF(excluded.title, ''), ''),
+    pinned = CASE WHEN sessions.pinned <> 0 THEN sessions.pinned ELSE excluded.pinned END,
+    settings = COALESCE(sessions.settings, excluded.settings),
+    initial_statistics = COALESCE(sessions.initial_statistics, excluded.initial_statistics),
     registered = 1
     WHERE sessions.registered = 0
+      AND sessions.retired = 0
       AND COALESCE(sessions.workspace_user_id, sessions.user_id) = COALESCE(excluded.workspace_user_id, excluded.user_id)
       AND sessions.agent_id = excluded.agent_id";
+
+fn update_cleared_context_binding(
+    raw: &str,
+    settings: &agent_protocol::SessionSettings,
+) -> TalosResult<Option<String>> {
+    let mut value: serde_json::Value =
+        crate::sqlite_helpers::decode_json(raw, "Worker execution session binding")?;
+    let Some(cleared) = value
+        .get_mut("_cleared_context")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return Ok(None);
+    };
+    cleared.insert(
+        "working_directory".to_string(),
+        serde_json::to_value(&settings.current_directory)
+            .map_err(|e| TalosError::internal_with_source("Encode Session directory.", e))?,
+    );
+    cleared.insert(
+        "model_selection".to_string(),
+        serde_json::to_value(&settings.model_selection)
+            .map_err(|e| TalosError::internal_with_source("Encode Session model selection.", e))?,
+    );
+    cleared.insert(
+        "permission_mode".to_string(),
+        serde_json::to_value(settings.permission_mode)
+            .map_err(|e| TalosError::internal_with_source("Encode Session permission mode.", e))?,
+    );
+    cleared.insert(
+        "environment".to_string(),
+        serde_json::to_value(&settings.environment)
+            .map_err(|e| TalosError::internal_with_source("Encode Session environment.", e))?,
+    );
+    serde_json::to_string(&value).map(Some).map_err(|e| {
+        TalosError::internal_with_source("Encode Worker execution session binding.", e)
+    })
+}
 
 fn append_session_filters(query: &SessionQuery, sql: &mut String, params: &mut Vec<String>) {
     let mut clauses = vec!["registered = 1"];

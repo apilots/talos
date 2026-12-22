@@ -124,8 +124,8 @@ impl ApplicationHost {
         Ok(runner.node_id)
     }
 
-    /// The central Server's first administrator claims its Worker. Later logins
-    /// must preserve that personal owner and must not interrupt its registration.
+    /// The first signed-in user claims an unowned local Worker. Later logins
+    /// must preserve that owner and must not interrupt its registration.
     async fn can_enroll_local_worker(&self, actor: &RequestIdentity) -> TalosResult<bool> {
         if self.worker.is_none() {
             return Ok(false);
@@ -141,7 +141,7 @@ impl ApplicationHost {
         }
         let store = YamlConfigStore::new(self.config.source_path());
         let Some(runner) = store.load_agent_node()?.runner else {
-            return Ok(actor.role == talos_auth::UserRole::Admin);
+            return Ok(true);
         };
         let node = match self
             .service

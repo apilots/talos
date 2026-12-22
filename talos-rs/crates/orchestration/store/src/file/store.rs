@@ -156,6 +156,29 @@ pub(crate) async fn project_file_count(
     u64::try_from(count).map_err(|_| TalosError::internal("project file count is negative"))
 }
 
+async fn ensure_project_exists_for_owner(
+    db: &mut sqlx::SqliteConnection,
+    owner_user_id: &str,
+    project_id: &str,
+) -> TalosResult<()> {
+    let exists = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM projects WHERE project_id = ? AND user_id = ? AND state = 'active' AND directory IS NOT NULL LIMIT 1",
+    )
+    .bind(project_id)
+    .bind(owner_user_id)
+    .fetch_optional(db)
+    .await
+    .map_err(storage_error("verify project binding"))?
+    .is_some();
+    if !exists {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::ResourceNotFound,
+            "Project not found.",
+        ));
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl FileStore for DatabaseFileStore {
     async fn create_file(&self, record: FileRecord) -> TalosResult<()> {
@@ -164,12 +187,7 @@ impl FileStore for DatabaseFileStore {
         self.storage
             .with_write_tx(async |transaction| {
                 if let Some(id) = &record.project_id {
-                    crate::WorkerExecutionStore::read_project_on(
-                        transaction,
-                        &record.owner_user_id,
-                        id,
-                    )
-                    .await?;
+                    ensure_project_exists_for_owner(transaction, &record.owner_user_id, id).await?;
                 }
                 sqlx::query(
                     "INSERT INTO files (
@@ -241,8 +259,7 @@ impl FileStore for DatabaseFileStore {
                 .acquire()
                 .await
                 .map_err(storage_error("open file catalog"))?;
-            crate::WorkerExecutionStore::read_project_on(&mut db, &query.owner_user_id, project_id)
-                .await?;
+            ensure_project_exists_for_owner(&mut db, &query.owner_user_id, project_id).await?;
         }
         let mut builder = QueryBuilder::<Sqlite>::new(format!(
             "SELECT {FILE_COLUMNS} FROM files WHERE storage_id IS NOT NULL AND owner_user_id = "

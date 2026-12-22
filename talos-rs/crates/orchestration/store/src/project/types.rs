@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use talos_types::ProjectStatus;
 
+/// Unified persisted project metadata and execution node binding.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ProjectRecord {
     pub execution_node_id: String,

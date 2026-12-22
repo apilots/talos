@@ -439,7 +439,11 @@ async fn test_application_with_environment(
     config: TalosConfig,
     environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
 ) -> (TalosService, Arc<DatabaseSessionStore>) {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
     test_application_with_storage(agent_execution, coordinator, config, environment, storage).await
 }
 
@@ -488,7 +492,11 @@ async fn test_application_with_worker(
     Arc<DatabaseSessionStore>,
     Arc<talos_store::WorkerExecutionStore>,
 ) {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
     test_application_with_worker_storage(agent_execution, coordinator, config, None, storage, None)
         .await
 }
@@ -511,7 +519,7 @@ async fn test_application_with_worker_storage(
         Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
         Default::default(),
     );
-    let project_store = Arc::new(StorageProjectStore::new(storage).await.unwrap());
+    let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let auth = Arc::new(TestAuthService);
     let auth_service: Arc<dyn AuthService> = auth.clone();
@@ -537,6 +545,7 @@ async fn test_application_with_worker_storage(
             .unwrap();
     let test_worker: crate::test_worker::WorkerSlot = Default::default();
     let (durable, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
         coordinator.clone(),
         agent_execution.as_ref().clone(),
         delivery_fault.unwrap_or_else(|| {

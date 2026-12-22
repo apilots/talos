@@ -15,40 +15,11 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
         .clone();
     let model_selection =
         talos_types::resolve_default_model_selection(&fixture.config.llm).unwrap();
+    record.conf.model_selection = Some(model_selection);
     fixture
         .runtime
         .session_store
         .insert_session_record(&record)
-        .await
-        .unwrap();
-    fixture
-        .runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .environment()
-        .session_display(
-            agent_protocol::WorkerEnvironmentContext {
-                user_id: record.user_id.clone(),
-                username: None,
-                workspace_id: Some(record.workspace_id.clone()),
-            },
-            agent_protocol::SessionDisplayRequest {
-                session_id: record.id.clone(),
-                agent_id: record.agent_id.clone(),
-                initial_title: record.title.clone(),
-                settings: Some(agent_protocol::SessionSettings {
-                    model_selection: Some(model_selection),
-                    ..Default::default()
-                }),
-                initial_statistics: Some(agent_protocol::SessionStatistics {
-                    created_at: record.created_at,
-                    last_activity: record.last_activity,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        )
         .await
         .unwrap();
     let actor = Actor::regular(&record.user_id)

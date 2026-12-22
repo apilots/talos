@@ -290,3 +290,36 @@ async fn multiple_pending_names_preserve_the_observed_binding_and_recover_indepe
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
 }
+
+#[tokio::test]
+async fn unified_row_with_user_presentation_enforces_and_releases_unique_name() {
+    let (_, store) = setup().await;
+    let owner = agent("node-a", "agent-a");
+    let sibling = agent("node-a", "agent-b");
+    let presentation = agent_protocol::AgentPresentation {
+        shape: "orbit".into(),
+        color: "blue".into(),
+        file_id: String::new(),
+        model_selection: None,
+        revision: 0,
+        created_at: 0,
+        updated_at: 0,
+    };
+    store
+        .save_agent(
+            &owner,
+            "owner",
+            &definition(&owner, "Reviewer", 1),
+            &presentation,
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .reserve_name(&sibling, " reviewer ")
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+
+    store.retire_definition(&owner).await.unwrap();
+    store.reserve_name(&sibling, "Reviewer").await.unwrap();
+}

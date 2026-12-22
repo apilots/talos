@@ -4,7 +4,6 @@ use crate::Actor;
 use agent_protocol::{
     AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionObservation,
     AgentDefinitionReadParams, AgentDefinitionUpdateParams, AgentPresentation,
-    AgentPresentationRequest, WorkerEnvironment,
 };
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -167,6 +166,7 @@ impl TalosService {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
+        let catalog = self.agent_metadata_store()?;
         let environment = self
             .access
             .coordinator()
@@ -180,9 +180,11 @@ impl TalosService {
                 },
             )
             .await?;
-        let metadata = self
-            .agent_presentation(actor, environment.as_ref(), &local, None)
-            .await?;
+        let metadata = catalog
+            .read_agent_presentation(&local.node_id, &local.agent_id, &actor.user_id)
+            .await?
+            .map(|value| Self::decode_presentation(&local, value))
+            .transpose()?;
         Ok(agent_info(request.agent_ref, definition, metadata))
     }
     /// Returns the confirmed Worker definition and user presentation.
@@ -195,14 +197,15 @@ impl TalosService {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
+        let catalog = self.agent_metadata_store()?;
         let (_inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
-        let catalog = self.agent_metadata_store()?;
-        if let Some(record) = self
-            .agent_presentation(actor, environment.as_ref(), &local, None)
+        if let Some(value) = catalog
+            .read_agent_presentation(&local.node_id, &local.agent_id, &actor.user_id)
             .await?
         {
+            let record = Self::decode_presentation(&local, value)?;
             let definition = environment
                 .read_agent_definition(
                     crate::access::worker_environment_context(actor),
@@ -241,13 +244,16 @@ impl TalosService {
         let definition = self
             .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
             .await?;
-        catalog
-            .save_binding(&local, &AgentDefinitionObservation::from(&definition))
-            .await?;
         let change = presentation(request.avatar, request.model_selection, 0)?;
-        let metadata = self
-            .agent_presentation(actor, environment.as_ref(), &local, Some(change))
+        let saved = catalog
+            .save_agent(
+                &local,
+                &actor.user_id,
+                &AgentDefinitionObservation::from(&definition),
+                &change,
+            )
             .await?;
+        let metadata = Some(Self::decode_presentation(&local, saved)?);
         Ok(agent_info(request.agent_ref, definition, metadata))
     }
     /// Returns the confirmed Worker definition and user presentation.
@@ -259,13 +265,15 @@ impl TalosService {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
+        let catalog = self.agent_metadata_store()?;
         let (_inventory, environment) =
             self.active_agent_environment(actor, &local.node_id).await?;
         Self::validate_agent_avatar(environment.as_ref(), actor, &request.avatar).await?;
-        let catalog = self.agent_metadata_store()?;
-        let previous = self
-            .agent_presentation(actor, environment.as_ref(), &local, None)
-            .await?;
+        let previous = catalog
+            .read_agent_presentation(&local.node_id, &local.agent_id, &actor.user_id)
+            .await?
+            .map(|value| Self::decode_presentation(&local, value))
+            .transpose()?;
         if previous.as_ref().map(|record| record.metadata_revision)
             != request.expected_metadata_revision
         {
@@ -312,43 +320,21 @@ impl TalosService {
         let definition = self
             .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
             .await?;
-        catalog
-            .save_binding(&local, &AgentDefinitionObservation::from(&definition))
-            .await?;
         let change = presentation(
             request.avatar,
             request.model_selection,
             request.expected_metadata_revision.unwrap_or_default(),
         )?;
-        let metadata = self
-            .agent_presentation(actor, environment.as_ref(), &local, Some(change))
-            .await?;
-        Ok(agent_info(request.agent_ref, definition, metadata))
-    }
-    pub(super) async fn agent_presentation(
-        &self,
-        actor: &Actor,
-        worker: &dyn WorkerEnvironment,
-        target: &AgentRef,
-        change: Option<AgentPresentation>,
-    ) -> TalosResult<Option<AgentMetadata>> {
-        let required = change.is_some();
-        let response = worker
-            .agent_presentation(
-                crate::access::worker_environment_context(actor),
-                AgentPresentationRequest {
-                    agent_id: target.agent_id.clone(),
-                    change,
-                },
+        let saved = catalog
+            .save_agent(
+                &local,
+                &actor.user_id,
+                &AgentDefinitionObservation::from(&definition),
+                &change,
             )
             .await?;
-        let Some(v) = response.value else {
-            if required {
-                return Err(TalosError::internal("Missing Agent presentation receipt."));
-            }
-            return Ok(None);
-        };
-        Self::decode_presentation(target, v).map(Some)
+        let metadata = Some(Self::decode_presentation(&local, saved)?);
+        Ok(agent_info(request.agent_ref, definition, metadata))
     }
 
     pub(super) fn decode_presentation(

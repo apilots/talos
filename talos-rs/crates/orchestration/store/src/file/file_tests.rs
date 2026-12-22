@@ -284,25 +284,25 @@ async fn incomplete_cursor_project_count_and_storage_ids_are_deterministic() {
 
 #[tokio::test]
 async fn standalone_file_catalog_filters_session_before_limit_and_persists() {
+    use crate::project::{ProjectStore, StorageProjectStore};
+
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("files.sqlite");
-    let projects = crate::WorkerExecutionStore::open(&db).await.unwrap();
+    let storage = crate::sqlite_helpers::file_backed_sqlite(&db, 1).await;
+    let projects = StorageProjectStore::new(storage).await.unwrap();
     for user in ["user", "other"] {
         projects
-            .import_project(
-                user,
-                agent_protocol::ProjectDetails {
-                    project_id: if user == "user" {
-                        "project"
-                    } else {
-                        "other-project"
-                    }
-                    .into(),
-                    name: "Project".into(),
-                    directory: "/project".into(),
-                    created_at: 1,
-                    updated_at: 1,
+            .create_project(
+                if user == "user" {
+                    "project"
+                } else {
+                    "other-project"
                 },
+                user,
+                "embedded",
+                "Project",
+                std::path::Path::new("/project"),
+                1,
             )
             .await
             .unwrap();

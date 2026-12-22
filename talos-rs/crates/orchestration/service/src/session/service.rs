@@ -266,7 +266,6 @@ impl SessionService {
             )
             .await?;
         let record = self.build_session_record(params, tree_identity).await?;
-        self.save_initial_settings(&record, &record.user_id).await?;
         self.session_store.insert_session_record(&record).await?;
         Ok(record)
     }
@@ -318,8 +317,6 @@ impl SessionService {
         child.latest_turn_seq = 0;
         child.usage = Default::default();
         child.pinned = false;
-        self.save_initial_settings(&child, &scope.workspace.user_id)
-            .await?;
         self.session_store
             .insert_session_in_workspace(&child, &scope.workspace.user_id)
             .await?;
@@ -390,10 +387,7 @@ impl SessionService {
     }
 
     pub(crate) async fn load_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
-        match self.load_binding(session_id).await? {
-            Some(record) => self.resolve_settings(record).await.map(Some),
-            other => Ok(other),
-        }
+        self.session_store.load_hydrated_session(session_id).await
     }
 
     pub(crate) async fn list_subagent_tree_records(
@@ -415,15 +409,21 @@ impl SessionService {
 
     pub(crate) async fn patch_session(
         &self,
-        record: SessionRecord,
+        mut record: SessionRecord,
         patch: SessionPatch,
     ) -> TalosResult<Option<SessionRecord>> {
         if patch.is_pin_only() {
-            let mut record = record;
-            record.pinned = self
-                .read_or_change_settings(&record, patch.pinned, None)
+            let Some(pinned) = patch.pinned else {
+                return Ok(Some(record));
+            };
+            if !self
+                .session_store
+                .set_session_pinned(&record.id, pinned)
                 .await?
-                .pinned;
+            {
+                return Ok(None);
+            }
+            record.pinned = pinned;
             return Ok(Some(record));
         }
         Self::persisted_model_selection(&record)?;
@@ -650,17 +650,25 @@ impl SessionService {
         }
         let changed =
             previous_conf != record.conf || previous_directory != record.current_directory;
+        let (session, _) = self.ensure_worker_idle(&record).await?;
+        let next_settings = settings::settings(&record)?;
+        let Some(pinned) = self
+            .session_store
+            .update_session_settings(&record.id, &expected, &next_settings, patch.pinned)
+            .await?
+        else {
+            return Ok(None);
+        };
+        record.pinned = pinned;
         if changed {
-            self.ensure_execution_product_binding(&record).await?;
-            record.pinned = self
-                .patch_worker_binding(&record, expected, patch.pinned)
-                .await?;
-        } else {
-            self.ensure_worker_idle(&record).await?;
-            record.pinned = self
-                .read_or_change_settings(&record, patch.pinned, Some(expected))
-                .await?
-                .pinned;
+            if let Ok(harness) = self.coordinator.session_harness(&session).await {
+                let context = self
+                    .build_prepared_agent_context(&record, AgentTurnRef::new(&record.id, ""), None)
+                    .await?;
+                harness
+                    .message_queue(context, agent_protocol::QueueCommand::RefreshBinding)
+                    .await?;
+            }
         }
         Ok(Some(record))
     }
@@ -678,32 +686,6 @@ impl SessionService {
             .await?
             .session_send(context, record.user_id.clone(), request)
             .await
-    }
-
-    async fn patch_worker_binding(
-        &self,
-        record: &SessionRecord,
-        expected: agent_protocol::SessionSettings,
-        pinned: Option<bool>,
-    ) -> TalosResult<bool> {
-        // Worker checks the actual idle boundary before changing the policy
-        // retained by queued messages and autonomous Turns.
-        let context = self
-            .build_prepared_agent_context(record, AgentTurnRef::new(&record.id, ""), None)
-            .await?;
-        let command = agent_protocol::QueueCommand::PatchBinding {
-            expected: Box::new(expected),
-            settings: Box::new(settings::settings(record)?),
-            generation: self.product_history_generation(&record.id).await?,
-            pinned,
-        };
-        self.coordinator
-            .session_harness(&context.session)
-            .await?
-            .message_queue(context, command)
-            .await?
-            .pinned
-            .ok_or_else(|| TalosError::internal("Missing Session patch confirmation."))
     }
 }
 

@@ -29,7 +29,11 @@ fn coordinator() -> Arc<TestAgentCoordinator> {
 
 impl Fixture {
     async fn new(coordinator: Arc<dyn AgentCoordinator>) -> Self {
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
         Self::with_storage(coordinator, storage).await
     }
 
@@ -662,11 +666,6 @@ async fn history_pages_replay_worker_messages_at_the_original_product_cursor() {
     f.service.turns.reconcile_worker_events(id).await.unwrap();
     let indexes:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('agent_active_turns','worker_event_projection','worker_projection_cursors')").fetch_one(f.storage.pool()).await.unwrap();
     assert_eq!(indexes, 0);
-    let copied_events: i64 = sqlx::query_scalar("SELECT count(*) FROM execution_events")
-        .fetch_one(f.storage.pool())
-        .await
-        .unwrap();
-    assert_eq!(copied_events, 0);
     let replay = f
         .service
         .recover_timeline(

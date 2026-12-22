@@ -195,11 +195,10 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             .await
             .unwrap(),
     );
-    let worker = Arc::new(
-        talos_store::WorkerExecutionStore::open(&database.with_extension("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
+    let worker = Arc::new(talos_store::test_fixtures::store_from_pool(
+        database,
+        storage.pool().clone(),
+    ));
     let config = configured_test_config();
     let environment = Arc::new(
         crate::manager::Manager::new(

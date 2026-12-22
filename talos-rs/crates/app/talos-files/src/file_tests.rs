@@ -11,6 +11,7 @@ use talos_config::{FileStorageConfig, FileStorageLimits};
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
 use talos_store::file::{DatabaseFileStore, FileStatus, FileStore};
+use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
 use talos_store::WorkerExecutionStore;
 use talos_types::{
     FileDeleteRequest, FileListRequest, FileReadRequest, FileScope, FileUpdateRequest,
@@ -84,6 +85,7 @@ struct TestFiles {
     storage: Arc<SqliteStorage>,
     store: Arc<DatabaseFileStore>,
     projects: WorkerExecutionStore,
+    project_store: StorageProjectStore,
     operator: Operator,
     root: TempDir,
     _home: TempDir,
@@ -100,6 +102,7 @@ impl TestFiles {
                 .await
                 .unwrap(),
         );
+        let project_store = StorageProjectStore::new(storage.clone()).await.unwrap();
         let store = Arc::new(DatabaseFileStore::new(&storage));
         let operator = Operator::new(Fs::default().root(root.path().to_str().unwrap()))
             .unwrap()
@@ -118,23 +121,22 @@ impl TestFiles {
             storage,
             store,
             projects,
+            project_store,
             operator,
             root,
             _home: home,
         }
     }
 
-    async fn project(&self, owner: &Actor) -> agent_protocol::ProjectDetails {
-        self.projects
-            .import_project(
+    async fn project(&self, owner: &Actor) -> ProjectRecord {
+        self.project_store
+            .create_project(
+                "project",
                 &owner.user_id,
-                agent_protocol::ProjectDetails {
-                    project_id: "project".into(),
-                    name: "Project".into(),
-                    directory: self.root.path().to_str().unwrap().into(),
-                    created_at: 1,
-                    updated_at: 1,
-                },
+                "embedded",
+                "Project",
+                self.root.path(),
+                1,
             )
             .await
             .unwrap()
@@ -494,16 +496,17 @@ async fn project_file_relation_is_preserved_by_store_writes() {
         .unwrap();
 
     let conflict = files
-        .projects
-        .retire_project(&owner.user_id, &project.project_id)
+        .project_store
+        .delete_project(&project.project_id, &owner.user_id)
         .await
         .unwrap_err();
     assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
     assert_eq!(
         files
-            .projects
-            .read_project(&owner.user_id, &project.project_id)
+            .project_store
+            .get_project(&project.project_id)
             .await
+            .unwrap()
             .unwrap(),
         project
     );
@@ -519,8 +522,8 @@ async fn project_file_relation_is_preserved_by_store_writes() {
         .await
         .unwrap();
     files
-        .projects
-        .retire_project(&owner.user_id, &project.project_id)
+        .project_store
+        .delete_project(&project.project_id, &owner.user_id)
         .await
         .unwrap();
 
@@ -540,7 +543,7 @@ async fn project_file_relation_is_preserved_by_store_writes() {
 }
 
 #[tokio::test]
-async fn project_upload_and_retirement_cannot_both_commit_on_separate_connections() {
+async fn project_upload_and_delete_cannot_both_commit_on_separate_connections() {
     let files = TestFiles::new(|_| {}).await;
     let owner = Actor::regular("owner");
     let project = files.project(&owner).await;
@@ -548,11 +551,11 @@ async fn project_upload_and_retirement_cannot_both_commit_on_separate_connection
     request.scope = FileScope::Project {
         project_id: project.project_id.clone(),
     };
-    let (upload, retirement) = tokio::join!(
+    let (upload, deletion) = tokio::join!(
         files.service.upload(&owner, request, bytes_stream(PNG)),
         files
-            .projects
-            .retire_project(&owner.user_id, &project.project_id),
+            .project_store
+            .delete_project(&project.project_id, &owner.user_id),
     );
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE project_id=?")
         .bind(&project.project_id)
@@ -560,13 +563,14 @@ async fn project_upload_and_retirement_cannot_both_commit_on_separate_connection
         .await
         .unwrap();
     let current = files
-        .projects
-        .read_project(&owner.user_id, &project.project_id)
-        .await;
-    match retirement {
+        .project_store
+        .get_project(&project.project_id)
+        .await
+        .unwrap();
+    match deletion {
         Ok(()) => {
             assert!(upload.unwrap_err().is_code(ErrorCode::ResourceNotFound));
-            assert!(current.unwrap_err().is_code(ErrorCode::ResourceNotFound));
+            assert!(current.is_none());
             assert_eq!(count, 0);
         }
         Err(error) => {

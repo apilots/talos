@@ -191,13 +191,33 @@ async fn state_with_journal(
     Arc<DatabaseSessionStore>,
     Arc<talos_store::WorkerExecutionStore>,
 ) {
+    let _ = test_session_store;
     let (auth_service, user_service) = test_auth_services();
-    let (store, default_nodes) = test_session_store().await;
+    let execution_directory = tempfile::tempdir().unwrap();
+    let worker_db = execution_directory.path().join("worker.db");
+    let worker_store = Arc::new(
+        talos_store::WorkerExecutionStore::open(&worker_db)
+            .await
+            .unwrap(),
+    );
+    let storage = Arc::new(talos_storage::SqliteStorage::from_pool(
+        talos_store::test_fixtures::pool(&worker_store).clone(),
+    ));
+    let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
+    talos_store::node::AgentNodeStore::upsert_embedded(
+        node_store.as_ref(),
+        talos_types::NodeStatus::Enabled,
+        chrono::Utc::now().timestamp(),
+    )
+    .await
+    .unwrap();
+    let default_nodes = talos_service::ProductNodeAccess::local(node_store, Default::default());
+    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let nodes = config.nodes.unwrap_or(default_nodes);
     let event_service = Arc::new(TimelineEventService::new());
     let project_store = match config.project_store {
         Some(store) => store,
-        None => Arc::new(StorageProjectStore::in_memory().await.unwrap()),
+        None => Arc::new(StorageProjectStore::new(storage).await.unwrap()),
     };
     let config_store = config
         .config_store
@@ -220,54 +240,58 @@ async fn state_with_journal(
         plugins.execution_gate(),
         reload_hook,
     );
-    let execution_directory = tempfile::tempdir().unwrap();
-    let worker_store = Arc::new(
-        talos_store::WorkerExecutionStore::open(&execution_directory.path().join("worker.db"))
-            .await
-            .unwrap(),
-    );
-    let files = test_file_service(
-        &execution_directory.path().join("worker.db"),
-        config.base_config.storage.files.clone(),
-    )
-    .await;
+    let files = test_file_service(&worker_db, config.base_config.storage.files.clone()).await;
     for (user, project) in config.worker_projects {
         worker_store.import_project(&user, project).await.unwrap();
     }
-    worker_store
-        .session_display(
-            "static-token",
-            agent_protocol::SessionDisplayRequest {
-                session_id: "mock-session".into(),
-                agent_id: "default".into(),
-                initial_title: talos_types::DEFAULT_SESSION_TITLE.into(),
-                settings: Some(agent_protocol::SessionSettings {
-                    model_selection: Some(talos_types::ModelSelection::without_reasoning(
-                        talos_types::ModelRef {
-                            provider: "bailian".into(),
-                            id: "qwen-plus".into(),
-                        },
-                    )),
-                    ..Default::default()
-                }),
-                initial_statistics: (config.worker_fixture.is_none()
-                    && config.timeline_events.is_empty())
-                .then(|| agent_protocol::SessionStatistics {
-                    tokens: Some(TokenUsage {
+    let has_initial_usage = config.worker_fixture.is_none() && config.timeline_events.is_empty();
+    talos_store::session::SessionStore::insert_session_record(
+        store.as_ref(),
+        &talos_store::session::SessionRecord {
+            session_kind: talos_types::SessionKind::Standard,
+            id: "mock-session".to_string(),
+            agent_id: "default".to_string(),
+            execution_node_id: "embedded".to_string(),
+            tree_root_session_id: None,
+            workspace_id: "default".to_string(),
+            title: talos_types::DEFAULT_SESSION_TITLE.to_string(),
+            user_id: "static-token".to_string(),
+            source_type: talos_types::talos::SessionSourceType::Http,
+            source_provider: talos_types::talos::SessionSourceProvider::Http,
+            environment: None,
+            created_at: 0,
+            last_activity: 0,
+            message_count: u64::from(has_initial_usage),
+            latest_turn_seq: 0,
+            usage: if has_initial_usage {
+                talos_types::SessionUsage {
+                    tokens: TokenUsage {
                         input_tokens: 100,
                         output_tokens: 20,
                         total_tokens: 120,
-                        ..Default::default()
-                    }),
-                    context: Some(talos_types::ContextUsage::new(80, 128_000, 120_000, 3).unwrap()),
-                    message_count: 1,
-                    ..Default::default()
-                }),
+                        ..TokenUsage::default()
+                    },
+                    context: talos_types::ContextUsage::new(80, 128_000, 120_000, 3),
+                }
+            } else {
+                Default::default()
+            },
+            conf: talos_types::SessionConf {
+                model_selection: Some(talos_types::ModelSelection::without_reasoning(
+                    talos_types::ModelRef {
+                        provider: "bailian".to_string(),
+                        id: "qwen-plus".to_string(),
+                    },
+                )),
                 ..Default::default()
             },
-        )
-        .await
-        .unwrap();
+            project_id: None,
+            current_directory: None,
+            pinned: false,
+        },
+    )
+    .await
+    .unwrap();
     if !config.timeline_events.is_empty() {
         seed_timeline_fixture(&worker_store, &config.base_config, config.timeline_events).await;
     }

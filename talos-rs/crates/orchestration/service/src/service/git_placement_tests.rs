@@ -416,8 +416,12 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
         initialize_repository(&repository);
         let config = configured_test_config()
             .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-        let (service, _, journal) = test_application_with_worker_storage(
+        let storage = Arc::new(
+            SqliteStorage::new_with_max_connections(":memory:", 1)
+                .await
+                .unwrap(),
+        );
+        let (service, _, _journal) = test_application_with_worker_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             config,
@@ -426,13 +430,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             None,
         )
         .await;
-        let worker_storage = SqliteStorage::new(
-            crate::test_worker::worker_database_path(&journal)
-                .to_str()
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+        let worker_storage = storage.clone();
         let status = if stage == "finished" {
             "succeeded"
         } else {

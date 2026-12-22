@@ -130,7 +130,11 @@ async fn test_service_with_coordinator(
     Arc<DatabaseSessionStore>,
     SessionMessageQueueService,
 ) {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let storage = Arc::new(
+        SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap(),
+    );
     test_service_with_storage(agent_execution, coordinator, storage).await
 }
 
@@ -151,6 +155,7 @@ async fn test_service_with_storage(
         SessionMessageQueueService::new(10).expect("queue service should initialize");
     let worker = crate::test_worker::WorkerSlot::default();
     let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault_and_queue(
+        storage.pool().clone(),
         coordinator,
         RecordingProvider::new(agent_execution.clone()),
         agent_execution.admission_fault.clone(),
